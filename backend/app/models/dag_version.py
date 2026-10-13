@@ -1,7 +1,10 @@
-"""Dag 的不可变版本占位。definition 只存 JSON，不解析、不校验。
+"""Dag 的不可变版本。definition 存 JSON。
+
+Clear 只读取 nodes[].id 和 edges 的 source/target，用来做下游拓扑。
+不校验算子，不执行算子，不读取 pass_output_to_downstream。
 
 锁定约束：
-- 节点算子只能是 sql_execute、ssh、bash、timedelta、python。
+- 节点算子只能是 sql_execute、ssh、bash、timedelta、python。本切片不执行它们。
 - 节点上的 pass_output_to_downstream 默认 false。
 """
 

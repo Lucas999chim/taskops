@@ -1,0 +1,246 @@
+"""Clear execution for one run.
+
+``evaluate_clear`` still decides admission: status must not be queued or
+running, and the confirm text must match exactly. This module does the rest.
+
+The same ``run_id`` is reopened to queued. Previous attempts are marked
+read-only and keep the status they already had. New attempts are appended for
+the planned nodes. ``transition_run`` still refuses to leave a terminal
+status; only this path reopens a run, so the worker claim lock can take the
+new attempts. If the downstream walk fails, nothing on the run changes and a
+``clear_rejected`` audit is committed.
+
+Operators are not executed. ``pass_output_to_downstream`` is not read.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
+
+from app.database import immediate_transaction
+from app.errors import ClearRejected, InvalidTransition, RunNotFound
+from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
+from app.models.dag import Dag
+from app.models.dag_version import DagVersion
+from app.models.run import CLEAR_CASCADE_DEFAULT, Run, RunStatus
+from app.services.audit_log import CLEAR, CLEAR_REJECTED, append_audit
+from app.services.cascade import TraversalError, plan_clear_nodes
+from app.services.clear_policy import evaluate_clear
+from app.services.lifecycle import ACTIVE_STATUSES, as_status, load_attempts, status_value, utcnow
+from app.services.serialization import run_payload
+
+
+def clear_run(
+    *,
+    run_id: int,
+    confirm_text: str,
+    cascade: bool = CLEAR_CASCADE_DEFAULT,
+    node_id: str | None = None,
+    actor: str,
+) -> dict:
+    with immediate_transaction() as tx:
+        try:
+            payload = _clear_locked(
+                tx.session,
+                run_id=run_id,
+                confirm_text=confirm_text,
+                cascade=cascade,
+                node_id=node_id,
+                actor=actor,
+            )
+        except ClearRejected:
+            tx.commit()
+            raise
+        tx.commit()
+        return payload
+
+
+def _clear_locked(
+    session: Session,
+    *,
+    run_id: int,
+    confirm_text: str,
+    cascade: bool,
+    node_id: str | None,
+    actor: str,
+) -> dict:
+    run = session.get(Run, run_id)
+    if run is None:
+        raise RunNotFound(run_id)
+    current = as_status(run.status)
+    decision = evaluate_clear(status=current, confirm_text=confirm_text, cascade=cascade)
+    if not decision.allowed:
+        _reject(
+            session,
+            run=run,
+            actor=actor,
+            reason=decision.reason or "clear_rejected",
+            cascade=cascade,
+            node_id=node_id,
+            status_code=_admission_status(decision.reason),
+        )
+
+    version = session.get(DagVersion, run.dag_version_id)
+    if version is None:
+        _reject(
+            session,
+            run=run,
+            actor=actor,
+            reason="downstream_traversal_failed",
+            cascade=cascade,
+            node_id=node_id,
+            status_code=400,
+            cause="missing_version",
+        )
+    try:
+        plan = plan_clear_nodes(version.definition, cascade=cascade, node_id=node_id)
+    except TraversalError as exc:
+        _reject(
+            session,
+            run=run,
+            actor=actor,
+            reason="downstream_traversal_failed",
+            cascade=cascade,
+            node_id=node_id,
+            status_code=400,
+            cause=exc.cause,
+        )
+
+    dag = session.get(Dag, run.dag_id)
+    if dag is not None and dag.single_run and _other_active_run(session, dag.id, run.id):
+        _reject(
+            session,
+            run=run,
+            actor=actor,
+            reason="single_run",
+            cascade=cascade,
+            node_id=node_id,
+            status_code=409,
+        )
+
+    readonly_ids = list(
+        session.scalars(
+            select(Attempt.id).where(Attempt.run_id == run.id, Attempt.read_only.is_(False))
+        ).all()
+    )
+    if readonly_ids:
+        session.execute(
+            update(Attempt).where(Attempt.id.in_(readonly_ids)).values(read_only=True)
+        )
+
+    created = _append_attempts(session, run, plan)
+    result = session.execute(
+        update(Run)
+        .where(Run.id == run.id, Run.status == current)
+        .values(status=RunStatus.QUEUED, started_at=None, finished_at=None)
+    )
+    if result.rowcount != 1:
+        # Another writer changed the status. The transaction rolls this back.
+        raise InvalidTransition(current, RunStatus.QUEUED, lost_update=True)
+
+    session.flush()
+    append_audit(
+        session,
+        actor=actor,
+        action=CLEAR,
+        resource_type="run",
+        resource_id=str(run.id),
+        detail={
+            "cascade": cascade,
+            "node_id": node_id,
+            "previous_status": status_value(current),
+            "node_ids": plan,
+            "attempt_ids": [attempt.id for attempt in created],
+            "read_only_attempt_ids": readonly_ids,
+        },
+    )
+    session.expire_all()
+    fresh = session.get(Run, run.id)
+    if fresh is None:
+        raise RunNotFound(run.id)
+    return run_payload(fresh, load_attempts(session, fresh.id))
+
+
+def _append_attempts(session: Session, run: Run, plan: list[str]) -> list[Attempt]:
+    targets: list[str | None] = list(plan) if plan else [None]
+    created: list[Attempt] = []
+    for name in targets:
+        attempt = Attempt(
+            run_id=run.id,
+            node_id=name,
+            attempt_number=_next_attempt_number(session, run.id, name),
+            status=RunStatus.QUEUED,
+            read_only=False,
+            created_at=utcnow(),
+        )
+        session.add(attempt)
+        created.append(attempt)
+    session.flush()
+    for attempt in created:
+        attempt.log_path = LOG_PATH_TEMPLATE.format(
+            dag_id=run.dag_id,
+            run_id=run.id,
+            attempt_id=attempt.id,
+        )
+    session.flush()
+    return created
+
+
+def _next_attempt_number(session: Session, run_id: int, node_id: str | None) -> int:
+    stmt = select(func.max(Attempt.attempt_number)).where(Attempt.run_id == run_id)
+    if node_id is None:
+        stmt = stmt.where(Attempt.node_id.is_(None))
+    else:
+        stmt = stmt.where(Attempt.node_id == node_id)
+    current = session.scalar(stmt)
+    return (current or 0) + 1
+
+
+def _other_active_run(session: Session, dag_id: int, run_id: int) -> bool:
+    other = session.scalar(
+        select(Run.id)
+        .where(
+            Run.dag_id == dag_id,
+            Run.id != run_id,
+            Run.status.in_(tuple(ACTIVE_STATUSES)),
+        )
+        .limit(1)
+    )
+    return other is not None
+
+
+def _admission_status(reason: str | None) -> int:
+    if reason == "clear_refused_while_queued_or_running":
+        return 409
+    return 400
+
+
+def _reject(
+    session: Session,
+    *,
+    run: Run,
+    actor: str,
+    reason: str,
+    cascade: bool,
+    node_id: str | None,
+    status_code: int,
+    cause: str | None = None,
+) -> None:
+    detail: dict[str, object] = {
+        "reason": reason,
+        "cascade": cascade,
+        "node_id": node_id,
+        "status": status_value(run.status),
+    }
+    if cause is not None:
+        detail["cause"] = cause
+    append_audit(
+        session,
+        actor=actor,
+        action=CLEAR_REJECTED,
+        resource_type="run",
+        resource_id=str(run.id),
+        detail=detail,
+    )
+    raise ClearRejected(reason, status_code=status_code, cause=cause)

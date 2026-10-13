@@ -10,7 +10,9 @@
 - Clear 在 status 为 queued 或 running 时拒绝。
 - Clear 对话框默认级联下游，但级联是可选项，调用方可以关掉。
 - Clear 的确认文案必须等于 CLEAR_CONFIRM_TEXT，否则拒绝。
-  级联执行引擎不在本切片。
+- Clear 执行在 app.services.clear：同一个 run_id 重新进入 queued，
+  旧 Attempt 只读，新 Attempt 追加。下游遍历失败则整单拒绝并写审计。
+  transition_run 仍然不能从终态走回 queued。
 """
 
 from __future__ import annotations

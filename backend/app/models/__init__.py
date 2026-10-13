@@ -1,6 +1,6 @@
 """导入即注册全部表。"""
 
-from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
+from app.models.attempt import LOG_PATH_TEMPLATE, Attempt, AttemptReadOnlyError
 from app.models.audit import Audit, AuditAppendOnlyError
 from app.models.base import Base
 from app.models.dag import DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM, Dag
@@ -24,6 +24,7 @@ __all__ = [
     "CLEAR_CASCADE_DEFAULT",
     "CLEAR_BLOCKED_STATUSES",
     "Attempt",
+    "AttemptReadOnlyError",
     "Audit",
     "AuditAppendOnlyError",
     "Base",

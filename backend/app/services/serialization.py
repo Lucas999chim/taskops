@@ -23,6 +23,7 @@ def attempt_payload(attempt: Attempt) -> dict:
         "node_id": attempt.node_id,
         "attempt_number": attempt.attempt_number,
         "status": status_value(attempt.status),
+        "read_only": bool(attempt.read_only),
         "log_path": attempt.log_path,
     }
 
