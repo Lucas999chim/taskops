@@ -1,13 +1,16 @@
-"""一次 Dag 运行骨架。
+"""一次 Dag 运行。
 
 锁定约束：
-- 生命周期只能是 queued → running → success | failed | cancelled。
-- Attempt.status 必须与所属 Run 保持同步。
-- single_run 冲突由 API 返回 409 及占用信息（run_id、status、triggered_by）。
-  本表提供这些字段，不实现事务锁。
-- status 为 running 时不允许 Clear。
-- Clear 默认级联到下游。
+- 生命周期：queued → running → success | failed | cancelled。
+  成功和失败只能从 running 进入。queued 也可以进入 cancelled，用来放开尚未被
+  worker 认领的 single_run 占用。转移由 app.services.lifecycle.transition_run
+  执行，并在同一事务里同步 Attempt.status。
+- single_run 冲突由 API 触发锁返回 409 及占用信息（run_id、status、triggered_by）。
+  该锁在 app.services.trigger，不是 worker 的认领锁。
+- Clear 在 status 为 queued 或 running 时拒绝。
+- Clear 对话框默认级联下游，但级联是可选项，调用方可以关掉。
 - Clear 的确认文案必须等于 CLEAR_CONFIRM_TEXT，否则拒绝。
+  级联执行引擎不在本切片。
 """
 
 from __future__ import annotations
@@ -22,6 +25,8 @@ from app.models.base import Base, enum_column
 
 # 锁定：Clear 确认文案，必须完全一致。
 CLEAR_CONFIRM_TEXT = "我知晓无自动回滚，确认"
+# 对话框默认勾选级联；调用方可以传 False 关掉。
+CLEAR_CASCADE_DEFAULT = True
 
 
 class RunStatus(str, enum.Enum):
@@ -30,6 +35,10 @@ class RunStatus(str, enum.Enum):
     SUCCESS = "success"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+# Clear 在排队或运行中都拒绝，不只是 running。
+CLEAR_BLOCKED_STATUSES = frozenset({RunStatus.QUEUED, RunStatus.RUNNING})
 
 
 class Run(Base):
@@ -47,7 +56,7 @@ class Run(Base):
         nullable=False,
         default=RunStatus.QUEUED,
     )
-    # 占用信息的一部分，供 single_run 冲突时拼 409 响应。接口未实现。
+    # 占用信息的一部分。single_run 冲突的 409 会带回 run_id、status、triggered_by。
     triggered_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime,

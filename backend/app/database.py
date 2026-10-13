@@ -1,12 +1,20 @@
-"""SQLite engine and session scaffold. No repositories or queries yet."""
+"""SQLite engine, sessions, and the immediate write-lock transaction.
+
+``immediate_transaction`` is the SQLite mechanism (``BEGIN IMMEDIATE``) shared
+by callers that must not interleave. It is not itself a business lock:
+
+- the API single_run trigger lock lives in ``app.services.trigger``
+- the worker job-claim lock lives in ``app.services.job_claim``
+"""
 
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
-from sqlalchemy import create_engine, event
-from sqlalchemy.engine import Engine
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import get_settings
@@ -14,6 +22,23 @@ from app.models import Base
 
 _engine: Engine | None = None
 _Session: sessionmaker[Session] | None = None
+
+_AUDIT_GUARD_SQL = (
+    """
+    CREATE TRIGGER IF NOT EXISTS audits_no_update
+    BEFORE UPDATE ON audits
+    BEGIN
+        SELECT RAISE(ABORT, 'audit is append-only');
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS audits_no_delete
+    BEFORE DELETE ON audits
+    BEGIN
+        SELECT RAISE(ABORT, 'audit is append-only');
+    END
+    """,
+)
 
 
 def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
@@ -29,6 +54,8 @@ def get_engine() -> Engine:
         connect_args: dict[str, object] = {}
         if url.startswith("sqlite"):
             connect_args["check_same_thread"] = False
+            # Writers wait on BEGIN IMMEDIATE instead of failing at once.
+            connect_args["timeout"] = 30
         engine = create_engine(url, connect_args=connect_args)
         if url.startswith("sqlite"):
             event.listen(engine, "connect", _enable_sqlite_foreign_keys)
@@ -44,12 +71,96 @@ def get_session_factory() -> sessionmaker[Session]:
 
 
 def get_db() -> Generator[Session, None, None]:
-    """FastAPI dependency placeholder. No route uses it yet."""
     session = get_session_factory()()
     try:
         yield session
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
     finally:
         session.close()
+
+
+def reset_engine() -> None:
+    """Drop the cached engine. Tests use this after pointing DATABASE_URL elsewhere."""
+    global _engine, _Session
+    if _engine is not None:
+        _engine.dispose()
+    _engine = None
+    _Session = None
+
+
+class ImmediateTransaction:
+    """A session whose outer SQLite transaction is ``BEGIN IMMEDIATE``.
+
+    ``Session.commit`` only releases the savepoint SQLAlchemy opens inside the
+    already-started transaction. ``commit`` also commits the outer transaction.
+    """
+
+    def __init__(self, session: Session, connection: Connection, dbapi: object, previous: str | None):
+        self.session = session
+        self._connection = connection
+        self._dbapi = dbapi
+        self._previous = previous
+        self._committed = False
+        self._closed = False
+
+    def commit(self) -> None:
+        self.session.commit()
+        self._connection.commit()
+        self._committed = True
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            if not self._committed:
+                try:
+                    self.session.rollback()
+                except Exception:
+                    pass
+                try:
+                    if getattr(self._dbapi, "in_transaction", False):
+                        self._connection.rollback()
+                except Exception:
+                    pass
+        finally:
+            try:
+                self.session.close()
+            finally:
+                self._dbapi.isolation_level = self._previous  # type: ignore[attr-defined]
+                self._connection.close()
+
+
+@contextmanager
+def immediate_transaction() -> Iterator[ImmediateTransaction]:
+    """Take SQLite's reserved lock before the first read of this transaction."""
+    connection = get_engine().connect()
+    dbapi = connection.connection.driver_connection
+    if dbapi is None:
+        connection.close()
+        raise RuntimeError("sqlite driver connection is unavailable")
+    previous = dbapi.isolation_level
+    # Stop sqlite3 from emitting its own BEGIN so ours is IMMEDIATE.
+    dbapi.isolation_level = None
+    try:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        session = Session(
+            bind=connection,
+            autoflush=False,
+            join_transaction_mode="create_savepoint",
+        )
+        tx = ImmediateTransaction(session, connection, dbapi, previous)
+    except Exception:
+        dbapi.isolation_level = previous
+        connection.close()
+        raise
+    try:
+        yield tx
+    finally:
+        tx.close()
 
 
 def init_db() -> None:
@@ -58,5 +169,10 @@ def init_db() -> None:
         raw = url.removeprefix("sqlite:///")
         if raw and raw != ":memory:":
             Path(raw).parent.mkdir(parents=True, exist_ok=True)
-    # Importing Base via app.models registers every stub table.
-    Base.metadata.create_all(bind=get_engine())
+    engine = get_engine()
+    # Importing Base via app.models registers every table.
+    Base.metadata.create_all(bind=engine)
+    if url.startswith("sqlite"):
+        with engine.begin() as connection:
+            for statement in _AUDIT_GUARD_SQL:
+                connection.execute(text(statement))

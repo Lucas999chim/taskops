@@ -1,6 +1,8 @@
 # task-orchestrator
 
-Skeleton for a JDBC task orchestration platform. It has a FastAPI process, a separate worker process, and a Next.js shell. Business rules are commented on the models and are not implemented.
+Skeleton for a JDBC task orchestration platform. It has a FastAPI process, a separate worker process, and a Next.js shell.
+
+This slice implements the run lifecycle and the `single_run` trigger lock. LDAP, the React Flow canvas, operator execution, and Clear's cascade engine are still stubs.
 
 SQLite is the database. There is no Celery.
 
@@ -40,7 +42,15 @@ In another shell, from `backend/` with the same virtualenv active:
 python -m app.worker
 ```
 
-The loop connects to SQLite, runs a claim placeholder that changes no rows, then sleeps. On failure it logs and retries. Stop it with Ctrl+C.
+Each poll claims at most one `queued` run and moves that run and its attempt to `running`. It then sleeps. On failure it logs and retries. Stop it with Ctrl+C.
+
+That claim is the worker job-claim lock. It is not the API `single_run` lock: the worker does not return 409 and does not write `trigger_rejected`. Operators are not implemented, so a claimed run stays `running` until `POST /runs/{id}/complete` or `POST /runs/{id}/cancel`.
+
+Claim once and exit:
+
+```bash
+python -m app.worker --once
+```
 
 ## Frontend
 
@@ -67,17 +77,87 @@ The dev server listens on [http://127.0.0.1:43123](http://127.0.0.1:43123). `/` 
 | `/audit` | Append-only audit stub |
 | `/admin` | Role notes and API health probe |
 
-## Locked rules (not implemented)
+## Run slice
 
-Comments in Chinese sit on the model stubs:
+State changes go through `transition_run`. A run and its attempts always share one status.
 
-- LDAP + RBAC, four roles, plus one local admin (`LOCAL_ADMIN_USERNAME`). Audit is append-only.
-- Run lifecycle: `queued → running → success | failed | cancelled`. Attempt status stays in sync.
-- `single_run` takes a transactional lock. A conflict returns 409 with occupancy info.
+```text
+queued → running → success | failed | cancelled
+queued → cancelled
+```
+
+Success and failure are only reachable from `running`. Cancel from `queued` releases a `single_run` occupancy that the worker has not claimed yet.
+
+`POST /dags/{id}/trigger` takes a SQLite `BEGIN IMMEDIATE` transaction. When `single_run` is true and a `queued` or `running` run already exists, the handler commits an append-only audit row `trigger_rejected` and responds `409`:
+
+```json
+{
+  "detail": {
+    "message": "single_run conflict",
+    "holder": {"run_id": 1, "status": "queued", "triggered_by": "ada"}
+  }
+}
+```
+
+Roles stay four values: `viewer`, `operator`, `developer`, and `admin`. The name `developer` replaces the former `editor`. LDAP login is not implemented. There is still one local admin (`LOCAL_ADMIN_USERNAME`) outside that list.
+
+Audit rows are insert-only. ORM events and SQLite triggers reject `UPDATE` and `DELETE`.
+
+`pass_output_to_downstream` still defaults to false. The field is stored and not acted on.
+
+Clear is refused while status is `queued` or `running`. The dialog defaults to cascading downstream, and that choice can be turned off. The confirm text must be exactly `我知晓无自动回滚，确认`. The cascade engine itself is not implemented.
+
+## Exercise
+
+From `backend/` with the virtualenv active:
+
+```bash
+pytest
+python scripts/exercise_single_run.py
+```
+
+`exercise_single_run.py` prints the happy path and the 409 conflict against a temporary database.
+
+Against a live API on port 8765, with an empty database so the first dag and run are id 1:
+
+```bash
+curl -s -X POST http://127.0.0.1:8765/dags \
+  -H 'content-type: application/json' \
+  -d '{"name":"demo","single_run":true}'
+
+curl -s -X POST http://127.0.0.1:8765/dags/1/versions \
+  -H 'content-type: application/json' \
+  -d '{"definition":{"nodes":[],"edges":[]}}'
+
+curl -s -X POST http://127.0.0.1:8765/dags/1/trigger \
+  -H 'content-type: application/json' \
+  -d '{"triggered_by":"ada"}'
+
+curl -s -o /tmp/conflict.json -w '%{http_code}\n' \
+  -X POST http://127.0.0.1:8765/dags/1/trigger \
+  -H 'content-type: application/json' \
+  -d '{"triggered_by":"grace"}'
+```
+
+The second trigger prints `409`. `/tmp/conflict.json` has the holder. Then:
+
+```bash
+python -m app.worker --once
+curl -s -X POST http://127.0.0.1:8765/runs/1/complete \
+  -H 'content-type: application/json' \
+  -d '{"status":"success"}'
+curl -s http://127.0.0.1:8765/audits
+```
+
+The worker moves run 1 to `running`. Complete moves it to `success`. A later trigger is accepted. `GET /audits` includes `trigger_rejected` from the conflict. There is no update or delete route for audits.
+
+## Still stubbed
+
+- LDAP and login. The four roles stay `viewer`, `operator`, `developer`, and `admin`, plus `LOCAL_ADMIN_USERNAME`.
+- React Flow canvas editing.
 - Operators: `sql_execute`, `ssh`, `bash`, `timedelta`, `python`.
-- Log path: `logs/{dag_id}/{run_id}/{attempt_id}.log`.
-- Clear is refused while a run is `running`, cascades downstream by default, and requires the confirm text `我知晓无自动回滚，确认`.
-- `pass_output_to_downstream` defaults to false.
+- Log files. The attempt stores `logs/{dag_id}/{run_id}/{attempt_id}.log` and does not create that file.
+- Clear cascade execution. The admission rules and the dialog copy are in place; nothing is cleared.
 
 ## Nginx
 

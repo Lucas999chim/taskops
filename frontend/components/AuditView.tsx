@@ -16,7 +16,9 @@ export function AuditView() {
   return (
     <>
       <PageHeader title="审计" description="只追加，不允许修改或删除。" />
-      <StubNotice>审计表是追加写的。骨架没有写入，也没有拦截更新和删除的触发器。</StubNotice>
+      <StubNotice>
+        审计只追加。触发冲突会写入 trigger_rejected；更新和删除会被拒绝。本页还没读取这些记录。
+      </StubNotice>
       <Table
         columns={columns}
         dataSource={[]}
