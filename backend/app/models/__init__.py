@@ -7,7 +7,7 @@ from app.models.dag import DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM, Dag
 from app.models.dag_version import OPERATORS, DagVersion
 from app.models.data_source import DataSource
 from app.models.host import Host
-from app.models.role_mapping import PRODUCT_ROLE, RoleMapping, RoleName
+from app.models.role_mapping import RoleMapping, RoleName
 from app.models.run import (
     CLEAR_BLOCKED_STATUSES,
     CLEAR_CASCADE_DEFAULT,
@@ -23,7 +23,6 @@ __all__ = [
     "CLEAR_CONFIRM_TEXT",
     "CLEAR_CASCADE_DEFAULT",
     "CLEAR_BLOCKED_STATUSES",
-    "PRODUCT_ROLE",
     "Attempt",
     "Audit",
     "AuditAppendOnlyError",

@@ -1,7 +1,11 @@
-"""角色占位。本产品方向不实现 LDAP，也不实现多角色 RBAC。
+"""LDAP 组到 RBAC 角色的映射骨架。
 
-角色固定为 developer。RoleMapping 表保留为未接线的骨架，本切片不读取它。
-触发运行的默认 actor 使用 PRODUCT_ROLE。
+锁定约束（只注释，不实现鉴权）：
+- 身份来源为 LDAP，授权为 RBAC。
+- 固定四个角色：viewer、operator、developer、admin。
+  原先的 editor 改名为 developer。不要增减，也不要收成单一角色。
+- 另有唯一本地管理员账号，不走 LDAP，也不在本表维护。
+  见配置 LOCAL_ADMIN_USERNAME。
 """
 
 from __future__ import annotations
@@ -15,17 +19,16 @@ from app.models.base import Base, TimestampMixin, enum_column
 
 
 class RoleName(str, enum.Enum):
+    VIEWER = "viewer"
+    OPERATOR = "operator"
     DEVELOPER = "developer"
-
-
-# 产品方向唯一角色。不是从 LDAP 映射出来的。
-PRODUCT_ROLE = RoleName.DEVELOPER.value
+    ADMIN = "admin"
 
 
 class RoleMapping(Base, TimestampMixin):
     __tablename__ = "role_mappings"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    # 未使用。本切片不接 LDAP 组。
+    # LDAP 组名或组 DN。鉴权未实现，本切片不读取这张表。
     ldap_group: Mapped[str] = mapped_column(String(512), unique=True, nullable=False)
     role: Mapped[RoleName] = mapped_column(enum_column(RoleName), nullable=False)
