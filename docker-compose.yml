@@ -1,0 +1,55 @@
+# Docker Desktop: docker compose up --build
+# No nginx service. docs/nginx.example.conf stays outside this stack.
+
+services:
+  api:
+    build:
+      context: ./backend
+    init: true
+    ports:
+      - "8765:8765"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-sqlite:///./data/task_orchestrator.db}
+      CREDENTIAL_KEY: ${CREDENTIAL_KEY:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:43123,http://localhost:43123}
+      LOG_DIR: ${LOG_DIR:-logs}
+      API_HOST: 0.0.0.0
+      API_PORT: "8765"
+    volumes:
+      - sqlite-data:/app/data
+      - attempt-logs:/app/logs
+
+  worker:
+    build:
+      context: ./backend
+    init: true
+    command: ["python", "-m", "app.worker"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-sqlite:///./data/task_orchestrator.db}
+      CREDENTIAL_KEY: ${CREDENTIAL_KEY:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:43123,http://localhost:43123}
+      LOG_DIR: ${LOG_DIR:-logs}
+    volumes:
+      - sqlite-data:/app/data
+      - attempt-logs:/app/logs
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://127.0.0.1:8765}
+    init: true
+    ports:
+      - "43123:43123"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  sqlite-data:
+  attempt-logs:
