@@ -1,8 +1,8 @@
 """Worker loop. Separate process, no Celery.
 
 Each poll claims at most one queued run and moves it to running, then executes
-``bash`` and ``sql_execute`` attempts in topological order. ssh, timedelta, and
-python are not executed. An empty graph stays running.
+``bash``, ``sql_execute``, ``ssh``, and ``python`` attempts in topological
+order. timedelta is not executed. An empty graph stays running.
 
 The claim lock is ``app.services.job_claim``. It is not the API single_run
 trigger lock: this process does not return 409 and does not write
