@@ -1,6 +1,6 @@
 """Wait on a command started in its own session and kill that process group.
 
-bash, python, and ssh share this wait. Cancel and timeout both signal the
+bash, python, ssh, and timedelta share this wait. Cancel and timeout both signal the
 group, not only the direct child.
 """
 
