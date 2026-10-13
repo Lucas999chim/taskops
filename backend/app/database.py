@@ -40,6 +40,16 @@ _AUDIT_GUARD_SQL = (
     """,
 )
 
+# Allows the UPDATE that sets read_only from 0 to 1. Later updates abort.
+_ATTEMPT_GUARD_SQL = """
+CREATE TRIGGER IF NOT EXISTS attempts_readonly_no_update
+BEFORE UPDATE ON attempts
+WHEN OLD.read_only = 1
+BEGIN
+    SELECT RAISE(ABORT, 'attempt is read-only');
+END
+"""
+
 
 def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
     cursor = dbapi_connection.cursor()
@@ -174,5 +184,25 @@ def init_db() -> None:
     Base.metadata.create_all(bind=engine)
     if url.startswith("sqlite"):
         with engine.begin() as connection:
+            _ensure_attempt_read_only(connection)
             for statement in _AUDIT_GUARD_SQL:
                 connection.execute(text(statement))
+            connection.execute(text(_ATTEMPT_GUARD_SQL))
+
+
+def _ensure_attempt_read_only(connection: Connection) -> None:
+    """Add ``attempts.read_only`` on databases created before Clear execution."""
+    tables = {
+        row[0]
+        for row in connection.execute(
+            text("SELECT name FROM sqlite_master WHERE type = 'table'")
+        )
+    }
+    if "attempts" not in tables:
+        return
+    columns = {row[1] for row in connection.execute(text("PRAGMA table_info(attempts)"))}
+    if "read_only" in columns:
+        return
+    connection.execute(
+        text("ALTER TABLE attempts ADD COLUMN read_only BOOLEAN NOT NULL DEFAULT 0")
+    )

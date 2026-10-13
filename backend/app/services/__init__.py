@@ -6,4 +6,5 @@ Two locks stay separate:
   append-only ``trigger_rejected`` audit and raises ``SingleRunConflict``.
 - ``claim_next_job`` is the worker job-claim lock. It moves one queued run to
   running. It does not read ``single_run`` and does not write ``trigger_rejected``.
+- ``clear_run`` reopens one terminal run on the same id. It is not either lock.
 """

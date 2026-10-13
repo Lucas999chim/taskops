@@ -2,7 +2,7 @@
 
 Skeleton for a JDBC task orchestration platform. It has a FastAPI process, a separate worker process, and a Next.js shell.
 
-This slice implements the run lifecycle and the `single_run` trigger lock. LDAP, the React Flow canvas, operator execution, and Clear's cascade engine are still stubs.
+This slice executes Clear on an existing run. LDAP, the React Flow canvas, and operator execution are still stubs.
 
 SQLite is the database. There is no Celery.
 
@@ -103,9 +103,13 @@ Roles stay four values: `viewer`, `operator`, `developer`, and `admin`. The name
 
 Audit rows are insert-only. ORM events and SQLite triggers reject `UPDATE` and `DELETE`.
 
-`pass_output_to_downstream` still defaults to false. The field is stored and not acted on.
+`pass_output_to_downstream` still defaults to false. Clear does not read it and does not run operators.
 
-Clear is refused while status is `queued` or `running`. The dialog defaults to cascading downstream, and that choice can be turned off. The confirm text must be exactly `我知晓无自动回滚，确认`. The cascade engine itself is not implemented.
+Clear is refused while status is `queued` or `running`. The dialog defaults to cascading downstream, and that choice can be turned off. The confirm text must be exactly `我知晓无自动回滚，确认`.
+
+`POST /runs/{id}/clear` keeps the same `run_id`. It marks every current attempt read-only, appends new `queued` attempts, and reopens the run to `queued` so the worker claim lock can take it. `transition_run` still cannot move a terminal status back to `queued`. Old attempts keep the status they had; ORM events and a SQLite trigger reject later updates. The audit action is `clear`. A refused clear commits `clear_rejected` and leaves the run unchanged.
+
+The cascade walks `nodes[].id` and edge `source` / `target` on that run's dag version. With the switch on (the default), the start node and every topological descendant are re-attempted. The switch off re-attempts only the start. Omit `node_id` and the start is every root. A cycle, a missing endpoint, or a graph with nodes but no root rejects the whole clear.
 
 ## Exercise
 
@@ -114,9 +118,10 @@ From `backend/` with the virtualenv active:
 ```bash
 pytest
 python scripts/exercise_single_run.py
+python scripts/exercise_clear.py
 ```
 
-`exercise_single_run.py` prints the happy path and the 409 conflict against a temporary database.
+`exercise_single_run.py` prints the happy path and the 409 conflict against a temporary database. `exercise_clear.py` prints a cascaded clear, a confirm-text refusal, a queued refusal, and a cycle that rejects the whole clear.
 
 Against a live API on port 8765, with an empty database so the first dag and run are id 1:
 
@@ -151,13 +156,22 @@ curl -s http://127.0.0.1:8765/audits
 
 The worker moves run 1 to `running`. Complete moves it to `success`. A later trigger is accepted. `GET /audits` includes `trigger_rejected` from the conflict. There is no update or delete route for audits.
 
+Clear that finished run, cascading downstream by default:
+
+```bash
+curl -s -X POST http://127.0.0.1:8765/runs/1/clear \
+  -H 'content-type: application/json' \
+  -d '{"confirm_text":"我知晓无自动回滚，确认","cascade":true}'
+```
+
+The response keeps run id 1 and moves it back to `queued`. With the empty version above, the original attempt stays read-only at `success` and a new queued attempt is appended on the same run. A version that has nodes re-attempts those nodes in topological order; `{"cascade":false}` re-attempts only the roots. A version whose edges cycle responds `400` with `downstream_traversal_failed`, writes `clear_rejected`, and does not change the run.
+
 ## Still stubbed
 
 - LDAP and login. The four roles stay `viewer`, `operator`, `developer`, and `admin`, plus `LOCAL_ADMIN_USERNAME`.
 - React Flow canvas editing.
 - Operators: `sql_execute`, `ssh`, `bash`, `timedelta`, `python`.
 - Log files. The attempt stores `logs/{dag_id}/{run_id}/{attempt_id}.log` and does not create that file.
-- Clear cascade execution. The admission rules and the dialog copy are in place; nothing is cleared.
 
 ## Nginx
 

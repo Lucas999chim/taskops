@@ -1,8 +1,8 @@
-"""Clear admission rules. This does not cascade or delete runs.
+"""Clear admission rules.
 
 Clear is refused while status is queued or running. The dialog defaults to
 cascading downstream, and the caller may turn that off. The confirm text must
-match ``CLEAR_CONFIRM_TEXT`` exactly. Executing the cascade is out of scope.
+match ``CLEAR_CONFIRM_TEXT`` exactly. Execution lives in ``app.services.clear``.
 """
 
 from __future__ import annotations
