@@ -12,6 +12,8 @@ from app.models.audit import Audit
 
 TRIGGER = "trigger"
 TRIGGER_REJECTED = "trigger_rejected"
+CLEAR = "clear"
+CLEAR_REJECTED = "clear_rejected"
 
 
 def append_audit(

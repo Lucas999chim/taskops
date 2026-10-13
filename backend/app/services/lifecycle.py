@@ -1,8 +1,10 @@
 """Run / Attempt status transitions.
 
-Attempt.status is updated in the same transaction as Run.status. Success and
+Writable Attempt rows are updated in the same transaction as Run.status.
+Attempts that Clear marked read-only keep their historical status. Success and
 failure are only reachable from running. Cancel is also allowed from queued so
 a single_run occupancy can be released before a worker claims the run.
+Reopening a terminal run is not a transition; that is ``app.services.clear``.
 """
 
 from __future__ import annotations
@@ -73,7 +75,9 @@ def transition_run(session: Session, run: Run, target: RunStatus) -> Run:
     if result.rowcount != 1:
         raise InvalidTransition(current, target, lost_update=True)
     attempt_result = session.execute(
-        update(Attempt).where(Attempt.run_id == run.id).values(status=target)
+        update(Attempt)
+        .where(Attempt.run_id == run.id, Attempt.read_only.is_(False))
+        .values(status=target)
     )
     if attempt_result.rowcount < 1:
         raise InvalidTransition(current, target)
@@ -95,7 +99,14 @@ def load_attempts(session: Session, run_id: int) -> list[Attempt]:
 
 
 def attempts_match_run(session: Session, run: Run) -> bool:
-    attempts = load_attempts(session, run.id)
+    """Writable attempts share the run status. Read-only history does not."""
+    attempts = list(
+        session.scalars(
+            select(Attempt)
+            .where(Attempt.run_id == run.id, Attempt.read_only.is_(False))
+            .order_by(Attempt.id.asc())
+        ).all()
+    )
     if not attempts:
         return False
     expected = as_status(run.status)
