@@ -1,9 +1,23 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Alert, App, Button, Descriptions, Input, Modal, Switch, Table, Tag, Typography } from "antd";
+import {
+  Alert,
+  App,
+  Breadcrumb,
+  Button,
+  Descriptions,
+  Drawer,
+  Empty,
+  Select,
+  Space,
+  Table,
+  Tag,
+  Typography,
+  theme,
+} from "antd";
 import type { TableColumnsType } from "antd";
-import { PageHeader } from "@/components/PageHeader";
+import Link from "next/link";
 
 const CLEAR_CONFIRM_TEXT = "我知晓无自动回滚，确认";
 const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8765";
@@ -27,8 +41,12 @@ type AttemptRow = {
 
 type RunBody = {
   id: number;
+  dag_id: number;
   status: string;
   triggered_by: string | null;
+  created_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
   attempts: AttemptRow[];
 };
 
@@ -45,21 +63,17 @@ function StatusTag({ status }: { status: string }) {
 }
 
 export function RunDetailView({ runId }: { runId: string }) {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
+  const { token } = theme.useToken();
   const [run, setRun] = useState<RunBody | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
-  const [cascade, setCascade] = useState(true);
-  const [confirmText, setConfirmText] = useState("");
-  const [confirmError, setConfirmError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [logAttemptId, setLogAttemptId] = useState<number | null>(null);
   const [logText, setLogText] = useState("");
   const [logOffset, setLogOffset] = useState(0);
   const [logEof, setLogEof] = useState(false);
   const [logLoading, setLogLoading] = useState(false);
   const [logError, setLogError] = useState<string | null>(null);
-  const [downloadingId, setDownloadingId] = useState<number | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const attemptsRef = useRef<AttemptRow[]>([]);
   const logBodyRef = useRef<HTMLPreElement>(null);
@@ -172,239 +186,263 @@ export function RunDetailView({ runId }: { runId: string }) {
     if (node) node.scrollTop = node.scrollHeight;
   }, [logText]);
 
-  function openLog(row: AttemptRow) {
-    setLogAttemptId(row.id);
+  function openLog(attemptId: number | null) {
+    setDrawerOpen(true);
+    setLogAttemptId(attemptId);
     setLogText("");
     setLogOffset(0);
     setLogEof(false);
     setLogError(null);
-    setLogLoading(true);
+    setLogLoading(attemptId !== null);
   }
 
-  async function downloadLog(attemptId: number) {
-    setDownloadingId(attemptId);
-    try {
-      const response = await fetch(
-        `${apiBase}/runs/${runId}/attempts/${attemptId}/log?download=true`,
-      );
-      if (!response.ok) {
-        const body: unknown = await response.json().catch(() => null);
-        message.error(explainFailure(body, response.status));
-        return;
-      }
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `${attemptId}.log`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
-    } catch (error: unknown) {
-      message.error(error instanceof Error ? error.message : "下载失败");
-    } finally {
-      setDownloadingId(null);
-    }
+  function closeLog() {
+    setDrawerOpen(false);
+    setLogAttemptId(null);
   }
 
   const attemptColumns: TableColumnsType<AttemptRow> = [
-    { title: "Attempt", dataIndex: "id" },
+    { title: "#", dataIndex: "id", width: 72 },
     { title: "节点", dataIndex: "node_id", render: (value: string | null) => value ?? "—" },
     { title: "算子", dataIndex: "operator", render: (value: string | null) => value ?? "—" },
-    { title: "次数", dataIndex: "attempt_number" },
     {
-      title: "Attempt 状态",
+      title: "状态",
       dataIndex: "status",
       render: (value: string) => <StatusTag status={value} />,
     },
     {
-      title: "历史",
-      dataIndex: "read_only",
-      render: (value: boolean) => (value ? "只读" : "当前"),
+      title: "起止",
+      key: "span",
+      render: () => "—",
+    },
+    {
+      title: "耗时",
+      key: "duration",
+      render: () => "—",
     },
     {
       title: "日志",
-      dataIndex: "log_path",
-      render: (_value: string | null, row: AttemptRow) => (
-        <span style={{ display: "inline-flex", gap: 8 }}>
-          <Button size="small" onClick={() => openLog(row)}>
-            查看
-          </Button>
-          <Button size="small" onClick={() => void downloadLog(row.id)} loading={downloadingId === row.id}>
-            下载
-          </Button>
-        </span>
+      key: "log",
+      render: (_value: unknown, row: AttemptRow) => (
+        <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => openLog(row.id)}>
+          日志
+        </Button>
       ),
     },
   ];
 
   const clearBlocked = run?.status === "queued" || run?.status === "running";
+  const taskLabel = run ? `任务 ${run.dag_id}` : "任务";
+  const attempts = run?.attempts ?? [];
+  const logEmpty = !logLoading && !logError && logText === "";
 
-  function openClear() {
-    if (clearBlocked) return;
-    setCascade(true);
-    setConfirmText("");
-    setConfirmError(null);
-    setOpen(true);
+  async function performClear() {
+    const response = await fetch(`${apiBase}/runs/${runId}/clear`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ confirm_text: CLEAR_CONFIRM_TEXT, cascade: true }),
+    });
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      const text = explainFailure(body, response.status);
+      message.error(text);
+      throw new Error(text);
+    }
+    setRun(body as RunBody);
+    setReloadToken((value) => value + 1);
+    message.success("Clear 已执行");
   }
 
-  async function submitClear() {
-    if (confirmText !== CLEAR_CONFIRM_TEXT) {
-      setConfirmError("确认文案必须完全等于「我知晓无自动回滚，确认」。");
-      return;
-    }
-    setSubmitting(true);
-    setConfirmError(null);
-    try {
-      const response = await fetch(`${apiBase}/runs/${runId}/clear`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ confirm_text: confirmText, cascade }),
-      });
-      const body: unknown = await response.json().catch(() => null);
-      if (!response.ok) {
-        const text = explainFailure(body, response.status);
-        setConfirmError(text);
-        message.error(text);
-        return;
-      }
-      setRun(body as RunBody);
-      setReloadToken((value) => value + 1);
-      setOpen(false);
-      message.success(
-        `Clear 已执行，运行仍是 ${runId}。级联下游：${cascade ? "开启" : "关闭"}。`,
-      );
-    } catch (error: unknown) {
-      const text = error instanceof Error ? error.message : "请求失败";
-      setConfirmError(text);
-      message.error(text);
-    } finally {
-      setSubmitting(false);
-    }
+  function confirmClear() {
+    modal.confirm({
+      title: "清除此运行记录？",
+      content: "将删除本运行及 Attempt 数据，且不可恢复。",
+      okText: "Clear",
+      cancelText: "取消",
+      okButtonProps: { danger: true },
+      onOk: () => performClear(),
+    });
   }
 
   return (
     <>
-      <PageHeader
-        title={`运行 ${runId}`}
-        description="Worker 按拓扑执行 bash、sql_execute、ssh、python 和 timedelta。排队或运行中时，Attempt 状态会自动刷新。"
-      />
-      <Descriptions
-        bordered
-        column={1}
-        style={{ marginBottom: 16 }}
+      <Breadcrumb
+        style={{ marginBottom: 12 }}
         items={[
-          {
-            key: "status",
-            label: "状态",
-            children: run ? <StatusTag status={run.status} /> : loadError ? loadError : "正在读取运行",
-          },
-          {
-            key: "lifecycle",
-            label: "生命周期",
-            children: "queued → running → success | failed | cancelled。Clear 把终态重新放回 queued。",
-          },
-          {
-            key: "actor",
-            label: "触发人",
-            children: run?.triggered_by ?? "—",
-          },
+          { title: <Link href="/tasks">任务</Link> },
+          { title: taskLabel },
+          { title: `运行 ${runId}` },
         ]}
       />
-      <Table<AttemptRow>
-        style={{ marginBottom: 16 }}
-        rowKey="id"
-        columns={attemptColumns}
-        dataSource={run?.attempts ?? []}
-        pagination={false}
-        locale={{ emptyText: loadError ?? "还没有 Attempt" }}
-      />
-      <Alert
-        type="warning"
-        showIcon
-        title="Clear"
-        description="状态为 queued 或 running 时拒绝。级联下游默认开启，可以关掉。确认文案必须完全是「我知晓无自动回滚，确认」。没有自动回滚。"
-      />
-      <Button
-        style={{ marginTop: 12 }}
-        onClick={openClear}
-        disabled={clearBlocked}
-        title={clearBlocked ? "排队或运行中不能 Clear" : undefined}
-      >
-        Clear
-      </Button>
-      <Modal
-        title="Clear"
-        open={open}
-        okText="确认"
-        cancelText="取消"
-        confirmLoading={submitting}
-        onCancel={() => {
-          if (!submitting) setOpen(false);
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+          marginBottom: 16,
         }}
-        onOk={submitClear}
       >
-        <Typography.Paragraph>
-          确认后会在同一个 run_id 上追加 Attempt。旧 Attempt 变为只读，不会自动回滚。
-        </Typography.Paragraph>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
-          <Switch checked={cascade} onChange={setCascade} aria-label="级联下游" />
-          <span>级联下游</span>
-        </div>
-        <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
-          默认开启。关掉后只重新尝试起始节点，不走到下游。
-        </Typography.Paragraph>
-        <Input
-          aria-label="Clear 确认文案"
-          value={confirmText}
-          placeholder={CLEAR_CONFIRM_TEXT}
-          status={confirmError ? "error" : undefined}
-          onChange={(event) => {
-            setConfirmText(event.target.value);
-            setConfirmError(null);
-          }}
+        <Space size={12} align="center">
+          <Typography.Title
+            level={4}
+            style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
+          >
+            {`运行 ${runId}`}
+          </Typography.Title>
+          {run ? <StatusTag status={run.status} /> : null}
+        </Space>
+        <Space size={12}>
+          <Button onClick={() => openLog(attempts.at(-1)?.id ?? null)}>查看日志</Button>
+          <Button danger type="primary" disabled={clearBlocked} onClick={confirmClear}>
+            Clear
+          </Button>
+        </Space>
+      </div>
+      {loadError ? (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 16 }}
+          title="运行加载失败"
+          description={loadError}
+          action={
+            <Button size="small" onClick={() => setReloadToken((value) => value + 1)}>
+              重试
+            </Button>
+          }
         />
-        {confirmError ? (
-          <Typography.Text type="danger">{confirmError}</Typography.Text>
+      ) : null}
+      <div
+        style={{
+          background: "#FFFFFF",
+          border: "1px solid #E5E7EB",
+          borderRadius: 8,
+          padding: 20,
+          marginBottom: 16,
+        }}
+      >
+        <Descriptions
+          size="small"
+          column={3}
+          items={[
+            { key: "id", label: "ID", children: run ? String(run.id) : runId },
+            { key: "task", label: "任务", children: run ? taskLabel : "—" },
+            { key: "actor", label: "触发", children: run?.triggered_by ?? "—" },
+            {
+              key: "span",
+              label: "起止",
+              children: formatRange(run?.started_at ?? null, run?.finished_at ?? null),
+            },
+            {
+              key: "duration",
+              label: "耗时",
+              children: formatDuration(run?.started_at ?? null, run?.finished_at ?? null),
+            },
+            { key: "attempts", label: "Attempt", children: run ? String(attempts.length) : "—" },
+          ]}
+        />
+      </div>
+      <div
+        style={{
+          background: "#FFFFFF",
+          border: "1px solid #E5E7EB",
+          borderRadius: 8,
+          overflow: "hidden",
+        }}
+      >
+        <Table<AttemptRow>
+          size="middle"
+          rowKey="id"
+          columns={attemptColumns}
+          dataSource={attempts}
+          pagination={false}
+          locale={{ emptyText: loadError ?? "还没有 Attempt" }}
+        />
+      </div>
+      <Drawer
+        title="日志"
+        width={480}
+        open={drawerOpen}
+        onClose={closeLog}
+        styles={{ body: { background: "#FFFFFF" } }}
+      >
+        <Select
+          style={{ width: "100%", marginBottom: 12 }}
+          placeholder="选择 Attempt"
+          value={logAttemptId ?? undefined}
+          disabled={attempts.length === 0}
+          options={attempts.map((row) => ({
+            value: row.id,
+            label: attemptLabel(row),
+          }))}
+          onChange={(value) => openLog(value)}
+        />
+        {logError ? (
+          <Alert type="error" showIcon style={{ marginBottom: 12 }} title={logError} />
         ) : null}
-      </Modal>
-      <Modal
-        title={logAttemptId === null ? "日志" : `Attempt ${logAttemptId} 日志`}
-        open={logAttemptId !== null}
-        width={720}
-        onCancel={() => setLogAttemptId(null)}
-        footer={[
-          <Button key="close" onClick={() => setLogAttemptId(null)}>
-            关闭
-          </Button>,
-          <Button
-            key="download"
-            type="primary"
-            disabled={logAttemptId === null}
-            loading={downloadingId === logAttemptId}
-            onClick={() => {
-              if (logAttemptId !== null) void downloadLog(logAttemptId);
+        {logEmpty ? (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无日志" />
+        ) : (
+          <pre
+            ref={logBodyRef}
+            style={{
+              margin: 0,
+              minHeight: 240,
+              maxHeight: "calc(100vh - 220px)",
+              overflow: "auto",
+              padding: 16,
+              borderRadius: 8,
+              background: "#F3F4F6",
+              color: "#1F2937",
+              fontFamily: token.fontFamilyCode,
+              fontSize: 12,
+              lineHeight: "20px",
+              whiteSpace: "pre-wrap",
             }}
           >
-            下载
-          </Button>,
-        ]}
-      >
-        <Typography.Paragraph type="secondary">
-          {logEof
-            ? `已按字节 offset 读到当前末尾（${logOffset} 字节）。运行中的 Attempt 会继续读取新增内容。`
-            : `正在按字节 offset 续读（已读 ${logOffset} 字节），不会重新请求已读内容。`}
-        </Typography.Paragraph>
-        <pre
-          ref={logBodyRef}
-          style={{ whiteSpace: "pre-wrap", margin: 0, maxHeight: 360, overflow: "auto" }}
-        >
-          {logError ?? (logLoading && logText === "" ? "正在读取日志" : logText === "" ? "日志还是空的。" : logText)}
-        </pre>
-      </Modal>
+            {logLoading && logText === "" ? "正在读取日志" : logText}
+          </pre>
+        )}
+        {logEof && logText !== "" ? (
+          <Typography.Paragraph type="secondary" style={{ margin: "12px 0 0", fontSize: 12 }}>
+            {`已读到当前末尾（${logOffset} 字节）。`}
+          </Typography.Paragraph>
+        ) : null}
+      </Drawer>
     </>
   );
+}
+
+function attemptLabel(row: AttemptRow): string {
+  const operator = row.operator ? ` · ${row.operator}` : "";
+  const node = row.node_id ? ` · ${row.node_id}` : "";
+  return `#${row.id}${operator}${node}`;
+}
+
+function formatRange(start: string | null, end: string | null): string {
+  if (!start && !end) return "—";
+  return `${formatTime(start)} – ${formatTime(end)}`;
+}
+
+function formatTime(value: string | null): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function formatDuration(start: string | null, end: string | null): string {
+  if (!start || !end) return "—";
+  const ms = new Date(end).getTime() - new Date(start).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  if (ms < 1000) return `${ms} ms`;
+  const seconds = ms / 1000;
+  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)} 秒`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+  return `${minutes} 分 ${rest} 秒`;
 }
 
 function parseLogChunk(
@@ -422,7 +460,7 @@ function parseLogChunk(
 
 function explainFailure(body: unknown, status: number): string {
   if (!body || typeof body !== "object" || !("detail" in body)) {
-    return `Clear 失败（${status}）`;
+    return `请求失败（${status}）`;
   }
   const detail = (body as { detail: unknown }).detail;
   if (typeof detail === "string") return detail;
@@ -435,5 +473,5 @@ function explainFailure(body: unknown, status: number): string {
     }
     return text;
   }
-  return `Clear 失败（${status}）`;
+  return `请求失败（${status}）`;
 }
