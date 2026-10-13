@@ -185,6 +185,7 @@ def init_db() -> None:
     if url.startswith("sqlite"):
         with engine.begin() as connection:
             _ensure_attempt_read_only(connection)
+            _ensure_password_ciphertext(connection)
             for statement in _AUDIT_GUARD_SQL:
                 connection.execute(text(statement))
             connection.execute(text(_ATTEMPT_GUARD_SQL))
@@ -206,3 +207,21 @@ def _ensure_attempt_read_only(connection: Connection) -> None:
     connection.execute(
         text("ALTER TABLE attempts ADD COLUMN read_only BOOLEAN NOT NULL DEFAULT 0")
     )
+
+
+def _ensure_password_ciphertext(connection: Connection) -> None:
+    """Add ``data_sources.password_ciphertext`` on databases created before it."""
+    tables = {
+        row[0]
+        for row in connection.execute(
+            text("SELECT name FROM sqlite_master WHERE type = 'table'")
+        )
+    }
+    if "data_sources" not in tables:
+        return
+    columns = {
+        row[1] for row in connection.execute(text("PRAGMA table_info(data_sources)"))
+    }
+    if "password_ciphertext" in columns:
+        return
+    connection.execute(text("ALTER TABLE data_sources ADD COLUMN password_ciphertext TEXT"))

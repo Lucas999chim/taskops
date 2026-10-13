@@ -14,6 +14,7 @@ TRIGGER = "trigger"
 TRIGGER_REJECTED = "trigger_rejected"
 CLEAR = "clear"
 CLEAR_REJECTED = "clear_rejected"
+EXECUTE = "execute"
 
 
 def append_audit(

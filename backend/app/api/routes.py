@@ -21,14 +21,25 @@ from app.errors import (
     RunNotFound,
     SingleRunConflict,
 )
+from app.models.attempt import Attempt
 from app.models.audit import Audit
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
+from app.models.data_source import DataSource
 from app.models.run import Run, RunStatus
-from app.schemas import ClearCreate, CompleteCreate, DagCreate, DagVersionCreate, TriggerCreate
+from app.schemas import (
+    ClearCreate,
+    CompleteCreate,
+    DagCreate,
+    DagVersionCreate,
+    DataSourceCreate,
+    TriggerCreate,
+)
 from app.services.clear import clear_run
 from app.services.lifecycle import load_attempts, transition_run
-from app.services.serialization import audit_payload, run_payload
+from app.services.logs import read_log_text
+from app.services.secrets import encrypt_secret
+from app.services.serialization import audit_payload, data_source_payload, run_payload
 from app.services.trigger import trigger_dag
 
 router = APIRouter()
@@ -95,6 +106,33 @@ def trigger_dag_route(dag_id: int, body: TriggerCreate) -> dict:
         ) from None
 
 
+@router.post("/data-sources", status_code=201)
+def create_data_source(
+    body: DataSourceCreate,
+    session: Session = Depends(get_db),
+) -> dict:
+    row = DataSource(
+        name=body.name,
+        jdbc_url=body.jdbc_url,
+        driver=body.driver,
+        username=body.username,
+        password_ref=None,
+        password_ciphertext=encrypt_secret(body.password) if body.password else None,
+    )
+    session.add(row)
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="data source name already exists") from None
+    return data_source_payload(row)
+
+
+@router.get("/data-sources")
+def list_data_sources(session: Session = Depends(get_db)) -> list[dict]:
+    rows = session.scalars(select(DataSource).order_by(DataSource.id.asc())).all()
+    return [data_source_payload(row) for row in rows]
+
+
 @router.get("/runs/{run_id}")
 def get_run(run_id: int, session: Session = Depends(get_db)) -> dict:
     run = session.get(Run, run_id)
@@ -144,6 +182,29 @@ def complete_run(
     session: Session = Depends(get_db),
 ) -> dict:
     return _transition(session, run_id, RunStatus(body.status))
+
+
+@router.get("/runs/{run_id}/attempts/{attempt_id}/log")
+def read_attempt_log(
+    run_id: int,
+    attempt_id: int,
+    offset: int | None = None,
+    session: Session = Depends(get_db),
+) -> dict:
+    """Return the attempt log. ``offset`` is accepted and not applied."""
+    run = session.get(Run, run_id)
+    attempt = session.get(Attempt, attempt_id)
+    if run is None or attempt is None or attempt.run_id != run.id:
+        raise HTTPException(status_code=404, detail="attempt not found")
+    content, truncated = read_log_text(run.dag_id, run.id, attempt.id)
+    return {
+        "attempt_id": attempt.id,
+        "log_path": attempt.log_path,
+        "content": content,
+        "truncated": truncated,
+        "offset": offset,
+        "offset_applied": False,
+    }
 
 
 @router.get("/audits")

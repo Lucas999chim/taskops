@@ -13,6 +13,7 @@ out/
 
 # Local runtime data
 backend/logs/
+backend/data/credential.key
 
 # Editor / OS
 .DS_Store

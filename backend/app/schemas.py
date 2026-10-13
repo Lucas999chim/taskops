@@ -38,6 +38,15 @@ class CompleteCreate(BaseModel):
     status: Literal["success", "failed"]
 
 
+class DataSourceCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    jdbc_url: str = Field(min_length=1, max_length=1024)
+    driver: str | None = Field(default=None, max_length=255)
+    username: str | None = Field(default=None, max_length=255)
+    # Accepted on write, encrypted before insert, never returned.
+    password: str | None = Field(default=None, max_length=1024)
+
+
 class ClearCreate(BaseModel):
     confirm_text: str
     cascade: bool = CLEAR_CASCADE_DEFAULT
