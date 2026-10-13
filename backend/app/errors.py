@@ -45,6 +45,16 @@ class DagVersionMissing(Exception):
         super().__init__(f"dag {dag_id} has no version")
 
 
+class ClearRejected(Exception):
+    """Clear refused the run. The caller must keep the audit row."""
+
+    def __init__(self, reason: str, *, status_code: int, cause: str | None = None) -> None:
+        self.reason = reason
+        self.status_code = status_code
+        self.cause = cause
+        super().__init__(reason)
+
+
 class RunNotFound(Exception):
     def __init__(self, run_id: int) -> None:
         self.run_id = run_id

@@ -1,7 +1,8 @@
-"""Dag trigger, run transitions, and append-only audit reads.
+"""Dag trigger, run transitions, Clear, and append-only audit reads.
 
 Trigger uses the single_run lock. Cancel and complete use the state machine.
-Neither path claims a queued run; that is the worker's job-claim lock.
+Clear reopens a terminal run on the same id. None of these paths claim a
+queued run; that is the worker's job-claim lock.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.errors import (
+    ClearRejected,
     DagNotFound,
     DagVersionMissing,
     InvalidTransition,
@@ -23,7 +25,8 @@ from app.models.audit import Audit
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
-from app.schemas import CompleteCreate, DagCreate, DagVersionCreate, TriggerCreate
+from app.schemas import ClearCreate, CompleteCreate, DagCreate, DagVersionCreate, TriggerCreate
+from app.services.clear import clear_run
 from app.services.lifecycle import load_attempts, transition_run
 from app.services.serialization import audit_payload, run_payload
 from app.services.trigger import trigger_dag
@@ -103,6 +106,35 @@ def get_run(run_id: int, session: Session = Depends(get_db)) -> dict:
 @router.post("/runs/{run_id}/cancel")
 def cancel_run(run_id: int, session: Session = Depends(get_db)) -> dict:
     return _transition(session, run_id, RunStatus.CANCELLED)
+
+
+@router.post("/runs/{run_id}/clear")
+def clear_run_route(run_id: int, body: ClearCreate) -> dict:
+    try:
+        return clear_run(
+            run_id=run_id,
+            confirm_text=body.confirm_text,
+            cascade=body.cascade,
+            node_id=body.node_id,
+            actor=body.actor,
+        )
+    except RunNotFound:
+        raise HTTPException(status_code=404, detail="run not found") from None
+    except ClearRejected as exc:
+        detail: dict[str, str] = {"message": "clear rejected", "reason": exc.reason}
+        if exc.cause is not None:
+            detail["cause"] = exc.cause
+        raise HTTPException(status_code=exc.status_code, detail=detail) from None
+    except InvalidTransition as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "clear rejected",
+                "reason": "lost_update",
+                "current": exc.current.value,
+                "target": exc.target.value,
+            },
+        ) from None
 
 
 @router.post("/runs/{run_id}/complete")

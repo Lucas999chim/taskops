@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from app.models.dag import DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM
+from app.models.run import CLEAR_CASCADE_DEFAULT
 
 
 class DagCreate(BaseModel):
@@ -35,3 +36,18 @@ class TriggerCreate(BaseModel):
 
 class CompleteCreate(BaseModel):
     status: Literal["success", "failed"]
+
+
+class ClearCreate(BaseModel):
+    confirm_text: str
+    cascade: bool = CLEAR_CASCADE_DEFAULT
+    node_id: str | None = None
+    actor: str = Field(default="developer", min_length=1, max_length=255)
+
+    @field_validator("actor")
+    @classmethod
+    def strip_actor(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("actor is required")
+        return stripped
