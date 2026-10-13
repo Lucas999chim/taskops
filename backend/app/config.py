@@ -1,7 +1,8 @@
-"""Environment settings for the scaffold.
+"""Environment settings.
 
 Authentication is not implemented. LOCAL_ADMIN_USERNAME only records the
 locked rule that there is a single local admin besides LDAP users.
+Roles stay viewer, operator, developer, and admin.
 """
 
 from __future__ import annotations

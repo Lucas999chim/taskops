@@ -1,0 +1,35 @@
+"""Append-only audit writes.
+
+Updates and deletes are rejected by ORM events and by SQLite triggers created
+in ``init_db``. This module only inserts.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy.orm import Session
+
+from app.models.audit import Audit
+
+TRIGGER = "trigger"
+TRIGGER_REJECTED = "trigger_rejected"
+
+
+def append_audit(
+    session: Session,
+    *,
+    actor: str,
+    action: str,
+    resource_type: str,
+    resource_id: str | None,
+    detail: dict | None = None,
+) -> Audit:
+    row = Audit(
+        actor=actor,
+        action=action,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        detail=detail,
+    )
+    session.add(row)
+    session.flush()
+    return row

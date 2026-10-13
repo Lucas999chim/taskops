@@ -22,7 +22,7 @@ export function LoginForm() {
           登录
         </Typography.Title>
         <Typography.Paragraph type="secondary">
-          LDAP 和唯一本地管理员都还没接入。提交表单只会说明这一点。
+          LDAP 和唯一本地管理员都还没接入。角色是 viewer、operator、developer、admin。
         </Typography.Paragraph>
         <Form
           layout="vertical"

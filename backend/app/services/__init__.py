@@ -1,0 +1,9 @@
+"""Run lifecycle services.
+
+Two locks stay separate:
+
+- ``trigger_dag`` is the user/API single_run lock. A conflict commits an
+  append-only ``trigger_rejected`` audit and raises ``SingleRunConflict``.
+- ``claim_next_job`` is the worker job-claim lock. It moves one queued run to
+  running. It does not read ``single_run`` and does not write ``trigger_rejected``.
+"""

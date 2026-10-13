@@ -13,15 +13,15 @@ type RoleRow = {
 };
 
 const columns: TableColumnsType<RoleRow> = [
-  { title: "角色占位名", dataIndex: "role" },
+  { title: "角色", dataIndex: "role" },
   { title: "说明", dataIndex: "note" },
 ];
 
 const roles: RoleRow[] = [
-  { key: "admin", role: "admin", note: "占位名，不是从 LDAP 读到的" },
-  { key: "developer", role: "developer", note: "占位名，数量锁定为四个" },
-  { key: "operator", role: "operator", note: "占位名，鉴权未实现" },
-  { key: "viewer", role: "viewer", note: "占位名，鉴权未实现" },
+  { key: "viewer", role: "viewer", note: "四个角色之一，鉴权未实现" },
+  { key: "operator", role: "operator", note: "四个角色之一，鉴权未实现" },
+  { key: "developer", role: "developer", note: "由原来的 editor 改名，不是唯一角色" },
+  { key: "admin", role: "admin", note: "四个角色之一，不是从 LDAP 读到的" },
 ];
 
 export function AdminView() {
@@ -29,10 +29,10 @@ export function AdminView() {
     <>
       <PageHeader
         title="管理"
-        description="LDAP + RBAC。四个角色，外加一个不走 LDAP 的本地管理员。"
+        description="LDAP + RBAC。四个角色：viewer、operator、developer、admin。另有一个不走 LDAP 的本地管理员。"
       />
       <StubNotice>
-        角色名可以在定稿时修改，但不能增减。本地管理员来自 LOCAL_ADMIN_USERNAME，不在角色映射表里。
+        角色固定为这四个，原先的 editor 已改名为 developer。不要增减。本地管理员来自 LOCAL_ADMIN_USERNAME，不在角色映射表里。鉴权未实现。
       </StubNotice>
       <Typography.Title level={5}>角色</Typography.Title>
       <Table<RoleRow>

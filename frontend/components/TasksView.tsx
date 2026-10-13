@@ -20,7 +20,7 @@ export function TasksView() {
         description="Dag 列表占位。某个任务的画布在 /tasks/{id}/design。"
       />
       <StubNotice>
-        列表没有接数据库。single_run 冲突时应返回 409 和占用信息；pass_output_to_downstream 默认关闭。
+        列表没有接数据库。触发接口在 single_run 冲突时返回 409 和占用信息；pass_output_to_downstream 默认关闭。
       </StubNotice>
       <Space style={{ marginBottom: 12 }} wrap>
         <Button type="primary" disabled>

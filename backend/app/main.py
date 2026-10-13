@@ -1,4 +1,4 @@
-"""FastAPI shell. Only the health check is wired."""
+"""FastAPI app: health check plus the run trigger slice."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.routes import router
 from app.config import get_settings
 from app.database import init_db
 
@@ -32,6 +33,7 @@ def create_app() -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    app.include_router(router)
     return app
 
 
