@@ -1,8 +1,8 @@
 """Worker loop. Separate process, no Celery.
 
-Each poll claims at most one queued run and moves it to running. Operators are
-not implemented, so a claimed run stays running until the API completes or
-cancels it.
+Each poll claims at most one queued run and moves it to running, then executes
+``bash`` and ``sql_execute`` attempts in topological order. ssh, timedelta, and
+python are not executed. An empty graph stays running.
 
 The claim lock is ``app.services.job_claim``. It is not the API single_run
 trigger lock: this process does not return 409 and does not write
@@ -17,6 +17,7 @@ import time
 
 from app.config import get_settings
 from app.database import init_db
+from app.services.execution import execute_claimed_run
 from app.services.job_claim import claim_next_job
 
 logger = logging.getLogger("task_orchestrator.worker")
@@ -24,7 +25,11 @@ logger = logging.getLogger("task_orchestrator.worker")
 
 def poll_once() -> int | None:
     init_db()
-    return claim_next_job()
+    claimed = claim_next_job()
+    if claimed is None:
+        return None
+    execute_claimed_run(claimed)
+    return claimed
 
 
 def run_loop() -> None:
@@ -40,10 +45,7 @@ def run_loop() -> None:
             if claimed is None:
                 logger.info("no queued run to claim")
             else:
-                logger.info(
-                    "claimed run %s -> running; operators are not implemented",
-                    claimed,
-                )
+                logger.info("claimed run %s", claimed)
             time.sleep(settings.worker_poll_interval_seconds)
         except Exception:
             logger.exception("worker loop failed; retrying")
@@ -62,10 +64,7 @@ def main(argv: list[str] | None = None) -> None:
             if claimed is None:
                 logger.info("no queued run to claim")
             else:
-                logger.info(
-                    "claimed run %s -> running; operators are not implemented",
-                    claimed,
-                )
+                logger.info("claimed run %s", claimed)
             return
         run_loop()
     except KeyboardInterrupt:

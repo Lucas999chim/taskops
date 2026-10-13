@@ -7,8 +7,8 @@
 - Clear 把已有 Attempt 标成 read_only。这些行保持原 status，禁止再 UPDATE。
   新的 Attempt 追加在同一个 run_id 下，从 queued 开始。
 - 日志路径固定为 logs/{dag_id}/{run_id}/{attempt_id}.log。
-  只写入该路径字符串，不创建、不写入日志文件。
-- node_id 可空：空图的运行没有节点。算子仍不执行。
+  worker 执行该 Attempt 时创建并写入这个文件。
+- node_id 可空：空图的运行没有节点，worker 不执行算子，运行保持 running。
 """
 
 from __future__ import annotations

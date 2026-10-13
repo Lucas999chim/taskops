@@ -2,7 +2,7 @@
 
 Skeleton for a JDBC task orchestration platform. It has a FastAPI process, a separate worker process, and a Next.js shell.
 
-This slice executes Clear on an existing run. LDAP, the React Flow canvas, and operator execution are still stubs.
+The worker executes `bash` and `sql_execute`. LDAP, the React Flow canvas, and the other operators are still stubs.
 
 SQLite is the database. There is no Celery.
 
@@ -42,11 +42,15 @@ In another shell, from `backend/` with the same virtualenv active:
 python -m app.worker
 ```
 
-Each poll claims at most one `queued` run and moves that run and its attempt to `running`. It then sleeps. On failure it logs and retries. Stop it with Ctrl+C.
+Each poll claims at most one `queued` run and moves that run and its current attempts to `running`. It then executes `bash` and `sql_execute` attempts in topological order and finishes the run as `success` or `failed`. On failure it logs and retries. Stop it with Ctrl+C.
 
-That claim is the worker job-claim lock. It is not the API `single_run` lock: the worker does not return 409 and does not write `trigger_rejected`. Operators are not implemented, so a claimed run stays `running` until `POST /runs/{id}/complete` or `POST /runs/{id}/cancel`.
+That claim is the worker job-claim lock. It is not the API `single_run` lock: the worker does not return 409 and does not write `trigger_rejected`.
 
-Claim once and exit:
+An empty graph has no operator work, so the claimed run stays `running` until `POST /runs/{id}/complete` or `POST /runs/{id}/cancel`. `ssh`, `timedelta`, and `python` are not executed: the attempt fails and downstream attempts are cancelled. `pass_output_to_downstream` still defaults to false. When it is true, output stays in the attempt log and is not forwarded.
+
+Cancel while a node is running kills that bash process group. A running `sql_execute` is interrupted on a best-effort, session-level basis.
+
+Claim once, execute, and exit:
 
 ```bash
 python -m app.worker --once
@@ -103,7 +107,7 @@ Roles stay four values: `viewer`, `operator`, `developer`, and `admin`. The name
 
 Audit rows are insert-only. ORM events and SQLite triggers reject `UPDATE` and `DELETE`.
 
-`pass_output_to_downstream` still defaults to false. Clear does not read it and does not run operators.
+`pass_output_to_downstream` still defaults to false. Clear does not read it and does not run operators. The worker does not forward output in this slice, including when the flag is true.
 
 Clear is refused while status is `queued` or `running`. The dialog defaults to cascading downstream, and that choice can be turned off. The confirm text must be exactly `我知晓无自动回滚，确认`.
 
@@ -119,9 +123,10 @@ From `backend/` with the virtualenv active:
 pytest
 python scripts/exercise_single_run.py
 python scripts/exercise_clear.py
+python scripts/exercise_operators.py
 ```
 
-`exercise_single_run.py` prints the happy path and the 409 conflict against a temporary database. `exercise_clear.py` prints a cascaded clear, a confirm-text refusal, a queued refusal, and a cycle that rejects the whole clear.
+`exercise_single_run.py` prints the happy path and the 409 conflict against a temporary database. `exercise_clear.py` prints a cascaded clear, a confirm-text refusal, a queued refusal, and a cycle that rejects the whole clear. `exercise_operators.py` prints a bash then sql_execute success, and a bash failure that cancels the downstream node.
 
 Against a live API on port 8765, with an empty database so the first dag and run are id 1:
 
@@ -166,12 +171,34 @@ curl -s -X POST http://127.0.0.1:8765/runs/1/clear \
 
 The response keeps run id 1 and moves it back to `queued`. With the empty version above, the original attempt stays read-only at `success` and a new queued attempt is appended on the same run. A version that has nodes re-attempts those nodes in topological order; `{"cascade":false}` re-attempts only the roots. A version whose edges cycle responds `400` with `downstream_traversal_failed`, writes `clear_rejected`, and does not change the run.
 
+## Operators
+
+A node looks like this:
+
+```json
+{
+  "id": "load",
+  "operator": "sql_execute",
+  "pass_output_to_downstream": false,
+  "config": {"data_source": "warehouse", "sql": "SELECT 1"}
+}
+```
+
+`bash` config is `{"command": "echo hello"}`. Optional `cwd`, `env`, and `timeout_seconds` apply to bash. `sql_execute` also accepts `timeout_seconds`. The data source is created with `POST /data-sources`. The password is encrypted with `CREDENTIAL_KEY` before it is stored. The API never returns it. Only the backend decrypts it, and only while opening the connection. Operators do not read the ciphertext or a plaintext password.
+
+This slice runs sqlite JDBC URLs (`jdbc:sqlite:/path/to.db`). Other drivers fail the attempt.
+
+The worker writes `logs/{dag_id}/{run_id}/{attempt_id}.log` for each executed attempt. `GET /runs/{id}/attempts/{attempt_id}/log` returns that file. `offset` is accepted and ignored.
+
+Trigger still records one run-level attempt. The worker appends one attempt per node when the graph has nodes and the run does not already have node attempts (Clear does that itself).
+
 ## Still stubbed
 
 - LDAP and login. The four roles stay `viewer`, `operator`, `developer`, and `admin`, plus `LOCAL_ADMIN_USERNAME`.
 - React Flow canvas editing.
-- Operators: `sql_execute`, `ssh`, `bash`, `timedelta`, `python`.
-- Log files. The attempt stores `logs/{dag_id}/{run_id}/{attempt_id}.log` and does not create that file.
+- Operators: `ssh`, `timedelta`, `python`.
+- Log paging. The log route ignores `offset`.
+- `pass_output_to_downstream=true`. Output is not forwarded.
 
 ## Nginx
 
