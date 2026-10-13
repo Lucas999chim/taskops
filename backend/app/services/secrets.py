@@ -1,7 +1,8 @@
-"""Encrypt DataSource passwords before they touch the database.
+"""Encrypt DataSource and Host secrets before they touch the database.
 
 Decryption stays in this module. ``app.services.credentials`` is the only
-caller that turns ciphertext into a connection. Operators do not import here.
+caller that turns ciphertext into a connection or an ssh launch. Operators
+do not import here.
 """
 
 from __future__ import annotations

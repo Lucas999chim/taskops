@@ -2,7 +2,7 @@
 
 Skeleton for a JDBC task orchestration platform. It has a FastAPI process, a separate worker process, and a Next.js shell.
 
-The worker executes `bash` and `sql_execute`. LDAP, the React Flow canvas, and the other operators are still stubs.
+The worker executes `bash`, `sql_execute`, `ssh`, and `python`. LDAP, the React Flow canvas, and `timedelta` are still stubs.
 
 SQLite is the database. There is no Celery.
 
@@ -42,13 +42,13 @@ In another shell, from `backend/` with the same virtualenv active:
 python -m app.worker
 ```
 
-Each poll claims at most one `queued` run and moves that run and its current attempts to `running`. It then executes `bash` and `sql_execute` attempts in topological order and finishes the run as `success` or `failed`. On failure it logs and retries. Stop it with Ctrl+C.
+Each poll claims at most one `queued` run and moves that run and its current attempts to `running`. It then executes `bash`, `sql_execute`, `ssh`, and `python` attempts in topological order and finishes the run as `success` or `failed`. On failure it logs and retries. Stop it with Ctrl+C.
 
 That claim is the worker job-claim lock. It is not the API `single_run` lock: the worker does not return 409 and does not write `trigger_rejected`.
 
-An empty graph has no operator work, so the claimed run stays `running` until `POST /runs/{id}/complete` or `POST /runs/{id}/cancel`. `ssh`, `timedelta`, and `python` are not executed: the attempt fails and downstream attempts are cancelled. `pass_output_to_downstream` still defaults to false. When it is true, output stays in the attempt log and is not forwarded.
+An empty graph has no operator work, so the claimed run stays `running` until `POST /runs/{id}/complete` or `POST /runs/{id}/cancel`. `timedelta` is not executed: the attempt fails and downstream attempts are cancelled. `pass_output_to_downstream` still defaults to false. When it is true, output stays in the attempt log and is not forwarded.
 
-Cancel while a node is running kills that bash process group. A running `sql_execute` is interrupted on a best-effort, session-level basis.
+Cancel while a node is running kills the bash, python, or ssh process group. A running `sql_execute` is interrupted on a best-effort, session-level basis.
 
 Claim once, execute, and exit:
 
@@ -126,7 +126,7 @@ python scripts/exercise_clear.py
 python scripts/exercise_operators.py
 ```
 
-`exercise_single_run.py` prints the happy path and the 409 conflict against a temporary database. `exercise_clear.py` prints a cascaded clear, a confirm-text refusal, a queued refusal, and a cycle that rejects the whole clear. `exercise_operators.py` prints a bash then sql_execute success, and a bash failure that cancels the downstream node.
+`exercise_single_run.py` prints the happy path and the 409 conflict against a temporary database. `exercise_clear.py` prints a cascaded clear, a confirm-text refusal, a queued refusal, and a cycle that rejects the whole clear. `exercise_operators.py` prints a bash then sql_execute success, a bash failure that cancels the downstream node, a python then ssh success, and a timedelta failure that cancels the downstream node.
 
 Against a live API on port 8765, with an empty database so the first dag and run are id 1:
 
@@ -188,6 +188,12 @@ A node looks like this:
 
 This slice runs sqlite JDBC URLs (`jdbc:sqlite:/path/to.db`). Other drivers fail the attempt.
 
+`python` config is `{"code": "print(1)"}`. That source is the whole program. `path`, `file`, `script`, `script_path`, and `filename` are refused. The worker starts a separate interpreter and writes the source to its stdin. Optional `cwd`, `env`, and `timeout_seconds` apply. Cancel kills the process group.
+
+`ssh` config is `{"host": "edge", "command": "echo hi"}`. `host` is a host name or id from `POST /hosts`. The password and private key are encrypted with `CREDENTIAL_KEY` before they are stored. The API never returns them. Only the backend decrypts them, and only while starting ssh. When both are stored, the private key is used. The ssh operator does not read the host row or the plaintext. Optional `timeout_seconds` applies. Cancel kills the ssh process group.
+
+`timedelta` still fails the attempt and does not sleep.
+
 The worker writes `logs/{dag_id}/{run_id}/{attempt_id}.log` for each executed attempt.
 
 `GET /runs/{id}/attempts/{attempt_id}/log?offset=0` continue-reads that file. `offset` is a byte index, not a line index. The JSON body is `content`, `next_offset`, and `eof`. `content` is the UTF-8 text of that slice. `next_offset` is the next byte index. `eof` is true when `next_offset` is at the current end of the file. A slice that is not at the end stops on a UTF-8 character boundary. The run detail log dialog polls `next_offset` and appends, so it does not re-read the prefix. While the attempt is still queued or running, the dialog keeps polling after `eof` in case the file grows.
@@ -200,7 +206,7 @@ Trigger still records one run-level attempt. The worker appends one attempt per 
 
 - LDAP and login. The four roles stay `viewer`, `operator`, `developer`, and `admin`, plus `LOCAL_ADMIN_USERNAME`.
 - React Flow canvas editing.
-- Operators: `ssh`, `timedelta`, `python`.
+- Operator: `timedelta`.
 - `pass_output_to_downstream=true`. Output is not forwarded.
 
 ## Nginx

@@ -208,30 +208,34 @@ def test_claim_alone_does_not_execute(client, tmp_path):
     assert len(body["attempts"]) == 1
 
 
-def test_unsupported_operators_fail_the_attempt(client):
+def test_timedelta_is_not_executed(client, tmp_path):
+    marker = tmp_path / "should-not-exist"
     dag_id = _version(
         client,
-        "unsupported",
+        "timedelta-stub",
         {
             "nodes": [
-                {"id": "remote", "operator": "ssh", "config": {"command": "echo hi"}},
-                {"id": "py", "operator": "python", "config": {"code": "print(1)"}},
                 {"id": "wait", "operator": "timedelta", "config": {"seconds": 1}},
+                {
+                    "id": "later",
+                    "operator": "bash",
+                    "config": {"command": f"echo ran > {marker}"},
+                },
             ],
-            "edges": [
-                {"source": "remote", "target": "py"},
-                {"source": "py", "target": "wait"},
-            ],
+            "edges": [{"source": "wait", "target": "later"}],
         },
     )
     run_id = _trigger(client, dag_id)["id"]
     assert poll_once() == run_id
     body = client.get(f"/runs/{run_id}").json()
     assert body["status"] == "failed"
-    by_node = {row["node_id"]: row["status"] for row in body["attempts"]}
-    assert by_node["remote"] == "failed"
-    assert by_node["py"] == "cancelled"
-    assert by_node["wait"] == "cancelled"
+    by_node = {row["node_id"]: row for row in body["attempts"]}
+    assert by_node["wait"]["status"] == "failed"
+    assert by_node["wait"]["operator"] == "timedelta"
+    assert by_node["later"]["status"] == "cancelled"
+    assert marker.exists() is False
+    log = client.get(f"/runs/{run_id}/attempts/{by_node['wait']['id']}/log").json()["content"]
+    assert "not executed" in log
 
 
 def test_sql_execute_decrypts_in_backend_and_hides_the_password(client, tmp_path):

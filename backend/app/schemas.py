@@ -47,6 +47,16 @@ class DataSourceCreate(BaseModel):
     password: str | None = Field(default=None, max_length=1024)
 
 
+class HostCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    hostname: str = Field(min_length=1, max_length=255)
+    port: int = Field(default=22, ge=1, le=65535)
+    username: str | None = Field(default=None, max_length=255)
+    # Accepted on write, encrypted before insert, never returned.
+    password: str | None = Field(default=None, max_length=8192)
+    private_key: str | None = Field(default=None, max_length=65536)
+
+
 class ClearCreate(BaseModel):
     confirm_text: str
     cascade: bool = CLEAR_CASCADE_DEFAULT

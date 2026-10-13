@@ -1,18 +1,28 @@
-"""Open a SQL connection from a DataSource row.
+"""Open a SQL connection or an ssh launch from a stored credential.
 
-The plaintext password exists only inside this module, long enough to open
-the connection. Callers receive a DB-API connection and never see the secret.
-Operators must not read ``DataSource`` credential columns.
+The plaintext password or private key exists only inside this module, long
+enough to open the connection or write a temp file. Callers receive a DB-API
+connection or an ``SshLaunch`` and never see the secret. Operators must not
+read ``DataSource`` or ``Host`` credential columns, and must not read
+plaintext off the launch.
 """
 
 from __future__ import annotations
 
+import os
+import shutil
 import sqlite3
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import BinaryIO
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.data_source import DataSource
+from app.models.host import Host
+from app.services.operators.process_group import kept_env
 from app.services.secrets import decrypt_secret
 
 
@@ -50,6 +60,187 @@ def _load(session: Session, ref: str | int) -> DataSource | None:
             return by_id
     name = str(ref)
     return session.scalar(select(DataSource).where(DataSource.name == name).limit(1))
+
+
+class HostNotFound(Exception):
+    def __init__(self, ref: str) -> None:
+        self.ref = ref
+        super().__init__("host not found")
+
+
+class HostCredentialMissing(Exception):
+    """The host has neither a password nor a private key."""
+
+
+class SshLaunch:
+    """How to start one ssh process.
+
+    ``hostname``, ``port``, and ``username`` are the connection coordinates.
+    The password and private key are not attributes. ``start`` may pass ssh a
+    temp identity path or an askpass program; it does not put the secret on
+    the process object.
+    """
+
+    def __init__(
+        self,
+        *,
+        hostname: str,
+        port: int,
+        username: str | None,
+        starter,
+        cleanup,
+    ) -> None:
+        self.hostname = hostname
+        self.port = port
+        self.username = username
+        self._starter = starter
+        self._cleanup = cleanup
+        self._closed = False
+
+    def start(self, command: str, stdout: BinaryIO) -> subprocess.Popen[bytes]:
+        return self._starter(command, stdout)
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._cleanup()
+
+
+def open_ssh_launch(session: Session, ref: str | int) -> SshLaunch:
+    """Decrypt the host secret and return a launch that can start ssh.
+
+    The secret is not returned. A private key is preferred when both a key
+    and a password are stored. The key or password is written into a 0700
+    temp directory and removed by ``SshLaunch.close``.
+    """
+    row = _load_host(session, ref)
+    if row is None or not row.hostname:
+        raise HostNotFound(str(ref))
+    private_key = (
+        decrypt_secret(row.private_key_ciphertext) if row.private_key_ciphertext else None
+    )
+    if private_key is not None and private_key.strip() == "":
+        private_key = None
+    # A key wins, so a stored password is not decrypted in that case.
+    password = None
+    if private_key is None and row.password_ciphertext:
+        password = decrypt_secret(row.password_ciphertext)
+        if password == "":
+            password = None
+    if private_key is None and password is None:
+        raise HostCredentialMissing
+
+    hostname = row.hostname
+    port = int(row.port)
+    username = row.username
+    directory = Path(tempfile.mkdtemp(prefix="to-ssh-"))
+    os.chmod(directory, 0o700)
+    known_hosts = directory / "known_hosts"
+    key_path: Path | None = None
+    askpass: Path | None = None
+    if private_key is not None:
+        key_path = directory / "id_key"
+        text = private_key if private_key.endswith("\n") else private_key + "\n"
+        key_path.write_text(text, encoding="utf-8")
+        os.chmod(key_path, 0o600)
+        private_key = None
+    else:
+        assert password is not None
+        secret_path = directory / "secret"
+        secret_path.write_text(password, encoding="utf-8")
+        os.chmod(secret_path, 0o600)
+        password = None
+        askpass = directory / "askpass"
+        askpass.write_text(
+            "#!/bin/sh\ncat " + _shell_quote(secret_path) + "\n",
+            encoding="utf-8",
+        )
+        os.chmod(askpass, 0o700)
+
+    def cleanup() -> None:
+        shutil.rmtree(directory, ignore_errors=True)
+
+    def starter(command: str, stdout: BinaryIO) -> subprocess.Popen[bytes]:
+        argv = [
+            "ssh",
+            "-F",
+            "/dev/null",
+            "-p",
+            str(port),
+            "-o",
+            "StrictHostKeyChecking=accept-new",
+            "-o",
+            f"UserKnownHostsFile={known_hosts}",
+            "-o",
+            "GlobalKnownHostsFile=/dev/null",
+            "-o",
+            "LogLevel=ERROR",
+        ]
+        env = kept_env()
+        if key_path is not None:
+            argv.extend(
+                [
+                    "-i",
+                    str(key_path),
+                    "-o",
+                    "IdentitiesOnly=yes",
+                    "-o",
+                    "BatchMode=yes",
+                ]
+            )
+        else:
+            assert askpass is not None
+            env["SSH_ASKPASS"] = str(askpass)
+            env["SSH_ASKPASS_REQUIRE"] = "force"
+            env["DISPLAY"] = "none"
+            argv.extend(
+                [
+                    "-o",
+                    "BatchMode=no",
+                    "-o",
+                    "PreferredAuthentications=password",
+                    "-o",
+                    "PubkeyAuthentication=no",
+                    "-o",
+                    "NumberOfPasswordPrompts=1",
+                    "-o",
+                    "KbdInteractiveAuthentication=no",
+                ]
+            )
+        target = f"{username}@{hostname}" if username else hostname
+        argv.append(target)
+        argv.append(command)
+        return subprocess.Popen(
+            argv,
+            stdout=stdout,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            env=env,
+            cwd=directory,
+            start_new_session=True,
+        )
+
+    return SshLaunch(
+        hostname=hostname,
+        port=port,
+        username=username,
+        starter=starter,
+        cleanup=cleanup,
+    )
+
+
+def _load_host(session: Session, ref: str | int) -> Host | None:
+    if isinstance(ref, int) or (isinstance(ref, str) and ref.isdigit()):
+        by_id = session.get(Host, int(ref))
+        if by_id is not None:
+            return by_id
+    name = str(ref)
+    return session.scalar(select(Host).where(Host.name == name).limit(1))
+
+
+def _shell_quote(path: Path) -> str:
+    return "'" + str(path).replace("'", "'\\''") + "'"
 
 
 def _sqlite_target(jdbc_url: str) -> str:

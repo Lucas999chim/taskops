@@ -1,4 +1,4 @@
-"""Execute bash and sql_execute attempts for a run the worker already claimed.
+"""Execute attempts for a run the worker already claimed.
 
 Claim (queued → running) stays in ``app.services.job_claim``. This module runs
 the writable node attempts in topological order and finishes the run with
@@ -8,8 +8,11 @@ the writable node attempts in topological order and finishes the run with
 implemented: upstream stdout and result rows stay in that attempt's log and
 are not passed to the next node.
 
-ssh, timedelta, and python are refused per attempt. An empty graph has no
-operator work, so the run stays running for the manual complete path.
+bash, sql_execute, ssh, and python run. timedelta is refused per attempt.
+Python is inline source only. ssh uses a host launch from
+``app.services.credentials`` and does not read the plaintext secret.
+An empty graph has no operator work, so the run stays running for the
+manual complete path.
 """
 
 from __future__ import annotations
@@ -31,8 +34,11 @@ from app.services.cancel_watch import CancelWatch
 from app.services.cascade import TraversalError, plan_clear_nodes
 from app.services.credentials import (
     DataSourceNotFound,
+    HostCredentialMissing,
+    HostNotFound,
     UnsupportedSqlDriver,
     open_sql_connection,
+    open_ssh_launch,
 )
 from app.services.lifecycle import (
     as_status,
@@ -43,13 +49,16 @@ from app.services.lifecycle import (
 )
 from app.services.logs import append_log, attempt_log_file
 from app.services.operators.bash import run_bash
+from app.services.operators.python import run_python
+from app.services.operators.ssh import run_ssh
 from app.services.operators.sql_execute import run_sql_execute
 from app.services.operators.types import OperatorOutcome
 from app.services.secrets import CredentialError
 
 logger = logging.getLogger("task_orchestrator.worker")
 
-EXECUTABLE = frozenset({"bash", "sql_execute"})
+EXECUTABLE = frozenset({"bash", "sql_execute", "ssh", "python"})
+_PYTHON_FILE_KEYS = ("path", "file", "script", "script_path", "filename")
 
 
 @dataclass(frozen=True)
@@ -195,6 +204,22 @@ def _run_node(
             cwd=cwd if isinstance(cwd, str) else None,
             extra_env=env,
         )
+    if operator == "python":
+        if any(key in config for key in _PYTHON_FILE_KEYS):
+            append_log(log_path, "python: inline source only")
+            return OperatorOutcome("failed", "inline source only")
+        env = _string_env(config.get("env"))
+        cwd = config.get("cwd")
+        return run_python(
+            source=config.get("code", ""),
+            log_path=log_path,
+            cancel=watch,
+            timeout_seconds=timeout,
+            cwd=cwd if isinstance(cwd, str) else None,
+            extra_env=env,
+        )
+    if operator == "ssh":
+        return _run_ssh(config, log_path, watch, timeout)
     ref = config.get("data_source")
     if not isinstance(ref, (str, int)) or isinstance(ref, bool):
         append_log(log_path, "sql_execute: data_source is required")
@@ -221,6 +246,35 @@ def _run_node(
         )
     finally:
         connection.close()
+
+
+def _run_ssh(config: dict, log_path, watch: CancelWatch, timeout: float) -> OperatorOutcome:
+    ref = config.get("host")
+    if not isinstance(ref, (str, int)) or isinstance(ref, bool):
+        append_log(log_path, "ssh: host is required")
+        return OperatorOutcome("failed", "host is required")
+    try:
+        with get_session_factory()() as session:
+            launch = open_ssh_launch(session, ref)
+    except HostNotFound:
+        append_log(log_path, "ssh: host not found")
+        return OperatorOutcome("failed", "host not found")
+    except HostCredentialMissing:
+        append_log(log_path, "ssh: host credential is required")
+        return OperatorOutcome("failed", "host credential is required")
+    except CredentialError:
+        append_log(log_path, "ssh: credential decrypt failed")
+        return OperatorOutcome("failed", "credential decrypt failed")
+    try:
+        return run_ssh(
+            launch=launch,
+            command=config.get("command", ""),
+            log_path=log_path,
+            cancel=watch,
+            timeout_seconds=timeout,
+        )
+    finally:
+        launch.close()
 
 
 def _materialize(run_id: int, dag_id: int, order: list[str]) -> list[_NodeAttempt]:

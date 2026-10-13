@@ -7,6 +7,7 @@ from datetime import datetime
 from app.models.attempt import Attempt
 from app.models.audit import Audit
 from app.models.data_source import DataSource
+from app.models.host import Host
 from app.models.run import Run
 from app.services.lifecycle import status_value
 
@@ -17,11 +18,12 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat()
 
 
-def attempt_payload(attempt: Attempt) -> dict:
+def attempt_payload(attempt: Attempt, operator: str | None = None) -> dict:
     return {
         "id": attempt.id,
         "run_id": attempt.run_id,
         "node_id": attempt.node_id,
+        "operator": operator,
         "attempt_number": attempt.attempt_number,
         "status": status_value(attempt.status),
         "read_only": bool(attempt.read_only),
@@ -29,7 +31,12 @@ def attempt_payload(attempt: Attempt) -> dict:
     }
 
 
-def run_payload(run: Run, attempts: list[Attempt]) -> dict:
+def run_payload(
+    run: Run,
+    attempts: list[Attempt],
+    definition: object | None = None,
+) -> dict:
+    operators = _operators(definition)
     return {
         "id": run.id,
         "dag_id": run.dag_id,
@@ -39,7 +46,26 @@ def run_payload(run: Run, attempts: list[Attempt]) -> dict:
         "created_at": _iso(run.created_at),
         "started_at": _iso(run.started_at),
         "finished_at": _iso(run.finished_at),
-        "attempts": [attempt_payload(attempt) for attempt in attempts],
+        "attempts": [
+            attempt_payload(
+                attempt,
+                operators.get(attempt.node_id) if attempt.node_id else None,
+            )
+            for attempt in attempts
+        ],
+    }
+
+
+def host_payload(row: Host) -> dict:
+    """Public fields only. Ciphertext and plaintext secrets stay out."""
+    return {
+        "id": row.id,
+        "name": row.name,
+        "hostname": row.hostname,
+        "port": row.port,
+        "username": row.username,
+        "has_password": bool(row.password_ciphertext),
+        "has_private_key": bool(row.private_key_ciphertext),
     }
 
 
@@ -53,6 +79,23 @@ def data_source_payload(row: DataSource) -> dict:
         "username": row.username,
         "has_password": bool(row.password_ciphertext),
     }
+
+
+def _operators(definition: object) -> dict[str, str]:
+    if not isinstance(definition, dict):
+        return {}
+    raw = definition.get("nodes", [])
+    if not isinstance(raw, list):
+        return {}
+    found: dict[str, str] = {}
+    for node in raw:
+        if not isinstance(node, dict):
+            continue
+        node_id = node.get("id")
+        operator = node.get("operator")
+        if isinstance(node_id, str) and isinstance(operator, str):
+            found[node_id] = operator
+    return found
 
 
 def audit_payload(row: Audit) -> dict:

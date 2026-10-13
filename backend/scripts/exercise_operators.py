@@ -1,4 +1,4 @@
-"""Exercise bash and sql_execute on a claimed run.
+"""Exercise bash, sql_execute, python, and ssh on a claimed run.
 
 From backend/:
 
@@ -10,10 +10,14 @@ and the operator execution run in this process.
 
 from __future__ import annotations
 
+import getpass
 import os
+import socket
 import sqlite3
+import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -186,6 +190,120 @@ def main() -> None:
         if (workspace / "nope").exists():
             raise SystemExit("downstream bash ran after the failure")
 
+        sshd, private_key, port = _start_sshd(workspace)
+        try:
+            host = client.post(
+                "/hosts",
+                json={
+                    "name": "edge",
+                    "hostname": "127.0.0.1",
+                    "port": port,
+                    "username": getpass.getuser(),
+                    "private_key": private_key,
+                },
+            )
+            _expect(host, 201)
+            if private_key in host.text or host.json()["has_private_key"] is not True:
+                raise SystemExit("host response exposed the private key")
+            print(f"host {host.json()['id']} has_private_key=true")
+
+            py_marker = workspace / "from-python.txt"
+            ssh_dag = client.post("/dags", json={"name": "ssh-python"})
+            _expect(ssh_dag, 201)
+            ssh_id = ssh_dag.json()["id"]
+            ssh_version = client.post(
+                f"/dags/{ssh_id}/versions",
+                json={
+                    "definition": {
+                        "nodes": [
+                            {
+                                "id": "script",
+                                "operator": "python",
+                                "config": {
+                                    "code": (
+                                        "from pathlib import Path\n"
+                                        f"Path({str(py_marker)!r}).write_text('py-token')\n"
+                                        "print('py-ok')\n"
+                                    )
+                                },
+                            },
+                            {
+                                "id": "remote",
+                                "operator": "ssh",
+                                "config": {
+                                    "host": "edge",
+                                    "command": f"grep -q py-token {py_marker} && echo ssh-ok",
+                                },
+                            },
+                        ],
+                        "edges": [{"source": "script", "target": "remote"}],
+                    }
+                },
+            )
+            _expect(ssh_version, 201)
+            ssh_run = client.post(f"/dags/{ssh_id}/trigger", json={"triggered_by": "ada"})
+            _expect(ssh_run, 201)
+            if poll_once() != ssh_run.json()["id"]:
+                raise SystemExit("worker did not claim the ssh/python run")
+            ssh_body = client.get(f"/runs/{ssh_run.json()['id']}")
+            _expect(ssh_body, 200)
+            _print_attempts("ssh/python", ssh_body.json())
+            if ssh_body.json()["status"] != "success":
+                raise SystemExit("ssh/python run did not succeed")
+            ssh_nodes = {
+                row["node_id"]: row for row in ssh_body.json()["attempts"] if row["node_id"]
+            }
+            if ssh_nodes["script"]["operator"] != "python" or ssh_nodes["script"]["status"] != "success":
+                raise SystemExit("python attempt did not succeed")
+            if ssh_nodes["remote"]["operator"] != "ssh" or ssh_nodes["remote"]["status"] != "success":
+                raise SystemExit("ssh attempt did not succeed")
+            if py_marker.read_text(encoding="utf-8").strip() != "py-token":
+                raise SystemExit("python did not write the marker")
+            remote_log = client.get(
+                f"/runs/{ssh_run.json()['id']}/attempts/{ssh_nodes['remote']['id']}/log"
+            )
+            _expect(remote_log, 200)
+            if "ssh-ok" not in remote_log.json()["content"] or private_key in remote_log.json()["content"]:
+                raise SystemExit("ssh log missing output or contains the private key")
+            if private_key in client.get("/hosts").text:
+                raise SystemExit("host list contains the private key")
+
+            wait_dag = client.post("/dags", json={"name": "timedelta"})
+            _expect(wait_dag, 201)
+            wait_id = wait_dag.json()["id"]
+            wait_marker = workspace / "timedelta-ran"
+            wait_version = client.post(
+                f"/dags/{wait_id}/versions",
+                json={
+                    "definition": {
+                        "nodes": [
+                            {"id": "wait", "operator": "timedelta", "config": {"seconds": 30}},
+                            {
+                                "id": "later",
+                                "operator": "bash",
+                                "config": {"command": f"echo ran > {wait_marker}"},
+                            },
+                        ],
+                        "edges": [{"source": "wait", "target": "later"}],
+                    }
+                },
+            )
+            _expect(wait_version, 201)
+            wait_run = client.post(f"/dags/{wait_id}/trigger", json={"triggered_by": "ada"})
+            _expect(wait_run, 201)
+            if poll_once() != wait_run.json()["id"]:
+                raise SystemExit("worker did not claim the timedelta run")
+            wait_body = client.get(f"/runs/{wait_run.json()['id']}")
+            _expect(wait_body, 200)
+            _print_attempts("timedelta", wait_body.json())
+            wait_nodes = {row["node_id"]: row["status"] for row in wait_body.json()["attempts"]}
+            if wait_body.json()["status"] != "failed" or wait_nodes["wait"] != "failed":
+                raise SystemExit("timedelta was executed")
+            if wait_nodes["later"] != "cancelled" or wait_marker.exists():
+                raise SystemExit("downstream of timedelta was not cancelled")
+        finally:
+            _stop_sshd(sshd)
+
     print("ok")
 
 
@@ -194,8 +312,70 @@ def _print_attempts(label: str, body: dict) -> None:
     for row in body["attempts"]:
         print(
             f"  attempt {row['id']} node={row['node_id']} "
-            f"n={row['attempt_number']} {row['status']}"
+            f"op={row.get('operator')} n={row['attempt_number']} {row['status']}"
         )
+
+
+def _start_sshd(workspace: Path) -> tuple[subprocess.Popen[str], str, int]:
+    subprocess.check_call(
+        ["ssh-keygen", "-t", "ed25519", "-N", "", "-q", "-f", str(workspace / "id_ed25519")]
+    )
+    subprocess.check_call(
+        ["ssh-keygen", "-t", "ed25519", "-N", "", "-q", "-f", str(workspace / "ssh_host")]
+    )
+    private_key = (workspace / "id_ed25519").read_text(encoding="utf-8")
+    authorized = workspace / "authorized_keys"
+    authorized.write_text((workspace / "id_ed25519.pub").read_text(encoding="utf-8"), encoding="utf-8")
+    authorized.chmod(0o600)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    config = workspace / "sshd_config"
+    config.write_text(
+        "\n".join(
+            [
+                f"Port {port}",
+                "ListenAddress 127.0.0.1",
+                f"HostKey {workspace / 'ssh_host'}",
+                f"PidFile {workspace / 'sshd.pid'}",
+                f"AuthorizedKeysFile {authorized}",
+                "PasswordAuthentication no",
+                "KbdInteractiveAuthentication no",
+                "PubkeyAuthentication yes",
+                "UsePAM no",
+                "StrictModes no",
+                "PermitRootLogin no",
+                f"AllowUsers {getpass.getuser()}",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    log_handle = (workspace / "sshd.log").open("w", encoding="utf-8")
+    process = subprocess.Popen(
+        ["/usr/sbin/sshd", "-f", str(config), "-D", "-e"],
+        stdout=log_handle,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            break
+        if "Server listening" in (workspace / "sshd.log").read_text(encoding="utf-8"):
+            return process, private_key, port
+        time.sleep(0.05)
+    process.terminate()
+    raise SystemExit(f"sshd did not listen: {(workspace / 'sshd.log').read_text(encoding='utf-8')}")
+
+
+def _stop_sshd(process: subprocess.Popen[str]) -> None:
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
 
 
 def _expect(response, status: int) -> None:
