@@ -188,7 +188,11 @@ A node looks like this:
 
 This slice runs sqlite JDBC URLs (`jdbc:sqlite:/path/to.db`). Other drivers fail the attempt.
 
-The worker writes `logs/{dag_id}/{run_id}/{attempt_id}.log` for each executed attempt. `GET /runs/{id}/attempts/{attempt_id}/log` returns that file. `offset` is accepted and ignored.
+The worker writes `logs/{dag_id}/{run_id}/{attempt_id}.log` for each executed attempt.
+
+`GET /runs/{id}/attempts/{attempt_id}/log?offset=0` continue-reads that file. `offset` is a byte index, not a line index. The JSON body is `content`, `next_offset`, and `eof`. `content` is the UTF-8 text of that slice. `next_offset` is the next byte index. `eof` is true when `next_offset` is at the current end of the file. A slice that is not at the end stops on a UTF-8 character boundary. The run detail log dialog polls `next_offset` and appends, so it does not re-read the prefix. While the attempt is still queued or running, the dialog keeps polling after `eof` in case the file grows.
+
+`GET /runs/{id}/attempts/{attempt_id}/log?download=true` returns the whole file as `text/plain` and ignores `offset`.
 
 Trigger still records one run-level attempt. The worker appends one attempt per node when the graph has nodes and the run does not already have node attempts (Clear does that itself).
 
@@ -197,7 +201,6 @@ Trigger still records one run-level attempt. The worker appends one attempt per 
 - LDAP and login. The four roles stay `viewer`, `operator`, `developer`, and `admin`, plus `LOCAL_ADMIN_USERNAME`.
 - React Flow canvas editing.
 - Operators: `ssh`, `timedelta`, `python`.
-- Log paging. The log route ignores `offset`.
 - `pass_output_to_downstream=true`. Output is not forwarded.
 
 ## Nginx
