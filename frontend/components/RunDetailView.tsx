@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Alert, App, Button, Descriptions, Input, Modal, Switch, Table, Typography } from "antd";
+import { Alert, App, Button, Descriptions, Input, Modal, Switch, Table, Tag, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import { PageHeader } from "@/components/PageHeader";
 
@@ -31,17 +31,17 @@ type RunBody = {
   attempts: AttemptRow[];
 };
 
-const attemptColumns: TableColumnsType<AttemptRow> = [
-  { title: "Attempt", dataIndex: "id" },
-  { title: "节点", dataIndex: "node_id", render: (value: string | null) => value ?? "—" },
-  { title: "次数", dataIndex: "attempt_number" },
-  { title: "状态", dataIndex: "status" },
-  {
-    title: "历史",
-    dataIndex: "read_only",
-    render: (value: boolean) => (value ? "只读" : "当前"),
-  },
-];
+const STATUS_COLOR: Record<string, string> = {
+  queued: "default",
+  running: "processing",
+  success: "success",
+  failed: "error",
+  cancelled: "warning",
+};
+
+function StatusTag({ status }: { status: string }) {
+  return <Tag color={STATUS_COLOR[status] ?? "default"}>{status}</Tag>;
+}
 
 export function RunDetailView({ runId }: { runId: string }) {
   const { message } = App.useApp();
@@ -52,27 +52,97 @@ export function RunDetailView({ runId }: { runId: string }) {
   const [confirmText, setConfirmText] = useState("");
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [logTitle, setLogTitle] = useState<string | null>(null);
+  const [logText, setLogText] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
+    let stopped = false;
+    let timer = 0;
     const controller = new AbortController();
-    fetch(`${apiBase}/runs/${runId}`, { signal: controller.signal })
-      .then(async (response) => {
+
+    async function load() {
+      try {
+        const response = await fetch(`${apiBase}/runs/${runId}`, { signal: controller.signal });
         const body = await response.json().catch(() => null);
+        if (stopped) return;
         if (!response.ok) {
           setRun(null);
           setLoadError(explainFailure(body, response.status));
           return;
         }
-        setRun(body as RunBody);
+        const next = body as RunBody;
+        setRun(next);
         setLoadError(null);
-      })
-      .catch((error: unknown) => {
-        if (error instanceof DOMException && error.name === "AbortError") return;
+        if (next.status === "queued" || next.status === "running") {
+          timer = window.setTimeout(() => {
+            if (!stopped) void load();
+          }, 1000);
+        }
+      } catch (error: unknown) {
+        if (stopped || (error instanceof DOMException && error.name === "AbortError")) return;
         setRun(null);
         setLoadError(error instanceof Error ? error.message : "请求失败");
-      });
-    return () => controller.abort();
-  }, [runId]);
+      }
+    }
+
+    void load();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [runId, reloadToken]);
+
+  async function openLog(row: AttemptRow) {
+    setLogTitle(`Attempt ${row.id} 日志`);
+    setLogText("正在读取日志");
+    try {
+      const response = await fetch(`${apiBase}/runs/${runId}/attempts/${row.id}/log`);
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        setLogText(explainFailure(body, response.status));
+        return;
+      }
+      const content =
+        body && typeof body === "object" && "content" in body
+          ? String((body as { content: unknown }).content)
+          : "";
+      const truncated =
+        body && typeof body === "object" && "truncated" in body
+          ? Boolean((body as { truncated: unknown }).truncated)
+          : false;
+      const empty = "日志还是空的。offset 分页还没做。";
+      setLogText(content === "" ? empty : truncated ? `${content}\n… 已截断` : content);
+    } catch (error: unknown) {
+      setLogText(error instanceof Error ? error.message : "请求失败");
+    }
+  }
+
+  const attemptColumns: TableColumnsType<AttemptRow> = [
+    { title: "Attempt", dataIndex: "id" },
+    { title: "节点", dataIndex: "node_id", render: (value: string | null) => value ?? "—" },
+    { title: "次数", dataIndex: "attempt_number" },
+    {
+      title: "状态",
+      dataIndex: "status",
+      render: (value: string) => <StatusTag status={value} />,
+    },
+    {
+      title: "历史",
+      dataIndex: "read_only",
+      render: (value: boolean) => (value ? "只读" : "当前"),
+    },
+    {
+      title: "日志",
+      dataIndex: "log_path",
+      render: (_value: string | null, row: AttemptRow) => (
+        <Button size="small" onClick={() => void openLog(row)}>
+          查看
+        </Button>
+      ),
+    },
+  ];
 
   const clearBlocked = run?.status === "queued" || run?.status === "running";
 
@@ -105,6 +175,7 @@ export function RunDetailView({ runId }: { runId: string }) {
         return;
       }
       setRun(body as RunBody);
+      setReloadToken((value) => value + 1);
       setOpen(false);
       message.success(
         `Clear 已执行，运行仍是 ${runId}。级联下游：${cascade ? "开启" : "关闭"}。`,
@@ -122,7 +193,7 @@ export function RunDetailView({ runId }: { runId: string }) {
     <>
       <PageHeader
         title={`运行 ${runId}`}
-        description="Clear 走 POST /runs/{id}/clear。同一个 run_id 会追加新的 Attempt，旧 Attempt 保持只读。"
+        description="Worker 按拓扑执行 bash 和 sql_execute。排队或运行中时，Attempt 状态会自动刷新。"
       />
       <Descriptions
         bordered
@@ -132,7 +203,7 @@ export function RunDetailView({ runId }: { runId: string }) {
           {
             key: "status",
             label: "状态",
-            children: run ? run.status : loadError ? loadError : "正在读取运行",
+            children: run ? <StatusTag status={run.status} /> : loadError ? loadError : "正在读取运行",
           },
           {
             key: "lifecycle",
@@ -202,6 +273,17 @@ export function RunDetailView({ runId }: { runId: string }) {
         {confirmError ? (
           <Typography.Text type="danger">{confirmError}</Typography.Text>
         ) : null}
+      </Modal>
+      <Modal
+        title={logTitle ?? "日志"}
+        open={logTitle !== null}
+        footer={null}
+        onCancel={() => setLogTitle(null)}
+      >
+        <Typography.Paragraph type="secondary">
+          一次读出日志前缀。按 offset 翻页还没做。
+        </Typography.Paragraph>
+        <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{logText}</pre>
       </Modal>
     </>
   );

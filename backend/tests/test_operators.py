@@ -1,0 +1,549 @@
+"""bash and sql_execute execution after the worker claims a run."""
+
+from __future__ import annotations
+
+import inspect
+import sqlite3
+import threading
+import time
+
+from sqlalchemy import select
+
+from app.database import get_session_factory
+from app.models.attempt import Attempt
+from app.models.data_source import DataSource
+from app.models.run import RunStatus
+from app.services.job_claim import claim_next_job
+from app.services.lifecycle import set_attempt_status, transition_run
+from app.services.operators import sql_execute as sql_execute_module
+from app.worker import poll_once
+
+
+def _version(client, name: str, definition: dict, *, single_run: bool = False) -> int:
+    created = client.post("/dags", json={"name": name, "single_run": single_run})
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+    version = client.post(f"/dags/{dag_id}/versions", json={"definition": definition})
+    assert version.status_code == 201, version.text
+    return dag_id
+
+
+def _trigger(client, dag_id: int) -> dict:
+    response = client.post(f"/dags/{dag_id}/trigger", json={"triggered_by": "ada"})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_bash_runs_in_topological_order_and_writes_logs(client, tmp_path):
+    marker = tmp_path / "order.txt"
+    dag_id = _version(
+        client,
+        "bash-order",
+        {
+            "nodes": [
+                {
+                    "id": "first",
+                    "operator": "bash",
+                    "config": {"command": f"echo first > {marker}"},
+                },
+                {
+                    "id": "second",
+                    "operator": "bash",
+                    "config": {"command": f"grep -q first {marker} && echo second >> {marker}"},
+                },
+            ],
+            "edges": [{"source": "first", "target": "second"}],
+        },
+    )
+    queued = _trigger(client, dag_id)
+    assert [row["node_id"] for row in queued["attempts"]] == [None]
+    assert poll_once() == queued["id"]
+
+    body = client.get(f"/runs/{queued['id']}").json()
+    assert body["status"] == "success"
+    nodes = [row for row in body["attempts"] if row["node_id"]]
+    assert [row["node_id"] for row in nodes] == ["first", "second"]
+    assert [row["status"] for row in nodes] == ["success", "success"]
+    assert marker.read_text(encoding="utf-8").split() == ["first", "second"]
+
+    for row in nodes:
+        log = client.get(f"/runs/{body['id']}/attempts/{row['id']}/log")
+        assert log.status_code == 200, log.text
+        payload = log.json()
+        assert payload["offset_applied"] is False
+        assert payload["log_path"] == f"logs/{dag_id}/{body['id']}/{row['id']}.log"
+        assert "exit 0" in payload["content"]
+        assert "pass_output_to_downstream is false" in payload["content"]
+    stderr = nodes[0]
+    # The second node proves order. The first log also keeps stderr with stdout.
+    assert "second" not in client.get(
+        f"/runs/{body['id']}/attempts/{stderr['id']}/log"
+    ).json()["content"]
+
+    audits = [row for row in client.get("/audits").json() if row["action"] == "execute"]
+    assert len(audits) == 1
+    assert audits[0]["actor"] == "worker"
+    assert audits[0]["detail"]["status"] == "success"
+
+
+def test_bash_stderr_is_in_the_attempt_log(client):
+    dag_id = _version(
+        client,
+        "bash-err",
+        {
+            "nodes": [
+                {
+                    "id": "only",
+                    "operator": "bash",
+                    "config": {"command": "echo out; echo err >&2"},
+                }
+            ],
+            "edges": [],
+        },
+    )
+    run_id = _trigger(client, dag_id)["id"]
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    attempt = next(row for row in body["attempts"] if row["node_id"] == "only")
+    content = client.get(f"/runs/{run_id}/attempts/{attempt['id']}/log").json()["content"]
+    assert "out" in content
+    assert "err" in content
+
+
+def test_bash_failure_cancels_downstream(client, tmp_path):
+    marker = tmp_path / "should-not-exist"
+    dag_id = _version(
+        client,
+        "bash-fail",
+        {
+            "nodes": [
+                {"id": "bad", "operator": "bash", "config": {"command": "echo no >&2; exit 3"}},
+                {
+                    "id": "later",
+                    "operator": "bash",
+                    "config": {"command": f"echo ran > {marker}"},
+                },
+            ],
+            "edges": [{"source": "bad", "target": "later"}],
+        },
+    )
+    run_id = _trigger(client, dag_id)["id"]
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "failed"
+    by_node = {row["node_id"]: row for row in body["attempts"]}
+    assert by_node["bad"]["status"] == "failed"
+    assert by_node["later"]["status"] == "cancelled"
+    assert marker.exists() is False
+    log = client.get(f"/runs/{run_id}/attempts/{by_node['bad']['id']}/log").json()["content"]
+    assert "exit 3" in log
+    assert "no" in log
+
+
+def test_pass_output_true_does_not_forward(client):
+    created = client.post(
+        "/dags",
+        json={"name": "no-forward", "pass_output_to_downstream": True},
+    )
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+    version = client.post(
+        f"/dags/{dag_id}/versions",
+        json={
+            "definition": {
+                "nodes": [
+                    {
+                        "id": "up",
+                        "operator": "bash",
+                        "pass_output_to_downstream": True,
+                        "config": {"command": "echo upstream-token-9f3"},
+                    },
+                    {"id": "down", "operator": "bash", "config": {"command": "cat"}},
+                ],
+                "edges": [{"source": "up", "target": "down"}],
+            }
+        },
+    )
+    assert version.status_code == 201, version.text
+    run_id = _trigger(client, dag_id)["id"]
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success"
+    down = next(row for row in body["attempts"] if row["node_id"] == "down")
+    content = client.get(f"/runs/{run_id}/attempts/{down['id']}/log").json()["content"]
+    assert "upstream-token-9f3" not in content
+    assert "does not forward output" in content
+
+
+def test_empty_graph_stays_running_until_complete(client):
+    dag_id = _version(client, "empty-exec", {"nodes": [], "edges": []})
+    run_id = _trigger(client, dag_id)["id"]
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "running"
+    assert body["attempts"][0]["node_id"] is None
+    assert body["attempts"][0]["status"] == "running"
+    done = client.post(f"/runs/{run_id}/complete", json={"status": "success"})
+    assert done.status_code == 200, done.text
+
+
+def test_claim_alone_does_not_execute(client, tmp_path):
+    marker = tmp_path / "ran"
+    dag_id = _version(
+        client,
+        "claim-only",
+        {
+            "nodes": [
+                {"id": "only", "operator": "bash", "config": {"command": f"echo ran > {marker}"}}
+            ],
+            "edges": [],
+        },
+    )
+    run_id = _trigger(client, dag_id)["id"]
+    assert claim_next_job() == run_id
+    assert marker.exists() is False
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "running"
+    assert len(body["attempts"]) == 1
+
+
+def test_unsupported_operators_fail_the_attempt(client):
+    dag_id = _version(
+        client,
+        "unsupported",
+        {
+            "nodes": [
+                {"id": "remote", "operator": "ssh", "config": {"command": "echo hi"}},
+                {"id": "py", "operator": "python", "config": {"code": "print(1)"}},
+                {"id": "wait", "operator": "timedelta", "config": {"seconds": 1}},
+            ],
+            "edges": [
+                {"source": "remote", "target": "py"},
+                {"source": "py", "target": "wait"},
+            ],
+        },
+    )
+    run_id = _trigger(client, dag_id)["id"]
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "failed"
+    by_node = {row["node_id"]: row["status"] for row in body["attempts"]}
+    assert by_node["remote"] == "failed"
+    assert by_node["py"] == "cancelled"
+    assert by_node["wait"] == "cancelled"
+
+
+def test_sql_execute_decrypts_in_backend_and_hides_the_password(client, tmp_path):
+    database = tmp_path / "warehouse.db"
+    password = "s3cret-db-pass"
+    created = client.post(
+        "/data-sources",
+        json={
+            "name": "warehouse",
+            "jdbc_url": f"jdbc:sqlite:{database}",
+            "driver": "sqlite",
+            "username": "etl",
+            "password": password,
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["has_password"] is True
+    assert password not in created.text
+    listed = client.get("/data-sources")
+    assert listed.status_code == 200
+    assert password not in listed.text
+    assert "password_ciphertext" not in listed.text
+
+    with get_session_factory()() as session:
+        row = session.scalars(select(DataSource)).one()
+        assert row.password_ciphertext
+        assert password not in row.password_ciphertext
+        assert row.password_ref is None
+
+    dag_id = _version(
+        client,
+        "sql-job",
+        {
+            "nodes": [
+                {
+                    "id": "load",
+                    "operator": "sql_execute",
+                    "config": {
+                        "data_source": "warehouse",
+                        "sql": "CREATE TABLE t(n integer); INSERT INTO t(n) VALUES (7);",
+                    },
+                },
+                {
+                    "id": "read",
+                    "operator": "sql_execute",
+                    "config": {"data_source": "warehouse", "sql": "SELECT n FROM t;"},
+                },
+            ],
+            "edges": [{"source": "load", "target": "read"}],
+        },
+    )
+    run_id = _trigger(client, dag_id)["id"]
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success"
+    by_node = {row["node_id"]: row for row in body["attempts"]}
+    read_log = client.get(f"/runs/{run_id}/attempts/{by_node['read']['id']}/log").json()
+    assert "7" in read_log["content"]
+    assert password not in read_log["content"]
+    load_log = client.get(f"/runs/{run_id}/attempts/{by_node['load']['id']}/log").json()
+    assert password not in load_log["content"]
+
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT n FROM t").fetchone() == (7,)
+
+    source = inspect.getsource(sql_execute_module)
+    assert "password_ciphertext" not in source
+    assert "decrypt_secret" not in source
+    assert "password_ref" not in source
+
+
+def test_sql_failure_and_unsupported_driver(client):
+    created = client.post(
+        "/data-sources",
+        json={
+            "name": "broken",
+            "jdbc_url": "jdbc:postgresql://db.example/app",
+            "password": "s3cret-db-pass",
+        },
+    )
+    assert created.status_code == 201, created.text
+    dag_id = _version(
+        client,
+        "bad-sql",
+        {
+            "nodes": [
+                {
+                    "id": "nope",
+                    "operator": "sql_execute",
+                    "config": {
+                        "data_source": "broken",
+                        "sql": "SELECT 1",
+                    },
+                }
+            ],
+            "edges": [],
+        },
+    )
+    run_id = _trigger(client, dag_id)["id"]
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "failed"
+    attempt = next(row for row in body["attempts"] if row["node_id"] == "nope")
+    log = client.get(f"/runs/{run_id}/attempts/{attempt['id']}/log").json()["content"]
+    assert "only sqlite" in log
+    assert "s3cret-db-pass" not in log
+
+
+def test_sql_statement_error_fails_the_attempt(client, tmp_path):
+    database = tmp_path / "ops.db"
+    client.post(
+        "/data-sources",
+        json={"name": "ops", "jdbc_url": f"jdbc:sqlite:{database}", "password": "pw"},
+    )
+    dag_id = _version(
+        client,
+        "bad-statement",
+        {
+            "nodes": [
+                {
+                    "id": "bad",
+                    "operator": "sql_execute",
+                    "config": {"data_source": "ops", "sql": "SELECT missing_column"},
+                }
+            ],
+            "edges": [],
+        },
+    )
+    run_id = _trigger(client, dag_id)["id"]
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "failed"
+    assert "pw" not in client.get("/data-sources").text
+
+
+def test_cancel_kills_the_bash_process_group(client, tmp_path):
+    marker = tmp_path / "after-sleep"
+    dag_id = _version(
+        client,
+        "bash-cancel",
+        {
+            "nodes": [
+                {
+                    "id": "sleep",
+                    "operator": "bash",
+                    "config": {"command": f"sleep 30; echo ran > {marker}"},
+                }
+            ],
+            "edges": [],
+        },
+    )
+    run_id = _trigger(client, dag_id)["id"]
+    worker = threading.Thread(target=poll_once)
+    worker.start()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        body = client.get(f"/runs/{run_id}").json()
+        if any(row["node_id"] == "sleep" and row["status"] == "running" for row in body["attempts"]):
+            break
+        time.sleep(0.05)
+    else:
+        worker.join(timeout=1)
+        raise AssertionError(f"bash attempt did not start: {client.get(f'/runs/{run_id}').json()}")
+
+    cancelled = client.post(f"/runs/{run_id}/cancel")
+    assert cancelled.status_code == 200, cancelled.text
+    worker.join(timeout=5)
+    assert worker.is_alive() is False
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "cancelled"
+    sleep_row = next(row for row in body["attempts"] if row["node_id"] == "sleep")
+    assert sleep_row["status"] == "cancelled"
+    assert marker.exists() is False
+    log = client.get(f"/runs/{run_id}/attempts/{sleep_row['id']}/log").json()["content"]
+    assert "process group killed" in log
+
+
+def test_cancel_interrupts_sql(client, tmp_path):
+    database = tmp_path / "slow.db"
+    client.post(
+        "/data-sources",
+        json={"name": "slow", "jdbc_url": f"jdbc:sqlite:{database}", "password": "pw"},
+    )
+    dag_id = _version(
+        client,
+        "sql-cancel",
+        {
+            "nodes": [
+                {
+                    "id": "spin",
+                    "operator": "sql_execute",
+                    "config": {
+                        "data_source": "slow",
+                        "sql": (
+                            "WITH RECURSIVE c(x) AS ("
+                            "SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 500000000"
+                            ") SELECT max(x) FROM c"
+                        ),
+                        "timeout_seconds": 30,
+                    },
+                }
+            ],
+            "edges": [],
+        },
+    )
+    run_id = _trigger(client, dag_id)["id"]
+    worker = threading.Thread(target=poll_once)
+    worker.start()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        body = client.get(f"/runs/{run_id}").json()
+        if any(row["node_id"] == "spin" and row["status"] == "running" for row in body["attempts"]):
+            break
+        time.sleep(0.05)
+    else:
+        worker.join(timeout=1)
+        raise AssertionError("sql attempt did not start")
+
+    cancelled = client.post(f"/runs/{run_id}/cancel")
+    assert cancelled.status_code == 200, cancelled.text
+    worker.join(timeout=5)
+    assert worker.is_alive() is False
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "cancelled"
+    spin = next(row for row in body["attempts"] if row["node_id"] == "spin")
+    assert spin["status"] == "cancelled"
+
+
+def test_finished_attempt_status_survives_run_failure(client):
+    from app.models.run import Run
+
+    dag_id = _version(client, "partial", {"nodes": [], "edges": []})
+    run_id = _trigger(client, dag_id)["id"]
+    assert claim_next_job() == run_id
+    with get_session_factory()() as session:
+        attempt = session.scalars(select(Attempt).where(Attempt.run_id == run_id)).one()
+        set_attempt_status(session, attempt, RunStatus.SUCCESS)
+        session.add(
+            Attempt(
+                run_id=run_id,
+                node_id="still",
+                attempt_number=1,
+                status=RunStatus.RUNNING,
+                read_only=False,
+            )
+        )
+        session.commit()
+    with get_session_factory()() as session:
+        run = session.get(Run, run_id)
+        assert run is not None
+        transition_run(session, run, RunStatus.FAILED)
+        session.commit()
+        rows = list(session.scalars(select(Attempt).where(Attempt.run_id == run_id)).all())
+        by_node = {row.node_id: row.status for row in rows}
+        assert by_node[None] is RunStatus.SUCCESS
+        assert by_node["still"] is RunStatus.FAILED
+
+
+def test_clear_then_worker_executes_node_attempts(client, tmp_path):
+    marker = tmp_path / "cleared"
+    definition = {
+        "nodes": [
+            {"id": "extract", "operator": "bash", "config": {"command": f"echo ok > {marker}"}},
+            {"id": "load", "operator": "bash", "config": {"command": f"grep -q ok {marker}"}},
+        ],
+        "edges": [{"source": "extract", "target": "load"}],
+    }
+    dag_id = _version(client, "after-clear", definition)
+    run_id = _trigger(client, dag_id)["id"]
+    assert claim_next_job() == run_id
+    done = client.post(f"/runs/{run_id}/complete", json={"status": "success"})
+    assert done.status_code == 200, done.text
+    cleared = client.post(
+        f"/runs/{run_id}/clear",
+        json={"confirm_text": "我知晓无自动回滚，确认", "cascade": True, "actor": "ada"},
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success"
+    writable = [row for row in body["attempts"] if not row["read_only"]]
+    assert [row["node_id"] for row in writable] == ["extract", "load"]
+    assert [row["status"] for row in writable] == ["success", "success"]
+    assert marker.read_text(encoding="utf-8").strip() == "ok"
+
+
+def test_bash_timeout_kills_the_group(client, tmp_path):
+    marker = tmp_path / "late"
+    dag_id = _version(
+        client,
+        "timeout",
+        {
+            "nodes": [
+                {
+                    "id": "slow",
+                    "operator": "bash",
+                    "config": {
+                        "command": f"sleep 30; echo late > {marker}",
+                        "timeout_seconds": 1,
+                    },
+                }
+            ],
+            "edges": [],
+        },
+    )
+    run_id = _trigger(client, dag_id)["id"]
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "failed"
+    assert marker.exists() is False
+
+
+def test_duplicate_data_source_name(client):
+    payload = {"name": "same-ds", "jdbc_url": "jdbc:sqlite::memory:"}
+    assert client.post("/data-sources", json=payload).status_code == 201
+    assert client.post("/data-sources", json=payload).status_code == 409

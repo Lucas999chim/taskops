@@ -1,19 +1,27 @@
 from __future__ import annotations
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
+
+_TEST_CREDENTIAL_KEY = Fernet.generate_key().decode()
 
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'test.db'}")
+    monkeypatch.setenv("LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setenv("CREDENTIAL_KEY", _TEST_CREDENTIAL_KEY)
     from app.config import get_settings
     from app.database import reset_engine
     from app.main import app
+    from app.services.secrets import _key_material
 
+    _key_material.cache_clear()
     get_settings.cache_clear()
     reset_engine()
     with TestClient(app) as test_client:
         yield test_client
     reset_engine()
     get_settings.cache_clear()
+    _key_material.cache_clear()

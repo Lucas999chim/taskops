@@ -1,7 +1,9 @@
 """Run / Attempt status transitions.
 
-Writable Attempt rows are updated in the same transaction as Run.status.
-Attempts that Clear marked read-only keep their historical status. Success and
+``transition_run`` moves the run and every writable attempt that is still on
+the run's previous status. Attempts that operator execution already moved, and
+attempts Clear marked read-only, keep their status. ``set_attempt_status``
+moves a single writable attempt and does not change the run. Success and
 failure are only reachable from running. Cancel is also allowed from queued so
 a single_run occupancy can be released before a worker claims the run.
 Reopening a terminal run is not a transition; that is ``app.services.clear``.
@@ -11,11 +13,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.errors import InvalidTransition, RunNotFound
-from app.models.attempt import Attempt
+from app.models.attempt import Attempt, AttemptReadOnlyError
 from app.models.run import Run, RunStatus
 
 # queued → running → success | failed | cancelled
@@ -55,10 +57,12 @@ def as_status(status: RunStatus | str) -> RunStatus:
 
 
 def transition_run(session: Session, run: Run, target: RunStatus) -> Run:
-    """Move ``run`` and every attempt on it to ``target``.
+    """Move ``run`` and writable attempts that are still on its current status.
 
-    The run update is conditional on the status we just read, so a worker claim
-    and a cancel cannot both win.
+    Attempts that execution already moved keep their status. From running, a
+    terminal target also takes writable attempts that are still queued. The run
+    update is conditional on the status we just read, so a worker claim and a
+    cancel cannot both win.
     """
     current = as_status(run.status)
     if target not in ALLOWED_TRANSITIONS[current]:
@@ -74,12 +78,27 @@ def transition_run(session: Session, run: Run, target: RunStatus) -> Run:
     )
     if result.rowcount != 1:
         raise InvalidTransition(current, target, lost_update=True)
-    attempt_result = session.execute(
+    # Attempts already moved off ``current`` during operator execution keep
+    # that status. Queued nodes that have not started still follow a terminal
+    # run, including cancel.
+    attempt_statuses = [current]
+    if current is RunStatus.RUNNING and target in TERMINAL_STATUSES:
+        attempt_statuses.append(RunStatus.QUEUED)
+    session.execute(
         update(Attempt)
-        .where(Attempt.run_id == run.id, Attempt.read_only.is_(False))
+        .where(
+            Attempt.run_id == run.id,
+            Attempt.read_only.is_(False),
+            Attempt.status.in_(tuple(attempt_statuses)),
+        )
         .values(status=target)
     )
-    if attempt_result.rowcount < 1:
+    writable = session.scalar(
+        select(func.count())
+        .select_from(Attempt)
+        .where(Attempt.run_id == run.id, Attempt.read_only.is_(False))
+    )
+    if not writable:
         raise InvalidTransition(current, target)
     session.flush()
     # Bulk UPDATE does not refresh objects already in the identity map.
@@ -87,6 +106,36 @@ def transition_run(session: Session, run: Run, target: RunStatus) -> Run:
     fresh = session.get(Run, run.id)
     if fresh is None:
         raise RunNotFound(run.id)
+    return fresh
+
+
+def set_attempt_status(session: Session, attempt: Attempt, target: RunStatus) -> Attempt:
+    """Move one writable attempt. The run status is unchanged.
+
+    Allowed edges match ``transition_run``. Operator execution uses this so a
+    node can reach success or failed while the run is still running.
+    """
+    if attempt.read_only:
+        raise AttemptReadOnlyError("attempt is read-only")
+    current = as_status(attempt.status)
+    if target not in ALLOWED_TRANSITIONS[current]:
+        raise InvalidTransition(current, target)
+    result = session.execute(
+        update(Attempt)
+        .where(
+            Attempt.id == attempt.id,
+            Attempt.read_only.is_(False),
+            Attempt.status == current,
+        )
+        .values(status=target)
+    )
+    if result.rowcount != 1:
+        raise InvalidTransition(current, target, lost_update=True)
+    session.flush()
+    session.expire(attempt)
+    fresh = session.get(Attempt, attempt.id)
+    if fresh is None:
+        raise InvalidTransition(current, target, lost_update=True)
     return fresh
 
 

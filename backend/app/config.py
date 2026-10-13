@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     worker_poll_interval_seconds: float = 5
     worker_retry_seconds: float = 5
     log_dir: str = "logs"
+    # Fernet key. Empty means the process creates backend/data/credential.key.
+    # Operators never read this value.
+    credential_key: str = ""
+    operator_timeout_seconds: float = 60
     # 锁定：全系统只有一个本地管理员，其余身份走 LDAP。此处不实现登录。
     local_admin_username: str = "admin"
 
