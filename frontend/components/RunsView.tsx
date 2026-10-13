@@ -1,8 +1,7 @@
 "use client";
 
-import { Space, Table } from "antd";
+import { Space, Table, Typography } from "antd";
 import type { TableColumnsType } from "antd";
-import Link from "next/link";
 import { PageHeader } from "@/components/PageHeader";
 import { StubNotice } from "@/components/StubNotice";
 
@@ -24,9 +23,7 @@ export function RunsView() {
         列表还没接接口。运行的创建、状态转移和 Attempt 同步在 API 里；本页只保留入口。
       </StubNotice>
       <Space style={{ marginBottom: 12 }}>
-        <Link href="/runs/demo" style={{ color: "#1f6b4a" }}>
-          打开运行详情占位
-        </Link>
+        <Typography.Link href="/runs/demo">打开运行详情</Typography.Link>
       </Space>
       <Table
         columns={columns}
