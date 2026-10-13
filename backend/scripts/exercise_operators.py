@@ -123,11 +123,31 @@ def main() -> None:
                 raise SystemExit("sql_execute did not write the row")
 
         for row in nodes:
-            log = client.get(f"/runs/{run_id}/attempts/{row['id']}/log")
+            log = client.get(f"/runs/{run_id}/attempts/{row['id']}/log", params={"offset": 0})
             _expect(log, 200)
-            if password in log.text:
+            body = log.json()
+            if password in body.get("content", ""):
                 raise SystemExit("attempt log contains the data source password")
-            print(f"  log {row['node_id']}: {log.json()['log_path']}")
+            if "next_offset" not in body or "eof" not in body:
+                raise SystemExit("log response is missing continue-read fields")
+            continued = client.get(
+                f"/runs/{run_id}/attempts/{row['id']}/log",
+                params={"offset": body["next_offset"]},
+            )
+            _expect(continued, 200)
+            if continued.json()["content"] != "" or continued.json()["eof"] is not True:
+                raise SystemExit("continue-read repeated bytes or missed eof")
+            downloaded = client.get(
+                f"/runs/{run_id}/attempts/{row['id']}/log",
+                params={"download": True},
+            )
+            _expect(downloaded, 200)
+            if downloaded.content != body["content"].encode("utf-8"):
+                raise SystemExit("download did not return the whole attempt log")
+            print(
+                f"  log {row['node_id']}: {body['log_path']} "
+                f"bytes={body['next_offset']} eof={body['eof']}"
+            )
         if password in client.get("/data-sources").text:
             raise SystemExit("data source list contains the password")
 

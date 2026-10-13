@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, App, Button, Descriptions, Input, Modal, Switch, Table, Tag, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import { PageHeader } from "@/components/PageHeader";
@@ -52,9 +52,16 @@ export function RunDetailView({ runId }: { runId: string }) {
   const [confirmText, setConfirmText] = useState("");
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [logTitle, setLogTitle] = useState<string | null>(null);
-  const [logText, setLogText] = useState<string | null>(null);
+  const [logAttemptId, setLogAttemptId] = useState<number | null>(null);
+  const [logText, setLogText] = useState("");
+  const [logOffset, setLogOffset] = useState(0);
+  const [logEof, setLogEof] = useState(false);
+  const [logLoading, setLogLoading] = useState(false);
+  const [logError, setLogError] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<number | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const attemptsRef = useRef<AttemptRow[]>([]);
+  const logBodyRef = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
     let stopped = false;
@@ -94,28 +101,109 @@ export function RunDetailView({ runId }: { runId: string }) {
     };
   }, [runId, reloadToken]);
 
-  async function openLog(row: AttemptRow) {
-    setLogTitle(`Attempt ${row.id} 日志`);
-    setLogText("正在读取日志");
+  useEffect(() => {
+    attemptsRef.current = run?.attempts ?? [];
+  }, [run]);
+
+  useEffect(() => {
+    if (logAttemptId === null) return;
+    const attemptId = logAttemptId;
+    let stopped = false;
+    let timer = 0;
+    let offset = 0;
+    let text = "";
+    const controller = new AbortController();
+
+    async function pull() {
+      try {
+        const response = await fetch(
+          `${apiBase}/runs/${runId}/attempts/${attemptId}/log?offset=${offset}`,
+          { signal: controller.signal },
+        );
+        const body: unknown = await response.json().catch(() => null);
+        if (stopped) return;
+        if (!response.ok) {
+          setLogError(explainFailure(body, response.status));
+          setLogLoading(false);
+          return;
+        }
+        const chunk = parseLogChunk(body);
+        if (!chunk) {
+          setLogError("日志响应格式不正确");
+          setLogLoading(false);
+          return;
+        }
+        const advanced = chunk.nextOffset > offset;
+        text += chunk.content;
+        offset = chunk.nextOffset;
+        setLogText(text);
+        setLogOffset(offset);
+        setLogEof(chunk.eof);
+        setLogError(null);
+        setLogLoading(false);
+        const row = attemptsRef.current.find((item) => item.id === attemptId);
+        const live = row === undefined || row.status === "queued" || row.status === "running";
+        if (stopped) return;
+        if (!chunk.eof && advanced && chunk.content.length > 0) {
+          timer = window.setTimeout(() => void pull(), 0);
+          return;
+        }
+        if (!chunk.eof || live) {
+          timer = window.setTimeout(() => void pull(), 1000);
+        }
+      } catch (error: unknown) {
+        if (stopped || (error instanceof DOMException && error.name === "AbortError")) return;
+        setLogError(error instanceof Error ? error.message : "请求失败");
+        setLogLoading(false);
+      }
+    }
+
+    void pull();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [logAttemptId, runId]);
+
+  useEffect(() => {
+    const node = logBodyRef.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [logText]);
+
+  function openLog(row: AttemptRow) {
+    setLogAttemptId(row.id);
+    setLogText("");
+    setLogOffset(0);
+    setLogEof(false);
+    setLogError(null);
+    setLogLoading(true);
+  }
+
+  async function downloadLog(attemptId: number) {
+    setDownloadingId(attemptId);
     try {
-      const response = await fetch(`${apiBase}/runs/${runId}/attempts/${row.id}/log`);
-      const body: unknown = await response.json().catch(() => null);
+      const response = await fetch(
+        `${apiBase}/runs/${runId}/attempts/${attemptId}/log?download=true`,
+      );
       if (!response.ok) {
-        setLogText(explainFailure(body, response.status));
+        const body: unknown = await response.json().catch(() => null);
+        message.error(explainFailure(body, response.status));
         return;
       }
-      const content =
-        body && typeof body === "object" && "content" in body
-          ? String((body as { content: unknown }).content)
-          : "";
-      const truncated =
-        body && typeof body === "object" && "truncated" in body
-          ? Boolean((body as { truncated: unknown }).truncated)
-          : false;
-      const empty = "日志还是空的。offset 分页还没做。";
-      setLogText(content === "" ? empty : truncated ? `${content}\n… 已截断` : content);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${attemptId}.log`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
     } catch (error: unknown) {
-      setLogText(error instanceof Error ? error.message : "请求失败");
+      message.error(error instanceof Error ? error.message : "下载失败");
+    } finally {
+      setDownloadingId(null);
     }
   }
 
@@ -137,9 +225,14 @@ export function RunDetailView({ runId }: { runId: string }) {
       title: "日志",
       dataIndex: "log_path",
       render: (_value: string | null, row: AttemptRow) => (
-        <Button size="small" onClick={() => void openLog(row)}>
-          查看
-        </Button>
+        <span style={{ display: "inline-flex", gap: 8 }}>
+          <Button size="small" onClick={() => openLog(row)}>
+            查看
+          </Button>
+          <Button size="small" onClick={() => void downloadLog(row.id)} loading={downloadingId === row.id}>
+            下载
+          </Button>
+        </span>
       ),
     },
   ];
@@ -275,18 +368,54 @@ export function RunDetailView({ runId }: { runId: string }) {
         ) : null}
       </Modal>
       <Modal
-        title={logTitle ?? "日志"}
-        open={logTitle !== null}
-        footer={null}
-        onCancel={() => setLogTitle(null)}
+        title={logAttemptId === null ? "日志" : `Attempt ${logAttemptId} 日志`}
+        open={logAttemptId !== null}
+        width={720}
+        onCancel={() => setLogAttemptId(null)}
+        footer={[
+          <Button key="close" onClick={() => setLogAttemptId(null)}>
+            关闭
+          </Button>,
+          <Button
+            key="download"
+            type="primary"
+            disabled={logAttemptId === null}
+            loading={downloadingId === logAttemptId}
+            onClick={() => {
+              if (logAttemptId !== null) void downloadLog(logAttemptId);
+            }}
+          >
+            下载
+          </Button>,
+        ]}
       >
         <Typography.Paragraph type="secondary">
-          一次读出日志前缀。按 offset 翻页还没做。
+          {logEof
+            ? `已按字节 offset 读到当前末尾（${logOffset} 字节）。运行中的 Attempt 会继续读取新增内容。`
+            : `正在按字节 offset 续读（已读 ${logOffset} 字节），不会重新请求已读内容。`}
         </Typography.Paragraph>
-        <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{logText}</pre>
+        <pre
+          ref={logBodyRef}
+          style={{ whiteSpace: "pre-wrap", margin: 0, maxHeight: 360, overflow: "auto" }}
+        >
+          {logError ?? (logLoading && logText === "" ? "正在读取日志" : logText === "" ? "日志还是空的。" : logText)}
+        </pre>
       </Modal>
     </>
   );
+}
+
+function parseLogChunk(
+  body: unknown,
+): { content: string; nextOffset: number; eof: boolean } | null {
+  if (!body || typeof body !== "object") return null;
+  const record = body as Record<string, unknown>;
+  if (typeof record.content !== "string") return null;
+  if (typeof record.next_offset !== "number" || !Number.isInteger(record.next_offset) || record.next_offset < 0) {
+    return null;
+  }
+  if (typeof record.eof !== "boolean") return null;
+  return { content: record.content, nextOffset: record.next_offset, eof: record.eof };
 }
 
 function explainFailure(body: unknown, status: number): string {

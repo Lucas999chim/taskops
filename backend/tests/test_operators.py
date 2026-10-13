@@ -70,7 +70,8 @@ def test_bash_runs_in_topological_order_and_writes_logs(client, tmp_path):
         log = client.get(f"/runs/{body['id']}/attempts/{row['id']}/log")
         assert log.status_code == 200, log.text
         payload = log.json()
-        assert payload["offset_applied"] is False
+        assert payload["eof"] is True
+        assert payload["next_offset"] == len(payload["content"].encode("utf-8"))
         assert payload["log_path"] == f"logs/{dag_id}/{body['id']}/{row['id']}.log"
         assert "exit 0" in payload["content"]
         assert "pass_output_to_downstream is false" in payload["content"]
