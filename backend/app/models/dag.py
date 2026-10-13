@@ -1,0 +1,39 @@
+"""任务定义（Dag）骨架。
+
+锁定约束：
+- single_run 为真时，触发运行必须在事务内加锁。
+  若已有未结束的 Run，接口返回 409，并带上占用信息
+  （run_id、status、triggered_by）。这里只留字段，不加锁、不返回 409。
+- pass_output_to_downstream 默认 false。
+  为 false 时不把节点输出传给下游。节点级覆盖留在 DagVersion.definition，未实现。
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import Boolean, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base, TimestampMixin
+
+# 锁定：默认不把输出传给下游。
+DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM = False
+
+
+class Dag(Base, TimestampMixin):
+    __tablename__ = "dags"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    single_run: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="0",
+    )
+    pass_output_to_downstream: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM,
+        server_default="0",
+    )

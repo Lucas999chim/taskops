@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+*.db
+
+# Node
+node_modules/
+.next/
+out/
+
+# Local runtime data
+backend/logs/
+
+# Editor / OS
+.DS_Store
+*.swp
