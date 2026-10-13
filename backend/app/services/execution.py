@@ -1,0 +1,372 @@
+"""Execute bash and sql_execute attempts for a run the worker already claimed.
+
+Claim (queued → running) stays in ``app.services.job_claim``. This module runs
+the writable node attempts in topological order and finishes the run with
+``transition_run``.
+
+``pass_output_to_downstream`` defaults to false. The true path is not
+implemented: upstream stdout and result rows stay in that attempt's log and
+are not passed to the next node.
+
+ssh, timedelta, and python are refused per attempt. An empty graph has no
+operator work, so the run stays running for the manual complete path.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.database import get_session_factory, immediate_transaction
+from app.errors import InvalidTransition, RunNotFound
+from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
+from app.models.dag import Dag
+from app.models.dag_version import DagVersion
+from app.models.run import Run, RunStatus
+from app.services.audit_log import EXECUTE, append_audit
+from app.services.cancel_watch import CancelWatch
+from app.services.cascade import TraversalError, plan_clear_nodes
+from app.services.credentials import (
+    DataSourceNotFound,
+    UnsupportedSqlDriver,
+    open_sql_connection,
+)
+from app.services.lifecycle import (
+    as_status,
+    load_attempts,
+    set_attempt_status,
+    status_value,
+    transition_run,
+)
+from app.services.logs import append_log, attempt_log_file
+from app.services.operators.bash import run_bash
+from app.services.operators.sql_execute import run_sql_execute
+from app.services.operators.types import OperatorOutcome
+from app.services.secrets import CredentialError
+
+logger = logging.getLogger("task_orchestrator.worker")
+
+EXECUTABLE = frozenset({"bash", "sql_execute"})
+
+
+@dataclass(frozen=True)
+class _NodeAttempt:
+    id: int
+    node_id: str
+
+
+def execute_claimed_run(run_id: int) -> str:
+    """Run operators for a claimed run. Returns the status after this call."""
+    try:
+        return _execute(run_id)
+    except Exception:
+        logger.exception("execution failed for run %s", run_id)
+        _fail_quietly(run_id)
+        raise
+
+
+def _execute(run_id: int) -> str:
+    with get_session_factory()() as session:
+        run = session.get(Run, run_id)
+        if run is None:
+            raise RunNotFound(run_id)
+        if as_status(run.status) is not RunStatus.RUNNING:
+            return status_value(run.status)
+        version = session.get(DagVersion, run.dag_version_id)
+        dag = session.get(Dag, run.dag_id)
+        if version is None or dag is None:
+            return _finish(run_id, RunStatus.FAILED, {"cause": "missing_version"})
+        definition = version.definition
+        dag_pass = bool(dag.pass_output_to_downstream)
+        dag_id = run.dag_id
+        writable = [
+            attempt
+            for attempt in load_attempts(session, run.id)
+            if not attempt.read_only and attempt.node_id
+        ]
+        existing = [
+            _NodeAttempt(id=attempt.id, node_id=attempt.node_id or "")
+            for attempt in writable
+        ]
+
+    if not existing:
+        nodes = _node_map(definition)
+        if not nodes:
+            logger.info("run %s has no operator nodes; leaving it running", run_id)
+            return RunStatus.RUNNING.value
+        try:
+            order = plan_clear_nodes(definition, cascade=True, node_id=None)
+        except TraversalError as exc:
+            return _finish(run_id, RunStatus.FAILED, {"cause": exc.cause})
+        existing = _materialize(run_id, dag_id, order)
+    else:
+        try:
+            order = _order_subset(definition, [item.node_id for item in existing])
+        except TraversalError as exc:
+            return _finish(run_id, RunStatus.FAILED, {"cause": exc.cause})
+        nodes = _node_map(definition)
+        known = {item.node_id for item in existing}
+        missing = [node_id for node_id in known if node_id not in nodes]
+        if missing:
+            return _finish(run_id, RunStatus.FAILED, {"cause": "node_not_in_graph"})
+        by_id = {item.node_id: item for item in existing}
+        existing = [by_id[node_id] for node_id in order]
+
+    watch = CancelWatch(run_id)
+    try:
+        for index, item in enumerate(existing):
+            if not _still_running(run_id):
+                _cancel_ids([later.id for later in existing[index:]])
+                logger.info("run %s cancelled before node %s", run_id, item.node_id)
+                return RunStatus.CANCELLED.value
+            if not _move(item.id, RunStatus.RUNNING):
+                _cancel_ids([later.id for later in existing[index:]])
+                return RunStatus.CANCELLED.value
+            node = nodes[item.node_id]
+            outcome = _run_node(
+                run_id=run_id,
+                dag_id=dag_id,
+                item=item,
+                node=node,
+                dag_pass=dag_pass,
+                watch=watch,
+            )
+            if outcome.status == "cancelled" or watch.cancelled:
+                _move(item.id, RunStatus.CANCELLED)
+                _cancel_ids([later.id for later in existing[index + 1 :]])
+                logger.info("run %s cancelled during node %s", run_id, item.node_id)
+                return RunStatus.CANCELLED.value
+            if outcome.status == "failed":
+                _move(item.id, RunStatus.FAILED)
+                _cancel_ids([later.id for later in existing[index + 1 :]])
+                logger.info("run %s failed on node %s", run_id, item.node_id)
+                return _finish(
+                    run_id,
+                    RunStatus.FAILED,
+                    {"cause": "operator_failed", "node_id": item.node_id},
+                )
+            if not _move(item.id, RunStatus.SUCCESS):
+                _cancel_ids([later.id for later in existing[index + 1 :]])
+                return RunStatus.CANCELLED.value
+        logger.info("run %s operators succeeded", run_id)
+        return _finish(run_id, RunStatus.SUCCESS, {})
+    finally:
+        watch.close()
+
+
+def _run_node(
+    *,
+    run_id: int,
+    dag_id: int,
+    item: _NodeAttempt,
+    node: dict,
+    dag_pass: bool,
+    watch: CancelWatch,
+) -> OperatorOutcome:
+    log_path = attempt_log_file(dag_id, run_id, item.id)
+    operator = node.get("operator")
+    config = node.get("config") if isinstance(node.get("config"), dict) else {}
+    node_pass = bool(node.get("pass_output_to_downstream", False))
+    requested = dag_pass or node_pass
+    # True is recorded and then ignored. Nothing from this node is handed over.
+    if requested:
+        append_log(
+            log_path,
+            "pass_output_to_downstream is true; this slice does not forward output",
+        )
+    else:
+        append_log(log_path, "pass_output_to_downstream is false")
+    append_log(log_path, f"operator {operator} node {item.node_id}")
+    if operator not in EXECUTABLE:
+        append_log(log_path, f"operator {operator!r} is not executed in this slice")
+        return OperatorOutcome("failed", "operator not executed")
+    timeout = _timeout(config)
+    if operator == "bash":
+        env = _string_env(config.get("env"))
+        cwd = config.get("cwd")
+        return run_bash(
+            command=config.get("command", ""),
+            log_path=log_path,
+            cancel=watch,
+            timeout_seconds=timeout,
+            cwd=cwd if isinstance(cwd, str) else None,
+            extra_env=env,
+        )
+    ref = config.get("data_source")
+    if not isinstance(ref, (str, int)) or isinstance(ref, bool):
+        append_log(log_path, "sql_execute: data_source is required")
+        return OperatorOutcome("failed", "data_source is required")
+    try:
+        with get_session_factory()() as session:
+            connection = open_sql_connection(session, ref)
+    except DataSourceNotFound:
+        append_log(log_path, "sql_execute: data source not found")
+        return OperatorOutcome("failed", "data source not found")
+    except UnsupportedSqlDriver:
+        append_log(log_path, "sql_execute: only sqlite jdbc urls are executed in this slice")
+        return OperatorOutcome("failed", "unsupported driver")
+    except CredentialError:
+        append_log(log_path, "sql_execute: credential decrypt failed")
+        return OperatorOutcome("failed", "credential decrypt failed")
+    try:
+        return run_sql_execute(
+            connection=connection,
+            sql=config.get("sql", ""),
+            log_path=log_path,
+            cancel=watch,
+            timeout_seconds=timeout,
+        )
+    finally:
+        connection.close()
+
+
+def _materialize(run_id: int, dag_id: int, order: list[str]) -> list[_NodeAttempt]:
+    created: list[_NodeAttempt] = []
+    with get_session_factory()() as session:
+        run = session.get(Run, run_id)
+        if run is None:
+            raise RunNotFound(run_id)
+        for node_id in order:
+            attempt = Attempt(
+                run_id=run.id,
+                node_id=node_id,
+                attempt_number=1,
+                status=RunStatus.QUEUED,
+                read_only=False,
+            )
+            session.add(attempt)
+            session.flush()
+            attempt.log_path = LOG_PATH_TEMPLATE.format(
+                dag_id=dag_id,
+                run_id=run.id,
+                attempt_id=attempt.id,
+            )
+            created.append(_NodeAttempt(id=attempt.id, node_id=node_id))
+        session.commit()
+    return created
+
+
+def _move(attempt_id: int, target: RunStatus) -> bool:
+    with get_session_factory()() as session:
+        attempt = session.get(Attempt, attempt_id)
+        if attempt is None or attempt.read_only:
+            return False
+        if as_status(attempt.status) is target:
+            return True
+        try:
+            set_attempt_status(session, attempt, target)
+        except InvalidTransition:
+            session.rollback()
+            return False
+        session.commit()
+        return True
+
+
+def _cancel_ids(attempt_ids: list[int]) -> None:
+    for attempt_id in attempt_ids:
+        _move(attempt_id, RunStatus.CANCELLED)
+
+
+def _finish(run_id: int, target: RunStatus, detail: dict[str, object]) -> str:
+    with immediate_transaction() as tx:
+        run = tx.session.get(Run, run_id)
+        if run is None:
+            raise RunNotFound(run_id)
+        if as_status(run.status) is not RunStatus.RUNNING:
+            return status_value(run.status)
+        try:
+            updated = transition_run(tx.session, run, target)
+        except InvalidTransition:
+            tx.session.rollback()
+            fresh = tx.session.get(Run, run_id)
+            return status_value(fresh.status) if fresh is not None else target.value
+        attempts = load_attempts(tx.session, run_id)
+        append_audit(
+            tx.session,
+            actor="worker",
+            action=EXECUTE,
+            resource_type="run",
+            resource_id=str(run_id),
+            detail={
+                **detail,
+                "status": status_value(updated.status),
+                "attempt_ids": [
+                    attempt.id for attempt in attempts if not attempt.read_only
+                ],
+            },
+        )
+        tx.commit()
+        return status_value(updated.status)
+
+
+def _fail_quietly(run_id: int) -> None:
+    try:
+        _finish(run_id, RunStatus.FAILED, {"cause": "internal"})
+    except Exception:
+        logger.exception("could not mark run %s failed", run_id)
+
+
+def _still_running(run_id: int) -> bool:
+    with get_session_factory()() as session:
+        run = session.get(Run, run_id)
+        return run is not None and as_status(run.status) is RunStatus.RUNNING
+
+
+def _timeout(config: dict) -> float:
+    raw = config.get("timeout_seconds", get_settings().operator_timeout_seconds)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return get_settings().operator_timeout_seconds
+    if value <= 0:
+        return get_settings().operator_timeout_seconds
+    return value
+
+
+def _string_env(raw: object) -> dict[str, str] | None:
+    if not isinstance(raw, dict):
+        return None
+    env: dict[str, str] = {}
+    for key, value in raw.items():
+        if isinstance(key, str) and isinstance(value, str):
+            env[key] = value
+    return env
+
+
+def _node_map(definition: object) -> dict[str, dict]:
+    if not isinstance(definition, dict):
+        return {}
+    raw = definition.get("nodes", [])
+    if not isinstance(raw, list):
+        return {}
+    nodes: dict[str, dict] = {}
+    for node in raw:
+        if isinstance(node, dict) and isinstance(node.get("id"), str):
+            nodes[node["id"]] = node
+    return nodes
+
+
+def _order_subset(definition: object, node_ids: list[str]) -> list[str]:
+    wanted = set(node_ids)
+    if not isinstance(definition, dict):
+        raise TraversalError("malformed_definition")
+    raw_nodes = definition.get("nodes", [])
+    raw_edges = definition.get("edges", [])
+    subset = {
+        "nodes": [
+            node
+            for node in raw_nodes
+            if isinstance(node, dict) and node.get("id") in wanted
+        ],
+        "edges": [
+            edge
+            for edge in raw_edges
+            if isinstance(edge, dict)
+            and edge.get("source") in wanted
+            and edge.get("target") in wanted
+        ],
+    }
+    return plan_clear_nodes(subset, cascade=True, node_id=None)

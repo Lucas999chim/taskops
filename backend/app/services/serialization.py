@@ -6,6 +6,7 @@ from datetime import datetime
 
 from app.models.attempt import Attempt
 from app.models.audit import Audit
+from app.models.data_source import DataSource
 from app.models.run import Run
 from app.services.lifecycle import status_value
 
@@ -39,6 +40,18 @@ def run_payload(run: Run, attempts: list[Attempt]) -> dict:
         "started_at": _iso(run.started_at),
         "finished_at": _iso(run.finished_at),
         "attempts": [attempt_payload(attempt) for attempt in attempts],
+    }
+
+
+def data_source_payload(row: DataSource) -> dict:
+    """Public fields only. Ciphertext and plaintext passwords stay out."""
+    return {
+        "id": row.id,
+        "name": row.name,
+        "jdbc_url": row.jdbc_url,
+        "driver": row.driver,
+        "username": row.username,
+        "has_password": bool(row.password_ciphertext),
     }
 
 
