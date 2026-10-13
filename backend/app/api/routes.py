@@ -8,6 +8,7 @@ queued run; that is the worker's job-claim lock.
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -37,7 +38,7 @@ from app.schemas import (
 )
 from app.services.clear import clear_run
 from app.services.lifecycle import load_attempts, transition_run
-from app.services.logs import read_log_text
+from app.services.logs import attempt_log_file, read_log_slice
 from app.services.secrets import encrypt_secret
 from app.services.serialization import audit_payload, data_source_payload, run_payload
 from app.services.trigger import trigger_dag
@@ -184,26 +185,49 @@ def complete_run(
     return _transition(session, run_id, RunStatus(body.status))
 
 
-@router.get("/runs/{run_id}/attempts/{attempt_id}/log")
+@router.get("/runs/{run_id}/attempts/{attempt_id}/log", response_model=None)
 def read_attempt_log(
     run_id: int,
     attempt_id: int,
-    offset: int | None = None,
+    offset: int = 0,
+    download: bool = False,
     session: Session = Depends(get_db),
-) -> dict:
-    """Return the attempt log. ``offset`` is accepted and not applied."""
+) -> dict | FileResponse | Response:
+    """Continue-read an attempt log, or download the whole file.
+
+    ``offset`` is a byte index into ``logs/{dag_id}/{run_id}/{attempt_id}.log``,
+    not a line index. The JSON body has ``content``, ``next_offset``, and
+    ``eof``. Pass ``next_offset`` as the next ``offset`` to append only the
+    new bytes. ``download=true`` returns the raw file and ignores ``offset``.
+    """
     run = session.get(Run, run_id)
     attempt = session.get(Attempt, attempt_id)
     if run is None or attempt is None or attempt.run_id != run.id:
         raise HTTPException(status_code=404, detail="attempt not found")
-    content, truncated = read_log_text(run.dag_id, run.id, attempt.id)
+    if offset < 0:
+        raise HTTPException(status_code=400, detail="offset must be a byte offset >= 0")
+    path = attempt_log_file(run.dag_id, run.id, attempt.id)
+    if download:
+        filename = f"{attempt.id}.log"
+        if not path.is_file():
+            return Response(
+                content=b"",
+                media_type="text/plain; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            )
+        return FileResponse(
+            path,
+            media_type="text/plain; charset=utf-8",
+            filename=filename,
+        )
+    content, next_offset, eof = read_log_slice(run.dag_id, run.id, attempt.id, offset)
     return {
         "attempt_id": attempt.id,
         "log_path": attempt.log_path,
         "content": content,
-        "truncated": truncated,
         "offset": offset,
-        "offset_applied": False,
+        "next_offset": next_offset,
+        "eof": eof,
     }
 
 
