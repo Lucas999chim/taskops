@@ -10,7 +10,36 @@ SQLite is the database. There is no Celery.
 
 - `backend/` — FastAPI, SQLAlchemy models, worker loop
 - `frontend/` — Next.js, Ant Design, React Flow placeholder
+- `docker-compose.yml` — Docker Desktop one-command stack. No nginx container
 - `docs/nginx.example.conf` — optional reverse-proxy example, not used by the apps
+
+## Docker Desktop
+
+安装 [Docker Desktop](https://www.docker.com/products/docker-desktop/) 后，在仓库根目录执行下面这一条。不需要先读应用代码，也不需要复制 `.env`。
+
+```bash
+docker compose up --build
+```
+
+浏览器打开 [http://127.0.0.1:43123](http://127.0.0.1:43123)。API 是 [http://127.0.0.1:8765/health](http://127.0.0.1:8765/health)，期望正文 `{"status":"ok"}`。
+
+`api` 和 `worker` 使用同一份 `DATABASE_URL` 和同一个日志目录。SQLite 与 `credential.key` 在命名卷 `sqlite-data`，尝试日志在 `attempt-logs`。`CREDENTIAL_KEY` 留空时，api 首次启动会在数据卷里生成密钥，worker 共用它。编排里没有 nginx 容器。`docs/nginx.example.conf` 仍然只是可选示例，compose 不会启动它。
+
+Install Docker Desktop, then from the repo root run `docker compose up --build`. Open http://127.0.0.1:43123 . The API health URL is http://127.0.0.1:8765/health .
+
+停止并保留数据库和日志：
+
+```bash
+docker compose down
+```
+
+连同 SQLite 和日志卷一起删除：
+
+```bash
+docker compose down -v
+```
+
+要改端口或密钥时，把根目录 `.env.example` 复制为 `.env` 再改。`NEXT_PUBLIC_API_BASE_URL` 会在构建前端镜像时写进页面，改完需要重新 `docker compose up --build`。`CORS_ORIGINS` 要包含你实际打开的前端地址（默认同时允许 `http://127.0.0.1:43123` 和 `http://localhost:43123`）。
 
 ## API
 
