@@ -44,9 +44,11 @@ from app.services.logs import attempt_log_file, read_log_slice
 from app.services.secrets import encrypt_secret
 from app.services.serialization import (
     audit_payload,
+    dag_payload,
     data_source_payload,
     host_payload,
     run_payload,
+    run_summary_payload,
 )
 from app.services.trigger import trigger_dag
 
@@ -72,6 +74,32 @@ def create_dag(body: DagCreate, session: Session = Depends(get_db)) -> dict:
         "single_run": dag.single_run,
         "pass_output_to_downstream": dag.pass_output_to_downstream,
     }
+
+
+@router.get("/dags")
+def list_dags(session: Session = Depends(get_db)) -> list[dict]:
+    dags = session.scalars(select(Dag).order_by(Dag.id.asc())).all()
+    return [dag_payload(dag, latest) for dag, latest in _with_latest_runs(session, dags)]
+
+
+@router.get("/dags/{dag_id}")
+def get_dag(dag_id: int, session: Session = Depends(get_db)) -> dict:
+    dag = session.get(Dag, dag_id)
+    if dag is None:
+        raise HTTPException(status_code=404, detail="dag not found")
+    latest = _latest_run(session, dag_id)
+    return dag_payload(dag, latest)
+
+
+@router.get("/dags/{dag_id}/runs")
+def list_dag_runs(dag_id: int, session: Session = Depends(get_db)) -> list[dict]:
+    dag = session.get(Dag, dag_id)
+    if dag is None:
+        raise HTTPException(status_code=404, detail="dag not found")
+    rows = session.scalars(
+        select(Run).where(Run.dag_id == dag_id).order_by(Run.id.desc())
+    ).all()
+    return [run_summary_payload(row) for row in rows]
 
 
 @router.post("/dags/{dag_id}/versions", status_code=201)
@@ -271,6 +299,27 @@ def read_attempt_log(
 def list_audits(session: Session = Depends(get_db)) -> list[dict]:
     rows = session.scalars(select(Audit).order_by(Audit.id.asc())).all()
     return [audit_payload(row) for row in rows]
+
+
+def _latest_run(session: Session, dag_id: int) -> Run | None:
+    return session.scalar(
+        select(Run).where(Run.dag_id == dag_id).order_by(Run.id.desc()).limit(1)
+    )
+
+
+def _with_latest_runs(session: Session, dags: list[Dag]) -> list[tuple[Dag, Run | None]]:
+    if not dags:
+        return []
+    ids = [dag.id for dag in dags]
+    latest_id = (
+        select(Run.dag_id, func.max(Run.id).label("run_id"))
+        .where(Run.dag_id.in_(ids))
+        .group_by(Run.dag_id)
+        .subquery()
+    )
+    rows = session.scalars(select(Run).join(latest_id, Run.id == latest_id.c.run_id)).all()
+    by_dag = {row.dag_id: row for row in rows}
+    return [(dag, by_dag.get(dag.id)) for dag in dags]
 
 
 def _transition(session: Session, run_id: int, target: RunStatus) -> dict:
