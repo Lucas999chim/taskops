@@ -1,0 +1,13 @@
+import type { Metadata } from "next";
+import { RunDetailView } from "@/components/RunDetailView";
+
+export const metadata: Metadata = { title: "运行详情" };
+
+export default async function RunDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  return <RunDetailView runId={id} />;
+}
