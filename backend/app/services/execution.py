@@ -8,9 +8,10 @@ the writable node attempts in topological order and finishes the run with
 implemented: upstream stdout and result rows stay in that attempt's log and
 are not passed to the next node.
 
-bash, sql_execute, ssh, and python run. timedelta is refused per attempt.
-Python is inline source only. ssh uses a host launch from
-``app.services.credentials`` and does not read the plaintext secret.
+bash, sql_execute, ssh, python, and timedelta run. Python is inline
+source only. ssh uses a host launch from ``app.services.credentials`` and
+does not read the plaintext secret. timedelta waits for ``config.seconds``
+in its own process group.
 An empty graph has no operator work, so the run stays running for the
 manual complete path.
 """
@@ -52,12 +53,13 @@ from app.services.operators.bash import run_bash
 from app.services.operators.python import run_python
 from app.services.operators.ssh import run_ssh
 from app.services.operators.sql_execute import run_sql_execute
+from app.services.operators.timedelta import run_timedelta
 from app.services.operators.types import OperatorOutcome
 from app.services.secrets import CredentialError
 
 logger = logging.getLogger("task_orchestrator.worker")
 
-EXECUTABLE = frozenset({"bash", "sql_execute", "ssh", "python"})
+EXECUTABLE = frozenset({"bash", "sql_execute", "ssh", "python", "timedelta"})
 _PYTHON_FILE_KEYS = ("path", "file", "script", "script_path", "filename")
 
 
@@ -220,6 +222,13 @@ def _run_node(
         )
     if operator == "ssh":
         return _run_ssh(config, log_path, watch, timeout)
+    if operator == "timedelta":
+        return run_timedelta(
+            seconds=config.get("seconds"),
+            log_path=log_path,
+            cancel=watch,
+            timeout_seconds=timeout,
+        )
     ref = config.get("data_source")
     if not isinstance(ref, (str, int)) or isinstance(ref, bool):
         append_log(log_path, "sql_execute: data_source is required")

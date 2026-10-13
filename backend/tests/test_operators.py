@@ -208,14 +208,14 @@ def test_claim_alone_does_not_execute(client, tmp_path):
     assert len(body["attempts"]) == 1
 
 
-def test_timedelta_is_not_executed(client, tmp_path):
+def test_unknown_operator_fails_the_attempt(client, tmp_path):
     marker = tmp_path / "should-not-exist"
     dag_id = _version(
         client,
-        "timedelta-stub",
+        "unknown-op",
         {
             "nodes": [
-                {"id": "wait", "operator": "timedelta", "config": {"seconds": 1}},
+                {"id": "wait", "operator": "nope", "config": {}},
                 {
                     "id": "later",
                     "operator": "bash",
@@ -231,7 +231,6 @@ def test_timedelta_is_not_executed(client, tmp_path):
     assert body["status"] == "failed"
     by_node = {row["node_id"]: row for row in body["attempts"]}
     assert by_node["wait"]["status"] == "failed"
-    assert by_node["wait"]["operator"] == "timedelta"
     assert by_node["later"]["status"] == "cancelled"
     assert marker.exists() is False
     log = client.get(f"/runs/{run_id}/attempts/{by_node['wait']['id']}/log").json()["content"]
