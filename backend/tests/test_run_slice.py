@@ -292,7 +292,18 @@ def test_clear_policy_refuses_queued_and_running_and_requires_exact_text(client)
         assert run.status is RunStatus.QUEUED
 
 
-def test_default_actor_is_developer(client):
+def test_role_names_are_viewer_operator_developer_admin():
+    from app.models.role_mapping import RoleName
+
+    assert [role.value for role in RoleName] == [
+        "viewer",
+        "operator",
+        "developer",
+        "admin",
+    ]
+
+
+def test_omitted_actor_is_a_caller_label_not_a_role(client):
     dag_id = _dag(client, "default-actor", single_run=True)
     response = client.post(f"/dags/{dag_id}/trigger", json={})
     assert response.status_code == 201, response.text

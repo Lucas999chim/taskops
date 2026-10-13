@@ -1,7 +1,8 @@
 """Environment settings.
 
-Authentication is not implemented. The product role is fixed as developer.
-``local_admin_username`` is unused configuration from the scaffold.
+Authentication is not implemented. LOCAL_ADMIN_USERNAME only records the
+locked rule that there is a single local admin besides LDAP users.
+Roles stay viewer, operator, developer, and admin.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ class Settings(BaseSettings):
     worker_poll_interval_seconds: float = 5
     worker_retry_seconds: float = 5
     log_dir: str = "logs"
-    # 未使用。本产品方向角色固定为 developer，不实现 LDAP 登录。
+    # 锁定：全系统只有一个本地管理员，其余身份走 LDAP。此处不实现登录。
     local_admin_username: str = "admin"
 
     def cors_origin_list(self) -> list[str]:

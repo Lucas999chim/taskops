@@ -7,7 +7,6 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from app.models.dag import DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM
-from app.models.role_mapping import PRODUCT_ROLE
 
 
 class DagCreate(BaseModel):
@@ -22,7 +21,8 @@ class DagVersionCreate(BaseModel):
 
 
 class TriggerCreate(BaseModel):
-    triggered_by: str = Field(default=PRODUCT_ROLE, min_length=1, max_length=255)
+    # Caller label when the body omits one. This is not a RoleName assignment.
+    triggered_by: str = Field(default="developer", min_length=1, max_length=255)
 
     @field_validator("triggered_by")
     @classmethod

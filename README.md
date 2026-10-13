@@ -99,7 +99,7 @@ Success and failure are only reachable from `running`. Cancel from `queued` rele
 }
 ```
 
-The product role is fixed as `developer`. Trigger's default actor is that role. LDAP and multi-role RBAC are not implemented.
+Roles stay four values: `viewer`, `operator`, `developer`, and `admin`. The name `developer` replaces the former `editor`. LDAP login is not implemented. There is still one local admin (`LOCAL_ADMIN_USERNAME`) outside that list.
 
 Audit rows are insert-only. ORM events and SQLite triggers reject `UPDATE` and `DELETE`.
 
@@ -153,7 +153,7 @@ The worker moves run 1 to `running`. Complete moves it to `success`. A later tri
 
 ## Still stubbed
 
-- LDAP and login. The role is `developer`; `LOCAL_ADMIN_USERNAME` is unused.
+- LDAP and login. The four roles stay `viewer`, `operator`, `developer`, and `admin`, plus `LOCAL_ADMIN_USERNAME`.
 - React Flow canvas editing.
 - Operators: `sql_execute`, `ssh`, `bash`, `timedelta`, `python`.
 - Log files. The attempt stores `logs/{dag_id}/{run_id}/{attempt_id}.log` and does not create that file.
