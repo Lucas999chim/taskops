@@ -13,15 +13,12 @@ type RoleRow = {
 };
 
 const columns: TableColumnsType<RoleRow> = [
-  { title: "角色占位名", dataIndex: "role" },
+  { title: "角色", dataIndex: "role" },
   { title: "说明", dataIndex: "note" },
 ];
 
 const roles: RoleRow[] = [
-  { key: "admin", role: "admin", note: "占位名，不是从 LDAP 读到的" },
-  { key: "developer", role: "developer", note: "占位名，数量锁定为四个" },
-  { key: "operator", role: "operator", note: "占位名，鉴权未实现" },
-  { key: "viewer", role: "viewer", note: "占位名，鉴权未实现" },
+  { key: "developer", role: "developer", note: "产品方向固定为这一个角色，不从 LDAP 读取" },
 ];
 
 export function AdminView() {
@@ -29,11 +26,9 @@ export function AdminView() {
     <>
       <PageHeader
         title="管理"
-        description="LDAP + RBAC。四个角色，外加一个不走 LDAP 的本地管理员。"
+        description="角色固定为 developer。不实现 LDAP，也不实现多角色 RBAC。"
       />
-      <StubNotice>
-        角色名可以在定稿时修改，但不能增减。本地管理员来自 LOCAL_ADMIN_USERNAME，不在角色映射表里。
-      </StubNotice>
+      <StubNotice>登录未接入。LOCAL_ADMIN_USERNAME 是未使用的配置，本页不读取它。</StubNotice>
       <Typography.Title level={5}>角色</Typography.Title>
       <Table<RoleRow>
         columns={columns}

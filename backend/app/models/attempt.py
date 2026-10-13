@@ -3,8 +3,10 @@
 锁定约束：
 - status 与所属 Run 同步，取值与 Run 生命周期相同：
   queued → running → success | failed | cancelled。
+  同步发生在 app.services.lifecycle.transition_run，不单独改 Attempt。
 - 日志路径固定为 logs/{dag_id}/{run_id}/{attempt_id}.log。
-  骨架不创建、不写入该文件。
+  触发时写入该路径字符串，不创建、不写入日志文件。
+- node_id 仍可空：本切片不做节点执行。
 """
 
 from __future__ import annotations

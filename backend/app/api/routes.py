@@ -1,0 +1,140 @@
+"""Dag trigger, run transitions, and append-only audit reads.
+
+Trigger uses the single_run lock. Cancel and complete use the state machine.
+Neither path claims a queued run; that is the worker's job-claim lock.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.errors import (
+    DagNotFound,
+    DagVersionMissing,
+    InvalidTransition,
+    RunNotFound,
+    SingleRunConflict,
+)
+from app.models.audit import Audit
+from app.models.dag import Dag
+from app.models.dag_version import DagVersion
+from app.models.run import Run, RunStatus
+from app.schemas import CompleteCreate, DagCreate, DagVersionCreate, TriggerCreate
+from app.services.lifecycle import load_attempts, transition_run
+from app.services.serialization import audit_payload, run_payload
+from app.services.trigger import trigger_dag
+
+router = APIRouter()
+
+
+@router.post("/dags", status_code=201)
+def create_dag(body: DagCreate, session: Session = Depends(get_db)) -> dict:
+    dag = Dag(
+        name=body.name,
+        description=body.description,
+        single_run=body.single_run,
+        pass_output_to_downstream=body.pass_output_to_downstream,
+    )
+    session.add(dag)
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="dag name already exists") from None
+    return {
+        "id": dag.id,
+        "name": dag.name,
+        "single_run": dag.single_run,
+        "pass_output_to_downstream": dag.pass_output_to_downstream,
+    }
+
+
+@router.post("/dags/{dag_id}/versions", status_code=201)
+def create_dag_version(
+    dag_id: int,
+    body: DagVersionCreate,
+    session: Session = Depends(get_db),
+) -> dict:
+    dag = session.get(Dag, dag_id)
+    if dag is None:
+        raise HTTPException(status_code=404, detail="dag not found")
+    current = session.scalar(
+        select(func.max(DagVersion.version)).where(DagVersion.dag_id == dag_id)
+    )
+    version = DagVersion(
+        dag_id=dag_id,
+        version=(current or 0) + 1,
+        definition=body.definition,
+    )
+    session.add(version)
+    session.flush()
+    return {"id": version.id, "dag_id": dag_id, "version": version.version}
+
+
+@router.post("/dags/{dag_id}/trigger", status_code=201)
+def trigger_dag_route(dag_id: int, body: TriggerCreate) -> dict:
+    try:
+        return trigger_dag(dag_id=dag_id, triggered_by=body.triggered_by)
+    except DagNotFound:
+        raise HTTPException(status_code=404, detail="dag not found") from None
+    except DagVersionMissing:
+        raise HTTPException(status_code=400, detail="dag has no version") from None
+    except SingleRunConflict as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "single_run conflict",
+                "holder": exc.holder.as_dict(),
+            },
+        ) from None
+
+
+@router.get("/runs/{run_id}")
+def get_run(run_id: int, session: Session = Depends(get_db)) -> dict:
+    run = session.get(Run, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    return run_payload(run, load_attempts(session, run.id))
+
+
+@router.post("/runs/{run_id}/cancel")
+def cancel_run(run_id: int, session: Session = Depends(get_db)) -> dict:
+    return _transition(session, run_id, RunStatus.CANCELLED)
+
+
+@router.post("/runs/{run_id}/complete")
+def complete_run(
+    run_id: int,
+    body: CompleteCreate,
+    session: Session = Depends(get_db),
+) -> dict:
+    return _transition(session, run_id, RunStatus(body.status))
+
+
+@router.get("/audits")
+def list_audits(session: Session = Depends(get_db)) -> list[dict]:
+    rows = session.scalars(select(Audit).order_by(Audit.id.asc())).all()
+    return [audit_payload(row) for row in rows]
+
+
+def _transition(session: Session, run_id: int, target: RunStatus) -> dict:
+    run = session.get(Run, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    try:
+        updated = transition_run(session, run, target)
+    except InvalidTransition as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "message": "invalid transition",
+                "current": exc.current.value,
+                "target": exc.target.value,
+            },
+        ) from None
+    except RunNotFound:
+        raise HTTPException(status_code=404, detail="run not found") from None
+    return run_payload(updated, load_attempts(session, updated.id))

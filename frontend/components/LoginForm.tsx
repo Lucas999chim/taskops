@@ -22,17 +22,17 @@ export function LoginForm() {
           登录
         </Typography.Title>
         <Typography.Paragraph type="secondary">
-          LDAP 和唯一本地管理员都还没接入。提交表单只会说明这一点。
+          角色固定为 developer。登录未实现，提交表单不会签发身份。
         </Typography.Paragraph>
         <Form
           layout="vertical"
           requiredMark={false}
           onFinish={() => {
-            message.info("登录尚未接入。身份来源是 LDAP，另有一个本地管理员账号。");
+            message.info("登录未实现。当前产品角色固定为 developer。");
           }}
         >
           <Form.Item label="用户名" name="username">
-            <Input autoComplete="username" placeholder="LDAP 用户或本地管理员" />
+            <Input autoComplete="username" placeholder="developer" />
           </Form.Item>
           <Form.Item label="密码" name="password">
             <Input.Password autoComplete="current-password" placeholder="不会发到任何接口" />
