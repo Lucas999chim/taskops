@@ -1,4 +1,4 @@
-"""Exercise bash, sql_execute, python, and ssh on a claimed run.
+"""Exercise bash, sql_execute, python, ssh, and timedelta on a claimed run.
 
 From backend/:
 
@@ -17,6 +17,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -268,41 +269,106 @@ def main() -> None:
             if private_key in client.get("/hosts").text:
                 raise SystemExit("host list contains the private key")
 
-            wait_dag = client.post("/dags", json={"name": "timedelta"})
-            _expect(wait_dag, 201)
-            wait_id = wait_dag.json()["id"]
-            wait_marker = workspace / "timedelta-ran"
-            wait_version = client.post(
-                f"/dags/{wait_id}/versions",
-                json={
-                    "definition": {
-                        "nodes": [
-                            {"id": "wait", "operator": "timedelta", "config": {"seconds": 30}},
-                            {
-                                "id": "later",
-                                "operator": "bash",
-                                "config": {"command": f"echo ran > {wait_marker}"},
-                            },
-                        ],
-                        "edges": [{"source": "wait", "target": "later"}],
-                    }
-                },
-            )
-            _expect(wait_version, 201)
-            wait_run = client.post(f"/dags/{wait_id}/trigger", json={"triggered_by": "ada"})
-            _expect(wait_run, 201)
-            if poll_once() != wait_run.json()["id"]:
-                raise SystemExit("worker did not claim the timedelta run")
-            wait_body = client.get(f"/runs/{wait_run.json()['id']}")
-            _expect(wait_body, 200)
-            _print_attempts("timedelta", wait_body.json())
-            wait_nodes = {row["node_id"]: row["status"] for row in wait_body.json()["attempts"]}
-            if wait_body.json()["status"] != "failed" or wait_nodes["wait"] != "failed":
-                raise SystemExit("timedelta was executed")
-            if wait_nodes["later"] != "cancelled" or wait_marker.exists():
-                raise SystemExit("downstream of timedelta was not cancelled")
         finally:
             _stop_sshd(sshd)
+
+        wait_marker = workspace / "timedelta-ran"
+        wait_id = _dag(
+            client,
+            "timedelta",
+            {
+                "nodes": [
+                    {"id": "wait", "operator": "timedelta", "config": {"seconds": 0.4}},
+                    {
+                        "id": "later",
+                        "operator": "bash",
+                        "config": {"command": f"echo ran > {wait_marker}"},
+                    },
+                ],
+                "edges": [{"source": "wait", "target": "later"}],
+            },
+        )
+        wait_run = client.post(f"/dags/{wait_id}/trigger", json={"triggered_by": "ada"})
+        _expect(wait_run, 201)
+        started = time.monotonic()
+        if poll_once() != wait_run.json()["id"]:
+            raise SystemExit("worker did not claim the timedelta run")
+        if time.monotonic() - started < 0.4:
+            raise SystemExit("timedelta returned before the configured wait")
+        wait_body = client.get(f"/runs/{wait_run.json()['id']}")
+        _expect(wait_body, 200)
+        _print_attempts("timedelta", wait_body.json())
+        wait_nodes = {row["node_id"]: row for row in wait_body.json()["attempts"] if row["node_id"]}
+        if wait_body.json()["status"] != "success":
+            raise SystemExit("timedelta run did not succeed")
+        if wait_nodes["wait"]["operator"] != "timedelta" or wait_nodes["wait"]["status"] != "success":
+            raise SystemExit("timedelta attempt did not succeed")
+        if wait_nodes["later"]["status"] != "success" or wait_marker.read_text(encoding="utf-8").strip() != "ran":
+            raise SystemExit("downstream did not run after timedelta")
+        wait_log = client.get(
+            f"/runs/{wait_run.json()['id']}/attempts/{wait_nodes['wait']['id']}/log"
+        )
+        _expect(wait_log, 200)
+        if "timedelta: wait 0.4s" not in wait_log.json()["content"] or "exit 0" not in wait_log.json()["content"]:
+            raise SystemExit("timedelta log did not record the wait")
+
+        cancel_marker = workspace / "timedelta-cancel"
+        cancel_id = _dag(
+            client,
+            "timedelta-cancel",
+            {
+                "nodes": [
+                    {"id": "wait", "operator": "timedelta", "config": {"seconds": 30}},
+                    {
+                        "id": "later",
+                        "operator": "bash",
+                        "config": {"command": f"echo ran > {cancel_marker}"},
+                    },
+                ],
+                "edges": [{"source": "wait", "target": "later"}],
+            },
+        )
+        cancel_run = client.post(f"/dags/{cancel_id}/trigger", json={"triggered_by": "ada"})
+        _expect(cancel_run, 201)
+        cancel_run_id = cancel_run.json()["id"]
+        worker = threading.Thread(target=poll_once)
+        worker.start()
+        deadline = time.monotonic() + 5
+        waiting = False
+        while time.monotonic() < deadline:
+            current = client.get(f"/runs/{cancel_run_id}")
+            _expect(current, 200)
+            row = next(
+                (item for item in current.json()["attempts"] if item["node_id"] == "wait"),
+                None,
+            )
+            if row is not None and row["status"] == "running":
+                waiting = True
+                break
+            time.sleep(0.05)
+        if not waiting:
+            worker.join(timeout=1)
+            raise SystemExit("timedelta cancel target did not start")
+        started = time.monotonic()
+        cancelled = client.post(f"/runs/{cancel_run_id}/cancel")
+        _expect(cancelled, 200)
+        worker.join(timeout=5)
+        if worker.is_alive() or time.monotonic() - started >= 5:
+            raise SystemExit("cancel did not interrupt the timedelta wait")
+        cancel_body = client.get(f"/runs/{cancel_run_id}")
+        _expect(cancel_body, 200)
+        _print_attempts("timedelta cancel", cancel_body.json())
+        cancel_nodes = {row["node_id"]: row for row in cancel_body.json()["attempts"]}
+        if cancel_body.json()["status"] != "cancelled" or cancel_nodes["wait"]["status"] != "cancelled":
+            raise SystemExit("timedelta cancel did not cancel the attempt")
+        if cancel_nodes["later"]["status"] != "cancelled" or cancel_marker.exists():
+            raise SystemExit("downstream ran after timedelta was cancelled")
+        cancel_log = client.get(
+            f"/runs/{cancel_run_id}/attempts/{cancel_nodes['wait']['id']}/log"
+        )
+        _expect(cancel_log, 200)
+        if "process group killed" not in cancel_log.json()["content"]:
+            raise SystemExit("timedelta cancel did not kill the process group")
 
     print("ok")
 
@@ -376,6 +442,15 @@ def _stop_sshd(process: subprocess.Popen[str]) -> None:
             process.wait(timeout=3)
         except subprocess.TimeoutExpired:
             process.kill()
+
+
+def _dag(client, name: str, definition: dict) -> int:
+    created = client.post("/dags", json={"name": name})
+    _expect(created, 201)
+    dag_id = created.json()["id"]
+    version = client.post(f"/dags/{dag_id}/versions", json={"definition": definition})
+    _expect(version, 201)
+    return dag_id
 
 
 def _expect(response, status: int) -> None:

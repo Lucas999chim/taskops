@@ -1,0 +1,61 @@
+"""Wait for a configured number of seconds.
+
+The wait is a ``sleep`` process in its own session. Cancel and timeout kill
+that process group, the same way bash, python, and ssh are interrupted.
+This module does not read host or data-source credentials.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+from app.services.cancel_watch import CancelWatch
+from app.services.logs import append_log
+from app.services.operators.process_group import kept_env, outcome_from_exit, wait_process_group
+from app.services.operators.types import OperatorOutcome
+
+
+def run_timedelta(
+    *,
+    seconds: object,
+    log_path: Path,
+    cancel: CancelWatch,
+    timeout_seconds: float,
+) -> OperatorOutcome:
+    duration = _seconds(seconds)
+    if duration is None:
+        append_log(log_path, "timedelta: seconds must be a number >= 0")
+        return OperatorOutcome("failed", "seconds is required")
+    label = _format_seconds(duration)
+    append_log(log_path, f"timedelta: wait {label}s")
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("ab") as handle:
+        try:
+            process = subprocess.Popen(
+                ["sleep", label],
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+                env=kept_env(),
+                start_new_session=True,
+            )
+        except OSError:
+            append_log(log_path, "timedelta: failed to start")
+            return OperatorOutcome("failed", "failed to start")
+        cancel.bind_process_group(process.pid)
+        code = wait_process_group(process, cancel, timeout_seconds)
+    return outcome_from_exit(log_path, code, cancel)
+
+
+def _seconds(raw: object) -> float | None:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    value = float(raw)
+    if value < 0 or value != value or value == float("inf"):
+        return None
+    return value
+
+
+def _format_seconds(value: float) -> str:
+    text = f"{value:.6f}".rstrip("0").rstrip(".")
+    return text or "0"
