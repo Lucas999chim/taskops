@@ -20,7 +20,9 @@ export function RunsView() {
         title="运行"
         description="生命周期占位：queued → running → success | failed | cancelled。"
       />
-      <StubNotice>还不会创建 Run。Attempt 状态需要与 Run 保持同步，这一步也没做。</StubNotice>
+      <StubNotice>
+        列表还没接接口。运行的创建、状态转移和 Attempt 同步在 API 里；本页只保留入口。
+      </StubNotice>
       <Space style={{ marginBottom: 12 }}>
         <Link href="/runs/demo" style={{ color: "#1f6b4a" }}>
           打开运行详情占位

@@ -1,17 +1,22 @@
-"""审计骨架。
+"""审计记录。
 
 锁定约束：Audit 只允许追加。禁止 UPDATE 与 DELETE（包括归档清理）。
-骨架没有数据库触发器，也没有只读会话，约束以本注释为准。
+ORM 的 before_update / before_delete 会拒绝，init_db 还会装上 SQLite 触发器，
+因此绕过 ORM 的 SQL 同样失败。写入走 app.services.audit_log.append_audit。
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, String, func
+from sqlalchemy import JSON, DateTime, String, event, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
+
+
+class AuditAppendOnlyError(RuntimeError):
+    """Raised when code tries to update or delete an audit row."""
 
 
 class Audit(Base):
@@ -28,3 +33,13 @@ class Audit(Base):
         server_default=func.now(),
         nullable=False,
     )
+
+
+@event.listens_for(Audit, "before_update")
+def _reject_audit_update(_mapper, _connection, _target) -> None:
+    raise AuditAppendOnlyError("audit is append-only")
+
+
+@event.listens_for(Audit, "before_delete")
+def _reject_audit_delete(_mapper, _connection, _target) -> None:
+    raise AuditAppendOnlyError("audit is append-only")
