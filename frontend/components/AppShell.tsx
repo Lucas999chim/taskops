@@ -7,7 +7,7 @@ import {
   PlayCircleOutlined,
   SettingOutlined,
 } from "@ant-design/icons";
-import { Button, Layout, Menu, Typography } from "antd";
+import { Layout, Menu } from "antd";
 import type { MenuProps } from "antd";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -29,22 +29,30 @@ function selectedKey(pathname: string): string {
 }
 
 function Brand() {
+  const router = useRouter();
   return (
-    <div
+    <button
+      type="button"
+      onClick={() => router.push("/tasks")}
       style={{
         display: "flex",
         alignItems: "center",
         gap: 10,
-        padding: "18px 20px 8px",
-        color: "#f3faf6",
+        height: 56,
+        padding: 0,
+        border: 0,
+        background: "transparent",
+        cursor: "pointer",
+        color: "#111827",
       }}
     >
       <span
         style={{
           width: 28,
           height: 28,
-          borderRadius: 6,
-          background: "#1f6b4a",
+          borderRadius: 8,
+          background: "#2563EB",
+          color: "#FFFFFF",
           display: "inline-grid",
           placeItems: "center",
           fontSize: 13,
@@ -53,8 +61,8 @@ function Brand() {
       >
         编
       </span>
-      <span style={{ fontWeight: 600, fontSize: 16 }}>任务编排</span>
-    </div>
+      <span style={{ fontWeight: 600, fontSize: 16, lineHeight: "24px" }}>编排</span>
+    </button>
   );
 }
 
@@ -63,36 +71,39 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
 
   return (
-    <Layout style={{ minHeight: "100vh" }}>
-      <Layout.Sider width={220} theme="dark" style={{ background: "#10241c" }}>
+    <Layout style={{ minHeight: "100vh", background: "#F9FAFB" }}>
+      <Layout.Header
+        style={{
+          display: "flex",
+          alignItems: "center",
+          height: 56,
+          lineHeight: "56px",
+          padding: "0 24px",
+          background: "#FFFFFF",
+          borderBottom: "1px solid #E5E7EB",
+        }}
+      >
         <Brand />
-        <Menu
-          mode="inline"
-          theme="dark"
-          style={{ background: "#10241c", borderInlineEnd: 0 }}
-          selectedKeys={[selectedKey(pathname)]}
-          items={NAV_ITEMS}
-          onClick={({ key }) => router.push(key)}
-        />
-      </Layout.Sider>
-      <Layout>
-        <Layout.Header
+      </Layout.Header>
+      <Layout style={{ background: "#F9FAFB" }}>
+        <Layout.Sider
+          width={200}
+          theme="light"
           style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-            padding: "0 16px",
-            height: 56,
-            lineHeight: "56px",
-            borderBottom: "1px solid #e4eee8",
+            background: "#FFFFFF",
+            borderRight: "1px solid #E5E7EB",
           }}
         >
-          <Typography.Text type="secondary">骨架 · 业务未接入</Typography.Text>
-          <Button type="link" style={{ marginLeft: "auto" }} onClick={() => router.push("/login")}>
-            登录
-          </Button>
-        </Layout.Header>
-        <Layout.Content style={{ padding: 24 }}>{children}</Layout.Content>
+          <Menu
+            mode="inline"
+            theme="light"
+            style={{ borderInlineEnd: 0, paddingTop: 8, background: "#FFFFFF" }}
+            selectedKeys={[selectedKey(pathname)]}
+            items={NAV_ITEMS}
+            onClick={({ key }) => router.push(key)}
+          />
+        </Layout.Sider>
+        <Layout.Content style={{ background: "#F9FAFB", padding: 32 }}>{children}</Layout.Content>
       </Layout>
     </Layout>
   );
