@@ -288,7 +288,7 @@ export function RunDetailView({ runId }: { runId: string }) {
     <>
       <PageHeader
         title={`运行 ${runId}`}
-        description="Worker 按拓扑执行 bash、sql_execute、ssh 和 python。排队或运行中时，Attempt 状态会自动刷新。timedelta 不执行。"
+        description="Worker 按拓扑执行 bash、sql_execute、ssh、python 和 timedelta。排队或运行中时，Attempt 状态会自动刷新。"
       />
       <Descriptions
         bordered
