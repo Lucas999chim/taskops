@@ -96,7 +96,7 @@ def _trigger_locked(session: Session, dag_id: int, triggered_by: str) -> dict:
         resource_id=str(run.id),
         detail={"dag_id": dag.id, "status": RunStatus.QUEUED.value},
     )
-    return run_payload(run, load_attempts(session, run.id))
+    return run_payload(run, load_attempts(session, run.id), version.definition)
 
 
 def _active_holder(session: Session, dag_id: int) -> Run | None:

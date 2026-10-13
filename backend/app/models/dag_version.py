@@ -5,7 +5,7 @@ Clear 不执行算子，也不读取 pass_output_to_downstream。
 
 锁定约束：
 - 节点算子只能是 sql_execute、ssh、bash、timedelta、python。
-  worker 执行 bash 和 sql_execute。ssh、timedelta、python 不执行。
+  worker 执行 bash、sql_execute、ssh、python。timedelta 不执行。
 - 节点上的 pass_output_to_downstream 默认 false。
   为 true 时本切片也不把输出传给下游。
 """

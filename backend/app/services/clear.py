@@ -159,7 +159,7 @@ def _clear_locked(
     fresh = session.get(Run, run.id)
     if fresh is None:
         raise RunNotFound(run.id)
-    return run_payload(fresh, load_attempts(session, fresh.id))
+    return run_payload(fresh, load_attempts(session, fresh.id), version.definition)
 
 
 def _append_attempts(session: Session, run: Run, plan: list[str]) -> list[Attempt]:
