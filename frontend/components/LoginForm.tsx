@@ -14,7 +14,7 @@ export function LoginForm() {
         display: "grid",
         placeItems: "center",
         padding: 24,
-        background: "#f4f7f5",
+        background: "#F9FAFB",
       }}
     >
       <Card style={{ width: "min(420px, 100%)" }} styles={{ body: { padding: 28 } }}>
