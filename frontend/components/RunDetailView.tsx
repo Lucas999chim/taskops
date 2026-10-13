@@ -74,7 +74,10 @@ export function RunDetailView({ runId }: { runId: string }) {
     return () => controller.abort();
   }, [runId]);
 
+  const clearBlocked = run?.status === "queued" || run?.status === "running";
+
   function openClear() {
+    if (clearBlocked) return;
     setCascade(true);
     setConfirmText("");
     setConfirmError(null);
@@ -157,7 +160,12 @@ export function RunDetailView({ runId }: { runId: string }) {
         title="Clear"
         description="状态为 queued 或 running 时拒绝。级联下游默认开启，可以关掉。确认文案必须完全是「我知晓无自动回滚，确认」。没有自动回滚。"
       />
-      <Button style={{ marginTop: 12 }} onClick={openClear}>
+      <Button
+        style={{ marginTop: 12 }}
+        onClick={openClear}
+        disabled={clearBlocked}
+        title={clearBlocked ? "排队或运行中不能 Clear" : undefined}
+      >
         Clear
       </Button>
       <Modal
