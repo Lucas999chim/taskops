@@ -186,6 +186,7 @@ def init_db() -> None:
         with engine.begin() as connection:
             _ensure_attempt_read_only(connection)
             _ensure_password_ciphertext(connection)
+            _ensure_host_secrets(connection)
             for statement in _AUDIT_GUARD_SQL:
                 connection.execute(text(statement))
             connection.execute(text(_ATTEMPT_GUARD_SQL))
@@ -225,3 +226,20 @@ def _ensure_password_ciphertext(connection: Connection) -> None:
     if "password_ciphertext" in columns:
         return
     connection.execute(text("ALTER TABLE data_sources ADD COLUMN password_ciphertext TEXT"))
+
+
+def _ensure_host_secrets(connection: Connection) -> None:
+    """Add host ciphertext columns on databases created before ssh execution."""
+    tables = {
+        row[0]
+        for row in connection.execute(
+            text("SELECT name FROM sqlite_master WHERE type = 'table'")
+        )
+    }
+    if "hosts" not in tables:
+        return
+    columns = {row[1] for row in connection.execute(text("PRAGMA table_info(hosts)"))}
+    if "password_ciphertext" not in columns:
+        connection.execute(text("ALTER TABLE hosts ADD COLUMN password_ciphertext TEXT"))
+    if "private_key_ciphertext" not in columns:
+        connection.execute(text("ALTER TABLE hosts ADD COLUMN private_key_ciphertext TEXT"))

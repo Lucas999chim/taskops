@@ -18,6 +18,7 @@ const REASON_TEXT: Record<string, string> = {
 type AttemptRow = {
   id: number;
   node_id: string | null;
+  operator: string | null;
   attempt_number: number;
   status: string;
   read_only: boolean;
@@ -210,9 +211,10 @@ export function RunDetailView({ runId }: { runId: string }) {
   const attemptColumns: TableColumnsType<AttemptRow> = [
     { title: "Attempt", dataIndex: "id" },
     { title: "节点", dataIndex: "node_id", render: (value: string | null) => value ?? "—" },
+    { title: "算子", dataIndex: "operator", render: (value: string | null) => value ?? "—" },
     { title: "次数", dataIndex: "attempt_number" },
     {
-      title: "状态",
+      title: "Attempt 状态",
       dataIndex: "status",
       render: (value: string) => <StatusTag status={value} />,
     },
@@ -286,7 +288,7 @@ export function RunDetailView({ runId }: { runId: string }) {
     <>
       <PageHeader
         title={`运行 ${runId}`}
-        description="Worker 按拓扑执行 bash 和 sql_execute。排队或运行中时，Attempt 状态会自动刷新。"
+        description="Worker 按拓扑执行 bash、sql_execute、ssh 和 python。排队或运行中时，Attempt 状态会自动刷新。timedelta 不执行。"
       />
       <Descriptions
         bordered

@@ -27,6 +27,7 @@ from app.models.audit import Audit
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.data_source import DataSource
+from app.models.host import Host
 from app.models.run import Run, RunStatus
 from app.schemas import (
     ClearCreate,
@@ -34,13 +35,19 @@ from app.schemas import (
     DagCreate,
     DagVersionCreate,
     DataSourceCreate,
+    HostCreate,
     TriggerCreate,
 )
 from app.services.clear import clear_run
 from app.services.lifecycle import load_attempts, transition_run
 from app.services.logs import attempt_log_file, read_log_slice
 from app.services.secrets import encrypt_secret
-from app.services.serialization import audit_payload, data_source_payload, run_payload
+from app.services.serialization import (
+    audit_payload,
+    data_source_payload,
+    host_payload,
+    run_payload,
+)
 from app.services.trigger import trigger_dag
 
 router = APIRouter()
@@ -128,6 +135,33 @@ def create_data_source(
     return data_source_payload(row)
 
 
+@router.post("/hosts", status_code=201)
+def create_host(body: HostCreate, session: Session = Depends(get_db)) -> dict:
+    password = body.password if body.password else None
+    private_key = body.private_key if body.private_key else None
+    row = Host(
+        name=body.name,
+        hostname=body.hostname,
+        port=body.port,
+        username=body.username,
+        credential_ref=None,
+        password_ciphertext=encrypt_secret(password) if password else None,
+        private_key_ciphertext=encrypt_secret(private_key) if private_key else None,
+    )
+    session.add(row)
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="host name already exists") from None
+    return host_payload(row)
+
+
+@router.get("/hosts")
+def list_hosts(session: Session = Depends(get_db)) -> list[dict]:
+    rows = session.scalars(select(Host).order_by(Host.id.asc())).all()
+    return [host_payload(row) for row in rows]
+
+
 @router.get("/data-sources")
 def list_data_sources(session: Session = Depends(get_db)) -> list[dict]:
     rows = session.scalars(select(DataSource).order_by(DataSource.id.asc())).all()
@@ -139,7 +173,9 @@ def get_run(run_id: int, session: Session = Depends(get_db)) -> dict:
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    return run_payload(run, load_attempts(session, run.id))
+    version = session.get(DagVersion, run.dag_version_id)
+    definition = version.definition if version is not None else None
+    return run_payload(run, load_attempts(session, run.id), definition)
 
 
 @router.post("/runs/{run_id}/cancel")
@@ -254,4 +290,6 @@ def _transition(session: Session, run_id: int, target: RunStatus) -> dict:
         ) from None
     except RunNotFound:
         raise HTTPException(status_code=404, detail="run not found") from None
-    return run_payload(updated, load_attempts(session, updated.id))
+    version = session.get(DagVersion, updated.dag_version_id)
+    definition = version.definition if version is not None else None
+    return run_payload(updated, load_attempts(session, updated.id), definition)
