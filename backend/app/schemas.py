@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -65,6 +66,11 @@ class LoginCreate(BaseModel):
 class RoleMappingCreate(BaseModel):
     ldap_group: str = Field(min_length=1, max_length=512)
     role: Literal["viewer", "operator", "developer", "admin"]
+
+
+class AuditPurgeCreate(BaseModel):
+    # Rows with created_at strictly earlier than this instant are removed.
+    before: datetime
 
 
 class ClearCreate(BaseModel):

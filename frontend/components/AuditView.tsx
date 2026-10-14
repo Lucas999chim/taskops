@@ -1,8 +1,9 @@
 "use client";
 
+import { useSession } from "@/components/SessionGate";
 import { apiFetch } from "@/lib/api";
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, Button, Empty, Table, Typography } from "antd";
+import { Alert, App, Button, Empty, Input, Space, Table, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import { useCallback, useEffect, useState } from "react";
 
@@ -18,9 +19,14 @@ type AuditRow = {
 };
 
 export function AuditView() {
+  const { message, modal } = App.useApp();
+  const { me } = useSession();
+  const isAdmin = me?.role === "admin";
   const [rows, setRows] = useState<AuditRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [before, setBefore] = useState("");
+  const [purging, setPurging] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -55,6 +61,63 @@ export function AuditView() {
     return () => window.clearTimeout(timer);
   }, [load]);
 
+  async function removeRow(id: number) {
+    const response = await apiFetch(`/audits/${id}`, { method: "DELETE" });
+    if (!response.ok && response.status !== 204) {
+      const body: unknown = await response.json().catch(() => null);
+      message.error(explain(body, response.status));
+      return;
+    }
+    message.success("已删除审计");
+    await load();
+  }
+
+  async function purgeBefore() {
+    const cutoff = before.length === 16 ? `${before}:00` : before;
+    if (!cutoff) {
+      message.error("请选择截止时间");
+      return;
+    }
+    setPurging(true);
+    try {
+      const response = await apiFetch("/audits/purge", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ before: cutoff }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      const deleted =
+        body && typeof body === "object" && "deleted" in body && typeof body.deleted === "number"
+          ? body.deleted
+          : 0;
+      message.success(deleted === 0 ? "没有更早的审计" : `已清理 ${deleted} 条审计`);
+      await load();
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "请求失败");
+    } finally {
+      setPurging(false);
+    }
+  }
+
+  function confirmPurge() {
+    if (!before) {
+      message.error("请选择截止时间");
+      return;
+    }
+    modal.confirm({
+      title: "清理此时间之前的审计？",
+      content: "更早的记录会被删除，且不能恢复。业务写入仍然只追加。",
+      okText: "清理",
+      cancelText: "取消",
+      okButtonProps: { danger: true },
+      onOk: () => purgeBefore(),
+    });
+  }
+
   const columns: TableColumnsType<AuditRow> = [
     {
       title: "时间",
@@ -77,6 +140,35 @@ export function AuditView() {
       ellipsis: true,
       render: (detail: unknown) => formatDetail(detail),
     },
+    ...(isAdmin
+      ? [
+          {
+            title: "操作",
+            key: "actions",
+            width: 80,
+            render: (_value: unknown, row: AuditRow) => (
+              <Button
+                type="link"
+                danger
+                size="small"
+                style={{ paddingInline: 0 }}
+                onClick={() =>
+                  modal.confirm({
+                    title: "删除这条审计？",
+                    content: "删除后不能恢复。业务写入仍然只追加。",
+                    okText: "删除",
+                    cancelText: "取消",
+                    okButtonProps: { danger: true },
+                    onOk: () => removeRow(row.id),
+                  })
+                }
+              >
+                删除
+              </Button>
+            ),
+          } satisfies TableColumnsType<AuditRow>[number],
+        ]
+      : []),
   ];
 
   return (
@@ -98,12 +190,30 @@ export function AuditView() {
             审计
           </Typography.Title>
           <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
-            只追加，不允许修改或删除。新的在前。
+            {isAdmin
+              ? "业务写入只追加。管理员可以删除单条，或按截止时间清理更早的记录。新的在前。"
+              : "只追加，当前角色不能删除。新的在前。"}
           </Typography.Paragraph>
         </div>
-        <Button icon={<ReloadOutlined />} onClick={() => void load()}>
-          刷新
-        </Button>
+        <Space>
+          {isAdmin ? (
+            <>
+              <Input
+                type="datetime-local"
+                value={before}
+                onChange={(event) => setBefore(event.target.value)}
+                style={{ width: 220 }}
+                aria-label="截止时间"
+              />
+              <Button danger loading={purging} onClick={confirmPurge}>
+                清理更早记录
+              </Button>
+            </>
+          ) : null}
+          <Button icon={<ReloadOutlined />} onClick={() => void load()}>
+            刷新
+          </Button>
+        </Space>
       </div>
       {error ? (
         <Alert
