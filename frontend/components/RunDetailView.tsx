@@ -26,10 +26,10 @@ import Link from "next/link";
 const CLEAR_CONFIRM_TEXT = "我知晓无自动回滚，确认";
 
 const REASON_TEXT: Record<string, string> = {
-  clear_refused_while_queued_or_running: "状态为 queued 或 running，Clear 已拒绝。",
-  confirm_text_mismatch: "确认文案必须完全等于「我知晓无自动回滚，确认」。",
-  downstream_traversal_failed: "下游遍历失败，这次 Clear 已整单拒绝。",
-  single_run: "该任务已有排队或运行中的运行，Clear 已拒绝。",
+  clear_refused_while_queued_or_running: "Clear was refused because the status is queued or running.",
+  confirm_text_mismatch: "Confirmation text must exactly equal “我知晓无自动回滚，确认”.",
+  downstream_traversal_failed: "Downstream traversal failed, so this Clear was refused entirely.",
+  single_run: "This task already has a queued or running run, so Clear was refused.",
 };
 
 type AttemptRow = {
@@ -120,7 +120,7 @@ export function RunDetailView({ runId }: { runId: string }) {
       } catch (error: unknown) {
         if (stopped || (error instanceof DOMException && error.name === "AbortError")) return;
         setRun(null);
-        setLoadError(error instanceof Error ? error.message : "请求失败");
+        setLoadError(error instanceof Error ? error.message : "Request failed");
       }
     }
 
@@ -159,7 +159,7 @@ export function RunDetailView({ runId }: { runId: string }) {
         }
         const chunk = parseLogChunk(body);
         if (!chunk) {
-          setLogError("日志响应格式不正确");
+          setLogError("Log response has an unexpected format");
           setLogLoading(false);
           return;
         }
@@ -183,7 +183,7 @@ export function RunDetailView({ runId }: { runId: string }) {
         }
       } catch (error: unknown) {
         if (stopped || (error instanceof DOMException && error.name === "AbortError")) return;
-        setLogError(error instanceof Error ? error.message : "请求失败");
+        setLogError(error instanceof Error ? error.message : "Request failed");
         setLogLoading(false);
       }
     }
@@ -218,29 +218,29 @@ export function RunDetailView({ runId }: { runId: string }) {
 
   const attemptColumns: TableColumnsType<AttemptRow> = [
     { title: "#", dataIndex: "id", width: 72 },
-    { title: "节点", dataIndex: "node_id", render: (value: string | null) => value ?? "—" },
-    { title: "算子", dataIndex: "operator", render: (value: string | null) => value ?? "—" },
+    { title: "Node", dataIndex: "node_id", render: (value: string | null) => value ?? "—" },
+    { title: "Operator", dataIndex: "operator", render: (value: string | null) => value ?? "—" },
     {
-      title: "状态",
+      title: "Status",
       dataIndex: "status",
       render: (value: string) => <StatusTag status={value} />,
     },
     {
-      title: "起止",
+      title: "Span",
       key: "span",
       render: () => "—",
     },
     {
-      title: "耗时",
+      title: "Duration",
       key: "duration",
       render: () => "—",
     },
     {
-      title: "日志",
+      title: "Log",
       key: "log",
       render: (_value: unknown, row: AttemptRow) => (
         <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => openLog(row.id)}>
-          日志
+          Log
         </Button>
       ),
     },
@@ -269,15 +269,15 @@ export function RunDetailView({ runId }: { runId: string }) {
     }
     setRun(body as RunBody);
     setReloadToken((value) => value + 1);
-    message.success("Clear 已执行");
+    message.success("Clear completed");
   }
 
   function confirmClear() {
     modal.confirm({
-      title: "清除此运行记录？",
-      content: "将删除本运行及 Attempt 数据，且不可恢复。",
+      title: "Clear this run record?",
+      content: "This deletes this run and its attempt data and cannot be undone.",
       okText: "Clear",
-      cancelText: "取消",
+      cancelText: "Cancel",
       okButtonProps: { danger: true },
       onOk: () => performClear(),
     });
@@ -290,11 +290,11 @@ export function RunDetailView({ runId }: { runId: string }) {
       <Breadcrumb
         style={{ marginBottom: 12 }}
         items={[
-          { title: <Link href="/runs">运行</Link> },
+          { title: <Link href="/runs">Runs</Link> },
           ...(taskLabel
             ? [{ title: <Link href={taskHref}>{taskLabel}</Link> }]
             : []),
-          { title: `运行 ${runId}` },
+          { title: `Run ${runId}` },
         ]}
       />
       <div
@@ -311,15 +311,15 @@ export function RunDetailView({ runId }: { runId: string }) {
             level={4}
             style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
           >
-            {`运行 ${runId}`}
+            {`Run ${runId}`}
           </Typography.Title>
           {run ? <StatusTag status={run.status} /> : null}
-          {run?.dry_run ? <Tag>空跑</Tag> : null}
-          {run?.debug && !run.dry_run ? <Tag>调试</Tag> : null}
-          {run?.try_node_id ? <Tag>{`试运行 ${run.try_node_id}`}</Tag> : null}
+          {run?.dry_run ? <Tag>Dry run</Tag> : null}
+          {run?.debug && !run.dry_run ? <Tag>Debug</Tag> : null}
+          {run?.try_node_id ? <Tag>{`Try run ${run.try_node_id}`}</Tag> : null}
         </Space>
         <Space size={12}>
-          <Button onClick={() => openLog(attempts.at(-1)?.id ?? null)}>查看日志</Button>
+          <Button onClick={() => openLog(attempts.at(-1)?.id ?? null)}>View log</Button>
           {allowClear ? (
             <Button danger type="primary" disabled={clearBlocked} onClick={confirmClear}>
               Clear
@@ -332,8 +332,8 @@ export function RunDetailView({ runId }: { runId: string }) {
           type="info"
           showIcon
           style={{ marginBottom: 16 }}
-          title="这是一次空跑"
-          description="只检查了图、配置和连接能否解析，没有执行算子，也没有改下游数据。失败原因写在节点日志里。"
+          title="This is a dry run"
+          description="Only the graph, configuration, and whether connections resolve were checked. Operators were not executed, and downstream data was not changed. Failure reasons are in the node logs."
         />
       ) : null}
       {loadError ? (
@@ -341,11 +341,11 @@ export function RunDetailView({ runId }: { runId: string }) {
           type="error"
           showIcon
           style={{ marginBottom: 16 }}
-          title="运行加载失败"
+          title="Could not load the run"
           description={loadError}
           action={
             <Button size="small" onClick={() => setReloadToken((value) => value + 1)}>
-              重试
+              Retry
             </Button>
           }
         />
@@ -366,18 +366,18 @@ export function RunDetailView({ runId }: { runId: string }) {
             { key: "id", label: "ID", children: run ? String(run.id) : runId },
             {
               key: "task",
-              label: "任务",
+              label: "Task",
               children: taskLabel ? <Link href={taskHref}>{taskLabel}</Link> : "—",
             },
-            { key: "actor", label: "触发", children: run?.triggered_by ?? "—" },
+            { key: "actor", label: "Triggered by", children: run?.triggered_by ?? "—" },
             {
               key: "span",
-              label: "起止",
+              label: "Span",
               children: formatRange(run?.started_at ?? null, run?.finished_at ?? null),
             },
             {
               key: "duration",
-              label: "耗时",
+              label: "Duration",
               children: formatDuration(run?.started_at ?? null, run?.finished_at ?? null),
             },
             { key: "attempts", label: "Attempt", children: run ? String(attempts.length) : "—" },
@@ -398,11 +398,11 @@ export function RunDetailView({ runId }: { runId: string }) {
           columns={attemptColumns}
           dataSource={attempts}
           pagination={false}
-          locale={{ emptyText: loadError ?? "还没有 Attempt" }}
+          locale={{ emptyText: loadError ?? "No attempts yet" }}
         />
       </div>
       <Drawer
-        title="日志"
+        title="Log"
         width={480}
         open={drawerOpen}
         onClose={closeLog}
@@ -410,7 +410,7 @@ export function RunDetailView({ runId }: { runId: string }) {
       >
         <Select
           style={{ width: "100%", marginBottom: 12 }}
-          placeholder="选择 Attempt"
+          placeholder="Select an attempt"
           value={logAttemptId ?? undefined}
           disabled={attempts.length === 0}
           options={attempts.map((row) => ({
@@ -423,7 +423,7 @@ export function RunDetailView({ runId }: { runId: string }) {
           <Alert type="error" showIcon style={{ marginBottom: 12 }} title={logError} />
         ) : null}
         {logEmpty ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无日志" />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No log yet" />
         ) : (
           <pre
             ref={logBodyRef}
@@ -442,12 +442,12 @@ export function RunDetailView({ runId }: { runId: string }) {
               whiteSpace: "pre-wrap",
             }}
           >
-            {logLoading && logText === "" ? "正在读取日志" : logText}
+            {logLoading && logText === "" ? "Reading log" : logText}
           </pre>
         )}
         {logEof && logText !== "" ? (
           <Typography.Paragraph type="secondary" style={{ margin: "12px 0 0", fontSize: 12 }}>
-            {`已读到当前末尾（${logOffset} 字节）。`}
+            {`Read through the current end (${logOffset} bytes).`}
           </Typography.Paragraph>
         ) : null}
       </Drawer>
@@ -480,10 +480,10 @@ function formatDuration(start: string | null, end: string | null): string {
   if (!Number.isFinite(ms) || ms < 0) return "—";
   if (ms < 1000) return `${ms} ms`;
   const seconds = ms / 1000;
-  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)} 秒`;
+  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)} s`;
   const minutes = Math.floor(seconds / 60);
   const rest = Math.round(seconds % 60);
-  return `${minutes} 分 ${rest} 秒`;
+  return `${minutes} min ${rest} s`;
 }
 
 function parseLogChunk(
@@ -501,18 +501,18 @@ function parseLogChunk(
 
 function explainFailure(body: unknown, status: number): string {
   if (!body || typeof body !== "object" || !("detail" in body)) {
-    return `请求失败（${status}）`;
+    return `Request failed (${status})`;
   }
   const detail = (body as { detail: unknown }).detail;
   if (typeof detail === "string") return detail;
-  if (Array.isArray(detail)) return `请求格式不正确（${status}）`;
+  if (Array.isArray(detail)) return `Request body is invalid (${status})`;
   if (detail && typeof detail === "object" && "reason" in detail) {
     const reason = String((detail as { reason: unknown }).reason);
     const text = REASON_TEXT[reason] ?? reason;
     if ("cause" in detail && (detail as { cause?: unknown }).cause) {
-      return `${text}（${String((detail as { cause: unknown }).cause)}）`;
+      return `${text} (${String((detail as { cause: unknown }).cause)})`;
     }
     return text;
   }
-  return `请求失败（${status}）`;
+  return `Request failed (${status})`;
 }

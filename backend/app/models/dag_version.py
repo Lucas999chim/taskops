@@ -1,15 +1,16 @@
-"""Dag 的不可变版本。definition 存 JSON。
+"""Immutable version of a Dag. definition stores JSON.
 
-Clear 只读取 nodes[].id 和 edges 的 source/target，用来做下游拓扑。
-Clear 不执行算子，也不读取 pass_output_to_downstream。
+Clear reads only nodes[].id and edges source/target to walk downstream topology.
+Clear does not execute operators and does not read pass_output_to_downstream.
 
-锁定约束：
-- 节点算子只能是 sql_execute、ssh、bash、timedelta、python。
-  worker 执行 bash、sql_execute、ssh、python、timedelta。
-- 节点上的 pass_output_to_downstream 默认 false。
-  DAG 级或节点级为 true 且该节点成功时，日志中以 XCOM 开头的 JSON 对象
-  成为本次 run 的 key/value。直接下游在 command、code、sql 里用
-  {{ xcom.<节点id>.<键> }} 读取。false 不发布。Clear 不读取该开关。
+Locked constraints:
+- A node operator can only be sql_execute, ssh, bash, timedelta, or python.
+  The worker executes bash, sql_execute, ssh, python, and timedelta.
+- pass_output_to_downstream on a node defaults to false.
+  When the DAG-level or node-level switch is true and the node succeeds, JSON objects
+  in the log that start with XCOM become key/value pairs for this run. Direct downstream
+  nodes read them in command, code, and sql with {{ xcom.<node id>.<key> }}.
+  false does not publish. Clear does not read this switch.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
 
-# 锁定：只允许这五种算子。
+# Locked: only these five operators are allowed.
 OPERATORS = ("sql_execute", "ssh", "bash", "timedelta", "python")
 
 
@@ -32,7 +33,7 @@ class DagVersion(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     dag_id: Mapped[int] = mapped_column(ForeignKey("dags.id"), nullable=False, index=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False)
-    # 期望形状（未校验）：
+    # Expected shape (not validated here):
     # {
     #   "nodes": [{
     #     "id": "n1",

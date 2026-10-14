@@ -114,20 +114,20 @@ export function serializeDefinition(definition: DagDefinition): DagDefinition {
 
 export function definitionError(definition: DagDefinition): string | null {
   if (!definition.nodes.some((node) => node.operator !== START_OPERATOR)) {
-    return "空图不能发布";
+    return "An empty graph cannot be published";
   }
   const ids = definition.nodes.map((node) => node.id);
-  if (new Set(ids).size !== ids.length) return "节点 id 重复";
+  if (new Set(ids).size !== ids.length) return "Duplicate node ids";
   for (const node of definition.nodes) {
     const problem = configError(node);
-    if (problem) return `${node.id}：${problem}`;
+    if (problem) return `${node.id}: ${problem}`;
   }
   const known = new Set(ids);
   for (const edge of definition.edges) {
-    if (edge.source === edge.target) return "不能把节点连到自己";
-    if (!known.has(edge.source) || !known.has(edge.target)) return "连线端点不存在";
+    if (edge.source === edge.target) return "A node cannot connect to itself";
+    if (!known.has(edge.source) || !known.has(edge.target)) return "An edge endpoint does not exist";
   }
-  if (hasCycle(definition)) return "图里有环，不能发布";
+  if (hasCycle(definition)) return "The graph has a cycle and cannot be published";
   return null;
 }
 
@@ -171,19 +171,19 @@ function hasCycle(definition: DagDefinition): boolean {
 function configError(node: DagNode): string | null {
   if (node.operator === START_OPERATOR) return null;
   const config = node.config;
-  if (node.operator === "bash" && !config.command?.trim()) return "bash 需要 command";
-  if (node.operator === "python" && !config.code?.trim()) return "python 需要 code";
+  if (node.operator === "bash" && !config.command?.trim()) return "bash requires command";
+  if (node.operator === "python" && !config.code?.trim()) return "python requires code";
   if (node.operator === "ssh") {
-    if (!config.host?.trim()) return "ssh 需要 host";
-    if (!config.command?.trim()) return "ssh 需要 command";
+    if (!config.host?.trim()) return "ssh requires host";
+    if (!config.command?.trim()) return "ssh requires command";
   }
   if (node.operator === "sql_execute") {
-    if (!config.data_source?.trim()) return "sql_execute 需要 data_source";
-    if (!config.sql?.trim()) return "sql_execute 需要 sql";
+    if (!config.data_source?.trim()) return "sql_execute requires data_source";
+    if (!config.sql?.trim()) return "sql_execute requires sql";
   }
   if (node.operator === "timedelta") {
     if (typeof config.seconds !== "number" || !Number.isFinite(config.seconds) || config.seconds < 0) {
-      return "timedelta 的 seconds 必须是大于等于 0 的数字";
+      return "timedelta seconds must be a number greater than or equal to 0";
     }
   }
   if (
@@ -192,7 +192,7 @@ function configError(node: DagNode): string | null {
       !Number.isFinite(config.timeout_seconds) ||
       config.timeout_seconds <= 0)
   ) {
-    return "timeout_seconds 必须是大于 0 的数字";
+    return "timeout_seconds must be a number greater than 0";
   }
   return null;
 }

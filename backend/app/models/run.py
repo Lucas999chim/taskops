@@ -1,18 +1,18 @@
-"""一次 Dag 运行。
+"""One Dag run.
 
-锁定约束：
-- 生命周期：queued → running → success | failed | cancelled。
-  成功和失败只能从 running 进入。queued 也可以进入 cancelled，用来放开尚未被
-  worker 认领的 single_run 占用。转移由 app.services.lifecycle.transition_run
-  执行，并在同一事务里同步 Attempt.status。
-- single_run 冲突由 API 触发锁返回 409 及占用信息（run_id、status、triggered_by）。
-  该锁在 app.services.trigger，不是 worker 的认领锁。
-- Clear 在 status 为 queued 或 running 时拒绝。
-- Clear 对话框默认级联下游，但级联是可选项，调用方可以关掉。
-- Clear 的确认文案必须等于 CLEAR_CONFIRM_TEXT，否则拒绝。
-- Clear 执行在 app.services.clear：同一个 run_id 重新进入 queued，
-  旧 Attempt 只读，新 Attempt 追加。下游遍历失败则整单拒绝并写审计。
-  transition_run 仍然不能从终态走回 queued。
+Locked constraints:
+- Lifecycle: queued → running → success | failed | cancelled.
+  Success and failure can be entered only from running. queued can also enter cancelled, which
+  releases a single_run occupancy the worker has not claimed yet. Transitions are performed by
+  app.services.lifecycle.transition_run, which syncs Attempt.status in the same transaction.
+- A single_run conflict is returned by the API trigger lock as 409 plus occupancy (run_id, status, triggered_by).
+  That lock lives in app.services.trigger, not in the worker claim lock.
+- Clear is refused when status is queued or running.
+- The Clear dialog cascades downstream by default, but cascade is optional and the caller can turn it off.
+- Clear confirmation text must equal CLEAR_CONFIRM_TEXT, or the request is refused.
+- Clear runs in app.services.clear: the same run_id returns to queued,
+  old attempts become read-only, and a new attempt is appended. If downstream traversal fails, the whole request is refused and audited.
+  transition_run still cannot move from a terminal status back to queued.
 """
 
 from __future__ import annotations
@@ -25,9 +25,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, enum_column
 
-# 锁定：Clear 确认文案，必须完全一致。
+# Locked: Clear confirmation text. It must match exactly.
 CLEAR_CONFIRM_TEXT = "我知晓无自动回滚，确认"
-# 对话框默认勾选级联；调用方可以传 False 关掉。
+# The dialog checks cascade by default. The caller can pass False to turn it off.
 CLEAR_CASCADE_DEFAULT = True
 
 
@@ -39,7 +39,7 @@ class RunStatus(str, enum.Enum):
     CANCELLED = "cancelled"
 
 
-# Clear 在排队或运行中都拒绝，不只是 running。
+# Clear is refused while queued or running, not only while running.
 CLEAR_BLOCKED_STATUSES = frozenset({RunStatus.QUEUED, RunStatus.RUNNING})
 
 
@@ -58,7 +58,7 @@ class Run(Base):
         nullable=False,
         default=RunStatus.QUEUED,
     )
-    # 占用信息的一部分。single_run 冲突的 409 会带回 run_id、status、triggered_by。
+    # Part of occupancy. A single_run 409 includes run_id, status, and triggered_by.
     triggered_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # Debug runs stay out of formal history and do not hold single_run.
     # A dry-run also sets this so it cannot occupy single_run.

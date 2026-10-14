@@ -95,13 +95,13 @@ export function ConnectionsView() {
       const rows = parseSources(body);
       if (!rows) {
         setSources([]);
-        setSourceError("数据源列表格式不正确");
+        setSourceError("Data source list has an unexpected format");
         return;
       }
       setSources(rows);
     } catch (cause: unknown) {
       setSources([]);
-      setSourceError(cause instanceof Error ? cause.message : "请求失败");
+      setSourceError(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setSourceLoading(false);
     }
@@ -121,13 +121,13 @@ export function ConnectionsView() {
       const rows = parseHosts(body);
       if (!rows) {
         setHosts([]);
-        setHostError("主机列表格式不正确");
+        setHostError("Host list has an unexpected format");
         return;
       }
       setHosts(rows);
     } catch (cause: unknown) {
       setHosts([]);
-      setHostError(cause instanceof Error ? cause.message : "请求失败");
+      setHostError(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setHostLoading(false);
     }
@@ -169,15 +169,15 @@ export function ConnectionsView() {
     const name = sourceDraft.name.trim();
     const jdbcUrl = sourceDraft.jdbc_url.trim();
     if (!name) {
-      message.error("请填写名称");
+      message.error("Enter a name");
       return;
     }
     if (!jdbcUrl) {
-      message.error("请填写 JDBC URL");
+      message.error("Enter a JDBC URL");
       return;
     }
     if (!/^jdbc:[A-Za-z][A-Za-z0-9+.-]*:.+$/.test(jdbcUrl)) {
-      message.error("JDBC URL 须形如 jdbc:<子协议>:<地址>");
+      message.error("JDBC URL must look like jdbc:<subprotocol>:<address>");
       return;
     }
     const payload: Record<string, string> = { name, jdbc_url: jdbcUrl };
@@ -201,10 +201,10 @@ export function ConnectionsView() {
       }
       setSourceDraft(emptySource());
       setSourceOpen(false);
-      message.success("已创建数据源");
+      message.success("Data source created");
       await loadSources();
     } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "请求失败");
+      message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setCreatingSource(false);
     }
@@ -215,15 +215,15 @@ export function ConnectionsView() {
     const name = hostDraft.name.trim();
     const hostname = hostDraft.hostname.trim();
     if (!name) {
-      message.error("请填写名称");
+      message.error("Enter a name");
       return;
     }
     if (!hostname) {
-      message.error("请填写主机");
+      message.error("Enter a host");
       return;
     }
     if (hostDraft.port === null || !Number.isInteger(hostDraft.port) || hostDraft.port < 1 || hostDraft.port > 65535) {
-      message.error("端口必须是 1 到 65535 的整数");
+      message.error("Port must be an integer from 1 to 65535");
       return;
     }
     const payload: Record<string, string | number> = {
@@ -250,22 +250,22 @@ export function ConnectionsView() {
       }
       setHostDraft(emptyHost());
       setHostOpen(false);
-      message.success("已创建主机");
+      message.success("Host created");
       await loadHosts();
     } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "请求失败");
+      message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setCreatingHost(false);
     }
   }
 
   function confirmDelete(kind: "source" | "host", id: number, name: string) {
-    const label = kind === "source" ? "数据源" : "主机";
+    const label = kind === "source" ? "data source" : "host";
     modal.confirm({
-      title: `删除${label}「${name}」？`,
-      content: "若仍被任务引用，删除会被拒绝，并列出这些任务。",
-      okText: "删除",
-      cancelText: "取消",
+      title: `Delete ${label} “${name}”?`,
+      content: "If tasks still reference it, deletion is refused and those tasks are listed.",
+      okText: "Delete",
+      cancelText: "Cancel",
       okButtonProps: { danger: true },
       onOk: () => deleteConnection(kind, id),
     });
@@ -276,7 +276,7 @@ export function ConnectionsView() {
     try {
       const response = await apiFetch(path, { method: "DELETE" });
       if (response.status === 204) {
-        message.success(kind === "source" ? "已删除数据源" : "已删除主机");
+        message.success(kind === "source" ? "Data source deleted" : "Host deleted");
         if (kind === "source") await loadSources();
         else await loadHosts();
         return;
@@ -284,7 +284,7 @@ export function ConnectionsView() {
       const body: unknown = await response.json().catch(() => null);
       message.error(explain(body, response.status));
     } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "请求失败");
+      message.error(cause instanceof Error ? cause.message : "Request failed");
     }
   }
 
@@ -301,16 +301,16 @@ export function ConnectionsView() {
         return;
       }
       if (body && typeof body === "object" && "ok" in body && body.ok === true) {
-        message.success("连接成功");
+        message.success("Connection succeeded");
         return;
       }
       const error =
         body && typeof body === "object" && "error" in body && typeof body.error === "string"
           ? probeError(body.error)
-          : "连接失败";
+          : "Connection failed";
       message.error(error);
     } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "请求失败");
+      message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setTestingKey(null);
     }
@@ -325,24 +325,24 @@ export function ConnectionsView() {
           level={4}
           style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
         >
-          连接
+          Connections
         </Typography.Title>
         <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
-          JDBC 数据源和 ssh 主机。密码与私钥只在创建时写入，列表不会回显。
+          JDBC data sources and ssh hosts. Passwords and private keys are written only when created and are not shown again in the list.
         </Typography.Paragraph>
       </header>
       <Tabs
         items={[
           {
             key: "sources",
-            label: "数据源",
+            label: "Data sources",
             children: (
               <Panel
-                errorTitle="数据源加载失败"
+                errorTitle="Could not load data sources"
                 error={sourceError}
                 onRetry={() => void loadSources()}
                 onRefresh={() => void loadSources()}
-                createLabel="新建数据源"
+                createLabel="New data source"
                 onCreate={openSource}
               >
                 <Table<DataSourceRow>
@@ -363,7 +363,7 @@ export function ConnectionsView() {
                       <Empty
                         image={Empty.PRESENTED_IMAGE_SIMPLE}
                         description={
-                          <EmptyCopy title="还没有数据源" hint="创建后可在 sql_execute 里按名称或 id 引用" />
+                          <EmptyCopy title="No data sources yet" hint="After you create one, reference it by name or id in sql_execute" />
                         }
                       />
                     ),
@@ -374,14 +374,14 @@ export function ConnectionsView() {
           },
           {
             key: "hosts",
-            label: "主机",
+            label: "Hosts",
             children: (
               <Panel
-                errorTitle="主机加载失败"
+                errorTitle="Could not load hosts"
                 error={hostError}
                 onRetry={() => void loadHosts()}
                 onRefresh={() => void loadHosts()}
-                createLabel="新建主机"
+                createLabel="New host"
                 onCreate={openHost}
               >
                 <Table<HostRow>
@@ -402,7 +402,7 @@ export function ConnectionsView() {
                       <Empty
                         image={Empty.PRESENTED_IMAGE_SIMPLE}
                         description={
-                          <EmptyCopy title="还没有主机" hint="创建后可在 ssh 里按名称或 id 引用" />
+                          <EmptyCopy title="No hosts yet" hint="After you create one, reference it by name or id in ssh" />
                         }
                       />
                     ),
@@ -414,17 +414,17 @@ export function ConnectionsView() {
         ]}
       />
       <Modal
-        title="新建数据源"
+        title="New data source"
         open={sourceOpen}
-        okText="创建"
-        cancelText="取消"
+        okText="Create"
+        cancelText="Cancel"
         confirmLoading={creatingSource}
         destroyOnHidden
         onCancel={closeSource}
         onOk={() => void createSource()}
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <Field label="名称">
+          <Field label="Name">
             <Input
               autoFocus
               maxLength={255}
@@ -442,15 +442,15 @@ export function ConnectionsView() {
               }
             />
           </Field>
-          <Field label="驱动">
+          <Field label="Driver">
             <Input
               maxLength={255}
-              placeholder="可选，例如 sqlite"
+              placeholder="Optional, for example sqlite"
               value={sourceDraft.driver}
               onChange={(event) => setSourceDraft((current) => ({ ...current, driver: event.target.value }))}
             />
           </Field>
-          <Field label="用户名">
+          <Field label="Username">
             <Input
               maxLength={255}
               value={sourceDraft.username}
@@ -459,11 +459,11 @@ export function ConnectionsView() {
               }
             />
           </Field>
-          <Field label="密码">
+          <Field label="Password">
             <Input.Password
               autoComplete="new-password"
               maxLength={1024}
-              placeholder="可选。提交后不会回显"
+              placeholder="Optional. Not shown again after submit"
               value={sourceDraft.password}
               onChange={(event) =>
                 setSourceDraft((current) => ({ ...current, password: event.target.value }))
@@ -473,17 +473,17 @@ export function ConnectionsView() {
         </div>
       </Modal>
       <Modal
-        title="新建主机"
+        title="New host"
         open={hostOpen}
-        okText="创建"
-        cancelText="取消"
+        okText="Create"
+        cancelText="Cancel"
         confirmLoading={creatingHost}
         destroyOnHidden
         onCancel={closeHost}
         onOk={() => void createHost()}
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <Field label="名称">
+          <Field label="Name">
             <Input
               autoFocus
               maxLength={255}
@@ -491,15 +491,15 @@ export function ConnectionsView() {
               onChange={(event) => setHostDraft((current) => ({ ...current, name: event.target.value }))}
             />
           </Field>
-          <Field label="主机">
+          <Field label="Host">
             <Input
               maxLength={255}
-              placeholder="hostname 或 IP"
+              placeholder="Hostname or IP"
               value={hostDraft.hostname}
               onChange={(event) => setHostDraft((current) => ({ ...current, hostname: event.target.value }))}
             />
           </Field>
-          <Field label="端口">
+          <Field label="Port">
             <InputNumber
               min={1}
               max={65535}
@@ -514,29 +514,29 @@ export function ConnectionsView() {
               }
             />
           </Field>
-          <Field label="用户名">
+          <Field label="Username">
             <Input
               maxLength={255}
               value={hostDraft.username}
               onChange={(event) => setHostDraft((current) => ({ ...current, username: event.target.value }))}
             />
           </Field>
-          <Field label="密码">
+          <Field label="Password">
             <Input.Password
               autoComplete="new-password"
               maxLength={8192}
-              placeholder="可选。提交后不会回显"
+              placeholder="Optional. Not shown again after submit"
               value={hostDraft.password}
               onChange={(event) => setHostDraft((current) => ({ ...current, password: event.target.value }))}
             />
           </Field>
-          <Field label="私钥">
+          <Field label="Private key">
             <Input.TextArea
               autoComplete="off"
               spellCheck={false}
               maxLength={65536}
               autoSize={{ minRows: 4, maxRows: 8 }}
-              placeholder={"可选。提交后不会回显"}
+              placeholder={"Optional. Not shown again after submit"}
               value={hostDraft.private_key}
               onChange={(event) =>
                 setHostDraft((current) => ({ ...current, private_key: event.target.value }))
@@ -550,20 +550,20 @@ export function ConnectionsView() {
 }
 
 const sourceColumns: TableColumnsType<DataSourceRow> = [
-  { title: "名称", dataIndex: "name" },
+  { title: "Name", dataIndex: "name" },
   { title: "JDBC URL", dataIndex: "jdbc_url", ellipsis: true, render: textOrDash },
-  { title: "驱动", dataIndex: "driver", render: textOrDash },
-  { title: "用户名", dataIndex: "username", render: textOrDash },
-  { title: "密码", dataIndex: "has_password", render: secretLabel },
+  { title: "Driver", dataIndex: "driver", render: textOrDash },
+  { title: "Username", dataIndex: "username", render: textOrDash },
+  { title: "Password", dataIndex: "has_password", render: secretLabel },
 ];
 
 const hostColumns: TableColumnsType<HostRow> = [
-  { title: "名称", dataIndex: "name" },
-  { title: "主机", dataIndex: "hostname" },
-  { title: "端口", dataIndex: "port", width: 88 },
-  { title: "用户名", dataIndex: "username", render: textOrDash },
-  { title: "密码", dataIndex: "has_password", render: secretLabel },
-  { title: "私钥", dataIndex: "has_private_key", render: secretLabel },
+  { title: "Name", dataIndex: "name" },
+  { title: "Host", dataIndex: "hostname" },
+  { title: "Port", dataIndex: "port", width: 88 },
+  { title: "Username", dataIndex: "username", render: textOrDash },
+  { title: "Password", dataIndex: "has_password", render: secretLabel },
+  { title: "Private key", dataIndex: "has_private_key", render: secretLabel },
 ];
 
 function Panel({
@@ -587,7 +587,7 @@ function Panel({
     <>
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 12, marginBottom: 16 }}>
         <Button icon={<ReloadOutlined />} onClick={onRefresh}>
-          刷新
+          Refresh
         </Button>
         <Button type="primary" onClick={onCreate}>
           {createLabel}
@@ -602,7 +602,7 @@ function Panel({
           description={error}
           action={
             <Button size="small" onClick={onRetry}>
-              重试
+              Retry
             </Button>
           }
         />
@@ -644,7 +644,7 @@ function textOrDash(value: string | null | undefined) {
 }
 
 function secretLabel(present: boolean) {
-  return present ? "已写入" : "未设置";
+  return present ? "Stored" : "Not set";
 }
 
 function parseSources(body: unknown): DataSourceRow[] | null {
@@ -719,7 +719,7 @@ function withActions<Row extends { id: number }>(
   return [
     ...columns,
     {
-      title: "操作",
+      title: "Actions",
       key: "actions",
       width: 120,
       render: (_value: unknown, row) => (
@@ -731,7 +731,7 @@ function withActions<Row extends { id: number }>(
             loading={testingKey === `${kind}:${row.id}`}
             onClick={() => onTest(row)}
           >
-            测试
+            Test
           </Button>
           <Button
             type="link"
@@ -740,7 +740,7 @@ function withActions<Row extends { id: number }>(
             style={{ paddingInline: 0 }}
             onClick={() => onDelete(row)}
           >
-            删除
+            Delete
           </Button>
         </span>
       ),
@@ -759,17 +759,17 @@ function referencedTaskMessage(detail: unknown): string | null {
     if (typeof row.id !== "number" || typeof row.name !== "string" || row.name.length === 0) {
       return null;
     }
-    labels.push(`${row.name}（${row.id}）`);
+    labels.push(`${row.name} (${row.id})`);
   }
-  return `仍被任务引用，不能删除：${labels.join("、")}`;
+  return `Still referenced by tasks, so it cannot be deleted: ${labels.join(", ")}`;
 }
 
 function probeError(error: string): string {
-  if (error === "only jdbc:sqlite URLs can be tested") return "当前只能测试 jdbc:sqlite";
-  if (error === "host has no password or private key") return "主机没有密码或私钥";
-  if (error === "connection timed out") return "连接超时";
-  if (error === "ssh is not available") return "本机没有 ssh 命令";
-  if (error === "ssh connection failed" || error === "connection failed") return "连接失败";
+  if (error === "only jdbc:sqlite URLs can be tested") return "Only jdbc:sqlite URLs can be tested right now";
+  if (error === "host has no password or private key") return "This host has no password or private key";
+  if (error === "connection timed out") return "Connection timed out";
+  if (error === "ssh is not available") return "ssh is not available on this machine";
+  if (error === "ssh connection failed" || error === "connection failed") return "Connection failed";
   return error;
 }
 
@@ -779,17 +779,17 @@ function explain(body: unknown, status: number): string {
     const blocked = referencedTaskMessage(detail);
     if (blocked) return blocked;
     if (typeof detail === "string" && detail.length > 0) {
-      if (detail.includes("jdbc:<subprotocol>")) return "JDBC URL 须形如 jdbc:<子协议>:<地址>";
+      if (detail.includes("jdbc:<subprotocol>")) return "JDBC URL must look like jdbc:<subprotocol>:<address>";
       return detail;
     }
     if (Array.isArray(detail)) {
       const first = detail[0];
       if (first && typeof first === "object" && "msg" in first && typeof first.msg === "string") {
         const msg = first.msg.replace(/^Value error,\s*/, "");
-        if (msg.includes("jdbc:<subprotocol>")) return "JDBC URL 须形如 jdbc:<子协议>:<地址>";
+        if (msg.includes("jdbc:<subprotocol>")) return "JDBC URL must look like jdbc:<subprotocol>:<address>";
         return msg;
       }
     }
   }
-  return `请求失败（${status}）`;
+  return `Request failed (${status})`;
 }

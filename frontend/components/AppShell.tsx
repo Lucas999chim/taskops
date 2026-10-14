@@ -58,7 +58,7 @@ function Brand() {
           color: "#FFFFFF",
           display: "inline-grid",
           placeItems: "center",
-          fontSize: 13,
+          fontSize: 11,
           fontWeight: 700,
         }}
       >

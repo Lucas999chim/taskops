@@ -88,7 +88,7 @@ export function DesignView({ dagId }: { dagId: string }) {
       setSelectedId(null);
       setFitToken((value) => value + 1);
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : "请求失败");
+      setError(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setLoading(false);
     }
@@ -145,7 +145,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   async function debugRun() {
     const onCanvas = versionChoice === CANVAS_VERSION;
     if (onCanvas && nodes.every((node) => node.data.operator === "start")) {
-      message.warning("还没有算子节点，无法调试");
+      message.warning("There are no operator nodes yet, so this cannot be debugged");
       return;
     }
     if (onCanvas) {
@@ -174,9 +174,9 @@ export function DesignView({ dagId }: { dagId: string }) {
         body && typeof body === "object" && "id" in body && typeof body.id === "number"
           ? body.id
           : null;
-      message.success(runId === null ? "已开始调试" : `已开始调试运行 ${runId}`);
+      message.success(runId === null ? "Debug started" : `Debug run ${runId} started`);
     } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "请求失败");
+      message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setDebugging(false);
     }
@@ -185,7 +185,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   async function dryRun() {
     const onCanvas = versionChoice === CANVAS_VERSION;
     if (onCanvas && nodes.every((node) => node.data.operator === "start")) {
-      message.warning("还没有算子节点，无法空跑");
+      message.warning("There are no operator nodes yet, so this cannot be dry-run");
       return;
     }
     if (onCanvas) {
@@ -214,9 +214,9 @@ export function DesignView({ dagId }: { dagId: string }) {
         body && typeof body === "object" && "id" in body && typeof body.id === "number"
           ? body.id
           : null;
-      message.success(runId === null ? "已开始空跑" : `已开始空跑 ${runId}`);
+      message.success(runId === null ? "Dry run started" : `Dry run ${runId} started`);
     } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "请求失败");
+      message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setDrying(false);
     }
@@ -226,7 +226,7 @@ export function DesignView({ dagId }: { dagId: string }) {
     if (!selectedId) return;
     const node = nodes.find((item) => item.id === selectedId);
     if (!node || node.data.operator === "start") {
-      message.warning("开始节点不能试运行");
+      message.warning("The start node cannot be try-run");
       return;
     }
     const onCanvas = versionChoice === CANVAS_VERSION;
@@ -256,9 +256,9 @@ export function DesignView({ dagId }: { dagId: string }) {
         body && typeof body === "object" && "id" in body && typeof body.id === "number"
           ? body.id
           : null;
-      message.success(runId === null ? "已开始试运行" : `已开始试运行 ${runId}`);
+      message.success(runId === null ? "Try run started" : `Try run ${runId} started`);
     } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "请求失败");
+      message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setTrying(false);
     }
@@ -291,9 +291,9 @@ export function DesignView({ dagId }: { dagId: string }) {
         if (rows.some((item) => item.id === choice)) return choice;
         return rows[0] ? rows[0].id : CANVAS_VERSION;
       });
-      message.success(`已封存 v${row.version}`);
+      message.success(`Archived v${row.version}`);
     } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "请求失败");
+      message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setArchivingId(null);
     }
@@ -322,10 +322,10 @@ export function DesignView({ dagId }: { dagId: string }) {
         body && typeof body === "object" && "version" in body && typeof body.version === "number"
           ? body.version
           : null;
-      message.success(published === null ? "已发布版本" : `已发布版本 v${published}`);
+      message.success(published === null ? "Version published" : `Published version v${published}`);
       await load();
     } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "请求失败");
+      message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setPublishing(false);
     }
@@ -339,28 +339,28 @@ export function DesignView({ dagId }: { dagId: string }) {
       : versions.find((row) => row.id === versionChoice) ?? null;
   const tryHint =
     chosenVersion === null
-      ? "只跑这一个算子，使用当前画布上的配置。结果记在调试运行里。开始节点不能试运行。"
-      : `只跑这一个算子，使用 v${chosenVersion.version} 里的配置。结果记在调试运行里。开始节点不能试运行。`;
+      ? "Runs only this operator, using the configuration on the current canvas. The result is stored on a debug run. The start node cannot be try-run."
+      : `Runs only this operator, using the configuration in v${chosenVersion.version}. The result is stored on a debug run. The start node cannot be try-run.`;
   const protectedIds = new Set(
     nodes.filter((node) => node.data.operator === "start").map((node) => node.id),
   );
   const latestVersionNumber = versions.reduce((max, row) => Math.max(max, row.version), 0);
   const versionColumns: TableColumnsType<VersionRow> = [
     {
-      title: "版本",
+      title: "Version",
       dataIndex: "version",
       render: (value: number) => `v${value}`,
     },
     {
-      title: "操作",
+      title: "Actions",
       key: "actions",
       render: (_value: unknown, row) =>
         row.version < latestVersionNumber ? (
           <Popconfirm
-            title={`封存 v${row.version}`}
-            description="封存后不能再选用这个版本。已有运行仍可查看，且不能解除封存。"
-            okText="封存"
-            cancelText="取消"
+            title={`Archive v${row.version}`}
+            description="After archive, this version cannot be selected. Existing runs can still be viewed, and archive cannot be undone."
+            okText="Archive"
+            cancelText="Cancel"
             okButtonProps={{ danger: true }}
             onConfirm={() => archiveVersion(row)}
           >
@@ -371,11 +371,11 @@ export function DesignView({ dagId }: { dagId: string }) {
               loading={archivingId === row.id}
               style={{ paddingInline: 0 }}
             >
-              封存
+              Archive
             </Button>
           </Popconfirm>
         ) : (
-          <Typography.Text type="secondary">最新</Typography.Text>
+          <Typography.Text type="secondary">Latest</Typography.Text>
         ),
     },
   ];
@@ -387,11 +387,11 @@ export function DesignView({ dagId }: { dagId: string }) {
       <Breadcrumb
         style={{ marginBottom: 12 }}
         items={[
-          { title: <Link href="/tasks">任务</Link> },
+          { title: <Link href="/tasks">Tasks</Link> },
           ...(taskName
             ? [{ title: <Link href={`/tasks/${dagId}`}>{taskName}</Link> }]
             : []),
-          { title: "设计" },
+          { title: "Design" },
         ]}
       />
       <div
@@ -408,12 +408,12 @@ export function DesignView({ dagId }: { dagId: string }) {
             level={4}
             style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
           >
-            {taskName || "设计"}
+            {taskName || "Design"}
           </Typography.Title>
           <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
             {version === null
-              ? "尚未发布版本"
-              : `最新版本 v${version}。发布会新增版本，不改写已有版本。较旧版本可以封存。`}
+              ? "No version has been published yet"
+              : `Latest version v${version}. Publishing adds a version and does not rewrite existing versions. Older versions can be archived.`}
           </Typography.Paragraph>
         </div>
         <Space wrap>
@@ -423,24 +423,24 @@ export function DesignView({ dagId }: { dagId: string }) {
             onChange={setVersionChoice}
             options={[
               ...versions.map((row) => ({ value: row.id, label: `v${row.version}` })),
-              { value: CANVAS_VERSION, label: "当前画布" },
+              { value: CANVAS_VERSION, label: "Current canvas" },
             ]}
           />
           <Button loading={debugging} onClick={() => void debugRun()}>
-            {chosenVersion ? `调试 v${chosenVersion.version}` : "调试画布"}
+            {chosenVersion ? `Debug v${chosenVersion.version}` : "Debug canvas"}
           </Button>
           <Button loading={drying} onClick={() => void dryRun()}>
-            {chosenVersion ? `空跑 v${chosenVersion.version}` : "空跑画布"}
+            {chosenVersion ? `Dry-run v${chosenVersion.version}` : "Dry-run canvas"}
           </Button>
           <Button type="primary" loading={publishing} onClick={() => void publish()}>
-            发布版本
+            Publish version
           </Button>
         </Space>
       </div>
       <Space style={{ marginBottom: 12 }} wrap>
         {OPERATORS.map((operator) => (
           <Button key={operator} onClick={() => addOperator(operator)}>
-            {`添加 ${operator}`}
+            {`Add ${operator}`}
           </Button>
         ))}
       </Space>
@@ -449,8 +449,8 @@ export function DesignView({ dagId }: { dagId: string }) {
           type="info"
           showIcon
           style={{ marginBottom: 12 }}
-          title="还没有算子节点"
-          description="从开始节点连出算子后再调试、空跑或发布。默认使用最新未归档版本；要跑尚未发布的修改，选「当前画布」。空跑只检查图、配置和连接，不执行算子。选中算子可以单独试运行，开始节点不能试运行。"
+          title="No operator nodes yet"
+          description="Connect operators from the start node before debugging, dry-running, or publishing. The default is the latest unarchived version. To run unpublished changes, choose “Current canvas”. A dry run only checks the graph, configuration, and connections, and does not execute operators. A selected operator can be try-run on its own. The start node cannot be try-run."
         />
       ) : null}
       {versions.length > 0 ? (
@@ -469,7 +469,7 @@ export function DesignView({ dagId }: { dagId: string }) {
             pagination={false}
             columns={versionColumns}
             dataSource={versions}
-            title={() => <Typography.Text strong>已发布版本</Typography.Text>}
+            title={() => <Typography.Text strong>Published versions</Typography.Text>}
           />
         </div>
       ) : null}
@@ -478,11 +478,11 @@ export function DesignView({ dagId }: { dagId: string }) {
           type="error"
           showIcon
           style={{ marginBottom: 12 }}
-          title="画布加载失败"
+          title="Could not load the canvas"
           description={error}
           action={
             <Button size="small" onClick={() => void load()}>
-              重试
+              Retry
             </Button>
           }
         />
@@ -530,7 +530,7 @@ export function DesignView({ dagId }: { dagId: string }) {
             />
           ) : (
             <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
-              添加算子，拖动节点，从右侧连到下一个节点的左侧。选中节点后在这里改 config。
+              Add an operator, drag nodes, and connect from the right side to the left side of the next node. Select a node to edit its config here.
             </Typography.Paragraph>
           )}
         </aside>
@@ -542,18 +542,18 @@ export function DesignView({ dagId }: { dagId: string }) {
 function explain(body: unknown, status: number): string {
   if (body && typeof body === "object" && "detail" in body && typeof body.detail === "string") {
     if (body.detail === "empty graph" || body.detail === "empty graph cannot be published") {
-      return "空图不能发布，也无法调试或空跑";
+      return "An empty graph cannot be published, debugged, or dry-run";
     }
     if (body.detail === "task is unpublished") {
-      return "任务尚未发布，只能编辑和调试";
+      return "This task is unpublished. You can only edit and debug it.";
     }
-    if (body.detail === "version is archived") return "该版本已归档，不能选用";
-    if (body.detail === "version not found") return "找不到该版本";
-    if (body.detail === "version is not published") return "该版本未发布，不能正式运行";
-    if (body.detail === "start node cannot be try-run") return "开始节点不能试运行";
-    if (body.detail === "node not found") return "所选版本里没有这个节点";
-    if (body.detail === "node is not an operator") return "该节点不是可试运行的算子";
+    if (body.detail === "version is archived") return "This version is archived and cannot be selected";
+    if (body.detail === "version not found") return "Version not found";
+    if (body.detail === "version is not published") return "This version is not published and cannot be run formally";
+    if (body.detail === "start node cannot be try-run") return "The start node cannot be try-run";
+    if (body.detail === "node not found") return "This node is not in the selected version";
+    if (body.detail === "node is not an operator") return "This node is not an operator that can be try-run";
     return body.detail;
   }
-  return `请求失败（${status}）`;
+  return `Request failed (${status})`;
 }
