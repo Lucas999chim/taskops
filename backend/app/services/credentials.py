@@ -63,6 +63,11 @@ def resolve_data_source(session: Session, ref: str | int) -> None:
         decrypt_secret(row.password_ciphertext)
 
 
+def find_data_source(session: Session, ref: str | int) -> DataSource | None:
+    """Resolve a name or id the same way operators do. Does not decrypt."""
+    return _load(session, ref)
+
+
 def _load(session: Session, ref: str | int) -> DataSource | None:
     if isinstance(ref, int) or (isinstance(ref, str) and ref.isdigit()):
         by_id = session.get(DataSource, int(ref))
@@ -270,6 +275,11 @@ def resolve_host(session: Session, ref: str | int) -> None:
     if private_key is None and password is None:
         raise HostCredentialMissing
     del private_key, password
+
+
+def find_host(session: Session, ref: str | int) -> Host | None:
+    """Resolve a name or id the same way operators do. Does not decrypt."""
+    return _load_host(session, ref)
 
 
 def _load_host(session: Session, ref: str | int) -> Host | None:
