@@ -1,0 +1,111 @@
+"""Connectivity checks for a stored data source or host.
+
+The response is ok plus a short error. Passwords and private keys are not
+included. Only jdbc:sqlite is opened; other JDBC subprotocols stay untested.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import tempfile
+
+from sqlalchemy.orm import Session
+
+from app.models.data_source import DataSource
+from app.models.host import Host
+from app.services.credentials import (
+    HostCredentialMissing,
+    UnsupportedSqlDriver,
+    open_sql_connection,
+    open_ssh_launch,
+)
+
+_CONNECT_TIMEOUT = 5
+_COMMAND_TIMEOUT = 8
+
+
+class ProbeTargetMissing(Exception):
+    def __init__(self, detail: str) -> None:
+        self.detail = detail
+        super().__init__(detail)
+
+
+def probe_data_source(session: Session, source_id: int) -> dict:
+    row = session.get(DataSource, source_id)
+    if row is None:
+        raise ProbeTargetMissing("data source not found")
+    if not row.jdbc_url or not row.jdbc_url.startswith("jdbc:sqlite:"):
+        return {"ok": False, "error": "only jdbc:sqlite URLs can be tested"}
+    try:
+        connection = open_sql_connection(session, source_id)
+    except UnsupportedSqlDriver:
+        return {"ok": False, "error": "only jdbc:sqlite URLs can be tested"}
+    except Exception as exc:
+        return {"ok": False, "error": public_error(exc)}
+    try:
+        connection.execute("SELECT 1")
+    except Exception as exc:
+        return {"ok": False, "error": public_error(exc)}
+    finally:
+        connection.close()
+    return {"ok": True}
+
+
+def probe_host(session: Session, host_id: int) -> dict:
+    row = session.get(Host, host_id)
+    if row is None:
+        raise ProbeTargetMissing("host not found")
+    try:
+        launch = open_ssh_launch(session, host_id, connect_timeout=_CONNECT_TIMEOUT)
+    except HostCredentialMissing:
+        return {"ok": False, "error": "host has no password or private key"}
+    except Exception as exc:
+        return {"ok": False, "error": public_error(exc)}
+    stdout = tempfile.TemporaryFile()
+    try:
+        try:
+            process = launch.start("true", stdout)
+        except FileNotFoundError:
+            return {"ok": False, "error": "ssh is not available"}
+        try:
+            code = process.wait(timeout=_COMMAND_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            _stop(process)
+            return {"ok": False, "error": "connection timed out"}
+        stdout.seek(0)
+        output = stdout.read().decode("utf-8", errors="replace")
+    finally:
+        stdout.close()
+        launch.close()
+    if code != 0:
+        return {"ok": False, "error": public_text(output) or "ssh connection failed"}
+    return {"ok": True}
+
+
+def public_error(exc: BaseException) -> str:
+    text = str(exc).strip()
+    if not text:
+        return exc.__class__.__name__
+    return public_text(text)
+
+
+def public_text(value: str) -> str:
+    line = value.strip().splitlines()[0].strip() if value.strip() else ""
+    if not line or "PRIVATE KEY" in line or "BEGIN " in line or len(line) > 240:
+        return "connection failed"
+    return line
+
+
+def _stop(process: subprocess.Popen[bytes]) -> None:
+    if process.poll() is not None:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        process.kill()
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        process.kill()
