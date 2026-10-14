@@ -1,8 +1,9 @@
 """审计记录。
 
-锁定约束：Audit 只允许追加。禁止 UPDATE 与 DELETE（包括归档清理）。
-ORM 的 before_update / before_delete 会拒绝，init_db 还会装上 SQLite 触发器，
-因此绕过 ORM 的 SQL 同样失败。写入走 app.services.audit_log.append_audit。
+业务写入只允许追加。ORM 的 before_update / before_delete 会拒绝，
+init_db 还会装上 SQLite 触发器，因此普通 SQL 的 UPDATE 与 DELETE 同样失败。
+写入走 app.services.audit_log.append_audit。管理员清理走
+app.services.audit_purge，只在当前事务里把 audit_purge_guard.flag 设为 1。
 """
 
 from __future__ import annotations

@@ -134,7 +134,7 @@ Success and failure are only reachable from `running`. Cancel from `queued` rele
 
 Roles stay four values: `viewer`, `operator`, `developer`, and `admin`. The name `developer` replaces the former `editor`. `LOCAL_ADMIN_USERNAME` is the single local emergency admin and is not a fifth role. LDAP groups map onto those four roles. A group with no mapping is denied.
 
-Audit rows are insert-only. ORM events and SQLite triggers reject `UPDATE` and `DELETE`.
+Business audit writes stay insert-only. ORM events and SQLite triggers reject `UPDATE` and `DELETE`. An admin can `DELETE /audits/{id}` or `POST /audits/purge` with `{"before": "<iso timestamp>"}`. That path sets `audit_purge_guard.flag` for the statement, then clears it. Other roles receive 403.
 
 `pass_output_to_downstream` still defaults to false. Clear does not read it and does not run operators. The worker does not forward output in this slice, including when the flag is true.
 

@@ -1,4 +1,6 @@
-"""Dag trigger, run transitions, Clear, and append-only audit reads.
+"""Dag trigger, run transitions, Clear, and audit reads.
+
+Audit business writes stay append-only. Admin purge is a separate path.
 
 Trigger uses the single_run lock. Cancel and complete use the state machine.
 Clear reopens a terminal run on the same id. None of these paths claim a
@@ -44,9 +46,12 @@ from app.schemas import (
     DagVersionCreate,
     DataSourceCreate,
     HostCreate,
+    AuditPurgeCreate,
     RoleMappingCreate,
     TriggerCreate,
 )
+from app.services.audit_log import append_audit
+from app.services.audit_purge import delete_audit_rows
 from app.services.clear import clear_run
 from app.services.lifecycle import load_attempts, transition_run
 from app.services.logs import attempt_log_file, read_log_slice
@@ -376,6 +381,46 @@ def list_audits(request: Request, session: Session = Depends(get_db)) -> list[di
         query = query.where(Audit.actor == actor.username)
     rows = session.scalars(query.order_by(Audit.id.asc())).all()
     return [audit_payload(row) for row in rows]
+
+
+@router.delete("/audits/{audit_id}", status_code=204)
+def delete_audit(
+    audit_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> None:
+    actor = require(request, "purge_audit")
+    deleted = delete_audit_rows(session, audit_id=audit_id)
+    if deleted != 1:
+        raise HTTPException(status_code=404, detail="audit not found")
+    append_audit(
+        session,
+        actor=actor.username,
+        action="audit_purged",
+        resource_type="audit",
+        resource_id=str(audit_id),
+        detail={"deleted": 1, "audit_id": audit_id},
+    )
+
+
+@router.post("/audits/purge")
+def purge_audits(
+    body: AuditPurgeCreate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = require(request, "purge_audit")
+    deleted = delete_audit_rows(session, before=body.before)
+    if deleted:
+        append_audit(
+            session,
+            actor=actor.username,
+            action="audit_purged",
+            resource_type="audit",
+            resource_id=None,
+            detail={"deleted": deleted, "before": body.before.isoformat()},
+        )
+    return {"deleted": deleted}
 
 
 @router.get("/role-mappings")

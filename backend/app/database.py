@@ -23,22 +23,24 @@ from app.models import Base
 _engine: Engine | None = None
 _Session: sessionmaker[Session] | None = None
 
-_AUDIT_GUARD_SQL = (
-    """
-    CREATE TRIGGER IF NOT EXISTS audits_no_update
-    BEFORE UPDATE ON audits
-    BEGIN
-        SELECT RAISE(ABORT, 'audit is append-only');
-    END
-    """,
-    """
-    CREATE TRIGGER IF NOT EXISTS audits_no_delete
-    BEFORE DELETE ON audits
-    BEGIN
-        SELECT RAISE(ABORT, 'audit is append-only');
-    END
-    """,
-)
+_AUDIT_UPDATE_TRIGGER = """
+CREATE TRIGGER IF NOT EXISTS audits_no_update
+BEFORE UPDATE ON audits
+BEGIN
+    SELECT RAISE(ABORT, 'audit is append-only');
+END
+"""
+
+# Deletes stay rejected unless this request set audit_purge_guard.flag to 1.
+# IFNULL keeps a missing flag fail-closed.
+_AUDIT_DELETE_TRIGGER = """
+CREATE TRIGGER audits_no_delete
+BEFORE DELETE ON audits
+WHEN IFNULL((SELECT flag FROM audit_purge_guard WHERE id = 1), 0) != 1
+BEGIN
+    SELECT RAISE(ABORT, 'audit is append-only');
+END
+"""
 
 # Allows the UPDATE that sets read_only from 0 to 1. Later updates abort.
 _ATTEMPT_GUARD_SQL = """
@@ -187,9 +189,26 @@ def init_db() -> None:
             _ensure_attempt_read_only(connection)
             _ensure_password_ciphertext(connection)
             _ensure_host_secrets(connection)
-            for statement in _AUDIT_GUARD_SQL:
-                connection.execute(text(statement))
+            connection.execute(text(_AUDIT_UPDATE_TRIGGER))
+            _ensure_audit_purge_guard(connection)
             connection.execute(text(_ATTEMPT_GUARD_SQL))
+
+
+def _ensure_audit_purge_guard(connection: Connection) -> None:
+    """Install the admin purge switch and refresh the delete trigger."""
+    connection.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS audit_purge_guard (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                flag INTEGER NOT NULL
+            )
+            """
+        )
+    )
+    connection.execute(text("INSERT OR IGNORE INTO audit_purge_guard (id, flag) VALUES (1, 0)"))
+    connection.execute(text("DROP TRIGGER IF EXISTS audits_no_delete"))
+    connection.execute(text(_AUDIT_DELETE_TRIGGER))
 
 
 def _ensure_attempt_read_only(connection: Connection) -> None:
