@@ -189,6 +189,8 @@ def init_db() -> None:
             _ensure_attempt_read_only(connection)
             _ensure_password_ciphertext(connection)
             _ensure_host_secrets(connection)
+            _ensure_version_published(connection)
+            _ensure_run_debug(connection)
             connection.execute(text(_AUDIT_UPDATE_TRIGGER))
             _ensure_audit_purge_guard(connection)
             connection.execute(text(_ATTEMPT_GUARD_SQL))
@@ -262,3 +264,33 @@ def _ensure_host_secrets(connection: Connection) -> None:
         connection.execute(text("ALTER TABLE hosts ADD COLUMN password_ciphertext TEXT"))
     if "private_key_ciphertext" not in columns:
         connection.execute(text("ALTER TABLE hosts ADD COLUMN private_key_ciphertext TEXT"))
+
+
+def _table_columns(connection: Connection, table: str) -> set[str] | None:
+    tables = {
+        row[0]
+        for row in connection.execute(
+            text("SELECT name FROM sqlite_master WHERE type = 'table'")
+        )
+    }
+    if table not in tables:
+        return None
+    return {row[1] for row in connection.execute(text(f"PRAGMA table_info({table})"))}
+
+
+def _ensure_version_published(connection: Connection) -> None:
+    """Add ``dag_versions.published`` on databases created before debug snapshots."""
+    columns = _table_columns(connection, "dag_versions")
+    if columns is None or "published" in columns:
+        return
+    connection.execute(
+        text("ALTER TABLE dag_versions ADD COLUMN published BOOLEAN NOT NULL DEFAULT 1")
+    )
+
+
+def _ensure_run_debug(connection: Connection) -> None:
+    """Add ``runs.debug`` on databases created before separate debug history."""
+    columns = _table_columns(connection, "runs")
+    if columns is None or "debug" in columns:
+        return
+    connection.execute(text("ALTER TABLE runs ADD COLUMN debug BOOLEAN NOT NULL DEFAULT 0"))

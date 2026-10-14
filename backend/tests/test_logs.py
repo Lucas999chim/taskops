@@ -11,7 +11,12 @@ def _attempt(client) -> tuple[int, int, int]:
     dag_id = created.json()["id"]
     version = client.post(
         f"/dags/{dag_id}/versions",
-        json={"definition": {"nodes": [], "edges": []}},
+        json={
+            "definition": {
+                "nodes": [{"id": "n", "operator": "bash", "config": {"command": "true"}}],
+                "edges": [],
+            }
+        },
     )
     assert version.status_code == 201, version.text
     triggered = client.post(f"/dags/{dag_id}/trigger", json={"triggered_by": "ada"})

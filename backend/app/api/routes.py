@@ -27,6 +27,7 @@ from app.errors import (
     ClearRejected,
     DagNotFound,
     DagVersionMissing,
+    EmptyGraph,
     InvalidTransition,
     RunNotFound,
     SingleRunConflict,
@@ -44,6 +45,7 @@ from app.schemas import (
     CompleteCreate,
     DagCreate,
     DagVersionCreate,
+    DebugCreate,
     DataSourceCreate,
     HostCreate,
     AuditPurgeCreate,
@@ -67,8 +69,9 @@ from app.services.serialization import (
     run_summary_payload,
     version_payload,
 )
+from app.services.graph import is_empty_graph
 from app.services.rbac import sees_all_runs, sees_unpublished
-from app.services.trigger import trigger_dag
+from app.services.trigger import append_version, debug_dag, trigger_dag
 
 router = APIRouter(dependencies=[Depends(require_session)])
 
@@ -99,11 +102,14 @@ def create_dag(body: DagCreate, request: Request, session: Session = Depends(get
 def list_dags(request: Request, session: Session = Depends(get_db)) -> list[dict]:
     actor = require(request, "read_tasks")
     dags = session.scalars(select(Dag).order_by(Dag.id.asc())).all()
+    published_ids = _published_ids(session)
     if not sees_unpublished(actor.role):
-        published = _published_ids(session)
-        dags = [dag for dag in dags if dag.id in published]
+        dags = [dag for dag in dags if dag.id in published_ids]
     owner = None if sees_all_runs(actor.role) else actor.username
-    return [dag_payload(dag, latest) for dag, latest in _with_latest_runs(session, dags, owner)]
+    return [
+        dag_payload(dag, latest, published=dag.id in published_ids)
+        for dag, latest in _with_latest_runs(session, dags, owner)
+    ]
 
 
 @router.get("/dags/{dag_id}")
@@ -114,21 +120,25 @@ def get_dag(dag_id: int, request: Request, session: Session = Depends(get_db)) -
         raise HTTPException(status_code=404, detail="dag not found")
     forbid_unpublished(actor, _is_published(session, dag_id))
     owner = None if sees_all_runs(actor.role) else actor.username
-    return dag_payload(dag, _latest_run(session, dag_id, owner))
+    return dag_payload(
+        dag,
+        _latest_run(session, dag_id, owner),
+        published=_is_published(session, dag_id),
+    )
 
 
 @router.get("/dags/{dag_id}/runs")
 def list_dag_runs(dag_id: int, request: Request, session: Session = Depends(get_db)) -> list[dict]:
     actor = require(request, "read_runs")
-    dag = session.get(Dag, dag_id)
-    if dag is None:
-        raise HTTPException(status_code=404, detail="dag not found")
-    forbid_unpublished(actor, _is_published(session, dag_id))
-    query = select(Run).where(Run.dag_id == dag_id)
-    if not sees_all_runs(actor.role):
-        query = query.where(Run.triggered_by == actor.username)
-    rows = session.scalars(query.order_by(Run.id.desc())).all()
-    return [run_summary_payload(row) for row in rows]
+    return _dag_runs(dag_id, actor, session, debug=False)
+
+
+@router.get("/dags/{dag_id}/debug-runs")
+def list_dag_debug_runs(
+    dag_id: int, request: Request, session: Session = Depends(get_db)
+) -> list[dict]:
+    actor = require(request, "read_runs")
+    return _dag_runs(dag_id, actor, session, debug=True)
 
 
 @router.get("/dags/{dag_id}/versions")
@@ -139,7 +149,7 @@ def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(
         raise HTTPException(status_code=404, detail="dag not found")
     rows = session.scalars(
         select(DagVersion)
-        .where(DagVersion.dag_id == dag_id)
+        .where(DagVersion.dag_id == dag_id, DagVersion.published.is_(True))
         .order_by(DagVersion.version.desc())
     ).all()
     return [version_payload(row) for row in rows]
@@ -156,17 +166,25 @@ def create_dag_version(
     dag = session.get(Dag, dag_id)
     if dag is None:
         raise HTTPException(status_code=404, detail="dag not found")
-    current = session.scalar(
-        select(func.max(DagVersion.version)).where(DagVersion.dag_id == dag_id)
-    )
-    version = DagVersion(
-        dag_id=dag_id,
-        version=(current or 0) + 1,
-        definition=body.definition,
-    )
-    session.add(version)
-    session.flush()
+    if is_empty_graph(body.definition):
+        raise HTTPException(status_code=400, detail="empty graph cannot be published")
+    version = append_version(session, dag_id, body.definition, published=True)
     return {"id": version.id, "dag_id": dag_id, "version": version.version}
+
+
+@router.post("/dags/{dag_id}/debug", status_code=201)
+def debug_dag_route(dag_id: int, body: DebugCreate, request: Request) -> dict:
+    actor = require(request, "write_tasks")
+    try:
+        return debug_dag(
+            dag_id=dag_id,
+            triggered_by=actor.username,
+            definition=body.definition,
+        )
+    except DagNotFound:
+        raise HTTPException(status_code=404, detail="dag not found") from None
+    except EmptyGraph:
+        raise HTTPException(status_code=400, detail="empty graph") from None
 
 
 @router.post("/dags/{dag_id}/trigger", status_code=201)
@@ -178,7 +196,7 @@ def trigger_dag_route(dag_id: int, body: TriggerCreate, request: Request) -> dic
     except DagNotFound:
         raise HTTPException(status_code=404, detail="dag not found") from None
     except DagVersionMissing:
-        raise HTTPException(status_code=400, detail="dag has no version") from None
+        raise HTTPException(status_code=400, detail="task is unpublished") from None
     except SingleRunConflict as exc:
         raise HTTPException(
             status_code=409,
@@ -277,7 +295,11 @@ def test_host(
 @router.get("/runs")
 def list_runs(request: Request, session: Session = Depends(get_db)) -> list[dict]:
     actor = require(request, "read_runs")
-    query = select(Run, Dag.name).join(Dag, Dag.id == Run.dag_id)
+    query = (
+        select(Run, Dag.name)
+        .join(Dag, Dag.id == Run.dag_id)
+        .where(Run.debug.is_(False))
+    )
     if not sees_all_runs(actor.role):
         query = query.where(Run.triggered_by == actor.username)
     rows = session.execute(query.order_by(Run.id.desc())).all()
@@ -293,7 +315,10 @@ def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -
     forbid_run_read(actor, run)
     version = session.get(DagVersion, run.dag_version_id)
     definition = version.definition if version is not None else None
-    return run_payload(run, load_attempts(session, run.id), definition)
+    payload = run_payload(run, load_attempts(session, run.id), definition)
+    dag = session.get(Dag, run.dag_id)
+    payload["dag_name"] = dag.name if dag is not None else ""
+    return payload
 
 
 @router.post("/runs/{run_id}/cancel")
@@ -492,17 +517,35 @@ def _mapping_payload(row: RoleMapping) -> dict:
     return {"id": row.id, "ldap_group": row.ldap_group, "role": role}
 
 
+def _dag_runs(dag_id: int, actor, session: Session, *, debug: bool) -> list[dict]:
+    dag = session.get(Dag, dag_id)
+    if dag is None:
+        raise HTTPException(status_code=404, detail="dag not found")
+    forbid_unpublished(actor, _is_published(session, dag_id))
+    query = select(Run).where(Run.dag_id == dag_id, Run.debug.is_(debug))
+    if not sees_all_runs(actor.role):
+        query = query.where(Run.triggered_by == actor.username)
+    rows = session.scalars(query.order_by(Run.id.desc())).all()
+    return [run_summary_payload(row) for row in rows]
+
+
 def _is_published(session: Session, dag_id: int) -> bool:
-    found = session.scalar(select(DagVersion.id).where(DagVersion.dag_id == dag_id).limit(1))
-    return found is not None
+    rows = session.scalars(
+        select(DagVersion).where(
+            DagVersion.dag_id == dag_id,
+            DagVersion.published.is_(True),
+        )
+    ).all()
+    return any(not is_empty_graph(row.definition) for row in rows)
 
 
 def _published_ids(session: Session) -> set[int]:
-    return set(session.scalars(select(DagVersion.dag_id).distinct()).all())
+    rows = session.scalars(select(DagVersion).where(DagVersion.published.is_(True))).all()
+    return {row.dag_id for row in rows if not is_empty_graph(row.definition)}
 
 
 def _latest_run(session: Session, dag_id: int, owner: str | None = None) -> Run | None:
-    query = select(Run).where(Run.dag_id == dag_id)
+    query = select(Run).where(Run.dag_id == dag_id, Run.debug.is_(False))
     if owner is not None:
         query = query.where(Run.triggered_by == owner)
     return session.scalar(query.order_by(Run.id.desc()).limit(1))
@@ -516,7 +559,7 @@ def _with_latest_runs(
     if not dags:
         return []
     ids = [dag.id for dag in dags]
-    filters = [Run.dag_id.in_(ids)]
+    filters = [Run.dag_id.in_(ids), Run.debug.is_(False)]
     if owner is not None:
         filters.append(Run.triggered_by == owner)
     latest_id = (
