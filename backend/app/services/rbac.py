@@ -1,0 +1,61 @@
+"""Role checks for the locked matrix.
+
+viewer reads published tasks and their own runs, logs, and audit rows.
+operator may also trigger a published task and cancel or clear their own runs.
+developer may configure tasks, data sources, and hosts, and publish versions.
+developer does not manage another user's runs.
+admin may manage role mappings, cancel or clear any run, and read every audit.
+Audit rows stay append-only for every role.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+CAPABILITIES: dict[str, frozenset[str]] = {
+    "read_tasks": frozenset({"viewer", "operator", "developer", "admin"}),
+    "write_tasks": frozenset({"developer", "admin"}),
+    "read_runs": frozenset({"viewer", "operator", "developer", "admin"}),
+    "trigger": frozenset({"operator", "developer", "admin"}),
+    "read_connections": frozenset({"developer", "admin"}),
+    "write_connections": frozenset({"developer", "admin"}),
+    "read_audit": frozenset({"viewer", "operator", "developer", "admin"}),
+    "manage_roles": frozenset({"admin"}),
+    "complete_run": frozenset({"admin"}),
+}
+
+_ROLE_ORDER = ("admin", "developer", "operator", "viewer")
+
+
+@dataclass(frozen=True)
+class Actor:
+    username: str
+    role: str
+    auth_source: str
+
+
+def can(role: str, capability: str) -> bool:
+    return role in CAPABILITIES[capability]
+
+
+def sees_all_runs(role: str) -> bool:
+    return role == "admin"
+
+
+def sees_unpublished(role: str) -> bool:
+    return role in {"developer", "admin"}
+
+
+def can_mutate_run(role: str, username: str, triggered_by: str | None) -> bool:
+    if role == "admin":
+        return True
+    return role in {"operator", "developer"} and triggered_by == username
+
+
+def choose_role(groups: list[str], mapped: dict[str, str]) -> str | None:
+    """Highest mapped role. Unmapped groups do not become viewer."""
+    found = {mapped[group] for group in groups if group in mapped}
+    for role in _ROLE_ORDER:
+        if role in found:
+            return role
+    return None

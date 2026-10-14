@@ -1,0 +1,54 @@
+"""Request actor helpers. The middleware rejects a missing session first."""
+
+from __future__ import annotations
+
+from fastapi import Depends, HTTPException, Request
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models.run import Run
+from app.services.auth import actor_for_token
+from app.services.rbac import Actor, can, can_mutate_run, sees_all_runs, sees_unpublished
+
+
+def bearer_token(request: Request) -> str | None:
+    header = request.headers.get("authorization", "")
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        return None
+    return token.strip()
+
+
+def require_session(request: Request, session: Session = Depends(get_db)) -> Actor:
+    actor = actor_for_token(session, bearer_token(request) or "")
+    if actor is None:
+        raise HTTPException(status_code=401, detail="not authenticated")
+    request.state.actor = actor
+    return actor
+
+
+def require(request: Request, capability: str) -> Actor:
+    actor = getattr(request.state, "actor", None)
+    if not isinstance(actor, Actor):
+        raise HTTPException(status_code=401, detail="not authenticated")
+    if not can(actor.role, capability):
+        raise HTTPException(status_code=403, detail="forbidden")
+    return actor
+
+
+def forbid_unpublished(actor: Actor, published: bool) -> None:
+    if published or sees_unpublished(actor.role):
+        return
+    raise HTTPException(status_code=403, detail="forbidden")
+
+
+def forbid_run_read(actor: Actor, run: Run) -> None:
+    if sees_all_runs(actor.role) or run.triggered_by == actor.username:
+        return
+    raise HTTPException(status_code=403, detail="forbidden")
+
+
+def forbid_run_mutate(actor: Actor, run: Run) -> None:
+    if can_mutate_run(actor.role, actor.username, run.triggered_by):
+        return
+    raise HTTPException(status_code=403, detail="forbidden")

@@ -11,6 +11,9 @@ import { Layout, Menu } from "antd";
 import type { MenuProps } from "antd";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
+import { apiFetch } from "@/lib/api";
+import { clearSession, type RoleName } from "@/lib/session";
+import { useSession } from "@/components/SessionGate";
 
 const NAV_ITEMS: MenuProps["items"] = [
   { key: "/tasks", icon: <ApartmentOutlined />, label: "任务" },
@@ -66,9 +69,27 @@ function Brand() {
   );
 }
 
+function visible(role: RoleName, key: string) {
+  if (key === "/connections") return role === "developer" || role === "admin";
+  if (key === "/admin") return role === "admin";
+  return true;
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  const { me } = useSession();
+  const items = (NAV_ITEMS ?? []).filter((item) => {
+    if (!item || !("key" in item) || typeof item.key !== "string" || !me) return false;
+    return visible(me.role, item.key);
+  });
+
+  async function logout() {
+    await apiFetch("/auth/logout", { method: "POST" });
+    clearSession();
+    router.push("/login");
+    router.refresh();
+  }
 
   return (
     <Layout style={{ minHeight: "100vh", background: "#F9FAFB" }}>
@@ -84,6 +105,26 @@ export function AppShell({ children }: { children: ReactNode }) {
         }}
       >
         <Brand />
+        <span style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 12 }}>
+          <span style={{ color: "#6B7280", fontSize: 14, lineHeight: "22px" }}>
+            {me ? `${me.username} · ${me.role}` : ""}
+          </span>
+          <button
+            type="button"
+            onClick={() => void logout()}
+            style={{
+              border: 0,
+              background: "transparent",
+              color: "#2563EB",
+              cursor: "pointer",
+              fontSize: 14,
+              lineHeight: "22px",
+              padding: 0,
+            }}
+          >
+            退出
+          </button>
+        </span>
       </Layout.Header>
       <Layout style={{ background: "#F9FAFB" }}>
         <Layout.Sider
@@ -99,7 +140,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             theme="light"
             style={{ borderInlineEnd: 0, paddingTop: 8, background: "#FFFFFF" }}
             selectedKeys={[selectedKey(pathname)]}
-            items={NAV_ITEMS}
+            items={items}
             onClick={({ key }) => router.push(key)}
           />
         </Layout.Sider>
