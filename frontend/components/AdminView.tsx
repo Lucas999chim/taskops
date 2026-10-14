@@ -2,9 +2,8 @@
 
 import { Table, Typography } from "antd";
 import type { TableColumnsType } from "antd";
+import type { ReactNode } from "react";
 import { HealthProbe } from "@/components/HealthProbe";
-import { PageHeader } from "@/components/PageHeader";
-import { StubNotice } from "@/components/StubNotice";
 
 type RoleRow = {
   key: string;
@@ -13,36 +12,70 @@ type RoleRow = {
 };
 
 const columns: TableColumnsType<RoleRow> = [
-  { title: "角色", dataIndex: "role" },
+  { title: "角色", dataIndex: "role", width: 160 },
   { title: "说明", dataIndex: "note" },
 ];
 
 const roles: RoleRow[] = [
-  { key: "viewer", role: "viewer", note: "四个角色之一，鉴权未实现" },
-  { key: "operator", role: "operator", note: "四个角色之一，鉴权未实现" },
-  { key: "developer", role: "developer", note: "由原来的 editor 改名，不是唯一角色" },
-  { key: "admin", role: "admin", note: "四个角色之一，不是从 LDAP 读到的" },
+  { key: "viewer", role: "viewer", note: "RoleName 之一。鉴权未实现。" },
+  { key: "operator", role: "operator", note: "RoleName 之一。鉴权未实现。" },
+  { key: "developer", role: "developer", note: "由原来的 editor 改名。不是唯一角色。" },
+  { key: "admin", role: "admin", note: "RoleName 之一。不是从 LDAP 读到的。" },
 ];
 
 export function AdminView() {
   return (
     <>
-      <PageHeader
-        title="管理"
-        description="LDAP + RBAC。四个角色：viewer、operator、developer、admin。另有一个不走 LDAP 的本地管理员。"
-      />
-      <StubNotice>
-        角色固定为这四个，原先的 editor 已改名为 developer。不要增减。本地管理员来自 LOCAL_ADMIN_USERNAME，不在角色映射表里。鉴权未实现。
-      </StubNotice>
-      <Typography.Title level={5}>角色</Typography.Title>
-      <Table<RoleRow>
-        columns={columns}
-        dataSource={roles}
-        pagination={false}
-        style={{ marginBottom: 24 }}
-      />
-      <Typography.Title level={5}>API</Typography.Title>
-      <HealthProbe />
+      <header style={{ marginBottom: 16 }}>
+        <Typography.Title
+          level={4}
+          style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
+        >
+          管理
+        </Typography.Title>
+        <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
+          四个角色：viewer、operator、developer、admin。鉴权未实现，这里只读展示。
+        </Typography.Paragraph>
+      </header>
+      <Section title="角色">
+        <Table<RoleRow>
+          size="middle"
+          rowKey="key"
+          columns={columns}
+          dataSource={roles}
+          pagination={false}
+        />
+      </Section>
+      <Section title="本地管理员">
+        <Typography.Paragraph style={{ margin: 0, padding: 16 }}>
+          LOCAL_ADMIN_USERNAME 只记在配置里，不在 RoleName 枚举中，也不在角色表里。登录未实现。
+        </Typography.Paragraph>
+      </Section>
+      <Section title="API">
+        <div style={{ padding: 16 }}>
+          <HealthProbe />
+        </div>
+      </Section>
     </>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section style={{ marginBottom: 16 }}>
+      <Typography.Title level={5} style={{ margin: "0 0 8px", fontSize: 16, fontWeight: 600 }}>
+        {title}
+      </Typography.Title>
+      <div
+        style={{
+          background: "#FFFFFF",
+          border: "1px solid #E5E7EB",
+          borderRadius: 8,
+          overflow: "hidden",
+        }}
+      >
+        {children}
+      </div>
+    </section>
   );
 }
