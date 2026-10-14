@@ -48,6 +48,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [debugging, setDebugging] = useState(false);
+  const [drying, setDrying] = useState(false);
   const [trying, setTrying] = useState(false);
   const [fitToken, setFitToken] = useState(0);
 
@@ -179,6 +180,46 @@ export function DesignView({ dagId }: { dagId: string }) {
     }
   }
 
+  async function dryRun() {
+    const onCanvas = versionChoice === CANVAS_VERSION;
+    if (onCanvas && nodes.every((node) => node.data.operator === "start")) {
+      message.warning("还没有算子节点，无法空跑");
+      return;
+    }
+    if (onCanvas) {
+      const problem = publishError(nodes, edges);
+      if (problem) {
+        message.error(problem);
+        return;
+      }
+    }
+    setDrying(true);
+    try {
+      const payload = onCanvas
+        ? { definition: definitionFromFlow(nodes, edges) }
+        : { dag_version_id: versionChoice };
+      const response = await apiFetch(`/dags/${dagId}/dry-run`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      const runId =
+        body && typeof body === "object" && "id" in body && typeof body.id === "number"
+          ? body.id
+          : null;
+      message.success(runId === null ? "已开始空跑" : `已开始空跑 ${runId}`);
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "请求失败");
+    } finally {
+      setDrying(false);
+    }
+  }
+
   async function tryRunNode() {
     if (!selectedId) return;
     const node = nodes.find((item) => item.id === selectedId);
@@ -301,7 +342,7 @@ export function DesignView({ dagId }: { dagId: string }) {
             {version === null ? "尚未发布版本" : `最新版本 v${version}。发布会新增版本，不改写已有版本。`}
           </Typography.Paragraph>
         </div>
-        <Space>
+        <Space wrap>
           <Select<VersionChoice>
             style={{ width: 148 }}
             value={versionChoice}
@@ -313,6 +354,9 @@ export function DesignView({ dagId }: { dagId: string }) {
           />
           <Button loading={debugging} onClick={() => void debugRun()}>
             {chosenVersion ? `调试 v${chosenVersion.version}` : "调试画布"}
+          </Button>
+          <Button loading={drying} onClick={() => void dryRun()}>
+            {chosenVersion ? `空跑 v${chosenVersion.version}` : "空跑画布"}
           </Button>
           <Button type="primary" loading={publishing} onClick={() => void publish()}>
             发布版本
@@ -332,7 +376,7 @@ export function DesignView({ dagId }: { dagId: string }) {
           showIcon
           style={{ marginBottom: 12 }}
           title="还没有算子节点"
-          description="从开始节点连出算子后再调试或发布。默认使用最新未归档版本；要跑尚未发布的修改，选「当前画布」。选中算子可以单独试运行，开始节点不能试运行。"
+          description="从开始节点连出算子后再调试、空跑或发布。默认使用最新未归档版本；要跑尚未发布的修改，选「当前画布」。空跑只检查图、配置和连接，不执行算子。选中算子可以单独试运行，开始节点不能试运行。"
         />
       ) : null}
       {error ? (
@@ -404,7 +448,7 @@ export function DesignView({ dagId }: { dagId: string }) {
 function explain(body: unknown, status: number): string {
   if (body && typeof body === "object" && "detail" in body && typeof body.detail === "string") {
     if (body.detail === "empty graph" || body.detail === "empty graph cannot be published") {
-      return "空图不能发布，也无法调试";
+      return "空图不能发布，也无法调试或空跑";
     }
     if (body.detail === "task is unpublished") {
       return "任务尚未发布，只能编辑和调试";

@@ -53,6 +53,7 @@ from app.schemas import (
     DagCreate,
     DagVersionCreate,
     DebugCreate,
+    DryRunCreate,
     TryRunCreate,
     DataSourceCreate,
     HostCreate,
@@ -79,7 +80,7 @@ from app.services.serialization import (
 )
 from app.services.graph import is_empty_graph
 from app.services.rbac import sees_all_runs, sees_unpublished
-from app.services.trigger import append_version, debug_dag, trigger_dag, try_run_node
+from app.services.trigger import append_version, debug_dag, dry_run_dag, trigger_dag, try_run_node
 
 router = APIRouter(dependencies=[Depends(require_session)])
 
@@ -149,6 +150,14 @@ def list_dag_debug_runs(
     return _dag_runs(dag_id, actor, session, debug=True)
 
 
+@router.get("/dags/{dag_id}/dry-runs")
+def list_dag_dry_runs(
+    dag_id: int, request: Request, session: Session = Depends(get_db)
+) -> list[dict]:
+    actor = require(request, "read_runs")
+    return _dag_runs(dag_id, actor, session, debug=False, dry_run=True)
+
+
 @router.get("/dags/{dag_id}/versions")
 def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(get_db)) -> list[dict]:
     require_any(request, "write_tasks", "trigger")
@@ -189,6 +198,21 @@ def debug_dag_route(dag_id: int, body: DebugCreate, request: Request) -> dict:
     actor = require(request, "write_tasks")
     try:
         return debug_dag(
+            dag_id=dag_id,
+            triggered_by=actor.username,
+            definition=body.definition,
+            dag_version_id=body.dag_version_id,
+        )
+    except Exception as exc:
+        _raise_queue_error(exc)
+        raise
+
+
+@router.post("/dags/{dag_id}/dry-run", status_code=201)
+def dry_run_route(dag_id: int, body: DryRunCreate, request: Request) -> dict:
+    actor = require(request, "write_tasks")
+    try:
+        return dry_run_dag(
             dag_id=dag_id,
             triggered_by=actor.username,
             definition=body.definition,
@@ -328,7 +352,7 @@ def list_runs(request: Request, session: Session = Depends(get_db)) -> list[dict
     query = (
         select(Run, Dag.name)
         .join(Dag, Dag.id == Run.dag_id)
-        .where(Run.debug.is_(False))
+        .where(Run.debug.is_(False), Run.dry_run.is_(False))
     )
     if not sees_all_runs(actor.role):
         query = query.where(Run.triggered_by == actor.username)
@@ -568,12 +592,26 @@ def _mapping_payload(row: RoleMapping) -> dict:
     return {"id": row.id, "ldap_group": row.ldap_group, "role": role}
 
 
-def _dag_runs(dag_id: int, actor, session: Session, *, debug: bool) -> list[dict]:
+def _dag_runs(
+    dag_id: int,
+    actor,
+    session: Session,
+    *,
+    debug: bool,
+    dry_run: bool = False,
+) -> list[dict]:
     dag = session.get(Dag, dag_id)
     if dag is None:
         raise HTTPException(status_code=404, detail="dag not found")
     forbid_unpublished(actor, _is_published(session, dag_id))
-    query = select(Run).where(Run.dag_id == dag_id, Run.debug.is_(debug))
+    if dry_run:
+        query = select(Run).where(Run.dag_id == dag_id, Run.dry_run.is_(True))
+    else:
+        query = select(Run).where(
+            Run.dag_id == dag_id,
+            Run.debug.is_(debug),
+            Run.dry_run.is_(False),
+        )
     if not sees_all_runs(actor.role):
         query = query.where(Run.triggered_by == actor.username)
     rows = session.scalars(query.order_by(Run.id.desc())).all()
@@ -602,7 +640,11 @@ def _published_ids(session: Session) -> set[int]:
 
 
 def _latest_run(session: Session, dag_id: int, owner: str | None = None) -> Run | None:
-    query = select(Run).where(Run.dag_id == dag_id, Run.debug.is_(False))
+    query = select(Run).where(
+        Run.dag_id == dag_id,
+        Run.debug.is_(False),
+        Run.dry_run.is_(False),
+    )
     if owner is not None:
         query = query.where(Run.triggered_by == owner)
     return session.scalar(query.order_by(Run.id.desc()).limit(1))
@@ -616,7 +658,7 @@ def _with_latest_runs(
     if not dags:
         return []
     ids = [dag.id for dag in dags]
-    filters = [Run.dag_id.in_(ids), Run.debug.is_(False)]
+    filters = [Run.dag_id.in_(ids), Run.debug.is_(False), Run.dry_run.is_(False)]
     if owner is not None:
         filters.append(Run.triggered_by == owner)
     latest_id = (

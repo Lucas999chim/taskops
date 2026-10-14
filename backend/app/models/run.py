@@ -61,6 +61,7 @@ class Run(Base):
     # 占用信息的一部分。single_run 冲突的 409 会带回 run_id、status、triggered_by。
     triggered_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # Debug runs stay out of formal history and do not hold single_run.
+    # A dry-run also sets this so it cannot occupy single_run.
     debug: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,
@@ -69,6 +70,14 @@ class Run(Base):
     )
     # Set for a single-node try-run. The run stays on the debug path.
     try_node_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Developer dry-run: graph, config, and connection checks only.
+    # Listed on its own, not with formal runs, debug runs, or try-runs.
+    dry_run: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="0",
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
         server_default=func.now(),
