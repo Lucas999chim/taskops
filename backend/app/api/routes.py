@@ -48,6 +48,7 @@ from app.services.serialization import (
     dag_payload,
     data_source_payload,
     host_payload,
+    run_list_payload,
     run_payload,
     run_summary_payload,
     version_payload,
@@ -209,6 +210,14 @@ def list_hosts(session: Session = Depends(get_db)) -> list[dict]:
 def list_data_sources(session: Session = Depends(get_db)) -> list[dict]:
     rows = session.scalars(select(DataSource).order_by(DataSource.id.asc())).all()
     return [data_source_payload(row) for row in rows]
+
+
+@router.get("/runs")
+def list_runs(session: Session = Depends(get_db)) -> list[dict]:
+    rows = session.execute(
+        select(Run, Dag.name).join(Dag, Dag.id == Run.dag_id).order_by(Run.id.desc())
+    ).all()
+    return [run_list_payload(run, name) for run, name in rows]
 
 
 @router.get("/runs/{run_id}")
