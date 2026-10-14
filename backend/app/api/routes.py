@@ -65,6 +65,7 @@ from app.services.audit_log import append_audit
 from app.services.audit_purge import delete_audit_rows
 from app.services.clear import clear_run
 from app.services.connection_probe import ProbeTargetMissing, probe_data_source, probe_host
+from app.services.connection_refs import ConnectionKind, referencing_tasks
 from app.services.lifecycle import load_attempts, transition_run
 from app.services.logs import attempt_log_file, read_log_slice
 from app.services.secrets import encrypt_secret
@@ -370,6 +371,43 @@ def test_host(
         return probe_host(session, host_id)
     except ProbeTargetMissing as exc:
         raise HTTPException(status_code=404, detail=exc.detail) from None
+
+
+@router.delete("/data-sources/{source_id}", status_code=204)
+def delete_data_source(
+    source_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> None:
+    require(request, "write_connections")
+    row = session.get(DataSource, source_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="data source not found")
+    _delete_connection(session, row, kind="data_source")
+
+
+@router.delete("/hosts/{host_id}", status_code=204)
+def delete_host(
+    host_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> None:
+    require(request, "write_connections")
+    row = session.get(Host, host_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="host not found")
+    _delete_connection(session, row, kind="host")
+
+
+def _delete_connection(session: Session, row: DataSource | Host, *, kind: ConnectionKind) -> None:
+    tasks = referencing_tasks(session, kind=kind, row_id=row.id)
+    if tasks:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "connection is referenced by tasks", "tasks": tasks},
+        )
+    session.delete(row)
+    session.flush()
 
 
 @router.get("/runs")
