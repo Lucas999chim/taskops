@@ -28,6 +28,10 @@ class DebugCreate(BaseModel):
     dag_version_id: int | None = Field(default=None, ge=1)
 
 
+class DryRunCreate(DebugCreate):
+    """Same version choice as debug: canvas, a version id, or the latest published."""
+
+
 class TryRunCreate(BaseModel):
     node_id: str = Field(min_length=1, max_length=255)
     definition: dict | None = None

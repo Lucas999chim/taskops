@@ -16,6 +16,9 @@ does not read the plaintext secret. timedelta waits for ``config.seconds``
 in its own process group. A ``start`` node succeeds immediately and, when it
 has no upstream, runs before the other roots. A graph with no nodes fails
 instead of staying running.
+
+A dry-run uses the same order and only checks config and connection
+resolution. It does not start bash, python, ssh, sql, or timedelta.
 """
 
 from __future__ import annotations
@@ -43,6 +46,7 @@ from app.services.credentials import (
     open_sql_connection,
     open_ssh_launch,
 )
+from app.services.dry_run import check_node, graph_reason
 from app.services.graph import START_OPERATOR, start_node_id
 from app.services.lifecycle import (
     as_status,
@@ -97,6 +101,7 @@ def _execute(run_id: int) -> str:
         definition = version.definition
         dag_pass = bool(dag.pass_output_to_downstream)
         dag_id = run.dag_id
+        dry_run = bool(run.dry_run)
         writable = [
             attempt
             for attempt in load_attempts(session, run.id)
@@ -119,7 +124,11 @@ def _execute(run_id: int) -> str:
                 plan_clear_nodes(definition, cascade=True, node_id=None),
             )
         except TraversalError as exc:
-            return _finish(run_id, RunStatus.FAILED, {"cause": exc.cause})
+            return _finish(
+                run_id,
+                RunStatus.FAILED,
+                _graph_failure(run_id, dag_id, exc.cause, dry_run=dry_run),
+            )
         existing = _materialize(run_id, dag_id, order)
     else:
         try:
@@ -128,12 +137,20 @@ def _execute(run_id: int) -> str:
                 _order_subset(definition, [item.node_id for item in existing]),
             )
         except TraversalError as exc:
-            return _finish(run_id, RunStatus.FAILED, {"cause": exc.cause})
+            return _finish(
+                run_id,
+                RunStatus.FAILED,
+                _graph_failure(run_id, dag_id, exc.cause, dry_run=dry_run),
+            )
         nodes = _node_map(definition)
         known = {item.node_id for item in existing}
         missing = [node_id for node_id in known if node_id not in nodes]
         if missing:
-            return _finish(run_id, RunStatus.FAILED, {"cause": "node_not_in_graph"})
+            return _finish(
+                run_id,
+                RunStatus.FAILED,
+                _graph_failure(run_id, dag_id, "node_not_in_graph", dry_run=dry_run),
+            )
         by_id = {item.node_id: item for item in existing}
         existing = [by_id[node_id] for node_id in order]
 
@@ -158,6 +175,7 @@ def _execute(run_id: int) -> str:
                 watch=watch,
                 xcom=xcom,
                 parents=_direct_parents(definition, item.node_id),
+                dry_run=dry_run,
             )
             if outcome.status == "cancelled" or watch.cancelled:
                 _move(item.id, RunStatus.CANCELLED)
@@ -168,11 +186,13 @@ def _execute(run_id: int) -> str:
                 _move(item.id, RunStatus.FAILED)
                 _cancel_ids([later.id for later in existing[index + 1 :]])
                 logger.info("run %s failed on node %s", run_id, item.node_id)
-                return _finish(
-                    run_id,
-                    RunStatus.FAILED,
-                    {"cause": "operator_failed", "node_id": item.node_id},
-                )
+                failed: dict[str, object] = {
+                    "cause": "operator_failed",
+                    "node_id": item.node_id,
+                }
+                if dry_run and outcome.message:
+                    failed["reason"] = outcome.message
+                return _finish(run_id, RunStatus.FAILED, failed)
             if not _move(item.id, RunStatus.SUCCESS):
                 _cancel_ids([later.id for later in existing[index + 1 :]])
                 return RunStatus.CANCELLED.value
@@ -192,8 +212,11 @@ def _run_node(
     watch: CancelWatch,
     xcom: dict[str, dict[str, str]],
     parents: set[str],
+    dry_run: bool = False,
 ) -> OperatorOutcome:
     log_path = attempt_log_file(dag_id, run_id, item.id)
+    if dry_run:
+        return check_node(node, parents=parents, log_path=log_path)
     operator = node.get("operator")
     if operator == START_OPERATOR:
         append_log(log_path, "start")
@@ -331,6 +354,33 @@ def _prefer_start(definition: object, order: list[str]) -> list[str]:
     return order
 
 
+def _graph_failure(
+    run_id: int,
+    dag_id: int,
+    cause: str,
+    *,
+    dry_run: bool,
+) -> dict[str, object]:
+    detail: dict[str, object] = {"cause": cause}
+    if not dry_run:
+        return detail
+    reason = graph_reason(cause)
+    detail["reason"] = reason
+    _note_dry_reason(run_id, dag_id, reason)
+    return detail
+
+
+def _note_dry_reason(run_id: int, dag_id: int, reason: str) -> None:
+    with get_session_factory()() as session:
+        for attempt in load_attempts(session, run_id):
+            if attempt.read_only or attempt.node_id:
+                continue
+            append_log(
+                attempt_log_file(dag_id, run_id, attempt.id),
+                f"dry-run: {reason}",
+            )
+
+
 def _note_empty(run_id: int, dag_id: int) -> None:
     with get_session_factory()() as session:
         for attempt in load_attempts(session, run_id):
@@ -442,6 +492,8 @@ def _finish(run_id: int, target: RunStatus, detail: dict[str, object]) -> str:
             raise RunNotFound(run_id)
         if as_status(run.status) is not RunStatus.RUNNING:
             return status_value(run.status)
+        if bool(run.dry_run):
+            detail = {**detail, "dry_run": True}
         try:
             updated = transition_run(tx.session, run, target)
         except InvalidTransition:

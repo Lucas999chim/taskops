@@ -54,6 +54,22 @@ def parse_xcom_log(text: str) -> dict[str, str]:
     return pushed
 
 
+def check_template_parents(config: dict, *, parents: set[str]) -> None:
+    """Reject a placeholder whose node is not a direct parent.
+
+    Dry-run does not execute upstream, so a missing value is not an error.
+    A reference that could never resolve still fails.
+    """
+    for field in _FIELDS:
+        value = config.get(field)
+        if not isinstance(value, str):
+            continue
+        for match in _PLACEHOLDER.finditer(value):
+            node_id = match.group(1)
+            if node_id not in parents:
+                raise XcomError(f"xcom upstream is not a direct parent: {node_id}")
+
+
 def render_templates(
     config: dict,
     *,
