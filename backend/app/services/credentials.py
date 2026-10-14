@@ -107,7 +107,12 @@ class SshLaunch:
         self._cleanup()
 
 
-def open_ssh_launch(session: Session, ref: str | int) -> SshLaunch:
+def open_ssh_launch(
+    session: Session,
+    ref: str | int,
+    *,
+    connect_timeout: int | None = None,
+) -> SshLaunch:
     """Decrypt the host secret and return a launch that can start ssh.
 
     The secret is not returned. A private key is preferred when both a key
@@ -134,6 +139,7 @@ def open_ssh_launch(session: Session, ref: str | int) -> SshLaunch:
     hostname = row.hostname
     port = int(row.port)
     username = row.username
+    timeout = connect_timeout
     directory = Path(tempfile.mkdtemp(prefix="to-ssh-"))
     os.chmod(directory, 0o700)
     known_hosts = directory / "known_hosts"
@@ -177,6 +183,8 @@ def open_ssh_launch(session: Session, ref: str | int) -> SshLaunch:
             "-o",
             "LogLevel=ERROR",
         ]
+        if timeout is not None:
+            argv.extend(["-o", f"ConnectTimeout={timeout}"])
         env = kept_env()
         if key_path is not None:
             argv.extend(

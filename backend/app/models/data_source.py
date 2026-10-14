@@ -3,7 +3,7 @@
 密码只以密文放在 password_ciphertext。解密只发生在
 app.services.secrets，并且只有 app.services.credentials 会调用它来打开连接。
 算子不读取这一列，也不接收明文。password_ref 仍是外部引用，算子不使用它。
-不探测连通性。
+连通性测试走 app.services.connection_probe，明文不离开凭据模块。
 """
 
 from __future__ import annotations
