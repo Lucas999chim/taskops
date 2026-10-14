@@ -53,6 +53,16 @@ def open_sql_connection(session: Session, ref: str | int) -> sqlite3.Connection:
     return sqlite3.connect(_sqlite_target(row.jdbc_url), timeout=30)
 
 
+def resolve_data_source(session: Session, ref: str | int) -> None:
+    """Prove a data source exists and its password decrypts. Does not connect."""
+    row = _load(session, ref)
+    if row is None or not row.jdbc_url:
+        raise DataSourceNotFound(str(ref))
+    _sqlite_target(row.jdbc_url)
+    if row.password_ciphertext:
+        decrypt_secret(row.password_ciphertext)
+
+
 def _load(session: Session, ref: str | int) -> DataSource | None:
     if isinstance(ref, int) or (isinstance(ref, str) and ref.isdigit()):
         by_id = session.get(DataSource, int(ref))
@@ -236,6 +246,30 @@ def open_ssh_launch(
         starter=starter,
         cleanup=cleanup,
     )
+
+
+def resolve_host(session: Session, ref: str | int) -> None:
+    """Prove a host exists and a credential decrypts. Does not start ssh.
+
+    The plaintext is discarded here. This matches the key-or-password check in
+    ``open_ssh_launch`` without writing a temp file.
+    """
+    row = _load_host(session, ref)
+    if row is None or not row.hostname:
+        raise HostNotFound(str(ref))
+    private_key = (
+        decrypt_secret(row.private_key_ciphertext) if row.private_key_ciphertext else None
+    )
+    if private_key is not None and private_key.strip() == "":
+        private_key = None
+    password = None
+    if private_key is None and row.password_ciphertext:
+        password = decrypt_secret(row.password_ciphertext)
+        if password == "":
+            password = None
+    if private_key is None and password is None:
+        raise HostCredentialMissing
+    del private_key, password
 
 
 def _load_host(session: Session, ref: str | int) -> Host | None:

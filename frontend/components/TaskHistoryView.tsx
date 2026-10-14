@@ -25,6 +25,7 @@ type RunRow = {
   started_at: string | null;
   finished_at: string | null;
   try_node_id?: string | null;
+  dry_run?: boolean;
 };
 
 type TaskBody = {
@@ -37,6 +38,7 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
   const [task, setTask] = useState<TaskBody | null>(null);
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [debugRuns, setDebugRuns] = useState<RunRow[]>([]);
+  const [dryRuns, setDryRuns] = useState<RunRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,18 +46,21 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
     setLoading(true);
     setError(null);
     try {
-      const [taskResponse, runsResponse, debugResponse] = await Promise.all([
+      const [taskResponse, runsResponse, debugResponse, dryResponse] = await Promise.all([
         apiFetch(`/dags/${taskId}`),
         apiFetch(`/dags/${taskId}/runs`),
         apiFetch(`/dags/${taskId}/debug-runs`),
+        apiFetch(`/dags/${taskId}/dry-runs`),
       ]);
       const taskBody: unknown = await taskResponse.json().catch(() => null);
       const runsBody: unknown = await runsResponse.json().catch(() => null);
       const debugBody: unknown = await debugResponse.json().catch(() => null);
+      const dryBody: unknown = await dryResponse.json().catch(() => null);
       if (!taskResponse.ok) {
         setTask(null);
         setRuns([]);
         setDebugRuns([]);
+        setDryRuns([]);
         setError(explain(taskBody, taskResponse.status));
         return;
       }
@@ -63,6 +68,7 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
         setTask(taskBody as TaskBody);
         setRuns([]);
         setDebugRuns([]);
+        setDryRuns([]);
         setError(explain(runsBody, runsResponse.status));
         return;
       }
@@ -70,16 +76,27 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
         setTask(taskBody as TaskBody);
         setRuns(runsBody as RunRow[]);
         setDebugRuns([]);
+        setDryRuns([]);
         setError(explain(debugBody, debugResponse.status));
+        return;
+      }
+      if (!dryResponse.ok || !Array.isArray(dryBody)) {
+        setTask(taskBody as TaskBody);
+        setRuns(runsBody as RunRow[]);
+        setDebugRuns(debugBody as RunRow[]);
+        setDryRuns([]);
+        setError(explain(dryBody, dryResponse.status));
         return;
       }
       setTask(taskBody as TaskBody);
       setRuns(runsBody as RunRow[]);
       setDebugRuns(debugBody as RunRow[]);
+      setDryRuns(dryBody as RunRow[]);
     } catch (cause: unknown) {
       setTask(null);
       setRuns([]);
       setDebugRuns([]);
+      setDryRuns([]);
       setError(cause instanceof Error ? cause.message : "请求失败");
     } finally {
       setLoading(false);
@@ -102,6 +119,7 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
           <Link href={`/runs/${id}`} style={{ color: "#2563EB" }}>
             {`运行 ${id}`}
           </Link>
+          {row.dry_run ? <Tag>空跑</Tag> : null}
           {row.try_node_id ? <Tag>{`试运行 ${row.try_node_id}`}</Tag> : null}
         </Space>
       ),
@@ -156,7 +174,7 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
             {taskName || "运行历史"}
           </Typography.Title>
           <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
-            正式运行与调试运行分开列出
+            正式运行、调试运行和空跑分开列出
           </Typography.Paragraph>
         </div>
         <Space>
@@ -198,6 +216,16 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
         loading={loading}
         emptyTitle="还没有调试运行"
         emptyHint="在设计页调试或试运行后会显示在这里，不会进入正式运行"
+        onOpen={(id) => router.push(`/runs/${id}`)}
+        columns={columns}
+      />
+      <div style={{ height: 16 }} />
+      <RunTable
+        title="空跑"
+        rows={dryRuns}
+        loading={loading}
+        emptyTitle="还没有空跑"
+        emptyHint="在设计页空跑后会显示在这里。空跑不执行算子，失败原因写在运行日志里。"
         onOpen={(id) => router.push(`/runs/${id}`)}
         columns={columns}
       />

@@ -1,4 +1,4 @@
-"""Shape checks for publish, debug, try-run, and execution.
+"""Shape checks for publish, debug, try-run, dry-run, and execution.
 
 ``start`` is not one of the five operators. A start node succeeds immediately
 so a run can begin there. A definition with no other nodes is an empty graph.

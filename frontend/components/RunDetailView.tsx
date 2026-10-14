@@ -54,6 +54,7 @@ type RunBody = {
   dag_name?: string;
   debug?: boolean;
   try_node_id?: string | null;
+  dry_run?: boolean;
 };
 
 const STATUS_COLOR: Record<string, string> = {
@@ -313,7 +314,8 @@ export function RunDetailView({ runId }: { runId: string }) {
             {`运行 ${runId}`}
           </Typography.Title>
           {run ? <StatusTag status={run.status} /> : null}
-          {run?.debug ? <Tag>调试</Tag> : null}
+          {run?.dry_run ? <Tag>空跑</Tag> : null}
+          {run?.debug && !run.dry_run ? <Tag>调试</Tag> : null}
           {run?.try_node_id ? <Tag>{`试运行 ${run.try_node_id}`}</Tag> : null}
         </Space>
         <Space size={12}>
@@ -325,6 +327,15 @@ export function RunDetailView({ runId }: { runId: string }) {
           ) : null}
         </Space>
       </div>
+      {run?.dry_run ? (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          title="这是一次空跑"
+          description="只检查了图、配置和连接能否解析，没有执行算子，也没有改下游数据。失败原因写在节点日志里。"
+        />
+      ) : null}
       {loadError ? (
         <Alert
           type="error"
