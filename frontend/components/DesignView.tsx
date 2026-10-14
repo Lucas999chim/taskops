@@ -3,7 +3,8 @@
 import { apiFetch } from "@/lib/api";
 import { useCallback, useEffect, useState } from "react";
 import { addEdge, useEdgesState, useNodesState, type Connection, type Edge } from "@xyflow/react";
-import { Alert, App, Breadcrumb, Button, Select, Space, Typography } from "antd";
+import { Alert, App, Breadcrumb, Button, Popconfirm, Select, Space, Table, Typography } from "antd";
+import type { TableColumnsType } from "antd";
 import Link from "next/link";
 import { DesignCanvas } from "@/components/DesignCanvas";
 import { Forbidden } from "@/components/Forbidden";
@@ -50,6 +51,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [debugging, setDebugging] = useState(false);
   const [drying, setDrying] = useState(false);
   const [trying, setTrying] = useState(false);
+  const [archivingId, setArchivingId] = useState<number | null>(null);
   const [fitToken, setFitToken] = useState(0);
 
   const load = useCallback(async () => {
@@ -262,6 +264,41 @@ export function DesignView({ dagId }: { dagId: string }) {
     }
   }
 
+  async function archiveVersion(row: VersionRow) {
+    setArchivingId(row.id);
+    try {
+      const response = await apiFetch(`/dags/${dagId}/versions/${row.id}/archive`, {
+        method: "POST",
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      const listed = await apiFetch(`/dags/${dagId}/versions`);
+      const listedBody: unknown = await listed.json().catch(() => null);
+      if (!listed.ok || !Array.isArray(listedBody)) {
+        message.error(explain(listedBody, listed.status));
+        return;
+      }
+      const rows = (listedBody as VersionRow[]).filter(
+        (item) => item && typeof item.id === "number" && item.archived !== true,
+      );
+      setVersions(rows);
+      setVersion(rows[0] ? rows[0].version : null);
+      setVersionChoice((choice) => {
+        if (choice === CANVAS_VERSION) return choice;
+        if (rows.some((item) => item.id === choice)) return choice;
+        return rows[0] ? rows[0].id : CANVAS_VERSION;
+      });
+      message.success(`已封存 v${row.version}`);
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "请求失败");
+    } finally {
+      setArchivingId(null);
+    }
+  }
+
   async function publish() {
     const problem = publishError(nodes, edges);
     if (problem) {
@@ -307,6 +344,41 @@ export function DesignView({ dagId }: { dagId: string }) {
   const protectedIds = new Set(
     nodes.filter((node) => node.data.operator === "start").map((node) => node.id),
   );
+  const latestVersionNumber = versions.reduce((max, row) => Math.max(max, row.version), 0);
+  const versionColumns: TableColumnsType<VersionRow> = [
+    {
+      title: "版本",
+      dataIndex: "version",
+      render: (value: number) => `v${value}`,
+    },
+    {
+      title: "操作",
+      key: "actions",
+      render: (_value: unknown, row) =>
+        row.version < latestVersionNumber ? (
+          <Popconfirm
+            title={`封存 v${row.version}`}
+            description="封存后不能再选用这个版本。已有运行仍可查看，且不能解除封存。"
+            okText="封存"
+            cancelText="取消"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => archiveVersion(row)}
+          >
+            <Button
+              type="link"
+              size="small"
+              danger
+              loading={archivingId === row.id}
+              style={{ paddingInline: 0 }}
+            >
+              封存
+            </Button>
+          </Popconfirm>
+        ) : (
+          <Typography.Text type="secondary">最新</Typography.Text>
+        ),
+    },
+  ];
 
   if (ready && !allowed) return <Forbidden />;
 
@@ -339,7 +411,9 @@ export function DesignView({ dagId }: { dagId: string }) {
             {taskName || "设计"}
           </Typography.Title>
           <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
-            {version === null ? "尚未发布版本" : `最新版本 v${version}。发布会新增版本，不改写已有版本。`}
+            {version === null
+              ? "尚未发布版本"
+              : `最新版本 v${version}。发布会新增版本，不改写已有版本。较旧版本可以封存。`}
           </Typography.Paragraph>
         </div>
         <Space wrap>
@@ -378,6 +452,26 @@ export function DesignView({ dagId }: { dagId: string }) {
           title="还没有算子节点"
           description="从开始节点连出算子后再调试、空跑或发布。默认使用最新未归档版本；要跑尚未发布的修改，选「当前画布」。空跑只检查图、配置和连接，不执行算子。选中算子可以单独试运行，开始节点不能试运行。"
         />
+      ) : null}
+      {versions.length > 0 ? (
+        <div
+          style={{
+            background: "#FFFFFF",
+            border: "1px solid #E5E7EB",
+            borderRadius: 8,
+            overflow: "hidden",
+            marginBottom: 12,
+          }}
+        >
+          <Table<VersionRow>
+            size="small"
+            rowKey="id"
+            pagination={false}
+            columns={versionColumns}
+            dataSource={versions}
+            title={() => <Typography.Text strong>已发布版本</Typography.Text>}
+          />
+        </div>
       ) : null}
       {error ? (
         <Alert
