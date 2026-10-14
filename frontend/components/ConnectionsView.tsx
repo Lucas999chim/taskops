@@ -64,7 +64,7 @@ const emptyHost = (): HostDraft => ({
 });
 
 export function ConnectionsView() {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const { me, ready } = useSession();
   const allowed = Boolean(me && canConfigure(me.role));
   const [sources, setSources] = useState<DataSourceRow[]>([]);
@@ -259,6 +259,35 @@ export function ConnectionsView() {
     }
   }
 
+  function confirmDelete(kind: "source" | "host", id: number, name: string) {
+    const label = kind === "source" ? "数据源" : "主机";
+    modal.confirm({
+      title: `删除${label}「${name}」？`,
+      content: "若仍被任务引用，删除会被拒绝，并列出这些任务。",
+      okText: "删除",
+      cancelText: "取消",
+      okButtonProps: { danger: true },
+      onOk: () => deleteConnection(kind, id),
+    });
+  }
+
+  async function deleteConnection(kind: "source" | "host", id: number) {
+    const path = kind === "source" ? `/data-sources/${id}` : `/hosts/${id}`;
+    try {
+      const response = await apiFetch(path, { method: "DELETE" });
+      if (response.status === 204) {
+        message.success(kind === "source" ? "已删除数据源" : "已删除主机");
+        if (kind === "source") await loadSources();
+        else await loadHosts();
+        return;
+      }
+      const body: unknown = await response.json().catch(() => null);
+      message.error(explain(body, response.status));
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "请求失败");
+    }
+  }
+
   async function testConnection(kind: "source" | "host", id: number) {
     const key = `${kind}:${id}`;
     if (testingKey) return;
@@ -319,7 +348,13 @@ export function ConnectionsView() {
                 <Table<DataSourceRow>
                   size="middle"
                   rowKey="id"
-                  columns={withTest(sourceColumns, (row) => testConnection("source", row.id), testingKey, "source")}
+                  columns={withActions(
+                    sourceColumns,
+                    (row) => testConnection("source", row.id),
+                    (row) => confirmDelete("source", row.id, row.name),
+                    testingKey,
+                    "source",
+                  )}
                   dataSource={sources}
                   loading={sourceLoading}
                   pagination={false}
@@ -352,7 +387,13 @@ export function ConnectionsView() {
                 <Table<HostRow>
                   size="middle"
                   rowKey="id"
-                  columns={withTest(hostColumns, (row) => testConnection("host", row.id), testingKey, "host")}
+                  columns={withActions(
+                    hostColumns,
+                    (row) => testConnection("host", row.id),
+                    (row) => confirmDelete("host", row.id, row.name),
+                    testingKey,
+                    "host",
+                  )}
                   dataSource={hosts}
                   loading={hostLoading}
                   pagination={false}
@@ -668,9 +709,10 @@ function optionalString(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-function withTest<Row extends { id: number }>(
+function withActions<Row extends { id: number }>(
   columns: TableColumnsType<Row>,
   onTest: (row: Row) => void,
+  onDelete: (row: Row) => void,
   testingKey: string | null,
   kind: "source" | "host",
 ): TableColumnsType<Row> {
@@ -678,21 +720,48 @@ function withTest<Row extends { id: number }>(
     ...columns,
     {
       title: "操作",
-      key: "test",
-      width: 88,
+      key: "actions",
+      width: 120,
       render: (_value: unknown, row) => (
-        <Button
-          type="link"
-          size="small"
-          style={{ paddingInline: 0 }}
-          loading={testingKey === `${kind}:${row.id}`}
-          onClick={() => onTest(row)}
-        >
-          测试
-        </Button>
+        <span style={{ display: "inline-flex", gap: 12 }}>
+          <Button
+            type="link"
+            size="small"
+            style={{ paddingInline: 0 }}
+            loading={testingKey === `${kind}:${row.id}`}
+            onClick={() => onTest(row)}
+          >
+            测试
+          </Button>
+          <Button
+            type="link"
+            danger
+            size="small"
+            style={{ paddingInline: 0 }}
+            onClick={() => onDelete(row)}
+          >
+            删除
+          </Button>
+        </span>
       ),
     },
   ];
+}
+
+function referencedTaskMessage(detail: unknown): string | null {
+  if (!detail || typeof detail !== "object" || !("tasks" in detail)) return null;
+  const tasks = (detail as { tasks: unknown }).tasks;
+  if (!Array.isArray(tasks) || tasks.length === 0) return null;
+  const labels: string[] = [];
+  for (const item of tasks) {
+    if (!item || typeof item !== "object") return null;
+    const row = item as { id?: unknown; name?: unknown };
+    if (typeof row.id !== "number" || typeof row.name !== "string" || row.name.length === 0) {
+      return null;
+    }
+    labels.push(`${row.name}（${row.id}）`);
+  }
+  return `仍被任务引用，不能删除：${labels.join("、")}`;
 }
 
 function probeError(error: string): string {
@@ -707,6 +776,8 @@ function probeError(error: string): string {
 function explain(body: unknown, status: number): string {
   if (body && typeof body === "object" && "detail" in body) {
     const detail = (body as { detail: unknown }).detail;
+    const blocked = referencedTaskMessage(detail);
+    if (blocked) return blocked;
     if (typeof detail === "string" && detail.length > 0) {
       if (detail.includes("jdbc:<subprotocol>")) return "JDBC URL 须形如 jdbc:<子协议>:<地址>";
       return detail;
