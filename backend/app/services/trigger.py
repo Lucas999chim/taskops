@@ -170,6 +170,24 @@ def append_version(
     return version
 
 
+def archive_version(session: Session, dag_id: int, dag_version_id: int) -> DagVersion:
+    """Mark one published version archived. The row and its runs stay.
+
+    Already archived is a no-op. Unpublished debug snapshots are refused.
+    There is no unarchive.
+    """
+    if session.get(Dag, dag_id) is None:
+        raise DagNotFound(dag_id)
+    version = session.get(DagVersion, dag_version_id)
+    if version is None or version.dag_id != dag_id:
+        raise DagVersionNotFound(dag_version_id)
+    if not version.published:
+        raise DagVersionNotPublished(dag_version_id)
+    version.archived = True
+    session.flush()
+    return version
+
+
 def _debug_version(
     session: Session,
     dag_id: int,
