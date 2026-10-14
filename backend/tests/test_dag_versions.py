@@ -2,6 +2,19 @@
 
 from __future__ import annotations
 
+from app.services.ldap_auth import set_directory
+
+
+class FakeDirectory:
+    def __init__(self, users: dict[str, tuple[str, list[str]]]) -> None:
+        self.users = users
+
+    def authenticate(self, username: str, password: str) -> list[str] | None:
+        row = self.users.get(username)
+        if row is None or row[0] != password:
+            return None
+        return list(row[1])
+
 
 def _dag(client, name: str) -> int:
     created = client.post("/dags", json={"name": name})
@@ -66,3 +79,210 @@ def test_dag_without_versions_lists_empty(client):
     listed = client.get(f"/dags/{dag_id}/versions")
     assert listed.status_code == 200
     assert listed.json() == []
+
+
+def _bash(command: str) -> dict:
+    return {
+        "nodes": [
+            {
+                "id": "write",
+                "operator": "bash",
+                "pass_output_to_downstream": False,
+                "config": {"command": command},
+            }
+        ],
+        "edges": [],
+    }
+
+
+def test_archive_blocks_new_runs_and_keeps_history(client):
+    dag_id = _dag(client, "archive")
+    older = _bash("echo v1")
+    newer = _bash("echo v2")
+    first = client.post(f"/dags/{dag_id}/versions", json={"definition": older})
+    second = client.post(f"/dags/{dag_id}/versions", json={"definition": newer})
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+    first_id = first.json()["id"]
+    second_id = second.json()["id"]
+
+    formal = client.post(f"/dags/{dag_id}/trigger", json={"dag_version_id": first_id})
+    debugged = client.post(f"/dags/{dag_id}/debug", json={"dag_version_id": first_id})
+    dried = client.post(f"/dags/{dag_id}/dry-run", json={"dag_version_id": first_id})
+    tried = client.post(
+        f"/dags/{dag_id}/try-run",
+        json={"node_id": "write", "dag_version_id": first_id},
+    )
+    assert formal.status_code == 201, formal.text
+    assert debugged.status_code == 201, debugged.text
+    assert dried.status_code == 201, dried.text
+    assert tried.status_code == 201, tried.text
+    assert formal.json()["dag_version_id"] == first_id
+
+    archived = client.post(f"/dags/{dag_id}/versions/{first_id}/archive")
+    assert archived.status_code == 200, archived.text
+    assert archived.json()["archived"] is True
+    assert archived.json()["version"] == 1
+    assert archived.json()["definition"] == older
+    again = client.post(f"/dags/{dag_id}/versions/{first_id}/archive")
+    assert again.status_code == 200, again.text
+    assert again.json()["archived"] is True
+
+    listed = client.get(f"/dags/{dag_id}/versions")
+    assert listed.status_code == 200, listed.text
+    assert [row["id"] for row in listed.json()] == [second_id]
+    assert listed.json()[0]["definition"] == newer
+
+    for path, body in (
+        (f"/dags/{dag_id}/trigger", {"dag_version_id": first_id}),
+        (f"/dags/{dag_id}/debug", {"dag_version_id": first_id}),
+        (f"/dags/{dag_id}/dry-run", {"dag_version_id": first_id}),
+        (f"/dags/{dag_id}/try-run", {"node_id": "write", "dag_version_id": first_id}),
+    ):
+        refused = client.post(path, json=body)
+        assert refused.status_code == 400, refused.text
+        assert refused.json()["detail"] == "version is archived"
+
+    for path, body in (
+        (f"/dags/{dag_id}/trigger", {}),
+        (f"/dags/{dag_id}/debug", {}),
+        (f"/dags/{dag_id}/dry-run", {}),
+    ):
+        fallback = client.post(path, json=body)
+        assert fallback.status_code == 201, fallback.text
+        assert fallback.json()["dag_version_id"] == second_id
+    fallback_try = client.post(f"/dags/{dag_id}/try-run", json={"node_id": "write"})
+    assert fallback_try.status_code == 201, fallback_try.text
+    assert fallback_try.json()["dag_version_id"] != first_id
+    try_audits = [
+        row
+        for row in client.get("/audits").json()
+        if row["resource_id"] == str(fallback_try.json()["id"]) and row["action"] == "trigger"
+    ]
+    assert try_audits[0]["detail"]["source_dag_version_id"] == second_id
+
+    formal_id = formal.json()["id"]
+    history = client.get(f"/dags/{dag_id}/runs")
+    assert history.status_code == 200, history.text
+    assert formal_id in {row["id"] for row in history.json()}
+    assert formal_id in {row["id"] for row in client.get("/runs").json()}
+    detail = client.get(f"/runs/{formal_id}")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["dag_version_id"] == first_id
+    debug_ids = {row["id"] for row in client.get(f"/dags/{dag_id}/debug-runs").json()}
+    assert debugged.json()["id"] in debug_ids
+    assert tried.json()["id"] in debug_ids
+    dry_ids = {row["id"] for row in client.get(f"/dags/{dag_id}/dry-runs").json()}
+    assert dried.json()["id"] in dry_ids
+
+    third = client.post(f"/dags/{dag_id}/versions", json={"definition": _bash("echo v3")})
+    assert third.status_code == 201, third.text
+    assert third.json()["version"] > 2
+    visible = client.get(f"/dags/{dag_id}/versions").json()
+    assert [row["id"] for row in visible] == [third.json()["id"], second_id]
+    assert first_id not in {row["id"] for row in visible}
+
+
+def test_archive_latest_falls_back_to_previous_published_version(client):
+    dag_id = _dag(client, "archive-latest")
+    first = client.post(f"/dags/{dag_id}/versions", json={"definition": _bash("echo v1")})
+    second = client.post(f"/dags/{dag_id}/versions", json={"definition": _bash("echo v2")})
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+    kept = client.post(f"/dags/{dag_id}/trigger", json={"dag_version_id": second.json()["id"]})
+    assert kept.status_code == 201, kept.text
+
+    archived = client.post(f"/dags/{dag_id}/versions/{second.json()['id']}/archive")
+    assert archived.status_code == 200, archived.text
+    assert [row["id"] for row in client.get(f"/dags/{dag_id}/versions").json()] == [first.json()["id"]]
+    fallback = client.post(f"/dags/{dag_id}/trigger", json={})
+    assert fallback.status_code == 201, fallback.text
+    assert fallback.json()["dag_version_id"] == first.json()["id"]
+    detail = client.get(f"/runs/{kept.json()['id']}")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["dag_version_id"] == second.json()["id"]
+
+    client.post(f"/dags/{dag_id}/versions/{first.json()['id']}/archive")
+    assert client.get(f"/dags/{dag_id}/versions").json() == []
+    assert client.get(f"/dags/{dag_id}").json()["published"] is False
+    refused = client.post(f"/dags/{dag_id}/trigger", json={})
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == "task is unpublished"
+    assert client.get(f"/runs/{kept.json()['id']}").status_code == 200
+
+
+def test_archive_rejects_missing_foreign_and_unpublished_versions(client):
+    dag_id = _dag(client, "archive-guards")
+    other = _dag(client, "archive-other")
+    published = client.post(f"/dags/{dag_id}/versions", json={"definition": _bash("echo v1")})
+    foreign = client.post(f"/dags/{other}/versions", json={"definition": _bash("echo other")})
+    assert published.status_code == 201, published.text
+    assert foreign.status_code == 201, foreign.text
+    debugged = client.post(
+        f"/dags/{dag_id}/debug",
+        json={"definition": _bash("echo draft")},
+    )
+    assert debugged.status_code == 201, debugged.text
+    snapshot_id = debugged.json()["dag_version_id"]
+
+    missing_dag = client.post(f"/dags/999/versions/{published.json()['id']}/archive")
+    assert missing_dag.status_code == 404
+    assert missing_dag.json()["detail"] == "dag not found"
+    missing_version = client.post(f"/dags/{dag_id}/versions/999999/archive")
+    assert missing_version.status_code == 404
+    assert missing_version.json()["detail"] == "version not found"
+    wrong_dag = client.post(f"/dags/{dag_id}/versions/{foreign.json()['id']}/archive")
+    assert wrong_dag.status_code == 404
+    assert wrong_dag.json()["detail"] == "version not found"
+    unpublished = client.post(f"/dags/{dag_id}/versions/{snapshot_id}/archive")
+    assert unpublished.status_code == 400
+    assert unpublished.json()["detail"] == "version is not published"
+    assert [row["id"] for row in client.get(f"/dags/{dag_id}/versions").json()] == [published.json()["id"]]
+    assert client.post(f"/dags/{dag_id}/versions/{published.json()['id']}/unarchive").status_code == 404
+
+
+def test_operator_cannot_archive_a_version(client):
+    set_directory(
+        FakeDirectory(
+            {
+                "ops": ("secret", ["runners"]),
+                "dev": ("secret", ["builders"]),
+            }
+        )
+    )
+    assert client.post("/role-mappings", json={"ldap_group": "runners", "role": "operator"}).status_code == 201
+    assert client.post("/role-mappings", json={"ldap_group": "builders", "role": "developer"}).status_code == 201
+    dag_id = _dag(client, "archive-role")
+    first = client.post(f"/dags/{dag_id}/versions", json={"definition": _bash("echo v1")})
+    second = client.post(f"/dags/{dag_id}/versions", json={"definition": _bash("echo v2")})
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+    operator = client.post("/auth/login", json={"username": "ops", "password": "secret"})
+    developer = client.post("/auth/login", json={"username": "dev", "password": "secret"})
+    assert operator.status_code == 200, operator.text
+    assert developer.status_code == 200, developer.text
+    ops_headers = {"Authorization": f"Bearer {operator.json()['token']}"}
+    dev_headers = {"Authorization": f"Bearer {developer.json()['token']}"}
+
+    denied = client.post(
+        f"/dags/{dag_id}/versions/{first.json()['id']}/archive",
+        headers=ops_headers,
+    )
+    assert denied.status_code == 403
+    assert [row["id"] for row in client.get(f"/dags/{dag_id}/versions").json()] == [
+        second.json()["id"],
+        first.json()["id"],
+    ]
+    archived = client.post(
+        f"/dags/{dag_id}/versions/{first.json()['id']}/archive",
+        headers=dev_headers,
+    )
+    assert archived.status_code == 200, archived.text
+    assert archived.json()["archived"] is True
+    chosen = client.post(
+        f"/dags/{dag_id}/trigger",
+        headers=ops_headers,
+        json={"dag_version_id": first.json()["id"]},
+    )
+    assert chosen.status_code == 400
+    assert chosen.json()["detail"] == "version is archived"

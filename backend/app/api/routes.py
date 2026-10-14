@@ -80,7 +80,14 @@ from app.services.serialization import (
 )
 from app.services.graph import is_empty_graph
 from app.services.rbac import sees_all_runs, sees_unpublished
-from app.services.trigger import append_version, debug_dag, dry_run_dag, trigger_dag, try_run_node
+from app.services.trigger import (
+    append_version,
+    archive_version,
+    debug_dag,
+    dry_run_dag,
+    trigger_dag,
+    try_run_node,
+)
 
 router = APIRouter(dependencies=[Depends(require_session)])
 
@@ -191,6 +198,25 @@ def create_dag_version(
         raise HTTPException(status_code=400, detail="empty graph cannot be published")
     version = append_version(session, dag_id, body.definition, published=True)
     return {"id": version.id, "dag_id": dag_id, "version": version.version}
+
+
+@router.post("/dags/{dag_id}/versions/{version_id}/archive")
+def archive_dag_version(
+    dag_id: int,
+    version_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    require(request, "write_tasks")
+    try:
+        version = archive_version(session, dag_id, version_id)
+    except DagNotFound:
+        raise HTTPException(status_code=404, detail="dag not found") from None
+    except DagVersionNotFound:
+        raise HTTPException(status_code=404, detail="version not found") from None
+    except DagVersionNotPublished:
+        raise HTTPException(status_code=400, detail="version is not published") from None
+    return version_payload(version)
 
 
 @router.post("/dags/{dag_id}/debug", status_code=201)

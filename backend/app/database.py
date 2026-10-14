@@ -292,10 +292,9 @@ def _ensure_version_published(connection: Connection) -> None:
 
 
 def _ensure_version_archived(connection: Connection) -> None:
-    """Add ``dag_versions.archived`` before archive UI exists.
+    """Add ``dag_versions.archived`` on databases created before archive.
 
-    Existing rows stay selectable. Archived rows are filtered out of version
-    choice; this slice does not add a way to set the flag from the API.
+    Existing rows stay selectable until archived. There is no unarchive.
     """
     columns = _table_columns(connection, "dag_versions")
     if columns is None or "archived" in columns:
