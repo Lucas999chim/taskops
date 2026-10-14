@@ -22,16 +22,18 @@ class DagVersionCreate(BaseModel):
 
 
 class TriggerCreate(BaseModel):
-    # Caller label when the body omits one. This is not a RoleName assignment.
-    triggered_by: str = Field(default="developer", min_length=1, max_length=255)
+    # Optional caller label. Omitted or blank means the API uses
+    # TRIGGER_ACTOR, a pre-login placeholder. This is not an authenticated
+    # user and not a role assignment.
+    triggered_by: str | None = Field(default=None, max_length=255)
 
     @field_validator("triggered_by")
     @classmethod
-    def strip_actor(cls, value: str) -> str:
+    def strip_actor(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         stripped = value.strip()
-        if not stripped:
-            raise ValueError("triggered_by is required")
-        return stripped
+        return stripped or None
 
 
 class CompleteCreate(BaseModel):

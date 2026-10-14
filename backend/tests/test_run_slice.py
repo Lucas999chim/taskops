@@ -303,8 +303,12 @@ def test_role_names_are_viewer_operator_developer_admin():
     ]
 
 
-def test_omitted_actor_is_a_caller_label_not_a_role(client):
+def test_omitted_actor_is_a_pre_auth_placeholder_not_a_role(client):
+    from app.models.role_mapping import RoleName
+
     dag_id = _dag(client, "default-actor", single_run=True)
     response = client.post(f"/dags/{dag_id}/trigger", json={})
     assert response.status_code == 201, response.text
-    assert response.json()["triggered_by"] == "developer"
+    actor = response.json()["triggered_by"]
+    assert actor == "pre-auth"
+    assert actor not in {role.value for role in RoleName}

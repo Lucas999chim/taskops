@@ -6,6 +6,7 @@ from datetime import datetime
 
 from app.models.attempt import Attempt
 from app.models.audit import Audit
+from app.models.dag import Dag
 from app.models.data_source import DataSource
 from app.models.host import Host
 from app.models.run import Run
@@ -53,6 +54,33 @@ def run_payload(
             )
             for attempt in attempts
         ],
+    }
+
+
+def run_summary_payload(run: Run) -> dict:
+    """Run fields for a history list. Attempt bodies stay on GET /runs/{id}."""
+    return {
+        "id": run.id,
+        "dag_id": run.dag_id,
+        "dag_version_id": run.dag_version_id,
+        "status": status_value(run.status),
+        "triggered_by": run.triggered_by,
+        "created_at": _iso(run.created_at),
+        "started_at": _iso(run.started_at),
+        "finished_at": _iso(run.finished_at),
+    }
+
+
+def dag_payload(dag: Dag, latest_run: Run | None = None) -> dict:
+    return {
+        "id": dag.id,
+        "name": dag.name,
+        "description": dag.description,
+        "single_run": dag.single_run,
+        "pass_output_to_downstream": dag.pass_output_to_downstream,
+        "created_at": _iso(dag.created_at),
+        "updated_at": _iso(dag.updated_at),
+        "latest_run": run_summary_payload(latest_run) if latest_run is not None else None,
     }
 
 
