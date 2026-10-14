@@ -270,7 +270,7 @@ export function RunDetailView({ runId }: { runId: string }) {
       <Breadcrumb
         style={{ marginBottom: 12 }}
         items={[
-          { title: <Link href="/tasks">任务</Link> },
+          { title: <Link href="/runs">运行</Link> },
           { title: run ? <Link href={taskHref}>{taskLabel}</Link> : taskLabel },
           { title: `运行 ${runId}` },
         ]}
