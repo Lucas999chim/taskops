@@ -50,6 +50,14 @@ class DagVersion(Base):
         default=True,
         server_default="1",
     )
+    # Archived versions stay stored and are not selectable for formal, debug,
+    # or try-run. This slice does not add an archive action.
+    archived: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="0",
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
         server_default=func.now(),

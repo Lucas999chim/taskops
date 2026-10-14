@@ -46,6 +46,7 @@ def run_payload(
         "status": status_value(run.status),
         "triggered_by": run.triggered_by,
         "debug": bool(run.debug),
+        "try_node_id": run.try_node_id,
         "created_at": _iso(run.created_at),
         "started_at": _iso(run.started_at),
         "finished_at": _iso(run.finished_at),
@@ -68,6 +69,7 @@ def run_summary_payload(run: Run) -> dict:
         "status": status_value(run.status),
         "triggered_by": run.triggered_by,
         "debug": bool(run.debug),
+        "try_node_id": run.try_node_id,
         "created_at": _iso(run.created_at),
         "started_at": _iso(run.started_at),
         "finished_at": _iso(run.finished_at),
@@ -101,6 +103,7 @@ def version_payload(row: DagVersion) -> dict:
         "dag_id": row.dag_id,
         "version": row.version,
         "published": bool(row.published),
+        "archived": bool(row.archived),
         "definition": row.definition,
         "created_at": _iso(row.created_at),
     }

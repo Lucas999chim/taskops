@@ -67,6 +67,8 @@ class Run(Base):
         default=False,
         server_default="0",
     )
+    # Set for a single-node try-run. The run stays on the debug path.
+    try_node_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
         server_default=func.now(),

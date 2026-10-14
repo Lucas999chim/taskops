@@ -53,6 +53,7 @@ type RunBody = {
   attempts: AttemptRow[];
   dag_name?: string;
   debug?: boolean;
+  try_node_id?: string | null;
 };
 
 const STATUS_COLOR: Record<string, string> = {
@@ -313,6 +314,7 @@ export function RunDetailView({ runId }: { runId: string }) {
           </Typography.Title>
           {run ? <StatusTag status={run.status} /> : null}
           {run?.debug ? <Tag>调试</Tag> : null}
+          {run?.try_node_id ? <Tag>{`试运行 ${run.try_node_id}`}</Tag> : null}
         </Space>
         <Space size={12}>
           <Button onClick={() => openLog(attempts.at(-1)?.id ?? null)}>查看日志</Button>
