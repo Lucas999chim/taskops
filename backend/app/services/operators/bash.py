@@ -32,7 +32,7 @@ def run_bash(
     if not os.path.isdir(workdir):
         append_log(log_path, f"bash: cwd does not exist: {workdir}")
         return OperatorOutcome("failed", "cwd does not exist")
-    append_log(log_path, f"$ {command}")
+    append_log(log_path, "\n".join(f"$ {line}" for line in command.splitlines() or [""]))
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("ab") as handle:
         process = subprocess.Popen(

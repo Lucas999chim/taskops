@@ -7,7 +7,9 @@ Clear 不执行算子，也不读取 pass_output_to_downstream。
 - 节点算子只能是 sql_execute、ssh、bash、timedelta、python。
   worker 执行 bash、sql_execute、ssh、python、timedelta。
 - 节点上的 pass_output_to_downstream 默认 false。
-  为 true 时本切片也不把输出传给下游。
+  DAG 级或节点级为 true 且该节点成功时，日志中以 XCOM 开头的 JSON 对象
+  成为本次 run 的 key/value。直接下游在 command、code、sql 里用
+  {{ xcom.<节点id>.<键> }} 读取。false 不发布。Clear 不读取该开关。
 """
 
 from __future__ import annotations
