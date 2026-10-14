@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.database import get_db
 from app.errors import (
     ClearRejected,
@@ -127,7 +128,7 @@ def create_dag_version(
 @router.post("/dags/{dag_id}/trigger", status_code=201)
 def trigger_dag_route(dag_id: int, body: TriggerCreate) -> dict:
     try:
-        return trigger_dag(dag_id=dag_id, triggered_by=body.triggered_by)
+        return trigger_dag(dag_id=dag_id, triggered_by=_trigger_actor(body))
     except DagNotFound:
         raise HTTPException(status_code=404, detail="dag not found") from None
     except DagVersionMissing:
@@ -299,6 +300,13 @@ def read_attempt_log(
 def list_audits(session: Session = Depends(get_db)) -> list[dict]:
     rows = session.scalars(select(Audit).order_by(Audit.id.asc())).all()
     return [audit_payload(row) for row in rows]
+
+
+def _trigger_actor(body: TriggerCreate) -> str:
+    if body.triggered_by:
+        return body.triggered_by
+    actor = get_settings().trigger_actor.strip()
+    return actor or "pre-auth"
 
 
 def _latest_run(session: Session, dag_id: int) -> Run | None:
