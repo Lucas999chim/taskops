@@ -393,16 +393,15 @@ def test_xcom_missing_key_and_invalid_json_fail_the_attempt(client, tmp_path):
     assert "secret-token-zz" not in late_log
 
 
-def test_empty_graph_stays_running_until_complete(client):
-    dag_id = _version(client, "empty-exec", {"nodes": [], "edges": []})
-    run_id = _trigger(client, dag_id)["id"]
-    assert poll_once() == run_id
-    body = client.get(f"/runs/{run_id}").json()
-    assert body["status"] == "running"
-    assert body["attempts"][0]["node_id"] is None
-    assert body["attempts"][0]["status"] == "running"
-    done = client.post(f"/runs/{run_id}/complete", json={"status": "success"})
-    assert done.status_code == 200, done.text
+def test_empty_graph_cannot_be_published(client):
+    created = client.post("/dags", json={"name": "empty-exec"})
+    assert created.status_code == 201, created.text
+    refused = client.post(
+        f"/dags/{created.json()['id']}/versions",
+        json={"definition": {"nodes": [], "edges": []}},
+    )
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == "empty graph cannot be published"
 
 
 def test_claim_alone_does_not_execute(client, tmp_path):
@@ -683,7 +682,11 @@ def test_cancel_interrupts_sql(client, tmp_path):
 def test_finished_attempt_status_survives_run_failure(client):
     from app.models.run import Run
 
-    dag_id = _version(client, "partial", {"nodes": [], "edges": []})
+    dag_id = _version(
+        client,
+        "partial",
+        {"nodes": [{"id": "n", "operator": "bash", "config": {"command": "true"}}], "edges": []},
+    )
     run_id = _trigger(client, dag_id)["id"]
     assert claim_next_job() == run_id
     with get_session_factory()() as session:

@@ -35,6 +35,7 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
   const router = useRouter();
   const [task, setTask] = useState<TaskBody | null>(null);
   const [runs, setRuns] = useState<RunRow[]>([]);
+  const [debugRuns, setDebugRuns] = useState<RunRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -42,29 +43,42 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
     setLoading(true);
     setError(null);
     try {
-      const [taskResponse, runsResponse] = await Promise.all([
+      const [taskResponse, runsResponse, debugResponse] = await Promise.all([
         apiFetch(`/dags/${taskId}`),
         apiFetch(`/dags/${taskId}/runs`),
+        apiFetch(`/dags/${taskId}/debug-runs`),
       ]);
       const taskBody: unknown = await taskResponse.json().catch(() => null);
       const runsBody: unknown = await runsResponse.json().catch(() => null);
+      const debugBody: unknown = await debugResponse.json().catch(() => null);
       if (!taskResponse.ok) {
         setTask(null);
         setRuns([]);
+        setDebugRuns([]);
         setError(explain(taskBody, taskResponse.status));
         return;
       }
       if (!runsResponse.ok || !Array.isArray(runsBody)) {
         setTask(taskBody as TaskBody);
         setRuns([]);
+        setDebugRuns([]);
         setError(explain(runsBody, runsResponse.status));
+        return;
+      }
+      if (!debugResponse.ok || !Array.isArray(debugBody)) {
+        setTask(taskBody as TaskBody);
+        setRuns(runsBody as RunRow[]);
+        setDebugRuns([]);
+        setError(explain(debugBody, debugResponse.status));
         return;
       }
       setTask(taskBody as TaskBody);
       setRuns(runsBody as RunRow[]);
+      setDebugRuns(debugBody as RunRow[]);
     } catch (cause: unknown) {
       setTask(null);
       setRuns([]);
+      setDebugRuns([]);
       setError(cause instanceof Error ? cause.message : "请求失败");
     } finally {
       setLoading(false);
@@ -110,13 +124,16 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
     },
   ];
 
-  const taskName = task?.name ?? `任务 ${taskId}`;
+  const taskName = task?.name ?? "";
 
   return (
     <>
       <Breadcrumb
         style={{ marginBottom: 12 }}
-        items={[{ title: <Link href="/tasks">任务</Link> }, { title: taskName }]}
+        items={[
+          { title: <Link href="/tasks">任务</Link> },
+          ...(taskName ? [{ title: taskName }] : []),
+        ]}
       />
       <div
         style={{
@@ -132,10 +149,10 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
             level={4}
             style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
           >
-            {taskName}
+            {taskName || "运行历史"}
           </Typography.Title>
           <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
-            运行历史
+            正式运行与调试运行分开列出
           </Typography.Paragraph>
         </div>
         <Space>
@@ -161,6 +178,51 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
           }
         />
       ) : null}
+      <RunTable
+        title="正式运行"
+        rows={runs}
+        loading={loading}
+        emptyTitle="还没有正式运行"
+        emptyHint="发布后触发的运行会显示在这里"
+        onOpen={(id) => router.push(`/runs/${id}`)}
+        columns={columns}
+      />
+      <div style={{ height: 16 }} />
+      <RunTable
+        title="调试运行"
+        rows={debugRuns}
+        loading={loading}
+        emptyTitle="还没有调试运行"
+        emptyHint="在设计页调试后会显示在这里，不会进入正式运行"
+        onOpen={(id) => router.push(`/runs/${id}`)}
+        columns={columns}
+      />
+    </>
+  );
+}
+
+function RunTable({
+  title,
+  rows,
+  loading,
+  emptyTitle,
+  emptyHint,
+  onOpen,
+  columns,
+}: {
+  title: string;
+  rows: RunRow[];
+  loading: boolean;
+  emptyTitle: string;
+  emptyHint: string;
+  onOpen: (id: number) => void;
+  columns: TableColumnsType<RunRow>;
+}) {
+  return (
+    <div>
+      <Typography.Title level={5} style={{ margin: "0 0 8px", fontSize: 16 }}>
+        {title}
+      </Typography.Title>
       <div
         style={{
           background: "#FFFFFF",
@@ -173,14 +235,14 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
           size="middle"
           rowKey="id"
           columns={columns}
-          dataSource={runs}
+          dataSource={rows}
           loading={loading}
           pagination={false}
           onRow={(row) => ({
             onClick: (event) => {
               const target = event.target as HTMLElement;
               if (target.closest("a")) return;
-              router.push(`/runs/${row.id}`);
+              onOpen(row.id);
             },
             style: { cursor: "pointer" },
           })}
@@ -190,9 +252,9 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description={
                   <div>
-                    <div style={{ color: "#111827", lineHeight: "22px" }}>还没有运行</div>
+                    <div style={{ color: "#111827", lineHeight: "22px" }}>{emptyTitle}</div>
                     <div style={{ color: "#6B7280", fontSize: 12, lineHeight: "20px" }}>
-                      触发后会显示在这里
+                      {emptyHint}
                     </div>
                   </div>
                 }
@@ -201,7 +263,7 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
           }}
         />
       </div>
-    </>
+    </div>
   );
 }
 

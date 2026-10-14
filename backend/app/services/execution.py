@@ -13,9 +13,9 @@ Stdout is not copied into env or stdin. Clear does not read the flag.
 bash, sql_execute, ssh, python, and timedelta run. Python is inline
 source only. ssh uses a host launch from ``app.services.credentials`` and
 does not read the plaintext secret. timedelta waits for ``config.seconds``
-in its own process group.
-An empty graph has no operator work, so the run stays running for the
-manual complete path.
+in its own process group. A ``start`` node succeeds immediately and, when it
+has no upstream, runs before the other roots. A graph with no nodes fails
+instead of staying running.
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ from app.services.credentials import (
     open_sql_connection,
     open_ssh_launch,
 )
+from app.services.graph import START_OPERATOR, start_node_id
 from app.services.lifecycle import (
     as_status,
     load_attempts,
@@ -109,16 +110,23 @@ def _execute(run_id: int) -> str:
     if not existing:
         nodes = _node_map(definition)
         if not nodes:
-            logger.info("run %s has no operator nodes; leaving it running", run_id)
-            return RunStatus.RUNNING.value
+            logger.info("run %s has no nodes; failing instead of leaving it running", run_id)
+            _note_empty(run_id, dag_id)
+            return _finish(run_id, RunStatus.FAILED, {"cause": "empty_graph"})
         try:
-            order = plan_clear_nodes(definition, cascade=True, node_id=None)
+            order = _prefer_start(
+                definition,
+                plan_clear_nodes(definition, cascade=True, node_id=None),
+            )
         except TraversalError as exc:
             return _finish(run_id, RunStatus.FAILED, {"cause": exc.cause})
         existing = _materialize(run_id, dag_id, order)
     else:
         try:
-            order = _order_subset(definition, [item.node_id for item in existing])
+            order = _prefer_start(
+                definition,
+                _order_subset(definition, [item.node_id for item in existing]),
+            )
         except TraversalError as exc:
             return _finish(run_id, RunStatus.FAILED, {"cause": exc.cause})
         nodes = _node_map(definition)
@@ -187,6 +195,9 @@ def _run_node(
 ) -> OperatorOutcome:
     log_path = attempt_log_file(dag_id, run_id, item.id)
     operator = node.get("operator")
+    if operator == START_OPERATOR:
+        append_log(log_path, "start")
+        return OperatorOutcome("success", "")
     config = node.get("config") if isinstance(node.get("config"), dict) else {}
     node_pass = bool(node.get("pass_output_to_downstream", False))
     requested = dag_pass or node_pass
@@ -310,6 +321,25 @@ def _publish(
     else:
         append_log(log_path, "xcom pushed none")
     return outcome
+
+
+def _prefer_start(definition: object, order: list[str]) -> list[str]:
+    """Begin at the start node when it is a root."""
+    start_id = start_node_id(definition)
+    if start_id and start_id in order and not _direct_parents(definition, start_id):
+        return [start_id, *[node_id for node_id in order if node_id != start_id]]
+    return order
+
+
+def _note_empty(run_id: int, dag_id: int) -> None:
+    with get_session_factory()() as session:
+        for attempt in load_attempts(session, run_id):
+            if attempt.read_only or attempt.node_id:
+                continue
+            append_log(
+                attempt_log_file(dag_id, run_id, attempt.id),
+                "empty graph: no nodes to run",
+            )
 
 
 def _direct_parents(definition: object, node_id: str) -> set[str]:

@@ -32,7 +32,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   const { message } = App.useApp();
   const { me, ready } = useSession();
   const allowed = Boolean(me && canConfigure(me.role));
-  const [taskName, setTaskName] = useState(`任务 ${dagId}`);
+  const [taskName, setTaskName] = useState("");
   const [version, setVersion] = useState<number | null>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<OperatorFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
@@ -40,6 +40,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
+  const [debugging, setDebugging] = useState(false);
   const [fitToken, setFitToken] = useState(0);
 
   const load = useCallback(async () => {
@@ -118,10 +119,45 @@ export function DesignView({ dagId }: { dagId: string }) {
 
   function deleteSelected() {
     if (!selectedId) return;
+    if (nodes.some((node) => node.id === selectedId && node.data.operator === "start")) return;
     const id = selectedId;
     setNodes((current) => current.filter((node) => node.id !== id));
     setEdges((current) => current.filter((edge) => edge.source !== id && edge.target !== id));
     setSelectedId(null);
+  }
+
+  async function debugRun() {
+    if (nodes.every((node) => node.data.operator === "start")) {
+      message.warning("还没有算子节点，无法调试");
+      return;
+    }
+    const problem = publishError(nodes, edges);
+    if (problem) {
+      message.error(problem);
+      return;
+    }
+    setDebugging(true);
+    try {
+      const response = await apiFetch(`/dags/${dagId}/debug`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ definition: definitionFromFlow(nodes, edges) }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      const runId =
+        body && typeof body === "object" && "id" in body && typeof body.id === "number"
+          ? body.id
+          : null;
+      message.success(runId === null ? "已开始调试" : `已开始调试运行 ${runId}`);
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "请求失败");
+    } finally {
+      setDebugging(false);
+    }
   }
 
   async function publish() {
@@ -157,6 +193,10 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   const selected = nodes.find((node) => node.id === selectedId) ?? null;
+  const workCount = nodes.filter((node) => node.data.operator !== "start").length;
+  const protectedIds = new Set(
+    nodes.filter((node) => node.data.operator === "start").map((node) => node.id),
+  );
 
   if (ready && !allowed) return <Forbidden />;
 
@@ -166,7 +206,9 @@ export function DesignView({ dagId }: { dagId: string }) {
         style={{ marginBottom: 12 }}
         items={[
           { title: <Link href="/tasks">任务</Link> },
-          { title: <Link href={`/tasks/${dagId}`}>{taskName}</Link> },
+          ...(taskName
+            ? [{ title: <Link href={`/tasks/${dagId}`}>{taskName}</Link> }]
+            : []),
           { title: "设计" },
         ]}
       />
@@ -184,15 +226,20 @@ export function DesignView({ dagId }: { dagId: string }) {
             level={4}
             style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
           >
-            {taskName}
+            {taskName || "设计"}
           </Typography.Title>
           <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
             {version === null ? "尚未发布版本" : `最新版本 v${version}。发布会新增版本，不改写已有版本。`}
           </Typography.Paragraph>
         </div>
-        <Button type="primary" loading={publishing} onClick={() => void publish()}>
-          发布版本
-        </Button>
+        <Space>
+          <Button loading={debugging} onClick={() => void debugRun()}>
+            调试
+          </Button>
+          <Button type="primary" loading={publishing} onClick={() => void publish()}>
+            发布版本
+          </Button>
+        </Space>
       </div>
       <Space style={{ marginBottom: 12 }} wrap>
         {OPERATORS.map((operator) => (
@@ -201,6 +248,15 @@ export function DesignView({ dagId }: { dagId: string }) {
           </Button>
         ))}
       </Space>
+      {!loading && !error && workCount === 0 ? (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          title="还没有算子节点"
+          description="从开始节点连出算子后再调试或发布。空图不能发布，调试也不会一直等待。"
+        />
+      ) : null}
       {error ? (
         <Alert
           type="error"
@@ -220,7 +276,14 @@ export function DesignView({ dagId }: { dagId: string }) {
           <DesignCanvas
             nodes={nodes}
             edges={edges}
-            onNodesChange={onNodesChange}
+            onNodesChange={(changes) => {
+              onNodesChange(
+                changes.filter((change) => {
+                  if (change.type !== "remove") return true;
+                  return !protectedIds.has(change.id);
+                }),
+              );
+            }}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
             onSelect={setSelectedId}
@@ -259,6 +322,12 @@ export function DesignView({ dagId }: { dagId: string }) {
 
 function explain(body: unknown, status: number): string {
   if (body && typeof body === "object" && "detail" in body && typeof body.detail === "string") {
+    if (body.detail === "empty graph" || body.detail === "empty graph cannot be published") {
+      return "空图不能发布，也无法调试";
+    }
+    if (body.detail === "task is unpublished") {
+      return "任务尚未发布，只能编辑和调试";
+    }
     return body.detail;
   }
   return `请求失败（${status}）`;

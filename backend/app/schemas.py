@@ -23,6 +23,10 @@ class DagVersionCreate(BaseModel):
     definition: dict = Field(default_factory=lambda: {"nodes": [], "edges": []})
 
 
+class DebugCreate(BaseModel):
+    definition: dict
+
+
 class TriggerCreate(BaseModel):
     # Ignored. The stored actor is the logged-in user.
     triggered_by: str | None = Field(default=None, max_length=255)

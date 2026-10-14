@@ -2,7 +2,8 @@
 
 Each poll claims at most one queued run and moves it to running, then executes
 ``bash``, ``sql_execute``, ``ssh``, ``python``, and ``timedelta`` attempts in
-topological order. An empty graph stays running.
+topological order. A start node succeeds immediately. A graph with no nodes
+fails instead of staying running.
 
 The claim lock is ``app.services.job_claim``. It is not the API single_run
 trigger lock: this process does not return 409 and does not write

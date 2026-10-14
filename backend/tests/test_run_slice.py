@@ -29,7 +29,12 @@ def _dag(client, name: str, *, single_run: bool) -> int:
     dag_id = body["id"]
     version = client.post(
         f"/dags/{dag_id}/versions",
-        json={"definition": {"nodes": [], "edges": []}},
+        json={
+            "definition": {
+                "nodes": [{"id": "n", "operator": "bash", "config": {"command": "true"}}],
+                "edges": [],
+            }
+        },
     )
     assert version.status_code == 201, version.text
     return dag_id
@@ -50,7 +55,7 @@ def test_duplicate_dag_name_and_trigger_without_version(client):
     assert duplicate.status_code == 409
     missing = client.post("/dags/1/trigger", json={})
     assert missing.status_code == 400
-    assert missing.json()["detail"] == "dag has no version"
+    assert missing.json()["detail"] == "task is unpublished"
     assert client.post("/dags/999/trigger", json={}).status_code == 404
 
 
