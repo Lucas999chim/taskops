@@ -1,7 +1,7 @@
 "use client";
 
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, Breadcrumb, Button, Empty, Table, Tag, Typography } from "antd";
+import { Alert, Breadcrumb, Button, Empty, Space, Table, Tag, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -138,9 +138,14 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
             运行历史
           </Typography.Paragraph>
         </div>
-        <Button icon={<ReloadOutlined />} onClick={() => void load()}>
-          刷新
-        </Button>
+        <Space>
+          <Link href={`/tasks/${taskId}/design`} style={{ color: "#2563EB" }}>
+            编辑
+          </Link>
+          <Button icon={<ReloadOutlined />} onClick={() => void load()}>
+            刷新
+          </Button>
+        </Space>
       </div>
       {error ? (
         <Alert

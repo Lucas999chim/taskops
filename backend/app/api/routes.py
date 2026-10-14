@@ -50,6 +50,7 @@ from app.services.serialization import (
     host_payload,
     run_payload,
     run_summary_payload,
+    version_payload,
 )
 from app.services.trigger import trigger_dag
 
@@ -101,6 +102,19 @@ def list_dag_runs(dag_id: int, session: Session = Depends(get_db)) -> list[dict]
         select(Run).where(Run.dag_id == dag_id).order_by(Run.id.desc())
     ).all()
     return [run_summary_payload(row) for row in rows]
+
+
+@router.get("/dags/{dag_id}/versions")
+def list_dag_versions(dag_id: int, session: Session = Depends(get_db)) -> list[dict]:
+    dag = session.get(Dag, dag_id)
+    if dag is None:
+        raise HTTPException(status_code=404, detail="dag not found")
+    rows = session.scalars(
+        select(DagVersion)
+        .where(DagVersion.dag_id == dag_id)
+        .order_by(DagVersion.version.desc())
+    ).all()
+    return [version_payload(row) for row in rows]
 
 
 @router.post("/dags/{dag_id}/versions", status_code=201)

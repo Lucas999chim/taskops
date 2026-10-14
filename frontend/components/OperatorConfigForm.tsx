@@ -1,0 +1,148 @@
+"use client";
+
+import { Button, Input, InputNumber, Switch, Typography } from "antd";
+import { useState, type ReactNode } from "react";
+import { formatEnv, parseEnvText, type OperatorConfig } from "@/lib/dagDefinition";
+import type { OperatorFlowNode } from "@/lib/dagFlow";
+
+export function OperatorConfigForm({
+  node,
+  onChange,
+  onDelete,
+}: {
+  node: OperatorFlowNode;
+  onChange: (config: OperatorConfig, passOutput: boolean) => void;
+  onDelete: () => void;
+}) {
+  const [envText, setEnvText] = useState(() => formatEnv(node.data.config.env));
+
+  function patch(partial: OperatorConfig, passOutput = node.data.passOutput) {
+    onChange({ ...node.data.config, ...partial }, passOutput);
+  }
+
+  const config = node.data.config;
+  const showEnv = node.data.operator === "bash" || node.data.operator === "python";
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div>
+        <Typography.Text type="secondary">节点</Typography.Text>
+        <div style={{ fontWeight: 600 }}>{node.id}</div>
+        <Typography.Text type="secondary">{node.data.operator}</Typography.Text>
+      </div>
+      {node.data.operator === "bash" || node.data.operator === "ssh" ? (
+        <Field label="command">
+          <Input.TextArea
+            value={config.command ?? ""}
+            autoSize={{ minRows: 3, maxRows: 8 }}
+            onChange={(event) => patch({ command: event.target.value })}
+          />
+        </Field>
+      ) : null}
+      {node.data.operator === "python" ? (
+        <Field label="code">
+          <Input.TextArea
+            value={config.code ?? ""}
+            autoSize={{ minRows: 5, maxRows: 12 }}
+            placeholder="print(1)"
+            onChange={(event) => patch({ code: event.target.value })}
+          />
+        </Field>
+      ) : null}
+      {node.data.operator === "ssh" ? (
+        <Field label="host">
+          <Input
+            value={config.host ?? ""}
+            placeholder="主机名称或 id"
+            onChange={(event) => patch({ host: event.target.value })}
+          />
+        </Field>
+      ) : null}
+      {node.data.operator === "sql_execute" ? (
+        <>
+          <Field label="data_source">
+            <Input
+              value={config.data_source ?? ""}
+              placeholder="数据源名称或 id"
+              onChange={(event) => patch({ data_source: event.target.value })}
+            />
+          </Field>
+          <Field label="sql">
+            <Input.TextArea
+              value={config.sql ?? ""}
+              autoSize={{ minRows: 4, maxRows: 10 }}
+              onChange={(event) => patch({ sql: event.target.value })}
+            />
+          </Field>
+        </>
+      ) : null}
+      {node.data.operator === "timedelta" ? (
+        <Field label="seconds">
+          <InputNumber
+            min={0}
+            style={{ width: "100%" }}
+            value={config.seconds}
+            onChange={(value) => patch({ seconds: typeof value === "number" ? value : undefined })}
+          />
+        </Field>
+      ) : null}
+      {showEnv ? (
+        <Field label="cwd">
+          <Input
+            value={config.cwd ?? ""}
+            placeholder="可选"
+            onChange={(event) => patch({ cwd: event.target.value })}
+          />
+        </Field>
+      ) : null}
+      <Field label="timeout_seconds">
+        <InputNumber
+          min={0.1}
+          style={{ width: "100%" }}
+          value={config.timeout_seconds}
+          placeholder="可选"
+          onChange={(value) =>
+            patch({ timeout_seconds: typeof value === "number" ? value : undefined })
+          }
+        />
+      </Field>
+      {showEnv ? (
+        <Field label="env">
+          <Input.TextArea
+            value={envText}
+            autoSize={{ minRows: 3, maxRows: 6 }}
+            placeholder={"KEY=value\n可选"}
+            onChange={(event) => {
+              const text = event.target.value;
+              setEnvText(text);
+              const env = parseEnvText(text);
+              patch({ env: Object.keys(env).length > 0 ? env : undefined });
+            }}
+          />
+        </Field>
+      ) : null}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <span>pass_output_to_downstream</span>
+        <Switch
+          checked={node.data.passOutput}
+          onChange={(checked) => patch({}, checked)}
+        />
+      </div>
+      <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
+        默认关闭。打开后也只记在版本里，当前执行不会把输出传给下游。
+      </Typography.Paragraph>
+      <Button danger onClick={onDelete}>
+        删除节点
+      </Button>
+    </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>{label}</span>
+      {children}
+    </label>
+  );
+}

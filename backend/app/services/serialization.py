@@ -7,6 +7,7 @@ from datetime import datetime
 from app.models.attempt import Attempt
 from app.models.audit import Audit
 from app.models.dag import Dag
+from app.models.dag_version import DagVersion
 from app.models.data_source import DataSource
 from app.models.host import Host
 from app.models.run import Run
@@ -81,6 +82,16 @@ def dag_payload(dag: Dag, latest_run: Run | None = None) -> dict:
         "created_at": _iso(dag.created_at),
         "updated_at": _iso(dag.updated_at),
         "latest_run": run_summary_payload(latest_run) if latest_run is not None else None,
+    }
+
+
+def version_payload(row: DagVersion) -> dict:
+    return {
+        "id": row.id,
+        "dag_id": row.dag_id,
+        "version": row.version,
+        "definition": row.definition,
+        "created_at": _iso(row.created_at),
     }
 
 

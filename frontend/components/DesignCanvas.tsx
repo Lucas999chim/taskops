@@ -1,24 +1,76 @@
 "use client";
 
-import { Background, Controls, Panel, ReactFlow } from "@xyflow/react";
+import { useEffect } from "react";
+import {
+  Background,
+  Controls,
+  ReactFlow,
+  ReactFlowProvider,
+  useReactFlow,
+  type Connection,
+  type Edge,
+  type OnEdgesChange,
+  type OnNodesChange,
+} from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { OperatorNode } from "@/components/OperatorNode";
+import { canConnect, type OperatorFlowNode } from "@/lib/dagFlow";
 
-export function DesignCanvas() {
+const nodeTypes = { operator: OperatorNode };
+
+type CanvasProps = {
+  nodes: OperatorFlowNode[];
+  edges: Edge[];
+  onNodesChange: OnNodesChange<OperatorFlowNode>;
+  onEdgesChange: OnEdgesChange;
+  onConnect: (connection: Connection) => void;
+  onSelect: (nodeId: string | null) => void;
+  fitToken: number;
+};
+
+export function DesignCanvas(props: CanvasProps) {
+  return (
+    <ReactFlowProvider>
+      <CanvasInner {...props} />
+    </ReactFlowProvider>
+  );
+}
+
+function CanvasInner({
+  nodes,
+  edges,
+  onNodesChange,
+  onEdgesChange,
+  onConnect,
+  onSelect,
+  fitToken,
+}: CanvasProps) {
+  const flow = useReactFlow();
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void flow.fitView({ padding: 0.2 });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [flow, fitToken]);
+
   return (
     <ReactFlow
-      nodes={[]}
-      edges={[]}
+      nodes={nodes}
+      edges={edges}
+      nodeTypes={nodeTypes}
+      onNodesChange={onNodesChange}
+      onEdgesChange={onEdgesChange}
+      onConnect={onConnect}
+      onNodeClick={(_event, node) => onSelect(node.id)}
+      onPaneClick={() => onSelect(null)}
+      isValidConnection={(connection) => canConnect(edges, connection.source, connection.target)}
+      deleteKeyCode={["Backspace", "Delete"]}
       fitView
-      nodesDraggable={false}
-      nodesConnectable={false}
-      elementsSelectable={false}
       proOptions={{ hideAttribution: false }}
     >
-      <Background gap={20} />
+      <Background gap={20} color="#E5E7EB" />
       <Controls showInteractive={false} />
-      <Panel position="top-left">
-        <span className="canvas-hint">空画布，节点尚未实现</span>
-      </Panel>
     </ReactFlow>
   );
 }
