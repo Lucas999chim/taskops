@@ -6,7 +6,8 @@
   （run_id、status、triggered_by），同时追加审计 trigger_rejected。
   这不是 worker 认领锁；worker 只领取已经被接受的 queued Run。
 - pass_output_to_downstream 默认 false。
-  为 false 时不把节点输出传给下游。节点级覆盖留在 DagVersion.definition，未实现。
+  为 false 时不发布 XCom。节点级开关在 DagVersion.definition 里，
+  DAG 级或节点级为 true 时，成功节点可以发布 key/value。
 """
 
 from __future__ import annotations

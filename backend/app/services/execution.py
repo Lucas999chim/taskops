@@ -4,9 +4,11 @@ Claim (queued → running) stays in ``app.services.job_claim``. This module runs
 the writable node attempts in topological order and finishes the run with
 ``transition_run``.
 
-``pass_output_to_downstream`` defaults to false. The true path is not
-implemented: upstream stdout and result rows stay in that attempt's log and
-are not passed to the next node.
+``pass_output_to_downstream`` defaults to false. When the dag flag or the
+node flag is true, a successful node publishes ``XCOM {json}`` lines from its
+attempt log as a key/value dict for this run only. A direct child reads one
+key with ``{{ xcom.<node_id>.<key> }}`` in ``command``, ``code``, or ``sql``.
+Stdout is not copied into env or stdin. Clear does not read the flag.
 
 bash, sql_execute, ssh, python, and timedelta run. Python is inline
 source only. ssh uses a host launch from ``app.services.credentials`` and
@@ -56,6 +58,7 @@ from app.services.operators.sql_execute import run_sql_execute
 from app.services.operators.timedelta import run_timedelta
 from app.services.operators.types import OperatorOutcome
 from app.services.secrets import CredentialError
+from app.services.xcom import XcomError, parse_xcom_log, render_templates
 
 logger = logging.getLogger("task_orchestrator.worker")
 
@@ -127,6 +130,7 @@ def _execute(run_id: int) -> str:
         existing = [by_id[node_id] for node_id in order]
 
     watch = CancelWatch(run_id)
+    xcom: dict[str, dict[str, str]] = {}
     try:
         for index, item in enumerate(existing):
             if not _still_running(run_id):
@@ -144,6 +148,8 @@ def _execute(run_id: int) -> str:
                 node=node,
                 dag_pass=dag_pass,
                 watch=watch,
+                xcom=xcom,
+                parents=_direct_parents(definition, item.node_id),
             )
             if outcome.status == "cancelled" or watch.cancelled:
                 _move(item.id, RunStatus.CANCELLED)
@@ -176,20 +182,23 @@ def _run_node(
     node: dict,
     dag_pass: bool,
     watch: CancelWatch,
+    xcom: dict[str, dict[str, str]],
+    parents: set[str],
 ) -> OperatorOutcome:
     log_path = attempt_log_file(dag_id, run_id, item.id)
     operator = node.get("operator")
     config = node.get("config") if isinstance(node.get("config"), dict) else {}
     node_pass = bool(node.get("pass_output_to_downstream", False))
     requested = dag_pass or node_pass
-    # True is recorded and then ignored. Nothing from this node is handed over.
     if requested:
-        append_log(
-            log_path,
-            "pass_output_to_downstream is true; this slice does not forward output",
-        )
+        append_log(log_path, "pass_output_to_downstream is true")
     else:
         append_log(log_path, "pass_output_to_downstream is false")
+    try:
+        config = render_templates(config, parents=parents, xcom=xcom)
+    except XcomError as exc:
+        append_log(log_path, exc.reason)
+        return OperatorOutcome("failed", exc.reason)
     append_log(log_path, f"operator {operator} node {item.node_id}")
     if operator not in EXECUTABLE:
         append_log(log_path, f"operator {operator!r} is not executed in this slice")
@@ -198,7 +207,7 @@ def _run_node(
     if operator == "bash":
         env = _string_env(config.get("env"))
         cwd = config.get("cwd")
-        return run_bash(
+        outcome = run_bash(
             command=config.get("command", ""),
             log_path=log_path,
             cancel=watch,
@@ -206,13 +215,14 @@ def _run_node(
             cwd=cwd if isinstance(cwd, str) else None,
             extra_env=env,
         )
+        return _publish(log_path, item.node_id, requested, xcom, outcome)
     if operator == "python":
         if any(key in config for key in _PYTHON_FILE_KEYS):
             append_log(log_path, "python: inline source only")
             return OperatorOutcome("failed", "inline source only")
         env = _string_env(config.get("env"))
         cwd = config.get("cwd")
-        return run_python(
+        outcome = run_python(
             source=config.get("code", ""),
             log_path=log_path,
             cancel=watch,
@@ -220,14 +230,27 @@ def _run_node(
             cwd=cwd if isinstance(cwd, str) else None,
             extra_env=env,
         )
+        return _publish(log_path, item.node_id, requested, xcom, outcome)
     if operator == "ssh":
-        return _run_ssh(config, log_path, watch, timeout)
+        return _publish(
+            log_path,
+            item.node_id,
+            requested,
+            xcom,
+            _run_ssh(config, log_path, watch, timeout),
+        )
     if operator == "timedelta":
-        return run_timedelta(
-            seconds=config.get("seconds"),
-            log_path=log_path,
-            cancel=watch,
-            timeout_seconds=timeout,
+        return _publish(
+            log_path,
+            item.node_id,
+            requested,
+            xcom,
+            run_timedelta(
+                seconds=config.get("seconds"),
+                log_path=log_path,
+                cancel=watch,
+                timeout_seconds=timeout,
+            ),
         )
     ref = config.get("data_source")
     if not isinstance(ref, (str, int)) or isinstance(ref, bool):
@@ -246,15 +269,64 @@ def _run_node(
         append_log(log_path, "sql_execute: credential decrypt failed")
         return OperatorOutcome("failed", "credential decrypt failed")
     try:
-        return run_sql_execute(
-            connection=connection,
-            sql=config.get("sql", ""),
-            log_path=log_path,
-            cancel=watch,
-            timeout_seconds=timeout,
+        return _publish(
+            log_path,
+            item.node_id,
+            requested,
+            xcom,
+            run_sql_execute(
+                connection=connection,
+                sql=config.get("sql", ""),
+                log_path=log_path,
+                cancel=watch,
+                timeout_seconds=timeout,
+            ),
         )
     finally:
         connection.close()
+
+
+def _publish(
+    log_path,
+    node_id: str,
+    requested: bool,
+    xcom: dict[str, dict[str, str]],
+    outcome: OperatorOutcome,
+) -> OperatorOutcome:
+    """After success, store this node's XCOM lines when the flag is on."""
+    if outcome.status != "success" or not requested:
+        return outcome
+    text = ""
+    if log_path.is_file():
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+    try:
+        pushed = parse_xcom_log(text)
+    except XcomError as exc:
+        append_log(log_path, exc.reason)
+        return OperatorOutcome("failed", exc.reason)
+    xcom[node_id] = pushed
+    if pushed:
+        append_log(log_path, "xcom pushed " + ",".join(sorted(pushed)))
+    else:
+        append_log(log_path, "xcom pushed none")
+    return outcome
+
+
+def _direct_parents(definition: object, node_id: str) -> set[str]:
+    if not isinstance(definition, dict):
+        return set()
+    raw = definition.get("edges", [])
+    if not isinstance(raw, list):
+        return set()
+    parents: set[str] = set()
+    for edge in raw:
+        if (
+            isinstance(edge, dict)
+            and edge.get("target") == node_id
+            and isinstance(edge.get("source"), str)
+        ):
+            parents.add(edge["source"])
+    return parents
 
 
 def _run_ssh(config: dict, log_path, watch: CancelWatch, timeout: float) -> OperatorOutcome:

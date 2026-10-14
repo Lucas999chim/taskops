@@ -37,7 +37,7 @@ sql_execute, ssh, bash, timedelta, python（首期 Python 仅内联源码；独�
 ## Clear / 重跑
 - 非 running/queued 可 clear；弹窗默认级联下游（可取消）；确认文案：「我知晓无自动回滚，确认」
 - 同 run_id；旧 Attempt 只读保留；审计记 clear
-- pass_output_to_downstream 每节点默认 false；true 时 output_ref 有体积上限+脱敏
+- pass_output_to_downstream 每节点默认 false。DAG 级或节点级为 true 且节点成功时，把该 attempt 日志里以 `XCOM ` 开头的 JSON 对象收成 key/value（最多 32 个键，单值不超过 4096 字符；只记录键名）。直接下游仅在 command、code、sql 中用 `{{ xcom.<节点id>.<键> }}` 读取。值只活在这一次 run 的执行过程里。false 不发布。
 
 
 ## 页面 IA

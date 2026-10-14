@@ -75,7 +75,7 @@ Each poll claims at most one `queued` run and moves that run and its current att
 
 That claim is the worker job-claim lock. It is not the API `single_run` lock: the worker does not return 409 and does not write `trigger_rejected`.
 
-An empty graph has no operator work, so the claimed run stays `running` until `POST /runs/{id}/complete` or `POST /runs/{id}/cancel`. `pass_output_to_downstream` still defaults to false. When it is true, output stays in the attempt log and is not forwarded.
+An empty graph has no operator work, so the claimed run stays `running` until `POST /runs/{id}/complete` or `POST /runs/{id}/cancel`. `pass_output_to_downstream` defaults to false. When the dag flag or the node flag is true, a successful node publishes log lines that start with `XCOM ` and are a JSON object. A direct downstream node reads one key with `{{ xcom.<node_id>.<key> }}` inside `command`, `code`, or `sql`. See [XCom](#xcom).
 
 Cancel while a node is running kills the bash, python, ssh, or timedelta process group. A running `sql_execute` is interrupted on a best-effort, session-level basis.
 
@@ -136,7 +136,7 @@ Roles stay four values: `viewer`, `operator`, `developer`, and `admin`. The name
 
 Business audit writes stay insert-only. ORM events and SQLite triggers reject `UPDATE` and `DELETE`. An admin can `DELETE /audits/{id}` or `POST /audits/purge` with `{"before": "<iso timestamp>"}`. That path sets `audit_purge_guard.flag` for the statement, then clears it. Other roles receive 403.
 
-`pass_output_to_downstream` still defaults to false. Clear does not read it and does not run operators. The worker does not forward output in this slice, including when the flag is true.
+`pass_output_to_downstream` defaults to false. Clear does not read it and does not run operators. XCom values exist only while that run is executing, so a Clear starts the next execution with an empty dict.
 
 Clear is refused while status is `queued` or `running`. The dialog defaults to cascading downstream, and that choice can be turned off. The confirm text must be exactly `我知晓无自动回滚，确认`.
 
@@ -254,9 +254,25 @@ LDAP: set `LDAP_URL`. The API imports `ldap3` only then. Bind uses `LDAP_USER_DN
 
 `triggered_by` on a trigger is the logged-in username. A client-supplied actor is ignored.
 
-## Still stubbed
+## XCom
 
-- `pass_output_to_downstream=true`. Output is not forwarded.
+`pass_output_to_downstream` defaults to false on the dag and on each node. A node publishes when either flag is true and the operator succeeds.
+
+Print one JSON object per line, prefixed with `XCOM `:
+
+```bash
+printf '%s\n' 'XCOM {"token":"secret-token-zz","n":3}'
+```
+
+Keys match `[A-Za-z_][A-Za-z0-9_]*`. Values are strings, booleans, or numbers and are stored as strings. Objects and arrays are rejected. At most 32 keys, and each value is at most 4096 characters. Later lines override the same key. The attempt log line `xcom pushed token,n` lists key names only. Other stdout stays in that attempt log.
+
+A direct child (an edge from that node) can read a key in `command`, `code`, or `sql`:
+
+```text
+echo {{ xcom.up.token }}
+```
+
+`up` is the upstream node id. The worker substitutes the value before the operator starts, so the rendered field is what bash, python, or sql_execute runs. The value is not copied into `env` or stdin. A missing key fails that attempt with `xcom missing: <node>.<key>`. A node that is not a direct parent fails with `xcom upstream is not a direct parent: <id>`. Invalid JSON fails with `xcom json is invalid`. When the flag is false, `XCOM` lines are left in the log and nothing is published.
 
 ## Nginx
 
