@@ -233,6 +233,7 @@ export function RunDetailView({ runId }: { runId: string }) {
 
   const clearBlocked = run?.status === "queued" || run?.status === "running";
   const taskLabel = run ? `任务 ${run.dag_id}` : "任务";
+  const taskHref = run ? `/tasks/${run.dag_id}` : "/tasks";
   const attempts = run?.attempts ?? [];
   const logEmpty = !logLoading && !logError && logText === "";
 
@@ -270,7 +271,7 @@ export function RunDetailView({ runId }: { runId: string }) {
         style={{ marginBottom: 12 }}
         items={[
           { title: <Link href="/tasks">任务</Link> },
-          { title: taskLabel },
+          { title: run ? <Link href={taskHref}>{taskLabel}</Link> : taskLabel },
           { title: `运行 ${runId}` },
         ]}
       />
@@ -327,7 +328,11 @@ export function RunDetailView({ runId }: { runId: string }) {
           column={3}
           items={[
             { key: "id", label: "ID", children: run ? String(run.id) : runId },
-            { key: "task", label: "任务", children: run ? taskLabel : "—" },
+            {
+              key: "task",
+              label: "任务",
+              children: run ? <Link href={taskHref}>{taskLabel}</Link> : "—",
+            },
             { key: "actor", label: "触发", children: run?.triggered_by ?? "—" },
             {
               key: "span",

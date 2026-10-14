@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.database import get_db
 from app.errors import (
     ClearRejected,
@@ -44,9 +45,11 @@ from app.services.logs import attempt_log_file, read_log_slice
 from app.services.secrets import encrypt_secret
 from app.services.serialization import (
     audit_payload,
+    dag_payload,
     data_source_payload,
     host_payload,
     run_payload,
+    run_summary_payload,
 )
 from app.services.trigger import trigger_dag
 
@@ -74,6 +77,32 @@ def create_dag(body: DagCreate, session: Session = Depends(get_db)) -> dict:
     }
 
 
+@router.get("/dags")
+def list_dags(session: Session = Depends(get_db)) -> list[dict]:
+    dags = session.scalars(select(Dag).order_by(Dag.id.asc())).all()
+    return [dag_payload(dag, latest) for dag, latest in _with_latest_runs(session, dags)]
+
+
+@router.get("/dags/{dag_id}")
+def get_dag(dag_id: int, session: Session = Depends(get_db)) -> dict:
+    dag = session.get(Dag, dag_id)
+    if dag is None:
+        raise HTTPException(status_code=404, detail="dag not found")
+    latest = _latest_run(session, dag_id)
+    return dag_payload(dag, latest)
+
+
+@router.get("/dags/{dag_id}/runs")
+def list_dag_runs(dag_id: int, session: Session = Depends(get_db)) -> list[dict]:
+    dag = session.get(Dag, dag_id)
+    if dag is None:
+        raise HTTPException(status_code=404, detail="dag not found")
+    rows = session.scalars(
+        select(Run).where(Run.dag_id == dag_id).order_by(Run.id.desc())
+    ).all()
+    return [run_summary_payload(row) for row in rows]
+
+
 @router.post("/dags/{dag_id}/versions", status_code=201)
 def create_dag_version(
     dag_id: int,
@@ -99,7 +128,7 @@ def create_dag_version(
 @router.post("/dags/{dag_id}/trigger", status_code=201)
 def trigger_dag_route(dag_id: int, body: TriggerCreate) -> dict:
     try:
-        return trigger_dag(dag_id=dag_id, triggered_by=body.triggered_by)
+        return trigger_dag(dag_id=dag_id, triggered_by=_trigger_actor(body))
     except DagNotFound:
         raise HTTPException(status_code=404, detail="dag not found") from None
     except DagVersionMissing:
@@ -271,6 +300,34 @@ def read_attempt_log(
 def list_audits(session: Session = Depends(get_db)) -> list[dict]:
     rows = session.scalars(select(Audit).order_by(Audit.id.asc())).all()
     return [audit_payload(row) for row in rows]
+
+
+def _trigger_actor(body: TriggerCreate) -> str:
+    if body.triggered_by:
+        return body.triggered_by
+    actor = get_settings().trigger_actor.strip()
+    return actor or "pre-auth"
+
+
+def _latest_run(session: Session, dag_id: int) -> Run | None:
+    return session.scalar(
+        select(Run).where(Run.dag_id == dag_id).order_by(Run.id.desc()).limit(1)
+    )
+
+
+def _with_latest_runs(session: Session, dags: list[Dag]) -> list[tuple[Dag, Run | None]]:
+    if not dags:
+        return []
+    ids = [dag.id for dag in dags]
+    latest_id = (
+        select(Run.dag_id, func.max(Run.id).label("run_id"))
+        .where(Run.dag_id.in_(ids))
+        .group_by(Run.dag_id)
+        .subquery()
+    )
+    rows = session.scalars(select(Run).join(latest_id, Run.id == latest_id.c.run_id)).all()
+    by_dag = {row.dag_id: row for row in rows}
+    return [(dag, by_dag.get(dag.id)) for dag in dags]
 
 
 def _transition(session: Session, run_id: int, target: RunStatus) -> dict:
