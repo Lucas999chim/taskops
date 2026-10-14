@@ -30,12 +30,12 @@ export function OperatorConfigForm({
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <div>
-          <Typography.Text type="secondary">节点</Typography.Text>
+          <Typography.Text type="secondary">Node</Typography.Text>
           <div style={{ fontWeight: 600 }}>{node.id}</div>
-          <Typography.Text type="secondary">开始</Typography.Text>
+          <Typography.Text type="secondary">Start</Typography.Text>
         </div>
         <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
-          编排从开始节点出发。把它连到第一个算子。开始节点本身不执行命令，也不能删除。
+          The graph starts at the start node. Connect it to the first operator. The start node does not run a command and cannot be deleted.
         </Typography.Paragraph>
       </div>
     );
@@ -47,7 +47,7 @@ export function OperatorConfigForm({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div>
-        <Typography.Text type="secondary">节点</Typography.Text>
+        <Typography.Text type="secondary">Node</Typography.Text>
         <div style={{ fontWeight: 600 }}>{node.id}</div>
         <Typography.Text type="secondary">{node.data.operator}</Typography.Text>
       </div>
@@ -74,7 +74,7 @@ export function OperatorConfigForm({
         <Field label="host">
           <Input
             value={config.host ?? ""}
-            placeholder="主机名称或 id"
+            placeholder="Host name or id"
             onChange={(event) => patch({ host: event.target.value })}
           />
         </Field>
@@ -84,7 +84,7 @@ export function OperatorConfigForm({
           <Field label="data_source">
             <Input
               value={config.data_source ?? ""}
-              placeholder="数据源名称或 id"
+              placeholder="Data source name or id"
               onChange={(event) => patch({ data_source: event.target.value })}
             />
           </Field>
@@ -111,7 +111,7 @@ export function OperatorConfigForm({
         <Field label="cwd">
           <Input
             value={config.cwd ?? ""}
-            placeholder="可选"
+            placeholder="Optional"
             onChange={(event) => patch({ cwd: event.target.value })}
           />
         </Field>
@@ -121,7 +121,7 @@ export function OperatorConfigForm({
           min={0.1}
           style={{ width: "100%" }}
           value={config.timeout_seconds}
-          placeholder="可选"
+          placeholder="Optional"
           onChange={(value) =>
             patch({ timeout_seconds: typeof value === "number" ? value : undefined })
           }
@@ -132,7 +132,7 @@ export function OperatorConfigForm({
           <Input.TextArea
             value={envText}
             autoSize={{ minRows: 3, maxRows: 6 }}
-            placeholder={"KEY=value\n可选"}
+            placeholder={"KEY=value\nOptional"}
             onChange={(event) => {
               const text = event.target.value;
               setEnvText(text);
@@ -150,20 +150,20 @@ export function OperatorConfigForm({
         />
       </div>
       <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
-        {`默认关闭。打开后，该节点成功时把日志里的 XCOM {"键":"值"} 收成键值；直接下游在 command、code、sql 中用 {{ xcom.节点id.键 }} 读取。`}
+        {`Off by default. When on, a successful node collects XCOM {"key":"value"} objects from its log. Direct downstream nodes read them in command, code, and sql with {{ xcom.<node id>.<key> }}.`}
       </Typography.Paragraph>
       {onTryRun ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <Button loading={trying} onClick={onTryRun}>
-            试运行
+            Try run
           </Button>
           <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
-            {tryHint ?? "只跑这一个算子，结果记在调试运行里。开始节点不能试运行。"}
+            {tryHint ?? "Runs only this operator. The result is stored on a debug run. The start node cannot be try-run."}
           </Typography.Paragraph>
         </div>
       ) : null}
       <Button danger onClick={onDelete}>
-        删除节点
+        Delete node
       </Button>
     </div>
   );
