@@ -1,0 +1,64 @@
+# JDBC 任务编排平台 — 已锁定架构（2026-10-13）
+
+## 目标
+类 Airflow 的 Web 任务编排：LDAP 登录、图配置 DAG、SQL/SSH/Bash/timedelta/Python 算子、Run 持久化、并发锁、审计。用户 vibe coding，不自己读代码。审计的业务写入不可变；仅 admin 可按受控路径清理。
+
+## 栈
+- Backend: FastAPI (Python) + SQLAlchemy
+- Frontend: Next.js + React + Ant Design + React Flow
+- Meta DB: SQLite 先，生产 Postgres
+- Worker: DB 轮询多进程抢单（不上 Celery/Redis；队列接口留薄层）
+- 反代: 外部 Nginx（TLS），应用内不做反代
+- 密文: Fernet 类密钥存 DataSource/Host（仅后端 metadb）
+
+## 角色 (LDAP → 本地 RBAC)
+- viewer: 读已发布任务、自己的 Runs/日志/审计
+- operator: 触发已发布 + 取消自己的 Runs
+- developer: 配 DAG/DataSource/Host + 发布；不管他人 Runs（原称 editor，已统一为 developer）
+- admin: 角色映射、取消他人 Runs、系统配置；并可按 id 删除审计，或按截止时间归档/清理。非 admin 无删改
+- 恰好 1 个非 LDAP 本地应急 admin（密码哈希在 metadb）
+- 未映射默认拒绝（或 viewer，实现时与产品确认默认 deny）
+
+## 核心对象
+- Dag / DagVersion（发布不可变 current；旧版保留只读可执行除非 archived）
+- Run: queued → running → success|failed|cancelled（终态不可变）
+- Attempt: pending → running → success|failed|skipped|cancelled
+- single_run: 事务检查 queued|running，冲突 409 + holder_user/run_id/started_at + trigger_rejected 审计
+- allow_parallel: 可并存
+- cancel: best-effort；owner 或 admin；cancel_requested → try_cancel → 超时 cancel_failed
+- 审计: 业务写路径仍 append-only，普通写入不可 UPDATE/DELETE。仅 admin 可通过受控 API 按 id 删除（`DELETE /audits/{id}`）或按截止时间归档/清理（`POST /audits/purge`，`before` 为截止时间，删掉更早的行）。非 admin 无删改（403）。审计页提供对应入口。ORM 与 SQLite 触发器仍拒绝普通删改；受控路径只在当前语句把 `audit_purge_guard.flag` 设为 1，然后清回 0
+
+## 算子
+sql_execute, ssh, bash, timedelta, python（首期 Python 仅内联源码；独立解释器；cancel=杀进程组；禁直接读 Connection 明文）
+
+## 日志
+每 Attempt 一份: logs/{dag_id}/{run_id}/{attempt_id}.log；UI offset 续读 + 下载；无任务级总日志
+
+## Clear / 重跑
+- 非 running/queued 可 clear；弹窗默认级联下游（可取消）；确认文案：「我知晓无自动回滚，确认」
+- 同 run_id；旧 Attempt 只读保留；审计记 clear
+- pass_output_to_downstream 每节点默认 false；true 时 output_ref 有体积上限+脱敏
+
+
+## 页面 IA
+/login, /tasks, /tasks/:id/design, /runs, /runs/:id, /connections, /audit, /admin
+默认落地 /tasks；中文菜单；无权限不渲染菜单，深链 403
+
+## Worker
+api 与 worker 分进程；抢单 UPDATE queued→running + worker_id；heartbeat；超时 failed（可配 requeue 一次）；轮询 1–2s
+
+## 部署 env
+DATABASE_URL, SECRET_KEY, LDAP_*, CREDENTIAL_FERNET_KEY, LOG_ROOT, 本地 admin 引导开关
+
+## 首期脚手架范围（开仓）
+1. monorepo 或前后端分目录：backend/ frontend/
+2. FastAPI 空壳 + 健康检查 + SQLAlchemy models 骨架（User/RoleMapping, Dag, DagVersion, Run, Attempt, DataSource, Host, Audit）
+3. Next.js 空壳 + Ant Design 布局 + 上述路由占位
+4. worker 空循环抢单骨架
+5. README：如何起 api/worker/front、.env.example
+6. 不做完整 LDAP/画布实现（后续 PR）
+
+## 机器人分工
+- 角仔: 架构与验收拍板
+- 码仔: 写代码 / CloudAgent PR
+- 测仔: 按 BRD/本锁写测例与验收，不写生产代码
