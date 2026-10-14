@@ -1,8 +1,7 @@
 """Environment settings.
 
-Authentication is not implemented. LOCAL_ADMIN_USERNAME only records the
-locked rule that there is a single local admin besides LDAP users.
-Roles stay viewer, operator, developer, and admin.
+Roles stay viewer, operator, developer, and admin. LOCAL_ADMIN_USERNAME is
+the single local emergency admin and is not a fifth role.
 """
 
 from __future__ import annotations

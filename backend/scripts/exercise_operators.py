@@ -31,6 +31,10 @@ def main() -> None:
     marker = workspace / "order.txt"
     os.environ["DATABASE_URL"] = f"sqlite:///{database}"
     os.environ["LOG_DIR"] = str(workspace / "logs")
+    os.environ["SECRET_KEY"] = "exercise-secret"
+    os.environ["LOCAL_ADMIN_USERNAME"] = "local-admin"
+    os.environ["LOCAL_ADMIN_PASSWORD"] = "exercise-password"
+    os.environ["LDAP_URL"] = ""
 
     from cryptography.fernet import Fernet
 
@@ -50,6 +54,13 @@ def main() -> None:
 
     password = "s3cret-db-pass"
     with TestClient(app) as client:
+        logged_in = client.post(
+            "/auth/login",
+            json={"username": "local-admin", "password": "exercise-password"},
+        )
+        _expect(logged_in, 200)
+        client.headers["Authorization"] = f"Bearer {logged_in.json()['token']}"
+
         source = client.post(
             "/data-sources",
             json={
@@ -104,7 +115,7 @@ def main() -> None:
             },
         )
         _expect(version, 201)
-        triggered = client.post(f"/dags/{dag_id}/trigger", json={"triggered_by": "ada"})
+        triggered = client.post(f"/dags/{dag_id}/trigger", json={})
         _expect(triggered, 201)
         run_id = triggered.json()["id"]
         print(f"trigger -> run {run_id} queued attempts={len(triggered.json()['attempts'])}")
@@ -176,7 +187,7 @@ def main() -> None:
             },
         )
         _expect(failed_version, 201)
-        failed_run = client.post(f"/dags/{failed_id}/trigger", json={"triggered_by": "ada"})
+        failed_run = client.post(f"/dags/{failed_id}/trigger", json={})
         _expect(failed_run, 201)
         if poll_once() != failed_run.json()["id"]:
             raise SystemExit("worker did not claim the failing run")
@@ -242,7 +253,7 @@ def main() -> None:
                 },
             )
             _expect(ssh_version, 201)
-            ssh_run = client.post(f"/dags/{ssh_id}/trigger", json={"triggered_by": "ada"})
+            ssh_run = client.post(f"/dags/{ssh_id}/trigger", json={})
             _expect(ssh_run, 201)
             if poll_once() != ssh_run.json()["id"]:
                 raise SystemExit("worker did not claim the ssh/python run")
@@ -288,7 +299,7 @@ def main() -> None:
                 "edges": [{"source": "wait", "target": "later"}],
             },
         )
-        wait_run = client.post(f"/dags/{wait_id}/trigger", json={"triggered_by": "ada"})
+        wait_run = client.post(f"/dags/{wait_id}/trigger", json={})
         _expect(wait_run, 201)
         started = time.monotonic()
         if poll_once() != wait_run.json()["id"]:
@@ -328,7 +339,7 @@ def main() -> None:
                 "edges": [{"source": "wait", "target": "later"}],
             },
         )
-        cancel_run = client.post(f"/dags/{cancel_id}/trigger", json={"triggered_by": "ada"})
+        cancel_run = client.post(f"/dags/{cancel_id}/trigger", json={})
         _expect(cancel_run, 201)
         cancel_run_id = cancel_run.json()["id"]
         worker = threading.Thread(target=poll_once)

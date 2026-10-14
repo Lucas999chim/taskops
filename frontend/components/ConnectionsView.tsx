@@ -1,11 +1,14 @@
 "use client";
 
+import { Forbidden } from "@/components/Forbidden";
+import { useSession } from "@/components/SessionGate";
+import { apiFetch } from "@/lib/api";
+import { canConfigure } from "@/lib/session";
 import { ReloadOutlined } from "@ant-design/icons";
 import { Alert, App, Button, Empty, Input, InputNumber, Modal, Table, Tabs, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
-const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8765";
 
 type DataSourceRow = {
   id: number;
@@ -62,6 +65,8 @@ const emptyHost = (): HostDraft => ({
 
 export function ConnectionsView() {
   const { message } = App.useApp();
+  const { me, ready } = useSession();
+  const allowed = Boolean(me && canConfigure(me.role));
   const [sources, setSources] = useState<DataSourceRow[]>([]);
   const [hosts, setHosts] = useState<HostRow[]>([]);
   const [sourceError, setSourceError] = useState<string | null>(null);
@@ -79,7 +84,7 @@ export function ConnectionsView() {
     setSourceLoading(true);
     setSourceError(null);
     try {
-      const response = await fetch(`${apiBase}/data-sources`);
+      const response = await apiFetch("/data-sources");
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         setSources([]);
@@ -105,7 +110,7 @@ export function ConnectionsView() {
     setHostLoading(true);
     setHostError(null);
     try {
-      const response = await fetch(`${apiBase}/hosts`);
+      const response = await apiFetch("/hosts");
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         setHosts([]);
@@ -128,12 +133,13 @@ export function ConnectionsView() {
   }, []);
 
   useEffect(() => {
+    if (!allowed) return;
     const timer = window.setTimeout(() => {
       void loadSources();
       void loadHosts();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [loadHosts, loadSources]);
+  }, [allowed, loadHosts, loadSources]);
 
   function openSource() {
     setSourceDraft(emptySource());
@@ -178,7 +184,7 @@ export function ConnectionsView() {
 
     setCreatingSource(true);
     try {
-      const response = await fetch(`${apiBase}/data-sources`, {
+      const response = await apiFetch("/data-sources", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),
@@ -227,7 +233,7 @@ export function ConnectionsView() {
 
     setCreatingHost(true);
     try {
-      const response = await fetch(`${apiBase}/hosts`, {
+      const response = await apiFetch("/hosts", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),
@@ -247,6 +253,8 @@ export function ConnectionsView() {
       setCreatingHost(false);
     }
   }
+
+  if (ready && !allowed) return <Forbidden />;
 
   return (
     <>

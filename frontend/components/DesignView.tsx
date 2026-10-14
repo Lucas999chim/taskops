@@ -1,11 +1,15 @@
 "use client";
 
+import { apiFetch } from "@/lib/api";
 import { useCallback, useEffect, useState } from "react";
 import { addEdge, useEdgesState, useNodesState, type Connection, type Edge } from "@xyflow/react";
 import { Alert, App, Breadcrumb, Button, Space, Typography } from "antd";
 import Link from "next/link";
 import { DesignCanvas } from "@/components/DesignCanvas";
+import { Forbidden } from "@/components/Forbidden";
 import { OperatorConfigForm } from "@/components/OperatorConfigForm";
+import { useSession } from "@/components/SessionGate";
+import { canConfigure } from "@/lib/session";
 import { OPERATORS, type OperatorConfig, type OperatorName } from "@/lib/dagDefinition";
 import {
   definitionFromFlow,
@@ -17,7 +21,6 @@ import {
   type OperatorFlowNode,
 } from "@/lib/dagFlow";
 
-const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8765";
 
 type VersionRow = {
   id: number;
@@ -27,6 +30,8 @@ type VersionRow = {
 
 export function DesignView({ dagId }: { dagId: string }) {
   const { message } = App.useApp();
+  const { me, ready } = useSession();
+  const allowed = Boolean(me && canConfigure(me.role));
   const [taskName, setTaskName] = useState(`任务 ${dagId}`);
   const [version, setVersion] = useState<number | null>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<OperatorFlowNode>([]);
@@ -42,8 +47,8 @@ export function DesignView({ dagId }: { dagId: string }) {
     setError(null);
     try {
       const [taskResponse, versionResponse] = await Promise.all([
-        fetch(`${apiBase}/dags/${dagId}`),
-        fetch(`${apiBase}/dags/${dagId}/versions`),
+        apiFetch(`/dags/${dagId}`),
+        apiFetch(`/dags/${dagId}/versions`),
       ]);
       const taskBody: unknown = await taskResponse.json().catch(() => null);
       const versionBody: unknown = await versionResponse.json().catch(() => null);
@@ -73,11 +78,12 @@ export function DesignView({ dagId }: { dagId: string }) {
   }, [dagId, setEdges, setNodes]);
 
   useEffect(() => {
+    if (!allowed) return;
     const timer = window.setTimeout(() => {
       void load();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [load]);
+  }, [allowed, load]);
 
   function addOperator(operator: OperatorName) {
     const id = nextNodeId(nodes);
@@ -127,7 +133,7 @@ export function DesignView({ dagId }: { dagId: string }) {
     setPublishing(true);
     try {
       const definition = definitionFromFlow(nodes, edges);
-      const response = await fetch(`${apiBase}/dags/${dagId}/versions`, {
+      const response = await apiFetch(`/dags/${dagId}/versions`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ definition }),
@@ -151,6 +157,8 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   const selected = nodes.find((node) => node.id === selectedId) ?? null;
+
+  if (ready && !allowed) return <Forbidden />;
 
   return (
     <>

@@ -60,7 +60,7 @@ def test_happy_path_then_retrigger(client):
     assert first.status_code == 201, first.text
     body = first.json()
     assert body["status"] == "queued"
-    assert body["triggered_by"] == "developer"
+    assert body["triggered_by"] == "local-admin"
     attempt = body["attempts"][0]
     assert attempt["status"] == "queued"
     assert attempt["log_path"] == f"logs/{dag_id}/{body['id']}/{attempt['id']}.log"
@@ -101,13 +101,13 @@ def test_single_run_conflict_returns_holder_and_audit(client):
     assert detail["holder"] == {
         "run_id": holder_id,
         "status": "queued",
-        "triggered_by": "ada",
+        "triggered_by": "local-admin",
     }
 
     audits = client.get("/audits").json()
     rejected = [row for row in audits if row["action"] == "trigger_rejected"]
     assert len(rejected) == 1
-    assert rejected[0]["actor"] == "grace"
+    assert rejected[0]["actor"] == "local-admin"
     assert rejected[0]["resource_type"] == "dag"
     assert rejected[0]["resource_id"] == str(dag_id)
     assert rejected[0]["detail"]["holder"]["run_id"] == holder_id
@@ -249,7 +249,7 @@ def test_audit_append_only(client):
         except AuditAppendOnlyError:
             session.rollback()
         row = session.scalars(select(Audit)).one()
-        assert row.actor == "developer"
+        assert row.actor == "local-admin"
         session.delete(row)
         try:
             session.flush()
@@ -266,7 +266,7 @@ def test_audit_append_only(client):
             session.execute(text("DELETE FROM audits"))
             session.commit()
     with get_session_factory()() as session:
-        assert session.scalars(select(Audit)).one().actor == "developer"
+        assert session.scalars(select(Audit)).one().actor == "local-admin"
 
 
 def test_clear_policy_refuses_queued_and_running_and_requires_exact_text(client):
@@ -303,12 +303,12 @@ def test_role_names_are_viewer_operator_developer_admin():
     ]
 
 
-def test_omitted_actor_is_a_pre_auth_placeholder_not_a_role(client):
+def test_trigger_actor_is_the_logged_in_user_not_a_role(client):
     from app.models.role_mapping import RoleName
 
     dag_id = _dag(client, "default-actor", single_run=True)
     response = client.post(f"/dags/{dag_id}/trigger", json={})
     assert response.status_code == 201, response.text
     actor = response.json()["triggered_by"]
-    assert actor == "pre-auth"
+    assert actor == "local-admin"
     assert actor not in {role.value for role in RoleName}

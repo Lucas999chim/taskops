@@ -24,7 +24,8 @@ class LdapDirectory:
         import ldap3
         from ldap3.core.exceptions import LDAPException
 
-        user_dn = settings.ldap_user_dn_template.format(
+        template = settings.ldap_user_dn_template or "uid={username},{base}"
+        user_dn = template.format(
             username=username,
             base=settings.ldap_base_dn,
         )

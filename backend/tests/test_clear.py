@@ -186,7 +186,7 @@ def test_clear_reopens_same_run_and_cascades_downstream(client):
     assert body["status"] == "queued"
     assert body["started_at"] is None
     assert body["finished_at"] is None
-    assert body["triggered_by"] == "ada"
+    assert body["triggered_by"] == "local-admin"
 
     old = body["attempts"][0]
     assert old["id"] == original_attempt
@@ -204,7 +204,7 @@ def test_clear_reopens_same_run_and_cascades_downstream(client):
 
     audits = [row for row in client.get("/audits").json() if row["action"] == "clear"]
     assert len(audits) == 1
-    assert audits[0]["actor"] == "ada"
+    assert audits[0]["actor"] == "local-admin"
     assert audits[0]["resource_type"] == "run"
     assert audits[0]["resource_id"] == str(run_id)
     assert audits[0]["detail"]["cascade"] is True
