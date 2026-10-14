@@ -33,11 +33,19 @@ class Settings(BaseSettings):
     # Operators never read this value.
     credential_key: str = ""
     operator_timeout_seconds: float = 60
-    # 锁定：全系统只有一个本地管理员，其余身份走 LDAP。此处不实现登录。
+    # Signs session token hashes. Change this outside local development.
+    secret_key: str = "dev-secret"
+    # Exactly one local emergency admin. The password is hashed on first boot.
     local_admin_username: str = "admin"
-    # Caller label stored when a trigger omits triggered_by.
-    # Temporary pre-login placeholder. Not an authenticated user and not a role.
-    trigger_actor: str = "pre-auth"
+    local_admin_password: str = ""
+    # Empty LDAP_URL disables directory login. Group values must match
+    # RoleMapping.ldap_group exactly. Unmapped groups are denied.
+    ldap_url: str = ""
+    ldap_base_dn: str = ""
+    ldap_user_dn_template: str = "uid={username},{base}"
+    ldap_group_attribute: str = "memberOf"
+    ldap_bind_dn: str = ""
+    ldap_bind_password: str = ""
 
     def cors_origin_list(self) -> list[str]:
         return [item.strip() for item in self.cors_origins.split(",") if item.strip()]

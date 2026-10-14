@@ -7,13 +7,13 @@ queued run; that is the worker's job-claim lock.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
+from app.api.deps import forbid_run_mutate, forbid_run_read, forbid_unpublished, require
 from app.database import get_db
 from app.errors import (
     ClearRejected,
@@ -29,6 +29,7 @@ from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.data_source import DataSource
 from app.models.host import Host
+from app.models.role_mapping import RoleMapping, RoleName
 from app.models.run import Run, RunStatus
 from app.schemas import (
     ClearCreate,
@@ -37,6 +38,7 @@ from app.schemas import (
     DagVersionCreate,
     DataSourceCreate,
     HostCreate,
+    RoleMappingCreate,
     TriggerCreate,
 )
 from app.services.clear import clear_run
@@ -53,9 +55,10 @@ from app.services.serialization import (
     run_summary_payload,
     version_payload,
 )
+from app.services.rbac import sees_all_runs
 from app.services.trigger import trigger_dag
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_session)])
 
 
 @router.post("/dags", status_code=201)
