@@ -28,7 +28,7 @@ def test_dag_run_history_is_newest_first(client):
     rows = listed.json()
     assert [row["id"] for row in rows] == [second.json()["id"], first.json()["id"]]
     assert rows[0]["status"] == "queued"
-    assert rows[0]["triggered_by"] == "grace"
+    assert rows[0]["triggered_by"] == "local-admin"
     assert rows[0]["dag_id"] == dag_id
     assert "attempts" not in rows[0]
 
@@ -46,7 +46,7 @@ def test_dag_run_history_is_newest_first(client):
     one = client.get(f"/dags/{dag_id}")
     assert one.status_code == 200, one.text
     assert one.json()["name"] == "history"
-    assert one.json()["latest_run"]["triggered_by"] == "grace"
+    assert one.json()["latest_run"]["triggered_by"] == "local-admin"
     assert client.get("/dags/999").status_code == 404
 
 

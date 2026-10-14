@@ -1,5 +1,6 @@
 "use client";
 
+import { apiFetch } from "@/lib/api";
 import { ReloadOutlined } from "@ant-design/icons";
 import { Alert, Button, Empty, Table, Tag, Typography } from "antd";
 import type { TableColumnsType } from "antd";
@@ -7,7 +8,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
-const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8765";
 
 const STATUS_COLOR: Record<string, string> = {
   queued: "default",
@@ -37,7 +37,7 @@ export function RunsView() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`${apiBase}/runs`);
+      const response = await apiFetch("/runs");
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         setRuns([]);

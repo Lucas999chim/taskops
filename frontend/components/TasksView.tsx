@@ -1,16 +1,13 @@
 "use client";
 
+import { apiFetch } from "@/lib/api";
+import { useSession } from "@/components/SessionGate";
+import { canConfigure, canTrigger } from "@/lib/session";
 import { ReloadOutlined } from "@ant-design/icons";
 import { Alert, App, Button, Empty, Input, Modal, Space, Table, Tag, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-
-const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8765";
-
-// Temporary caller label until login exists. Not an authenticated user.
-const PRE_AUTH_TRIGGER_ACTOR = process.env.NEXT_PUBLIC_TRIGGERED_BY?.trim() || "pre-auth";
-
 const STATUS_COLOR: Record<string, string> = {
   queued: "default",
   running: "processing",
@@ -34,6 +31,9 @@ type TaskRow = {
 
 export function TasksView() {
   const { message } = App.useApp();
+  const { me } = useSession();
+  const allowTrigger = me ? canTrigger(me.role) : false;
+  const allowConfigure = me ? canConfigure(me.role) : false;
   const [keyword, setKeyword] = useState("");
   const [tasks, setTasks] = useState<TaskRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -47,7 +47,7 @@ export function TasksView() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`${apiBase}/dags`);
+      const response = await apiFetch("/dags");
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         setTasks([]);
@@ -78,10 +78,10 @@ export function TasksView() {
   async function triggerRun(taskId: number) {
     setTriggeringId(taskId);
     try {
-      const response = await fetch(`${apiBase}/dags/${taskId}/trigger`, {
+      const response = await apiFetch(`/dags/${taskId}/trigger`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ triggered_by: PRE_AUTH_TRIGGER_ACTOR }),
+        body: JSON.stringify({}),
       });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
@@ -110,7 +110,7 @@ export function TasksView() {
     }
     setCreating(true);
     try {
-      const response = await fetch(`${apiBase}/dags`, {
+      const response = await apiFetch("/dags", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ name }),
@@ -125,7 +125,7 @@ export function TasksView() {
           ? body.id
           : null;
       if (taskId !== null) {
-        const version = await fetch(`${apiBase}/dags/${taskId}/versions`, {
+        const version = await apiFetch(`/dags/${taskId}/versions`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ definition: { nodes: [], edges: [] } }),
@@ -189,21 +189,25 @@ export function TasksView() {
       key: "actions",
       render: (_value: unknown, row) => (
         <Space size={12}>
-          <Button
-            type="link"
-            size="small"
-            style={{ paddingInline: 0 }}
-            loading={triggeringId === row.id}
-            onClick={() => void triggerRun(row.id)}
-          >
-            运行
-          </Button>
+          {allowTrigger ? (
+            <Button
+              type="link"
+              size="small"
+              style={{ paddingInline: 0 }}
+              loading={triggeringId === row.id}
+              onClick={() => void triggerRun(row.id)}
+            >
+              运行
+            </Button>
+          ) : null}
           <Link href={`/tasks/${row.id}`} style={{ color: "#2563EB" }}>
             运行历史
           </Link>
-          <Link href={`/tasks/${row.id}/design`} style={{ color: "#2563EB" }}>
-            编辑
-          </Link>
+          {allowConfigure ? (
+            <Link href={`/tasks/${row.id}/design`} style={{ color: "#2563EB" }}>
+              编辑
+            </Link>
+          ) : null}
         </Space>
       ),
     },
@@ -226,15 +230,17 @@ export function TasksView() {
         >
           任务
         </Typography.Title>
-        <Button
-          type="primary"
-          onClick={() => {
-            setCreateName("");
-            setCreateOpen(true);
-          }}
-        >
-          新建任务
-        </Button>
+        {allowConfigure ? (
+          <Button
+            type="primary"
+            onClick={() => {
+              setCreateName("");
+              setCreateOpen(true);
+            }}
+          >
+            新建任务
+          </Button>
+        ) : null}
       </div>
       <Space style={{ marginBottom: 16 }} size={12}>
         <Input.Search

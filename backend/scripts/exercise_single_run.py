@@ -22,6 +22,10 @@ def main() -> None:
     sys.path.insert(0, str(root))
     database = Path(tempfile.mkdtemp()) / "exercise.db"
     os.environ["DATABASE_URL"] = f"sqlite:///{database}"
+    os.environ["SECRET_KEY"] = "exercise-secret"
+    os.environ["LOCAL_ADMIN_USERNAME"] = "local-admin"
+    os.environ["LOCAL_ADMIN_PASSWORD"] = "exercise-password"
+    os.environ["LDAP_URL"] = ""
 
     from fastapi.testclient import TestClient
 
@@ -34,6 +38,13 @@ def main() -> None:
     reset_engine()
 
     with TestClient(app) as client:
+        logged_in = client.post(
+            "/auth/login",
+            json={"username": "local-admin", "password": "exercise-password"},
+        )
+        _expect(logged_in, 200)
+        client.headers["Authorization"] = f"Bearer {logged_in.json()['token']}"
+
         created = client.post("/dags", json={"name": "demo", "single_run": True})
         _expect(created, 201)
         dag_id = created.json()["id"]
@@ -46,24 +57,21 @@ def main() -> None:
         _expect(version, 201)
         print(f"created version {version.json()['version']}")
 
-        first = client.post(f"/dags/{dag_id}/trigger", json={"triggered_by": "ada"})
+        first = client.post(f"/dags/{dag_id}/trigger", json={})
         _expect(first, 201)
         run_id = first.json()["id"]
         attempt = first.json()["attempts"][0]
-        print(f"trigger ada -> {first.status_code} run {run_id} {attempt['status']}")
+        print(f"trigger local-admin -> {first.status_code} run {run_id} {attempt['status']}")
         if attempt["status"] != "queued":
             raise SystemExit("attempt did not start queued")
 
-        conflict = client.post(
-            f"/dags/{dag_id}/trigger",
-            json={"triggered_by": "grace"},
-        )
+        conflict = client.post(f"/dags/{dag_id}/trigger", json={})
         _expect(conflict, 409)
         holder = conflict.json()["detail"]["holder"]
-        print(f"trigger grace -> 409 holder={holder}")
+        print(f"second trigger -> 409 holder={holder}")
         if holder["run_id"] != run_id or holder["status"] != "queued":
             raise SystemExit("409 holder does not match the queued run")
-        if holder["triggered_by"] != "ada":
+        if holder["triggered_by"] != "local-admin":
             raise SystemExit("409 holder triggered_by is wrong")
 
         claimed = claim_next_job()
@@ -78,7 +86,7 @@ def main() -> None:
         if running.json()["attempts"][0]["status"] != "running":
             raise SystemExit("attempt did not stay in sync")
 
-        still = client.post(f"/dags/{dag_id}/trigger", json={"triggered_by": "grace"})
+        still = client.post(f"/dags/{dag_id}/trigger", json={})
         _expect(still, 409)
         print(f"trigger while running -> 409 status={still.json()['detail']['holder']['status']}")
 
@@ -88,7 +96,7 @@ def main() -> None:
             raise SystemExit("attempt did not follow the run to success")
         print(f"complete -> {done.json()['status']}")
 
-        again = client.post(f"/dags/{dag_id}/trigger", json={"triggered_by": "ada"})
+        again = client.post(f"/dags/{dag_id}/trigger", json={})
         _expect(again, 201)
         print(f"trigger after success -> {again.status_code} run {again.json()['id']}")
 

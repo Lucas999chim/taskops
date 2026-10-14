@@ -2,7 +2,7 @@
 
 Skeleton for a JDBC task orchestration platform. It has a FastAPI process, a separate worker process, and a Next.js shell.
 
-The worker executes `bash`, `sql_execute`, `ssh`, `python`, and `timedelta`. LDAP and the React Flow canvas are still stubs.
+The worker executes `bash`, `sql_execute`, `ssh`, `python`, and `timedelta`. Login is a local emergency admin plus LDAP group mappings.
 
 SQLite is the database. There is no Celery.
 
@@ -101,7 +101,7 @@ The dev server listens on [http://127.0.0.1:43123](http://127.0.0.1:43123). `/` 
 
 | Path | Page |
 | --- | --- |
-| `/login` | Login stub |
+| `/login` | Local admin or LDAP login |
 | `/tasks` | Task list stub |
 | `/tasks/[id]/design` | Empty React Flow canvas |
 | `/runs` | Run list stub |
@@ -127,12 +127,12 @@ Success and failure are only reachable from `running`. Cancel from `queued` rele
 {
   "detail": {
     "message": "single_run conflict",
-    "holder": {"run_id": 1, "status": "queued", "triggered_by": "ada"}
+    "holder": {"run_id": 1, "status": "queued", "triggered_by": "admin"}
   }
 }
 ```
 
-Roles stay four values: `viewer`, `operator`, `developer`, and `admin`. The name `developer` replaces the former `editor`. LDAP login is not implemented. There is still one local admin (`LOCAL_ADMIN_USERNAME`) outside that list.
+Roles stay four values: `viewer`, `operator`, `developer`, and `admin`. The name `developer` replaces the former `editor`. `LOCAL_ADMIN_USERNAME` is the single local emergency admin and is not a fifth role. LDAP groups map onto those four roles. A group with no mapping is denied.
 
 Audit rows are insert-only. ORM events and SQLite triggers reject `UPDATE` and `DELETE`.
 
@@ -157,25 +157,35 @@ python scripts/exercise_operators.py
 
 `exercise_single_run.py` prints the happy path and the 409 conflict against a temporary database. `exercise_clear.py` prints a cascaded clear, a confirm-text refusal, a queued refusal, and a cycle that rejects the whole clear. `exercise_operators.py` prints a bash then sql_execute success, a bash failure that cancels the downstream node, a python then ssh success, a timedelta wait that lets the downstream node run, and a cancel that interrupts a timedelta before the downstream node runs.
 
-Against a live API on port 8765, with an empty database so the first dag and run are id 1:
+Against a live API on port 8765, log in first. Set `LOCAL_ADMIN_PASSWORD` before the first boot so the API hashes one local admin. A later change to that variable does not reset the hash. With an empty database the first dag and run are id 1:
 
 ```bash
+curl -s -X POST http://127.0.0.1:8765/auth/login \
+  -H 'content-type: application/json' \
+  -d '{"username":"admin","password":"change-me"}' | tee /tmp/login.json
+
+TOKEN=$(python -c 'import json; print(json.load(open("/tmp/login.json"))["token"])')
+
 curl -s -X POST http://127.0.0.1:8765/dags \
+  -H "authorization: Bearer $TOKEN" \
   -H 'content-type: application/json' \
   -d '{"name":"demo","single_run":true}'
 
 curl -s -X POST http://127.0.0.1:8765/dags/1/versions \
+  -H "authorization: Bearer $TOKEN" \
   -H 'content-type: application/json' \
   -d '{"definition":{"nodes":[],"edges":[]}}'
 
 curl -s -X POST http://127.0.0.1:8765/dags/1/trigger \
+  -H "authorization: Bearer $TOKEN" \
   -H 'content-type: application/json' \
-  -d '{"triggered_by":"ada"}'
+  -d '{}'
 
 curl -s -o /tmp/conflict.json -w '%{http_code}\n' \
   -X POST http://127.0.0.1:8765/dags/1/trigger \
+  -H "authorization: Bearer $TOKEN" \
   -H 'content-type: application/json' \
-  -d '{"triggered_by":"grace"}'
+  -d '{}'
 ```
 
 The second trigger prints `409`. `/tmp/conflict.json` has the holder. Then:
@@ -183,9 +193,11 @@ The second trigger prints `409`. `/tmp/conflict.json` has the holder. Then:
 ```bash
 python -m app.worker --once
 curl -s -X POST http://127.0.0.1:8765/runs/1/complete \
+  -H "authorization: Bearer $TOKEN" \
   -H 'content-type: application/json' \
   -d '{"status":"success"}'
-curl -s http://127.0.0.1:8765/audits
+curl -s http://127.0.0.1:8765/audits \
+  -H "authorization: Bearer $TOKEN"
 ```
 
 The worker moves run 1 to `running`. Complete moves it to `success`. A later trigger is accepted. `GET /audits` includes `trigger_rejected` from the conflict. There is no update or delete route for audits.
@@ -194,6 +206,7 @@ Clear that finished run, cascading downstream by default:
 
 ```bash
 curl -s -X POST http://127.0.0.1:8765/runs/1/clear \
+  -H "authorization: Bearer $TOKEN" \
   -H 'content-type: application/json' \
   -d '{"confirm_text":"我知晓无自动回滚，确认","cascade":true}'
 ```
@@ -231,10 +244,18 @@ The worker writes `logs/{dag_id}/{run_id}/{attempt_id}.log` for each executed at
 
 Trigger still records one run-level attempt. The worker appends one attempt per node when the graph has nodes and the run does not already have node attempts (Clear does that itself).
 
+## Login
+
+`GET /health` stays public. Other API routes require `Authorization: Bearer <token>`. The UI stores that token in a `session` cookie and redirects an anonymous visit to `/login`.
+
+Local admin: set `LOCAL_ADMIN_PASSWORD` (and `SECRET_KEY`) and start the API. The first boot hashes one row. Sign in at `/login` with `LOCAL_ADMIN_USERNAME`. A wrong password stays on that page. `POST /auth/logout` then `GET /dags` returns 401. There is no route to create a second local admin.
+
+LDAP: set `LDAP_URL`. The API imports `ldap3` only then. Bind uses `LDAP_USER_DN_TEMPLATE` (`{username}` and `{base}`). Group values from `LDAP_GROUP_ATTRIBUTE` must equal `RoleMapping.ldap_group`. An admin adds those rows in the admin page or with `POST /role-mappings`. Unmapped groups are denied. Tests use a directory double (`set_directory`) instead of a live server.
+
+`triggered_by` on a trigger is the logged-in username. A client-supplied actor is ignored.
+
 ## Still stubbed
 
-- LDAP and login. The four roles stay `viewer`, `operator`, `developer`, and `admin`, plus `LOCAL_ADMIN_USERNAME`.
-- React Flow canvas editing.
 - `pass_output_to_downstream=true`. Output is not forwarded.
 
 ## Nginx

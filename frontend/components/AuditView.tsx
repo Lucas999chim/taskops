@@ -1,11 +1,11 @@
 "use client";
 
+import { apiFetch } from "@/lib/api";
 import { ReloadOutlined } from "@ant-design/icons";
 import { Alert, Button, Empty, Table, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import { useCallback, useEffect, useState } from "react";
 
-const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8765";
 
 type AuditRow = {
   id: number;
@@ -26,7 +26,7 @@ export function AuditView() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`${apiBase}/audits`);
+      const response = await apiFetch("/audits");
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         setRows([]);
