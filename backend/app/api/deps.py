@@ -36,6 +36,15 @@ def require(request: Request, capability: str) -> Actor:
     return actor
 
 
+def require_any(request: Request, *capabilities: str) -> Actor:
+    actor = getattr(request.state, "actor", None)
+    if not isinstance(actor, Actor):
+        raise HTTPException(status_code=401, detail="not authenticated")
+    if any(can(actor.role, capability) for capability in capabilities):
+        return actor
+    raise HTTPException(status_code=403, detail="forbidden")
+
+
 def forbid_unpublished(actor: Actor, published: bool) -> None:
     if published or sees_unpublished(actor.role):
         return

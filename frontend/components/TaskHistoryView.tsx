@@ -24,6 +24,7 @@ type RunRow = {
   created_at: string | null;
   started_at: string | null;
   finished_at: string | null;
+  try_node_id?: string | null;
 };
 
 type TaskBody = {
@@ -96,10 +97,13 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
     {
       title: "运行",
       dataIndex: "id",
-      render: (id: number) => (
-        <Link href={`/runs/${id}`} style={{ color: "#2563EB" }}>
-          {`运行 ${id}`}
-        </Link>
+      render: (id: number, row) => (
+        <Space size={8}>
+          <Link href={`/runs/${id}`} style={{ color: "#2563EB" }}>
+            {`运行 ${id}`}
+          </Link>
+          {row.try_node_id ? <Tag>{`试运行 ${row.try_node_id}`}</Tag> : null}
+        </Space>
       ),
     },
     {
@@ -193,7 +197,7 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
         rows={debugRuns}
         loading={loading}
         emptyTitle="还没有调试运行"
-        emptyHint="在设计页调试后会显示在这里，不会进入正式运行"
+        emptyHint="在设计页调试或试运行后会显示在这里，不会进入正式运行"
         onOpen={(id) => router.push(`/runs/${id}`)}
         columns={columns}
       />

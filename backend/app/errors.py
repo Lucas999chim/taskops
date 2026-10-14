@@ -40,15 +40,55 @@ class DagNotFound(Exception):
 
 
 class DagVersionMissing(Exception):
-    """No published non-empty version. Formal trigger must not run."""
+    """No published non-empty, non-archived version. Formal trigger must not run."""
 
     def __init__(self, dag_id: int) -> None:
         self.dag_id = dag_id
         super().__init__(f"dag {dag_id} is unpublished")
 
 
+class DagVersionNotFound(Exception):
+    def __init__(self, dag_version_id: int) -> None:
+        self.dag_version_id = dag_version_id
+        super().__init__(f"version {dag_version_id} not found")
+
+
+class DagVersionArchived(Exception):
+    """Archived versions stay stored and are not selectable."""
+
+    def __init__(self, dag_version_id: int) -> None:
+        self.dag_version_id = dag_version_id
+        super().__init__(f"version {dag_version_id} is archived")
+
+
+class DagVersionNotPublished(Exception):
+    def __init__(self, dag_version_id: int) -> None:
+        self.dag_version_id = dag_version_id
+        super().__init__(f"version {dag_version_id} is not published")
+
+
 class EmptyGraph(Exception):
     """The definition has no operator nodes. Publish and debug both refuse it."""
+
+
+class StartNodeTryRun(Exception):
+    """The start node is not a try-run target."""
+
+    def __init__(self, node_id: str) -> None:
+        self.node_id = node_id
+        super().__init__(node_id)
+
+
+class TryNodeMissing(Exception):
+    def __init__(self, node_id: str) -> None:
+        self.node_id = node_id
+        super().__init__(node_id)
+
+
+class TryNodeNotOperator(Exception):
+    def __init__(self, node_id: str) -> None:
+        self.node_id = node_id
+        super().__init__(node_id)
 
 
 class ClearRejected(Exception):

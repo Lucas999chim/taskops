@@ -4,7 +4,7 @@ import { apiFetch } from "@/lib/api";
 import { useSession } from "@/components/SessionGate";
 import { canConfigure, canTrigger } from "@/lib/session";
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Empty, Input, Modal, Space, Table, Tag, Tooltip, Typography } from "antd";
+import { Alert, App, Button, Empty, Input, Modal, Select, Space, Table, Tag, Tooltip, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -20,6 +20,12 @@ type RunSummary = {
   id: number;
   status: string;
   created_at: string | null;
+};
+
+type VersionOption = {
+  id: number;
+  version: number;
+  archived?: boolean;
 };
 
 type TaskRow = {
@@ -40,6 +46,10 @@ export function TasksView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [triggeringId, setTriggeringId] = useState<number | null>(null);
+  const [runTaskId, setRunTaskId] = useState<number | null>(null);
+  const [versionOptions, setVersionOptions] = useState<VersionOption[]>([]);
+  const [chosenVersionId, setChosenVersionId] = useState<number | null>(null);
+  const [versionsLoading, setVersionsLoading] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState("");
   const [creating, setCreating] = useState(false);
@@ -76,13 +86,41 @@ export function TasksView() {
     return () => window.clearTimeout(timer);
   }, [load]);
 
-  async function triggerRun(taskId: number) {
+  async function openRun(taskId: number) {
+    setRunTaskId(taskId);
+    setVersionOptions([]);
+    setChosenVersionId(null);
+    setVersionsLoading(true);
+    try {
+      const response = await apiFetch(`/dags/${taskId}/versions`);
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok || !Array.isArray(body)) {
+        message.error(explain(body, response.status));
+        setRunTaskId(null);
+        return;
+      }
+      const options = (body as VersionOption[]).filter(
+        (row) => row && typeof row.id === "number" && row.archived !== true,
+      );
+      setVersionOptions(options);
+      setChosenVersionId(options[0]?.id ?? null);
+    } catch (cause: unknown) {
+      setRunTaskId(null);
+      message.error(cause instanceof Error ? cause.message : "请求失败");
+    } finally {
+      setVersionsLoading(false);
+    }
+  }
+
+  async function triggerRun() {
+    if (runTaskId === null || chosenVersionId === null) return;
+    const taskId = runTaskId;
     setTriggeringId(taskId);
     try {
       const response = await apiFetch(`/dags/${taskId}/trigger`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ dag_version_id: chosenVersionId }),
       });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
@@ -94,6 +132,7 @@ export function TasksView() {
           ? body.id
           : null;
       message.success(runId === null ? "已触发运行" : `已触发运行 ${runId}`);
+      setRunTaskId(null);
       await load();
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "请求失败");
@@ -184,7 +223,7 @@ export function TasksView() {
                   style={{ paddingInline: 0 }}
                   disabled={!row.published}
                   loading={triggeringId === row.id}
-                  onClick={() => void triggerRun(row.id)}
+                  onClick={() => void openRun(row.id)}
                 >
                   运行
                 </Button>
@@ -294,6 +333,37 @@ export function TasksView() {
         />
       </div>
       <Modal
+        title="选择版本并运行"
+        open={runTaskId !== null}
+        okText="运行"
+        cancelText="取消"
+        confirmLoading={triggeringId !== null}
+        okButtonProps={{ disabled: versionsLoading || chosenVersionId === null }}
+        onCancel={() => {
+          if (triggeringId === null) setRunTaskId(null);
+        }}
+        onOk={() => void triggerRun()}
+      >
+        <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
+          默认是最新未归档版本。已归档版本不能选。
+        </Typography.Paragraph>
+        {versionsLoading ? (
+          <Typography.Text type="secondary">正在加载版本</Typography.Text>
+        ) : versionOptions.length === 0 ? (
+          <Typography.Text type="secondary">没有可选版本</Typography.Text>
+        ) : (
+          <Select
+            style={{ width: "100%" }}
+            value={chosenVersionId ?? undefined}
+            onChange={(value: number) => setChosenVersionId(value)}
+            options={versionOptions.map((row) => ({
+              value: row.id,
+              label: `v${row.version}`,
+            }))}
+          />
+        )}
+      </Modal>
+      <Modal
         title="新建任务"
         open={createOpen}
         okText="创建"
@@ -335,6 +405,9 @@ function explain(body: unknown, status: number): string {
     if (detail === "empty graph cannot be published" || detail === "empty graph") {
       return "空图不能发布";
     }
+    if (detail === "version is archived") return "该版本已归档，不能选用";
+    if (detail === "version not found") return "找不到该版本";
+    if (detail === "version is not published") return "该版本未发布，不能正式运行";
     return detail;
   }
   if (detail && typeof detail === "object" && "message" in detail) {

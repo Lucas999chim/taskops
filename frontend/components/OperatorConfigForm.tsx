@@ -9,10 +9,16 @@ export function OperatorConfigForm({
   node,
   onChange,
   onDelete,
+  onTryRun,
+  trying = false,
+  tryHint,
 }: {
   node: OperatorFlowNode;
   onChange: (config: OperatorConfig, passOutput: boolean) => void;
   onDelete: () => void;
+  onTryRun?: () => void;
+  trying?: boolean;
+  tryHint?: string;
 }) {
   const [envText, setEnvText] = useState(() => formatEnv(node.data.config.env));
 
@@ -146,6 +152,16 @@ export function OperatorConfigForm({
       <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
         {`默认关闭。打开后，该节点成功时把日志里的 XCOM {"键":"值"} 收成键值；直接下游在 command、code、sql 中用 {{ xcom.节点id.键 }} 读取。`}
       </Typography.Paragraph>
+      {onTryRun ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <Button loading={trying} onClick={onTryRun}>
+            试运行
+          </Button>
+          <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
+            {tryHint ?? "只跑这一个算子，结果记在调试运行里。开始节点不能试运行。"}
+          </Typography.Paragraph>
+        </div>
+      ) : null}
       <Button danger onClick={onDelete}>
         删除节点
       </Button>
