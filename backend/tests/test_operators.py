@@ -173,7 +173,224 @@ def test_pass_output_true_does_not_forward(client):
     down = next(row for row in body["attempts"] if row["node_id"] == "down")
     content = client.get(f"/runs/{run_id}/attempts/{down['id']}/log").json()["content"]
     assert "upstream-token-9f3" not in content
-    assert "does not forward output" in content
+    assert "does not forward output" not in content
+    up = next(row for row in body["attempts"] if row["node_id"] == "up")
+    up_log = client.get(f"/runs/{run_id}/attempts/{up['id']}/log").json()["content"]
+    assert "pass_output_to_downstream is true" in up_log
+    assert "xcom pushed none" in up_log
+
+
+def test_pass_output_false_does_not_publish_xcom(client):
+    dag_id = _version(
+        client,
+        "xcom-off",
+        {
+            "nodes": [
+                {
+                    "id": "up",
+                    "operator": "bash",
+                    "config": {
+                        "command": """printf '%s\n' 'XCOM {"token":"secret-token-zz"}'"""
+                    },
+                },
+                {
+                    "id": "down",
+                    "operator": "bash",
+                    "config": {"command": "echo {{ xcom.up.token }}"},
+                },
+            ],
+            "edges": [{"source": "up", "target": "down"}],
+        },
+    )
+    run_id = _trigger(client, dag_id)["id"]
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "failed"
+    by_node = {row["node_id"]: row for row in body["attempts"]}
+    assert by_node["up"]["status"] == "success"
+    assert by_node["down"]["status"] == "failed"
+    up_log = client.get(f"/runs/{run_id}/attempts/{by_node['up']['id']}/log").json()["content"]
+    down_log = client.get(f"/runs/{run_id}/attempts/{by_node['down']['id']}/log").json()["content"]
+    assert "pass_output_to_downstream is false" in up_log
+    assert "xcom pushed" not in up_log
+    assert "xcom missing: up.token" in down_log
+    assert "secret-token-zz" not in down_log
+
+
+def test_pass_output_true_pushes_keys_for_a_direct_child(client):
+    dag_id = _version(
+        client,
+        "xcom-on",
+        {
+            "nodes": [
+                {
+                    "id": "up",
+                    "operator": "bash",
+                    "pass_output_to_downstream": True,
+                    "config": {
+                        "command": """printf '%s\n' 'XCOM {"token":"secret-token-zz","n":3}'"""
+                    },
+                },
+                {
+                    "id": "down",
+                    "operator": "bash",
+                    "config": {"command": "echo got-{{ xcom.up.token }}-{{ xcom.up.n }}"},
+                },
+                {
+                    "id": "py",
+                    "operator": "python",
+                    "config": {"code": "print('py-{{ xcom.up.token }}')"},
+                },
+            ],
+            "edges": [
+                {"source": "up", "target": "down"},
+                {"source": "up", "target": "py"},
+            ],
+        },
+    )
+    run_id = _trigger(client, dag_id)["id"]
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success"
+    by_node = {row["node_id"]: row for row in body["attempts"]}
+    assert by_node["down"]["status"] == "success"
+    assert by_node["py"]["status"] == "success"
+    up_log = client.get(f"/runs/{run_id}/attempts/{by_node['up']['id']}/log").json()["content"]
+    down_log = client.get(f"/runs/{run_id}/attempts/{by_node['down']['id']}/log").json()["content"]
+    py_log = client.get(f"/runs/{run_id}/attempts/{by_node['py']['id']}/log").json()["content"]
+    pushed = [line for line in up_log.splitlines() if line.startswith("xcom pushed")]
+    assert pushed == ["xcom pushed n,token"]
+    assert "secret-token-zz" not in pushed[0]
+    assert "got-secret-token-zz-3" in down_log
+    assert "py-secret-token-zz" in py_log
+
+
+def test_xcom_value_is_not_copied_into_the_environment(client):
+    dag_id = _version(
+        client,
+        "xcom-env",
+        {
+            "nodes": [
+                {
+                    "id": "up",
+                    "operator": "bash",
+                    "pass_output_to_downstream": True,
+                    "config": {
+                        "command": """printf '%s\n' 'XCOM {"token":"secret-token-zz"}'"""
+                    },
+                },
+                {"id": "down", "operator": "bash", "config": {"command": "env"}},
+            ],
+            "edges": [{"source": "up", "target": "down"}],
+        },
+    )
+    run_id = _trigger(client, dag_id)["id"]
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success"
+    down = next(row for row in body["attempts"] if row["node_id"] == "down")
+    content = client.get(f"/runs/{run_id}/attempts/{down['id']}/log").json()["content"]
+    assert "secret-token-zz" not in content
+
+
+def test_xcom_missing_key_and_invalid_json_fail_the_attempt(client, tmp_path):
+    marker = tmp_path / "should-not-exist"
+    dag_id = _version(
+        client,
+        "xcom-bad",
+        {
+            "nodes": [
+                {
+                    "id": "up",
+                    "operator": "bash",
+                    "pass_output_to_downstream": True,
+                    "config": {"command": "echo 'XCOM nope'"},
+                },
+                {
+                    "id": "down",
+                    "operator": "bash",
+                    "config": {"command": f"echo ran > {marker}"},
+                },
+            ],
+            "edges": [{"source": "up", "target": "down"}],
+        },
+    )
+    run_id = _trigger(client, dag_id)["id"]
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "failed"
+    by_node = {row["node_id"]: row for row in body["attempts"]}
+    assert by_node["up"]["status"] == "failed"
+    assert by_node["down"]["status"] == "cancelled"
+    assert marker.exists() is False
+    up_log = client.get(f"/runs/{run_id}/attempts/{by_node['up']['id']}/log").json()["content"]
+    assert "xcom json is invalid" in up_log
+
+    dag_id = _version(
+        client,
+        "xcom-miss",
+        {
+            "nodes": [
+                {
+                    "id": "up",
+                    "operator": "bash",
+                    "pass_output_to_downstream": True,
+                    "config": {
+                        "command": """printf '%s\n' 'XCOM {"token":"secret-token-zz"}'"""
+                    },
+                },
+                {
+                    "id": "down",
+                    "operator": "bash",
+                    "config": {"command": "echo {{ xcom.up.other }}"},
+                },
+            ],
+            "edges": [{"source": "up", "target": "down"}],
+        },
+    )
+    run_id = _trigger(client, dag_id)["id"]
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "failed"
+    down = next(row for row in body["attempts"] if row["node_id"] == "down")
+    down_log = client.get(f"/runs/{run_id}/attempts/{down['id']}/log").json()["content"]
+    assert "xcom missing: up.other" in down_log
+    assert "secret-token-zz" not in down_log
+
+    dag_id = _version(
+        client,
+        "xcom-grand",
+        {
+            "nodes": [
+                {
+                    "id": "up",
+                    "operator": "bash",
+                    "pass_output_to_downstream": True,
+                    "config": {
+                        "command": """printf '%s\n' 'XCOM {"token":"secret-token-zz"}'"""
+                    },
+                },
+                {"id": "mid", "operator": "bash", "config": {"command": "echo mid"}},
+                {
+                    "id": "late",
+                    "operator": "bash",
+                    "config": {"command": "echo {{ xcom.up.token }}"},
+                },
+            ],
+            "edges": [
+                {"source": "up", "target": "mid"},
+                {"source": "mid", "target": "late"},
+            ],
+        },
+    )
+    run_id = _trigger(client, dag_id)["id"]
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "failed"
+    late = next(row for row in body["attempts"] if row["node_id"] == "late")
+    late_log = client.get(f"/runs/{run_id}/attempts/{late['id']}/log").json()["content"]
+    assert "xcom upstream is not a direct parent: up" in late_log
+    assert "secret-token-zz" not in late_log
 
 
 def test_empty_graph_stays_running_until_complete(client):

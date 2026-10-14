@@ -40,7 +40,7 @@ def run_ssh(
     who = launch.username or ""
     target = f"{who}@{launch.hostname}" if who else launch.hostname
     append_log(log_path, f"ssh {target}:{launch.port}")
-    append_log(log_path, f"$ {command}")
+    append_log(log_path, "\n".join(f"$ {line}" for line in command.splitlines() or [""]))
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("ab") as handle:
         try:

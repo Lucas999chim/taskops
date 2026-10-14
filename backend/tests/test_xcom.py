@@ -1,0 +1,95 @@
+"""Per-run XCom parse and placeholder rules."""
+
+from app.services.xcom import XcomError, parse_xcom_log, render_templates
+
+
+def test_parse_merges_objects_and_coerces_scalars():
+    text = "\n".join(
+        [
+            "$ echo hello",
+            "hello",
+            'XCOM {"token": "secret-token-zz", "ok": true, "n": 3}',
+            'XCOM {"n": 4}',
+            "exit 0",
+        ]
+    )
+    assert parse_xcom_log(text) == {"token": "secret-token-zz", "ok": "true", "n": "4"}
+
+
+def test_parse_rejects_invalid_json_objects_and_size():
+    try:
+        parse_xcom_log("XCOM nope")
+    except XcomError as exc:
+        assert exc.reason == "xcom json is invalid"
+    else:
+        raise AssertionError("invalid json should fail")
+
+    try:
+        parse_xcom_log('XCOM ["a"]')
+    except XcomError as exc:
+        assert exc.reason == "xcom json must be an object"
+    else:
+        raise AssertionError("array should fail")
+
+    try:
+        parse_xcom_log('XCOM {"bad-key": "x"}')
+    except XcomError as exc:
+        assert exc.reason == "xcom key is invalid"
+    else:
+        raise AssertionError("bad key should fail")
+
+    try:
+        parse_xcom_log('XCOM {"token": "' + ("x" * 4097) + '"}')
+    except XcomError as exc:
+        assert exc.reason == "xcom value is too large: token"
+    else:
+        raise AssertionError("oversize value should fail")
+
+    keys = ", ".join(f'"k{i}": "v"' for i in range(33))
+    try:
+        parse_xcom_log("XCOM {" + keys + "}")
+    except XcomError as exc:
+        assert exc.reason == "xcom has too many keys"
+    else:
+        raise AssertionError("too many keys should fail")
+
+
+def test_render_replaces_command_code_and_sql_from_direct_parents():
+    rendered = render_templates(
+        {
+            "command": "echo {{ xcom.up.token }}",
+            "code": "print('{{ xcom.up.n }}')",
+            "sql": "SELECT '{{ xcom.up.token }}'",
+            "env": {"TOKEN": "stay"},
+        },
+        parents={"up"},
+        xcom={"up": {"token": "secret-token-zz", "n": "3"}},
+    )
+    assert rendered["command"] == "echo secret-token-zz"
+    assert rendered["code"] == "print('3')"
+    assert rendered["sql"] == "SELECT 'secret-token-zz'"
+    assert rendered["env"] == {"TOKEN": "stay"}
+
+
+def test_render_rejects_a_missing_key_and_a_non_parent():
+    try:
+        render_templates(
+            {"command": "echo {{ xcom.up.missing }}"},
+            parents={"up"},
+            xcom={"up": {"token": "secret-token-zz"}},
+        )
+    except XcomError as exc:
+        assert exc.reason == "xcom missing: up.missing"
+    else:
+        raise AssertionError("missing key should fail")
+
+    try:
+        render_templates(
+            {"command": "echo {{ xcom.up.token }}"},
+            parents={"other"},
+            xcom={"up": {"token": "secret-token-zz"}},
+        )
+    except XcomError as exc:
+        assert exc.reason == "xcom upstream is not a direct parent: up"
+    else:
+        raise AssertionError("non-parent should fail")

@@ -265,14 +265,17 @@ PY
 
 ---
 
-### UC-10 pass_output_to_downstream 默认 false ✅ / 🚧
+### UC-10 pass_output_to_downstream ✅
+
+值只在这一次 run 里。上游成功且开关为 true 时，打印 `XCOM {"键": "值"}`（值为字符串、布尔或数字）。直接下游在 `command`、`code` 或 `sql` 里写 `{{ xcom.<节点id>.<键> }}`。普通 stdout 不进入 env 或 stdin。缺键、非直接上游、非法 JSON、超长或超过 32 个键时，该 attempt 失败，日志写明原因。
 
 | # | 操作 | 期望 |
 |---|---|---|
 | 1 | B4 断言 | `DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM is False` |
-| 2 | `/tasks` Stub / `/tasks/demo/design` Alert | 文案写明默认关闭 |
-
-🚧 建两节点边；上游产出；默认 false 时下游拿不到；改 true 后可拿。
+| 2 | 设计器节点开关说明 | 写明默认关闭，以及打开后按上面的键值方式传递 |
+| 3 | 两节点边；上游打印 `XCOM {"token":"..."}`；下游 `echo {{ xcom.up.token }}`；开关 false | 下游日志没有该值，并有 `xcom missing: up.token` |
+| 4 | 同上，上游开关 true | 下游读到该键；上游日志有 `xcom pushed token`（这一行只有键名） |
+| 5 | 上游 `echo` 普通文本，开关 true，下游 `cat` 或 `env` | 下游日志没有那段文本 |
 
 ---
 

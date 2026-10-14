@@ -129,7 +129,7 @@ export function OperatorConfigForm({
         />
       </div>
       <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
-        默认关闭。打开后也只记在版本里，当前执行不会把输出传给下游。
+        {`默认关闭。打开后，该节点成功时把日志里的 XCOM {"键":"值"} 收成键值；直接下游在 command、code、sql 中用 {{ xcom.节点id.键 }} 读取。`}
       </Typography.Paragraph>
       <Button danger onClick={onDelete}>
         删除节点
