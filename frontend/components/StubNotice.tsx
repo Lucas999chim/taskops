@@ -9,7 +9,7 @@ export function StubNotice({ children }: { children: ReactNode }) {
       type="info"
       showIcon
       style={{ marginBottom: 16 }}
-      title="骨架页面"
+      title="Scaffold page"
       description={children}
     />
   );
