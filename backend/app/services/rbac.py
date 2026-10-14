@@ -5,7 +5,7 @@ operator may also trigger a published task and cancel or clear their own runs.
 developer may configure tasks, data sources, and hosts, and publish versions.
 developer does not manage another user's runs.
 admin may manage role mappings, cancel or clear any run, and read every audit.
-Audit rows stay append-only for every role.
+Business writes stay append-only. Only admin may purge audit rows.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     "read_audit": frozenset({"viewer", "operator", "developer", "admin"}),
     "manage_roles": frozenset({"admin"}),
     "complete_run": frozenset({"admin"}),
+    "purge_audit": frozenset({"admin"}),
 }
 
 _ROLE_ORDER = ("admin", "developer", "operator", "viewer")
