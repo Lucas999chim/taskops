@@ -193,6 +193,7 @@ def init_db() -> None:
             _ensure_version_archived(connection)
             _ensure_run_debug(connection)
             _ensure_run_try_node(connection)
+            _ensure_run_dry_run(connection)
             connection.execute(text(_AUDIT_UPDATE_TRIGGER))
             _ensure_audit_purge_guard(connection)
             connection.execute(text(_ATTEMPT_GUARD_SQL))
@@ -318,3 +319,11 @@ def _ensure_run_try_node(connection: Connection) -> None:
     if columns is None or "try_node_id" in columns:
         return
     connection.execute(text("ALTER TABLE runs ADD COLUMN try_node_id VARCHAR(255)"))
+
+
+def _ensure_run_dry_run(connection: Connection) -> None:
+    """Add ``runs.dry_run`` on databases created before developer dry-run."""
+    columns = _table_columns(connection, "runs")
+    if columns is None or "dry_run" in columns:
+        return
+    connection.execute(text("ALTER TABLE runs ADD COLUMN dry_run BOOLEAN NOT NULL DEFAULT 0"))

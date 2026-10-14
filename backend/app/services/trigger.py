@@ -81,6 +81,39 @@ def debug_dag(
         return payload
 
 
+def dry_run_dag(
+    *,
+    dag_id: int,
+    triggered_by: str,
+    definition: dict | None = None,
+    dag_version_id: int | None = None,
+) -> dict:
+    """Queue a dry-run. The worker checks the graph and does not execute operators.
+
+    Version choice matches debug: an explicit ``dag_version_id``, otherwise a
+    ``definition`` snapshot, otherwise the latest published non-archived
+    version. The run is marked ``dry_run`` and stays on the debug path so it
+    does not hold ``single_run`` or enter formal history.
+    """
+    if dag_version_id is None and definition is not None and is_empty_graph(definition):
+        raise EmptyGraph()
+    with immediate_transaction() as tx:
+        dag = tx.session.get(Dag, dag_id)
+        if dag is None:
+            raise DagNotFound(dag_id)
+        version = _debug_version(tx.session, dag.id, definition, dag_version_id)
+        payload = _queue_run(
+            tx.session,
+            dag,
+            version,
+            triggered_by,
+            debug=True,
+            dry_run=True,
+        )
+        tx.commit()
+        return payload
+
+
 def try_run_node(
     *,
     dag_id: int,
@@ -255,6 +288,7 @@ def _queue_run(
     debug: bool,
     try_node_id: str | None = None,
     source_version_id: int | None = None,
+    dry_run: bool = False,
 ) -> dict:
     run = Run(
         dag_id=dag.id,
@@ -264,6 +298,7 @@ def _queue_run(
         created_at=utcnow(),
         debug=debug,
         try_node_id=try_node_id,
+        dry_run=dry_run,
     )
     session.add(run)
     session.flush()
@@ -289,6 +324,8 @@ def _queue_run(
     }
     if debug:
         detail["debug"] = True
+    if dry_run:
+        detail["dry_run"] = True
     if try_node_id is not None:
         detail["try_run"] = True
         detail["node_id"] = try_node_id
@@ -311,6 +348,7 @@ def _active_holder(session: Session, dag_id: int) -> Run | None:
         .where(
             Run.dag_id == dag_id,
             Run.debug.is_(False),
+            Run.dry_run.is_(False),
             Run.status.in_(tuple(ACTIVE_STATUSES)),
         )
         .order_by(Run.id.asc())

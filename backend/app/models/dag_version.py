@@ -51,7 +51,7 @@ class DagVersion(Base):
         server_default="1",
     )
     # Archived versions stay stored and are not selectable for formal, debug,
-    # or try-run. This slice does not add an archive action.
+    # try-run, or dry-run. This slice does not add an archive action.
     archived: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,
