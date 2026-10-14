@@ -1,5 +1,9 @@
 "use client";
 
+import { Forbidden } from "@/components/Forbidden";
+import { useSession } from "@/components/SessionGate";
+import { apiFetch } from "@/lib/api";
+import { canMutateRun } from "@/lib/session";
 import { useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -20,7 +24,6 @@ import type { TableColumnsType } from "antd";
 import Link from "next/link";
 
 const CLEAR_CONFIRM_TEXT = "我知晓无自动回滚，确认";
-const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8765";
 
 const REASON_TEXT: Record<string, string> = {
   clear_refused_while_queued_or_running: "状态为 queued 或 running，Clear 已拒绝。",
@@ -64,8 +67,10 @@ function StatusTag({ status }: { status: string }) {
 
 export function RunDetailView({ runId }: { runId: string }) {
   const { message, modal } = App.useApp();
+  const { me } = useSession();
   const { token } = theme.useToken();
   const [run, setRun] = useState<RunBody | null>(null);
+  const [forbidden, setForbidden] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [logAttemptId, setLogAttemptId] = useState<number | null>(null);
@@ -85,14 +90,21 @@ export function RunDetailView({ runId }: { runId: string }) {
 
     async function load() {
       try {
-        const response = await fetch(`${apiBase}/runs/${runId}`, { signal: controller.signal });
+        const response = await apiFetch(`/runs/${runId}`, { signal: controller.signal });
         const body = await response.json().catch(() => null);
         if (stopped) return;
         if (!response.ok) {
           setRun(null);
+          if (response.status === 403) {
+            setForbidden(true);
+            setLoadError(null);
+            return;
+          }
+          setForbidden(false);
           setLoadError(explainFailure(body, response.status));
           return;
         }
+        setForbidden(false);
         const next = body as RunBody;
         setRun(next);
         setLoadError(null);
@@ -131,8 +143,7 @@ export function RunDetailView({ runId }: { runId: string }) {
 
     async function pull() {
       try {
-        const response = await fetch(
-          `${apiBase}/runs/${runId}/attempts/${attemptId}/log?offset=${offset}`,
+        const response = await apiFetch(`/runs/${runId}/attempts/${attemptId}/log?offset=${offset}`,
           { signal: controller.signal },
         );
         const body: unknown = await response.json().catch(() => null);
@@ -232,13 +243,16 @@ export function RunDetailView({ runId }: { runId: string }) {
   ];
 
   const clearBlocked = run?.status === "queued" || run?.status === "running";
+  const allowClear = Boolean(
+    me && run && canMutateRun(me.role, me.username, run.triggered_by),
+  );
   const taskLabel = run ? `任务 ${run.dag_id}` : "任务";
   const taskHref = run ? `/tasks/${run.dag_id}` : "/tasks";
   const attempts = run?.attempts ?? [];
   const logEmpty = !logLoading && !logError && logText === "";
 
   async function performClear() {
-    const response = await fetch(`${apiBase}/runs/${runId}/clear`, {
+    const response = await apiFetch(`/runs/${runId}/clear`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ confirm_text: CLEAR_CONFIRM_TEXT, cascade: true }),
@@ -264,6 +278,8 @@ export function RunDetailView({ runId }: { runId: string }) {
       onOk: () => performClear(),
     });
   }
+
+  if (forbidden) return <Forbidden />;
 
   return (
     <>
@@ -295,9 +311,11 @@ export function RunDetailView({ runId }: { runId: string }) {
         </Space>
         <Space size={12}>
           <Button onClick={() => openLog(attempts.at(-1)?.id ?? null)}>查看日志</Button>
-          <Button danger type="primary" disabled={clearBlocked} onClick={confirmClear}>
-            Clear
-          </Button>
+          {allowClear ? (
+            <Button danger type="primary" disabled={clearBlocked} onClick={confirmClear}>
+              Clear
+            </Button>
+          ) : null}
         </Space>
       </div>
       {loadError ? (

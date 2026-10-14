@@ -22,9 +22,7 @@ class DagVersionCreate(BaseModel):
 
 
 class TriggerCreate(BaseModel):
-    # Optional caller label. Omitted or blank means the API uses
-    # TRIGGER_ACTOR, a pre-login placeholder. This is not an authenticated
-    # user and not a role assignment.
+    # Ignored. The stored actor is the logged-in user.
     triggered_by: str | None = Field(default=None, max_length=255)
 
     @field_validator("triggered_by")
@@ -57,6 +55,16 @@ class HostCreate(BaseModel):
     # Accepted on write, encrypted before insert, never returned.
     password: str | None = Field(default=None, max_length=8192)
     private_key: str | None = Field(default=None, max_length=65536)
+
+
+class LoginCreate(BaseModel):
+    username: str = Field(min_length=1, max_length=255)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class RoleMappingCreate(BaseModel):
+    ldap_group: str = Field(min_length=1, max_length=512)
+    role: Literal["viewer", "operator", "developer", "admin"]
 
 
 class ClearCreate(BaseModel):

@@ -43,6 +43,10 @@ def main() -> None:
     sys.path.insert(0, str(root))
     database = Path(tempfile.mkdtemp()) / "exercise_clear.db"
     os.environ["DATABASE_URL"] = f"sqlite:///{database}"
+    os.environ["SECRET_KEY"] = "exercise-secret"
+    os.environ["LOCAL_ADMIN_USERNAME"] = "local-admin"
+    os.environ["LOCAL_ADMIN_PASSWORD"] = "exercise-password"
+    os.environ["LDAP_URL"] = ""
 
     from fastapi.testclient import TestClient
 
@@ -55,6 +59,13 @@ def main() -> None:
     reset_engine()
 
     with TestClient(app) as client:
+        logged_in = client.post(
+            "/auth/login",
+            json={"username": "local-admin", "password": "exercise-password"},
+        )
+        _expect(logged_in, 200)
+        client.headers["Authorization"] = f"Bearer {logged_in.json()['token']}"
+
         run_id, dag_id = _finished_run(client, "chain", CHAIN, claim_next_job)
         print(f"finished run {run_id} on dag {dag_id}")
 
@@ -69,10 +80,7 @@ def main() -> None:
             json={"definition": {"nodes": [], "edges": []}},
         )
         _expect(held_version, 201)
-        queued = client.post(
-            f"/dags/{held.json()['id']}/trigger",
-            json={"triggered_by": "ada"},
-        )
+        queued = client.post(f"/dags/{held.json()['id']}/trigger", json={})
         _expect(queued, 201)
         blocked = _clear(client, queued.json()["id"])
         _expect(blocked, 409)
@@ -142,7 +150,7 @@ def _finished_run(client, name: str, definition: dict, claim_next_job) -> tuple[
     dag_id = created.json()["id"]
     version = client.post(f"/dags/{dag_id}/versions", json={"definition": definition})
     _expect(version, 201)
-    triggered = client.post(f"/dags/{dag_id}/trigger", json={"triggered_by": "ada"})
+    triggered = client.post(f"/dags/{dag_id}/trigger", json={})
     _expect(triggered, 201)
     run_id = triggered.json()["id"]
     if claim_next_job() != run_id:
@@ -153,7 +161,7 @@ def _finished_run(client, name: str, definition: dict, claim_next_job) -> tuple[
 
 
 def _clear(client, run_id: int, **overrides):
-    body = {"confirm_text": CONFIRM, "actor": "ada"}
+    body = {"confirm_text": CONFIRM}
     body.update(overrides)
     return client.post(f"/runs/{run_id}/clear", json=body)
 

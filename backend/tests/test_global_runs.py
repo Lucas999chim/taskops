@@ -30,7 +30,7 @@ def test_global_runs_are_newest_first_across_tasks(client):
     assert rows[0]["dag_id"] == beta
     assert rows[0]["dag_name"] == "beta"
     assert rows[0]["status"] == "queued"
-    assert rows[0]["triggered_by"] == "grace"
+    assert rows[0]["triggered_by"] == "local-admin"
     assert rows[1]["dag_name"] == "alpha"
     assert "attempts" not in rows[0]
     assert rows[0]["id"] == client.get(f"/runs/{rows[0]['id']}").json()["id"]

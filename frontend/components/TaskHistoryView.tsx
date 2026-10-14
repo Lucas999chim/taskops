@@ -1,5 +1,6 @@
 "use client";
 
+import { apiFetch } from "@/lib/api";
 import { ReloadOutlined } from "@ant-design/icons";
 import { Alert, Breadcrumb, Button, Empty, Space, Table, Tag, Typography } from "antd";
 import type { TableColumnsType } from "antd";
@@ -7,7 +8,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
-const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8765";
 
 const STATUS_COLOR: Record<string, string> = {
   queued: "default",
@@ -43,8 +43,8 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
     setError(null);
     try {
       const [taskResponse, runsResponse] = await Promise.all([
-        fetch(`${apiBase}/dags/${taskId}`),
-        fetch(`${apiBase}/dags/${taskId}/runs`),
+        apiFetch(`/dags/${taskId}`),
+        apiFetch(`/dags/${taskId}/runs`),
       ]);
       const taskBody: unknown = await taskResponse.json().catch(() => null);
       const runsBody: unknown = await runsResponse.json().catch(() => null);
