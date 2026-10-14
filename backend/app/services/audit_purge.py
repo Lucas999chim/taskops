@@ -1,9 +1,9 @@
 """Admin-only audit cleanup.
 
 Business writes stay append-only. ORM events and the SQLite triggers still
-reject UPDATE and DELETE. This module drops only the delete trigger for the
-current transaction, deletes the chosen rows, and creates the trigger again
-before the transaction ends.
+reject UPDATE and DELETE. This module sets ``audit_purge_guard.flag`` for the
+current transaction so the delete trigger allows that statement, then clears
+the flag before the transaction ends.
 """
 
 from __future__ import annotations
@@ -15,15 +15,8 @@ from sqlalchemy.orm import Session
 
 from app.models.audit import Audit
 
-_DROP_DELETE_TRIGGER = "DROP TRIGGER IF EXISTS audits_no_delete"
-
-_CREATE_DELETE_TRIGGER = """
-CREATE TRIGGER IF NOT EXISTS audits_no_delete
-BEFORE DELETE ON audits
-BEGIN
-    SELECT RAISE(ABORT, 'audit is append-only');
-END
-"""
+_GUARD_ON = "UPDATE audit_purge_guard SET flag = 1 WHERE id = 1"
+_GUARD_OFF = "UPDATE audit_purge_guard SET flag = 0 WHERE id = 1"
 
 
 def delete_audit_rows(
@@ -35,8 +28,7 @@ def delete_audit_rows(
     """Delete one row, or every row strictly older than ``before``."""
     if audit_id is None and before is None:
         raise ValueError("audit purge needs an id or a cutoff")
-    connection = session.connection()
-    connection.execute(text(_DROP_DELETE_TRIGGER))
+    session.execute(text(_GUARD_ON))
     try:
         statement = delete(Audit)
         if audit_id is not None:
@@ -44,9 +36,10 @@ def delete_audit_rows(
         if before is not None:
             statement = statement.where(Audit.created_at < _naive_utc(before))
         result = session.execute(statement)
-        return int(result.rowcount or 0)
+        count = result.rowcount
+        return count if count is not None and count > 0 else 0
     finally:
-        connection.execute(text(_CREATE_DELETE_TRIGGER))
+        session.execute(text(_GUARD_OFF))
 
 
 def _naive_utc(value: datetime) -> datetime:
