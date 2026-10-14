@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     operator_timeout_seconds: float = 60
     # 锁定：全系统只有一个本地管理员，其余身份走 LDAP。此处不实现登录。
     local_admin_username: str = "admin"
+    # Caller label stored when a trigger omits triggered_by.
+    # Temporary pre-login placeholder. Not an authenticated user and not a role.
+    trigger_actor: str = "pre-auth"
 
     def cors_origin_list(self) -> list[str]:
         return [item.strip() for item in self.cors_origins.split(",") if item.strip()]

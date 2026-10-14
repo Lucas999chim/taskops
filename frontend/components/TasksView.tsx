@@ -1,12 +1,15 @@
 "use client";
 
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Empty, Input, Space, Table, Tag, Typography } from "antd";
+import { Alert, App, Button, Empty, Input, Modal, Space, Table, Tag, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8765";
+
+// Temporary caller label until login exists. Not an authenticated user.
+const PRE_AUTH_TRIGGER_ACTOR = process.env.NEXT_PUBLIC_TRIGGERED_BY?.trim() || "pre-auth";
 
 const STATUS_COLOR: Record<string, string> = {
   queued: "default",
@@ -36,6 +39,9 @@ export function TasksView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [triggeringId, setTriggeringId] = useState<number | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createName, setCreateName] = useState("");
+  const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -75,7 +81,7 @@ export function TasksView() {
       const response = await fetch(`${apiBase}/dags/${taskId}/trigger`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ triggered_by: "developer" }),
+        body: JSON.stringify({ triggered_by: PRE_AUTH_TRIGGER_ACTOR }),
       });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
@@ -92,6 +98,54 @@ export function TasksView() {
       message.error(cause instanceof Error ? cause.message : "请求失败");
     } finally {
       setTriggeringId(null);
+    }
+  }
+
+  async function createTask() {
+    if (creating) return;
+    const name = createName.trim();
+    if (!name) {
+      message.error("请填写任务名称");
+      return;
+    }
+    setCreating(true);
+    try {
+      const response = await fetch(`${apiBase}/dags`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      const taskId =
+        body && typeof body === "object" && "id" in body && typeof body.id === "number"
+          ? body.id
+          : null;
+      if (taskId !== null) {
+        const version = await fetch(`${apiBase}/dags/${taskId}/versions`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ definition: { nodes: [], edges: [] } }),
+        });
+        if (!version.ok) {
+          const versionBody: unknown = await version.json().catch(() => null);
+          message.warning(`任务已创建，但还没有版本：${explain(versionBody, version.status)}`);
+        } else {
+          message.success("已创建任务");
+        }
+      } else {
+        message.success("已创建任务");
+      }
+      setCreateOpen(false);
+      setCreateName("");
+      await load();
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "请求失败");
+    } finally {
+      setCreating(false);
     }
   }
 
@@ -172,7 +226,13 @@ export function TasksView() {
         >
           任务
         </Typography.Title>
-        <Button type="primary" onClick={() => message.info("即将支持")}>
+        <Button
+          type="primary"
+          onClick={() => {
+            setCreateName("");
+            setCreateOpen(true);
+          }}
+        >
           新建任务
         </Button>
       </div>
@@ -236,6 +296,26 @@ export function TasksView() {
           }}
         />
       </div>
+      <Modal
+        title="新建任务"
+        open={createOpen}
+        okText="创建"
+        cancelText="取消"
+        confirmLoading={creating}
+        onCancel={() => {
+          if (!creating) setCreateOpen(false);
+        }}
+        onOk={() => void createTask()}
+      >
+        <Input
+          autoFocus
+          placeholder="任务名称"
+          maxLength={255}
+          value={createName}
+          onChange={(event) => setCreateName(event.target.value)}
+          onPressEnter={() => void createTask()}
+        />
+      </Modal>
     </>
   );
 }
