@@ -75,7 +75,7 @@ Each poll claims at most one `queued` run and moves that run and its current att
 
 That claim is the worker job-claim lock. It is not the API `single_run` lock: the worker does not return 409 and does not write `trigger_rejected`.
 
-An empty graph has no operator work, so the claimed run stays `running` until `POST /runs/{id}/complete` or `POST /runs/{id}/cancel`. `pass_output_to_downstream` defaults to false. When the dag flag or the node flag is true, a successful node publishes log lines that start with `XCOM ` and are a JSON object. A direct downstream node reads one key with `{{ xcom.<node_id>.<key> }}` inside `command`, `code`, or `sql`. See [XCom](#xcom).
+An empty graph cannot be published, and a run whose graph has no nodes fails instead of staying `running`. A node with `"operator": "start"` succeeds immediately and runs first when it has no upstream. `pass_output_to_downstream` defaults to false. When the dag flag or the node flag is true, a successful node publishes log lines that start with `XCOM ` and are a JSON object. A direct downstream node reads one key with `{{ xcom.<node_id>.<key> }}` inside `command`, `code`, or `sql`. See [XCom](#xcom).
 
 Cancel while a node is running kills the bash, python, ssh, or timedelta process group. A running `sql_execute` is interrupted on a best-effort, session-level basis.
 
@@ -174,7 +174,7 @@ curl -s -X POST http://127.0.0.1:8765/dags \
 curl -s -X POST http://127.0.0.1:8765/dags/1/versions \
   -H "authorization: Bearer $TOKEN" \
   -H 'content-type: application/json' \
-  -d '{"definition":{"nodes":[],"edges":[]}}'
+  -d '{"definition":{"nodes":[{"id":"n","operator":"bash","config":{"command":"echo hello"}}],"edges":[]}}'
 
 curl -s -X POST http://127.0.0.1:8765/dags/1/trigger \
   -H "authorization: Bearer $TOKEN" \
@@ -188,19 +188,17 @@ curl -s -o /tmp/conflict.json -w '%{http_code}\n' \
   -d '{}'
 ```
 
-The second trigger prints `409`. `/tmp/conflict.json` has the holder. Then:
+The second trigger prints `409`. `/tmp/conflict.json` has the holder. `POST /dags/1/versions` with `{"nodes":[],"edges":[]}` returns `400` and `empty graph cannot be published`. A task with no published version returns `400` and `task is unpublished` from `POST /dags/{id}/trigger`. Then:
 
 ```bash
 python -m app.worker --once
-curl -s -X POST http://127.0.0.1:8765/runs/1/complete \
-  -H "authorization: Bearer $TOKEN" \
-  -H 'content-type: application/json' \
-  -d '{"status":"success"}'
 curl -s http://127.0.0.1:8765/audits \
   -H "authorization: Bearer $TOKEN"
 ```
 
-The worker moves run 1 to `running`. Complete moves it to `success`. A later trigger is accepted. `GET /audits` includes `trigger_rejected` from the conflict. There is no update or delete route for audits.
+The worker runs the bash node and moves run 1 to `success`. A later trigger is accepted. `GET /audits` includes `trigger_rejected` from the conflict. There is no update or delete route for audits.
+
+`POST /dags/{id}/debug` with a definition queues a debug run and does not publish that definition. Debug runs are omitted from `GET /runs` and `GET /dags/{id}/runs`. `GET /dags/{id}/debug-runs` lists them.
 
 Clear that finished run, cascading downstream by default:
 
@@ -211,7 +209,7 @@ curl -s -X POST http://127.0.0.1:8765/runs/1/clear \
   -d '{"confirm_text":"我知晓无自动回滚，确认","cascade":true}'
 ```
 
-The response keeps run id 1 and moves it back to `queued`. With the empty version above, the original attempt stays read-only at `success` and a new queued attempt is appended on the same run. A version that has nodes re-attempts those nodes in topological order; `{"cascade":false}` re-attempts only the roots. A version whose edges cycle responds `400` with `downstream_traversal_failed`, writes `clear_rejected`, and does not change the run.
+The response keeps run id 1 and moves it back to `queued`. A version that has nodes re-attempts those nodes in topological order; `{"cascade":false}` re-attempts only the roots. A version whose edges cycle responds `400` with `downstream_traversal_failed`, writes `clear_rejected`, and does not change the run.
 
 ## Operators
 

@@ -20,6 +20,21 @@ export function OperatorConfigForm({
     onChange({ ...node.data.config, ...partial }, passOutput);
   }
 
+  if (node.data.operator === "start") {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div>
+          <Typography.Text type="secondary">节点</Typography.Text>
+          <div style={{ fontWeight: 600 }}>{node.id}</div>
+          <Typography.Text type="secondary">开始</Typography.Text>
+        </div>
+        <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
+          编排从开始节点出发。把它连到第一个算子。开始节点本身不执行命令，也不能删除。
+        </Typography.Paragraph>
+      </div>
+    );
+  }
+
   const config = node.data.config;
   const showEnv = node.data.operator === "bash" || node.data.operator === "python";
 

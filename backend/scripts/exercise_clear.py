@@ -77,7 +77,12 @@ def main() -> None:
         _expect(held, 201)
         held_version = client.post(
             f"/dags/{held.json()['id']}/versions",
-            json={"definition": {"nodes": [], "edges": []}},
+            json={
+                "definition": {
+                    "nodes": [{"id": "n", "operator": "bash", "config": {"command": "true"}}],
+                    "edges": [],
+                }
+            },
         )
         _expect(held_version, 201)
         queued = client.post(f"/dags/{held.json()['id']}/trigger", json={})

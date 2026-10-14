@@ -71,7 +71,15 @@ def test_viewer_cannot_trigger_and_unmapped_ldap_is_denied(client):
     dag = client.post("/dags", json={"name": "published"})
     assert dag.status_code == 201, dag.text
     dag_id = dag.json()["id"]
-    version = client.post(f"/dags/{dag_id}/versions", json={"definition": {"nodes": [], "edges": []}})
+    version = client.post(
+        f"/dags/{dag_id}/versions",
+        json={
+            "definition": {
+                "nodes": [{"id": "n", "operator": "bash", "config": {"command": "true"}}],
+                "edges": [],
+            }
+        },
+    )
     assert version.status_code == 201, version.text
 
     set_directory(FakeDirectory({"view": ("secret", ["readers"]), "bob": ("secret", ["strangers"])}))
@@ -108,7 +116,15 @@ def test_admin_mapping_and_developer_cannot_cancel_another_run(client):
 
     dag = client.post("/dags", json={"name": "owned"})
     dag_id = dag.json()["id"]
-    client.post(f"/dags/{dag_id}/versions", json={"definition": {"nodes": [], "edges": []}})
+    client.post(
+        f"/dags/{dag_id}/versions",
+        json={
+            "definition": {
+                "nodes": [{"id": "n", "operator": "bash", "config": {"command": "true"}}],
+                "edges": [],
+            }
+        },
+    )
     triggered = client.post(f"/dags/{dag_id}/trigger", json={})
     assert triggered.status_code == 201, triggered.text
     run_id = triggered.json()["id"]

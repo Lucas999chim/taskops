@@ -298,21 +298,24 @@ def test_dangling_edge_rejects_without_changing_attempts(client):
     assert body["attempts"][0]["read_only"] is False
 
 
-def test_empty_graph_appends_a_run_level_attempt(client):
-    dag_id = _dag(client, "empty", {"nodes": [], "edges": []})
-    finished = _finish(client, dag_id)
-    run_id = finished["id"]
-    cleared = _clear(client, run_id, cascade=False)
-    assert cleared.status_code == 200, cleared.text
-    body = cleared.json()
-    assert body["id"] == run_id
-    assert body["status"] == "queued"
-    assert body["attempts"][0]["read_only"] is True
-    assert body["attempts"][0]["status"] == "success"
-    assert body["attempts"][1]["node_id"] is None
-    assert body["attempts"][1]["attempt_number"] == 2
-    assert body["attempts"][1]["status"] == "queued"
-    assert body["attempts"][1]["read_only"] is False
+def test_empty_graph_cannot_be_published_or_triggered(client):
+    created = client.post("/dags", json={"name": "empty"})
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+    refused = client.post(
+        f"/dags/{dag_id}/versions",
+        json={"definition": {"nodes": [], "edges": []}},
+    )
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == "empty graph cannot be published"
+    start_only = client.post(
+        f"/dags/{dag_id}/versions",
+        json={"definition": {"nodes": [{"id": "start", "operator": "start"}], "edges": []}},
+    )
+    assert start_only.status_code == 400
+    triggered = client.post(f"/dags/{dag_id}/trigger", json={})
+    assert triggered.status_code == 400
+    assert triggered.json()["detail"] == "task is unpublished"
 
 
 @pytest.mark.parametrize("status", ["failed", "cancelled"])

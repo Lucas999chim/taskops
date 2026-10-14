@@ -4,7 +4,7 @@ import { apiFetch } from "@/lib/api";
 import { useSession } from "@/components/SessionGate";
 import { canConfigure, canTrigger } from "@/lib/session";
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Empty, Input, Modal, Space, Table, Tag, Typography } from "antd";
+import { Alert, App, Button, Empty, Input, Modal, Space, Table, Tag, Tooltip, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -25,6 +25,7 @@ type RunSummary = {
 type TaskRow = {
   id: number;
   name: string;
+  published: boolean;
   updated_at: string | null;
   latest_run: RunSummary | null;
 };
@@ -120,25 +121,7 @@ export function TasksView() {
         message.error(explain(body, response.status));
         return;
       }
-      const taskId =
-        body && typeof body === "object" && "id" in body && typeof body.id === "number"
-          ? body.id
-          : null;
-      if (taskId !== null) {
-        const version = await apiFetch(`/dags/${taskId}/versions`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ definition: { nodes: [], edges: [] } }),
-        });
-        if (!version.ok) {
-          const versionBody: unknown = await version.json().catch(() => null);
-          message.warning(`任务已创建，但还没有版本：${explain(versionBody, version.status)}`);
-        } else {
-          message.success("已创建任务");
-        }
-      } else {
-        message.success("已创建任务");
-      }
+      message.success("已创建任务");
       setCreateOpen(false);
       setCreateName("");
       await load();
@@ -163,6 +146,9 @@ export function TasksView() {
           <Link href={`/tasks/${row.id}`} style={{ color: "#2563EB", lineHeight: "22px" }}>
             {name}
           </Link>
+          {row.published ? null : (
+            <Tag style={{ marginLeft: 8 }}>未发布</Tag>
+          )}
           <div style={{ color: "#9CA3AF", fontSize: 12, lineHeight: "20px" }}>{row.id}</div>
         </div>
       ),
@@ -190,15 +176,20 @@ export function TasksView() {
       render: (_value: unknown, row) => (
         <Space size={12}>
           {allowTrigger ? (
-            <Button
-              type="link"
-              size="small"
-              style={{ paddingInline: 0 }}
-              loading={triggeringId === row.id}
-              onClick={() => void triggerRun(row.id)}
-            >
-              运行
-            </Button>
+            <Tooltip title={row.published ? undefined : "尚未发布，只能编辑和调试"}>
+              <span>
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ paddingInline: 0 }}
+                  disabled={!row.published}
+                  loading={triggeringId === row.id}
+                  onClick={() => void triggerRun(row.id)}
+                >
+                  运行
+                </Button>
+              </span>
+            </Tooltip>
           ) : null}
           <Link href={`/tasks/${row.id}`} style={{ color: "#2563EB" }}>
             运行历史
@@ -339,7 +330,13 @@ function explain(body: unknown, status: number): string {
     return `请求失败（${status}）`;
   }
   const detail = (body as { detail: unknown }).detail;
-  if (typeof detail === "string") return detail;
+  if (typeof detail === "string") {
+    if (detail === "task is unpublished") return "任务尚未发布，只能编辑和调试";
+    if (detail === "empty graph cannot be published" || detail === "empty graph") {
+      return "空图不能发布";
+    }
+    return detail;
+  }
   if (detail && typeof detail === "object" && "message" in detail) {
     const record = detail as { message?: unknown; holder?: { run_id?: unknown; status?: unknown } };
     const holder = record.holder;

@@ -40,9 +40,15 @@ class DagNotFound(Exception):
 
 
 class DagVersionMissing(Exception):
+    """No published non-empty version. Formal trigger must not run."""
+
     def __init__(self, dag_id: int) -> None:
         self.dag_id = dag_id
-        super().__init__(f"dag {dag_id} has no version")
+        super().__init__(f"dag {dag_id} is unpublished")
+
+
+class EmptyGraph(Exception):
+    """The definition has no operator nodes. Publish and debug both refuse it."""
 
 
 class ClearRejected(Exception):
