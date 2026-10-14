@@ -35,6 +35,7 @@ export function TasksView() {
   const [tasks, setTasks] = useState<TaskRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [triggeringId, setTriggeringId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -67,6 +68,32 @@ export function TasksView() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [load]);
+
+  async function triggerRun(taskId: number) {
+    setTriggeringId(taskId);
+    try {
+      const response = await fetch(`${apiBase}/dags/${taskId}/trigger`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ triggered_by: "developer" }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      const runId =
+        body && typeof body === "object" && "id" in body && typeof body.id === "number"
+          ? body.id
+          : null;
+      message.success(runId === null ? "已触发运行" : `已触发运行 ${runId}`);
+      await load();
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "请求失败");
+    } finally {
+      setTriggeringId(null);
+    }
+  }
 
   const needle = keyword.trim().toLowerCase();
   const rows = needle
@@ -108,6 +135,15 @@ export function TasksView() {
       key: "actions",
       render: (_value: unknown, row) => (
         <Space size={12}>
+          <Button
+            type="link"
+            size="small"
+            style={{ paddingInline: 0 }}
+            loading={triggeringId === row.id}
+            onClick={() => void triggerRun(row.id)}
+          >
+            运行
+          </Button>
           <Link href={`/tasks/${row.id}`} style={{ color: "#2563EB" }}>
             运行历史
           </Link>
@@ -213,8 +249,19 @@ function formatTime(value: string | null): string {
 }
 
 function explain(body: unknown, status: number): string {
-  if (body && typeof body === "object" && "detail" in body && typeof body.detail === "string") {
-    return body.detail;
+  if (!body || typeof body !== "object" || !("detail" in body)) {
+    return `请求失败（${status}）`;
+  }
+  const detail = (body as { detail: unknown }).detail;
+  if (typeof detail === "string") return detail;
+  if (detail && typeof detail === "object" && "message" in detail) {
+    const record = detail as { message?: unknown; holder?: { run_id?: unknown; status?: unknown } };
+    const holder = record.holder;
+    if (holder && typeof holder.run_id === "number") {
+      const held = typeof holder.status === "string" ? `（${holder.status}）` : "";
+      return `该任务已有运行 ${holder.run_id}${held}，这次触发已拒绝。`;
+    }
+    if (typeof record.message === "string") return record.message;
   }
   return `请求失败（${status}）`;
 }
