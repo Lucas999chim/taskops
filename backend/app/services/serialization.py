@@ -72,6 +72,13 @@ def run_summary_payload(run: Run) -> dict:
     }
 
 
+def run_list_payload(run: Run, dag_name: str) -> dict:
+    """Global run list. Same summary as task history, plus the task name."""
+    payload = run_summary_payload(run)
+    payload["dag_name"] = dag_name
+    return payload
+
+
 def dag_payload(dag: Dag, latest_run: Run | None = None) -> dict:
     return {
         "id": dag.id,
