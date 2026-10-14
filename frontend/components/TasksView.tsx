@@ -201,9 +201,9 @@ export function TasksView() {
           <Link href={`/tasks/${row.id}`} style={{ color: "#2563EB" }}>
             运行历史
           </Link>
-          <Button type="link" size="small" disabled style={{ paddingInline: 0 }}>
+          <Link href={`/tasks/${row.id}/design`} style={{ color: "#2563EB" }}>
             编辑
-          </Button>
+          </Link>
         </Space>
       ),
     },

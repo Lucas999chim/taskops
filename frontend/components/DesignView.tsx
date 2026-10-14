@@ -1,26 +1,257 @@
 "use client";
 
-import { Alert } from "antd";
+import { useCallback, useEffect, useState } from "react";
+import { addEdge, useEdgesState, useNodesState, type Connection, type Edge } from "@xyflow/react";
+import { Alert, App, Breadcrumb, Button, Space, Typography } from "antd";
+import Link from "next/link";
 import { DesignCanvas } from "@/components/DesignCanvas";
-import { PageHeader } from "@/components/PageHeader";
+import { OperatorConfigForm } from "@/components/OperatorConfigForm";
+import { OPERATORS, type OperatorConfig, type OperatorName } from "@/lib/dagDefinition";
+import {
+  definitionFromFlow,
+  edgeId,
+  flowFromDefinition,
+  freshNode,
+  nextNodeId,
+  publishError,
+  type OperatorFlowNode,
+} from "@/lib/dagFlow";
+
+const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8765";
+
+type VersionRow = {
+  id: number;
+  version: number;
+  definition: unknown;
+};
 
 export function DesignView({ dagId }: { dagId: string }) {
+  const { message } = App.useApp();
+  const [taskName, setTaskName] = useState(`任务 ${dagId}`);
+  const [version, setVersion] = useState<number | null>(null);
+  const [nodes, setNodes, onNodesChange] = useNodesState<OperatorFlowNode>([]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [publishing, setPublishing] = useState(false);
+  const [fitToken, setFitToken] = useState(0);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [taskResponse, versionResponse] = await Promise.all([
+        fetch(`${apiBase}/dags/${dagId}`),
+        fetch(`${apiBase}/dags/${dagId}/versions`),
+      ]);
+      const taskBody: unknown = await taskResponse.json().catch(() => null);
+      const versionBody: unknown = await versionResponse.json().catch(() => null);
+      if (!taskResponse.ok) {
+        setError(explain(taskBody, taskResponse.status));
+        return;
+      }
+      if (!versionResponse.ok || !Array.isArray(versionBody)) {
+        setError(explain(versionBody, versionResponse.status));
+        return;
+      }
+      if (taskBody && typeof taskBody === "object" && "name" in taskBody && typeof taskBody.name === "string") {
+        setTaskName(taskBody.name);
+      }
+      const latest = versionBody[0] as VersionRow | undefined;
+      const flow = flowFromDefinition(latest?.definition);
+      setVersion(latest ? latest.version : null);
+      setNodes(flow.nodes);
+      setEdges(flow.edges);
+      setSelectedId(null);
+      setFitToken((value) => value + 1);
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : "请求失败");
+    } finally {
+      setLoading(false);
+    }
+  }, [dagId, setEdges, setNodes]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void load();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [load]);
+
+  function addOperator(operator: OperatorName) {
+    const id = nextNodeId(nodes);
+    const index = Number(id.slice(1));
+    const node = freshNode(operator, Number.isFinite(index) ? index : nodes.length + 1);
+    node.id = id;
+    setNodes((current) => [...current, node]);
+    setSelectedId(id);
+  }
+
+  function onConnect(connection: Connection) {
+    if (!connection.source || !connection.target) return;
+    setEdges((current) =>
+      addEdge(
+        {
+          ...connection,
+          id: edgeId(connection.source ?? "", connection.target ?? ""),
+        },
+        current,
+      ),
+    );
+  }
+
+  function updateSelected(config: OperatorConfig, passOutput: boolean) {
+    if (!selectedId) return;
+    setNodes((current) =>
+      current.map((node) =>
+        node.id === selectedId ? { ...node, data: { ...node.data, config, passOutput } } : node,
+      ),
+    );
+  }
+
+  function deleteSelected() {
+    if (!selectedId) return;
+    const id = selectedId;
+    setNodes((current) => current.filter((node) => node.id !== id));
+    setEdges((current) => current.filter((edge) => edge.source !== id && edge.target !== id));
+    setSelectedId(null);
+  }
+
+  async function publish() {
+    const problem = publishError(nodes, edges);
+    if (problem) {
+      message.error(problem);
+      return;
+    }
+    setPublishing(true);
+    try {
+      const definition = definitionFromFlow(nodes, edges);
+      const response = await fetch(`${apiBase}/dags/${dagId}/versions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ definition }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      const published =
+        body && typeof body === "object" && "version" in body && typeof body.version === "number"
+          ? body.version
+          : null;
+      message.success(published === null ? "已发布版本" : `已发布版本 v${published}`);
+      await load();
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "请求失败");
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  const selected = nodes.find((node) => node.id === selectedId) ?? null;
+
   return (
     <>
-      <PageHeader
-        title={`设计 · ${dagId}`}
-        description="React Flow 空画布。允许的算子：sql_execute、ssh、bash、timedelta、python。"
-      />
-      <Alert
-        type="info"
-        showIcon
+      <Breadcrumb
         style={{ marginBottom: 12 }}
-        title="节点输出默认不传给下游"
-        description="pass_output_to_downstream 默认为 false。拖拽编排和保存版本都还没做。"
+        items={[
+          { title: <Link href="/tasks">任务</Link> },
+          { title: <Link href={`/tasks/${dagId}`}>{taskName}</Link> },
+          { title: "设计" },
+        ]}
       />
-      <div className="design-canvas">
-        <DesignCanvas />
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+          marginBottom: 12,
+        }}
+      >
+        <div>
+          <Typography.Title
+            level={4}
+            style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
+          >
+            {taskName}
+          </Typography.Title>
+          <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
+            {version === null ? "尚未发布版本" : `最新版本 v${version}。发布会新增版本，不改写已有版本。`}
+          </Typography.Paragraph>
+        </div>
+        <Button type="primary" loading={publishing} onClick={() => void publish()}>
+          发布版本
+        </Button>
+      </div>
+      <Space style={{ marginBottom: 12 }} wrap>
+        {OPERATORS.map((operator) => (
+          <Button key={operator} onClick={() => addOperator(operator)}>
+            {`添加 ${operator}`}
+          </Button>
+        ))}
+      </Space>
+      {error ? (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 12 }}
+          title="画布加载失败"
+          description={error}
+          action={
+            <Button size="small" onClick={() => void load()}>
+              重试
+            </Button>
+          }
+        />
+      ) : null}
+      <div style={{ display: "flex", gap: 16, alignItems: "stretch" }}>
+        <div className="design-canvas" style={{ flex: 1, opacity: loading ? 0.6 : 1 }}>
+          <DesignCanvas
+            nodes={nodes}
+            edges={edges}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onConnect={onConnect}
+            onSelect={setSelectedId}
+            fitToken={fitToken}
+          />
+        </div>
+        <aside
+          style={{
+            width: 320,
+            flex: "0 0 320px",
+            background: "#FFFFFF",
+            border: "1px solid #E5E7EB",
+            borderRadius: 8,
+            padding: 16,
+            overflow: "auto",
+            maxHeight: "calc(100vh - 280px)",
+          }}
+        >
+          {selected ? (
+            <OperatorConfigForm
+              key={selected.id}
+              node={selected}
+              onChange={updateSelected}
+              onDelete={deleteSelected}
+            />
+          ) : (
+            <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
+              添加算子，拖动节点，从右侧连到下一个节点的左侧。选中节点后在这里改 config。
+            </Typography.Paragraph>
+          )}
+        </aside>
       </div>
     </>
   );
+}
+
+function explain(body: unknown, status: number): string {
+  if (body && typeof body === "object" && "detail" in body && typeof body.detail === "string") {
+    return body.detail;
+  }
+  return `请求失败（${status}）`;
 }
