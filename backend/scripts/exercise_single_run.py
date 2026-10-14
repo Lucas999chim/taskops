@@ -52,7 +52,12 @@ def main() -> None:
 
         version = client.post(
             f"/dags/{dag_id}/versions",
-            json={"definition": {"nodes": [], "edges": []}},
+            json={
+                "definition": {
+                    "nodes": [{"id": "n", "operator": "bash", "config": {"command": "true"}}],
+                    "edges": [],
+                }
+            },
         )
         _expect(version, 201)
         print(f"created version {version.json()['version']}")

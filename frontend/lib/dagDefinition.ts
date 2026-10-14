@@ -1,6 +1,10 @@
 export const OPERATORS = ["bash", "python", "ssh", "sql_execute", "timedelta"] as const;
 
+export const START_OPERATOR = "start";
+
 export type OperatorName = (typeof OPERATORS)[number];
+
+export type NodeOperator = OperatorName | typeof START_OPERATOR;
 
 export type OperatorConfig = {
   command?: string;
@@ -16,7 +20,7 @@ export type OperatorConfig = {
 
 export type DagNode = {
   id: string;
-  operator: OperatorName;
+  operator: NodeOperator;
   pass_output_to_downstream: boolean;
   config: OperatorConfig;
   position: { x: number; y: number };
@@ -52,7 +56,19 @@ export function parseDefinition(raw: unknown): DagDefinition {
       const node = item as Record<string, unknown>;
       const id = typeof node.id === "string" ? node.id : "";
       const operator = typeof node.operator === "string" ? node.operator : "";
-      if (!id || seen.has(id) || !isOperator(operator)) return;
+      if (!id || seen.has(id)) return;
+      if (operator === START_OPERATOR) {
+        seen.add(id);
+        nodes.push({
+          id,
+          operator: START_OPERATOR,
+          pass_output_to_downstream: false,
+          config: {},
+          position: readPosition(node.position, index),
+        });
+        return;
+      }
+      if (!isOperator(operator)) return;
       seen.add(id);
       const position = readPosition(node.position, index);
       nodes.push({
@@ -97,6 +113,9 @@ export function serializeDefinition(definition: DagDefinition): DagDefinition {
 }
 
 export function definitionError(definition: DagDefinition): string | null {
+  if (!definition.nodes.some((node) => node.operator !== START_OPERATOR)) {
+    return "空图不能发布";
+  }
   const ids = definition.nodes.map((node) => node.id);
   if (new Set(ids).size !== ids.length) return "节点 id 重复";
   for (const node of definition.nodes) {
@@ -150,6 +169,7 @@ function hasCycle(definition: DagDefinition): boolean {
 }
 
 function configError(node: DagNode): string | null {
+  if (node.operator === START_OPERATOR) return null;
   const config = node.config;
   if (node.operator === "bash" && !config.command?.trim()) return "bash 需要 command";
   if (node.operator === "python" && !config.code?.trim()) return "python 需要 code";
@@ -214,7 +234,8 @@ function readConfig(operator: OperatorName, raw: unknown): OperatorConfig {
   return { ...defaultConfig(operator), ...config };
 }
 
-function compactConfig(operator: OperatorName, config: OperatorConfig): OperatorConfig {
+function compactConfig(operator: NodeOperator, config: OperatorConfig): OperatorConfig {
+  if (operator === START_OPERATOR) return {};
   const next: OperatorConfig = {};
   if (operator === "bash" || operator === "ssh") next.command = config.command ?? "";
   if (operator === "python") next.code = config.code ?? "";

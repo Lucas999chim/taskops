@@ -51,6 +51,8 @@ type RunBody = {
   started_at: string | null;
   finished_at: string | null;
   attempts: AttemptRow[];
+  dag_name?: string;
+  debug?: boolean;
 };
 
 const STATUS_COLOR: Record<string, string> = {
@@ -246,7 +248,7 @@ export function RunDetailView({ runId }: { runId: string }) {
   const allowClear = Boolean(
     me && run && canMutateRun(me.role, me.username, run.triggered_by),
   );
-  const taskLabel = run ? `任务 ${run.dag_id}` : "任务";
+  const taskLabel = run?.dag_name?.trim() ? run.dag_name : "";
   const taskHref = run ? `/tasks/${run.dag_id}` : "/tasks";
   const attempts = run?.attempts ?? [];
   const logEmpty = !logLoading && !logError && logText === "";
@@ -287,7 +289,9 @@ export function RunDetailView({ runId }: { runId: string }) {
         style={{ marginBottom: 12 }}
         items={[
           { title: <Link href="/runs">运行</Link> },
-          { title: run ? <Link href={taskHref}>{taskLabel}</Link> : taskLabel },
+          ...(taskLabel
+            ? [{ title: <Link href={taskHref}>{taskLabel}</Link> }]
+            : []),
           { title: `运行 ${runId}` },
         ]}
       />
@@ -308,6 +312,7 @@ export function RunDetailView({ runId }: { runId: string }) {
             {`运行 ${runId}`}
           </Typography.Title>
           {run ? <StatusTag status={run.status} /> : null}
+          {run?.debug ? <Tag>调试</Tag> : null}
         </Space>
         <Space size={12}>
           <Button onClick={() => openLog(attempts.at(-1)?.id ?? null)}>查看日志</Button>
@@ -349,7 +354,7 @@ export function RunDetailView({ runId }: { runId: string }) {
             {
               key: "task",
               label: "任务",
-              children: run ? <Link href={taskHref}>{taskLabel}</Link> : "—",
+              children: taskLabel ? <Link href={taskHref}>{taskLabel}</Link> : "—",
             },
             { key: "actor", label: "触发", children: run?.triggered_by ?? "—" },
             {

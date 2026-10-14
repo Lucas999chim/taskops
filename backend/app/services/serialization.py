@@ -45,6 +45,7 @@ def run_payload(
         "dag_version_id": run.dag_version_id,
         "status": status_value(run.status),
         "triggered_by": run.triggered_by,
+        "debug": bool(run.debug),
         "created_at": _iso(run.created_at),
         "started_at": _iso(run.started_at),
         "finished_at": _iso(run.finished_at),
@@ -66,6 +67,7 @@ def run_summary_payload(run: Run) -> dict:
         "dag_version_id": run.dag_version_id,
         "status": status_value(run.status),
         "triggered_by": run.triggered_by,
+        "debug": bool(run.debug),
         "created_at": _iso(run.created_at),
         "started_at": _iso(run.started_at),
         "finished_at": _iso(run.finished_at),
@@ -79,13 +81,14 @@ def run_list_payload(run: Run, dag_name: str) -> dict:
     return payload
 
 
-def dag_payload(dag: Dag, latest_run: Run | None = None) -> dict:
+def dag_payload(dag: Dag, latest_run: Run | None = None, *, published: bool = False) -> dict:
     return {
         "id": dag.id,
         "name": dag.name,
         "description": dag.description,
         "single_run": dag.single_run,
         "pass_output_to_downstream": dag.pass_output_to_downstream,
+        "published": published,
         "created_at": _iso(dag.created_at),
         "updated_at": _iso(dag.updated_at),
         "latest_run": run_summary_payload(latest_run) if latest_run is not None else None,
@@ -97,6 +100,7 @@ def version_payload(row: DagVersion) -> dict:
         "id": row.id,
         "dag_id": row.dag_id,
         "version": row.version,
+        "published": bool(row.published),
         "definition": row.definition,
         "created_at": _iso(row.created_at),
     }
