@@ -1,10 +1,14 @@
-"""Shape checks for publish, debug, and execution.
+"""Shape checks for publish, debug, try-run, and execution.
 
 ``start`` is not one of the five operators. A start node succeeds immediately
 so a run can begin there. A definition with no other nodes is an empty graph.
+Try-run keeps one operator node and drops every edge. The start node is refused.
 """
 
 from __future__ import annotations
+
+from app.errors import StartNodeTryRun, TryNodeMissing, TryNodeNotOperator
+from app.models.dag_version import OPERATORS
 
 START_OPERATOR = "start"
 
@@ -26,6 +30,23 @@ def is_empty_graph(definition: object) -> bool:
             continue
         return False
     return True
+
+
+def isolate_operator_node(definition: object, node_id: str) -> dict:
+    """One operator node and no edges, so try-run does not walk the graph."""
+    nodes = definition.get("nodes") if isinstance(definition, dict) else None
+    if not isinstance(nodes, list):
+        raise TryNodeMissing(node_id)
+    for node in nodes:
+        if not isinstance(node, dict) or node.get("id") != node_id:
+            continue
+        operator = node.get("operator")
+        if operator == START_OPERATOR:
+            raise StartNodeTryRun(node_id)
+        if operator not in OPERATORS:
+            raise TryNodeNotOperator(node_id)
+        return {"nodes": [dict(node)], "edges": []}
+    raise TryNodeMissing(node_id)
 
 
 def start_node_id(definition: object) -> str | None:

@@ -20,17 +20,24 @@ from app.api.deps import (
     forbid_run_read,
     forbid_unpublished,
     require,
+    require_any,
     require_session,
 )
 from app.database import get_db
 from app.errors import (
     ClearRejected,
     DagNotFound,
+    DagVersionArchived,
     DagVersionMissing,
+    DagVersionNotFound,
+    DagVersionNotPublished,
     EmptyGraph,
     InvalidTransition,
     RunNotFound,
     SingleRunConflict,
+    StartNodeTryRun,
+    TryNodeMissing,
+    TryNodeNotOperator,
 )
 from app.models.attempt import Attempt
 from app.models.audit import Audit
@@ -46,6 +53,7 @@ from app.schemas import (
     DagCreate,
     DagVersionCreate,
     DebugCreate,
+    TryRunCreate,
     DataSourceCreate,
     HostCreate,
     AuditPurgeCreate,
@@ -71,7 +79,7 @@ from app.services.serialization import (
 )
 from app.services.graph import is_empty_graph
 from app.services.rbac import sees_all_runs, sees_unpublished
-from app.services.trigger import append_version, debug_dag, trigger_dag
+from app.services.trigger import append_version, debug_dag, trigger_dag, try_run_node
 
 router = APIRouter(dependencies=[Depends(require_session)])
 
@@ -143,13 +151,17 @@ def list_dag_debug_runs(
 
 @router.get("/dags/{dag_id}/versions")
 def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(get_db)) -> list[dict]:
-    require(request, "write_tasks")
+    require_any(request, "write_tasks", "trigger")
     dag = session.get(Dag, dag_id)
     if dag is None:
         raise HTTPException(status_code=404, detail="dag not found")
     rows = session.scalars(
         select(DagVersion)
-        .where(DagVersion.dag_id == dag_id, DagVersion.published.is_(True))
+        .where(
+            DagVersion.dag_id == dag_id,
+            DagVersion.published.is_(True),
+            DagVersion.archived.is_(False),
+        )
         .order_by(DagVersion.version.desc())
     ).all()
     return [version_payload(row) for row in rows]
@@ -180,23 +192,38 @@ def debug_dag_route(dag_id: int, body: DebugCreate, request: Request) -> dict:
             dag_id=dag_id,
             triggered_by=actor.username,
             definition=body.definition,
+            dag_version_id=body.dag_version_id,
         )
-    except DagNotFound:
-        raise HTTPException(status_code=404, detail="dag not found") from None
-    except EmptyGraph:
-        raise HTTPException(status_code=400, detail="empty graph") from None
+    except Exception as exc:
+        _raise_queue_error(exc)
+        raise
+
+
+@router.post("/dags/{dag_id}/try-run", status_code=201)
+def try_run_route(dag_id: int, body: TryRunCreate, request: Request) -> dict:
+    actor = require(request, "write_tasks")
+    try:
+        return try_run_node(
+            dag_id=dag_id,
+            triggered_by=actor.username,
+            node_id=body.node_id,
+            definition=body.definition,
+            dag_version_id=body.dag_version_id,
+        )
+    except Exception as exc:
+        _raise_queue_error(exc)
+        raise
 
 
 @router.post("/dags/{dag_id}/trigger", status_code=201)
 def trigger_dag_route(dag_id: int, body: TriggerCreate, request: Request) -> dict:
-    del body
     actor = require(request, "trigger")
     try:
-        return trigger_dag(dag_id=dag_id, triggered_by=actor.username)
-    except DagNotFound:
-        raise HTTPException(status_code=404, detail="dag not found") from None
-    except DagVersionMissing:
-        raise HTTPException(status_code=400, detail="task is unpublished") from None
+        return trigger_dag(
+            dag_id=dag_id,
+            triggered_by=actor.username,
+            dag_version_id=body.dag_version_id,
+        )
     except SingleRunConflict as exc:
         raise HTTPException(
             status_code=409,
@@ -205,6 +232,9 @@ def trigger_dag_route(dag_id: int, body: TriggerCreate, request: Request) -> dic
                 "holder": exc.holder.as_dict(),
             },
         ) from None
+    except Exception as exc:
+        _raise_queue_error(exc)
+        raise
 
 
 @router.post("/data-sources", status_code=201)
@@ -512,6 +542,27 @@ def delete_role_mapping(
     session.flush()
 
 
+def _raise_queue_error(exc: Exception) -> None:
+    if isinstance(exc, DagNotFound):
+        raise HTTPException(status_code=404, detail="dag not found") from None
+    if isinstance(exc, DagVersionNotFound):
+        raise HTTPException(status_code=404, detail="version not found") from None
+    if isinstance(exc, DagVersionArchived):
+        raise HTTPException(status_code=400, detail="version is archived") from None
+    if isinstance(exc, DagVersionNotPublished):
+        raise HTTPException(status_code=400, detail="version is not published") from None
+    if isinstance(exc, DagVersionMissing):
+        raise HTTPException(status_code=400, detail="task is unpublished") from None
+    if isinstance(exc, EmptyGraph):
+        raise HTTPException(status_code=400, detail="empty graph") from None
+    if isinstance(exc, StartNodeTryRun):
+        raise HTTPException(status_code=400, detail="start node cannot be try-run") from None
+    if isinstance(exc, TryNodeMissing):
+        raise HTTPException(status_code=400, detail="node not found") from None
+    if isinstance(exc, TryNodeNotOperator):
+        raise HTTPException(status_code=400, detail="node is not an operator") from None
+
+
 def _mapping_payload(row: RoleMapping) -> dict:
     role = row.role.value if hasattr(row.role, "value") else str(row.role)
     return {"id": row.id, "ldap_group": row.ldap_group, "role": role}
@@ -534,13 +585,19 @@ def _is_published(session: Session, dag_id: int) -> bool:
         select(DagVersion).where(
             DagVersion.dag_id == dag_id,
             DagVersion.published.is_(True),
+            DagVersion.archived.is_(False),
         )
     ).all()
     return any(not is_empty_graph(row.definition) for row in rows)
 
 
 def _published_ids(session: Session) -> set[int]:
-    rows = session.scalars(select(DagVersion).where(DagVersion.published.is_(True))).all()
+    rows = session.scalars(
+        select(DagVersion).where(
+            DagVersion.published.is_(True),
+            DagVersion.archived.is_(False),
+        )
+    ).all()
     return {row.dag_id for row in rows if not is_empty_graph(row.definition)}
 
 

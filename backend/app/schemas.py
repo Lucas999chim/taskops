@@ -24,12 +24,20 @@ class DagVersionCreate(BaseModel):
 
 
 class DebugCreate(BaseModel):
-    definition: dict
+    definition: dict | None = None
+    dag_version_id: int | None = Field(default=None, ge=1)
+
+
+class TryRunCreate(BaseModel):
+    node_id: str = Field(min_length=1, max_length=255)
+    definition: dict | None = None
+    dag_version_id: int | None = Field(default=None, ge=1)
 
 
 class TriggerCreate(BaseModel):
     # Ignored. The stored actor is the logged-in user.
     triggered_by: str | None = Field(default=None, max_length=255)
+    dag_version_id: int | None = Field(default=None, ge=1)
 
     @field_validator("triggered_by")
     @classmethod

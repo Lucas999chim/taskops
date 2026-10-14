@@ -200,6 +200,10 @@ The worker runs the bash node and moves run 1 to `success`. A later trigger is a
 
 `POST /dags/{id}/debug` with a definition queues a debug run and does not publish that definition. Debug runs are omitted from `GET /runs` and `GET /dags/{id}/runs`. `GET /dags/{id}/debug-runs` lists them.
 
+`POST /dags/{id}/trigger`, `POST /dags/{id}/debug`, and `POST /dags/{id}/try-run` accept `dag_version_id`. Omit it and the call uses the latest published version that is not archived. An archived id is rejected with `version is archived`. `GET /dags/{id}/versions` lists published versions and omits archived rows. There is no archive action in this slice. A debug call that sends `dag_version_id` runs that version and does not insert another version. When both `definition` and `dag_version_id` are sent, the version id is the one that runs.
+
+`POST /dags/{id}/try-run` queues a debug run of one operator node. The body is `{"node_id":"n"}` plus either `definition` (the canvas) or `dag_version_id`. The start node is refused (`start node cannot be try-run`). The run is unpublished, listed by `GET /dags/{id}/debug-runs`, and does not hold `single_run`. `try_node_id` on the run is that node.
+
 Clear that finished run, cascading downstream by default:
 
 ```bash
