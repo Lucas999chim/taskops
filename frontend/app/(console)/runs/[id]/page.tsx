@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { RunDetailView } from "@/components/RunDetailView";
 
-export const metadata: Metadata = { title: "运行详情" };
+export const metadata: Metadata = { title: "Run detail" };
 
 export default async function RunDetailPage({
   params,

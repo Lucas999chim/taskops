@@ -5,15 +5,15 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "任务编排",
-    template: "%s · 任务编排",
+    default: "Task Orchestrator",
+    template: "%s · Task Orchestrator",
   },
-  description: "JDBC 任务编排平台骨架",
+  description: "JDBC task orchestrator",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="zh-CN">
+    <html lang="en">
       <body>
         <AntdRegistry>
           <Providers>{children}</Providers>
