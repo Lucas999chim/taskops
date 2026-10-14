@@ -228,7 +228,7 @@ A node looks like this:
 
 `bash` config is `{"command": "echo hello"}`. Optional `cwd`, `env`, and `timeout_seconds` apply to bash. `sql_execute` also accepts `timeout_seconds`. The data source is created with `POST /data-sources`. The password is encrypted with `CREDENTIAL_KEY` before it is stored. The API never returns it. Only the backend decrypts it, and only while opening the connection. Operators do not read the ciphertext or a plaintext password.
 
-This slice runs sqlite JDBC URLs (`jdbc:sqlite:/path/to.db`). Other drivers fail the attempt.
+This slice runs sqlite JDBC URLs (`jdbc:sqlite:/path/to.db`). Other drivers fail the attempt. `POST /data-sources` rejects a URL that is not `jdbc:<subprotocol>:<subname>`. `POST /data-sources/{id}/test` and `POST /hosts/{id}/test` check connectivity for developer and admin. The body is `{"ok": true}` or `{"ok": false, "error": "..."}` and does not include a password or private key. Only `jdbc:sqlite` is opened.
 
 `python` config is `{"code": "print(1)"}`. That source is the whole program. `path`, `file`, `script`, `script_path`, and `filename` are refused. The worker starts a separate interpreter and writes the source to its stdin. Optional `cwd`, `env`, and `timeout_seconds` apply. Cancel kills the process group.
 

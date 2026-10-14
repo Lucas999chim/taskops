@@ -79,6 +79,7 @@ export function ConnectionsView() {
   const [hostDraft, setHostDraft] = useState<HostDraft>(emptyHost);
   const [creatingSource, setCreatingSource] = useState(false);
   const [creatingHost, setCreatingHost] = useState(false);
+  const [testingKey, setTestingKey] = useState<string | null>(null);
 
   const loadSources = useCallback(async () => {
     setSourceLoading(true);
@@ -175,6 +176,10 @@ export function ConnectionsView() {
       message.error("请填写 JDBC URL");
       return;
     }
+    if (!/^jdbc:[A-Za-z][A-Za-z0-9+.-]*:.+$/.test(jdbcUrl)) {
+      message.error("JDBC URL 须形如 jdbc:<子协议>:<地址>");
+      return;
+    }
     const payload: Record<string, string> = { name, jdbc_url: jdbcUrl };
     const driver = sourceDraft.driver.trim();
     const username = sourceDraft.username.trim();
@@ -254,6 +259,34 @@ export function ConnectionsView() {
     }
   }
 
+  async function testConnection(kind: "source" | "host", id: number) {
+    const key = `${kind}:${id}`;
+    if (testingKey) return;
+    setTestingKey(key);
+    const path = kind === "source" ? `/data-sources/${id}/test` : `/hosts/${id}/test`;
+    try {
+      const response = await apiFetch(path, { method: "POST" });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      if (body && typeof body === "object" && "ok" in body && body.ok === true) {
+        message.success("连接成功");
+        return;
+      }
+      const error =
+        body && typeof body === "object" && "error" in body && typeof body.error === "string"
+          ? probeError(body.error)
+          : "连接失败";
+      message.error(error);
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "请求失败");
+    } finally {
+      setTestingKey(null);
+    }
+  }
+
   if (ready && !allowed) return <Forbidden />;
 
   return (
@@ -286,7 +319,7 @@ export function ConnectionsView() {
                 <Table<DataSourceRow>
                   size="middle"
                   rowKey="id"
-                  columns={sourceColumns}
+                  columns={withTest(sourceColumns, (row) => testConnection("source", row.id), testingKey, "source")}
                   dataSource={sources}
                   loading={sourceLoading}
                   pagination={false}
@@ -319,7 +352,7 @@ export function ConnectionsView() {
                 <Table<HostRow>
                   size="middle"
                   rowKey="id"
-                  columns={hostColumns}
+                  columns={withTest(hostColumns, (row) => testConnection("host", row.id), testingKey, "host")}
                   dataSource={hosts}
                   loading={hostLoading}
                   pagination={false}
@@ -635,10 +668,57 @@ function optionalString(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
+function withTest<Row extends { id: number }>(
+  columns: TableColumnsType<Row>,
+  onTest: (row: Row) => void,
+  testingKey: string | null,
+  kind: "source" | "host",
+): TableColumnsType<Row> {
+  return [
+    ...columns,
+    {
+      title: "操作",
+      key: "test",
+      width: 88,
+      render: (_value: unknown, row) => (
+        <Button
+          type="link"
+          size="small"
+          style={{ paddingInline: 0 }}
+          loading={testingKey === `${kind}:${row.id}`}
+          onClick={() => onTest(row)}
+        >
+          测试
+        </Button>
+      ),
+    },
+  ];
+}
+
+function probeError(error: string): string {
+  if (error === "only jdbc:sqlite URLs can be tested") return "当前只能测试 jdbc:sqlite";
+  if (error === "host has no password or private key") return "主机没有密码或私钥";
+  if (error === "connection timed out") return "连接超时";
+  if (error === "ssh is not available") return "本机没有 ssh 命令";
+  if (error === "ssh connection failed" || error === "connection failed") return "连接失败";
+  return error;
+}
+
 function explain(body: unknown, status: number): string {
   if (body && typeof body === "object" && "detail" in body) {
     const detail = (body as { detail: unknown }).detail;
-    if (typeof detail === "string" && detail.length > 0) return detail;
+    if (typeof detail === "string" && detail.length > 0) {
+      if (detail.includes("jdbc:<subprotocol>")) return "JDBC URL 须形如 jdbc:<子协议>:<地址>";
+      return detail;
+    }
+    if (Array.isArray(detail)) {
+      const first = detail[0];
+      if (first && typeof first === "object" && "msg" in first && typeof first.msg === "string") {
+        const msg = first.msg.replace(/^Value error,\s*/, "");
+        if (msg.includes("jdbc:<subprotocol>")) return "JDBC URL 须形如 jdbc:<子协议>:<地址>";
+        return msg;
+      }
+    }
   }
   return `请求失败（${status}）`;
 }

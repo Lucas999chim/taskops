@@ -53,6 +53,7 @@ from app.schemas import (
 from app.services.audit_log import append_audit
 from app.services.audit_purge import delete_audit_rows
 from app.services.clear import clear_run
+from app.services.connection_probe import ProbeTargetMissing, probe_data_source, probe_host
 from app.services.lifecycle import load_attempts, transition_run
 from app.services.logs import attempt_log_file, read_log_slice
 from app.services.secrets import encrypt_secret
@@ -245,6 +246,32 @@ def list_data_sources(request: Request, session: Session = Depends(get_db)) -> l
     require(request, "read_connections")
     rows = session.scalars(select(DataSource).order_by(DataSource.id.asc())).all()
     return [data_source_payload(row) for row in rows]
+
+
+@router.post("/data-sources/{source_id}/test")
+def test_data_source(
+    source_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    require(request, "write_connections")
+    try:
+        return probe_data_source(session, source_id)
+    except ProbeTargetMissing as exc:
+        raise HTTPException(status_code=404, detail=exc.detail) from None
+
+
+@router.post("/hosts/{host_id}/test")
+def test_host(
+    host_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    require(request, "write_connections")
+    try:
+        return probe_host(session, host_id)
+    except ProbeTargetMissing as exc:
+        raise HTTPException(status_code=404, detail=exc.detail) from None
 
 
 @router.get("/runs")

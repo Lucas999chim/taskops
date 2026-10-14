@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.models.dag import DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM
 from app.models.run import CLEAR_CASCADE_DEFAULT
+from app.services.jdbc_url import require_jdbc_url
 
 
 class DagCreate(BaseModel):
@@ -46,6 +47,11 @@ class DataSourceCreate(BaseModel):
     username: str | None = Field(default=None, max_length=255)
     # Accepted on write, encrypted before insert, never returned.
     password: str | None = Field(default=None, max_length=1024)
+
+    @field_validator("jdbc_url")
+    @classmethod
+    def check_jdbc_url(cls, value: str) -> str:
+        return require_jdbc_url(value)
 
 
 class HostCreate(BaseModel):
