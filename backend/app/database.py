@@ -190,7 +190,9 @@ def init_db() -> None:
             _ensure_password_ciphertext(connection)
             _ensure_host_secrets(connection)
             _ensure_version_published(connection)
+            _ensure_version_archived(connection)
             _ensure_run_debug(connection)
+            _ensure_run_try_node(connection)
             connection.execute(text(_AUDIT_UPDATE_TRIGGER))
             _ensure_audit_purge_guard(connection)
             connection.execute(text(_ATTEMPT_GUARD_SQL))
@@ -288,9 +290,31 @@ def _ensure_version_published(connection: Connection) -> None:
     )
 
 
+def _ensure_version_archived(connection: Connection) -> None:
+    """Add ``dag_versions.archived`` before archive UI exists.
+
+    Existing rows stay selectable. Archived rows are filtered out of version
+    choice; this slice does not add a way to set the flag from the API.
+    """
+    columns = _table_columns(connection, "dag_versions")
+    if columns is None or "archived" in columns:
+        return
+    connection.execute(
+        text("ALTER TABLE dag_versions ADD COLUMN archived BOOLEAN NOT NULL DEFAULT 0")
+    )
+
+
 def _ensure_run_debug(connection: Connection) -> None:
     """Add ``runs.debug`` on databases created before separate debug history."""
     columns = _table_columns(connection, "runs")
     if columns is None or "debug" in columns:
         return
     connection.execute(text("ALTER TABLE runs ADD COLUMN debug BOOLEAN NOT NULL DEFAULT 0"))
+
+
+def _ensure_run_try_node(connection: Connection) -> None:
+    """Add ``runs.try_node_id`` on databases created before single-node try-run."""
+    columns = _table_columns(connection, "runs")
+    if columns is None or "try_node_id" in columns:
+        return
+    connection.execute(text("ALTER TABLE runs ADD COLUMN try_node_id VARCHAR(255)"))

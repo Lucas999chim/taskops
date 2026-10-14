@@ -3,7 +3,7 @@
 import { apiFetch } from "@/lib/api";
 import { useCallback, useEffect, useState } from "react";
 import { addEdge, useEdgesState, useNodesState, type Connection, type Edge } from "@xyflow/react";
-import { Alert, App, Breadcrumb, Button, Space, Typography } from "antd";
+import { Alert, App, Breadcrumb, Button, Select, Space, Typography } from "antd";
 import Link from "next/link";
 import { DesignCanvas } from "@/components/DesignCanvas";
 import { Forbidden } from "@/components/Forbidden";
@@ -22,10 +22,15 @@ import {
 } from "@/lib/dagFlow";
 
 
+const CANVAS_VERSION = "canvas";
+
+type VersionChoice = number | typeof CANVAS_VERSION;
+
 type VersionRow = {
   id: number;
   version: number;
   definition: unknown;
+  archived?: boolean;
 };
 
 export function DesignView({ dagId }: { dagId: string }) {
@@ -33,7 +38,9 @@ export function DesignView({ dagId }: { dagId: string }) {
   const { me, ready } = useSession();
   const allowed = Boolean(me && canConfigure(me.role));
   const [taskName, setTaskName] = useState("");
+  const [versions, setVersions] = useState<VersionRow[]>([]);
   const [version, setVersion] = useState<number | null>(null);
+  const [versionChoice, setVersionChoice] = useState<VersionChoice>(CANVAS_VERSION);
   const [nodes, setNodes, onNodesChange] = useNodesState<OperatorFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -41,6 +48,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [debugging, setDebugging] = useState(false);
+  const [trying, setTrying] = useState(false);
   const [fitToken, setFitToken] = useState(0);
 
   const load = useCallback(async () => {
@@ -64,9 +72,14 @@ export function DesignView({ dagId }: { dagId: string }) {
       if (taskBody && typeof taskBody === "object" && "name" in taskBody && typeof taskBody.name === "string") {
         setTaskName(taskBody.name);
       }
-      const latest = versionBody[0] as VersionRow | undefined;
+      const rows = (versionBody as VersionRow[]).filter(
+        (row) => row && typeof row.id === "number" && row.archived !== true,
+      );
+      const latest = rows[0];
       const flow = flowFromDefinition(latest?.definition);
+      setVersions(rows);
       setVersion(latest ? latest.version : null);
+      setVersionChoice(latest ? latest.id : CANVAS_VERSION);
       setNodes(flow.nodes);
       setEdges(flow.edges);
       setSelectedId(null);
@@ -127,21 +140,27 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   async function debugRun() {
-    if (nodes.every((node) => node.data.operator === "start")) {
+    const onCanvas = versionChoice === CANVAS_VERSION;
+    if (onCanvas && nodes.every((node) => node.data.operator === "start")) {
       message.warning("还没有算子节点，无法调试");
       return;
     }
-    const problem = publishError(nodes, edges);
-    if (problem) {
-      message.error(problem);
-      return;
+    if (onCanvas) {
+      const problem = publishError(nodes, edges);
+      if (problem) {
+        message.error(problem);
+        return;
+      }
     }
     setDebugging(true);
     try {
+      const payload = onCanvas
+        ? { definition: definitionFromFlow(nodes, edges) }
+        : { dag_version_id: versionChoice };
       const response = await apiFetch(`/dags/${dagId}/debug`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ definition: definitionFromFlow(nodes, edges) }),
+        body: JSON.stringify(payload),
       });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
@@ -157,6 +176,48 @@ export function DesignView({ dagId }: { dagId: string }) {
       message.error(cause instanceof Error ? cause.message : "请求失败");
     } finally {
       setDebugging(false);
+    }
+  }
+
+  async function tryRunNode() {
+    if (!selectedId) return;
+    const node = nodes.find((item) => item.id === selectedId);
+    if (!node || node.data.operator === "start") {
+      message.warning("开始节点不能试运行");
+      return;
+    }
+    const onCanvas = versionChoice === CANVAS_VERSION;
+    if (onCanvas) {
+      const problem = publishError([node], []);
+      if (problem) {
+        message.error(problem);
+        return;
+      }
+    }
+    setTrying(true);
+    try {
+      const payload = onCanvas
+        ? { node_id: node.id, definition: definitionFromFlow(nodes, edges) }
+        : { node_id: node.id, dag_version_id: versionChoice };
+      const response = await apiFetch(`/dags/${dagId}/try-run`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      const runId =
+        body && typeof body === "object" && "id" in body && typeof body.id === "number"
+          ? body.id
+          : null;
+      message.success(runId === null ? "已开始试运行" : `已开始试运行 ${runId}`);
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "请求失败");
+    } finally {
+      setTrying(false);
     }
   }
 
@@ -194,6 +255,14 @@ export function DesignView({ dagId }: { dagId: string }) {
 
   const selected = nodes.find((node) => node.id === selectedId) ?? null;
   const workCount = nodes.filter((node) => node.data.operator !== "start").length;
+  const chosenVersion =
+    versionChoice === CANVAS_VERSION
+      ? null
+      : versions.find((row) => row.id === versionChoice) ?? null;
+  const tryHint =
+    chosenVersion === null
+      ? "只跑这一个算子，使用当前画布上的配置。结果记在调试运行里。开始节点不能试运行。"
+      : `只跑这一个算子，使用 v${chosenVersion.version} 里的配置。结果记在调试运行里。开始节点不能试运行。`;
   const protectedIds = new Set(
     nodes.filter((node) => node.data.operator === "start").map((node) => node.id),
   );
@@ -233,8 +302,17 @@ export function DesignView({ dagId }: { dagId: string }) {
           </Typography.Paragraph>
         </div>
         <Space>
+          <Select<VersionChoice>
+            style={{ width: 148 }}
+            value={versionChoice}
+            onChange={setVersionChoice}
+            options={[
+              ...versions.map((row) => ({ value: row.id, label: `v${row.version}` })),
+              { value: CANVAS_VERSION, label: "当前画布" },
+            ]}
+          />
           <Button loading={debugging} onClick={() => void debugRun()}>
-            调试
+            {chosenVersion ? `调试 v${chosenVersion.version}` : "调试画布"}
           </Button>
           <Button type="primary" loading={publishing} onClick={() => void publish()}>
             发布版本
@@ -254,7 +332,7 @@ export function DesignView({ dagId }: { dagId: string }) {
           showIcon
           style={{ marginBottom: 12 }}
           title="还没有算子节点"
-          description="从开始节点连出算子后再调试或发布。空图不能发布，调试也不会一直等待。"
+          description="从开始节点连出算子后再调试或发布。默认使用最新未归档版本；要跑尚未发布的修改，选「当前画布」。选中算子可以单独试运行，开始节点不能试运行。"
         />
       ) : null}
       {error ? (
@@ -308,6 +386,9 @@ export function DesignView({ dagId }: { dagId: string }) {
               node={selected}
               onChange={updateSelected}
               onDelete={deleteSelected}
+              onTryRun={selected.data.operator === "start" ? undefined : () => void tryRunNode()}
+              trying={trying}
+              tryHint={tryHint}
             />
           ) : (
             <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
@@ -328,6 +409,12 @@ function explain(body: unknown, status: number): string {
     if (body.detail === "task is unpublished") {
       return "任务尚未发布，只能编辑和调试";
     }
+    if (body.detail === "version is archived") return "该版本已归档，不能选用";
+    if (body.detail === "version not found") return "找不到该版本";
+    if (body.detail === "version is not published") return "该版本未发布，不能正式运行";
+    if (body.detail === "start node cannot be try-run") return "开始节点不能试运行";
+    if (body.detail === "node not found") return "所选版本里没有这个节点";
+    if (body.detail === "node is not an operator") return "该节点不是可试运行的算子";
     return body.detail;
   }
   return `请求失败（${status}）`;

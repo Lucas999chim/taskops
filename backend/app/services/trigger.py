@@ -14,21 +14,35 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.database import immediate_transaction
-from app.errors import DagNotFound, DagVersionMissing, EmptyGraph, Occupancy, SingleRunConflict
+from app.errors import (
+    DagNotFound,
+    DagVersionArchived,
+    DagVersionMissing,
+    DagVersionNotFound,
+    DagVersionNotPublished,
+    EmptyGraph,
+    Occupancy,
+    SingleRunConflict,
+)
 from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.audit_log import TRIGGER, TRIGGER_REJECTED, append_audit
-from app.services.graph import is_empty_graph
+from app.services.graph import is_empty_graph, isolate_operator_node
 from app.services.lifecycle import ACTIVE_STATUSES, load_attempts, status_value, utcnow
 from app.services.serialization import run_payload
 
 
-def trigger_dag(*, dag_id: int, triggered_by: str) -> dict:
+def trigger_dag(
+    *,
+    dag_id: int,
+    triggered_by: str,
+    dag_version_id: int | None = None,
+) -> dict:
     with immediate_transaction() as tx:
         try:
-            payload = _trigger_locked(tx.session, dag_id, triggered_by)
+            payload = _trigger_locked(tx.session, dag_id, triggered_by, dag_version_id)
         except SingleRunConflict:
             tx.commit()
             raise
@@ -36,24 +50,67 @@ def trigger_dag(*, dag_id: int, triggered_by: str) -> dict:
         return payload
 
 
-def debug_dag(*, dag_id: int, triggered_by: str, definition: dict) -> dict:
-    """Queue a debug run of ``definition`` without publishing it.
+def debug_dag(
+    *,
+    dag_id: int,
+    triggered_by: str,
+    definition: dict | None = None,
+    dag_version_id: int | None = None,
+) -> dict:
+    """Queue a debug run without publishing.
 
-    An empty graph raises ``EmptyGraph`` and does not insert a run.
+    An explicit ``dag_version_id`` runs that stored version. Otherwise a
+    ``definition`` is snapshotted unpublished. With neither, the latest
+    published non-archived version is used. An empty graph does not insert a run.
     """
-    if is_empty_graph(definition):
+    if dag_version_id is None and definition is not None and is_empty_graph(definition):
         raise EmptyGraph()
     with immediate_transaction() as tx:
         dag = tx.session.get(Dag, dag_id)
         if dag is None:
             raise DagNotFound(dag_id)
-        version = append_version(tx.session, dag.id, definition, published=False)
+        version = _debug_version(tx.session, dag.id, definition, dag_version_id)
         payload = _queue_run(
             tx.session,
             dag,
             version,
             triggered_by,
             debug=True,
+        )
+        tx.commit()
+        return payload
+
+
+def try_run_node(
+    *,
+    dag_id: int,
+    triggered_by: str,
+    node_id: str,
+    definition: dict | None = None,
+    dag_version_id: int | None = None,
+) -> dict:
+    """Queue a debug run of one operator node.
+
+    The start node is refused. The single-node snapshot is unpublished, so the
+    run stays on the debug path and does not hold ``single_run``. An explicit
+    ``dag_version_id`` wins over ``definition``. With neither, the node is taken
+    from the latest published non-archived version.
+    """
+    with immediate_transaction() as tx:
+        dag = tx.session.get(Dag, dag_id)
+        if dag is None:
+            raise DagNotFound(dag_id)
+        graph, source_id = _try_source(tx.session, dag.id, definition, dag_version_id)
+        isolated = isolate_operator_node(graph, node_id)
+        version = append_version(tx.session, dag.id, isolated, published=False)
+        payload = _queue_run(
+            tx.session,
+            dag,
+            version,
+            triggered_by,
+            debug=True,
+            try_node_id=node_id,
+            source_version_id=source_id,
         )
         tx.commit()
         return payload
@@ -80,13 +137,52 @@ def append_version(
     return version
 
 
-def _trigger_locked(session: Session, dag_id: int, triggered_by: str) -> dict:
+def _debug_version(
+    session: Session,
+    dag_id: int,
+    definition: dict | None,
+    dag_version_id: int | None,
+) -> DagVersion:
+    if dag_version_id is not None:
+        version = _resolve_version(session, dag_id, dag_version_id, published_only=False)
+    elif definition is not None:
+        return append_version(session, dag_id, definition, published=False)
+    else:
+        version = _resolve_version(session, dag_id, None, published_only=True)
+    if is_empty_graph(version.definition):
+        raise EmptyGraph()
+    return version
+
+
+def _try_source(
+    session: Session,
+    dag_id: int,
+    definition: dict | None,
+    dag_version_id: int | None,
+) -> tuple[object, int | None]:
+    if dag_version_id is not None:
+        version = _resolve_version(session, dag_id, dag_version_id, published_only=False)
+        return version.definition, version.id
+    if definition is not None:
+        return definition, None
+    version = _resolve_version(session, dag_id, None, published_only=True)
+    return version.definition, version.id
+
+
+def _trigger_locked(
+    session: Session,
+    dag_id: int,
+    triggered_by: str,
+    dag_version_id: int | None,
+) -> dict:
     dag = session.get(Dag, dag_id)
     if dag is None:
         raise DagNotFound(dag_id)
-    version = _latest_published(session, dag.id)
-    if version is None or is_empty_graph(version.definition):
-        raise DagVersionMissing(dag_id)
+    version = _resolve_version(session, dag.id, dag_version_id, published_only=True)
+    if is_empty_graph(version.definition):
+        if dag_version_id is None:
+            raise DagVersionMissing(dag_id)
+        raise EmptyGraph()
     if dag.single_run:
         holder = _active_holder(session, dag.id)
         if holder is not None:
@@ -107,13 +203,47 @@ def _trigger_locked(session: Session, dag_id: int, triggered_by: str) -> dict:
     return _queue_run(session, dag, version, triggered_by, debug=False)
 
 
-def _latest_published(session: Session, dag_id: int) -> DagVersion | None:
-    return session.scalar(
-        select(DagVersion)
-        .where(DagVersion.dag_id == dag_id, DagVersion.published.is_(True))
-        .order_by(DagVersion.version.desc(), DagVersion.id.desc())
-        .limit(1)
+def _resolve_version(
+    session: Session,
+    dag_id: int,
+    dag_version_id: int | None,
+    *,
+    published_only: bool,
+) -> DagVersion:
+    if dag_version_id is not None:
+        version = session.get(DagVersion, dag_version_id)
+        if version is None or version.dag_id != dag_id:
+            raise DagVersionNotFound(dag_version_id)
+        if version.archived:
+            raise DagVersionArchived(dag_version_id)
+        if published_only and not version.published:
+            raise DagVersionNotPublished(dag_version_id)
+        return version
+    version = _latest_selectable(session, dag_id, published_only=published_only)
+    if version is None:
+        raise DagVersionMissing(dag_id)
+    return version
+
+
+def _latest_selectable(
+    session: Session,
+    dag_id: int,
+    *,
+    published_only: bool,
+) -> DagVersion | None:
+    query = select(DagVersion).where(
+        DagVersion.dag_id == dag_id,
+        DagVersion.archived.is_(False),
     )
+    if published_only:
+        query = query.where(DagVersion.published.is_(True))
+    rows = session.scalars(
+        query.order_by(DagVersion.version.desc(), DagVersion.id.desc())
+    ).all()
+    for row in rows:
+        if not is_empty_graph(row.definition):
+            return row
+    return None
 
 
 def _queue_run(
@@ -123,6 +253,8 @@ def _queue_run(
     triggered_by: str,
     *,
     debug: bool,
+    try_node_id: str | None = None,
+    source_version_id: int | None = None,
 ) -> dict:
     run = Run(
         dag_id=dag.id,
@@ -131,6 +263,7 @@ def _queue_run(
         triggered_by=triggered_by,
         created_at=utcnow(),
         debug=debug,
+        try_node_id=try_node_id,
     )
     session.add(run)
     session.flush()
@@ -149,9 +282,18 @@ def _queue_run(
         attempt_id=attempt.id,
     )
     session.flush()
-    detail: dict[str, object] = {"dag_id": dag.id, "status": RunStatus.QUEUED.value}
+    detail: dict[str, object] = {
+        "dag_id": dag.id,
+        "status": RunStatus.QUEUED.value,
+        "dag_version_id": version.id,
+    }
     if debug:
         detail["debug"] = True
+    if try_node_id is not None:
+        detail["try_run"] = True
+        detail["node_id"] = try_node_id
+    if source_version_id is not None:
+        detail["source_dag_version_id"] = source_version_id
     append_audit(
         session,
         actor=triggered_by,
