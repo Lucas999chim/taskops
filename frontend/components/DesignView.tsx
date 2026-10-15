@@ -453,6 +453,7 @@ export function DesignView({ dagId }: { dagId: string }) {
                 <Button>Older versions</Button>
               </Popover>
             ) : null}
+            {version !== null ? <Button href={`/tasks/${dagId}#schedule`}>Schedule</Button> : null}
             <Button loading={debugging} onClick={() => void debugRun()}>
               {chosenVersion ? `Debug v${chosenVersion.version}` : "Debug canvas"}
             </Button>

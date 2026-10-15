@@ -12,6 +12,7 @@ from app.models.audit import Audit
 
 TRIGGER = "trigger"
 TRIGGER_REJECTED = "trigger_rejected"
+SCHEDULE_UPDATED = "schedule_updated"
 CLEAR = "clear"
 CLEAR_REJECTED = "clear_rejected"
 EXECUTE = "execute"

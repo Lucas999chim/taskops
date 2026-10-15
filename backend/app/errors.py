@@ -78,6 +78,14 @@ class DagVersionIsLatest(Exception):
         super().__init__(f"version {dag_version_id} is the latest")
 
 
+class ScheduleRejected(Exception):
+    """The schedule body is invalid, or the task is not published."""
+
+    def __init__(self, detail: str) -> None:
+        self.detail = detail
+        super().__init__(detail)
+
+
 class EmptyGraph(Exception):
     """The definition has no operator nodes. Publish and debug both refuse it."""
 

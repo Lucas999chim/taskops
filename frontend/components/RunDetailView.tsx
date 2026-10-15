@@ -62,6 +62,7 @@ type RunBody = {
   debug?: boolean;
   try_node_id?: string | null;
   dry_run?: boolean;
+  scheduled?: boolean;
   definition?: unknown;
 };
 
@@ -356,6 +357,7 @@ export function RunDetailView({ runId }: { runId: string }) {
           run ? (
             <Space size={8}>
               <StatusTag status={run.status} />
+              {run.scheduled ? <Tag>Scheduled</Tag> : null}
               {run.dry_run ? <Tag>Dry run</Tag> : null}
               {run.debug && !run.dry_run ? <Tag>Debug</Tag> : null}
               {run.try_node_id ? <Tag>{`Try run ${run.try_node_id}`}</Tag> : null}

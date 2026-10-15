@@ -195,7 +195,9 @@ def init_db() -> None:
             _ensure_run_try_node(connection)
             _ensure_run_dry_run(connection)
             _ensure_run_worker_heartbeat(connection)
+            _ensure_run_scheduled(connection)
             _ensure_dag_concurrency(connection)
+            _ensure_dag_schedule(connection)
             connection.execute(text(_AUDIT_UPDATE_TRIGGER))
             _ensure_audit_purge_guard(connection)
             connection.execute(text(_ATTEMPT_GUARD_SQL))
@@ -349,6 +351,46 @@ def _ensure_run_dry_run(connection: Connection) -> None:
     if columns is None or "dry_run" in columns:
         return
     connection.execute(text("ALTER TABLE runs ADD COLUMN dry_run BOOLEAN NOT NULL DEFAULT 0"))
+
+
+def _ensure_dag_schedule(connection: Connection) -> None:
+    """Add schedule columns on databases created before task schedules."""
+    columns = _table_columns(connection, "dags")
+    if columns is None:
+        return
+    if "schedule_enabled" not in columns:
+        connection.execute(
+            text("ALTER TABLE dags ADD COLUMN schedule_enabled BOOLEAN NOT NULL DEFAULT 0")
+        )
+    if "schedule_cron" not in columns:
+        connection.execute(text("ALTER TABLE dags ADD COLUMN schedule_cron VARCHAR(128)"))
+    if "schedule_daily_time" not in columns:
+        connection.execute(text("ALTER TABLE dags ADD COLUMN schedule_daily_time VARCHAR(5)"))
+    if "schedule_timezone" not in columns:
+        connection.execute(text("ALTER TABLE dags ADD COLUMN schedule_timezone VARCHAR(64)"))
+    if "schedule_cursor" not in columns:
+        connection.execute(text("ALTER TABLE dags ADD COLUMN schedule_cursor DATETIME"))
+    if "schedule_updated_at" not in columns:
+        connection.execute(text("ALTER TABLE dags ADD COLUMN schedule_updated_at DATETIME"))
+
+
+def _ensure_run_scheduled(connection: Connection) -> None:
+    """Add the scheduled marker and the unique fire key."""
+    columns = _table_columns(connection, "runs")
+    if columns is None:
+        return
+    if "scheduled" not in columns:
+        connection.execute(
+            text("ALTER TABLE runs ADD COLUMN scheduled BOOLEAN NOT NULL DEFAULT 0")
+        )
+    if "schedule_fire_key" not in columns:
+        connection.execute(text("ALTER TABLE runs ADD COLUMN schedule_fire_key VARCHAR(255)"))
+    connection.execute(
+        text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_runs_schedule_fire_key "
+            "ON runs (schedule_fire_key)"
+        )
+    )
 
 
 def _ensure_run_worker_heartbeat(connection: Connection) -> None:
