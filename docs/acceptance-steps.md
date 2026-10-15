@@ -42,7 +42,7 @@ python -m app.worker
 
 | 步骤 | 操作 | 期望 |
 |---|---|---|
-| A2.1 | 启动 worker | 日志含 `worker starting (poll=5.0s, retry=5.0s)`（间隔以 env 为准） |
+| A2.1 | 启动 worker | 日志含 `worker starting (poll=2.0s, retry=5.0s)`（间隔以 env 为准） |
 | A2.2 | 等一轮（队列为空） | 出现 `no queued run to claim` |
 | A2.3 | Ctrl+C | `worker stopped`，干净退出 |
 
