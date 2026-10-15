@@ -27,7 +27,7 @@ from app.models.run import CLEAR_CASCADE_DEFAULT, Run, RunStatus
 from app.services.audit_log import CLEAR, CLEAR_REJECTED, append_audit
 from app.services.cascade import TraversalError, plan_clear_nodes
 from app.services.clear_policy import evaluate_clear
-from app.services.lifecycle import ACTIVE_STATUSES, as_status, load_attempts, status_value, utcnow
+from app.services.lifecycle import active_formal_runs, as_status, load_attempts, status_value, utcnow
 from app.services.serialization import run_payload
 
 
@@ -108,12 +108,12 @@ def _clear_locked(
         )
 
     dag = session.get(Dag, run.dag_id)
-    if dag is not None and dag.single_run and _other_active_run(session, dag.id, run.id):
+    if dag is not None and _formal_occupancy_full(session, dag, run.id):
         _reject(
             session,
             run=run,
             actor=actor,
-            reason="single_run",
+            reason="concurrency",
             cascade=cascade,
             node_id=node_id,
             status_code=409,
@@ -197,17 +197,10 @@ def _next_attempt_number(session: Session, run_id: int, node_id: str | None) -> 
     return (current or 0) + 1
 
 
-def _other_active_run(session: Session, dag_id: int, run_id: int) -> bool:
-    other = session.scalar(
-        select(Run.id)
-        .where(
-            Run.dag_id == dag_id,
-            Run.id != run_id,
-            Run.status.in_(tuple(ACTIVE_STATUSES)),
-        )
-        .limit(1)
-    )
-    return other is not None
+def _formal_occupancy_full(session: Session, dag: Dag, run_id: int) -> bool:
+    """True when other formal runs already fill this task's concurrency."""
+    others = [row for row in active_formal_runs(session, dag.id) if row.id != run_id]
+    return len(others) >= dag.concurrency
 
 
 def _admission_status(reason: str | None) -> int:

@@ -34,7 +34,7 @@ const REASON_TEXT: Record<string, string> = {
   clear_refused_while_queued_or_running: "Clear was refused because the status is queued or running.",
   confirm_text_mismatch: "Confirmation text must exactly equal “我知晓无自动回滚，确认”.",
   downstream_traversal_failed: "Downstream traversal failed, so this Clear was refused entirely.",
-  single_run: "This task already has a queued or running run, so Clear was refused.",
+  concurrency: "This task is already at its concurrency limit, so Clear was refused.",
 };
 
 type AttemptRow = {

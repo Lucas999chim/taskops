@@ -114,7 +114,7 @@ def test_admin_mapping_and_developer_cannot_cancel_another_run(client):
     assert client.post("/role-mappings", json={"ldap_group": "builders", "role": "developer"}).status_code == 201
     assert client.post("/role-mappings", json={"ldap_group": "runners", "role": "operator"}).status_code == 201
 
-    dag = client.post("/dags", json={"name": "owned"})
+    dag = client.post("/dags", json={"name": "owned", "concurrency": 2})
     dag_id = dag.json()["id"]
     client.post(
         f"/dags/{dag_id}/versions",

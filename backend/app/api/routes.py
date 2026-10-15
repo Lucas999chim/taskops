@@ -2,7 +2,7 @@
 
 Audit business writes stay append-only. Admin purge is a separate path.
 
-Trigger uses the single_run lock. Cancel and complete use the state machine.
+Trigger uses the concurrency lock. Cancel and complete use the state machine.
 Clear reopens a terminal run on the same id. None of these paths claim a
 queued run; that is the worker's job-claim lock.
 """
@@ -26,6 +26,7 @@ from app.api.deps import (
 from app.database import get_db
 from app.errors import (
     ClearRejected,
+    ConcurrencyConflict,
     DagNotFound,
     DagVersionArchived,
     DagVersionMissing,
@@ -34,7 +35,6 @@ from app.errors import (
     EmptyGraph,
     InvalidTransition,
     RunNotFound,
-    SingleRunConflict,
     StartNodeTryRun,
     TryNodeMissing,
     TryNodeNotOperator,
@@ -51,6 +51,7 @@ from app.schemas import (
     ClearCreate,
     CompleteCreate,
     DagCreate,
+    DagUpdate,
     DagVersionCreate,
     DebugCreate,
     DryRunCreate,
@@ -99,7 +100,7 @@ def create_dag(body: DagCreate, request: Request, session: Session = Depends(get
     dag = Dag(
         name=body.name,
         description=body.description,
-        single_run=body.single_run,
+        concurrency=body.concurrency,
         pass_output_to_downstream=body.pass_output_to_downstream,
     )
     session.add(dag)
@@ -110,7 +111,7 @@ def create_dag(body: DagCreate, request: Request, session: Session = Depends(get
     return {
         "id": dag.id,
         "name": dag.name,
-        "single_run": dag.single_run,
+        "concurrency": dag.concurrency,
         "pass_output_to_downstream": dag.pass_output_to_downstream,
     }
 
@@ -136,6 +137,27 @@ def get_dag(dag_id: int, request: Request, session: Session = Depends(get_db)) -
     if dag is None:
         raise HTTPException(status_code=404, detail="dag not found")
     forbid_unpublished(actor, _is_published(session, dag_id))
+    owner = None if sees_all_runs(actor.role) else actor.username
+    return dag_payload(
+        dag,
+        _latest_run(session, dag_id, owner),
+        published=_is_published(session, dag_id),
+    )
+
+
+@router.patch("/dags/{dag_id}")
+def update_dag(
+    dag_id: int,
+    body: DagUpdate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = require(request, "write_tasks")
+    dag = session.get(Dag, dag_id)
+    if dag is None:
+        raise HTTPException(status_code=404, detail="dag not found")
+    dag.concurrency = body.concurrency
+    session.flush()
     owner = None if sees_all_runs(actor.role) else actor.username
     return dag_payload(
         dag,
@@ -275,11 +297,11 @@ def trigger_dag_route(dag_id: int, body: TriggerCreate, request: Request) -> dic
             triggered_by=actor.username,
             dag_version_id=body.dag_version_id,
         )
-    except SingleRunConflict as exc:
+    except ConcurrencyConflict as exc:
         raise HTTPException(
             status_code=409,
             detail={
-                "message": "single_run conflict",
+                "message": "concurrency conflict",
                 "holder": exc.holder.as_dict(),
             },
         ) from None

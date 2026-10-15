@@ -6,7 +6,7 @@ from app.services.logs import attempt_log_file, read_log_slice
 
 
 def _attempt(client) -> tuple[int, int, int]:
-    created = client.post("/dags", json={"name": "log-read", "single_run": False})
+    created = client.post("/dags", json={"name": "log-read", "concurrency": 1})
     assert created.status_code == 201, created.text
     dag_id = created.json()["id"]
     version = client.post(

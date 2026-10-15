@@ -1,4 +1,4 @@
-"""Errors for the run lifecycle and the single_run trigger lock."""
+"""Errors for the run lifecycle and the concurrency trigger lock."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from app.models.run import RunStatus
 
 @dataclass(frozen=True)
 class Occupancy:
-    """Who currently holds a single_run dag. Returned on HTTP 409."""
+    """One formal run that occupies a concurrency slot. Returned on HTTP 409."""
 
     run_id: int
     status: str
@@ -23,13 +23,13 @@ class Occupancy:
         }
 
 
-class SingleRunConflict(Exception):
+class ConcurrencyConflict(Exception):
     """API trigger lock refused a new run. The caller must keep the audit row."""
 
     def __init__(self, holder: Occupancy) -> None:
         self.holder = holder
         super().__init__(
-            f"single_run conflict: run {holder.run_id} is {holder.status}"
+            f"concurrency conflict: run {holder.run_id} is {holder.status}"
         )
 
 

@@ -5,7 +5,7 @@ the run's previous status. Attempts that operator execution already moved, and
 attempts Clear marked read-only, keep their status. ``set_attempt_status``
 moves a single writable attempt and does not change the run. Success and
 failure are only reachable from running. Cancel is also allowed from queued so
-a single_run occupancy can be released before a worker claims the run.
+a concurrency slot can be released before a worker claims the run.
 Reopening a terminal run is not a transition; that is ``app.services.clear``.
 """
 
@@ -21,7 +21,7 @@ from app.models.attempt import Attempt, AttemptReadOnlyError
 from app.models.run import Run, RunStatus
 
 # queued → running → success | failed | cancelled
-# queued → cancelled releases a single_run hold that has not started.
+# queued → cancelled releases a concurrency slot that has not started.
 ALLOWED_TRANSITIONS: dict[RunStatus, frozenset[RunStatus]] = {
     RunStatus.QUEUED: frozenset({RunStatus.RUNNING, RunStatus.CANCELLED}),
     RunStatus.RUNNING: frozenset(
@@ -137,6 +137,25 @@ def set_attempt_status(session: Session, attempt: Attempt, target: RunStatus) ->
     if fresh is None:
         raise InvalidTransition(current, target, lost_update=True)
     return fresh
+
+
+def active_formal_runs(session: Session, dag_id: int) -> list[Run]:
+    """Queued or running formal runs, oldest first.
+
+    Debug, try-run, and dry-run rows do not count toward concurrency.
+    """
+    return list(
+        session.scalars(
+            select(Run)
+            .where(
+                Run.dag_id == dag_id,
+                Run.debug.is_(False),
+                Run.dry_run.is_(False),
+                Run.status.in_(tuple(ACTIVE_STATUSES)),
+            )
+            .order_by(Run.id.asc())
+        ).all()
+    )
 
 
 def load_attempts(session: Session, run_id: int) -> list[Attempt]:

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 
-def _dag(client, name: str) -> int:
-    created = client.post("/dags", json={"name": name, "single_run": False})
+def _dag(client, name: str, *, concurrency: int = 1) -> int:
+    created = client.post("/dags", json={"name": name, "concurrency": concurrency})
     assert created.status_code == 201, created.text
     dag_id = created.json()["id"]
     version = client.post(
@@ -21,7 +21,7 @@ def _dag(client, name: str) -> int:
 
 
 def test_dag_run_history_is_newest_first(client):
-    dag_id = _dag(client, "history")
+    dag_id = _dag(client, "history", concurrency=2)
     other_id = _dag(client, "other")
     first = client.post(f"/dags/{dag_id}/trigger", json={"triggered_by": "ada"})
     second = client.post(f"/dags/{dag_id}/trigger", json={"triggered_by": "grace"})

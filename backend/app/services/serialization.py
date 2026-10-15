@@ -97,7 +97,7 @@ def dag_payload(dag: Dag, latest_run: Run | None = None, *, published: bool = Fa
         "id": dag.id,
         "name": dag.name,
         "description": dag.description,
-        "single_run": dag.single_run,
+        "concurrency": dag.concurrency,
         "pass_output_to_downstream": dag.pass_output_to_downstream,
         "published": published,
         "created_at": _iso(dag.created_at),

@@ -73,7 +73,7 @@ def main() -> None:
         _expect(wrong, 400)
         print(f"clear bad confirm -> 400 {wrong.json()['detail']['reason']}")
 
-        held = client.post("/dags", json={"name": "held", "single_run": False})
+        held = client.post("/dags", json={"name": "held", "concurrency": 1})
         _expect(held, 201)
         held_version = client.post(
             f"/dags/{held.json()['id']}/versions",
@@ -148,7 +148,7 @@ def main() -> None:
 
 
 def _finished_run(client, name: str, definition: dict, claim_next_job) -> tuple[int, int]:
-    created = client.post("/dags", json={"name": name, "single_run": False})
+    created = client.post("/dags", json={"name": name, "concurrency": 1})
     _expect(created, 201)
     if created.json()["pass_output_to_downstream"] is not False:
         raise SystemExit("pass_output_to_downstream default changed")

@@ -42,8 +42,8 @@ DIAMOND = {
 }
 
 
-def _dag(client, name: str, definition: dict | None = None, *, single_run: bool = False) -> int:
-    created = client.post("/dags", json={"name": name, "single_run": single_run})
+def _dag(client, name: str, definition: dict | None = None, *, concurrency: int = 1) -> int:
+    created = client.post("/dags", json={"name": name, "concurrency": concurrency})
     assert created.status_code == 201, created.text
     assert created.json()["pass_output_to_downstream"] is False
     dag_id = created.json()["id"]
@@ -390,20 +390,20 @@ def test_read_only_attempt_rejects_orm_and_sql_updates(client):
         assert attempt.read_only is True
 
 
-def test_single_run_blocks_reopen_when_another_run_is_active(client):
-    dag_id = _dag(client, "exclusive", single_run=True)
+def test_concurrency_blocks_reopen_when_another_run_is_active(client):
+    dag_id = _dag(client, "exclusive", concurrency=1)
     first = _finish(client, dag_id)["id"]
     second = client.post(f"/dags/{dag_id}/trigger", json={"triggered_by": "grace"})
     assert second.status_code == 201, second.text
     rejected = _clear(client, first)
     assert rejected.status_code == 409, rejected.text
-    assert rejected.json()["detail"]["reason"] == "single_run"
+    assert rejected.json()["detail"]["reason"] == "concurrency"
     body = client.get(f"/runs/{first}").json()
     assert body["status"] == "success"
     assert len(body["attempts"]) == 1
     assert body["attempts"][0]["read_only"] is False
     audits = [row for row in client.get("/audits").json() if row["action"] == "clear_rejected"]
-    assert audits[-1]["detail"]["reason"] == "single_run"
+    assert audits[-1]["detail"]["reason"] == "concurrency"
 
 
 def test_missing_run_does_not_audit(client):
