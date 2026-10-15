@@ -37,6 +37,32 @@ from app.services.lifecycle import active_formal_runs, load_attempts, status_val
 from app.services.serialization import run_payload
 
 
+def trigger_locked_run(
+    session: Session,
+    dag_id: int,
+    triggered_by: str,
+    *,
+    scheduled: bool = False,
+    schedule_fire_key: str | None = None,
+    audit_conflict: bool = True,
+) -> dict:
+    """Queue one formal run. The caller owns the immediate transaction.
+
+    Scheduled fires pass ``schedule_fire_key``. A repeated key is rejected by
+    the unique column. ``audit_conflict`` is false when that fire was already
+    recorded as blocked, so a retry does not append another rejection.
+    """
+    return _trigger_locked(
+        session,
+        dag_id,
+        triggered_by,
+        None,
+        scheduled=scheduled,
+        schedule_fire_key=schedule_fire_key,
+        audit_conflict=audit_conflict,
+    )
+
+
 def trigger_dag(
     *,
     dag_id: int,
@@ -239,6 +265,10 @@ def _trigger_locked(
     dag_id: int,
     triggered_by: str,
     dag_version_id: int | None,
+    *,
+    scheduled: bool = False,
+    schedule_fire_key: str | None = None,
+    audit_conflict: bool = True,
 ) -> dict:
     dag = session.get(Dag, dag_id)
     if dag is None:
@@ -256,20 +286,33 @@ def _trigger_locked(
             status=status_value(holder.status),
             triggered_by=holder.triggered_by,
         )
-        append_audit(
-            session,
-            actor=triggered_by,
-            action=TRIGGER_REJECTED,
-            resource_type="dag",
-            resource_id=str(dag.id),
-            detail={
+        if audit_conflict:
+            detail: dict[str, object] = {
                 "reason": "concurrency",
                 "concurrency": dag.concurrency,
                 "holder": occupancy.as_dict(),
-            },
-        )
+            }
+            if schedule_fire_key is not None:
+                detail["scheduled"] = True
+                detail["fire_key"] = schedule_fire_key
+            append_audit(
+                session,
+                actor=triggered_by,
+                action=TRIGGER_REJECTED,
+                resource_type="dag",
+                resource_id=str(dag.id),
+                detail=detail,
+            )
         raise ConcurrencyConflict(occupancy)
-    return _queue_run(session, dag, version, triggered_by, debug=False)
+    return _queue_run(
+        session,
+        dag,
+        version,
+        triggered_by,
+        debug=False,
+        scheduled=scheduled,
+        schedule_fire_key=schedule_fire_key,
+    )
 
 
 def _resolve_version(
@@ -325,6 +368,8 @@ def _queue_run(
     try_node_id: str | None = None,
     source_version_id: int | None = None,
     dry_run: bool = False,
+    scheduled: bool = False,
+    schedule_fire_key: str | None = None,
 ) -> dict:
     run = Run(
         dag_id=dag.id,
@@ -335,6 +380,8 @@ def _queue_run(
         debug=debug,
         try_node_id=try_node_id,
         dry_run=dry_run,
+        scheduled=scheduled,
+        schedule_fire_key=schedule_fire_key,
     )
     session.add(run)
     session.flush()
@@ -362,6 +409,10 @@ def _queue_run(
         detail["debug"] = True
     if dry_run:
         detail["dry_run"] = True
+    if scheduled:
+        detail["scheduled"] = True
+    if schedule_fire_key is not None:
+        detail["fire_key"] = schedule_fire_key
     if try_node_id is not None:
         detail["try_run"] = True
         detail["node_id"] = try_node_id

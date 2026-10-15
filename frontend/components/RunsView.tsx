@@ -6,7 +6,7 @@ import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, Button, Empty, Table } from "antd";
+import { Alert, Button, Empty, Space, Table, Tag } from "antd";
 import type { TableColumnsType } from "antd";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -20,6 +20,7 @@ type RunRow = {
   triggered_by: string | null;
   started_at: string | null;
   finished_at: string | null;
+  scheduled?: boolean;
 };
 
 export function RunsView() {
@@ -99,7 +100,12 @@ export function RunsView() {
     {
       title: "Status",
       dataIndex: "status",
-      render: (status: string) => <StatusTag status={status} />,
+      render: (status: string, row) => (
+        <Space size={8}>
+          <StatusTag status={status} />
+          {row.scheduled ? <Tag>Scheduled</Tag> : null}
+        </Space>
+      ),
     },
     {
       title: "Triggered by",
@@ -205,6 +211,7 @@ function readRun(item: unknown): RunRow | null {
     dag_name: row.dag_name,
     status: row.status,
     triggered_by: typeof row.triggered_by === "string" ? row.triggered_by : null,
+    scheduled: row.scheduled === true,
     started_at: typeof row.started_at === "string" ? row.started_at : null,
     finished_at: typeof row.finished_at === "string" ? row.finished_at : null,
   };

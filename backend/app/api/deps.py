@@ -52,7 +52,7 @@ def forbid_unpublished(actor: Actor, published: bool) -> None:
 
 
 def forbid_run_read(actor: Actor, run: Run) -> None:
-    if sees_all_runs(actor.role) or run.triggered_by == actor.username:
+    if sees_all_runs(actor.role) or run.triggered_by == actor.username or bool(run.scheduled):
         return
     raise HTTPException(status_code=403, detail="forbidden")
 

@@ -1,0 +1,516 @@
+"""Published-task schedule: cron and/or a daily clock time.
+
+A tick queues one formal run per due fire. The run is not a debug run or a
+dry-run. The fire key is unique, so a repeated tick does not queue a second
+run for the same occurrence. Debug and dry-run stay on their own paths.
+
+The worker calls ``tick_schedules`` from its poll. There is no Celery job.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.database import immediate_transaction
+from app.errors import ConcurrencyConflict, DagNotFound, ScheduleRejected
+from app.models.dag import Dag
+from app.models.dag_version import DagVersion
+from app.models.schedule_fire import ScheduleFire
+from app.services.audit_log import SCHEDULE_UPDATED, append_audit
+from app.services.cronexpr import CronError, CompiledCron, compile_cron, date_matches, normalize_cron
+from app.services.graph import is_empty_graph
+from app.services.lifecycle import utcnow
+from app.services.trigger import trigger_locked_run
+
+logger = logging.getLogger("task_orchestrator.schedule")
+
+SCHEDULER_ACTOR = "scheduler"
+MAX_FIRES_PER_TICK = 32
+CRON_INVALID = (
+    "Cron expression is invalid. Use 5 fields: minute hour day-of-month month day-of-week."
+)
+TIMEZONE_INVALID = "Timezone is not a valid IANA name."
+DAILY_INVALID = "Daily time must be HH:mm in 24-hour form."
+ENABLED_INCOMPLETE = (
+    "An enabled schedule needs a cron expression or a daily time, and a timezone."
+)
+TIMEZONE_REQUIRED = "A cron expression or daily time needs a timezone."
+UNPUBLISHED = (
+    "This task is unpublished. A schedule can be set only after a version is published."
+)
+
+FireKind = Literal["cron", "daily"]
+
+
+@dataclass(frozen=True)
+class ScheduleSpec:
+    enabled: bool
+    cron: str | None
+    daily_time: str | None
+    timezone: str | None
+
+
+@dataclass(frozen=True)
+class Fire:
+    key: str
+    kind: FireKind
+    scheduled_for: datetime
+
+
+def normalize_schedule(
+    *,
+    enabled: bool,
+    cron: str | None,
+    daily_time: str | None,
+    timezone_name: str | None,
+) -> ScheduleSpec:
+    """Reject invalid cron, clock time, or timezone. Blank fields are cleared."""
+    cron_text = _blank(cron)
+    daily_text = _blank(daily_time)
+    zone_text = _blank(timezone_name)
+    if cron_text is not None:
+        try:
+            cron_text = normalize_cron(cron_text)
+        except CronError:
+            raise ScheduleRejected(CRON_INVALID) from None
+    if daily_text is not None:
+        daily_text = _require_daily(daily_text)
+    if zone_text is not None:
+        zone_text = _require_timezone(zone_text)
+    if enabled and (not zone_text or not (cron_text or daily_text)):
+        raise ScheduleRejected(ENABLED_INCOMPLETE)
+    if (cron_text or daily_text) and not zone_text:
+        raise ScheduleRejected(TIMEZONE_REQUIRED)
+    return ScheduleSpec(
+        enabled=enabled,
+        cron=cron_text,
+        daily_time=daily_text,
+        timezone=zone_text,
+    )
+
+
+def preview_schedule(
+    *,
+    enabled: bool,
+    cron: str | None,
+    daily_time: str | None,
+    timezone_name: str | None,
+    now: datetime | None = None,
+) -> dict:
+    """Validate without writing. ``next_run_at`` is set only when enabled."""
+    spec = normalize_schedule(
+        enabled=enabled,
+        cron=cron,
+        daily_time=daily_time,
+        timezone_name=timezone_name,
+    )
+    moment = _naive_utc(now) if now is not None else utcnow()
+    return {
+        "valid": True,
+        "enabled": spec.enabled,
+        "cron": spec.cron,
+        "daily_time": spec.daily_time,
+        "timezone": spec.timezone,
+        "next_run_at": _next_iso(spec, moment) if spec.enabled else None,
+    }
+
+
+def read_schedule(session: Session, dag: Dag, *, published: bool, now: datetime | None = None) -> dict:
+    moment = _naive_utc(now) if now is not None else utcnow()
+    return _payload(dag, published=published, now=moment)
+
+
+def summarize_schedule(dag: Dag, *, published: bool, now: datetime | None = None) -> dict:
+    """List fields. Enabled is false until the task is published."""
+    moment = _naive_utc(now) if now is not None else utcnow()
+    stored = _spec(dag)
+    active = bool(dag.schedule_enabled) and published
+    return {
+        "schedule_enabled": active,
+        "schedule_timezone": dag.schedule_timezone if active else None,
+        "schedule_next_run_at": _next_iso(stored, _cursor(dag, moment)) if active else None,
+    }
+
+
+def save_schedule(
+    *,
+    dag_id: int,
+    actor: str,
+    enabled: bool,
+    cron: str | None,
+    daily_time: str | None,
+    timezone_name: str | None,
+) -> dict:
+    spec = normalize_schedule(
+        enabled=enabled,
+        cron=cron,
+        daily_time=daily_time,
+        timezone_name=timezone_name,
+    )
+    with immediate_transaction() as tx:
+        session = tx.session
+        dag = session.get(Dag, dag_id)
+        if dag is None:
+            raise DagNotFound(dag_id)
+        published = is_published_dag(session, dag_id)
+        if not published:
+            raise ScheduleRejected(UNPUBLISHED)
+        moment = utcnow()
+        dag.schedule_enabled = spec.enabled
+        dag.schedule_cron = spec.cron
+        dag.schedule_daily_time = spec.daily_time
+        dag.schedule_timezone = spec.timezone
+        dag.schedule_updated_at = moment
+        dag.schedule_cursor = moment
+        session.execute(
+            delete(ScheduleFire).where(
+                ScheduleFire.dag_id == dag.id,
+                ScheduleFire.run_id.is_(None),
+            )
+        )
+        session.flush()
+        append_audit(
+            session,
+            actor=actor,
+            action=SCHEDULE_UPDATED,
+            resource_type="dag",
+            resource_id=str(dag.id),
+            detail={
+                "enabled": spec.enabled,
+                "cron": spec.cron,
+                "daily_time": spec.daily_time,
+                "timezone": spec.timezone,
+            },
+        )
+        payload = _payload(dag, published=True, now=moment)
+        tx.commit()
+        return payload
+
+
+def tick_schedules(now: datetime | None = None) -> dict:
+    """Queue formal runs that are due. Safe to call again for the same minute."""
+    moment = _naive_utc(now) if now is not None else utcnow()
+    created: list[int] = []
+    with immediate_transaction() as tx:
+        session = tx.session
+        dags = session.scalars(select(Dag).where(Dag.schedule_enabled.is_(True))).all()
+        for dag in dags:
+            try:
+                with session.begin_nested():
+                    created.extend(_tick_dag(session, dag, moment))
+            except Exception:
+                logger.exception("schedule tick failed for dag %s", dag.id)
+        tx.commit()
+    if created:
+        logger.info("scheduled runs created: %s", created)
+    return {"created_run_ids": created}
+
+
+def is_published_dag(session: Session, dag_id: int) -> bool:
+    rows = session.scalars(
+        select(DagVersion).where(
+            DagVersion.dag_id == dag_id,
+            DagVersion.published.is_(True),
+            DagVersion.archived.is_(False),
+        )
+    ).all()
+    return any(not is_empty_graph(row.definition) for row in rows)
+
+
+def _tick_dag(session: Session, dag: Dag, moment: datetime) -> list[int]:
+    if not is_published_dag(session, dag.id):
+        dag.schedule_cursor = moment
+        return []
+    start = dag.schedule_cursor or dag.schedule_updated_at
+    if start is None:
+        dag.schedule_cursor = moment
+        return []
+    spec = _spec(dag)
+    if not spec.timezone or not (spec.cron or spec.daily_time):
+        dag.schedule_cursor = moment
+        return []
+    created: list[int] = []
+    blocked_rows = session.scalars(
+        select(ScheduleFire)
+        .where(
+            ScheduleFire.dag_id == dag.id,
+            ScheduleFire.run_id.is_(None),
+            ScheduleFire.scheduled_for <= moment,
+        )
+        .order_by(ScheduleFire.scheduled_for.asc(), ScheduleFire.id.asc())
+    ).all()
+    for row in blocked_rows:
+        outcome, run_id = _attempt(session, dag, row.fire_key, row, fire=None, audit_conflict=False)
+        if outcome == "blocked":
+            return created
+        if outcome == "created" and run_id is not None:
+            created.append(run_id)
+    fires = due_fires(spec, dag.id, start, moment, MAX_FIRES_PER_TICK)
+    last_handled: datetime | None = None
+    for fire in fires:
+        existing = session.scalar(select(ScheduleFire).where(ScheduleFire.fire_key == fire.key))
+        if existing is not None and existing.run_id is not None:
+            last_handled = fire.scheduled_for
+            continue
+        outcome, run_id = _attempt(
+            session,
+            dag,
+            fire.key,
+            existing,
+            fire=fire,
+            audit_conflict=existing is None,
+        )
+        if outcome == "blocked":
+            # Leave the cursor behind this fire so a twin at the same minute
+            # is still due after the blocked row succeeds.
+            return created
+        if outcome == "created" and run_id is not None:
+            created.append(run_id)
+        last_handled = fire.scheduled_for
+    if len(fires) >= MAX_FIRES_PER_TICK and last_handled is not None:
+        dag.schedule_cursor = last_handled
+    else:
+        dag.schedule_cursor = moment
+    return created
+
+
+def _attempt(
+    session: Session,
+    dag: Dag,
+    fire_key: str,
+    existing: ScheduleFire | None,
+    *,
+    fire: Fire | None,
+    audit_conflict: bool,
+) -> tuple[str, int | None]:
+    try:
+        with session.begin_nested():
+            try:
+                payload = trigger_locked_run(
+                    session,
+                    dag.id,
+                    SCHEDULER_ACTOR,
+                    scheduled=True,
+                    schedule_fire_key=fire_key,
+                    audit_conflict=audit_conflict,
+                )
+            except ConcurrencyConflict:
+                if existing is None and fire is not None:
+                    session.add(_fire_row(dag.id, fire, run_id=None))
+                    session.flush()
+                return "blocked", None
+            run_id = int(payload["id"])
+            if existing is None:
+                if fire is None:
+                    return "exists", None
+                session.add(_fire_row(dag.id, fire, run_id=run_id))
+            else:
+                existing.run_id = run_id
+            session.flush()
+            return "created", run_id
+    except IntegrityError:
+        return "exists", None
+
+
+def _fire_row(dag_id: int, fire: Fire, *, run_id: int | None) -> ScheduleFire:
+    return ScheduleFire(
+        dag_id=dag_id,
+        fire_key=fire.key,
+        kind=fire.kind,
+        scheduled_for=fire.scheduled_for,
+        run_id=run_id,
+        created_at=utcnow(),
+    )
+
+
+def due_fires(
+    spec: ScheduleSpec,
+    dag_id: int,
+    start_exclusive: datetime,
+    end_inclusive: datetime,
+    limit: int,
+) -> list[Fire]:
+    if limit <= 0 or not spec.timezone or not (spec.cron or spec.daily_time):
+        return []
+    tz = ZoneInfo(spec.timezone)
+    compiled = compile_cron(spec.cron) if spec.cron else None
+    start_day = start_exclusive.replace(tzinfo=timezone.utc).astimezone(tz).date() - timedelta(days=1)
+    end_day = end_inclusive.replace(tzinfo=timezone.utc).astimezone(tz).date() + timedelta(days=1)
+    fires: list[Fire] = []
+    day = start_day
+    while day <= end_day and len(fires) < limit:
+        fires.extend(
+            _fires_on_day(
+                day,
+                compiled,
+                spec.daily_time,
+                tz,
+                dag_id,
+                start_exclusive,
+                end_inclusive,
+                limit - len(fires),
+            )
+        )
+        day += timedelta(days=1)
+    return fires[:limit]
+
+
+def next_fire_after(spec: ScheduleSpec, after: datetime) -> datetime | None:
+    if not spec.timezone or not (spec.cron or spec.daily_time):
+        return None
+    horizon = after + timedelta(days=366)
+    found = due_fires(spec, 0, after, horizon, 1)
+    if not found:
+        return None
+    return found[0].scheduled_for
+
+
+def _fires_on_day(
+    day: date,
+    compiled: CompiledCron | None,
+    daily_time: str | None,
+    tz: ZoneInfo,
+    dag_id: int,
+    start_exclusive: datetime,
+    end_inclusive: datetime,
+    limit: int,
+) -> list[Fire]:
+    slots: list[tuple[FireKind, int, int]] = []
+    if (
+        compiled is not None
+        and day.month in compiled.months
+        and date_matches(compiled, day)
+    ):
+        for hour in sorted(compiled.hours):
+            for minute in sorted(compiled.minutes):
+                slots.append(("cron", hour, minute))
+    if daily_time is not None:
+        hour, minute = _split_hhmm(daily_time)
+        slots.append(("daily", hour, minute))
+    slots.sort(key=lambda item: (item[1], item[2], 0 if item[0] == "cron" else 1))
+    found: list[Fire] = []
+    for kind, hour, minute in slots:
+        utc = _wall_to_utc(day, hour, minute, tz)
+        if utc is None or not (start_exclusive < utc <= end_inclusive):
+            continue
+        found.append(
+            Fire(key=_fire_key(dag_id, kind, utc), kind=kind, scheduled_for=utc)
+        )
+        if len(found) >= limit:
+            break
+    return found
+
+
+def _wall_to_utc(day: date, hour: int, minute: int, tz: ZoneInfo) -> datetime | None:
+    local = datetime(day.year, day.month, day.day, hour, minute, tzinfo=tz)
+    utc = local.astimezone(timezone.utc)
+    back = utc.astimezone(tz)
+    if (back.year, back.month, back.day, back.hour, back.minute) != (
+        day.year,
+        day.month,
+        day.day,
+        hour,
+        minute,
+    ):
+        return None
+    return utc.replace(tzinfo=None, second=0, microsecond=0)
+
+
+def _fire_key(dag_id: int, kind: FireKind, utc: datetime) -> str:
+    stamp = utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return f"{dag_id}:{kind}:{stamp}"
+
+
+def _payload(dag: Dag, *, published: bool, now: datetime) -> dict:
+    spec = _spec(dag)
+    active = bool(dag.schedule_enabled) and published
+    return {
+        "dag_id": dag.id,
+        "enabled": bool(dag.schedule_enabled),
+        "cron": dag.schedule_cron,
+        "daily_time": dag.schedule_daily_time,
+        "timezone": dag.schedule_timezone,
+        "next_run_at": _next_iso(spec, _cursor(dag, now)) if active else None,
+        "updated_at": _iso(dag.schedule_updated_at),
+    }
+
+
+def _next_iso(spec: ScheduleSpec, after: datetime) -> str | None:
+    if not spec.timezone:
+        return None
+    try:
+        nxt = next_fire_after(spec, after)
+    except (CronError, ZoneInfoNotFoundError):
+        return None
+    if nxt is None:
+        return None
+    local = nxt.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(spec.timezone))
+    return local.isoformat(timespec="seconds")
+
+
+def _cursor(dag: Dag, now: datetime) -> datetime:
+    return dag.schedule_cursor or dag.schedule_updated_at or now
+
+
+def _spec(dag: Dag) -> ScheduleSpec:
+    return ScheduleSpec(
+        enabled=bool(dag.schedule_enabled),
+        cron=dag.schedule_cron,
+        daily_time=dag.schedule_daily_time,
+        timezone=dag.schedule_timezone,
+    )
+
+
+def _require_daily(value: str) -> str:
+    hour_text, separator, minute_text = value.partition(":")
+    if separator != ":" or len(hour_text) != 2 or len(minute_text) != 2:
+        raise ScheduleRejected(DAILY_INVALID)
+    if not hour_text.isdigit() or not minute_text.isdigit():
+        raise ScheduleRejected(DAILY_INVALID)
+    hour = int(hour_text)
+    minute = int(minute_text)
+    if hour > 23 or minute > 59:
+        raise ScheduleRejected(DAILY_INVALID)
+    return f"{hour:02d}:{minute:02d}"
+
+
+def _require_timezone(value: str) -> str:
+    if value.casefold() == "localtime":
+        raise ScheduleRejected(TIMEZONE_INVALID)
+    try:
+        ZoneInfo(value)
+    except ZoneInfoNotFoundError:
+        raise ScheduleRejected(TIMEZONE_INVALID) from None
+    return value
+
+
+def _split_hhmm(value: str) -> tuple[int, int]:
+    hour_text, _, minute_text = value.partition(":")
+    return int(hour_text), int(minute_text)
+
+
+def _blank(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
+def _naive_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _iso(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    return value.isoformat()

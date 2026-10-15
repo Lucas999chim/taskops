@@ -9,6 +9,10 @@ The claim lock is ``app.services.job_claim``. It is not the API concurrency
 trigger lock: this process does not return 409 and does not write
 ``trigger_rejected``.
 
+Each poll also ticks published task schedules. A due fire queues one formal
+run and is not a debug run or a dry-run. The tick is idempotent for a fire
+that was already queued. There is no Celery scheduler.
+
 Each poll also recovers running runs whose heartbeat is older than the
 configured timeout. Those runs are marked failed, or put back on the queue
 once when ``WORKER_STALE_REQUEUE`` is enabled.
@@ -25,12 +29,17 @@ from app.database import init_db
 from app.services.execution import execute_claimed_run
 from app.services.heartbeat import recover_stale_runs
 from app.services.job_claim import claim_next_job
+from app.services.schedule import tick_schedules
 
 logger = logging.getLogger("task_orchestrator.worker")
 
 
 def poll_once() -> int | None:
     init_db()
+    try:
+        tick_schedules()
+    except Exception:
+        logger.exception("schedule tick failed")
     recover_stale_runs()
     claimed = claim_next_job()
     if claimed is None:

@@ -26,7 +26,7 @@ from __future__ import annotations
 import enum
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, enum_column
@@ -51,6 +51,9 @@ CLEAR_BLOCKED_STATUSES = frozenset({RunStatus.QUEUED, RunStatus.RUNNING})
 
 class Run(Base):
     __tablename__ = "runs"
+    __table_args__ = (
+        UniqueConstraint("schedule_fire_key", name="uq_runs_schedule_fire_key"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     dag_id: Mapped[int] = mapped_column(ForeignKey("dags.id"), nullable=False, index=True)
@@ -84,6 +87,15 @@ class Run(Base):
         default=False,
         server_default="0",
     )
+    # Formal run queued by the scheduler. Debug and dry-run leave this false.
+    scheduled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="0",
+    )
+    # One key per schedule fire. A second tick for that fire cannot insert again.
+    schedule_fire_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
         server_default=func.now(),
