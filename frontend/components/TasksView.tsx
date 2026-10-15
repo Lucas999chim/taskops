@@ -428,13 +428,11 @@ function explain(body: unknown, status: number): string {
   }
   const detail = (body as { detail: unknown }).detail;
   if (typeof detail === "string") {
-    if (detail === "task is unpublished") return "This task is unpublished. You can only edit, debug, and dry-run it.";
     if (detail === "empty graph cannot be published" || detail === "empty graph") {
       return "An empty graph cannot be published";
     }
     if (detail === "version is archived") return "This version is archived and cannot be selected";
     if (detail === "version not found") return "Version not found";
-    if (detail === "version is not published") return "This version is not published and cannot be run formally. You can debug or dry-run it.";
     return detail;
   }
   if (detail && typeof detail === "object" && "message" in detail) {

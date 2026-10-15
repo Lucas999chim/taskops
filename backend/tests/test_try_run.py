@@ -210,7 +210,7 @@ def test_trigger_chooses_version_and_skips_archived(client, tmp_path):
     assert client.get(f"/dags/{dag_id}").json()["published"] is False
     refused = client.post(f"/dags/{dag_id}/trigger", json={})
     assert refused.status_code == 400
-    assert refused.json()["detail"] == "task is unpublished"
+    assert refused.json()["detail"] == "This task is unpublished. You can only edit, debug, and dry-run it."
 
 
 def test_debug_and_try_run_reject_archived_and_can_target_a_version(client, tmp_path):
@@ -287,7 +287,9 @@ def test_formal_trigger_rejects_unpublished_snapshot_and_foreign_version(client)
     snapshot_id = debugged.json()["dag_version_id"]
     unpublished = client.post(f"/dags/{dag_id}/trigger", json={"dag_version_id": snapshot_id})
     assert unpublished.status_code == 400
-    assert unpublished.json()["detail"] == "version is not published"
+    assert unpublished.json()["detail"] == (
+        "This version is not published and cannot be run formally. You can debug or dry-run it."
+    )
     foreign = client.post(f"/dags/{dag_id}/trigger", json={"dag_version_id": published["id"]})
     assert foreign.status_code == 404
     assert foreign.json()["detail"] == "version not found"

@@ -544,12 +544,8 @@ function explain(body: unknown, status: number): string {
     if (body.detail === "empty graph" || body.detail === "empty graph cannot be published") {
       return "An empty graph cannot be published, debugged, or dry-run";
     }
-    if (body.detail === "task is unpublished") {
-      return "This task is unpublished. You can only edit, debug, and dry-run it.";
-    }
     if (body.detail === "version is archived") return "This version is archived and cannot be selected";
     if (body.detail === "version not found") return "Version not found";
-    if (body.detail === "version is not published") return "This version is not published and cannot be run formally. You can debug or dry-run it.";
     if (body.detail === "start node cannot be try-run") return "The start node cannot be try-run";
     if (body.detail === "node not found") return "This node is not in the selected version";
     if (body.detail === "node is not an operator") return "This node is not an operator that can be try-run";
