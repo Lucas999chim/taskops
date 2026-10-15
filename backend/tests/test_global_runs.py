@@ -30,7 +30,7 @@ def test_global_runs_are_newest_first_across_tasks(client):
 
     listed = client.get("/runs")
     assert listed.status_code == 200, listed.text
-    rows = listed.json()
+    rows = listed.json()["items"]
     assert [row["id"] for row in rows] == [second.json()["id"], first.json()["id"]]
     assert rows[0]["dag_id"] == beta
     assert rows[0]["dag_name"] == "beta"
@@ -42,4 +42,4 @@ def test_global_runs_are_newest_first_across_tasks(client):
 
 
 def test_global_runs_empty(client):
-    assert client.get("/runs").json() == []
+    assert client.get("/runs").json()["items"] == []

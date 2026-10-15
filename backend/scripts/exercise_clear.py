@@ -133,11 +133,11 @@ def main() -> None:
             raise SystemExit("the original attempt status changed")
 
         cleared = [
-            row for row in client.get("/audits").json() if row["action"] == "clear"
+            row for row in client.get("/audits").json()["items"] if row["action"] == "clear"
         ]
         refused = [
             row
-            for row in client.get("/audits").json()
+            for row in client.get("/audits").json()["items"]
             if row["action"] == "clear_rejected"
         ]
         print(f"clear audits: {len(cleared)}  clear_rejected audits: {len(refused)}")

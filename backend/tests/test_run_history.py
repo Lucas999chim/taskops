@@ -30,7 +30,7 @@ def test_dag_run_history_is_newest_first(client):
 
     listed = client.get(f"/dags/{dag_id}/runs")
     assert listed.status_code == 200, listed.text
-    rows = listed.json()
+    rows = listed.json()["items"]
     assert [row["id"] for row in rows] == [second.json()["id"], first.json()["id"]]
     assert rows[0]["status"] == "queued"
     assert rows[0]["triggered_by"] == "local-admin"
@@ -59,4 +59,4 @@ def test_dag_with_no_runs_lists_empty_history(client):
     dag_id = _dag(client, "empty-history")
     listed = client.get(f"/dags/{dag_id}/runs")
     assert listed.status_code == 200
-    assert listed.json() == []
+    assert listed.json()["items"] == []

@@ -138,6 +138,21 @@ Roles stay four values: `viewer`, `operator`, `developer`, and `admin`. The name
 
 Business audit writes stay insert-only. ORM events and SQLite triggers reject `UPDATE` and `DELETE`. An admin can `DELETE /audits/{id}` or `POST /audits/purge` with `{"before": "<iso timestamp>"}`. That path sets `audit_purge_guard.flag` for the statement, then clears it. Other roles receive 403.
 
+## List pages
+
+`GET /runs`, `GET /audits`, `GET /dags/{id}/runs`, `GET /dags/{id}/debug-runs`, and `GET /dags/{id}/dry-runs` return one page. The query parameters are the same on each route:
+
+| Param | Meaning |
+| --- | --- |
+| `limit` | Page size. Default `50`. Minimum `1`. Maximum `200`. Any other value is HTTP 422. |
+| `offset` | Matching rows to skip before this page. Default `0`. Minimum `0`. |
+
+The body is `items`, `total`, `limit`, `offset`, and `has_more`. `items` keeps the same fields as before. `total` counts every row that matches the caller's filters, including rows on other pages. `has_more` is true when `offset + len(items)` is less than `total`. An `offset` past the end returns `items: []` with that `total` and `has_more: false`.
+
+Runs are newest first (`id` descending). Audits are newest first (`id` descending). A non-admin audit page contains only that user's rows, and `total` counts those rows. List payloads do not include `worker_id`, `heartbeat_at`, or `requeue_count`.
+
+On these list routes `offset` is a row skip. `GET /runs/{id}/attempts/{attempt_id}/log` still uses `offset` as a byte index into one log file.
+
 `pass_output_to_downstream` defaults to false. Clear does not read it and does not run operators. XCom values exist only while that run is executing, so a Clear starts the next execution with an empty dict.
 
 Clear is refused while status is `queued` or `running`. The dialog defaults to cascading downstream, and that choice can be turned off. The confirm text must be exactly `我知晓无自动回滚，确认`.
