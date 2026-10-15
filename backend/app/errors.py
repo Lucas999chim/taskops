@@ -40,7 +40,10 @@ class DagNotFound(Exception):
 
 
 class DagVersionMissing(Exception):
-    """No published non-empty, non-archived version. Formal trigger must not run."""
+    """No published non-empty, non-archived version. Formal trigger must not run.
+
+    Debug and dry-run of the current canvas do not need a published version.
+    """
 
     def __init__(self, dag_id: int) -> None:
         self.dag_id = dag_id

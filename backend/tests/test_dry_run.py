@@ -262,7 +262,9 @@ def test_dry_run_version_choice_matches_debug(client, tmp_path, monkeypatch):
         json={"dag_version_id": drafted["dag_version_id"]},
     )
     assert refused.status_code == 400
-    assert refused.json()["detail"] == "version is not published"
+    assert refused.json()["detail"] == (
+        "This version is not published and cannot be run formally. You can debug or dry-run it."
+    )
     assert not canvas.exists()
 
     missing = client.post(f"/dags/{dag_id}/dry-run", json={"dag_version_id": 999999})
@@ -279,7 +281,7 @@ def test_dry_run_version_choice_matches_debug(client, tmp_path, monkeypatch):
     assert client.get(f"/dags/{empty_dag}/dry-runs").json() == []
     unpublished = client.post(f"/dags/{empty_dag}/dry-run", json={})
     assert unpublished.status_code == 400
-    assert unpublished.json()["detail"] == "task is unpublished"
+    assert unpublished.json()["detail"] == "This task is unpublished. You can only edit, debug, and dry-run it."
 
 
 def test_dry_run_is_separate_from_formal_debug_and_try_run(client):

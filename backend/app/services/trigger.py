@@ -90,7 +90,7 @@ def dry_run_dag(
     definition: dict | None = None,
     dag_version_id: int | None = None,
 ) -> dict:
-    """Queue a dry-run. The worker checks the graph and does not execute operators.
+    """Queue a dry-run without publishing. The worker checks the graph and does not execute operators.
 
     Version choice matches debug: an explicit ``dag_version_id``, otherwise a
     ``definition`` snapshot, otherwise the latest published non-archived
