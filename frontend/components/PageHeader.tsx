@@ -6,10 +6,12 @@ import type { ReactNode } from "react";
 export function PageHeader({
   title,
   description,
+  tags,
   extra,
 }: {
   title: string;
   description?: string;
+  tags?: ReactNode;
   extra?: ReactNode;
 }) {
   return (
@@ -22,13 +24,16 @@ export function PageHeader({
         marginBottom: 16,
       }}
     >
-      <div>
-        <Typography.Title
-          level={4}
-          style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
-        >
-          {title}
-        </Typography.Title>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <Typography.Title
+            level={4}
+            style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
+          >
+            {title}
+          </Typography.Title>
+          {tags}
+        </div>
         {description ? (
           <Typography.Paragraph
             type="secondary"

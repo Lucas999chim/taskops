@@ -1,6 +1,7 @@
 "use client";
 
 import { Forbidden } from "@/components/Forbidden";
+import { PageHeader } from "@/components/PageHeader";
 import {
   RunSnapshotDiagram,
   attemptIdForNode,
@@ -340,7 +341,7 @@ export function RunDetailView({ runId }: { runId: string }) {
   return (
     <>
       <Breadcrumb
-        style={{ marginBottom: 12 }}
+        style={{ marginBottom: 8 }}
         items={[
           { title: <Link href="/runs">Runs</Link> },
           ...(taskLabel
@@ -349,46 +350,39 @@ export function RunDetailView({ runId }: { runId: string }) {
           { title: `Run ${runId}` },
         ]}
       />
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-          marginBottom: 16,
-        }}
-      >
-        <Space size={12} align="center">
-          <Typography.Title
-            level={4}
-            style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
-          >
-            {`Run ${runId}`}
-          </Typography.Title>
-          {run ? <StatusTag status={run.status} /> : null}
-          {run?.dry_run ? <Tag>Dry run</Tag> : null}
-          {run?.debug && !run.dry_run ? <Tag>Debug</Tag> : null}
-          {run?.try_node_id ? <Tag>{`Try run ${run.try_node_id}`}</Tag> : null}
-        </Space>
-        <Space size={12}>
-          <Button onClick={() => openLog(attempts.at(-1)?.id ?? null)}>View log</Button>
-          {allowCancel ? (
-            <Button danger loading={cancelling} onClick={confirmCancel}>
-              Cancel
-            </Button>
-          ) : null}
-          {allowRetry ? (
-            <Button type="primary" onClick={confirmRetry}>
-              Retry
-            </Button>
-          ) : null}
-          {allowClear && !allowRetry ? (
-            <Button danger type="primary" disabled={clearBlocked} onClick={confirmClear}>
-              Clear
-            </Button>
-          ) : null}
-        </Space>
-      </div>
+      <PageHeader
+        title={`Run ${runId}`}
+        tags={
+          run ? (
+            <Space size={8}>
+              <StatusTag status={run.status} />
+              {run.dry_run ? <Tag>Dry run</Tag> : null}
+              {run.debug && !run.dry_run ? <Tag>Debug</Tag> : null}
+              {run.try_node_id ? <Tag>{`Try run ${run.try_node_id}`}</Tag> : null}
+            </Space>
+          ) : null
+        }
+        extra={
+          <Space size={12}>
+            <Button onClick={() => openLog(attempts.at(-1)?.id ?? null)}>View log</Button>
+            {allowCancel ? (
+              <Button danger loading={cancelling} onClick={confirmCancel}>
+                Cancel
+              </Button>
+            ) : null}
+            {allowRetry ? (
+              <Button type="primary" onClick={confirmRetry}>
+                Retry
+              </Button>
+            ) : null}
+            {allowClear && !allowRetry ? (
+              <Button danger type="primary" disabled={clearBlocked} onClick={confirmClear}>
+                Clear
+              </Button>
+            ) : null}
+          </Space>
+        }
+      />
       {run?.dry_run ? (
         <Alert
           type="info"

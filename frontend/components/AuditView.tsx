@@ -1,11 +1,12 @@
 "use client";
 
 import { ListPager } from "@/components/ListPager";
+import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionGate";
 import { apiFetch } from "@/lib/api";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Empty, Input, Space, Table, Typography } from "antd";
+import { Alert, App, Button, Empty, Input, Space, Table } from "antd";
 import type { TableColumnsType } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -191,31 +192,16 @@ export function AuditView() {
 
   return (
     <>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-          marginBottom: 16,
-        }}
-      >
-        <div>
-          <Typography.Title
-            level={4}
-            style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
-          >
-            Audit
-          </Typography.Title>
-          <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
-            {isAdmin
-              ? "Business writes are append-only. Admins can delete one entry, or purge earlier entries by cutoff time. Newest first."
-              : "Append-only. This role cannot delete entries. Newest first."}
-          </Typography.Paragraph>
-        </div>
-        <Space>
-          {isAdmin ? (
-            <>
+      <PageHeader
+        title="Audit"
+        description={
+          isAdmin
+            ? "Business writes are append-only. Admins can delete one entry, or purge earlier entries by cutoff time. Newest first."
+            : "Append-only. This role cannot delete entries. Newest first."
+        }
+        extra={
+          <Space>
+            {isAdmin ? (
               <Input
                 type="datetime-local"
                 value={before}
@@ -223,16 +209,18 @@ export function AuditView() {
                 style={{ width: 220 }}
                 aria-label="Cutoff time"
               />
+            ) : null}
+            {isAdmin ? (
               <Button danger loading={purging} onClick={confirmPurge}>
                 Purge earlier entries
               </Button>
-            </>
-          ) : null}
-          <Button icon={<ReloadOutlined />} onClick={() => void load()}>
-            Refresh
-          </Button>
-        </Space>
-      </div>
+            ) : null}
+            <Button icon={<ReloadOutlined />} onClick={() => void load()}>
+              Refresh
+            </Button>
+          </Space>
+        }
+      />
       {error ? (
         <Alert
           type="error"
