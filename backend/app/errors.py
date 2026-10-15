@@ -70,6 +70,14 @@ class DagVersionNotPublished(Exception):
         super().__init__(f"version {dag_version_id} is not published")
 
 
+class DagVersionIsLatest(Exception):
+    """The newest published version stays selectable. Archive is one-way."""
+
+    def __init__(self, dag_version_id: int) -> None:
+        self.dag_version_id = dag_version_id
+        super().__init__(f"version {dag_version_id} is the latest")
+
+
 class EmptyGraph(Exception):
     """The definition has no operator nodes. Publish and debug both refuse it."""
 

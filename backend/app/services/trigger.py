@@ -19,6 +19,7 @@ from app.database import immediate_transaction
 from app.errors import (
     DagNotFound,
     DagVersionArchived,
+    DagVersionIsLatest,
     DagVersionMissing,
     DagVersionNotFound,
     DagVersionNotPublished,
@@ -176,7 +177,7 @@ def archive_version(session: Session, dag_id: int, dag_version_id: int) -> DagVe
     """Mark one published version archived. The row and its runs stay.
 
     Already archived is a no-op. Unpublished debug snapshots are refused.
-    There is no unarchive.
+    The latest published version is refused; there is no unarchive.
     """
     if session.get(Dag, dag_id) is None:
         raise DagNotFound(dag_id)
@@ -185,6 +186,17 @@ def archive_version(session: Session, dag_id: int, dag_version_id: int) -> DagVe
         raise DagVersionNotFound(dag_version_id)
     if not version.published:
         raise DagVersionNotPublished(dag_version_id)
+    if version.archived:
+        return version
+    latest_number = session.scalar(
+        select(func.max(DagVersion.version)).where(
+            DagVersion.dag_id == dag_id,
+            DagVersion.published.is_(True),
+            DagVersion.archived.is_(False),
+        )
+    )
+    if latest_number is not None and version.version == latest_number:
+        raise DagVersionIsLatest(dag_version_id)
     version.archived = True
     session.flush()
     return version
