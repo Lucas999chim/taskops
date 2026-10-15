@@ -81,15 +81,13 @@ def _ssh(ref: str | int) -> dict:
 
 def _bash() -> dict:
     return {
-        "nodes": [
-            {
-                "id": "local",
-                "operator": "bash",
-                "config": {"command": "true", "data_source": "warehouse", "host": "edge"},
-            }
-        ],
+        "nodes": [{"id": "local", "operator": "bash", "config": {"command": "true"}}],
         "edges": [],
     }
+
+
+def _graph(operator: str, config: dict, node_id: str = "n") -> dict:
+    return {"nodes": [{"id": node_id, "operator": operator, "config": config}], "edges": []}
 
 
 def test_unreferenced_connection_can_be_deleted(client):
@@ -154,6 +152,7 @@ def test_older_live_version_blocks_until_that_version_is_archived(client):
 
 
 def test_unpublished_snapshot_blocks_delete(client):
+    """A debug snapshot is unpublished and not archived, so it still blocks delete."""
     host = _host(client)
     dag_id = _dag(client, "debug-me")
     debugged = client.post(f"/dags/{dag_id}/debug", json={"definition": _ssh("edge")})
@@ -162,6 +161,137 @@ def test_unpublished_snapshot_blocks_delete(client):
     refused = client.delete(f"/hosts/{host['id']}")
     assert refused.status_code == 409
     assert refused.json()["detail"]["tasks"] == [{"id": dag_id, "name": "debug-me"}]
+
+    source = _source(client)
+    scripted = _dag(client, "script-debug")
+    script_debug = client.post(
+        f"/dags/{scripted}/debug",
+        json={
+            "definition": _graph(
+                "python",
+                {"code": "print(1)", "data_source": "warehouse"},
+            )
+        },
+    )
+    assert script_debug.status_code == 201, script_debug.text
+    refused_source = client.delete(f"/data-sources/{source['id']}")
+    assert refused_source.status_code == 409
+    assert refused_source.json()["detail"]["tasks"] == [{"id": scripted, "name": "script-debug"}]
+
+
+def test_connection_fields_on_any_operator_block_delete(client):
+    source = _source(client)
+    host = _host(client)
+    other = _source(client, "other")
+    scripted = _dag(client, "scripted")
+    remote_bash = _dag(client, "remote-bash")
+    nested = _dag(client, "nested")
+    cross = _dag(client, "cross")
+    by_ssh = _dag(client, "by-ssh")
+    idle = _dag(client, "idle")
+    _publish(client, scripted, _graph("python", {"code": "print(1)", "data_source": "warehouse"}))
+    _publish(client, remote_bash, _graph("bash", {"command": "true", "host": host["id"]}))
+    _publish(
+        client,
+        nested,
+        {
+            "nodes": [
+                {
+                    "id": "start",
+                    "operator": "start",
+                    "config": {"data_source": "warehouse"},
+                },
+                {
+                    "id": "wait",
+                    "operator": "timedelta",
+                    "config": {"seconds": source["id"], "options": {"host": "edge"}},
+                },
+            ],
+            "edges": [],
+        },
+    )
+    _publish(
+        client,
+        cross,
+        _graph(
+            "sql_execute",
+            {"data_source": "other", "sql": "SELECT 1", "host": "edge"},
+        ),
+    )
+    _publish(
+        client,
+        by_ssh,
+        _graph("ssh", {"command": "true", "data_source": str(source["id"])}),
+    )
+    _publish(
+        client,
+        idle,
+        {
+            "nodes": [
+                {
+                    "id": "local",
+                    "operator": "bash",
+                    "config": {
+                        "command": "warehouse",
+                        "cwd": "edge",
+                        "env": {"DB": "warehouse", "JUMP": str(host["id"])},
+                    },
+                },
+                {"id": "script", "operator": "python", "config": {"code": str(source["id"])}},
+                {"id": "start", "operator": "start", "config": {"label": "warehouse"}},
+                {
+                    "id": "jump",
+                    "operator": "ssh",
+                    "config": {"command": "edge", "endpoint": {"name": "edge"}},
+                },
+            ],
+            "edges": [],
+        },
+    )
+
+    refused_source = client.delete(f"/data-sources/{source['id']}")
+    assert refused_source.status_code == 409
+    assert refused_source.json()["detail"] == {
+        "message": "connection is referenced by tasks",
+        "tasks": [
+            {"id": scripted, "name": "scripted"},
+            {"id": nested, "name": "nested"},
+            {"id": by_ssh, "name": "by-ssh"},
+        ],
+    }
+    refused_host = client.delete(f"/hosts/{host['id']}")
+    assert refused_host.status_code == 409
+    assert refused_host.json()["detail"]["tasks"] == [
+        {"id": remote_bash, "name": "remote-bash"},
+        {"id": nested, "name": "nested"},
+        {"id": cross, "name": "cross"},
+    ]
+    refused_other = client.delete(f"/data-sources/{other['id']}")
+    assert refused_other.status_code == 409
+    assert refused_other.json()["detail"]["tasks"] == [{"id": cross, "name": "cross"}]
+    assert [row["id"] for row in client.get("/data-sources").json()] == [source["id"], other["id"]]
+    assert [row["id"] for row in client.get("/hosts").json()] == [host["id"]]
+
+
+def test_archiving_a_wider_reference_unblocks_delete(client):
+    source = _source(client)
+    dag_id = _dag(client, "scripted")
+    first = _publish(
+        client,
+        dag_id,
+        _graph("python", {"code": "print(1)", "data_source": source["id"]}),
+    )
+    _publish(client, dag_id, _bash())
+
+    refused = client.delete(f"/data-sources/{source['id']}")
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["tasks"] == [{"id": dag_id, "name": "scripted"}]
+
+    archived = client.post(f"/dags/{dag_id}/versions/{first['id']}/archive")
+    assert archived.status_code == 200, archived.text
+    deleted = client.delete(f"/data-sources/{source['id']}")
+    assert deleted.status_code == 204
+    assert client.get("/data-sources").json() == []
 
 
 def test_digit_reference_resolves_to_the_id_before_the_name(client):

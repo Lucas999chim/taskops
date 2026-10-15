@@ -1,8 +1,12 @@
 """Tasks that still name a data source or host.
 
-A non-archived version can still be selected for a formal, debug, try, or
-dry run, so it blocks delete. Archived versions cannot be selected.
-Name and id resolution matches ``app.services.credentials``.
+Any non-archived version can still be selected for a formal, debug, try, or
+dry run, so it blocks delete. An unpublished debug snapshot is not archived
+and still blocks. Archived versions cannot be selected and do not block.
+
+A data source is named by a ``data_source`` config field. A host is named by
+a ``host`` config field. The operator does not matter, and the field may be
+nested inside config. Name and id resolution matches ``app.services.credentials``.
 """
 
 from __future__ import annotations
@@ -54,24 +58,39 @@ def _definition_references(
     nodes = definition.get("nodes")
     if not isinstance(nodes, list):
         return False
-    operator, key = _operator_field(kind)
     for node in nodes:
-        if not isinstance(node, dict) or node.get("operator") != operator:
+        if not isinstance(node, dict):
             continue
-        config = node.get("config")
-        if not isinstance(config, dict) or key not in config:
-            continue
-        if _points_at(session, kind, row_id, config[key]):
+        if _config_references(session, node.get("config"), kind, row_id):
             return True
     return False
 
 
-def _operator_field(kind: ConnectionKind) -> tuple[str, str]:
+def _config_references(
+    session: Session,
+    config: object,
+    kind: ConnectionKind,
+    row_id: int,
+) -> bool:
+    if isinstance(config, dict):
+        keys = _reference_keys(kind)
+        for key, item in config.items():
+            if key in keys and _points_at(session, kind, row_id, item):
+                return True
+            if _config_references(session, item, kind, row_id):
+                return True
+        return False
+    if isinstance(config, list):
+        return any(_config_references(session, item, kind, row_id) for item in config)
+    return False
+
+
+def _reference_keys(kind: ConnectionKind) -> frozenset[str]:
     match kind:
         case "data_source":
-            return "sql_execute", "data_source"
+            return frozenset({"data_source"})
         case "host":
-            return "ssh", "host"
+            return frozenset({"host"})
         case _ as unexpected:
             raise AssertionError(unexpected)
 
