@@ -1,20 +1,15 @@
 "use client";
 
-import { apiFetch } from "@/lib/api";
+import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionGate";
+import { StatusTag } from "@/components/StatusTag";
+import { apiFetch } from "@/lib/api";
 import { canConfigure, canTrigger } from "@/lib/session";
 import { ReloadOutlined } from "@ant-design/icons";
 import { Alert, App, Button, Empty, Input, InputNumber, Modal, Select, Space, Table, Tag, Tooltip, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-const STATUS_COLOR: Record<string, string> = {
-  queued: "default",
-  running: "processing",
-  success: "success",
-  failed: "error",
-  cancelled: "warning",
-};
 
 type RunSummary = {
   id: number;
@@ -207,7 +202,7 @@ export function TasksView() {
       title: "Status",
       dataIndex: "latest_run",
       render: (latest: RunSummary | null) =>
-        latest ? <Tag color={STATUS_COLOR[latest.status] ?? "default"}>{latest.status}</Tag> : "—",
+        latest ? <StatusTag status={latest.status} /> : "—",
     },
     {
       title: "Latest run",
@@ -256,34 +251,24 @@ export function TasksView() {
 
   return (
     <>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-          marginBottom: 16,
-        }}
-      >
-        <Typography.Title
-          level={4}
-          style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
-        >
-          Tasks
-        </Typography.Title>
-        {allowConfigure ? (
-          <Button
-            type="primary"
-            onClick={() => {
-              setCreateName("");
-              setCreateConcurrency(1);
-              setCreateOpen(true);
-            }}
-          >
-            New task
-          </Button>
-        ) : null}
-      </div>
+      <PageHeader
+        title="Tasks"
+        description="All tasks, with the latest run for each."
+        extra={
+          allowConfigure ? (
+            <Button
+              type="primary"
+              onClick={() => {
+                setCreateName("");
+                setCreateConcurrency(1);
+                setCreateOpen(true);
+              }}
+            >
+              New task
+            </Button>
+          ) : null
+        }
+      />
       <Space style={{ marginBottom: 16 }} size={12}>
         <Input.Search
           allowClear
