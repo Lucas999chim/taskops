@@ -1,13 +1,13 @@
-"""任务定义（Dag）。
+"""Task definition (Dag).
 
-锁定约束：
-- single_run 为真时，用户/API 触发必须在事务内加锁（app.services.trigger）。
-  若已有 queued 或 running 的 Run，接口返回 409，并带上占用信息
-  （run_id、status、triggered_by），同时追加审计 trigger_rejected。
-  这不是 worker 认领锁；worker 只领取已经被接受的 queued Run。
-- pass_output_to_downstream 默认 false。
-  为 false 时不发布 XCom。节点级开关在 DagVersion.definition 里，
-  DAG 级或节点级为 true 时，成功节点可以发布 key/value。
+Locked constraints:
+- When single_run is true, a user or API trigger must lock inside the transaction (app.services.trigger).
+  If a queued or running run already exists, the API returns 409 with occupancy
+  (run_id, status, triggered_by) and appends a trigger_rejected audit.
+  This is not the worker claim lock. The worker only claims queued runs that were already accepted.
+- pass_output_to_downstream defaults to false.
+  When false, XCom is not published. The node-level switch lives in DagVersion.definition.
+  When the DAG-level or node-level switch is true, a successful node may publish key/value pairs.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
 
-# 锁定：默认不把输出传给下游。
+# Locked: do not pass output downstream by default.
 DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM = False
 
 

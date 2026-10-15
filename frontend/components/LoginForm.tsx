@@ -15,7 +15,7 @@ export function LoginForm() {
     const username = values.username?.trim() ?? "";
     const password = values.password ?? "";
     if (!username || !password) {
-      message.error("请填写用户名和密码");
+      message.error("Enter a username and password");
       return;
     }
     setSubmitting(true);
@@ -30,8 +30,8 @@ export function LoginForm() {
         const detail =
           body && typeof body === "object" && "detail" in body && typeof body.detail === "string"
             ? body.detail
-            : "登录失败";
-        message.error(detail === "invalid credentials" ? "用户名或密码不正确" : detail === "ldap group is not mapped" ? "这个 LDAP 组没有角色映射" : detail);
+            : "Sign-in failed";
+        message.error(detail === "invalid credentials" ? "Username or password is incorrect" : detail === "ldap group is not mapped" ? "This LDAP group has no role mapping" : detail);
         return;
       }
       const token =
@@ -39,14 +39,14 @@ export function LoginForm() {
           ? body.token
           : "";
       if (!token) {
-        message.error("登录失败");
+        message.error("Sign-in failed");
         return;
       }
       saveSession(token);
       router.push("/tasks");
       router.refresh();
     } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "登录失败");
+      message.error(cause instanceof Error ? cause.message : "Sign-in failed");
     } finally {
       setSubmitting(false);
     }
@@ -64,20 +64,20 @@ export function LoginForm() {
     >
       <Card style={{ width: "min(420px, 100%)" }} styles={{ body: { padding: 28 } }}>
         <Typography.Title level={3} style={{ marginTop: 0 }}>
-          登录
+          Sign in
         </Typography.Title>
         <Typography.Paragraph type="secondary">
-          LDAP 用户按组映射到 viewer、operator、developer、admin。未映射的组不能登录。另有一个本地应急管理员。
+          LDAP users are mapped by group to viewer, operator, developer, and admin. Unmapped groups cannot sign in. There is also one local break-glass admin.
         </Typography.Paragraph>
         <Form layout="vertical" requiredMark={false} onFinish={(values) => void onFinish(values)}>
-          <Form.Item label="用户名" name="username">
-            <Input autoComplete="username" placeholder="LDAP 用户或本地管理员" />
+          <Form.Item label="Username" name="username">
+            <Input autoComplete="username" placeholder="LDAP user or local admin" />
           </Form.Item>
-          <Form.Item label="密码" name="password">
+          <Form.Item label="Password" name="password">
             <Input.Password autoComplete="current-password" />
           </Form.Item>
           <Button type="primary" htmlType="submit" block loading={submitting}>
-            登录
+            Sign in
           </Button>
         </Form>
       </Card>

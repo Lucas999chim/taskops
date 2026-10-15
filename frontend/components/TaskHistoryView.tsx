@@ -97,7 +97,7 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
       setRuns([]);
       setDebugRuns([]);
       setDryRuns([]);
-      setError(cause instanceof Error ? cause.message : "请求失败");
+      setError(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setLoading(false);
     }
@@ -112,35 +112,35 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
 
   const columns: TableColumnsType<RunRow> = [
     {
-      title: "运行",
+      title: "Run",
       dataIndex: "id",
       render: (id: number, row) => (
         <Space size={8}>
           <Link href={`/runs/${id}`} style={{ color: "#2563EB" }}>
-            {`运行 ${id}`}
+            {`Run ${id}`}
           </Link>
-          {row.dry_run ? <Tag>空跑</Tag> : null}
-          {row.try_node_id ? <Tag>{`试运行 ${row.try_node_id}`}</Tag> : null}
+          {row.dry_run ? <Tag>Dry run</Tag> : null}
+          {row.try_node_id ? <Tag>{`Try run ${row.try_node_id}`}</Tag> : null}
         </Space>
       ),
     },
     {
-      title: "状态",
+      title: "Status",
       dataIndex: "status",
       render: (status: string) => <Tag color={STATUS_COLOR[status] ?? "default"}>{status}</Tag>,
     },
     {
-      title: "触发人",
+      title: "Triggered by",
       dataIndex: "triggered_by",
       render: (value: string | null) => value ?? "—",
     },
     {
-      title: "开始",
+      title: "Started",
       dataIndex: "started_at",
       render: (value: string | null) => formatTime(value),
     },
     {
-      title: "结束",
+      title: "Finished",
       dataIndex: "finished_at",
       render: (value: string | null) => formatTime(value),
     },
@@ -153,7 +153,7 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
       <Breadcrumb
         style={{ marginBottom: 12 }}
         items={[
-          { title: <Link href="/tasks">任务</Link> },
+          { title: <Link href="/tasks">Tasks</Link> },
           ...(taskName ? [{ title: taskName }] : []),
         ]}
       />
@@ -171,18 +171,18 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
             level={4}
             style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
           >
-            {taskName || "运行历史"}
+            {taskName || "Run history"}
           </Typography.Title>
           <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
-            正式运行、调试运行和空跑分开列出
+            Formal runs, debug runs, and dry runs are listed separately
           </Typography.Paragraph>
         </div>
         <Space>
           <Link href={`/tasks/${taskId}/design`} style={{ color: "#2563EB" }}>
-            编辑
+            Edit
           </Link>
           <Button icon={<ReloadOutlined />} onClick={() => void load()}>
-            刷新
+            Refresh
           </Button>
         </Space>
       </div>
@@ -191,41 +191,41 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
           type="error"
           showIcon
           style={{ marginBottom: 16 }}
-          title="运行历史加载失败"
+          title="Could not load run history"
           description={error}
           action={
             <Button size="small" onClick={() => void load()}>
-              重试
+              Retry
             </Button>
           }
         />
       ) : null}
       <RunTable
-        title="正式运行"
+        title="Formal runs"
         rows={runs}
         loading={loading}
-        emptyTitle="还没有正式运行"
-        emptyHint="发布后触发的运行会显示在这里"
+        emptyTitle="No formal runs yet"
+        emptyHint="Runs triggered after publish show up here"
         onOpen={(id) => router.push(`/runs/${id}`)}
         columns={columns}
       />
       <div style={{ height: 16 }} />
       <RunTable
-        title="调试运行"
+        title="Debug runs"
         rows={debugRuns}
         loading={loading}
-        emptyTitle="还没有调试运行"
-        emptyHint="在设计页调试或试运行后会显示在这里，不会进入正式运行"
+        emptyTitle="No debug runs yet"
+        emptyHint="Debug and try-runs from the design page show up here and do not become formal runs"
         onOpen={(id) => router.push(`/runs/${id}`)}
         columns={columns}
       />
       <div style={{ height: 16 }} />
       <RunTable
-        title="空跑"
+        title="Dry runs"
         rows={dryRuns}
         loading={loading}
-        emptyTitle="还没有空跑"
-        emptyHint="在设计页空跑后会显示在这里。空跑不执行算子，失败原因写在运行日志里。"
+        emptyTitle="No dry runs yet"
+        emptyHint="Dry runs from the design page show up here. A dry run does not execute operators. Failure reasons are in the run log."
         onOpen={(id) => router.push(`/runs/${id}`)}
         columns={columns}
       />
@@ -311,5 +311,5 @@ function explain(body: unknown, status: number): string {
   if (body && typeof body === "object" && "detail" in body && typeof body.detail === "string") {
     return body.detail;
   }
-  return `请求失败（${status}）`;
+  return `Request failed (${status})`;
 }

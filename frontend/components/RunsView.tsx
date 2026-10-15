@@ -47,13 +47,13 @@ export function RunsView() {
       const rows = parseRuns(body);
       if (!rows) {
         setRuns([]);
-        setError("运行列表格式不正确");
+        setError("Run list has an unexpected format");
         return;
       }
       setRuns(rows);
     } catch (cause: unknown) {
       setRuns([]);
-      setError(cause instanceof Error ? cause.message : "请求失败");
+      setError(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setLoading(false);
     }
@@ -68,16 +68,16 @@ export function RunsView() {
 
   const columns: TableColumnsType<RunRow> = [
     {
-      title: "运行",
+      title: "Run",
       dataIndex: "id",
       render: (id: number) => (
         <Link href={`/runs/${id}`} style={{ color: "#2563EB" }}>
-          {`运行 ${id}`}
+          {`Run ${id}`}
         </Link>
       ),
     },
     {
-      title: "任务",
+      title: "Task",
       dataIndex: "dag_name",
       render: (name: string, row) => (
         <Link href={`/tasks/${row.dag_id}`} style={{ color: "#2563EB" }}>
@@ -86,22 +86,22 @@ export function RunsView() {
       ),
     },
     {
-      title: "状态",
+      title: "Status",
       dataIndex: "status",
       render: (status: string) => <Tag color={STATUS_COLOR[status] ?? "default"}>{status}</Tag>,
     },
     {
-      title: "触发人",
+      title: "Triggered by",
       dataIndex: "triggered_by",
       render: (value: string | null) => value ?? "—",
     },
     {
-      title: "开始",
+      title: "Started",
       dataIndex: "started_at",
       render: (value: string | null) => formatTime(value),
     },
     {
-      title: "结束",
+      title: "Finished",
       dataIndex: "finished_at",
       render: (value: string | null) => formatTime(value),
     },
@@ -123,14 +123,14 @@ export function RunsView() {
             level={4}
             style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
           >
-            运行
+            Runs
           </Typography.Title>
           <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
-            全部任务的运行，新的在前。
+            Runs across all tasks, newest first.
           </Typography.Paragraph>
         </div>
         <Button icon={<ReloadOutlined />} onClick={() => void load()}>
-          刷新
+          Refresh
         </Button>
       </div>
       {error ? (
@@ -138,11 +138,11 @@ export function RunsView() {
           type="error"
           showIcon
           style={{ marginBottom: 16 }}
-          title="运行列表加载失败"
+          title="Could not load runs"
           description={error}
           action={
             <Button size="small" onClick={() => void load()}>
-              重试
+              Retry
             </Button>
           }
         />
@@ -176,9 +176,9 @@ export function RunsView() {
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description={
                   <div>
-                    <div style={{ color: "#111827", lineHeight: "22px" }}>还没有运行</div>
+                    <div style={{ color: "#111827", lineHeight: "22px" }}>No runs yet</div>
                     <div style={{ color: "#6B7280", fontSize: 12, lineHeight: "20px" }}>
-                      从任务列表触发后会显示在这里
+                      Runs triggered from the task list show up here
                     </div>
                   </div>
                 }
@@ -236,5 +236,5 @@ function explain(body: unknown, status: number): string {
   if (body && typeof body === "object" && "detail" in body && typeof body.detail === "string") {
     return body.detail;
   }
-  return `请求失败（${status}）`;
+  return `Request failed (${status})`;
 }

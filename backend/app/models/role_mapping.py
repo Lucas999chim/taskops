@@ -1,11 +1,11 @@
-"""LDAP 组到 RBAC 角色的映射骨架。
+"""Skeleton mapping from an LDAP group to an RBAC role.
 
-锁定约束（只注释，不实现鉴权）：
-- 身份来源为 LDAP，授权为 RBAC。
-- 固定四个角色：viewer、operator、developer、admin。
-  原先的 editor 改名为 developer。不要增减，也不要收成单一角色。
-- 另有唯一本地管理员账号，不走 LDAP，也不在本表维护。
-  见配置 LOCAL_ADMIN_USERNAME。
+Locked constraints (comments only; authentication is not implemented here):
+- Identity comes from LDAP. Authorization is RBAC.
+- Exactly four roles: viewer, operator, developer, and admin.
+  The former editor role was renamed to developer. Do not add, remove, or collapse them.
+- There is also one local admin account. It does not use LDAP and is not stored in this table.
+  See LOCAL_ADMIN_USERNAME.
 """
 
 from __future__ import annotations
@@ -29,6 +29,6 @@ class RoleMapping(Base, TimestampMixin):
     __tablename__ = "role_mappings"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    # LDAP 组名或组 DN。鉴权未实现，本切片不读取这张表。
+    # LDAP group name or group DN. Authentication is not implemented; this slice does not read this table.
     ldap_group: Mapped[str] = mapped_column(String(512), unique=True, nullable=False)
     role: Mapped[RoleName] = mapped_column(enum_column(RoleName), nullable=False)

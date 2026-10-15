@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { DesignView } from "@/components/DesignView";
 
-export const metadata: Metadata = { title: "设计" };
+export const metadata: Metadata = { title: "Design" };
 
 export default async function DesignPage({
   params,

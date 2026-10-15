@@ -1,7 +1,7 @@
 "use client";
 
 import { App, ConfigProvider } from "antd";
-import zhCN from "antd/locale/zh_CN";
+import enUS from "antd/locale/en_US";
 import type { ReactNode } from "react";
 
 const FONT_FAMILY =
@@ -12,7 +12,7 @@ const FONT_FAMILY_CODE =
 export function Providers({ children }: { children: ReactNode }) {
   return (
     <ConfigProvider
-      locale={zhCN}
+      locale={enUS}
       theme={{
         token: {
           colorPrimary: "#2563EB",

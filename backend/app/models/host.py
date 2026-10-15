@@ -1,9 +1,9 @@
-"""ssh 算子可用的主机。
+"""Host available to the ssh operator.
 
-口令和私钥只以密文放在 password_ciphertext / private_key_ciphertext。
-解密只发生在 app.services.secrets，并且只有 app.services.credentials
-会调用它来启动 ssh。算子不读取这两列，也不接收明文。
-credential_ref 仍是外部引用，算子不使用它。
+Passwords and private keys are stored only as ciphertext in password_ciphertext / private_key_ciphertext.
+Decryption happens only in app.services.secrets, and only app.services.credentials
+calls it to start ssh. Operators do not read these columns and do not receive plaintext.
+credential_ref remains an external reference and operators do not use it.
 """
 
 from __future__ import annotations
@@ -22,8 +22,8 @@ class Host(Base, TimestampMixin):
     hostname: Mapped[str] = mapped_column(String(255), nullable=False)
     port: Mapped[int] = mapped_column(Integer, nullable=False, default=22, server_default="22")
     username: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    # 外部凭据引用。不要在这一列放口令或私钥。算子不读这一列。
+    # External credential reference. Do not store a password or private key in this column. Operators do not read it.
     credential_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    # Fernet 密文。明文不入库。算子不读这两列。
+    # Fernet ciphertext. Plaintext is not stored. Operators do not read these columns.
     password_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
     private_key_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)

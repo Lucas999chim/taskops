@@ -22,19 +22,19 @@ type MappingRow = {
 };
 
 const columns: TableColumnsType<RoleRow> = [
-  { title: "角色", dataIndex: "role", width: 160 },
-  { title: "说明", dataIndex: "note" },
+  { title: "Role", dataIndex: "role", width: 160 },
+  { title: "Description", dataIndex: "note" },
 ];
 
 const roles: RoleRow[] = [
-  { key: "viewer", role: "viewer", note: "只读已发布任务，以及自己的运行、日志和审计。" },
-  { key: "operator", role: "operator", note: "可以触发已发布任务，并取消自己的运行。" },
+  { key: "viewer", role: "viewer", note: "Read published tasks, plus their own runs, logs, and audits." },
+  { key: "operator", role: "operator", note: "Can trigger published tasks and cancel their own runs." },
   {
     key: "developer",
     role: "developer",
-    note: "由原来的 editor 改名。可以配置 DAG、数据源和主机并发布。不能管理别人的运行。",
+    note: "Renamed from editor. Can configure DAGs, data sources, and hosts, and publish. Cannot manage other people's runs.",
   },
-  { key: "admin", role: "admin", note: "可以管理角色映射，并取消别人的运行。审计仍然只追加。" },
+  { key: "admin", role: "admin", note: "Can manage role mappings and cancel other people's runs. Audits remain append-only." },
 ];
 
 const roleOptions = [
@@ -56,13 +56,13 @@ export function AdminView() {
           level={4}
           style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
         >
-          管理
+          Admin
         </Typography.Title>
         <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
-          四个角色：viewer、operator、developer、admin。未映射的 LDAP 组默认拒绝。
+          Four roles: viewer, operator, developer, and admin. Unmapped LDAP groups are denied by default.
         </Typography.Paragraph>
       </header>
-      <Section title="角色">
+      <Section title="Roles">
         <Table<RoleRow>
           size="middle"
           rowKey="key"
@@ -71,13 +71,13 @@ export function AdminView() {
           pagination={false}
         />
       </Section>
-      <Section title="LDAP 组映射">
+      <Section title="LDAP group mappings">
         <RoleMappings />
       </Section>
-      <Section title="本地管理员">
+      <Section title="Local admin">
         <Typography.Paragraph style={{ margin: 0, padding: 16 }}>
-          LOCAL_ADMIN_USERNAME 只记在配置里，不在 RoleName
-          枚举中，也不在角色表里。密码在第一次启动时写入哈希，之后改环境变量不会重置。界面不能再创建一个本地紧急管理员。
+          LOCAL_ADMIN_USERNAME lives only in configuration. It is not in the RoleName
+          enum or the role table. The password is hashed on first startup, and later environment changes do not reset it. The UI cannot create another local break-glass admin.
         </Typography.Paragraph>
       </Section>
       <Section title="API">
@@ -128,7 +128,7 @@ function RoleMappings() {
       );
     } catch (cause: unknown) {
       setRows([]);
-      setError(cause instanceof Error ? cause.message : "请求失败");
+      setError(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setLoading(false);
     }
@@ -144,7 +144,7 @@ function RoleMappings() {
   async function createMapping() {
     const ldapGroup = group.trim();
     if (!ldapGroup) {
-      message.error("请填写 LDAP 组");
+      message.error("Enter an LDAP group");
       return;
     }
     setSaving(true);
@@ -156,16 +156,16 @@ function RoleMappings() {
       });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
-        message.error(response.status === 409 ? "这个 LDAP 组已经有映射" : explain(body, response.status));
+        message.error(response.status === 409 ? "This LDAP group already has a mapping" : explain(body, response.status));
         return;
       }
       setGroup("");
       setRole("viewer");
       setFormKey((value) => value + 1);
-      message.success("已添加角色映射");
+      message.success("Role mapping added");
       await load();
     } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "请求失败");
+      message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setSaving(false);
     }
@@ -179,23 +179,23 @@ function RoleMappings() {
         message.error(explain(body, response.status));
         return;
       }
-      message.success("已删除角色映射");
+      message.success("Role mapping deleted");
       await load();
     } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "请求失败");
+      message.error(cause instanceof Error ? cause.message : "Request failed");
     }
   }
 
   const mappingColumns: TableColumnsType<MappingRow> = [
-    { title: "LDAP 组", dataIndex: "ldap_group" },
-    { title: "角色", dataIndex: "role", width: 160 },
+    { title: "LDAP group", dataIndex: "ldap_group" },
+    { title: "Role", dataIndex: "role", width: 160 },
     {
-      title: "操作",
+      title: "Actions",
       key: "actions",
       width: 100,
       render: (_value: unknown, row) => (
         <Button type="link" danger size="small" style={{ paddingInline: 0 }} onClick={() => void removeMapping(row.id)}>
-          删除
+          Delete
         </Button>
       ),
     },
@@ -205,7 +205,7 @@ function RoleMappings() {
     <div style={{ padding: 16 }}>
       <Space key={formKey} style={{ marginBottom: 12 }} wrap>
         <Input
-          placeholder="LDAP 组"
+          placeholder="LDAP group"
           maxLength={512}
           value={group}
           onChange={(event) => setGroup(event.target.value)}
@@ -218,7 +218,7 @@ function RoleMappings() {
           style={{ width: 160 }}
         />
         <Button type="primary" loading={saving} onClick={() => void createMapping()}>
-          添加映射
+          Add mapping
         </Button>
       </Space>
       {error ? (
@@ -233,7 +233,7 @@ function RoleMappings() {
         dataSource={rows}
         loading={loading}
         pagination={false}
-        locale={{ emptyText: "还没有 LDAP 组映射" }}
+        locale={{ emptyText: "No LDAP group mappings yet" }}
       />
     </div>
   );
@@ -263,5 +263,5 @@ function explain(body: unknown, status: number): string {
   if (body && typeof body === "object" && "detail" in body && typeof body.detail === "string") {
     return body.detail;
   }
-  return `请求失败（${status}）`;
+  return `Request failed (${status})`;
 }

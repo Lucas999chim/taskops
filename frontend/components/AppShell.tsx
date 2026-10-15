@@ -16,11 +16,11 @@ import { clearSession, type RoleName } from "@/lib/session";
 import { useSession } from "@/components/SessionGate";
 
 const NAV_ITEMS: MenuProps["items"] = [
-  { key: "/tasks", icon: <ApartmentOutlined />, label: "任务" },
-  { key: "/runs", icon: <PlayCircleOutlined />, label: "运行" },
-  { key: "/connections", icon: <DatabaseOutlined />, label: "连接" },
-  { key: "/audit", icon: <AuditOutlined />, label: "审计" },
-  { key: "/admin", icon: <SettingOutlined />, label: "管理" },
+  { key: "/tasks", icon: <ApartmentOutlined />, label: "Tasks" },
+  { key: "/runs", icon: <PlayCircleOutlined />, label: "Runs" },
+  { key: "/connections", icon: <DatabaseOutlined />, label: "Connections" },
+  { key: "/audit", icon: <AuditOutlined />, label: "Audit" },
+  { key: "/admin", icon: <SettingOutlined />, label: "Admin" },
 ];
 
 function selectedKey(pathname: string): string {
@@ -58,13 +58,13 @@ function Brand() {
           color: "#FFFFFF",
           display: "inline-grid",
           placeItems: "center",
-          fontSize: 13,
+          fontSize: 11,
           fontWeight: 700,
         }}
       >
-        编
+        TO
       </span>
-      <span style={{ fontWeight: 600, fontSize: 16, lineHeight: "24px" }}>编排</span>
+      <span style={{ fontWeight: 600, fontSize: 16, lineHeight: "24px" }}>Orchestrator</span>
     </button>
   );
 }
@@ -122,7 +122,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               padding: 0,
             }}
           >
-            退出
+            Log out
           </button>
         </span>
       </Layout.Header>

@@ -9,7 +9,7 @@ type ProbeState = "loading" | "ok" | "error";
 
 export function HealthProbe() {
   const [state, setState] = useState<ProbeState>("loading");
-  const [detail, setDetail] = useState("正在请求 /health");
+  const [detail, setDetail] = useState("Requesting /health");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -24,7 +24,7 @@ export function HealthProbe() {
       })
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") return;
-        setDetail(error instanceof Error ? error.message : "请求失败");
+        setDetail(error instanceof Error ? error.message : "Request failed");
         setState("error");
       });
     return () => controller.abort();
@@ -32,7 +32,7 @@ export function HealthProbe() {
 
   if (state === "loading") {
     return (
-      <Alert type="info" showIcon title="正在检查 API" description={`${apiBase}/health`} />
+      <Alert type="info" showIcon title="Checking the API" description={`${apiBase}/health`} />
     );
   }
 
@@ -41,7 +41,7 @@ export function HealthProbe() {
       <Alert
         type="success"
         showIcon
-        title="API 可访问"
+        title="API is reachable"
         description={`${apiBase}/health → ${detail}`}
       />
     );
@@ -51,8 +51,8 @@ export function HealthProbe() {
     <Alert
       type="error"
       showIcon
-      title="API 健康检查失败"
-      description={`请求 ${apiBase}/health 失败：${detail}。请按 README 启动 API。`}
+      title="API health check failed"
+      description={`Request to ${apiBase}/health failed: ${detail}. Start the API as described in the README.`}
     />
   );
 }
