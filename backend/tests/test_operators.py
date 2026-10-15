@@ -81,7 +81,7 @@ def test_bash_runs_in_topological_order_and_writes_logs(client, tmp_path):
         f"/runs/{body['id']}/attempts/{stderr['id']}/log"
     ).json()["content"]
 
-    audits = [row for row in client.get("/audits").json() if row["action"] == "execute"]
+    audits = [row for row in client.get("/audits").json()["items"] if row["action"] == "execute"]
     assert len(audits) == 1
     assert audits[0]["actor"] == "worker"
     assert audits[0]["detail"]["status"] == "success"

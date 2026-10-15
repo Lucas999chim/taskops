@@ -1,6 +1,8 @@
 "use client";
 
+import { ListPager } from "@/components/ListPager";
 import { apiFetch } from "@/lib/api";
+import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import { useSession } from "@/components/SessionGate";
 import { canConfigure } from "@/lib/session";
 import { ReloadOutlined } from "@ant-design/icons";
@@ -8,7 +10,7 @@ import { Alert, App, Breadcrumb, Button, Empty, InputNumber, Space, Table, Tag, 
 import type { TableColumnsType } from "antd";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 
 const STATUS_COLOR: Record<string, string> = {
@@ -47,53 +49,67 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [debugRuns, setDebugRuns] = useState<RunRow[]>([]);
   const [dryRuns, setDryRuns] = useState<RunRow[]>([]);
+  const [formalPage, setFormalPage] = useState(1);
+  const [debugPage, setDebugPage] = useState(1);
+  const [dryPage, setDryPage] = useState(1);
+  const [formalTotal, setFormalTotal] = useState(0);
+  const [debugTotal, setDebugTotal] = useState(0);
+  const [dryTotal, setDryTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestSeq = useRef(0);
 
   const load = useCallback(async () => {
+    const seq = requestSeq.current + 1;
+    requestSeq.current = seq;
     setLoading(true);
     setError(null);
     try {
       const [taskResponse, runsResponse, debugResponse, dryResponse] = await Promise.all([
         apiFetch(`/dags/${taskId}`),
-        apiFetch(`/dags/${taskId}/runs`),
-        apiFetch(`/dags/${taskId}/debug-runs`),
-        apiFetch(`/dags/${taskId}/dry-runs`),
+        apiFetch(pagePath(`/dags/${taskId}/runs`, formalPage)),
+        apiFetch(pagePath(`/dags/${taskId}/debug-runs`, debugPage)),
+        apiFetch(pagePath(`/dags/${taskId}/dry-runs`, dryPage)),
       ]);
       const taskBody: unknown = await taskResponse.json().catch(() => null);
       const runsBody: unknown = await runsResponse.json().catch(() => null);
       const debugBody: unknown = await debugResponse.json().catch(() => null);
       const dryBody: unknown = await dryResponse.json().catch(() => null);
+      if (seq !== requestSeq.current) return;
       if (!taskResponse.ok) {
         setTask(null);
-        setRuns([]);
-        setDebugRuns([]);
-        setDryRuns([]);
+        clearHistory();
         setError(explain(taskBody, taskResponse.status));
         return;
       }
-      if (!runsResponse.ok || !Array.isArray(runsBody)) {
+      const formal = runsResponse.ok ? parsePage(runsBody, readHistoryRun) : null;
+      const debug = debugResponse.ok ? parsePage(debugBody, readHistoryRun) : null;
+      const dry = dryResponse.ok ? parsePage(dryBody, readHistoryRun) : null;
+      if (!formal) {
         setTask(taskBody as TaskBody);
-        setRuns([]);
-        setDebugRuns([]);
-        setDryRuns([]);
-        setError(explain(runsBody, runsResponse.status));
+        clearHistory();
+        setError(runsResponse.ok ? "Run history has an unexpected format" : explain(runsBody, runsResponse.status));
         return;
       }
-      if (!debugResponse.ok || !Array.isArray(debugBody)) {
+      if (!debug) {
         setTask(taskBody as TaskBody);
-        setRuns(runsBody as RunRow[]);
-        setDebugRuns([]);
-        setDryRuns([]);
-        setError(explain(debugBody, debugResponse.status));
+        clearHistory();
+        setError(debugResponse.ok ? "Run history has an unexpected format" : explain(debugBody, debugResponse.status));
         return;
       }
-      if (!dryResponse.ok || !Array.isArray(dryBody)) {
+      if (!dry) {
         setTask(taskBody as TaskBody);
-        setRuns(runsBody as RunRow[]);
-        setDebugRuns(debugBody as RunRow[]);
-        setDryRuns([]);
-        setError(explain(dryBody, dryResponse.status));
+        clearHistory();
+        setError(dryResponse.ok ? "Run history has an unexpected format" : explain(dryBody, dryResponse.status));
+        return;
+      }
+      const formalTarget = lastPage(formal.meta.total, formal.meta.limit);
+      const debugTarget = lastPage(debug.meta.total, debug.meta.limit);
+      const dryTarget = lastPage(dry.meta.total, dry.meta.limit);
+      if (formalPage > formalTarget || debugPage > debugTarget || dryPage > dryTarget) {
+        if (formalPage > formalTarget) setFormalPage(formalTarget);
+        if (debugPage > debugTarget) setDebugPage(debugTarget);
+        if (dryPage > dryTarget) setDryPage(dryTarget);
         return;
       }
       const loaded = taskBody as TaskBody;
@@ -101,19 +117,30 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
       if (typeof loaded.concurrency === "number") {
         setConcurrency(loaded.concurrency);
       }
-      setRuns(runsBody as RunRow[]);
-      setDebugRuns(debugBody as RunRow[]);
-      setDryRuns(dryBody as RunRow[]);
+      setRuns(formal.items);
+      setDebugRuns(debug.items);
+      setDryRuns(dry.items);
+      setFormalTotal(formal.meta.total);
+      setDebugTotal(debug.meta.total);
+      setDryTotal(dry.meta.total);
     } catch (cause: unknown) {
+      if (seq !== requestSeq.current) return;
       setTask(null);
+      clearHistory();
+      setError(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      if (seq === requestSeq.current) setLoading(false);
+    }
+
+    function clearHistory() {
       setRuns([]);
       setDebugRuns([]);
       setDryRuns([]);
-      setError(cause instanceof Error ? cause.message : "Request failed");
-    } finally {
-      setLoading(false);
+      setFormalTotal(0);
+      setDebugTotal(0);
+      setDryTotal(0);
     }
-  }, [taskId]);
+  }, [taskId, formalPage, debugPage, dryPage]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -268,6 +295,9 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
         emptyHint="Runs triggered after publish show up here"
         onOpen={(id) => router.push(`/runs/${id}`)}
         columns={columns}
+        page={formalPage}
+        total={formalTotal}
+        onPageChange={setFormalPage}
       />
       <div style={{ height: 16 }} />
       <RunTable
@@ -278,6 +308,9 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
         emptyHint="Debug and try-runs from the design page show up here and do not become formal runs"
         onOpen={(id) => router.push(`/runs/${id}`)}
         columns={columns}
+        page={debugPage}
+        total={debugTotal}
+        onPageChange={setDebugPage}
       />
       <div style={{ height: 16 }} />
       <RunTable
@@ -288,6 +321,9 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
         emptyHint="Dry runs from the design page show up here. A dry run does not execute operators. Failure reasons are in the run log."
         onOpen={(id) => router.push(`/runs/${id}`)}
         columns={columns}
+        page={dryPage}
+        total={dryTotal}
+        onPageChange={setDryPage}
       />
     </>
   );
@@ -301,6 +337,9 @@ function RunTable({
   emptyHint,
   onOpen,
   columns,
+  page,
+  total,
+  onPageChange,
 }: {
   title: string;
   rows: RunRow[];
@@ -309,6 +348,9 @@ function RunTable({
   emptyHint: string;
   onOpen: (id: number) => void;
   columns: TableColumnsType<RunRow>;
+  page: number;
+  total: number;
+  onPageChange: (page: number) => void;
 }) {
   return (
     <div>
@@ -354,9 +396,26 @@ function RunTable({
             ),
           }}
         />
+        <ListPager page={page} total={total} disabled={loading} onChange={onPageChange} />
       </div>
     </div>
   );
+}
+
+function readHistoryRun(item: unknown): RunRow | null {
+  if (!item || typeof item !== "object") return null;
+  const row = item as Record<string, unknown>;
+  if (typeof row.id !== "number" || typeof row.status !== "string") return null;
+  return {
+    id: row.id,
+    status: row.status,
+    triggered_by: typeof row.triggered_by === "string" ? row.triggered_by : null,
+    created_at: typeof row.created_at === "string" ? row.created_at : null,
+    started_at: typeof row.started_at === "string" ? row.started_at : null,
+    finished_at: typeof row.finished_at === "string" ? row.finished_at : null,
+    try_node_id: typeof row.try_node_id === "string" ? row.try_node_id : null,
+    dry_run: row.dry_run === true,
+  };
 }
 
 function formatTime(value: string | null): string {

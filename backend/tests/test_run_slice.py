@@ -88,7 +88,7 @@ def test_happy_path_then_retrigger(client):
     assert second.status_code == 201, second.text
     assert second.json()["id"] != body["id"]
 
-    actions = [row["action"] for row in client.get("/audits").json()]
+    actions = [row["action"] for row in client.get("/audits").json()["items"]]
     assert actions.count("trigger") == 2
     assert "trigger_rejected" not in actions
 
@@ -109,7 +109,7 @@ def test_concurrency_conflict_returns_holder_and_audit(client):
         "triggered_by": "local-admin",
     }
 
-    audits = client.get("/audits").json()
+    audits = client.get("/audits").json()["items"]
     rejected = [row for row in audits if row["action"] == "trigger_rejected"]
     assert len(rejected) == 1
     assert rejected[0]["actor"] == "local-admin"
@@ -123,7 +123,7 @@ def test_concurrency_conflict_returns_holder_and_audit(client):
     assert again.status_code == 409
     rejected = [
         row
-        for row in client.get("/audits").json()
+        for row in client.get("/audits").json()["items"]
         if row["action"] == "trigger_rejected"
     ]
     assert len(rejected) == 2
@@ -141,8 +141,8 @@ def test_running_holder_still_conflicts_and_claim_is_not_a_rejection(client):
     conflict = _trigger(client, dag_id, "other")
     assert conflict.status_code == 409
     assert conflict.json()["detail"]["holder"]["status"] == "running"
-    actions = [row["action"] for row in client.get("/audits").json()]
-    assert actions == ["trigger", "trigger_rejected"]
+    actions = [row["action"] for row in client.get("/audits").json()["items"]]
+    assert actions == ["trigger_rejected", "trigger"]
 
 
 def test_concurrency_allows_n_formal_runs_and_rejects_the_next(client):

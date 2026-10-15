@@ -146,10 +146,10 @@ def test_clear_refuses_queued_and_running_and_writes_audit(client):
     assert body["attempts"][0]["status"] == "running"
     assert body["attempts"][0]["read_only"] is False
 
-    audits = client.get("/audits").json()
+    audits = client.get("/audits").json()["items"]
     rejected = [row for row in audits if row["action"] == "clear_rejected"]
     assert len(rejected) == 2
-    assert [row["detail"]["status"] for row in rejected] == ["queued", "running"]
+    assert [row["detail"]["status"] for row in rejected] == ["running", "queued"]
     assert not any(row["action"] == "clear" for row in audits)
 
 
@@ -167,7 +167,7 @@ def test_confirm_text_must_match_exactly(client):
     assert body["attempts"][0]["read_only"] is False
     reasons = [
         row["detail"]["reason"]
-        for row in client.get("/audits").json()
+        for row in client.get("/audits").json()["items"]
         if row["action"] == "clear_rejected"
     ]
     assert reasons == ["confirm_text_mismatch", "confirm_text_mismatch"]
@@ -202,7 +202,7 @@ def test_clear_reopens_same_run_and_cascades_downstream(client):
     for row in fresh:
         assert row["log_path"] == f"logs/{dag_id}/{run_id}/{row['id']}.log"
 
-    audits = [row for row in client.get("/audits").json() if row["action"] == "clear"]
+    audits = [row for row in client.get("/audits").json()["items"] if row["action"] == "clear"]
     assert len(audits) == 1
     assert audits[0]["actor"] == "local-admin"
     assert audits[0]["resource_type"] == "run"
@@ -278,11 +278,11 @@ def test_cycle_rejects_the_whole_clear_and_audits(client):
     assert body["attempts"][0]["status"] == "success"
     assert body["attempts"][0]["read_only"] is False
 
-    audits = [row for row in client.get("/audits").json() if row["action"] == "clear_rejected"]
+    audits = [row for row in client.get("/audits").json()["items"] if row["action"] == "clear_rejected"]
     assert len(audits) == 1
     assert audits[0]["detail"]["reason"] == "downstream_traversal_failed"
     assert audits[0]["detail"]["cause"] == "no_start_node"
-    assert not any(row["action"] == "clear" for row in client.get("/audits").json())
+    assert not any(row["action"] == "clear" for row in client.get("/audits").json()["items"])
 
 
 def test_dangling_edge_rejects_without_changing_attempts(client):
@@ -402,14 +402,14 @@ def test_concurrency_blocks_reopen_when_another_run_is_active(client):
     assert body["status"] == "success"
     assert len(body["attempts"]) == 1
     assert body["attempts"][0]["read_only"] is False
-    audits = [row for row in client.get("/audits").json() if row["action"] == "clear_rejected"]
-    assert audits[-1]["detail"]["reason"] == "concurrency"
+    audits = [row for row in client.get("/audits").json()["items"] if row["action"] == "clear_rejected"]
+    assert audits[0]["detail"]["reason"] == "concurrency"
 
 
 def test_missing_run_does_not_audit(client):
     missing = _clear(client, 999)
     assert missing.status_code == 404
-    assert client.get("/audits").json() == []
+    assert client.get("/audits").json()["items"] == []
 
 
 def test_clear_audit_stays_append_only(client):

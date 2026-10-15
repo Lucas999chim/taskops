@@ -75,7 +75,7 @@ def _logs(client, run_id: int) -> str:
 def _execute_detail(client, run_id: int) -> dict:
     matched = [
         row["detail"]
-        for row in client.get("/audits").json()
+        for row in client.get("/audits").json()["items"]
         if row["action"] == "execute" and row["resource_id"] == str(run_id)
     ]
     assert matched
@@ -213,15 +213,15 @@ def test_dry_run_checks_graph_and_connections_without_side_effects(client, tmp_p
 
     trigger = [
         row
-        for row in client.get("/audits").json()
+        for row in client.get("/audits").json()["items"]
         if row["action"] == "trigger" and row["resource_id"] == str(queued["id"])
     ]
     assert trigger[-1]["detail"]["dry_run"] is True
     assert _execute_detail(client, queued["id"])["dry_run"] is True
-    assert queued["id"] in {row["id"] for row in client.get(f"/dags/{dag_id}/dry-runs").json()}
-    assert client.get(f"/dags/{dag_id}/runs").json() == []
-    assert client.get(f"/dags/{dag_id}/debug-runs").json() == []
-    assert queued["id"] not in {row["id"] for row in client.get("/runs").json()}
+    assert queued["id"] in {row["id"] for row in client.get(f"/dags/{dag_id}/dry-runs").json()["items"]}
+    assert client.get(f"/dags/{dag_id}/runs").json()["items"] == []
+    assert client.get(f"/dags/{dag_id}/debug-runs").json()["items"] == []
+    assert queued["id"] not in {row["id"] for row in client.get("/runs").json()["items"]}
 
 
 def test_dry_run_version_choice_matches_debug(client, tmp_path, monkeypatch):
@@ -278,7 +278,7 @@ def test_dry_run_version_choice_matches_debug(client, tmp_path, monkeypatch):
     )
     assert empty.status_code == 400
     assert empty.json()["detail"] == "empty graph"
-    assert client.get(f"/dags/{empty_dag}/dry-runs").json() == []
+    assert client.get(f"/dags/{empty_dag}/dry-runs").json()["items"] == []
     unpublished = client.post(f"/dags/{empty_dag}/dry-run", json={})
     assert unpublished.status_code == 400
     assert unpublished.json()["detail"] == "This task is unpublished. You can only edit, debug, and dry-run it."
@@ -296,13 +296,13 @@ def test_dry_run_is_separate_from_formal_debug_and_try_run(client):
     dried = client.post(f"/dags/{dag_id}/dry-run", json={})
     assert dried.status_code == 201, dried.text
 
-    formal_ids = {row["id"] for row in client.get(f"/dags/{dag_id}/runs").json()}
-    debug_ids = {row["id"] for row in client.get(f"/dags/{dag_id}/debug-runs").json()}
-    dry_ids = {row["id"] for row in client.get(f"/dags/{dag_id}/dry-runs").json()}
+    formal_ids = {row["id"] for row in client.get(f"/dags/{dag_id}/runs").json()["items"]}
+    debug_ids = {row["id"] for row in client.get(f"/dags/{dag_id}/debug-runs").json()["items"]}
+    dry_ids = {row["id"] for row in client.get(f"/dags/{dag_id}/dry-runs").json()["items"]}
     assert formal_ids == {formal.json()["id"]}
     assert debug_ids == {debugged.json()["id"], tried.json()["id"]}
     assert dry_ids == {dried.json()["id"]}
-    assert dried.json()["id"] not in {row["id"] for row in client.get("/runs").json()}
+    assert dried.json()["id"] not in {row["id"] for row in client.get("/runs").json()["items"]}
     assert tried.json()["try_node_id"] == "work"
     assert dried.json()["try_node_id"] is None
     assert dried.json()["dry_run"] is True

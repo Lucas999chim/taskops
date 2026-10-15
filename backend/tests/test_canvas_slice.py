@@ -52,17 +52,17 @@ def test_unpublished_task_debug_is_separate_from_formal_history(client):
     empty = client.post(f"/dags/{dag_id}/debug", json={"definition": {"nodes": [], "edges": []}})
     assert empty.status_code == 400
     assert empty.json()["detail"] == "empty graph"
-    assert client.get(f"/dags/{dag_id}/debug-runs").json() == []
-    assert client.get(f"/dags/{dag_id}/runs").json() == []
+    assert client.get(f"/dags/{dag_id}/debug-runs").json()["items"] == []
+    assert client.get(f"/dags/{dag_id}/runs").json()["items"] == []
 
     debugged = client.post(f"/dags/{dag_id}/debug", json={"definition": BASH})
     assert debugged.status_code == 201, debugged.text
     debug_id = debugged.json()["id"]
     assert debugged.json()["debug"] is True
     assert client.get(f"/dags/{dag_id}").json()["published"] is False
-    assert client.get(f"/dags/{dag_id}/runs").json() == []
-    assert [row["id"] for row in client.get(f"/dags/{dag_id}/debug-runs").json()] == [debug_id]
-    assert debug_id not in {row["id"] for row in client.get("/runs").json()}
+    assert client.get(f"/dags/{dag_id}/runs").json()["items"] == []
+    assert [row["id"] for row in client.get(f"/dags/{dag_id}/debug-runs").json()["items"]] == [debug_id]
+    assert debug_id not in {row["id"] for row in client.get("/runs").json()["items"]}
 
     published = client.post(f"/dags/{dag_id}/versions", json={"definition": BASH})
     assert published.status_code == 201, published.text
@@ -71,9 +71,9 @@ def test_unpublished_task_debug_is_separate_from_formal_history(client):
     formal_id = formal.json()["id"]
     assert formal.json()["debug"] is False
     assert client.get(f"/dags/{dag_id}").json()["published"] is True
-    assert [row["id"] for row in client.get(f"/dags/{dag_id}/runs").json()] == [formal_id]
-    assert [row["id"] for row in client.get(f"/dags/{dag_id}/debug-runs").json()] == [debug_id]
-    listed = {row["id"] for row in client.get("/runs").json()}
+    assert [row["id"] for row in client.get(f"/dags/{dag_id}/runs").json()["items"]] == [formal_id]
+    assert [row["id"] for row in client.get(f"/dags/{dag_id}/debug-runs").json()["items"]] == [debug_id]
+    listed = {row["id"] for row in client.get("/runs").json()["items"]}
     assert formal_id in listed
     assert debug_id not in listed
     detail = client.get(f"/runs/{formal_id}").json()

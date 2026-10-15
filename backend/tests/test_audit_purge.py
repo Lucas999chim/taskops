@@ -55,10 +55,10 @@ def _seed(client) -> None:
 
 def test_admin_deletes_one_row_and_plain_delete_stays_blocked(client):
     _seed(client)
-    old_id = next(row["id"] for row in client.get("/audits").json() if row["action"] == "old")
+    old_id = next(row["id"] for row in client.get("/audits").json()["items"] if row["action"] == "old")
     deleted = client.delete(f"/audits/{old_id}")
     assert deleted.status_code == 204, deleted.text
-    actions = {row["action"]: row for row in client.get("/audits").json()}
+    actions = {row["action"]: row for row in client.get("/audits").json()["items"]}
     assert "old" not in actions
     assert "new" in actions
     assert actions["audit_purged"]["detail"]["audit_id"] == old_id
@@ -86,7 +86,7 @@ def test_admin_purges_rows_older_than_cutoff(client):
     purged = client.post("/audits/purge", json={"before": "2021-01-01T00:00:00"})
     assert purged.status_code == 200, purged.text
     assert purged.json() == {"deleted": 1}
-    actions = [row["action"] for row in client.get("/audits").json()]
+    actions = [row["action"] for row in client.get("/audits").json()["items"]]
     assert "old" not in actions
     assert "new" in actions
     assert actions.count("audit_purged") == 1
@@ -94,7 +94,7 @@ def test_admin_purges_rows_older_than_cutoff(client):
     empty = client.post("/audits/purge", json={"before": "2019-01-01T00:00:00"})
     assert empty.status_code == 200, empty.text
     assert empty.json() == {"deleted": 0}
-    assert [row["action"] for row in client.get("/audits").json()].count("audit_purged") == 1
+    assert [row["action"] for row in client.get("/audits").json()["items"]].count("audit_purged") == 1
 
 
 def test_non_admin_cannot_delete_or_purge_audits(client):
@@ -111,7 +111,7 @@ def test_non_admin_cannot_delete_or_purge_audits(client):
     assert client.post("/role-mappings", json={"ldap_group": "readers", "role": "viewer"}).status_code == 201
     assert client.post("/role-mappings", json={"ldap_group": "builders", "role": "developer"}).status_code == 201
     assert client.post("/role-mappings", json={"ldap_group": "runners", "role": "operator"}).status_code == 201
-    old_id = next(row["id"] for row in client.get("/audits").json() if row["action"] == "old")
+    old_id = next(row["id"] for row in client.get("/audits").json()["items"] if row["action"] == "old")
     for username in ("view", "dev", "ops"):
         headers = _headers(client, username)
         assert client.delete(f"/audits/{old_id}", headers=headers).status_code == 403
@@ -121,7 +121,7 @@ def test_non_admin_cannot_delete_or_purge_audits(client):
             headers=headers,
         )
         assert denied.status_code == 403
-    still = [row["action"] for row in client.get("/audits").json()]
+    still = [row["action"] for row in client.get("/audits").json()["items"]]
     assert "old" in still
     assert "new" in still
     assert "audit_purged" not in still

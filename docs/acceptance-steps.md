@@ -478,5 +478,6 @@ curl -s -X POST "http://127.0.0.1:8765/runs/$RUN/cancel" \
 | Cancel | 仅 `queued`\|`running`，该请求直接 `cancelled`。`CancelWatch` best-effort 停进程组或打断 SQL | 见 UC-17 |
 | API | 上列路径已落地；`/health` 仍公开 | 登录后带 Bearer。见 README Exercise |
 | 审计 | 业务写入仍 append-only，普通写入不可 UPDATE/DELETE。仅 admin 可 `DELETE /audits/{id}` 或 `POST /audits/purge` 按截止时间归档/清理 | 非 admin 403。审计页有对应入口。见 UC-12 |
+| List pages | `GET /runs`, `GET /audits`, `GET /dags/{id}/runs`, `GET /dags/{id}/debug-runs`, and `GET /dags/{id}/dry-runs` take `limit` (default 50, max 200) and `offset` (default 0). The body is `items`, `total`, `limit`, `offset`, `has_more`. Runs and audits are newest id first. | Runs, Audit, and task history show next/prev. `GET /dags` stays a full list. |
 
 *测仔 · 可执行步骤版 · 对齐 README 与前端壳文案*

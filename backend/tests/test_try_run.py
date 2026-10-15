@@ -82,10 +82,10 @@ def test_try_run_executes_one_operator_on_the_debug_path(client, tmp_path):
     assert node_rows[0]["operator"] == "bash"
     assert work.read_text(encoding="utf-8").strip() == "ran"
     assert not other.exists()
-    assert [row["id"] for row in client.get(f"/dags/{dag_id}/debug-runs").json()] == [body["id"]]
-    assert client.get(f"/dags/{dag_id}/runs").json() == []
-    assert body["id"] not in {row["id"] for row in client.get("/runs").json()}
-    audits = client.get("/audits").json()
+    assert [row["id"] for row in client.get(f"/dags/{dag_id}/debug-runs").json()["items"]] == [body["id"]]
+    assert client.get(f"/dags/{dag_id}/runs").json()["items"] == []
+    assert body["id"] not in {row["id"] for row in client.get("/runs").json()["items"]}
+    audits = client.get("/audits").json()["items"]
     trigger = next(
         row
         for row in audits
@@ -119,7 +119,7 @@ def test_start_node_and_missing_node_are_refused(client):
     )
     assert unknown.status_code == 400
     assert unknown.json()["detail"] == "node is not an operator"
-    assert client.get(f"/dags/{dag_id}/debug-runs").json() == []
+    assert client.get(f"/dags/{dag_id}/debug-runs").json()["items"] == []
 
 
 def test_try_run_does_not_count_toward_concurrency(client):
@@ -258,7 +258,7 @@ def test_debug_and_try_run_reject_archived_and_can_target_a_version(client, tmp_
     assert not tried.exists()
     audits = [
         row
-        for row in client.get("/audits").json()
+        for row in client.get("/audits").json()["items"]
         if row["resource_id"] == str(explicit.json()["id"]) and row["action"] == "trigger"
     ]
     assert audits[0]["detail"]["source_dag_version_id"] == second["id"]
