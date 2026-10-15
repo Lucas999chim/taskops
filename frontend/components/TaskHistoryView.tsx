@@ -2,6 +2,7 @@
 
 import { ListPager } from "@/components/ListPager";
 import { PageHeader } from "@/components/PageHeader";
+import { ScheduleSettings } from "@/components/ScheduleSettings";
 import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
@@ -23,12 +24,14 @@ type RunRow = {
   finished_at: string | null;
   try_node_id?: string | null;
   dry_run?: boolean;
+  scheduled?: boolean;
 };
 
 type TaskBody = {
   id: number;
   name: string;
   concurrency: number;
+  published?: boolean;
 };
 
 export function TaskHistoryView({ taskId }: { taskId: string }) {
@@ -182,6 +185,7 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
             {`Run ${id}`}
           </Link>
           {row.dry_run ? <Tag>Dry run</Tag> : null}
+          {row.scheduled ? <Tag>Scheduled</Tag> : null}
           {row.try_node_id ? <Tag>{`Try run ${row.try_node_id}`}</Tag> : null}
         </Space>
       ),
@@ -253,6 +257,9 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
             Save concurrency
           </Button>
         </Space>
+      ) : null}
+      {task?.published ? (
+        <ScheduleSettings taskId={taskId} published allowConfigure={allowConfigure} />
       ) : null}
       {error ? (
         <Alert
@@ -396,6 +403,7 @@ function readHistoryRun(item: unknown): RunRow | null {
     finished_at: typeof row.finished_at === "string" ? row.finished_at : null,
     try_node_id: typeof row.try_node_id === "string" ? row.try_node_id : null,
     dry_run: row.dry_run === true,
+    scheduled: row.scheduled === true,
   };
 }
 

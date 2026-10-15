@@ -42,6 +42,13 @@ class TryRunCreate(BaseModel):
     dag_version_id: int | None = Field(default=None, ge=1)
 
 
+class ScheduleWrite(BaseModel):
+    enabled: bool = False
+    cron: str | None = Field(default=None, max_length=128)
+    daily_time: str | None = Field(default=None, max_length=8)
+    timezone: str | None = Field(default=None, max_length=64)
+
+
 class TriggerCreate(BaseModel):
     # Ignored. The stored actor is the logged-in user.
     triggered_by: str | None = Field(default=None, max_length=255)
