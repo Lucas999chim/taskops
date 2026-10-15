@@ -7,7 +7,9 @@ The same ``run_id`` is reopened to queued. Previous attempts are marked
 read-only and keep the status they already had. New attempts are appended for
 the planned nodes. ``transition_run`` still refuses to leave a terminal
 status; only this path reopens a run, so the worker claim lock can take the
-new attempts. If the downstream walk fails, nothing on the run changes and a
+new attempts. Clear also drops ``worker_id``, ``heartbeat_at``, and
+``requeue_count`` so the reopened run gets a fresh claim and one new stale
+requeue. If the downstream walk fails, nothing on the run changes and a
 ``clear_rejected`` audit is committed.
 
 Operators are not executed. ``pass_output_to_downstream`` is not read.
@@ -133,7 +135,14 @@ def _clear_locked(
     result = session.execute(
         update(Run)
         .where(Run.id == run.id, Run.status == current)
-        .values(status=RunStatus.QUEUED, started_at=None, finished_at=None)
+        .values(
+            status=RunStatus.QUEUED,
+            started_at=None,
+            finished_at=None,
+            worker_id=None,
+            heartbeat_at=None,
+            requeue_count=0,
+        )
     )
     if result.rowcount != 1:
         # Another writer changed the status. The transaction rolls this back.

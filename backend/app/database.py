@@ -194,6 +194,7 @@ def init_db() -> None:
             _ensure_run_debug(connection)
             _ensure_run_try_node(connection)
             _ensure_run_dry_run(connection)
+            _ensure_run_worker_heartbeat(connection)
             _ensure_dag_concurrency(connection)
             connection.execute(text(_AUDIT_UPDATE_TRIGGER))
             _ensure_audit_purge_guard(connection)
@@ -348,3 +349,22 @@ def _ensure_run_dry_run(connection: Connection) -> None:
     if columns is None or "dry_run" in columns:
         return
     connection.execute(text("ALTER TABLE runs ADD COLUMN dry_run BOOLEAN NOT NULL DEFAULT 0"))
+
+
+def _ensure_run_worker_heartbeat(connection: Connection) -> None:
+    """Add claim heartbeat columns on databases created before worker recovery.
+
+    ``worker_id`` and ``heartbeat_at`` are nullable: a queued run has neither.
+    ``requeue_count`` starts at 0 so an old running row can still be requeued once.
+    """
+    columns = _table_columns(connection, "runs")
+    if columns is None:
+        return
+    if "worker_id" not in columns:
+        connection.execute(text("ALTER TABLE runs ADD COLUMN worker_id VARCHAR(255)"))
+    if "heartbeat_at" not in columns:
+        connection.execute(text("ALTER TABLE runs ADD COLUMN heartbeat_at DATETIME"))
+    if "requeue_count" not in columns:
+        connection.execute(
+            text("ALTER TABLE runs ADD COLUMN requeue_count INTEGER NOT NULL DEFAULT 0")
+        )
