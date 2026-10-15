@@ -29,6 +29,7 @@ from app.errors import (
     ConcurrencyConflict,
     DagNotFound,
     DagVersionArchived,
+    DagVersionIsLatest,
     DagVersionMissing,
     DagVersionNotFound,
     DagVersionNotPublished,
@@ -241,6 +242,11 @@ def archive_dag_version(
         raise HTTPException(
             status_code=400,
             detail="This version is not published and cannot be run formally. You can debug or dry-run it.",
+        ) from None
+    except DagVersionIsLatest:
+        raise HTTPException(
+            status_code=400,
+            detail="The latest version cannot be archived.",
         ) from None
     return version_payload(version)
 
