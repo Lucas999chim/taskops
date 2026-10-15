@@ -156,7 +156,7 @@ def test_archive_blocks_new_runs_and_keeps_history(client):
     assert fallback_try.json()["dag_version_id"] != first_id
     try_audits = [
         row
-        for row in client.get("/audits").json()
+        for row in client.get("/audits").json()["items"]
         if row["resource_id"] == str(fallback_try.json()["id"]) and row["action"] == "trigger"
     ]
     assert try_audits[0]["detail"]["source_dag_version_id"] == second_id
@@ -164,15 +164,15 @@ def test_archive_blocks_new_runs_and_keeps_history(client):
     formal_id = formal.json()["id"]
     history = client.get(f"/dags/{dag_id}/runs")
     assert history.status_code == 200, history.text
-    assert formal_id in {row["id"] for row in history.json()}
-    assert formal_id in {row["id"] for row in client.get("/runs").json()}
+    assert formal_id in {row["id"] for row in history.json()["items"]}
+    assert formal_id in {row["id"] for row in client.get("/runs").json()["items"]}
     detail = client.get(f"/runs/{formal_id}")
     assert detail.status_code == 200, detail.text
     assert detail.json()["dag_version_id"] == first_id
-    debug_ids = {row["id"] for row in client.get(f"/dags/{dag_id}/debug-runs").json()}
+    debug_ids = {row["id"] for row in client.get(f"/dags/{dag_id}/debug-runs").json()["items"]}
     assert debugged.json()["id"] in debug_ids
     assert tried.json()["id"] in debug_ids
-    dry_ids = {row["id"] for row in client.get(f"/dags/{dag_id}/dry-runs").json()}
+    dry_ids = {row["id"] for row in client.get(f"/dags/{dag_id}/dry-runs").json()["items"]}
     assert dried.json()["id"] in dry_ids
 
     third = client.post(f"/dags/{dag_id}/versions", json={"definition": _bash("echo v3")})

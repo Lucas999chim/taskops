@@ -1,12 +1,14 @@
 "use client";
 
+import { ListPager } from "@/components/ListPager";
 import { apiFetch } from "@/lib/api";
+import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import { ReloadOutlined } from "@ant-design/icons";
 import { Alert, Button, Empty, Table, Tag, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 
 const STATUS_COLOR: Record<string, string> = {
@@ -30,34 +32,50 @@ type RunRow = {
 export function RunsView() {
   const router = useRouter();
   const [runs, setRuns] = useState<RunRow[]>([]);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestSeq = useRef(0);
 
   const load = useCallback(async () => {
+    const seq = requestSeq.current + 1;
+    requestSeq.current = seq;
     setLoading(true);
     setError(null);
     try {
-      const response = await apiFetch("/runs");
+      const response = await apiFetch(pagePath("/runs", page));
       const body: unknown = await response.json().catch(() => null);
+      if (seq !== requestSeq.current) return;
       if (!response.ok) {
         setRuns([]);
+        setTotal(0);
         setError(explain(body, response.status));
         return;
       }
-      const rows = parseRuns(body);
-      if (!rows) {
+      const parsed = parsePage(body, readRun);
+      if (!parsed) {
         setRuns([]);
+        setTotal(0);
         setError("Run list has an unexpected format");
         return;
       }
-      setRuns(rows);
+      const target = lastPage(parsed.meta.total, parsed.meta.limit);
+      if (page > target) {
+        setPage(target);
+        return;
+      }
+      setRuns(parsed.items);
+      setTotal(parsed.meta.total);
     } catch (cause: unknown) {
+      if (seq !== requestSeq.current) return;
       setRuns([]);
+      setTotal(0);
       setError(cause instanceof Error ? cause.message : "Request failed");
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
-  }, []);
+  }, [page]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -186,20 +204,10 @@ export function RunsView() {
             ),
           }}
         />
+        <ListPager page={page} total={total} disabled={loading} onChange={setPage} />
       </div>
     </>
   );
-}
-
-function parseRuns(body: unknown): RunRow[] | null {
-  if (!Array.isArray(body)) return null;
-  const rows: RunRow[] = [];
-  for (const item of body) {
-    const row = readRun(item);
-    if (!row) return null;
-    rows.push(row);
-  }
-  return rows;
 }
 
 function readRun(item: unknown): RunRow | null {

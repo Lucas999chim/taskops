@@ -1,11 +1,13 @@
 "use client";
 
+import { ListPager } from "@/components/ListPager";
 import { useSession } from "@/components/SessionGate";
 import { apiFetch } from "@/lib/api";
+import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import { ReloadOutlined } from "@ant-design/icons";
 import { Alert, App, Button, Empty, Input, Space, Table, Typography } from "antd";
 import type { TableColumnsType } from "antd";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 
 type AuditRow = {
@@ -23,36 +25,52 @@ export function AuditView() {
   const { me } = useSession();
   const isAdmin = me?.role === "admin";
   const [rows, setRows] = useState<AuditRow[]>([]);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [before, setBefore] = useState("");
   const [purging, setPurging] = useState(false);
+  const requestSeq = useRef(0);
 
   const load = useCallback(async () => {
+    const seq = requestSeq.current + 1;
+    requestSeq.current = seq;
     setLoading(true);
     setError(null);
     try {
-      const response = await apiFetch("/audits");
+      const response = await apiFetch(pagePath("/audits", page));
       const body: unknown = await response.json().catch(() => null);
+      if (seq !== requestSeq.current) return;
       if (!response.ok) {
         setRows([]);
+        setTotal(0);
         setError(explain(body, response.status));
         return;
       }
-      const parsed = parseAudits(body);
+      const parsed = parsePage(body, readAudit);
       if (!parsed) {
         setRows([]);
+        setTotal(0);
         setError("Audit list has an unexpected format");
         return;
       }
-      setRows(parsed);
+      const target = lastPage(parsed.meta.total, parsed.meta.limit);
+      if (page > target) {
+        setPage(target);
+        return;
+      }
+      setRows(parsed.items);
+      setTotal(parsed.meta.total);
     } catch (cause: unknown) {
+      if (seq !== requestSeq.current) return;
       setRows([]);
+      setTotal(0);
       setError(cause instanceof Error ? cause.message : "Request failed");
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
-  }, []);
+  }, [page]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -260,21 +278,10 @@ export function AuditView() {
             ),
           }}
         />
+        <ListPager page={page} total={total} disabled={loading} onChange={setPage} />
       </div>
     </>
   );
-}
-
-function parseAudits(body: unknown): AuditRow[] | null {
-  if (!Array.isArray(body)) return null;
-  const rows: AuditRow[] = [];
-  for (const item of body) {
-    const row = readAudit(item);
-    if (!row) return null;
-    rows.push(row);
-  }
-  rows.sort((left, right) => right.id - left.id);
-  return rows;
 }
 
 function readAudit(item: unknown): AuditRow | null {
