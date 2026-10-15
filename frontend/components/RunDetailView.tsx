@@ -90,6 +90,7 @@ export function RunDetailView({ runId }: { runId: string }) {
   const [logLoading, setLogLoading] = useState(false);
   const [logError, setLogError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  // In-flight Cancel request. The response status is cancelled.
   const [cancelling, setCancelling] = useState(false);
   const attemptsRef = useRef<AttemptRow[]>([]);
   const logBodyRef = useRef<HTMLPreElement>(null);
@@ -304,7 +305,8 @@ export function RunDetailView({ runId }: { runId: string }) {
   function confirmCancel() {
     modal.confirm({
       title: "Cancel this run?",
-      content: "Queued work is released. Work already running stops on a best-effort basis.",
+      content:
+        "The run becomes cancelled immediately. Queued work is released. Work already running stops on a best-effort basis.",
       okText: "Cancel run",
       cancelText: "Back",
       okButtonProps: { danger: true },
