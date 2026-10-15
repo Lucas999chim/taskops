@@ -71,6 +71,8 @@ In another shell, from `backend/` with the same virtualenv active:
 python -m app.worker
 ```
 
+The default poll interval is 2 seconds (`WORKER_POLL_INTERVAL_SECONDS`), the concrete value inside the architecture lock of 1–2 seconds. A loop error still waits `WORKER_RETRY_SECONDS` (default 5). Heartbeat refresh stays at 5 seconds, shorter than the 60 second stale timeout.
+
 Each poll claims at most one `queued` run and moves that run and its current attempts to `running`. It then executes `bash`, `sql_execute`, `ssh`, `python`, and `timedelta` attempts in topological order and finishes the run as `success` or `failed`. On failure it logs and retries. Stop it with Ctrl+C.
 
 That claim is the worker job-claim lock. It is not the API `concurrency` lock: the worker does not return 409 and does not write `trigger_rejected`. Claim stores `worker_id` and `heartbeat_at`. While the run executes, the worker refreshes `heartbeat_at`. On API startup and each poll, a `running` run whose heartbeat is missing or older than `WORKER_STALE_TIMEOUT_SECONDS` is marked `failed`. `WORKER_STALE_REQUEUE=true` (the default) puts that run back on the queue once first; the next stale timeout fails it. The queue stays in SQLite. There is no Celery or Redis.

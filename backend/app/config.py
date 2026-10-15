@@ -25,7 +25,9 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"
     api_port: int = 8765
     cors_origins: str = "http://127.0.0.1:43123,http://localhost:43123"
-    worker_poll_interval_seconds: float = 5
+    # ARCHITECTURE-LOCK requires a 1–2s poll. 2s is the concrete default:
+    # a whole number of seconds, and still well under the heartbeat interval.
+    worker_poll_interval_seconds: float = 2
     worker_retry_seconds: float = 5
     # How often a live worker refreshes heartbeat_at while it executes a run.
     # Keep this shorter than worker_stale_timeout_seconds.
