@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.models.dag import DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM
+from app.models.dag import DEFAULT_CONCURRENCY, DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM
 from app.models.run import CLEAR_CASCADE_DEFAULT
 from app.services.jdbc_url import require_jdbc_url
 
@@ -15,8 +15,12 @@ from app.services.jdbc_url import require_jdbc_url
 class DagCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     description: str | None = None
-    single_run: bool = False
+    concurrency: int = Field(default=DEFAULT_CONCURRENCY, ge=1)
     pass_output_to_downstream: bool = DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM
+
+
+class DagUpdate(BaseModel):
+    concurrency: int = Field(ge=1)
 
 
 class DagVersionCreate(BaseModel):

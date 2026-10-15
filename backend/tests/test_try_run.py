@@ -19,8 +19,8 @@ class FakeDirectory:
         return list(row[1])
 
 
-def _dag(client, name: str, *, single_run: bool = False) -> int:
-    created = client.post("/dags", json={"name": name, "single_run": single_run})
+def _dag(client, name: str, *, concurrency: int = 1) -> int:
+    created = client.post("/dags", json={"name": name, "concurrency": concurrency})
     assert created.status_code == 201, created.text
     return created.json()["id"]
 
@@ -122,8 +122,8 @@ def test_start_node_and_missing_node_are_refused(client):
     assert client.get(f"/dags/{dag_id}/debug-runs").json() == []
 
 
-def test_try_run_does_not_hold_single_run(client):
-    dag_id = _dag(client, "try-serial", single_run=True)
+def test_try_run_does_not_count_toward_concurrency(client):
+    dag_id = _dag(client, "try-serial", concurrency=1)
     definition = {"nodes": [_bash("work", "true")], "edges": []}
     _publish(client, dag_id, definition)
     first = client.post(f"/dags/{dag_id}/trigger", json={})

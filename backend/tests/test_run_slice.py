@@ -1,4 +1,4 @@
-"""Happy path, single_run 409, and the separate worker claim lock."""
+"""Happy path, concurrency 409, and the separate worker claim lock."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import DatabaseError, IntegrityError
 
 from app.database import get_session_factory
-from app.errors import InvalidTransition, SingleRunConflict
+from app.errors import ConcurrencyConflict, InvalidTransition
 from app.models.audit import Audit, AuditAppendOnlyError
 from app.models.run import CLEAR_CONFIRM_TEXT, Run, RunStatus
 from app.services.clear_policy import evaluate_clear
@@ -18,10 +18,10 @@ from app.services.lifecycle import transition_run
 from app.services.trigger import trigger_dag
 
 
-def _dag(client, name: str, *, single_run: bool) -> int:
+def _dag(client, name: str, *, concurrency: int = 1) -> int:
     created = client.post(
         "/dags",
-        json={"name": name, "single_run": single_run},
+        json={"name": name, "concurrency": concurrency},
     )
     assert created.status_code == 201, created.text
     body = created.json()
@@ -60,7 +60,7 @@ def test_duplicate_dag_name_and_trigger_without_version(client):
 
 
 def test_happy_path_then_retrigger(client):
-    dag_id = _dag(client, "daily", single_run=True)
+    dag_id = _dag(client, "daily")
     first = _trigger(client, dag_id)
     assert first.status_code == 201, first.text
     body = first.json()
@@ -93,8 +93,8 @@ def test_happy_path_then_retrigger(client):
     assert "trigger_rejected" not in actions
 
 
-def test_single_run_conflict_returns_holder_and_audit(client):
-    dag_id = _dag(client, "exclusive", single_run=True)
+def test_concurrency_conflict_returns_holder_and_audit(client):
+    dag_id = _dag(client, "exclusive")
     first = _trigger(client, dag_id, "ada")
     assert first.status_code == 201, first.text
     holder_id = first.json()["id"]
@@ -102,7 +102,7 @@ def test_single_run_conflict_returns_holder_and_audit(client):
     conflict = _trigger(client, dag_id, "grace")
     assert conflict.status_code == 409, conflict.text
     detail = conflict.json()["detail"]
-    assert detail["message"] == "single_run conflict"
+    assert detail["message"] == "concurrency conflict"
     assert detail["holder"] == {
         "run_id": holder_id,
         "status": "queued",
@@ -115,6 +115,8 @@ def test_single_run_conflict_returns_holder_and_audit(client):
     assert rejected[0]["actor"] == "local-admin"
     assert rejected[0]["resource_type"] == "dag"
     assert rejected[0]["resource_id"] == str(dag_id)
+    assert rejected[0]["detail"]["reason"] == "concurrency"
+    assert rejected[0]["detail"]["concurrency"] == 1
     assert rejected[0]["detail"]["holder"]["run_id"] == holder_id
 
     again = _trigger(client, dag_id, "grace")
@@ -131,7 +133,7 @@ def test_single_run_conflict_returns_holder_and_audit(client):
 
 
 def test_running_holder_still_conflicts_and_claim_is_not_a_rejection(client):
-    dag_id = _dag(client, "held", single_run=True)
+    dag_id = _dag(client, "held")
     first = _trigger(client, dag_id)
     run_id = first.json()["id"]
     assert claim_next_job() == run_id
@@ -143,14 +145,17 @@ def test_running_holder_still_conflicts_and_claim_is_not_a_rejection(client):
     assert actions == ["trigger", "trigger_rejected"]
 
 
-def test_single_run_false_allows_overlapping_runs(client):
-    dag_id = _dag(client, "parallel", single_run=False)
+def test_concurrency_allows_n_formal_runs_and_rejects_the_next(client):
+    dag_id = _dag(client, "parallel", concurrency=2)
     assert _trigger(client, dag_id).status_code == 201
     assert _trigger(client, dag_id).status_code == 201
+    conflict = _trigger(client, dag_id)
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"]["message"] == "concurrency conflict"
 
 
-def test_cancel_queued_releases_single_run(client):
-    dag_id = _dag(client, "cancel-me", single_run=True)
+def test_cancel_queued_releases_a_concurrency_slot(client):
+    dag_id = _dag(client, "cancel-me")
     first = _trigger(client, dag_id)
     run_id = first.json()["id"]
     cancelled = client.post(f"/runs/{run_id}/cancel")
@@ -161,7 +166,7 @@ def test_cancel_queued_releases_single_run(client):
 
 
 def test_invalid_transition_leaves_attempt_queued(client):
-    dag_id = _dag(client, "no-skip", single_run=True)
+    dag_id = _dag(client, "no-skip")
     run_id = _trigger(client, dag_id).json()["id"]
     skipped = client.post(f"/runs/{run_id}/complete", json={"status": "success"})
     assert skipped.status_code == 400
@@ -173,7 +178,7 @@ def test_invalid_transition_leaves_attempt_queued(client):
 
 
 def test_terminal_run_cannot_be_cancelled(client):
-    dag_id = _dag(client, "done", single_run=False)
+    dag_id = _dag(client, "done")
     run_id = _trigger(client, dag_id).json()["id"]
     assert claim_next_job() == run_id
     assert client.post(f"/runs/{run_id}/complete", json={"status": "failed"}).status_code == 200
@@ -183,7 +188,7 @@ def test_terminal_run_cannot_be_cancelled(client):
 
 
 def test_direct_illegal_transition(client):
-    dag_id = _dag(client, "direct", single_run=False)
+    dag_id = _dag(client, "direct")
     run_id = _trigger(client, dag_id).json()["id"]
     with get_session_factory()() as session:
         run = session.get(Run, run_id)
@@ -202,15 +207,15 @@ def test_claim_empty_queue(client):
 
 
 def test_claim_is_oldest_queued_run(client):
-    first = _trigger(client, _dag(client, "one", single_run=False)).json()["id"]
-    second = _trigger(client, _dag(client, "two", single_run=False)).json()["id"]
+    first = _trigger(client, _dag(client, "one")).json()["id"]
+    second = _trigger(client, _dag(client, "two")).json()["id"]
     assert claim_next_job() == first
     assert claim_next_job() == second
     assert claim_next_job() is None
 
 
 def test_concurrent_triggers_one_wins(client):
-    dag_id = _dag(client, "race", single_run=True)
+    dag_id = _dag(client, "race")
     barrier = threading.Barrier(2)
     results: list[tuple[str, int]] = []
 
@@ -219,7 +224,7 @@ def test_concurrent_triggers_one_wins(client):
         try:
             payload = trigger_dag(dag_id=dag_id, triggered_by="developer")
             results.append(("ok", payload["id"]))
-        except SingleRunConflict as exc:
+        except ConcurrencyConflict as exc:
             results.append(("conflict", exc.holder.run_id))
 
     threads = [threading.Thread(target=go) for _ in range(2)]
@@ -243,7 +248,7 @@ def test_concurrent_triggers_one_wins(client):
 
 
 def test_audit_append_only(client):
-    dag_id = _dag(client, "audited", single_run=True)
+    dag_id = _dag(client, "audited")
     assert _trigger(client, dag_id).status_code == 201
     with get_session_factory()() as session:
         row = session.scalars(select(Audit)).one()
@@ -275,7 +280,7 @@ def test_audit_append_only(client):
 
 
 def test_clear_policy_refuses_queued_and_running_and_requires_exact_text(client):
-    dag_id = _dag(client, "clear", single_run=True)
+    dag_id = _dag(client, "clear")
     run_id = _trigger(client, dag_id).json()["id"]
     with get_session_factory()() as session:
         run = session.get(Run, run_id)
@@ -311,7 +316,7 @@ def test_role_names_are_viewer_operator_developer_admin():
 def test_trigger_actor_is_the_logged_in_user_not_a_role(client):
     from app.models.role_mapping import RoleName
 
-    dag_id = _dag(client, "default-actor", single_run=True)
+    dag_id = _dag(client, "default-actor")
     response = client.post(f"/dags/{dag_id}/trigger", json={})
     assert response.status_code == 201, response.text
     actor = response.json()["triggered_by"]

@@ -1,8 +1,8 @@
 """Worker job-claim lock.
 
-Separate from the API ``single_run`` trigger lock in ``app.services.trigger``.
+Separate from the API ``concurrency`` trigger lock in ``app.services.trigger``.
 Claim never returns HTTP 409, never writes ``trigger_rejected``, and does not
-read ``Dag.single_run``. The API already decided the run was allowed to exist.
+read ``Dag.concurrency``. The API already decided the run was allowed to exist.
 This lock only moves one queued run to running so two workers cannot take it.
 """
 

@@ -4,7 +4,7 @@ import { apiFetch } from "@/lib/api";
 import { useSession } from "@/components/SessionGate";
 import { canConfigure, canTrigger } from "@/lib/session";
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Empty, Input, Modal, Select, Space, Table, Tag, Tooltip, Typography } from "antd";
+import { Alert, App, Button, Empty, Input, InputNumber, Modal, Select, Space, Table, Tag, Tooltip, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -31,6 +31,7 @@ type VersionOption = {
 type TaskRow = {
   id: number;
   name: string;
+  concurrency: number;
   published: boolean;
   updated_at: string | null;
   latest_run: RunSummary | null;
@@ -52,6 +53,7 @@ export function TasksView() {
   const [versionsLoading, setVersionsLoading] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState("");
+  const [createConcurrency, setCreateConcurrency] = useState(1);
   const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
@@ -148,12 +150,16 @@ export function TasksView() {
       message.error("Enter a task name");
       return;
     }
+    if (!Number.isInteger(createConcurrency) || createConcurrency < 1) {
+      message.error("Concurrency must be an integer of at least 1");
+      return;
+    }
     setCreating(true);
     try {
       const response = await apiFetch("/dags", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name }),
+        body: JSON.stringify({ name, concurrency: createConcurrency }),
       });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
@@ -191,6 +197,11 @@ export function TasksView() {
           <div style={{ color: "#9CA3AF", fontSize: 12, lineHeight: "20px" }}>{row.id}</div>
         </div>
       ),
+    },
+    {
+      title: "Concurrency",
+      dataIndex: "concurrency",
+      width: 120,
     },
     {
       title: "Status",
@@ -265,6 +276,7 @@ export function TasksView() {
             type="primary"
             onClick={() => {
               setCreateName("");
+              setCreateConcurrency(1);
               setCreateOpen(true);
             }}
           >
@@ -374,14 +386,29 @@ export function TasksView() {
         }}
         onOk={() => void createTask()}
       >
-        <Input
-          autoFocus
-          placeholder="Task name"
-          maxLength={255}
-          value={createName}
-          onChange={(event) => setCreateName(event.target.value)}
-          onPressEnter={() => void createTask()}
-        />
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <Input
+            autoFocus
+            placeholder="Task name"
+            maxLength={255}
+            value={createName}
+            onChange={(event) => setCreateName(event.target.value)}
+            onPressEnter={() => void createTask()}
+          />
+          <div>
+            <div style={{ marginBottom: 4, color: "#374151" }}>Concurrency</div>
+            <InputNumber
+              min={1}
+              precision={0}
+              value={createConcurrency}
+              onChange={(value) => setCreateConcurrency(typeof value === "number" ? value : 1)}
+              style={{ width: "100%" }}
+            />
+            <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4 }}>
+              Maximum simultaneous formal runs
+            </div>
+          </div>
+        </div>
       </Modal>
     </>
   );
@@ -415,7 +442,7 @@ function explain(body: unknown, status: number): string {
     const holder = record.holder;
     if (holder && typeof holder.run_id === "number") {
       const held = typeof holder.status === "string" ? ` (${holder.status})` : "";
-      return `This task already has run ${holder.run_id}${held}, so this trigger was rejected.`;
+      return `Concurrency limit reached. Run ${holder.run_id}${held} is still active, so this trigger was rejected.`;
     }
     if (typeof record.message === "string") return record.message;
   }

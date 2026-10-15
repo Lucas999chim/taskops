@@ -3,9 +3,9 @@
 Locked constraints:
 - Lifecycle: queued → running → success | failed | cancelled.
   Success and failure can be entered only from running. queued can also enter cancelled, which
-  releases a single_run occupancy the worker has not claimed yet. Transitions are performed by
+  releases a concurrency slot the worker has not claimed yet. Transitions are performed by
   app.services.lifecycle.transition_run, which syncs Attempt.status in the same transaction.
-- A single_run conflict is returned by the API trigger lock as 409 plus occupancy (run_id, status, triggered_by).
+- A concurrency conflict is returned by the API trigger lock as 409 plus occupancy (run_id, status, triggered_by).
   That lock lives in app.services.trigger, not in the worker claim lock.
 - Clear is refused when status is queued or running.
 - The Clear dialog cascades downstream by default, but cascade is optional and the caller can turn it off.
@@ -58,10 +58,10 @@ class Run(Base):
         nullable=False,
         default=RunStatus.QUEUED,
     )
-    # Part of occupancy. A single_run 409 includes run_id, status, and triggered_by.
+    # Part of occupancy. A concurrency 409 includes run_id, status, and triggered_by.
     triggered_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    # Debug runs stay out of formal history and do not hold single_run.
-    # A dry-run also sets this so it cannot occupy single_run.
+    # Debug runs stay out of formal history and do not count toward concurrency.
+    # A dry-run also sets this so it cannot occupy a concurrency slot.
     debug: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,
