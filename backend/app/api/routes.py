@@ -23,6 +23,7 @@ from app.api.deps import (
     require_any,
     require_session,
 )
+from app.api.pagination import PageParams, count_rows, get_page_params, page_payload
 from app.database import get_db
 from app.errors import (
     ClearRejected,
@@ -168,25 +169,39 @@ def update_dag(
 
 
 @router.get("/dags/{dag_id}/runs")
-def list_dag_runs(dag_id: int, request: Request, session: Session = Depends(get_db)) -> list[dict]:
+def list_dag_runs(
+    dag_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+    page: PageParams = Depends(get_page_params),
+) -> dict:
+    """Formal run history for one task, newest id first."""
     actor = require(request, "read_runs")
-    return _dag_runs(dag_id, actor, session, debug=False)
+    return _dag_runs(dag_id, actor, session, page, debug=False)
 
 
 @router.get("/dags/{dag_id}/debug-runs")
 def list_dag_debug_runs(
-    dag_id: int, request: Request, session: Session = Depends(get_db)
-) -> list[dict]:
+    dag_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+    page: PageParams = Depends(get_page_params),
+) -> dict:
+    """Debug and try-run history for one task, newest id first."""
     actor = require(request, "read_runs")
-    return _dag_runs(dag_id, actor, session, debug=True)
+    return _dag_runs(dag_id, actor, session, page, debug=True)
 
 
 @router.get("/dags/{dag_id}/dry-runs")
 def list_dag_dry_runs(
-    dag_id: int, request: Request, session: Session = Depends(get_db)
-) -> list[dict]:
+    dag_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+    page: PageParams = Depends(get_page_params),
+) -> dict:
+    """Dry-run history for one task, newest id first."""
     actor = require(request, "read_runs")
-    return _dag_runs(dag_id, actor, session, debug=False, dry_run=True)
+    return _dag_runs(dag_id, actor, session, page, debug=False, dry_run=True)
 
 
 @router.get("/dags/{dag_id}/versions")
@@ -442,7 +457,12 @@ def _delete_connection(session: Session, row: DataSource | Host, *, kind: Connec
 
 
 @router.get("/runs")
-def list_runs(request: Request, session: Session = Depends(get_db)) -> list[dict]:
+def list_runs(
+    request: Request,
+    session: Session = Depends(get_db),
+    page: PageParams = Depends(get_page_params),
+) -> dict:
+    """Formal runs across tasks, newest id first. Debug and dry runs are omitted."""
     actor = require(request, "read_runs")
     query = (
         select(Run, Dag.name)
@@ -451,8 +471,11 @@ def list_runs(request: Request, session: Session = Depends(get_db)) -> list[dict
     )
     if not sees_all_runs(actor.role):
         query = query.where(Run.triggered_by == actor.username)
-    rows = session.execute(query.order_by(Run.id.desc())).all()
-    return [run_list_payload(run, name) for run, name in rows]
+    ordered = query.order_by(Run.id.desc())
+    total = count_rows(session, ordered)
+    rows = session.execute(ordered.limit(page.limit).offset(page.offset)).all()
+    items = [run_list_payload(run, name) for run, name in rows]
+    return page_payload(items, total=total, limit=page.limit, offset=page.offset)
 
 
 @router.get("/runs/{run_id}")
@@ -580,13 +603,21 @@ def read_attempt_log(
 
 
 @router.get("/audits")
-def list_audits(request: Request, session: Session = Depends(get_db)) -> list[dict]:
+def list_audits(
+    request: Request,
+    session: Session = Depends(get_db),
+    page: PageParams = Depends(get_page_params),
+) -> dict:
+    """Audit rows, newest id first. Non-admins see only rows they wrote."""
     actor = require(request, "read_audit")
     query = select(Audit)
     if actor.role != "admin":
         query = query.where(Audit.actor == actor.username)
-    rows = session.scalars(query.order_by(Audit.id.asc())).all()
-    return [audit_payload(row) for row in rows]
+    ordered = query.order_by(Audit.id.desc())
+    total = count_rows(session, ordered)
+    rows = session.scalars(ordered.limit(page.limit).offset(page.offset)).all()
+    items = [audit_payload(row) for row in rows]
+    return page_payload(items, total=total, limit=page.limit, offset=page.offset)
 
 
 @router.delete("/audits/{audit_id}", status_code=204)
@@ -702,10 +733,11 @@ def _dag_runs(
     dag_id: int,
     actor,
     session: Session,
+    page: PageParams,
     *,
     debug: bool,
     dry_run: bool = False,
-) -> list[dict]:
+) -> dict:
     dag = session.get(Dag, dag_id)
     if dag is None:
         raise HTTPException(status_code=404, detail="dag not found")
@@ -720,8 +752,11 @@ def _dag_runs(
         )
     if not sees_all_runs(actor.role):
         query = query.where(Run.triggered_by == actor.username)
-    rows = session.scalars(query.order_by(Run.id.desc())).all()
-    return [run_summary_payload(row) for row in rows]
+    ordered = query.order_by(Run.id.desc())
+    total = count_rows(session, ordered)
+    rows = session.scalars(ordered.limit(page.limit).offset(page.offset)).all()
+    items = [run_summary_payload(row) for row in rows]
+    return page_payload(items, total=total, limit=page.limit, offset=page.offset)
 
 
 def _is_published(session: Session, dag_id: int) -> bool:

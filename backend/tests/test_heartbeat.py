@@ -175,7 +175,7 @@ def test_stale_running_run_is_marked_failed(client, monkeypatch):
     assert row["attempts"][0]["status"] == "failed"
     assert recover_stale_runs() == []
 
-    actions = [item["action"] for item in client.get("/audits").json()]
+    actions = [item["action"] for item in client.get("/audits").json()["items"]]
     assert "stale_failed" in actions
 
     nxt = _trigger(client, dag_id)
@@ -214,7 +214,7 @@ def test_stale_run_requeues_once_then_fails(client, monkeypatch):
     assert row["finished_at"] is None
     assert row["requeue_count"] == 1
     assert row["attempts"][0]["status"] == "queued"
-    actions = [item["action"] for item in client.get("/audits").json()]
+    actions = [item["action"] for item in client.get("/audits").json()["items"]]
     assert actions.count("stale_requeue") == 1
 
     assert claim_next_job(worker_id="worker-b") == run_id
@@ -230,7 +230,7 @@ def test_stale_run_requeues_once_then_fails(client, monkeypatch):
     assert failed["status"] == "failed"
     assert failed["requeue_count"] == 1
     assert failed["attempts"][0]["status"] == "failed"
-    assert [item["action"] for item in client.get("/audits").json()].count("stale_failed") == 1
+    assert [item["action"] for item in client.get("/audits").json()["items"]].count("stale_failed") == 1
     assert recover_stale_runs() == []
 
 
@@ -296,7 +296,7 @@ def test_api_startup_recovers_a_stale_run(client, monkeypatch):
     assert _row(run_id)["status"] == "failed"
     actors = [
         item["actor"]
-        for item in client.get("/audits").json()
+        for item in client.get("/audits").json()["items"]
         if item["action"] == "stale_failed"
     ]
     assert actors == ["api"]

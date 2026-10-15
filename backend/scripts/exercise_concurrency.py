@@ -107,7 +107,7 @@ def main() -> None:
 
         rejected = [
             row
-            for row in client.get("/audits").json()
+            for row in client.get("/audits").json()["items"]
             if row["action"] == "trigger_rejected"
         ]
         print(f"trigger_rejected audits: {len(rejected)}")
