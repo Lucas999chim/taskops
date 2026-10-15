@@ -1,0 +1,361 @@
+"""Claim heartbeat, periodic refresh, and stale running recovery."""
+
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+import time
+from datetime import timedelta
+
+from sqlalchemy import select, text
+
+from app.config import get_settings
+from app.database import get_engine, get_session_factory, init_db, reset_engine
+from app.main import app, lifespan
+from app.models.attempt import Attempt
+from app.models.run import CLEAR_CONFIRM_TEXT, Run, RunStatus
+from app.services.heartbeat import Heartbeat, record_heartbeat, recover_stale_runs
+from app.services.job_claim import claim_next_job
+from app.services.lifecycle import utcnow
+from app.worker import poll_once
+
+
+def _dag(client, name: str, *, concurrency: int = 1) -> int:
+    created = client.post("/dags", json={"name": name, "concurrency": concurrency})
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+    version = client.post(
+        f"/dags/{dag_id}/versions",
+        json={
+            "definition": {
+                "nodes": [{"id": "n", "operator": "bash", "config": {"command": "true"}}],
+                "edges": [],
+            }
+        },
+    )
+    assert version.status_code == 201, version.text
+    return dag_id
+
+
+def _trigger(client, dag_id: int) -> dict:
+    response = client.post(f"/dags/{dag_id}/trigger", json={"triggered_by": "ada"})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _row(run_id: int) -> dict:
+    with get_session_factory()() as session:
+        run = session.get(Run, run_id)
+        assert run is not None
+        attempts = list(
+            session.scalars(
+                select(Attempt).where(Attempt.run_id == run_id).order_by(Attempt.id.asc())
+            ).all()
+        )
+        return {
+            "status": run.status.value if isinstance(run.status, RunStatus) else str(run.status),
+            "worker_id": run.worker_id,
+            "heartbeat_at": run.heartbeat_at,
+            "requeue_count": run.requeue_count,
+            "started_at": run.started_at,
+            "finished_at": run.finished_at,
+            "attempts": [
+                {
+                    "status": attempt.status.value
+                    if isinstance(attempt.status, RunStatus)
+                    else str(attempt.status),
+                    "read_only": bool(attempt.read_only),
+                }
+                for attempt in attempts
+            ],
+        }
+
+
+def _age(run_id: int, seconds: float = 120) -> None:
+    with get_session_factory()() as session:
+        run = session.get(Run, run_id)
+        assert run is not None
+        run.heartbeat_at = utcnow() - timedelta(seconds=seconds)
+        session.commit()
+
+
+def _use(monkeypatch, **env: str) -> None:
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    get_settings.cache_clear()
+
+
+def test_claim_writes_worker_id_and_heartbeat(client):
+    dag_id = _dag(client, "claim-beat")
+    queued = _trigger(client, dag_id)
+    assert queued["status"] == "queued"
+    assert "worker_id" not in queued
+    assert "heartbeat_at" not in queued
+
+    assert claim_next_job(worker_id="worker-a") == queued["id"]
+    row = _row(queued["id"])
+    assert row["status"] == "running"
+    assert row["worker_id"] == "worker-a"
+    assert row["heartbeat_at"] is not None
+    assert abs((utcnow() - row["heartbeat_at"]).total_seconds()) < 5
+    assert row["requeue_count"] == 0
+    assert row["attempts"][0]["status"] == "running"
+
+    detail = client.get(f"/runs/{queued['id']}").json()
+    assert detail["status"] == "running"
+    assert "worker_id" not in detail
+    assert "heartbeat_at" not in detail
+    assert "requeue_count" not in detail
+
+
+def test_record_heartbeat_moves_the_timestamp_for_the_owner_only(client):
+    dag_id = _dag(client, "touch")
+    run_id = _trigger(client, dag_id)["id"]
+    assert claim_next_job(worker_id="worker-a") == run_id
+    _age(run_id, 30)
+    stale = _row(run_id)["heartbeat_at"]
+
+    assert record_heartbeat(run_id, "someone-else") is False
+    assert _row(run_id)["heartbeat_at"] == stale
+
+    assert record_heartbeat(run_id, "worker-a") is True
+    fresh = _row(run_id)["heartbeat_at"]
+    assert fresh is not None and stale is not None
+    assert fresh > stale
+
+    done = client.post(f"/runs/{run_id}/complete", json={"status": "success"})
+    assert done.status_code == 200, done.text
+    assert record_heartbeat(run_id, "worker-a") is False
+
+
+def test_heartbeat_thread_refreshes_a_running_claim(client, monkeypatch):
+    _use(monkeypatch, WORKER_HEARTBEAT_INTERVAL_SECONDS="0.05")
+    dag_id = _dag(client, "thread")
+    run_id = _trigger(client, dag_id)["id"]
+    assert claim_next_job(worker_id="worker-a") == run_id
+    _age(run_id, 30)
+    before = _row(run_id)["heartbeat_at"]
+
+    beat = Heartbeat(run_id, "worker-a")
+    try:
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            current = _row(run_id)["heartbeat_at"]
+            if before is not None and current is not None and current > before:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("heartbeat thread did not refresh heartbeat_at")
+    finally:
+        beat.close()
+
+
+def test_fresh_heartbeat_is_not_recovered(client, monkeypatch):
+    _use(monkeypatch, WORKER_STALE_REQUEUE="false", WORKER_STALE_TIMEOUT_SECONDS="60")
+    dag_id = _dag(client, "fresh")
+    run_id = _trigger(client, dag_id)["id"]
+    assert claim_next_job(worker_id="worker-a") == run_id
+    assert recover_stale_runs() == []
+    assert _row(run_id)["status"] == "running"
+    assert _row(run_id)["worker_id"] == "worker-a"
+
+
+def test_stale_running_run_is_marked_failed(client, monkeypatch):
+    _use(monkeypatch, WORKER_STALE_REQUEUE="false")
+    dag_id = _dag(client, "stale-fail", concurrency=1)
+    run_id = _trigger(client, dag_id)["id"]
+    assert claim_next_job(worker_id="worker-a") == run_id
+    _age(run_id)
+
+    assert recover_stale_runs(actor="worker") == [run_id]
+    row = _row(run_id)
+    assert row["status"] == "failed"
+    assert row["finished_at"] is not None
+    assert row["requeue_count"] == 0
+    assert row["attempts"][0]["status"] == "failed"
+    assert recover_stale_runs() == []
+
+    actions = [item["action"] for item in client.get("/audits").json()]
+    assert "stale_failed" in actions
+
+    nxt = _trigger(client, dag_id)
+    assert nxt["status"] == "queued"
+    assert nxt["id"] != run_id
+
+
+def test_missing_heartbeat_is_stale(client, monkeypatch):
+    _use(monkeypatch, WORKER_STALE_REQUEUE="false")
+    dag_id = _dag(client, "null-beat")
+    run_id = _trigger(client, dag_id)["id"]
+    assert claim_next_job(worker_id="worker-a") == run_id
+    with get_session_factory()() as session:
+        run = session.get(Run, run_id)
+        assert run is not None
+        run.heartbeat_at = None
+        session.commit()
+
+    assert recover_stale_runs() == [run_id]
+    assert _row(run_id)["status"] == "failed"
+
+
+def test_stale_run_requeues_once_then_fails(client, monkeypatch):
+    _use(monkeypatch, WORKER_STALE_REQUEUE="true", WORKER_STALE_TIMEOUT_SECONDS="30")
+    dag_id = _dag(client, "requeue")
+    run_id = _trigger(client, dag_id)["id"]
+    assert claim_next_job(worker_id="worker-a") == run_id
+    _age(run_id, 90)
+
+    assert recover_stale_runs(actor="worker") == [run_id]
+    row = _row(run_id)
+    assert row["status"] == "queued"
+    assert row["worker_id"] is None
+    assert row["heartbeat_at"] is None
+    assert row["started_at"] is None
+    assert row["finished_at"] is None
+    assert row["requeue_count"] == 1
+    assert row["attempts"][0]["status"] == "queued"
+    actions = [item["action"] for item in client.get("/audits").json()]
+    assert actions.count("stale_requeue") == 1
+
+    assert claim_next_job(worker_id="worker-b") == run_id
+    claimed = _row(run_id)
+    assert claimed["status"] == "running"
+    assert claimed["worker_id"] == "worker-b"
+    assert claimed["heartbeat_at"] is not None
+    assert claimed["requeue_count"] == 1
+    _age(run_id, 90)
+
+    assert recover_stale_runs() == [run_id]
+    failed = _row(run_id)
+    assert failed["status"] == "failed"
+    assert failed["requeue_count"] == 1
+    assert failed["attempts"][0]["status"] == "failed"
+    assert [item["action"] for item in client.get("/audits").json()].count("stale_failed") == 1
+    assert recover_stale_runs() == []
+
+
+def test_requeued_run_can_be_executed(client, monkeypatch):
+    _use(monkeypatch, WORKER_STALE_REQUEUE="true")
+    dag_id = _dag(client, "requeue-run")
+    run_id = _trigger(client, dag_id)["id"]
+    assert claim_next_job(worker_id="worker-a") == run_id
+    _age(run_id)
+    assert recover_stale_runs() == [run_id]
+    assert _row(run_id)["status"] == "queued"
+
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success"
+
+
+def test_poll_fails_a_stale_run_before_claiming(client, monkeypatch):
+    _use(monkeypatch, WORKER_STALE_REQUEUE="false")
+    dag_id = _dag(client, "poll-stale")
+    run_id = _trigger(client, dag_id)["id"]
+    assert claim_next_job(worker_id="worker-a") == run_id
+    _age(run_id)
+
+    assert poll_once() is None
+    assert _row(run_id)["status"] == "failed"
+
+
+def test_clear_resets_requeue_budget(client, monkeypatch):
+    _use(monkeypatch, WORKER_STALE_REQUEUE="true")
+    dag_id = _dag(client, "clear-budget")
+    run_id = _trigger(client, dag_id)["id"]
+    assert claim_next_job(worker_id="worker-a") == run_id
+    _age(run_id)
+    assert recover_stale_runs() == [run_id]
+    assert claim_next_job(worker_id="worker-b") == run_id
+    _age(run_id)
+    assert recover_stale_runs() == [run_id]
+    assert _row(run_id)["status"] == "failed"
+    assert _row(run_id)["requeue_count"] == 1
+
+    cleared = client.post(
+        f"/runs/{run_id}/clear",
+        json={"confirm_text": CLEAR_CONFIRM_TEXT, "actor": "ada"},
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["status"] == "queued"
+    row = _row(run_id)
+    assert row["worker_id"] is None
+    assert row["heartbeat_at"] is None
+    assert row["requeue_count"] == 0
+    assert row["started_at"] is None
+
+
+def test_api_startup_recovers_a_stale_run(client, monkeypatch):
+    _use(monkeypatch, WORKER_STALE_REQUEUE="false")
+    dag_id = _dag(client, "api-start")
+    run_id = _trigger(client, dag_id)["id"]
+    assert claim_next_job(worker_id="worker-a") == run_id
+    _age(run_id)
+
+    asyncio.run(_boot())
+    assert _row(run_id)["status"] == "failed"
+    actors = [
+        item["actor"]
+        for item in client.get("/audits").json()
+        if item["action"] == "stale_failed"
+    ]
+    assert actors == ["api"]
+
+
+async def _boot() -> None:
+    async with lifespan(app):
+        return None
+
+
+def test_legacy_runs_table_gains_heartbeat_columns(tmp_path, monkeypatch):
+    database = tmp_path / "legacy.db"
+    raw = sqlite3.connect(database)
+    raw.execute(
+        """
+        CREATE TABLE runs (
+            id INTEGER PRIMARY KEY,
+            dag_id INTEGER NOT NULL,
+            dag_version_id INTEGER NOT NULL,
+            status VARCHAR(32) NOT NULL,
+            triggered_by VARCHAR(255),
+            debug BOOLEAN NOT NULL DEFAULT 0,
+            try_node_id VARCHAR(255),
+            dry_run BOOLEAN NOT NULL DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
+            started_at DATETIME,
+            finished_at DATETIME
+        )
+        """
+    )
+    raw.execute(
+        "INSERT INTO runs (dag_id, dag_version_id, status) VALUES (1, 1, 'running')"
+    )
+    raw.commit()
+    raw.close()
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{database}")
+    get_settings.cache_clear()
+    reset_engine()
+    try:
+        init_db()
+        with get_engine().connect() as connection:
+            columns = {
+                row[1] for row in connection.execute(text("PRAGMA table_info(runs)"))
+            }
+            assert {"worker_id", "heartbeat_at", "requeue_count"} <= columns
+            stored = connection.execute(
+                text("SELECT status, worker_id, heartbeat_at, requeue_count FROM runs")
+            ).one()
+        assert stored[0] == "running"
+        assert stored[1] is None
+        assert stored[2] is None
+        assert stored[3] == 0
+        init_db()
+        with get_engine().connect() as connection:
+            again = {
+                row[1] for row in connection.execute(text("PRAGMA table_info(runs)"))
+            }
+        assert {"worker_id", "heartbeat_at", "requeue_count"} <= again
+    finally:
+        reset_engine()
+        get_settings.cache_clear()

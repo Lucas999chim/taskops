@@ -8,6 +8,10 @@ fails instead of staying running.
 The claim lock is ``app.services.job_claim``. It is not the API concurrency
 trigger lock: this process does not return 409 and does not write
 ``trigger_rejected``.
+
+Each poll also recovers running runs whose heartbeat is older than the
+configured timeout. Those runs are marked failed, or put back on the queue
+once when ``WORKER_STALE_REQUEUE`` is enabled.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ import time
 from app.config import get_settings
 from app.database import init_db
 from app.services.execution import execute_claimed_run
+from app.services.heartbeat import recover_stale_runs
 from app.services.job_claim import claim_next_job
 
 logger = logging.getLogger("task_orchestrator.worker")
@@ -26,6 +31,7 @@ logger = logging.getLogger("task_orchestrator.worker")
 
 def poll_once() -> int | None:
     init_db()
+    recover_stale_runs()
     claimed = claim_next_job()
     if claimed is None:
         return None
@@ -39,6 +45,19 @@ def run_loop() -> None:
         "worker starting (poll=%ss, retry=%ss)",
         settings.worker_poll_interval_seconds,
         settings.worker_retry_seconds,
+    )
+    if settings.worker_stale_timeout_seconds <= settings.worker_heartbeat_interval_seconds:
+        logger.warning(
+            "WORKER_STALE_TIMEOUT_SECONDS (%s) should be greater than "
+            "WORKER_HEARTBEAT_INTERVAL_SECONDS (%s)",
+            settings.worker_stale_timeout_seconds,
+            settings.worker_heartbeat_interval_seconds,
+        )
+    logger.info(
+        "heartbeat every %ss; stale after %ss; requeue once=%s",
+        settings.worker_heartbeat_interval_seconds,
+        settings.worker_stale_timeout_seconds,
+        settings.worker_stale_requeue,
     )
     while True:
         try:

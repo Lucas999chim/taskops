@@ -2,7 +2,9 @@
 
 Claim (queued → running) stays in ``app.services.job_claim``. This module runs
 the writable node attempts in topological order and finishes the run with
-``transition_run``.
+``transition_run``. A background heartbeat refreshes ``heartbeat_at`` for the
+claiming worker. If that worker loses the run, it stops without cancelling
+attempts unless the run itself is ``cancelled``.
 
 ``pass_output_to_downstream`` defaults to false. When the dag flag or the
 node flag is true, a successful node publishes ``XCOM {json}`` lines from its
@@ -37,6 +39,7 @@ from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.audit_log import EXECUTE, append_audit
 from app.services.cancel_watch import CancelWatch
+from app.services.heartbeat import Heartbeat, record_heartbeat
 from app.services.cascade import TraversalError, plan_clear_nodes
 from app.services.credentials import (
     DataSourceNotFound,
@@ -102,6 +105,7 @@ def _execute(run_id: int) -> str:
         dag_pass = bool(dag.pass_output_to_downstream)
         dag_id = run.dag_id
         dry_run = bool(run.dry_run)
+        owner = run.worker_id
         writable = [
             attempt
             for attempt in load_attempts(session, run.id)
@@ -154,16 +158,28 @@ def _execute(run_id: int) -> str:
         by_id = {item.node_id: item for item in existing}
         existing = [by_id[node_id] for node_id in order]
 
+    beat = Heartbeat(run_id, owner)
     watch = CancelWatch(run_id)
     xcom: dict[str, dict[str, str]] = {}
     try:
         for index, item in enumerate(existing):
-            if not _still_running(run_id):
-                _cancel_ids([later.id for later in existing[index:]])
-                logger.info("run %s cancelled before node %s", run_id, item.node_id)
-                return RunStatus.CANCELLED.value
+            pending = [later.id for later in existing[index:]]
+            released = _unowned_status(run_id, owner, pending, node_id=item.node_id, when="before")
+            if released is not None:
+                return released
+            if not _touch_heartbeat(run_id, owner):
+                released = _unowned_status(
+                    run_id, owner, pending, node_id=item.node_id, when="before"
+                )
+                if released is not None:
+                    return released
             if not _move(item.id, RunStatus.RUNNING):
-                _cancel_ids([later.id for later in existing[index:]])
+                released = _unowned_status(
+                    run_id, owner, pending, node_id=item.node_id, when="before"
+                )
+                if released is not None:
+                    return released
+                _cancel_ids(pending)
                 return RunStatus.CANCELLED.value
             node = nodes[item.node_id]
             outcome = _run_node(
@@ -177,6 +193,10 @@ def _execute(run_id: int) -> str:
                 parents=_direct_parents(definition, item.node_id),
                 dry_run=dry_run,
             )
+            rest = [item.id, *[later.id for later in existing[index + 1 :]]]
+            released = _unowned_status(run_id, owner, rest, node_id=item.node_id, when="during")
+            if released is not None:
+                return released
             if outcome.status == "cancelled" or watch.cancelled:
                 _move(item.id, RunStatus.CANCELLED)
                 _cancel_ids([later.id for later in existing[index + 1 :]])
@@ -193,12 +213,19 @@ def _execute(run_id: int) -> str:
                 if dry_run and outcome.message:
                     failed["reason"] = outcome.message
                 return _finish(run_id, RunStatus.FAILED, failed)
+            later = [later_item.id for later_item in existing[index + 1 :]]
             if not _move(item.id, RunStatus.SUCCESS):
-                _cancel_ids([later.id for later in existing[index + 1 :]])
+                released = _unowned_status(
+                    run_id, owner, later, node_id=item.node_id, when="during"
+                )
+                if released is not None:
+                    return released
+                _cancel_ids(later)
                 return RunStatus.CANCELLED.value
         logger.info("run %s operators succeeded", run_id)
         return _finish(run_id, RunStatus.SUCCESS, {})
     finally:
+        beat.close()
         watch.close()
 
 
@@ -526,10 +553,57 @@ def _fail_quietly(run_id: int) -> None:
         logger.exception("could not mark run %s failed", run_id)
 
 
-def _still_running(run_id: int) -> bool:
+def _run_owner(run_id: int) -> tuple[RunStatus | None, str | None]:
     with get_session_factory()() as session:
         run = session.get(Run, run_id)
-        return run is not None and as_status(run.status) is RunStatus.RUNNING
+        if run is None:
+            return None, None
+        return as_status(run.status), run.worker_id
+
+
+def _unowned_status(
+    run_id: int,
+    owner: str | None,
+    pending_ids: list[int],
+    *,
+    node_id: str,
+    when: str,
+) -> str | None:
+    released = _release_if_unowned(run_id, owner, pending_ids)
+    if released == RunStatus.CANCELLED.value:
+        logger.info("run %s cancelled %s node %s", run_id, when, node_id)
+    return released
+
+
+def _release_if_unowned(run_id: int, owner: str | None, pending_ids: list[int]) -> str | None:
+    """Stop when this worker no longer owns a running run.
+
+    Attempts are cancelled only when the run itself was cancelled. A stale
+    requeue or stale failure must not mark the attempts cancelled, or the next
+    claim cannot execute them.
+    """
+    status, worker_id = _run_owner(run_id)
+    if status is RunStatus.RUNNING and worker_id == owner:
+        return None
+    if status is RunStatus.CANCELLED:
+        _cancel_ids(pending_ids)
+        return RunStatus.CANCELLED.value
+    if status is None:
+        return RunStatus.FAILED.value
+    logger.info("run %s no longer owned by %s (status=%s)", run_id, owner, status.value)
+    return status.value
+
+
+def _touch_heartbeat(run_id: int, owner: str | None) -> bool:
+    """Refresh the claim. False means this worker no longer owns the run.
+
+    A database error is not lost ownership; the caller keeps executing.
+    """
+    try:
+        return record_heartbeat(run_id, owner)
+    except Exception:
+        logger.exception("heartbeat update failed for run %s", run_id)
+        return True
 
 
 def _timeout(config: dict) -> float:

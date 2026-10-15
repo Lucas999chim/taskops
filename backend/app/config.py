@@ -27,6 +27,14 @@ class Settings(BaseSettings):
     cors_origins: str = "http://127.0.0.1:43123,http://localhost:43123"
     worker_poll_interval_seconds: float = 5
     worker_retry_seconds: float = 5
+    # How often a live worker refreshes heartbeat_at while it executes a run.
+    # Keep this shorter than worker_stale_timeout_seconds.
+    worker_heartbeat_interval_seconds: float = 5
+    # A running run with no heartbeat, or an older heartbeat, is stale.
+    worker_stale_timeout_seconds: float = 60
+    # When true, the first stale timeout puts that run back on the queue once.
+    # The next stale timeout marks it failed. When false, the first timeout fails it.
+    worker_stale_requeue: bool = True
     log_dir: str = "logs"
     # Fernet key. Empty means the process creates backend/data/credential.key.
     # Operators never read this value.

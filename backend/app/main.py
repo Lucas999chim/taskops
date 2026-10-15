@@ -12,12 +12,14 @@ from app.api.routes import router
 from app.config import get_settings
 from app.database import init_db
 from app.services.auth import bootstrap_local_admin
+from app.services.heartbeat import recover_stale_runs
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
     bootstrap_local_admin()
+    recover_stale_runs(actor="api")
     yield
 
 
