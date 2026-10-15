@@ -3,11 +3,13 @@
 import { apiFetch } from "@/lib/api";
 import { useCallback, useEffect, useState } from "react";
 import { addEdge, useEdgesState, useNodesState, type Connection, type Edge } from "@xyflow/react";
-import { Alert, App, Breadcrumb, Button, Popconfirm, Popover, Select, Space, Typography } from "antd";
+import { Alert, App, Breadcrumb, Button, Popconfirm, Popover, Select, Space, Tag, Typography } from "antd";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { DesignCanvas, type CanvasHint } from "@/components/DesignCanvas";
 import { Forbidden } from "@/components/Forbidden";
 import { OperatorConfigForm } from "@/components/OperatorConfigForm";
+import { FollowUp } from "@/components/FollowUp";
 import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionGate";
 import { canConfigure } from "@/lib/session";
@@ -29,8 +31,8 @@ const EMPTY_CANVAS_HINT: CanvasHint = {
   title: "Start here",
   steps: [
     "Click an operator above to add it",
-    "Drag from Start to connect",
-    "Select a node to configure, then Publish",
+    "Drag from Start to connect, then select a node to configure",
+    "Publish, then open the task to run it or change settings",
   ],
 };
 
@@ -45,6 +47,7 @@ type VersionRow = {
 
 export function DesignView({ dagId }: { dagId: string }) {
   const { message } = App.useApp();
+  const router = useRouter();
   const { me, ready } = useSession();
   const allowed = Boolean(me && canConfigure(me.role));
   const [taskName, setTaskName] = useState("");
@@ -62,6 +65,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [trying, setTrying] = useState(false);
   const [archivingId, setArchivingId] = useState<number | null>(null);
   const [fitToken, setFitToken] = useState(0);
+  const [publishNotice, setPublishNotice] = useState<number | null | false>(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -196,7 +200,7 @@ export function DesignView({ dagId }: { dagId: string }) {
         body && typeof body === "object" && "id" in body && typeof body.id === "number"
           ? body.id
           : null;
-      message.success(runId === null ? "Debug started" : `Debug run ${runId} started`);
+      announceRun(message, "Debug run", runId);
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
@@ -236,7 +240,7 @@ export function DesignView({ dagId }: { dagId: string }) {
         body && typeof body === "object" && "id" in body && typeof body.id === "number"
           ? body.id
           : null;
-      message.success(runId === null ? "Dry run started" : `Dry run ${runId} started`);
+      announceRun(message, "Dry run", runId);
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
@@ -278,7 +282,7 @@ export function DesignView({ dagId }: { dagId: string }) {
         body && typeof body === "object" && "id" in body && typeof body.id === "number"
           ? body.id
           : null;
-      message.success(runId === null ? "Try run started" : `Try run ${runId} started`);
+      announceRun(message, "Try run", runId);
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
@@ -344,7 +348,7 @@ export function DesignView({ dagId }: { dagId: string }) {
         body && typeof body === "object" && "version" in body && typeof body.version === "number"
           ? body.version
           : null;
-      message.success(published === null ? "Version published" : `Published version v${published}`);
+      setPublishNotice(published);
       await load();
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
@@ -393,11 +397,8 @@ export function DesignView({ dagId }: { dagId: string }) {
       />
       <PageHeader
         title={taskName || "Design"}
-        description={
-          version === null
-            ? "Nothing published yet. Debug and dry-run use the canvas."
-            : `Latest v${version}. Debug and dry-run follow the version menu.`
-        }
+        tags={<Tag>Design</Tag>}
+        description={designDescription(loading, version, error !== null)}
         extra={
           <Space wrap>
             <Select<VersionChoice>
@@ -453,7 +454,7 @@ export function DesignView({ dagId }: { dagId: string }) {
                 <Button>Older versions</Button>
               </Popover>
             ) : null}
-            {version !== null ? <Button href={`/tasks/${dagId}#schedule`}>Schedule</Button> : null}
+            <Button onClick={() => router.push(`/tasks/${dagId}#settings`)}>Settings</Button>
             <Button loading={debugging} onClick={() => void debugRun()}>
               {chosenVersion ? `Debug v${chosenVersion.version}` : "Debug canvas"}
             </Button>
@@ -466,6 +467,21 @@ export function DesignView({ dagId }: { dagId: string }) {
           </Space>
         }
       />
+      {publishNotice !== false ? (
+        <Alert
+          type="success"
+          showIcon
+          closable={{ onClose: () => setPublishNotice(false) }}
+          style={{ marginBottom: 12 }}
+          title={publishNotice === null ? "Version published" : `Published v${publishNotice}`}
+          description="Open the task to run this version. Concurrency and schedule are in Settings on that page."
+          action={
+            <Button size="small" type="primary" onClick={() => router.push(`/tasks/${dagId}`)}>
+              Open task
+            </Button>
+          }
+        />
+      ) : null}
       {error ? (
         <Alert
           type="error"
@@ -492,7 +508,7 @@ export function DesignView({ dagId }: { dagId: string }) {
               </Button>
             ))}
             <Typography.Text type="secondary" style={{ marginLeft: "auto", fontSize: 13, lineHeight: "20px" }}>
-              {workCount === 0 ? "No operators" : `${workCount} operators`}
+              {operatorCountLabel(workCount)}
             </Typography.Text>
           </div>
           <div className="design-canvas" style={{ opacity: loading ? 0.6 : 1 }}>
@@ -539,13 +555,43 @@ export function DesignView({ dagId }: { dagId: string }) {
             />
           ) : (
             <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
-              Select a node to edit its configuration.
+              Select a node to edit its configuration. Add an operator from the row above the canvas.
             </Typography.Paragraph>
           )}
         </aside>
       </div>
     </div>
   );
+}
+
+function operatorCountLabel(count: number): string {
+  if (count === 0) return "No operators";
+  if (count === 1) return "1 operator";
+  return `${count} operators`;
+}
+
+function designDescription(loading: boolean, version: number | null, failed: boolean): string {
+  if (loading) return "Loading the canvas.";
+  if (failed && version === null) return "The canvas could not be loaded.";
+  if (version === null) {
+    return "Nothing published yet. Debug and dry-run use the canvas. Publish before a formal run.";
+  }
+  return `Latest v${version}. Debug and dry-run follow the version menu. Settings and formal runs are on the task page.`;
+}
+
+function announceRun(
+  message: ReturnType<typeof App.useApp>["message"],
+  label: string,
+  runId: number | null,
+) {
+  if (runId === null) {
+    message.success(`${label} started`);
+    return;
+  }
+  message.success({
+    duration: 6,
+    content: <FollowUp lead={`${label} ${runId} started.`} href={`/runs/${runId}`} label="Open run" />,
+  });
 }
 
 function explain(body: unknown, status: number): string {

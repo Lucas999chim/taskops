@@ -1,5 +1,6 @@
 "use client";
 
+import { EmptyHint } from "@/components/EmptyHint";
 import { ListPager } from "@/components/ListPager";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusTag } from "@/components/StatusTag";
@@ -122,13 +123,23 @@ export function RunsView() {
       dataIndex: "finished_at",
       render: (value: string | null) => formatTime(value),
     },
+    {
+      title: "Actions",
+      key: "actions",
+      width: 80,
+      render: (_value: unknown, row) => (
+        <Link href={`/runs/${row.id}`} style={{ color: "#2563EB" }}>
+          Open
+        </Link>
+      ),
+    },
   ];
 
   return (
     <>
       <PageHeader
         title="Runs"
-        description="Runs across all tasks, newest first."
+        description="Newest first. Open a row for the log and snapshot."
         extra={
           <Button icon={<ReloadOutlined />} onClick={() => void load()}>
             Refresh
@@ -177,12 +188,14 @@ export function RunsView() {
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description={
-                  <div>
-                    <div style={{ color: "#111827", lineHeight: "22px" }}>No runs yet</div>
-                    <div style={{ color: "#6B7280", fontSize: 12, lineHeight: "20px" }}>
-                      Runs triggered from the task list show up here
-                    </div>
-                  </div>
+                  <EmptyHint
+                    title={error ? "Runs could not be loaded" : "No runs yet"}
+                    hint={
+                      error
+                        ? "Use Retry above to load the list again."
+                        : "Publish a task, then use Run on the task list. Scheduled runs are listed here too."
+                    }
+                  />
                 }
               />
             ),
