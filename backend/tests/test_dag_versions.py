@@ -207,7 +207,7 @@ def test_archive_latest_falls_back_to_previous_published_version(client):
     assert client.get(f"/dags/{dag_id}").json()["published"] is False
     refused = client.post(f"/dags/{dag_id}/trigger", json={})
     assert refused.status_code == 400
-    assert refused.json()["detail"] == "task is unpublished"
+    assert refused.json()["detail"] == "This task is unpublished. You can only edit, debug, and dry-run it."
     assert client.get(f"/runs/{kept.json()['id']}").status_code == 200
 
 
@@ -236,7 +236,9 @@ def test_archive_rejects_missing_foreign_and_unpublished_versions(client):
     assert wrong_dag.json()["detail"] == "version not found"
     unpublished = client.post(f"/dags/{dag_id}/versions/{snapshot_id}/archive")
     assert unpublished.status_code == 400
-    assert unpublished.json()["detail"] == "version is not published"
+    assert unpublished.json()["detail"] == (
+        "This version is not published and cannot be run formally. You can debug or dry-run it."
+    )
     assert [row["id"] for row in client.get(f"/dags/{dag_id}/versions").json()] == [published.json()["id"]]
     assert client.post(f"/dags/{dag_id}/versions/{published.json()['id']}/unarchive").status_code == 404
 

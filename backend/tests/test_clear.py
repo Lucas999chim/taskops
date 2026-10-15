@@ -315,7 +315,7 @@ def test_empty_graph_cannot_be_published_or_triggered(client):
     assert start_only.status_code == 400
     triggered = client.post(f"/dags/{dag_id}/trigger", json={})
     assert triggered.status_code == 400
-    assert triggered.json()["detail"] == "task is unpublished"
+    assert triggered.json()["detail"] == "This task is unpublished. You can only edit, debug, and dry-run it."
 
 
 @pytest.mark.parametrize("status", ["failed", "cancelled"])
