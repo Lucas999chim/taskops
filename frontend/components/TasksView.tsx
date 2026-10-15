@@ -1,5 +1,7 @@
 "use client";
 
+import { EmptyHint } from "@/components/EmptyHint";
+import { FollowUp } from "@/components/FollowUp";
 import { PageHeader } from "@/components/PageHeader";
 import { formatScheduleTime } from "@/components/ScheduleSettings";
 import { useSession } from "@/components/SessionGate";
@@ -10,6 +12,7 @@ import { ReloadOutlined } from "@ant-design/icons";
 import { Alert, App, Button, Empty, Input, InputNumber, Modal, Select, Space, Table, Tag, Tooltip, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
 type RunSummary = {
@@ -38,6 +41,7 @@ type TaskRow = {
 
 export function TasksView() {
   const { message } = App.useApp();
+  const router = useRouter();
   const { me } = useSession();
   const allowTrigger = me ? canTrigger(me.role) : false;
   const allowConfigure = me ? canConfigure(me.role) : false;
@@ -132,7 +136,14 @@ export function TasksView() {
         body && typeof body === "object" && "id" in body && typeof body.id === "number"
           ? body.id
           : null;
-      message.success(runId === null ? "Run triggered" : `Run ${runId} triggered`);
+      if (runId === null) {
+        message.success("Run triggered");
+      } else {
+        message.success({
+          duration: 6,
+          content: <FollowUp lead={`Run ${runId} triggered.`} href={`/runs/${runId}`} label="Open run" />,
+        });
+      }
       setRunTaskId(null);
       await load();
     } catch (cause: unknown) {
@@ -165,7 +176,24 @@ export function TasksView() {
         message.error(explain(body, response.status));
         return;
       }
-      message.success("Task created");
+      const createdId =
+        body && typeof body === "object" && "id" in body && typeof body.id === "number"
+          ? body.id
+          : null;
+      if (createdId === null) {
+        message.success("Task created");
+      } else {
+        message.success({
+          duration: 6,
+          content: (
+            <FollowUp
+              lead="Task created."
+              href={`/tasks/${createdId}/design`}
+              label="Open Design"
+            />
+          ),
+        });
+      }
       setCreateOpen(false);
       setCreateName("");
       await load();
@@ -180,6 +208,12 @@ export function TasksView() {
   const rows = needle
     ? tasks.filter((task) => task.name.toLowerCase().includes(needle) || String(task.id).includes(needle))
     : tasks;
+  const emptyTitle = error ? "Tasks could not be loaded" : needle ? "No matching tasks" : "No tasks yet";
+  const emptyHint = error
+    ? "Use Retry above to load the list again."
+    : needle
+      ? "Try another name or id."
+      : "Create a task, then open Design and publish a version.";
 
   const columns: TableColumnsType<TaskRow> = [
     {
@@ -251,19 +285,14 @@ export function TasksView() {
               </span>
             </Tooltip>
           ) : null}
-          <Link href={`/tasks/${row.id}`} style={{ color: "#2563EB" }}>
-            History
-          </Link>
-          {row.published ? (
-            <Link href={`/tasks/${row.id}#schedule`} style={{ color: "#2563EB" }}>
-              Schedule
-            </Link>
-          ) : null}
           {allowConfigure ? (
             <Link href={`/tasks/${row.id}/design`} style={{ color: "#2563EB" }}>
-              Edit
+              Design
             </Link>
           ) : null}
+          <Link href={`/tasks/${row.id}#settings`} style={{ color: "#2563EB" }}>
+            Settings
+          </Link>
         </Space>
       ),
     },
@@ -273,7 +302,7 @@ export function TasksView() {
     <>
       <PageHeader
         title="Tasks"
-        description="All tasks, with the latest run for each."
+        description="Open a task for its run history and settings. Run queues a published version."
         extra={
           allowConfigure ? (
             <Button
@@ -330,19 +359,20 @@ export function TasksView() {
           dataSource={rows}
           loading={loading}
           pagination={false}
+          onRow={(row) => ({
+            onClick: (event) => {
+              const target = event.target as HTMLElement;
+              if (target.closest("a, button")) return;
+              router.push(`/tasks/${row.id}`);
+            },
+            style: { cursor: "pointer" },
+          })}
           locale={{
             emptyText: (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description={
-                  <div>
-                    <div style={{ color: "#111827", lineHeight: "22px" }}>
-                      {needle ? "No matching tasks" : "No tasks yet"}
-                    </div>
-                    <div style={{ color: "#6B7280", fontSize: 12, lineHeight: "20px" }}>
-                      After you create one, you can view and trigger runs here
-                    </div>
-                  </div>
+                  <EmptyHint title={emptyTitle} hint={emptyHint} />
                 }
               />
             ),
