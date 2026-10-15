@@ -15,6 +15,10 @@ Locked constraints:
 - Clear runs in app.services.clear: the same run_id returns to queued,
   old attempts become read-only, and a new attempt is appended. If downstream traversal fails, the whole request is refused and audited.
   transition_run still cannot move from a terminal status back to queued.
+- Claim stores worker_id and heartbeat_at. A running run whose heartbeat is
+  older than the configured timeout is marked failed. When requeue is enabled,
+  that recovery may put the same run back on the queue once. That path is not
+  transition_run and it is not Clear.
 """
 
 from __future__ import annotations
@@ -22,7 +26,7 @@ from __future__ import annotations
 import enum
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, enum_column
@@ -87,3 +91,16 @@ class Run(Base):
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Set when a worker claims the run. Cleared when the run leaves running
+    # via stale requeue or Clear.
+    worker_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Last proof the claiming worker was still executing this run.
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # How many times stale recovery has put this run back on the queue.
+    # The cap is one. Clear resets it.
+    requeue_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )

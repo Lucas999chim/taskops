@@ -73,7 +73,7 @@ python -m app.worker
 
 Each poll claims at most one `queued` run and moves that run and its current attempts to `running`. It then executes `bash`, `sql_execute`, `ssh`, `python`, and `timedelta` attempts in topological order and finishes the run as `success` or `failed`. On failure it logs and retries. Stop it with Ctrl+C.
 
-That claim is the worker job-claim lock. It is not the API `concurrency` lock: the worker does not return 409 and does not write `trigger_rejected`.
+That claim is the worker job-claim lock. It is not the API `concurrency` lock: the worker does not return 409 and does not write `trigger_rejected`. Claim stores `worker_id` and `heartbeat_at`. While the run executes, the worker refreshes `heartbeat_at`. On API startup and each poll, a `running` run whose heartbeat is missing or older than `WORKER_STALE_TIMEOUT_SECONDS` is marked `failed`. `WORKER_STALE_REQUEUE=true` (the default) puts that run back on the queue once first; the next stale timeout fails it. The queue stays in SQLite. There is no Celery or Redis.
 
 An empty graph cannot be published, and a run whose graph has no nodes fails instead of staying `running`. A node with `"operator": "start"` succeeds immediately and runs first when it has no upstream. `pass_output_to_downstream` defaults to false. When the dag flag or the node flag is true, a successful node publishes log lines that start with `XCOM ` and are a JSON object. A direct downstream node reads one key with `{{ xcom.<node_id>.<key> }}` inside `command`, `code`, or `sql`. See [XCom](#xcom).
 
