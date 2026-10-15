@@ -7,6 +7,7 @@ import {
   snapshotNodeCount,
 } from "@/components/RunSnapshotDiagram";
 import { useSession } from "@/components/SessionGate";
+import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
 import { canMutateRun } from "@/lib/session";
 import { useEffect, useRef, useState } from "react";
@@ -62,18 +63,6 @@ type RunBody = {
   dry_run?: boolean;
   definition?: unknown;
 };
-
-const STATUS_COLOR: Record<string, string> = {
-  queued: "default",
-  running: "processing",
-  success: "success",
-  failed: "error",
-  cancelled: "warning",
-};
-
-function StatusTag({ status }: { status: string }) {
-  return <Tag color={STATUS_COLOR[status] ?? "default"}>{status}</Tag>;
-}
 
 export function RunDetailView({ runId }: { runId: string }) {
   const { message, modal } = App.useApp();
