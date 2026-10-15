@@ -23,8 +23,7 @@
 - Dag / DagVersion（发布不可变 current；旧版保留只读可执行除非 archived）
 - Run: queued → running → success|failed|cancelled（终态不可变）
 - Attempt: pending → running → success|failed|skipped|cancelled
-- concurrency: 最大同时正式 Run 数，整数 ≥ 1，默认 1。触发时事务检查 queued|running 的正式 Run，达到 N 则 409 + holder（run_id、status、triggered_by）+ trigger_rejected 审计。旧 single_run 无论 true 还是 false 都迁移为 1。debug / try-run / dry-run 不计入
-- allow_parallel: 可并存
+- concurrency: 最大同时正式 Run 数，整数 ≥ 1，默认 1。触发时事务检查 queued|running 的正式 Run，达到 N 则 409 + holder（run_id、status、triggered_by）+ trigger_rejected 审计。旧库里的 single_run 无论 true 还是 false 都迁移为 concurrency = 1。debug / try-run / dry-run 不计入
 - cancel: best-effort；owner 或 admin；cancel_requested → try_cancel → 超时 cancel_failed
 - 审计: 业务写路径仍 append-only，普通写入不可 UPDATE/DELETE。仅 admin 可通过受控 API 按 id 删除（`DELETE /audits/{id}`）或按截止时间归档/清理（`POST /audits/purge`，`before` 为截止时间，删掉更早的行）。非 admin 无删改（403）。审计页提供对应入口。ORM 与 SQLite 触发器仍拒绝普通删改；受控路径只在当前语句把 `audit_purge_guard.flag` 设为 1，然后清回 0
 

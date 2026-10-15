@@ -2,7 +2,7 @@
 
 From backend/:
 
-    python scripts/exercise_single_run.py
+    python scripts/exercise_concurrency.py
 
 Uses a temporary SQLite file and the FastAPI test client, so the API process
 does not need to be running. The worker claim is the in-process job-claim lock,

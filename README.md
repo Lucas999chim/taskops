@@ -152,12 +152,12 @@ From `backend/` with the virtualenv active:
 
 ```bash
 pytest
-python scripts/exercise_single_run.py
+python scripts/exercise_concurrency.py
 python scripts/exercise_clear.py
 python scripts/exercise_operators.py
 ```
 
-`exercise_single_run.py` prints the happy path and the 409 conflict against a temporary database. `exercise_clear.py` prints a cascaded clear, a confirm-text refusal, a queued refusal, and a cycle that rejects the whole clear. `exercise_operators.py` prints a bash then sql_execute success, a bash failure that cancels the downstream node, a python then ssh success, a timedelta wait that lets the downstream node run, and a cancel that interrupts a timedelta before the downstream node runs.
+`exercise_concurrency.py` prints the happy path and the 409 conflict against a temporary database. `exercise_clear.py` prints a cascaded clear, a confirm-text refusal, a queued refusal, and a cycle that rejects the whole clear. `exercise_operators.py` prints a bash then sql_execute success, a bash failure that cancels the downstream node, a python then ssh success, a timedelta wait that lets the downstream node run, and a cancel that interrupts a timedelta before the downstream node runs.
 
 Against a live API on port 8765, log in first. Set `LOCAL_ADMIN_PASSWORD` before the first boot so the API hashes one local admin. A later change to that variable does not reset the hash. With an empty database the first dag and run are id 1:
 
