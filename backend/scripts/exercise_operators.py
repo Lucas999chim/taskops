@@ -75,7 +75,7 @@ def main() -> None:
             raise SystemExit("data source response exposed the password")
         print(f"data source {source.json()['id']} has_password=true")
 
-        dag = client.post("/dags", json={"name": "ops", "single_run": True})
+        dag = client.post("/dags", json={"name": "ops", "concurrency": 1})
         _expect(dag, 201)
         if dag.json()["pass_output_to_downstream"] is not False:
             raise SystemExit("pass_output_to_downstream default changed")
@@ -167,7 +167,7 @@ def main() -> None:
         if password in client.get("/data-sources").text:
             raise SystemExit("data source list contains the password")
 
-        failed_dag = client.post("/dags", json={"name": "fail", "single_run": False})
+        failed_dag = client.post("/dags", json={"name": "fail", "concurrency": 1})
         _expect(failed_dag, 201)
         failed_id = failed_dag.json()["id"]
         failed_version = client.post(

@@ -28,8 +28,8 @@ def _forbid(*_args, **_kwargs):
     raise AssertionError("dry-run executed an operator")
 
 
-def _dag(client, name: str, *, single_run: bool = False) -> int:
-    created = client.post("/dags", json={"name": name, "single_run": single_run})
+def _dag(client, name: str, *, concurrency: int = 1) -> int:
+    created = client.post("/dags", json={"name": name, "concurrency": concurrency})
     assert created.status_code == 201, created.text
     return created.json()["id"]
 
@@ -307,8 +307,8 @@ def test_dry_run_is_separate_from_formal_debug_and_try_run(client):
     assert debugged.json()["dry_run"] is False
 
 
-def test_dry_run_does_not_hold_single_run(client):
-    dag_id = _dag(client, "serial", single_run=True)
+def test_dry_run_does_not_count_toward_concurrency(client):
+    dag_id = _dag(client, "serial", concurrency=1)
     _publish(client, dag_id, _bash("true"))
     first = client.post(f"/dags/{dag_id}/trigger", json={})
     assert first.status_code == 201, first.text

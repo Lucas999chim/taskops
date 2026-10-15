@@ -19,8 +19,8 @@ from app.services.operators import sql_execute as sql_execute_module
 from app.worker import poll_once
 
 
-def _version(client, name: str, definition: dict, *, single_run: bool = False) -> int:
-    created = client.post("/dags", json={"name": name, "single_run": single_run})
+def _version(client, name: str, definition: dict, *, concurrency: int = 1) -> int:
+    created = client.post("/dags", json={"name": name, "concurrency": concurrency})
     assert created.status_code == 201, created.text
     dag_id = created.json()["id"]
     version = client.post(f"/dags/{dag_id}/versions", json={"definition": definition})

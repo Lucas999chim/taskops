@@ -1,8 +1,10 @@
-"""User/API trigger lock for ``single_run``.
+"""User/API trigger lock for ``concurrency``.
 
-This is not the worker job-claim lock. A conflict does not start work and does
-not change the holder run. It appends ``trigger_rejected`` and raises
-``SingleRunConflict`` after committing that audit row.
+``concurrency`` is the maximum number of queued or running formal runs.
+Debug, try-run, and dry-run do not occupy a slot. This is not the worker
+job-claim lock. A conflict does not start work and does not change the holder
+run. It appends ``trigger_rejected`` and raises ``ConcurrencyConflict`` after
+committing that audit row.
 
 The check and the insert share one ``BEGIN IMMEDIATE`` transaction. SQLite has
 no ``SELECT FOR UPDATE``; the immediate transaction is the write lock.
@@ -22,7 +24,7 @@ from app.errors import (
     DagVersionNotPublished,
     EmptyGraph,
     Occupancy,
-    SingleRunConflict,
+    ConcurrencyConflict,
 )
 from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
 from app.models.dag import Dag
@@ -30,7 +32,7 @@ from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.audit_log import TRIGGER, TRIGGER_REJECTED, append_audit
 from app.services.graph import is_empty_graph, isolate_operator_node
-from app.services.lifecycle import ACTIVE_STATUSES, load_attempts, status_value, utcnow
+from app.services.lifecycle import active_formal_runs, load_attempts, status_value, utcnow
 from app.services.serialization import run_payload
 
 
@@ -43,7 +45,7 @@ def trigger_dag(
     with immediate_transaction() as tx:
         try:
             payload = _trigger_locked(tx.session, dag_id, triggered_by, dag_version_id)
-        except SingleRunConflict:
+        except ConcurrencyConflict:
             tx.commit()
             raise
         tx.commit()
@@ -93,7 +95,7 @@ def dry_run_dag(
     Version choice matches debug: an explicit ``dag_version_id``, otherwise a
     ``definition`` snapshot, otherwise the latest published non-archived
     version. The run is marked ``dry_run`` and stays on the debug path so it
-    does not hold ``single_run`` or enter formal history.
+    does not count toward ``concurrency`` or enter formal history.
     """
     if dag_version_id is None and definition is not None and is_empty_graph(definition):
         raise EmptyGraph()
@@ -125,7 +127,7 @@ def try_run_node(
     """Queue a debug run of one operator node.
 
     The start node is refused. The single-node snapshot is unpublished, so the
-    run stays on the debug path and does not hold ``single_run``. An explicit
+    run stays on the debug path and does not count toward ``concurrency``. An explicit
     ``dag_version_id`` wins over ``definition``. With neither, the node is taken
     from the latest published non-archived version.
     """
@@ -234,23 +236,27 @@ def _trigger_locked(
         if dag_version_id is None:
             raise DagVersionMissing(dag_id)
         raise EmptyGraph()
-    if dag.single_run:
-        holder = _active_holder(session, dag.id)
-        if holder is not None:
-            occupancy = Occupancy(
-                run_id=holder.id,
-                status=status_value(holder.status),
-                triggered_by=holder.triggered_by,
-            )
-            append_audit(
-                session,
-                actor=triggered_by,
-                action=TRIGGER_REJECTED,
-                resource_type="dag",
-                resource_id=str(dag.id),
-                detail={"reason": "single_run", "holder": occupancy.as_dict()},
-            )
-            raise SingleRunConflict(occupancy)
+    occupants = active_formal_runs(session, dag.id)
+    if len(occupants) >= dag.concurrency:
+        holder = occupants[0]
+        occupancy = Occupancy(
+            run_id=holder.id,
+            status=status_value(holder.status),
+            triggered_by=holder.triggered_by,
+        )
+        append_audit(
+            session,
+            actor=triggered_by,
+            action=TRIGGER_REJECTED,
+            resource_type="dag",
+            resource_id=str(dag.id),
+            detail={
+                "reason": "concurrency",
+                "concurrency": dag.concurrency,
+                "holder": occupancy.as_dict(),
+            },
+        )
+        raise ConcurrencyConflict(occupancy)
     return _queue_run(session, dag, version, triggered_by, debug=False)
 
 
@@ -358,17 +364,3 @@ def _queue_run(
         detail=detail,
     )
     return run_payload(run, load_attempts(session, run.id), version.definition)
-
-
-def _active_holder(session: Session, dag_id: int) -> Run | None:
-    return session.scalar(
-        select(Run)
-        .where(
-            Run.dag_id == dag_id,
-            Run.debug.is_(False),
-            Run.dry_run.is_(False),
-            Run.status.in_(tuple(ACTIVE_STATUSES)),
-        )
-        .order_by(Run.id.asc())
-        .limit(1)
-    )

@@ -16,8 +16,8 @@ class FakeDirectory:
         return list(row[1])
 
 
-def _dag(client, name: str) -> int:
-    created = client.post("/dags", json={"name": name})
+def _dag(client, name: str, *, concurrency: int = 1) -> int:
+    created = client.post("/dags", json={"name": name, "concurrency": concurrency})
     assert created.status_code == 201, created.text
     return created.json()["id"]
 
@@ -96,7 +96,7 @@ def _bash(command: str) -> dict:
 
 
 def test_archive_blocks_new_runs_and_keeps_history(client):
-    dag_id = _dag(client, "archive")
+    dag_id = _dag(client, "archive", concurrency=2)
     older = _bash("echo v1")
     newer = _bash("echo v2")
     first = client.post(f"/dags/{dag_id}/versions", json={"definition": older})
@@ -184,7 +184,7 @@ def test_archive_blocks_new_runs_and_keeps_history(client):
 
 
 def test_archive_latest_falls_back_to_previous_published_version(client):
-    dag_id = _dag(client, "archive-latest")
+    dag_id = _dag(client, "archive-latest", concurrency=2)
     first = client.post(f"/dags/{dag_id}/versions", json={"definition": _bash("echo v1")})
     second = client.post(f"/dags/{dag_id}/versions", json={"definition": _bash("echo v2")})
     assert first.status_code == 201, first.text

@@ -5,7 +5,7 @@ Each poll claims at most one queued run and moves it to running, then executes
 topological order. A start node succeeds immediately. A graph with no nodes
 fails instead of staying running.
 
-The claim lock is ``app.services.job_claim``. It is not the API single_run
+The claim lock is ``app.services.job_claim``. It is not the API concurrency
 trigger lock: this process does not return 409 and does not write
 ``trigger_rejected``.
 """
