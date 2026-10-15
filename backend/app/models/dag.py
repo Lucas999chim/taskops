@@ -14,7 +14,9 @@ Locked constraints:
 
 from __future__ import annotations
 
-from sqlalchemy import Boolean, CheckConstraint, Integer, String, Text
+from datetime import datetime
+
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
@@ -46,3 +48,17 @@ class Dag(Base, TimestampMixin):
         default=DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM,
         server_default="0",
     )
+    # Formal schedule. Debug and dry-run do not use these columns.
+    # A tick reads the latest published version and queues one run per fire.
+    schedule_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="0",
+    )
+    schedule_cron: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    schedule_daily_time: Mapped[str | None] = mapped_column(String(5), nullable=True)
+    schedule_timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Last minute the tick has already considered. Fires at or before this stay put.
+    schedule_cursor: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    schedule_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

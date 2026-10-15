@@ -1,6 +1,7 @@
 "use client";
 
 import { PageHeader } from "@/components/PageHeader";
+import { formatScheduleTime } from "@/components/ScheduleSettings";
 import { useSession } from "@/components/SessionGate";
 import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
@@ -28,6 +29,9 @@ type TaskRow = {
   name: string;
   concurrency: number;
   published: boolean;
+  schedule_enabled?: boolean;
+  schedule_timezone?: string | null;
+  schedule_next_run_at?: string | null;
   updated_at: string | null;
   latest_run: RunSummary | null;
 };
@@ -189,6 +193,17 @@ export function TasksView() {
           {row.published ? null : (
             <Tag style={{ marginLeft: 8 }}>Unpublished</Tag>
           )}
+          {row.published && row.schedule_enabled ? (
+            <Tooltip
+              title={
+                row.schedule_next_run_at
+                  ? `Next run ${formatScheduleTime(row.schedule_next_run_at, row.schedule_timezone ?? null)}`
+                  : "Schedule is on"
+              }
+            >
+              <Tag style={{ marginLeft: 8 }}>Schedule on</Tag>
+            </Tooltip>
+          ) : null}
           <div style={{ color: "#9CA3AF", fontSize: 12, lineHeight: "20px" }}>{row.id}</div>
         </div>
       ),
@@ -239,6 +254,11 @@ export function TasksView() {
           <Link href={`/tasks/${row.id}`} style={{ color: "#2563EB" }}>
             History
           </Link>
+          {row.published ? (
+            <Link href={`/tasks/${row.id}#schedule`} style={{ color: "#2563EB" }}>
+              Schedule
+            </Link>
+          ) : null}
           {allowConfigure ? (
             <Link href={`/tasks/${row.id}/design`} style={{ color: "#2563EB" }}>
               Edit

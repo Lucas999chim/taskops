@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -35,6 +35,7 @@ from app.errors import (
     DagVersionNotFound,
     DagVersionNotPublished,
     EmptyGraph,
+    ScheduleRejected,
     InvalidTransition,
     RunNotFound,
     StartNodeTryRun,
@@ -62,6 +63,7 @@ from app.schemas import (
     HostCreate,
     AuditPurgeCreate,
     RoleMappingCreate,
+    ScheduleWrite,
     TriggerCreate,
 )
 from app.services.audit_log import append_audit
@@ -84,6 +86,13 @@ from app.services.serialization import (
 )
 from app.services.graph import is_empty_graph
 from app.services.rbac import sees_all_runs, sees_unpublished
+from app.services.schedule import (
+    preview_schedule,
+    read_schedule,
+    save_schedule,
+    summarize_schedule,
+    tick_schedules,
+)
 from app.services.trigger import (
     append_version,
     archive_version,
@@ -127,7 +136,7 @@ def list_dags(request: Request, session: Session = Depends(get_db)) -> list[dict
         dags = [dag for dag in dags if dag.id in published_ids]
     owner = None if sees_all_runs(actor.role) else actor.username
     return [
-        dag_payload(dag, latest, published=dag.id in published_ids)
+        _dag_body(dag, latest, published=dag.id in published_ids)
         for dag, latest in _with_latest_runs(session, dags, owner)
     ]
 
@@ -140,11 +149,71 @@ def get_dag(dag_id: int, request: Request, session: Session = Depends(get_db)) -
         raise HTTPException(status_code=404, detail="dag not found")
     forbid_unpublished(actor, _is_published(session, dag_id))
     owner = None if sees_all_runs(actor.role) else actor.username
-    return dag_payload(
+    return _dag_body(
         dag,
         _latest_run(session, dag_id, owner),
         published=_is_published(session, dag_id),
     )
+
+
+@router.get("/dags/{dag_id}/schedule")
+def get_dag_schedule(dag_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+    actor = require(request, "read_tasks")
+    dag = session.get(Dag, dag_id)
+    if dag is None:
+        raise HTTPException(status_code=404, detail="dag not found")
+    published = _is_published(session, dag_id)
+    forbid_unpublished(actor, published)
+    return read_schedule(session, dag, published=published)
+
+
+@router.put("/dags/{dag_id}/schedule")
+def put_dag_schedule(dag_id: int, body: ScheduleWrite, request: Request) -> dict:
+    actor = require(request, "write_tasks")
+    try:
+        return save_schedule(
+            dag_id=dag_id,
+            actor=actor.username,
+            enabled=body.enabled,
+            cron=body.cron,
+            daily_time=body.daily_time,
+            timezone_name=body.timezone,
+        )
+    except DagNotFound:
+        raise HTTPException(status_code=404, detail="dag not found") from None
+    except ScheduleRejected as exc:
+        raise HTTPException(status_code=400, detail=exc.detail) from None
+
+
+@router.post("/dags/{dag_id}/schedule/validate")
+def validate_dag_schedule(
+    dag_id: int,
+    body: ScheduleWrite,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    """Check cron, daily time, and timezone without saving."""
+    actor = require(request, "read_tasks")
+    dag = session.get(Dag, dag_id)
+    if dag is None:
+        raise HTTPException(status_code=404, detail="dag not found")
+    forbid_unpublished(actor, _is_published(session, dag_id))
+    try:
+        return preview_schedule(
+            enabled=body.enabled,
+            cron=body.cron,
+            daily_time=body.daily_time,
+            timezone_name=body.timezone,
+        )
+    except ScheduleRejected as exc:
+        raise HTTPException(status_code=400, detail=exc.detail) from None
+
+
+@router.post("/scheduler/tick")
+def scheduler_tick(request: Request) -> dict:
+    """Queue formal runs that are due. A repeated call does not duplicate a fire."""
+    require(request, "write_tasks")
+    return tick_schedules()
 
 
 @router.patch("/dags/{dag_id}")
@@ -161,7 +230,7 @@ def update_dag(
     dag.concurrency = body.concurrency
     session.flush()
     owner = None if sees_all_runs(actor.role) else actor.username
-    return dag_payload(
+    return _dag_body(
         dag,
         _latest_run(session, dag_id, owner),
         published=_is_published(session, dag_id),
@@ -470,7 +539,7 @@ def list_runs(
         .where(Run.debug.is_(False), Run.dry_run.is_(False))
     )
     if not sees_all_runs(actor.role):
-        query = query.where(Run.triggered_by == actor.username)
+        query = query.where(_formal_visible_to(actor.username))
     ordered = query.order_by(Run.id.desc())
     total = count_rows(session, ordered)
     rows = session.execute(ordered.limit(page.limit).offset(page.offset)).all()
@@ -751,12 +820,26 @@ def _dag_runs(
             Run.dry_run.is_(False),
         )
     if not sees_all_runs(actor.role):
-        query = query.where(Run.triggered_by == actor.username)
+        if debug or dry_run:
+            query = query.where(Run.triggered_by == actor.username)
+        else:
+            query = query.where(_formal_visible_to(actor.username))
     ordered = query.order_by(Run.id.desc())
     total = count_rows(session, ordered)
     rows = session.scalars(ordered.limit(page.limit).offset(page.offset)).all()
     items = [run_summary_payload(row) for row in rows]
     return page_payload(items, total=total, limit=page.limit, offset=page.offset)
+
+
+def _dag_body(dag: Dag, latest: Run | None, *, published: bool) -> dict:
+    payload = dag_payload(dag, latest, published=published)
+    payload.update(summarize_schedule(dag, published=published))
+    return payload
+
+
+def _formal_visible_to(owner: str):
+    """Own formal runs, plus scheduled runs of tasks this user can read."""
+    return or_(Run.triggered_by == owner, Run.scheduled.is_(True))
 
 
 def _is_published(session: Session, dag_id: int) -> bool:
@@ -787,7 +870,7 @@ def _latest_run(session: Session, dag_id: int, owner: str | None = None) -> Run 
         Run.dry_run.is_(False),
     )
     if owner is not None:
-        query = query.where(Run.triggered_by == owner)
+        query = query.where(_formal_visible_to(owner))
     return session.scalar(query.order_by(Run.id.desc()).limit(1))
 
 
@@ -801,7 +884,7 @@ def _with_latest_runs(
     ids = [dag.id for dag in dags]
     filters = [Run.dag_id.in_(ids), Run.debug.is_(False), Run.dry_run.is_(False)]
     if owner is not None:
-        filters.append(Run.triggered_by == owner)
+        filters.append(_formal_visible_to(owner))
     latest_id = (
         select(Run.dag_id, func.max(Run.id).label("run_id"))
         .where(*filters)
