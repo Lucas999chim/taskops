@@ -1,11 +1,12 @@
 "use client";
 
 import { Forbidden } from "@/components/Forbidden";
+import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionGate";
 import { apiFetch } from "@/lib/api";
 import { canConfigure } from "@/lib/session";
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Empty, Input, InputNumber, Modal, Table, Tabs, Typography } from "antd";
+import { Alert, App, Button, Empty, Input, InputNumber, Modal, Table, Tabs } from "antd";
 import type { TableColumnsType } from "antd";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
@@ -320,17 +321,10 @@ export function ConnectionsView() {
 
   return (
     <>
-      <header style={{ marginBottom: 16 }}>
-        <Typography.Title
-          level={4}
-          style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
-        >
-          Connections
-        </Typography.Title>
-        <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
-          JDBC data sources and ssh hosts. Passwords and private keys are written only when created and are not shown again in the list.
-        </Typography.Paragraph>
-      </header>
+      <PageHeader
+        title="Connections"
+        description="JDBC data sources and ssh hosts. Passwords and private keys are written only when created and are not shown again in the list."
+      />
       <Tabs
         items={[
           {

@@ -88,7 +88,26 @@ body {
   background: rgba(255, 255, 255, 0.94);
   border: 1px solid #e5e7eb;
   border-radius: 6px;
-  padding: 6px 10px;
+  padding: 10px 12px;
   font-size: 13px;
-  color: #6b7280;
+  line-height: 20px;
+  color: #374151;
+  max-width: 280px;
+}
+
+.canvas-hint__title {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  color: #111827;
+}
+
+.canvas-hint ol {
+  margin: 0;
+  padding-left: 1.15em;
+}
+
+.canvas-hint li + li {
+  margin-top: 2px;
 }

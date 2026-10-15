@@ -1,6 +1,8 @@
 "use client";
 
 import { ListPager } from "@/components/ListPager";
+import { PageHeader } from "@/components/PageHeader";
+import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import { useSession } from "@/components/SessionGate";
@@ -11,15 +13,6 @@ import type { TableColumnsType } from "antd";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-
-
-const STATUS_COLOR: Record<string, string> = {
-  queued: "default",
-  running: "processing",
-  success: "success",
-  failed: "error",
-  cancelled: "warning",
-};
 
 type RunRow = {
   id: number;
@@ -196,7 +189,7 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
     {
       title: "Status",
       dataIndex: "status",
-      render: (status: string) => <Tag color={STATUS_COLOR[status] ?? "default"}>{status}</Tag>,
+      render: (status: string) => <StatusTag status={status} />,
     },
     {
       title: "Triggered by",
@@ -220,59 +213,47 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
   return (
     <>
       <Breadcrumb
-        style={{ marginBottom: 12 }}
+        style={{ marginBottom: 8 }}
         items={[
           { title: <Link href="/tasks">Tasks</Link> },
           ...(taskName ? [{ title: taskName }] : []),
         ]}
       />
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-          marginBottom: 16,
-        }}
-      >
-        <div>
-          <Typography.Title
-            level={4}
-            style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
+      <PageHeader
+        title={taskName || "Run history"}
+        description={
+          task
+            ? `Concurrency ${task.concurrency}. Formal runs, debug runs, and dry runs are listed separately. Debug, try-run, and dry-run do not count toward concurrency.`
+            : "Formal runs, debug runs, and dry runs are listed separately. Debug, try-run, and dry-run do not count toward concurrency."
+        }
+        extra={
+          <Space size={12}>
+            <Link href={`/tasks/${taskId}/design`} style={{ color: "#2563EB" }}>
+              Edit
+            </Link>
+            <Button icon={<ReloadOutlined />} onClick={() => void load()}>
+              Refresh
+            </Button>
+          </Space>
+        }
+      />
+      {allowConfigure && task ? (
+        <Space style={{ marginBottom: 16 }} size={8}>
+          <InputNumber
+            min={1}
+            precision={0}
+            value={concurrency}
+            onChange={(value) => setConcurrency(typeof value === "number" ? value : 1)}
+          />
+          <Button
+            loading={savingConcurrency}
+            disabled={concurrency === task.concurrency}
+            onClick={() => void saveConcurrency()}
           >
-            {taskName || "Run history"}
-          </Typography.Title>
-          <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
-            {task ? `Concurrency ${task.concurrency}. ` : ""}
-            Formal runs, debug runs, and dry runs are listed separately. Debug, try-run, and dry-run do not count toward concurrency.
-          </Typography.Paragraph>
-          {allowConfigure && task ? (
-            <Space style={{ marginTop: 8 }} size={8}>
-              <InputNumber
-                min={1}
-                precision={0}
-                value={concurrency}
-                onChange={(value) => setConcurrency(typeof value === "number" ? value : 1)}
-              />
-              <Button
-                loading={savingConcurrency}
-                disabled={concurrency === task.concurrency}
-                onClick={() => void saveConcurrency()}
-              >
-                Save concurrency
-              </Button>
-            </Space>
-          ) : null}
-        </div>
-        <Space>
-          <Link href={`/tasks/${taskId}/design`} style={{ color: "#2563EB" }}>
-            Edit
-          </Link>
-          <Button icon={<ReloadOutlined />} onClick={() => void load()}>
-            Refresh
+            Save concurrency
           </Button>
         </Space>
-      </div>
+      ) : null}
       {error ? (
         <Alert
           type="error"
