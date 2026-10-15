@@ -67,13 +67,13 @@ export function TasksView() {
       }
       if (!Array.isArray(body)) {
         setTasks([]);
-        setError("任务列表格式不正确");
+        setError("Task list has an unexpected format");
         return;
       }
       setTasks(body as TaskRow[]);
     } catch (cause: unknown) {
       setTasks([]);
-      setError(cause instanceof Error ? cause.message : "请求失败");
+      setError(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setLoading(false);
     }
@@ -106,7 +106,7 @@ export function TasksView() {
       setChosenVersionId(options[0]?.id ?? null);
     } catch (cause: unknown) {
       setRunTaskId(null);
-      message.error(cause instanceof Error ? cause.message : "请求失败");
+      message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setVersionsLoading(false);
     }
@@ -131,11 +131,11 @@ export function TasksView() {
         body && typeof body === "object" && "id" in body && typeof body.id === "number"
           ? body.id
           : null;
-      message.success(runId === null ? "已触发运行" : `已触发运行 ${runId}`);
+      message.success(runId === null ? "Run triggered" : `Run ${runId} triggered`);
       setRunTaskId(null);
       await load();
     } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "请求失败");
+      message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setTriggeringId(null);
     }
@@ -145,7 +145,7 @@ export function TasksView() {
     if (creating) return;
     const name = createName.trim();
     if (!name) {
-      message.error("请填写任务名称");
+      message.error("Enter a task name");
       return;
     }
     setCreating(true);
@@ -160,12 +160,12 @@ export function TasksView() {
         message.error(explain(body, response.status));
         return;
       }
-      message.success("已创建任务");
+      message.success("Task created");
       setCreateOpen(false);
       setCreateName("");
       await load();
     } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "请求失败");
+      message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setCreating(false);
     }
@@ -178,7 +178,7 @@ export function TasksView() {
 
   const columns: TableColumnsType<TaskRow> = [
     {
-      title: "名称",
+      title: "Name",
       dataIndex: "name",
       render: (name: string, row) => (
         <div>
@@ -186,36 +186,36 @@ export function TasksView() {
             {name}
           </Link>
           {row.published ? null : (
-            <Tag style={{ marginLeft: 8 }}>未发布</Tag>
+            <Tag style={{ marginLeft: 8 }}>Unpublished</Tag>
           )}
           <div style={{ color: "#9CA3AF", fontSize: 12, lineHeight: "20px" }}>{row.id}</div>
         </div>
       ),
     },
     {
-      title: "状态",
+      title: "Status",
       dataIndex: "latest_run",
       render: (latest: RunSummary | null) =>
         latest ? <Tag color={STATUS_COLOR[latest.status] ?? "default"}>{latest.status}</Tag> : "—",
     },
     {
-      title: "最近运行",
+      title: "Latest run",
       dataIndex: "latest_run",
       render: (latest: RunSummary | null) =>
-        latest ? <Link href={`/runs/${latest.id}`}>{`运行 ${latest.id}`}</Link> : "—",
+        latest ? <Link href={`/runs/${latest.id}`}>{`Run ${latest.id}`}</Link> : "—",
     },
     {
-      title: "更新时间",
+      title: "Updated",
       dataIndex: "updated_at",
       render: (value: string | null) => formatTime(value),
     },
     {
-      title: "操作",
+      title: "Actions",
       key: "actions",
       render: (_value: unknown, row) => (
         <Space size={12}>
           {allowTrigger ? (
-            <Tooltip title={row.published ? undefined : "尚未发布，只能编辑和调试"}>
+            <Tooltip title={row.published ? undefined : "Not published yet. You can only edit and debug it."}>
               <span>
                 <Button
                   type="link"
@@ -225,17 +225,17 @@ export function TasksView() {
                   loading={triggeringId === row.id}
                   onClick={() => void openRun(row.id)}
                 >
-                  运行
+                  Run
                 </Button>
               </span>
             </Tooltip>
           ) : null}
           <Link href={`/tasks/${row.id}`} style={{ color: "#2563EB" }}>
-            运行历史
+            History
           </Link>
           {allowConfigure ? (
             <Link href={`/tasks/${row.id}/design`} style={{ color: "#2563EB" }}>
-              编辑
+              Edit
             </Link>
           ) : null}
         </Space>
@@ -258,7 +258,7 @@ export function TasksView() {
           level={4}
           style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
         >
-          任务
+          Tasks
         </Typography.Title>
         {allowConfigure ? (
           <Button
@@ -268,20 +268,20 @@ export function TasksView() {
               setCreateOpen(true);
             }}
           >
-            新建任务
+            New task
           </Button>
         ) : null}
       </div>
       <Space style={{ marginBottom: 16 }} size={12}>
         <Input.Search
           allowClear
-          placeholder="搜索任务"
+          placeholder="Search tasks"
           style={{ width: 280 }}
           value={keyword}
           onChange={(event) => setKeyword(event.target.value)}
         />
         <Button icon={<ReloadOutlined />} onClick={() => void load()}>
-          刷新
+          Refresh
         </Button>
       </Space>
       {error ? (
@@ -289,11 +289,11 @@ export function TasksView() {
           type="error"
           showIcon
           style={{ marginBottom: 16 }}
-          title="任务列表加载失败"
+          title="Could not load tasks"
           description={error}
           action={
             <Button size="small" onClick={() => void load()}>
-              重试
+              Retry
             </Button>
           }
         />
@@ -320,10 +320,10 @@ export function TasksView() {
                 description={
                   <div>
                     <div style={{ color: "#111827", lineHeight: "22px" }}>
-                      {needle ? "没有匹配的任务" : "还没有任务"}
+                      {needle ? "No matching tasks" : "No tasks yet"}
                     </div>
                     <div style={{ color: "#6B7280", fontSize: 12, lineHeight: "20px" }}>
-                      创建后可在此查看与触发运行
+                      After you create one, you can view and trigger runs here
                     </div>
                   </div>
                 }
@@ -333,10 +333,10 @@ export function TasksView() {
         />
       </div>
       <Modal
-        title="选择版本并运行"
+        title="Choose a version and run"
         open={runTaskId !== null}
-        okText="运行"
-        cancelText="取消"
+        okText="Run"
+        cancelText="Cancel"
         confirmLoading={triggeringId !== null}
         okButtonProps={{ disabled: versionsLoading || chosenVersionId === null }}
         onCancel={() => {
@@ -345,12 +345,12 @@ export function TasksView() {
         onOk={() => void triggerRun()}
       >
         <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
-          默认是最新未归档版本。已归档版本不能选。
+          The default is the latest unarchived version. Archived versions cannot be selected.
         </Typography.Paragraph>
         {versionsLoading ? (
-          <Typography.Text type="secondary">正在加载版本</Typography.Text>
+          <Typography.Text type="secondary">Loading versions</Typography.Text>
         ) : versionOptions.length === 0 ? (
-          <Typography.Text type="secondary">没有可选版本</Typography.Text>
+          <Typography.Text type="secondary">No versions available</Typography.Text>
         ) : (
           <Select
             style={{ width: "100%" }}
@@ -364,10 +364,10 @@ export function TasksView() {
         )}
       </Modal>
       <Modal
-        title="新建任务"
+        title="New task"
         open={createOpen}
-        okText="创建"
-        cancelText="取消"
+        okText="Create"
+        cancelText="Cancel"
         confirmLoading={creating}
         onCancel={() => {
           if (!creating) setCreateOpen(false);
@@ -376,7 +376,7 @@ export function TasksView() {
       >
         <Input
           autoFocus
-          placeholder="任务名称"
+          placeholder="Task name"
           maxLength={255}
           value={createName}
           onChange={(event) => setCreateName(event.target.value)}
@@ -397,27 +397,27 @@ function formatTime(value: string | null): string {
 
 function explain(body: unknown, status: number): string {
   if (!body || typeof body !== "object" || !("detail" in body)) {
-    return `请求失败（${status}）`;
+    return `Request failed (${status})`;
   }
   const detail = (body as { detail: unknown }).detail;
   if (typeof detail === "string") {
-    if (detail === "task is unpublished") return "任务尚未发布，只能编辑和调试";
+    if (detail === "task is unpublished") return "This task is unpublished. You can only edit and debug it.";
     if (detail === "empty graph cannot be published" || detail === "empty graph") {
-      return "空图不能发布";
+      return "An empty graph cannot be published";
     }
-    if (detail === "version is archived") return "该版本已归档，不能选用";
-    if (detail === "version not found") return "找不到该版本";
-    if (detail === "version is not published") return "该版本未发布，不能正式运行";
+    if (detail === "version is archived") return "This version is archived and cannot be selected";
+    if (detail === "version not found") return "Version not found";
+    if (detail === "version is not published") return "This version is not published and cannot be run formally";
     return detail;
   }
   if (detail && typeof detail === "object" && "message" in detail) {
     const record = detail as { message?: unknown; holder?: { run_id?: unknown; status?: unknown } };
     const holder = record.holder;
     if (holder && typeof holder.run_id === "number") {
-      const held = typeof holder.status === "string" ? `（${holder.status}）` : "";
-      return `该任务已有运行 ${holder.run_id}${held}，这次触发已拒绝。`;
+      const held = typeof holder.status === "string" ? ` (${holder.status})` : "";
+      return `This task already has run ${holder.run_id}${held}, so this trigger was rejected.`;
     }
     if (typeof record.message === "string") return record.message;
   }
-  return `请求失败（${status}）`;
+  return `Request failed (${status})`;
 }

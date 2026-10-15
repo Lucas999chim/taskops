@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { TaskHistoryView } from "@/components/TaskHistoryView";
 
-export const metadata: Metadata = { title: "运行历史" };
+export const metadata: Metadata = { title: "Run history" };
 
 export default async function TaskHistoryPage({
   params,

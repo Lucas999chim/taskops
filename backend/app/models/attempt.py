@@ -1,14 +1,14 @@
-"""某个 Run 下的一次尝试。
+"""One attempt under a run.
 
-锁定约束：
-- 尚未被 Clear 替换的 Attempt，status 与所属 Run 同步，取值与 Run 生命周期相同：
-  queued → running → success | failed | cancelled。
-  同步发生在 app.services.lifecycle.transition_run，只更新 read_only 为假的行。
-- Clear 把已有 Attempt 标成 read_only。这些行保持原 status，禁止再 UPDATE。
-  新的 Attempt 追加在同一个 run_id 下，从 queued 开始。
-- 日志路径固定为 logs/{dag_id}/{run_id}/{attempt_id}.log。
-  worker 执行该 Attempt 时创建并写入这个文件。
-- node_id 可空：空图的运行没有节点，worker 不执行算子，运行保持 running。
+Locked constraints:
+- An attempt that Clear has not replaced keeps its status in sync with its run, using the same lifecycle:
+  queued → running → success | failed | cancelled.
+  Sync happens in app.services.lifecycle.transition_run and updates only rows whose read_only is false.
+- Clear marks existing attempts read_only. Those rows keep their status and must not be updated.
+  A new attempt is appended under the same run_id and starts at queued.
+- The log path is logs/{dag_id}/{run_id}/{attempt_id}.log.
+  The worker creates and writes that file while executing the attempt.
+- node_id may be null: a run of an empty graph has no node, the worker does not execute an operator, and the run stays running.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base, enum_column
 from app.models.run import RunStatus
 
-# 锁定：日志相对路径模板。dag_id / run_id / attempt_id 来自对应行。
+# Locked: relative log path template. dag_id / run_id / attempt_id come from the corresponding rows.
 LOG_PATH_TEMPLATE = "logs/{dag_id}/{run_id}/{attempt_id}.log"
 
 
@@ -34,7 +34,7 @@ class Attempt(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     run_id: Mapped[int] = mapped_column(ForeignKey("runs.id"), nullable=False, index=True)
-    # 图节点 id，对应 DagVersion.definition.nodes[].id。空图的尝试没有节点。
+    # Graph node id, matching DagVersion.definition.nodes[].id. An attempt on an empty graph has no node.
     node_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     attempt_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     status: Mapped[RunStatus] = mapped_column(
@@ -43,7 +43,7 @@ class Attempt(Base):
         default=RunStatus.QUEUED,
     )
     log_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
-    # Clear 之后的历史尝试。为真时 ORM 和 SQLite 触发器都拒绝 UPDATE。
+    # Historical attempt after Clear. When true, both the ORM and the SQLite trigger reject UPDATE.
     read_only: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

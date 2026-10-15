@@ -22,7 +22,7 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
       <Handle type="target" position={Position.Left} />
       <div style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>{id}</div>
       <div style={{ fontSize: 14, lineHeight: "22px", fontWeight: 600, color: "#111827" }}>
-        {data.operator === "start" ? "开始" : data.operator}
+        {data.operator === "start" ? "Start" : data.operator}
       </div>
       <Handle type="source" position={Position.Right} />
     </div>

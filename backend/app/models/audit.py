@@ -1,9 +1,9 @@
-"""审计记录。
+"""Audit record.
 
-业务写入只允许追加。ORM 的 before_update / before_delete 会拒绝，
-init_db 还会装上 SQLite 触发器，因此普通 SQL 的 UPDATE 与 DELETE 同样失败。
-写入走 app.services.audit_log.append_audit。管理员清理走
-app.services.audit_purge，只在当前事务里把 audit_purge_guard.flag 设为 1。
+Business writes are append-only. The ORM before_update / before_delete listeners reject changes,
+and init_db also installs SQLite triggers, so ordinary SQL UPDATE and DELETE fail as well.
+Writes go through app.services.audit_log.append_audit. Admin purge goes through
+app.services.audit_purge, which sets audit_purge_guard.flag to 1 only for the current transaction.
 """
 
 from __future__ import annotations

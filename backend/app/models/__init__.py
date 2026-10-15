@@ -1,4 +1,4 @@
-"""导入即注册全部表。"""
+"""Importing this package registers every table."""
 
 from app.models.attempt import LOG_PATH_TEMPLATE, Attempt, AttemptReadOnlyError
 from app.models.audit import Audit, AuditAppendOnlyError
