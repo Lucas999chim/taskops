@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { addEdge, useEdgesState, useNodesState, type Connection, type Edge } from "@xyflow/react";
 import { Alert, App, Breadcrumb, Button, Popconfirm, Popover, Select, Space, Typography } from "antd";
 import Link from "next/link";
-import { DesignCanvas } from "@/components/DesignCanvas";
+import { DesignCanvas, type CanvasHint } from "@/components/DesignCanvas";
 import { Forbidden } from "@/components/Forbidden";
 import { OperatorConfigForm } from "@/components/OperatorConfigForm";
 import { PageHeader } from "@/components/PageHeader";
@@ -24,6 +24,15 @@ import {
 
 
 const CANVAS_VERSION = "canvas";
+
+const EMPTY_CANVAS_HINT: CanvasHint = {
+  title: "Start here",
+  steps: [
+    "Click an operator above to add it",
+    "Drag from Start to connect",
+    "Select a node to configure, then Publish",
+  ],
+};
 
 type VersionChoice = number | typeof CANVAS_VERSION;
 
@@ -359,8 +368,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   );
   const latestVersionNumber = versions.reduce((max, row) => Math.max(max, row.version), 0);
   const olderVersions = versions.filter((row) => row.version < latestVersionNumber);
-  const canvasHint =
-    !loading && workCount === 0 ? "Add an operator, then connect it from Start." : null;
+  const canvasHint = !loading && workCount === 0 ? EMPTY_CANVAS_HINT : null;
 
   if (ready && !allowed) return <Forbidden />;
 

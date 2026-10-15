@@ -1,23 +1,16 @@
 "use client";
 
 import { ListPager } from "@/components/ListPager";
+import { PageHeader } from "@/components/PageHeader";
+import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, Button, Empty, Table, Tag, Typography } from "antd";
+import { Alert, Button, Empty, Table } from "antd";
 import type { TableColumnsType } from "antd";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-
-
-const STATUS_COLOR: Record<string, string> = {
-  queued: "default",
-  running: "processing",
-  success: "success",
-  failed: "error",
-  cancelled: "warning",
-};
 
 type RunRow = {
   id: number;
@@ -106,7 +99,7 @@ export function RunsView() {
     {
       title: "Status",
       dataIndex: "status",
-      render: (status: string) => <Tag color={STATUS_COLOR[status] ?? "default"}>{status}</Tag>,
+      render: (status: string) => <StatusTag status={status} />,
     },
     {
       title: "Triggered by",
@@ -127,30 +120,15 @@ export function RunsView() {
 
   return (
     <>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-          marginBottom: 16,
-        }}
-      >
-        <div>
-          <Typography.Title
-            level={4}
-            style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
-          >
-            Runs
-          </Typography.Title>
-          <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
-            Runs across all tasks, newest first.
-          </Typography.Paragraph>
-        </div>
-        <Button icon={<ReloadOutlined />} onClick={() => void load()}>
-          Refresh
-        </Button>
-      </div>
+      <PageHeader
+        title="Runs"
+        description="Runs across all tasks, newest first."
+        extra={
+          <Button icon={<ReloadOutlined />} onClick={() => void load()}>
+            Refresh
+          </Button>
+        }
+      />
       {error ? (
         <Alert
           type="error"

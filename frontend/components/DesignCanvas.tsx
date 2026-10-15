@@ -19,6 +19,11 @@ import { canConnect, type OperatorFlowNode } from "@/lib/dagFlow";
 
 const nodeTypes = { operator: OperatorNode };
 
+export type CanvasHint = {
+  title: string;
+  steps: readonly string[];
+};
+
 type CanvasProps = {
   nodes: OperatorFlowNode[];
   edges: Edge[];
@@ -27,7 +32,7 @@ type CanvasProps = {
   onConnect: (connection: Connection) => void;
   onSelect: (nodeId: string | null) => void;
   fitToken: number;
-  hint?: string | null;
+  hint?: CanvasHint | null;
 };
 
 export function DesignCanvas(props: CanvasProps) {
@@ -76,7 +81,14 @@ function CanvasInner({
       <Controls showInteractive={false} />
       {hint ? (
         <Panel position="top-left">
-          <div className="canvas-hint">{hint}</div>
+          <div className="canvas-hint">
+            <p className="canvas-hint__title">{hint.title}</p>
+            <ol>
+              {hint.steps.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ol>
+          </div>
         </Panel>
       ) : null}
     </ReactFlow>
