@@ -21,6 +21,14 @@ body {
   background: #fff;
 }
 
+.run-snapshot {
+  height: 360px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+
 .canvas-hint {
   background: rgba(255, 255, 255, 0.94);
   border: 1px solid #e5e7eb;
