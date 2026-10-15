@@ -1,6 +1,11 @@
 "use client";
 
 import { Forbidden } from "@/components/Forbidden";
+import {
+  RunSnapshotDiagram,
+  attemptIdForNode,
+  snapshotNodeCount,
+} from "@/components/RunSnapshotDiagram";
 import { useSession } from "@/components/SessionGate";
 import { apiFetch } from "@/lib/api";
 import { canMutateRun } from "@/lib/session";
@@ -55,6 +60,7 @@ type RunBody = {
   debug?: boolean;
   try_node_id?: string | null;
   dry_run?: boolean;
+  definition?: unknown;
 };
 
 const STATUS_COLOR: Record<string, string> = {
@@ -84,6 +90,7 @@ export function RunDetailView({ runId }: { runId: string }) {
   const [logLoading, setLogLoading] = useState(false);
   const [logError, setLogError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const [cancelling, setCancelling] = useState(false);
   const attemptsRef = useRef<AttemptRow[]>([]);
   const logBodyRef = useRef<HTMLPreElement>(null);
 
@@ -246,16 +253,38 @@ export function RunDetailView({ runId }: { runId: string }) {
     },
   ];
 
-  const clearBlocked = run?.status === "queued" || run?.status === "running";
-  const allowClear = Boolean(
+  const inProgress = run?.status === "queued" || run?.status === "running";
+  const clearBlocked = inProgress;
+  const allowMutate = Boolean(
     me && run && canMutateRun(me.role, me.username, run.triggered_by),
   );
+  const allowCancel = allowMutate && inProgress;
+  const allowRetry = allowMutate && run?.status === "failed";
+  const allowClear = allowMutate;
   const taskLabel = run?.dag_name?.trim() ? run.dag_name : "";
   const taskHref = run ? `/tasks/${run.dag_id}` : "/tasks";
   const attempts = run?.attempts ?? [];
   const logEmpty = !logLoading && !logError && logText === "";
 
-  async function performClear() {
+  async function performCancel() {
+    setCancelling(true);
+    try {
+      const response = await apiFetch(`/runs/${runId}/cancel`, { method: "POST" });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        const text = explainFailure(body, response.status);
+        message.error(text);
+        throw new Error(text);
+      }
+      setRun(body as RunBody);
+      setReloadToken((value) => value + 1);
+      message.success("Run cancelled");
+    } finally {
+      setCancelling(false);
+    }
+  }
+
+  async function performReopen(kind: "clear" | "retry") {
     const response = await apiFetch(`/runs/${runId}/clear`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -269,18 +298,50 @@ export function RunDetailView({ runId }: { runId: string }) {
     }
     setRun(body as RunBody);
     setReloadToken((value) => value + 1);
-    message.success("Clear completed");
+    message.success(reopenMessage(kind));
+  }
+
+  function confirmCancel() {
+    modal.confirm({
+      title: "Cancel this run?",
+      content: "Queued work is released. Work already running stops on a best-effort basis.",
+      okText: "Cancel run",
+      cancelText: "Back",
+      okButtonProps: { danger: true },
+      onOk: () => performCancel(),
+    });
+  }
+
+  function confirmRetry() {
+    modal.confirm({
+      title: "Retry this failed run?",
+      content:
+        "This reopens the same run. Previous attempts stay read-only, and the snapshot is queued again.",
+      okText: "Retry",
+      cancelText: "Cancel",
+      onOk: () => performReopen("retry"),
+    });
   }
 
   function confirmClear() {
     modal.confirm({
-      title: "Clear this run record?",
-      content: "This deletes this run and its attempt data and cannot be undone.",
+      title: "Clear this run?",
+      content:
+        "This reopens the same run. Previous attempts stay read-only, and the snapshot is queued again.",
       okText: "Clear",
       cancelText: "Cancel",
       okButtonProps: { danger: true },
-      onOk: () => performClear(),
+      onOk: () => performReopen("clear"),
     });
+  }
+
+  function openNodeLog(nodeId: string) {
+    const attemptId = attemptIdForNode(attempts, nodeId);
+    if (attemptId === null) {
+      message.info("This node has no log yet");
+      return;
+    }
+    openLog(attemptId);
   }
 
   if (forbidden) return <Forbidden />;
@@ -320,7 +381,17 @@ export function RunDetailView({ runId }: { runId: string }) {
         </Space>
         <Space size={12}>
           <Button onClick={() => openLog(attempts.at(-1)?.id ?? null)}>View log</Button>
-          {allowClear ? (
+          {allowCancel ? (
+            <Button danger loading={cancelling} onClick={confirmCancel}>
+              Cancel
+            </Button>
+          ) : null}
+          {allowRetry ? (
+            <Button type="primary" onClick={confirmRetry}>
+              Retry
+            </Button>
+          ) : null}
+          {allowClear && !allowRetry ? (
             <Button danger type="primary" disabled={clearBlocked} onClick={confirmClear}>
               Clear
             </Button>
@@ -384,6 +455,34 @@ export function RunDetailView({ runId }: { runId: string }) {
           ]}
         />
       </div>
+      {run ? (
+        <div
+          style={{
+            background: "#FFFFFF",
+            border: "1px solid #E5E7EB",
+            borderRadius: 8,
+            padding: 20,
+            marginBottom: 16,
+          }}
+        >
+          <Typography.Title level={5} style={{ margin: 0, fontSize: 16, lineHeight: "24px" }}>
+            Snapshot
+          </Typography.Title>
+          <Typography.Paragraph type="secondary" style={{ margin: "6px 0 12px" }}>
+            Read-only graph for this run. It does not change the design canvas.
+          </Typography.Paragraph>
+          {snapshotNodeCount(run.definition) === 0 ? (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="This run has no graph snapshot" />
+          ) : (
+            <RunSnapshotDiagram
+              definition={run.definition}
+              attempts={attempts}
+              runStatus={run.status}
+              onOpenNode={openNodeLog}
+            />
+          )}
+        </div>
+      ) : null}
       <div
         style={{
           background: "#FFFFFF",
@@ -455,6 +554,19 @@ export function RunDetailView({ runId }: { runId: string }) {
   );
 }
 
+function reopenMessage(kind: "clear" | "retry"): string {
+  switch (kind) {
+    case "clear":
+      return "Clear completed";
+    case "retry":
+      return "Retry queued";
+    default: {
+      const unexpected: never = kind;
+      return unexpected;
+    }
+  }
+}
+
 function attemptLabel(row: AttemptRow): string {
   const operator = row.operator ? ` · ${row.operator}` : "";
   const node = row.node_id ? ` · ${row.node_id}` : "";
@@ -513,6 +625,11 @@ function explainFailure(body: unknown, status: number): string {
       return `${text} (${String((detail as { cause: unknown }).cause)})`;
     }
     return text;
+  }
+  if (detail && typeof detail === "object" && "message" in detail) {
+    const messageText = (detail as { message: unknown }).message;
+    if (messageText === "invalid transition") return "This run can no longer be changed that way.";
+    if (typeof messageText === "string" && messageText) return messageText;
   }
   return `Request failed (${status})`;
 }
