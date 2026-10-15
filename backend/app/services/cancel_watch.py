@@ -1,8 +1,8 @@
 """Watch a running run and interrupt the in-flight operator.
 
-The API cancel path calls ``transition_run``. This thread notices that the
-run is no longer running, kills the bash process group, and interrupts the
-sqlite connection. Both are best effort.
+The API cancel path calls ``transition_run`` and writes ``cancelled`` directly.
+This thread notices that the run is no longer running, kills the bash process
+group, and interrupts the sqlite connection. Both are best effort.
 """
 
 from __future__ import annotations

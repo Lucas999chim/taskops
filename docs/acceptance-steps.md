@@ -257,11 +257,13 @@ PY
 | 7 | `sql_execute` 故意错误 SQL 或坏连接 | Attempt/Run failed；日志与 API 响应无明文 secret |
 | 8 | 上游 bash 失败（exit 1）+ 下游 bash | 下游不跑成 success；Run failed |
 | 9 | 节点为 `ssh`/`python`/`timedelta` | 显式失败（本刀不做真执行） |
-| 10 | 长跑 `bash`（`sleep 60`）中 cancel | best-effort 杀掉；Run/Attempt 至 cancelled（或 PR 写明的等价终态） |
+| 10 | 长跑 `bash`（`sleep 60`）中 cancel | best-effort 杀掉；该请求内 Run/Attempt 直接变为 `cancelled`，没有中间态 |
 | 11 | `GET` DataSource/Connection 列表或详情 | **无**密码明文、无解密 secret 字段给前端 |
 | 12 | Clear 后重跑 | 旧 Attempt 只读不变；新 Attempt 再执行并写新日志 |
 
-声明外：LDAP；`ssh`/`python`/`timedelta` 真执行；细态 cancel_requested 链可后置。
+声明外：LDAP；`ssh`/`python`/`timedelta` 真执行。
+
+Cancel is allowed only from `queued` or `running`. That request sets the run and its writable attempts to terminal `cancelled`. `cancelling`, `cancel_requested`, `try_cancel`, and `cancel_failed` are not statuses and are not deferred work. The run-detail Cancel control is shown only for those two statuses; its spinner tracks the in-flight request.
 
 ---
 
