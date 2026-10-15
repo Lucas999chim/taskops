@@ -183,32 +183,59 @@ def test_archive_blocks_new_runs_and_keeps_history(client):
     assert first_id not in {row["id"] for row in visible}
 
 
-def test_archive_latest_falls_back_to_previous_published_version(client):
+def test_archive_rejects_the_latest_version(client):
     dag_id = _dag(client, "archive-latest", concurrency=2)
     first = client.post(f"/dags/{dag_id}/versions", json={"definition": _bash("echo v1")})
-    second = client.post(f"/dags/{dag_id}/versions", json={"definition": _bash("echo v2")})
     assert first.status_code == 201, first.text
+    only = client.post(f"/dags/{dag_id}/versions/{first.json()['id']}/archive")
+    assert only.status_code == 400, only.text
+    assert only.json()["detail"] == "The latest version cannot be archived."
+    assert [row["id"] for row in client.get(f"/dags/{dag_id}/versions").json()] == [first.json()["id"]]
+
+    second = client.post(f"/dags/{dag_id}/versions", json={"definition": _bash("echo v2")})
+    third = client.post(f"/dags/{dag_id}/versions", json={"definition": _bash("echo v3")})
     assert second.status_code == 201, second.text
-    kept = client.post(f"/dags/{dag_id}/trigger", json={"dag_version_id": second.json()["id"]})
+    assert third.status_code == 201, third.text
+    kept = client.post(f"/dags/{dag_id}/trigger", json={"dag_version_id": third.json()["id"]})
     assert kept.status_code == 201, kept.text
 
-    archived = client.post(f"/dags/{dag_id}/versions/{second.json()['id']}/archive")
-    assert archived.status_code == 200, archived.text
-    assert [row["id"] for row in client.get(f"/dags/{dag_id}/versions").json()] == [first.json()["id"]]
-    fallback = client.post(f"/dags/{dag_id}/trigger", json={})
-    assert fallback.status_code == 201, fallback.text
-    assert fallback.json()["dag_version_id"] == first.json()["id"]
+    refused = client.post(f"/dags/{dag_id}/versions/{third.json()['id']}/archive")
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["detail"] == "The latest version cannot be archived."
+    listed = client.get(f"/dags/{dag_id}/versions").json()
+    assert [row["id"] for row in listed] == [
+        third.json()["id"],
+        second.json()["id"],
+        first.json()["id"],
+    ]
+    assert all(row["archived"] is False for row in listed)
+    still_selectable = client.post(
+        f"/dags/{dag_id}/trigger",
+        json={"dag_version_id": third.json()["id"]},
+    )
+    assert still_selectable.status_code == 201, still_selectable.text
+
+    older = client.post(f"/dags/{dag_id}/versions/{first.json()['id']}/archive")
+    middle = client.post(f"/dags/{dag_id}/versions/{second.json()['id']}/archive")
+    assert older.status_code == 200, older.text
+    assert middle.status_code == 200, middle.text
+    assert older.json()["archived"] is True
+    assert middle.json()["archived"] is True
+    still_latest = client.post(f"/dags/{dag_id}/versions/{third.json()['id']}/archive")
+    assert still_latest.status_code == 400, still_latest.text
+    assert still_latest.json()["detail"] == "The latest version cannot be archived."
+    assert [row["id"] for row in client.get(f"/dags/{dag_id}/versions").json()] == [third.json()["id"]]
     detail = client.get(f"/runs/{kept.json()['id']}")
     assert detail.status_code == 200, detail.text
-    assert detail.json()["dag_version_id"] == second.json()["id"]
+    assert detail.json()["dag_version_id"] == third.json()["id"]
 
-    client.post(f"/dags/{dag_id}/versions/{first.json()['id']}/archive")
-    assert client.get(f"/dags/{dag_id}/versions").json() == []
-    assert client.get(f"/dags/{dag_id}").json()["published"] is False
-    refused = client.post(f"/dags/{dag_id}/trigger", json={})
-    assert refused.status_code == 400
-    assert refused.json()["detail"] == "This task is unpublished. You can only edit, debug, and dry-run it."
-    assert client.get(f"/runs/{kept.json()['id']}").status_code == 200
+    debugged = client.post(f"/dags/{dag_id}/debug", json={"definition": _bash("echo draft")})
+    assert debugged.status_code == 201, debugged.text
+    assert debugged.json()["dag_version_id"] != third.json()["id"]
+    hidden_by_snapshot = client.post(f"/dags/{dag_id}/versions/{third.json()['id']}/archive")
+    assert hidden_by_snapshot.status_code == 400, hidden_by_snapshot.text
+    assert hidden_by_snapshot.json()["detail"] == "The latest version cannot be archived."
+    assert [row["id"] for row in client.get(f"/dags/{dag_id}/versions").json()] == [third.json()["id"]]
 
 
 def test_archive_rejects_missing_foreign_and_unpublished_versions(client):
