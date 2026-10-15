@@ -4,7 +4,7 @@ from app.models.attempt import LOG_PATH_TEMPLATE, Attempt, AttemptReadOnlyError
 from app.models.audit import Audit, AuditAppendOnlyError
 from app.models.auth_session import AuthSession
 from app.models.base import Base
-from app.models.dag import DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM, Dag
+from app.models.dag import DEFAULT_CONCURRENCY, DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM, Dag
 from app.models.dag_version import OPERATORS, DagVersion
 from app.models.data_source import DataSource
 from app.models.host import Host
@@ -19,6 +19,7 @@ from app.models.run import (
 )
 
 __all__ = [
+    "DEFAULT_CONCURRENCY",
     "DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM",
     "OPERATORS",
     "LOG_PATH_TEMPLATE",

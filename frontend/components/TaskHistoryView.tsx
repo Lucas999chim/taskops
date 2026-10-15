@@ -1,8 +1,10 @@
 "use client";
 
 import { apiFetch } from "@/lib/api";
+import { useSession } from "@/components/SessionGate";
+import { canConfigure } from "@/lib/session";
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, Breadcrumb, Button, Empty, Space, Table, Tag, Typography } from "antd";
+import { Alert, App, Breadcrumb, Button, Empty, InputNumber, Space, Table, Tag, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -31,11 +33,17 @@ type RunRow = {
 type TaskBody = {
   id: number;
   name: string;
+  concurrency: number;
 };
 
 export function TaskHistoryView({ taskId }: { taskId: string }) {
+  const { message } = App.useApp();
+  const { me } = useSession();
+  const allowConfigure = me ? canConfigure(me.role) : false;
   const router = useRouter();
   const [task, setTask] = useState<TaskBody | null>(null);
+  const [concurrency, setConcurrency] = useState(1);
+  const [savingConcurrency, setSavingConcurrency] = useState(false);
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [debugRuns, setDebugRuns] = useState<RunRow[]>([]);
   const [dryRuns, setDryRuns] = useState<RunRow[]>([]);
@@ -88,7 +96,11 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
         setError(explain(dryBody, dryResponse.status));
         return;
       }
-      setTask(taskBody as TaskBody);
+      const loaded = taskBody as TaskBody;
+      setTask(loaded);
+      if (typeof loaded.concurrency === "number") {
+        setConcurrency(loaded.concurrency);
+      }
       setRuns(runsBody as RunRow[]);
       setDebugRuns(debugBody as RunRow[]);
       setDryRuns(dryBody as RunRow[]);
@@ -109,6 +121,36 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [load]);
+
+  async function saveConcurrency() {
+    if (savingConcurrency) return;
+    if (!Number.isInteger(concurrency) || concurrency < 1) {
+      message.error("Concurrency must be an integer of at least 1");
+      return;
+    }
+    setSavingConcurrency(true);
+    try {
+      const response = await apiFetch(`/dags/${taskId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ concurrency }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      const saved = body as TaskBody;
+      setTask((current) =>
+        current ? { ...current, concurrency: saved.concurrency ?? concurrency } : current,
+      );
+      message.success("Concurrency saved");
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setSavingConcurrency(false);
+    }
+  }
 
   const columns: TableColumnsType<RunRow> = [
     {
@@ -174,8 +216,26 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
             {taskName || "Run history"}
           </Typography.Title>
           <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
-            Formal runs, debug runs, and dry runs are listed separately
+            {task ? `Concurrency ${task.concurrency}. ` : ""}
+            Formal runs, debug runs, and dry runs are listed separately. Debug, try-run, and dry-run do not count toward concurrency.
           </Typography.Paragraph>
+          {allowConfigure && task ? (
+            <Space style={{ marginTop: 8 }} size={8}>
+              <InputNumber
+                min={1}
+                precision={0}
+                value={concurrency}
+                onChange={(value) => setConcurrency(typeof value === "number" ? value : 1)}
+              />
+              <Button
+                loading={savingConcurrency}
+                disabled={concurrency === task.concurrency}
+                onClick={() => void saveConcurrency()}
+              >
+                Save concurrency
+              </Button>
+            </Space>
+          ) : null}
         </div>
         <Space>
           <Link href={`/tasks/${taskId}/design`} style={{ color: "#2563EB" }}>

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 
 def _dag(client, name: str) -> int:
-    created = client.post("/dags", json={"name": name, "single_run": False})
+    created = client.post("/dags", json={"name": name, "concurrency": 1})
     assert created.status_code == 201, created.text
     dag_id = created.json()["id"]
     version = client.post(

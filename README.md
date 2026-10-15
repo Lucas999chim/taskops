@@ -73,7 +73,7 @@ python -m app.worker
 
 Each poll claims at most one `queued` run and moves that run and its current attempts to `running`. It then executes `bash`, `sql_execute`, `ssh`, `python`, and `timedelta` attempts in topological order and finishes the run as `success` or `failed`. On failure it logs and retries. Stop it with Ctrl+C.
 
-That claim is the worker job-claim lock. It is not the API `single_run` lock: the worker does not return 409 and does not write `trigger_rejected`.
+That claim is the worker job-claim lock. It is not the API `concurrency` lock: the worker does not return 409 and does not write `trigger_rejected`.
 
 An empty graph cannot be published, and a run whose graph has no nodes fails instead of staying `running`. A node with `"operator": "start"` succeeds immediately and runs first when it has no upstream. `pass_output_to_downstream` defaults to false. When the dag flag or the node flag is true, a successful node publishes log lines that start with `XCOM ` and are a JSON object. A direct downstream node reads one key with `{{ xcom.<node_id>.<key> }}` inside `command`, `code`, or `sql`. See [XCom](#xcom).
 
@@ -119,18 +119,20 @@ queued → running → success | failed | cancelled
 queued → cancelled
 ```
 
-Success and failure are only reachable from `running`. Cancel from `queued` releases a `single_run` occupancy that the worker has not claimed yet.
+Success and failure are only reachable from `running`. Cancel from `queued` releases a concurrency slot that the worker has not claimed yet.
 
-`POST /dags/{id}/trigger` takes a SQLite `BEGIN IMMEDIATE` transaction. When `single_run` is true and a `queued` or `running` run already exists, the handler commits an append-only audit row `trigger_rejected` and responds `409`:
+`concurrency` on a task is the maximum number of simultaneous formal runs. New tasks default to `1`. `POST /dags/{id}/trigger` takes a SQLite `BEGIN IMMEDIATE` transaction. When queued or running formal runs already reach that limit, the handler commits an append-only audit row `trigger_rejected` (`reason` is `concurrency`) and responds `409`:
 
 ```json
 {
   "detail": {
-    "message": "single_run conflict",
+    "message": "concurrency conflict",
     "holder": {"run_id": 1, "status": "queued", "triggered_by": "admin"}
   }
 }
 ```
+
+Debug, try-run, and dry-run do not count toward `concurrency`. `PATCH /dags/{id}` with `{"concurrency": N}` changes the limit (`N >= 1`). Databases that still have `single_run` migrate both `true` and `false` to `concurrency = 1`.
 
 Roles stay four values: `viewer`, `operator`, `developer`, and `admin`. The name `developer` replaces the former `editor`. `LOCAL_ADMIN_USERNAME` is the single local emergency admin and is not a fifth role. LDAP groups map onto those four roles. A group with no mapping is denied.
 
@@ -169,7 +171,7 @@ TOKEN=$(python -c 'import json; print(json.load(open("/tmp/login.json"))["token"
 curl -s -X POST http://127.0.0.1:8765/dags \
   -H "authorization: Bearer $TOKEN" \
   -H 'content-type: application/json' \
-  -d '{"name":"demo","single_run":true}'
+  -d '{"name":"demo","concurrency":1}'
 
 curl -s -X POST http://127.0.0.1:8765/dags/1/versions \
   -H "authorization: Bearer $TOKEN" \
@@ -202,7 +204,7 @@ The worker runs the bash node and moves run 1 to `success`. A later trigger is a
 
 `POST /dags/{id}/trigger`, `POST /dags/{id}/debug`, `POST /dags/{id}/try-run`, and `POST /dags/{id}/dry-run` accept `dag_version_id`. Omit it and the call uses the latest published version that is not archived. An archived id is rejected with `version is archived`. `GET /dags/{id}/versions` lists published versions and omits archived rows. `POST /dags/{id}/versions/{version_id}/archive` sets that flag on a published version and leaves the row in place. A second archive of the same id stays archived. There is no unarchive. Runs already stored for that version stay on `GET /runs`, `GET /dags/{id}/runs`, `GET /dags/{id}/debug-runs`, `GET /dags/{id}/dry-runs`, and `GET /runs/{id}`. A debug call that sends `dag_version_id` runs that version and does not insert another version. When both `definition` and `dag_version_id` are sent, the version id is the one that runs.
 
-`POST /dags/{id}/try-run` queues a debug run of one operator node. The body is `{"node_id":"n"}` plus either `definition` (the canvas) or `dag_version_id`. The start node is refused (`start node cannot be try-run`). The run is unpublished, listed by `GET /dags/{id}/debug-runs`, and does not hold `single_run`. `try_node_id` on the run is that node.
+`POST /dags/{id}/try-run` queues a debug run of one operator node. The body is `{"node_id":"n"}` plus either `definition` (the canvas) or `dag_version_id`. The start node is refused (`start node cannot be try-run`). The run is unpublished, listed by `GET /dags/{id}/debug-runs`, and does not count toward `concurrency`. `try_node_id` on the run is that node.
 
 Clear that finished run, cascading downstream by default:
 

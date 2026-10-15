@@ -179,22 +179,22 @@ PY
 
 ---
 
-### UC-06 触发 Run + single_run 409 🚧
+### UC-06 触发 Run + concurrency 409 🚧
 
 今日可做的准备：
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | 读 `backend/app/models/dag.py` 注释 / `Dag.single_run` 默认 | 默认 `False`；为 true 时并发冲突 409 |
+| 1 | 读 `backend/app/models/dag.py` 注释 / `Dag.concurrency` 默认 | 默认 `1`；正式 Run 达到 N 时冲突 409 |
 | 2 | 读 `run.py` 注释 | 409 带 occupancy：`run_id` / `status` / `triggered_by` |
 
 接线后执行：
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 3 | 建 `single_run=true` 的任务，operator+ 触发 Run | 201/200；Run=`queued`；有 Attempt |
-| 4 | 在仍为 `queued` 或 `running` 时再触发 | **HTTP 409** + occupancy |
-| 5 | `single_run=false` 时可并行 | 不 409（若产品允许） |
+| 3 | 建 `concurrency=1` 的任务，operator+ 触发 Run | 201/200；Run=`queued`；有 Attempt |
+| 4 | 在仍为 `queued` 或 `running` 的正式 Run 已达 N 时再触发 | **HTTP 409** + occupancy |
+| 5 | `concurrency=2` 时允许两条正式 Run，第三条 409 | debug / try-run / dry-run 不计入 |
 
 命令占位（路径以码仔 API 为准，记下后替换）：
 
@@ -231,7 +231,7 @@ PY
 |---|---|---|
 | 1 | 只起一个 `python -m app.worker` | 循环正常，见 UC-01 |
 | 2 | 再开一个终端起第二个 worker | 两个都连 DB、都打印 placeholder skipped；**都不改行** |
-| 3 | 读 `worker.py` 模块头注释 | 写明将来 single_run / 状态机 / 日志路径约束 |
+| 3 | 读 `worker.py` 模块头注释 | 写明 concurrency 锁与抢单锁分离 / 状态机 / 日志路径约束 |
 
 🚧 接线后：投放一条 `queued` Attempt；双 worker；仅一条变为 `running`；另一进程不双执行。
 

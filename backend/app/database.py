@@ -3,7 +3,7 @@
 ``immediate_transaction`` is the SQLite mechanism (``BEGIN IMMEDIATE``) shared
 by callers that must not interleave. It is not itself a business lock:
 
-- the API single_run trigger lock lives in ``app.services.trigger``
+- the API concurrency trigger lock lives in ``app.services.trigger``
 - the worker job-claim lock lives in ``app.services.job_claim``
 """
 
@@ -194,6 +194,7 @@ def init_db() -> None:
             _ensure_run_debug(connection)
             _ensure_run_try_node(connection)
             _ensure_run_dry_run(connection)
+            _ensure_dag_concurrency(connection)
             connection.execute(text(_AUDIT_UPDATE_TRIGGER))
             _ensure_audit_purge_guard(connection)
             connection.execute(text(_ATTEMPT_GUARD_SQL))
@@ -318,6 +319,27 @@ def _ensure_run_try_node(connection: Connection) -> None:
     if columns is None or "try_node_id" in columns:
         return
     connection.execute(text("ALTER TABLE runs ADD COLUMN try_node_id VARCHAR(255)"))
+
+
+def _ensure_dag_concurrency(connection: Connection) -> None:
+    """Replace ``dags.single_run`` with ``dags.concurrency``.
+
+    Existing rows become ``concurrency = 1`` whether ``single_run`` was true or
+    false. Both historical values match the new default. This slice has no
+    unlimited value.
+    """
+    columns = _table_columns(connection, "dags")
+    if columns is None:
+        return
+    if "concurrency" not in columns:
+        connection.execute(
+            text(
+                "ALTER TABLE dags ADD COLUMN concurrency INTEGER NOT NULL "
+                "DEFAULT 1 CHECK (concurrency >= 1)"
+            )
+        )
+    if "single_run" in columns:
+        connection.execute(text("ALTER TABLE dags DROP COLUMN single_run"))
 
 
 def _ensure_run_dry_run(connection: Connection) -> None:

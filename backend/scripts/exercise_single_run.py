@@ -1,4 +1,4 @@
-"""Exercise the happy path and the single_run 409 conflict.
+"""Exercise the happy path and the concurrency 409 conflict.
 
 From backend/:
 
@@ -45,10 +45,10 @@ def main() -> None:
         _expect(logged_in, 200)
         client.headers["Authorization"] = f"Bearer {logged_in.json()['token']}"
 
-        created = client.post("/dags", json={"name": "demo", "single_run": True})
+        created = client.post("/dags", json={"name": "demo", "concurrency": 1})
         _expect(created, 201)
         dag_id = created.json()["id"]
-        print(f"created dag {dag_id} single_run=true")
+        print(f"created dag {dag_id} concurrency={created.json()['concurrency']}")
 
         version = client.post(
             f"/dags/{dag_id}/versions",
