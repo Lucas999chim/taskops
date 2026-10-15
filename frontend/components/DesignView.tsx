@@ -412,7 +412,7 @@ export function DesignView({ dagId }: { dagId: string }) {
           </Typography.Title>
           <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
             {version === null
-              ? "No version has been published yet"
+              ? "No version has been published yet. You can debug or dry-run the current canvas."
               : `Latest version v${version}. Publishing adds a version and does not rewrite existing versions. Older versions can be archived.`}
           </Typography.Paragraph>
         </div>
@@ -450,7 +450,7 @@ export function DesignView({ dagId }: { dagId: string }) {
           showIcon
           style={{ marginBottom: 12 }}
           title="No operator nodes yet"
-          description="Connect operators from the start node before debugging, dry-running, or publishing. The default is the latest unarchived version. To run unpublished changes, choose “Current canvas”. A dry run only checks the graph, configuration, and connections, and does not execute operators. A selected operator can be try-run on its own. The start node cannot be try-run."
+          description="Connect operators from the start node before debugging, dry-running, or publishing. The default is the latest unarchived version. To debug or dry-run unpublished changes, choose “Current canvas”. A dry run only checks the graph, configuration, and connections, and does not execute operators. A selected operator can be try-run on its own. The start node cannot be try-run."
         />
       ) : null}
       {versions.length > 0 ? (
@@ -545,11 +545,11 @@ function explain(body: unknown, status: number): string {
       return "An empty graph cannot be published, debugged, or dry-run";
     }
     if (body.detail === "task is unpublished") {
-      return "This task is unpublished. You can only edit and debug it.";
+      return "This task is unpublished. You can only edit, debug, and dry-run it.";
     }
     if (body.detail === "version is archived") return "This version is archived and cannot be selected";
     if (body.detail === "version not found") return "Version not found";
-    if (body.detail === "version is not published") return "This version is not published and cannot be run formally";
+    if (body.detail === "version is not published") return "This version is not published and cannot be run formally. You can debug or dry-run it.";
     if (body.detail === "start node cannot be try-run") return "The start node cannot be try-run";
     if (body.detail === "node not found") return "This node is not in the selected version";
     if (body.detail === "node is not an operator") return "This node is not an operator that can be try-run";
