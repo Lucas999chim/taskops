@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import {
   Background,
   Controls,
+  Panel,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
@@ -26,6 +27,7 @@ type CanvasProps = {
   onConnect: (connection: Connection) => void;
   onSelect: (nodeId: string | null) => void;
   fitToken: number;
+  hint?: string | null;
 };
 
 export function DesignCanvas(props: CanvasProps) {
@@ -44,6 +46,7 @@ function CanvasInner({
   onConnect,
   onSelect,
   fitToken,
+  hint,
 }: CanvasProps) {
   const flow = useReactFlow();
 
@@ -71,6 +74,11 @@ function CanvasInner({
     >
       <Background gap={20} color="#E5E7EB" />
       <Controls showInteractive={false} />
+      {hint ? (
+        <Panel position="top-left">
+          <div className="canvas-hint">{hint}</div>
+        </Panel>
+      ) : null}
     </ReactFlow>
   );
 }

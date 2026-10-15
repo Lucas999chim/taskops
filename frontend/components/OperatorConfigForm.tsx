@@ -2,7 +2,7 @@
 
 import { Button, Input, InputNumber, Switch, Typography } from "antd";
 import { useState, type ReactNode } from "react";
-import { formatEnv, parseEnvText, type OperatorConfig } from "@/lib/dagDefinition";
+import { formatEnv, operatorLabel, parseEnvText, type OperatorConfig } from "@/lib/dagDefinition";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
 
 export function OperatorConfigForm({
@@ -29,11 +29,7 @@ export function OperatorConfigForm({
   if (node.data.operator === "start") {
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        <div>
-          <Typography.Text type="secondary">Node</Typography.Text>
-          <div style={{ fontWeight: 600 }}>{node.id}</div>
-          <Typography.Text type="secondary">Start</Typography.Text>
-        </div>
+        <NodeHeading id={node.id} operator={node.data.operator} />
         <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
           The graph starts at the start node. Connect it to the first operator. The start node does not run a command and cannot be deleted.
         </Typography.Paragraph>
@@ -46,11 +42,7 @@ export function OperatorConfigForm({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div>
-        <Typography.Text type="secondary">Node</Typography.Text>
-        <div style={{ fontWeight: 600 }}>{node.id}</div>
-        <Typography.Text type="secondary">{node.data.operator}</Typography.Text>
-      </div>
+      <NodeHeading id={node.id} operator={node.data.operator} />
       {node.data.operator === "bash" || node.data.operator === "ssh" ? (
         <Field label="command">
           <Input.TextArea
@@ -165,6 +157,19 @@ export function OperatorConfigForm({
       <Button danger onClick={onDelete}>
         Delete node
       </Button>
+    </div>
+  );
+}
+
+function NodeHeading({ id, operator }: { id: string; operator: OperatorFlowNode["data"]["operator"] }) {
+  return (
+    <div>
+      <div style={{ fontSize: 16, lineHeight: "24px", fontWeight: 600, color: "#111827" }}>
+        {operatorLabel(operator)}
+      </div>
+      <Typography.Text type="secondary" style={{ fontSize: 12, lineHeight: "20px" }}>
+        {`ID ${id}`}
+      </Typography.Text>
     </div>
   );
 }
