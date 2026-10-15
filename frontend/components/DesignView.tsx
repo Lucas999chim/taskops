@@ -3,15 +3,15 @@
 import { apiFetch } from "@/lib/api";
 import { useCallback, useEffect, useState } from "react";
 import { addEdge, useEdgesState, useNodesState, type Connection, type Edge } from "@xyflow/react";
-import { Alert, App, Breadcrumb, Button, Popconfirm, Select, Space, Table, Typography } from "antd";
-import type { TableColumnsType } from "antd";
+import { Alert, App, Breadcrumb, Button, Popconfirm, Popover, Select, Space, Typography } from "antd";
 import Link from "next/link";
 import { DesignCanvas } from "@/components/DesignCanvas";
 import { Forbidden } from "@/components/Forbidden";
 import { OperatorConfigForm } from "@/components/OperatorConfigForm";
+import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionGate";
 import { canConfigure } from "@/lib/session";
-import { OPERATORS, type OperatorConfig, type OperatorName } from "@/lib/dagDefinition";
+import { OPERATORS, operatorLabel, type OperatorConfig, type OperatorName } from "@/lib/dagDefinition";
 import {
   definitionFromFlow,
   edgeId,
@@ -101,6 +101,19 @@ export function DesignView({ dagId }: { dagId: string }) {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [allowed, load]);
+
+  useEffect(() => {
+    setNodes((current) => {
+      let changed = false;
+      const next = current.map((node) => {
+        const selected = node.id === selectedId;
+        if (Boolean(node.selected) === selected) return node;
+        changed = true;
+        return { ...node, selected };
+      });
+      return changed ? next : current;
+    });
+  }, [selectedId, setNodes]);
 
   function addOperator(operator: OperatorName) {
     const id = nextNodeId(nodes);
@@ -339,53 +352,29 @@ export function DesignView({ dagId }: { dagId: string }) {
       : versions.find((row) => row.id === versionChoice) ?? null;
   const tryHint =
     chosenVersion === null
-      ? "Runs only this operator, using the configuration on the current canvas. The result is stored on a debug run. The start node cannot be try-run."
-      : `Runs only this operator, using the configuration in v${chosenVersion.version}. The result is stored on a debug run. The start node cannot be try-run.`;
+      ? "Runs this operator with the configuration on the canvas. The result is stored on a debug run."
+      : `Runs this operator with the configuration in v${chosenVersion.version}. The result is stored on a debug run.`;
   const protectedIds = new Set(
     nodes.filter((node) => node.data.operator === "start").map((node) => node.id),
   );
   const latestVersionNumber = versions.reduce((max, row) => Math.max(max, row.version), 0);
-  const versionColumns: TableColumnsType<VersionRow> = [
-    {
-      title: "Version",
-      dataIndex: "version",
-      render: (value: number) => `v${value}`,
-    },
-    {
-      title: "Actions",
-      key: "actions",
-      render: (_value: unknown, row) =>
-        row.version < latestVersionNumber ? (
-          <Popconfirm
-            title={`Archive v${row.version}`}
-            description="After archive, this version cannot be selected. Existing runs can still be viewed, and archive cannot be undone."
-            okText="Archive"
-            cancelText="Cancel"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => archiveVersion(row)}
-          >
-            <Button
-              type="link"
-              size="small"
-              danger
-              loading={archivingId === row.id}
-              style={{ paddingInline: 0 }}
-            >
-              Archive
-            </Button>
-          </Popconfirm>
-        ) : (
-          <Typography.Text type="secondary">Latest</Typography.Text>
-        ),
-    },
-  ];
+  const olderVersions = versions.filter((row) => row.version < latestVersionNumber);
+  const canvasHint =
+    !loading && workCount === 0 ? "Add an operator, then connect it from Start." : null;
 
   if (ready && !allowed) return <Forbidden />;
 
   return (
-    <>
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        height: "calc(100vh - 120px)",
+        minHeight: 560,
+      }}
+    >
       <Breadcrumb
-        style={{ marginBottom: 12 }}
+        style={{ marginBottom: 8 }}
         items={[
           { title: <Link href="/tasks">Tasks</Link> },
           ...(taskName
@@ -394,85 +383,80 @@ export function DesignView({ dagId }: { dagId: string }) {
           { title: "Design" },
         ]}
       />
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-          marginBottom: 12,
-        }}
-      >
-        <div>
-          <Typography.Title
-            level={4}
-            style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
-          >
-            {taskName || "Design"}
-          </Typography.Title>
-          <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
-            {version === null
-              ? "No version has been published yet. You can debug or dry-run the current canvas."
-              : `Latest version v${version}. Publishing adds a version and does not rewrite existing versions. Older versions can be archived.`}
-          </Typography.Paragraph>
-        </div>
-        <Space wrap>
-          <Select<VersionChoice>
-            style={{ width: 148 }}
-            value={versionChoice}
-            onChange={setVersionChoice}
-            options={[
-              ...versions.map((row) => ({ value: row.id, label: `v${row.version}` })),
-              { value: CANVAS_VERSION, label: "Current canvas" },
-            ]}
-          />
-          <Button loading={debugging} onClick={() => void debugRun()}>
-            {chosenVersion ? `Debug v${chosenVersion.version}` : "Debug canvas"}
-          </Button>
-          <Button loading={drying} onClick={() => void dryRun()}>
-            {chosenVersion ? `Dry-run v${chosenVersion.version}` : "Dry-run canvas"}
-          </Button>
-          <Button type="primary" loading={publishing} onClick={() => void publish()}>
-            Publish version
-          </Button>
-        </Space>
-      </div>
-      <Space style={{ marginBottom: 12 }} wrap>
-        {OPERATORS.map((operator) => (
-          <Button key={operator} onClick={() => addOperator(operator)}>
-            {`Add ${operator}`}
-          </Button>
-        ))}
-      </Space>
-      {!loading && !error && workCount === 0 ? (
-        <Alert
-          type="info"
-          showIcon
-          style={{ marginBottom: 12 }}
-          title="No operator nodes yet"
-          description="Connect operators from the start node before debugging, dry-running, or publishing. The default is the latest unarchived version. To debug or dry-run unpublished changes, choose “Current canvas”. A dry run only checks the graph, configuration, and connections, and does not execute operators. A selected operator can be try-run on its own. The start node cannot be try-run."
-        />
-      ) : null}
-      {versions.length > 0 ? (
-        <div
-          style={{
-            background: "#FFFFFF",
-            border: "1px solid #E5E7EB",
-            borderRadius: 8,
-            overflow: "hidden",
-            marginBottom: 12,
-          }}
-        >
-          <Table<VersionRow>
-            size="small"
-            rowKey="id"
-            pagination={false}
-            columns={versionColumns}
-            dataSource={versions}
-            title={() => <Typography.Text strong>Published versions</Typography.Text>}
-          />
-        </div>
-      ) : null}
+      <PageHeader
+        title={taskName || "Design"}
+        description={
+          version === null
+            ? "Nothing published yet. Debug and dry-run use the canvas."
+            : `Latest v${version}. Debug and dry-run follow the version menu.`
+        }
+        extra={
+          <Space wrap>
+            <Select<VersionChoice>
+              style={{ width: 148 }}
+              value={versionChoice}
+              onChange={setVersionChoice}
+              options={[
+                ...versions.map((row) => ({ value: row.id, label: `v${row.version}` })),
+                { value: CANVAS_VERSION, label: "Current canvas" },
+              ]}
+            />
+            {olderVersions.length > 0 ? (
+              <Popover
+                trigger="click"
+                placement="bottomRight"
+                title="Older versions"
+                content={
+                  <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 180 }}>
+                    {olderVersions.map((row) => (
+                      <div
+                        key={row.id}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 12,
+                        }}
+                      >
+                        <span>{`v${row.version}`}</span>
+                        <Popconfirm
+                          title={`Archive v${row.version}`}
+                          description="After archive, this version cannot be selected. Existing runs can still be viewed, and archive cannot be undone."
+                          okText="Archive"
+                          cancelText="Cancel"
+                          okButtonProps={{ danger: true }}
+                          onConfirm={() => archiveVersion(row)}
+                        >
+                          <Button
+                            type="link"
+                            size="small"
+                            danger
+                            loading={archivingId === row.id}
+                            style={{ paddingInline: 0 }}
+                          >
+                            Archive
+                          </Button>
+                        </Popconfirm>
+                      </div>
+                    ))}
+                  </div>
+                }
+              >
+                <Button>Older versions</Button>
+              </Popover>
+            ) : null}
+            <Button loading={debugging} onClick={() => void debugRun()}>
+              {chosenVersion ? `Debug v${chosenVersion.version}` : "Debug canvas"}
+            </Button>
+            <Button loading={drying} onClick={() => void dryRun()}>
+              {chosenVersion ? `Dry-run v${chosenVersion.version}` : "Dry-run canvas"}
+            </Button>
+            <Button type="primary" loading={publishing} onClick={() => void publish()}>
+              Publish version
+            </Button>
+          </Space>
+        }
+      />
       {error ? (
         <Alert
           type="error"
@@ -487,24 +471,40 @@ export function DesignView({ dagId }: { dagId: string }) {
           }
         />
       ) : null}
-      <div style={{ display: "flex", gap: 16, alignItems: "stretch" }}>
-        <div className="design-canvas" style={{ flex: 1, opacity: loading ? 0.6 : 1 }}>
-          <DesignCanvas
-            nodes={nodes}
-            edges={edges}
-            onNodesChange={(changes) => {
-              onNodesChange(
-                changes.filter((change) => {
-                  if (change.type !== "remove") return true;
-                  return !protectedIds.has(change.id);
-                }),
-              );
-            }}
-            onEdgesChange={onEdgesChange}
-            onConnect={onConnect}
-            onSelect={setSelectedId}
-            fitToken={fitToken}
-          />
+      <div style={{ display: "flex", gap: 16, alignItems: "stretch", flex: 1, minHeight: 0 }}>
+        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 8, minHeight: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <Typography.Text type="secondary" style={{ fontSize: 13, lineHeight: "20px" }}>
+              Add
+            </Typography.Text>
+            {OPERATORS.map((operator) => (
+              <Button key={operator} size="small" onClick={() => addOperator(operator)}>
+                {operatorLabel(operator)}
+              </Button>
+            ))}
+            <Typography.Text type="secondary" style={{ marginLeft: "auto", fontSize: 13, lineHeight: "20px" }}>
+              {workCount === 0 ? "No operators" : `${workCount} operators`}
+            </Typography.Text>
+          </div>
+          <div className="design-canvas" style={{ opacity: loading ? 0.6 : 1 }}>
+            <DesignCanvas
+              nodes={nodes}
+              edges={edges}
+              onNodesChange={(changes) => {
+                onNodesChange(
+                  changes.filter((change) => {
+                    if (change.type !== "remove") return true;
+                    return !protectedIds.has(change.id);
+                  }),
+                );
+              }}
+              onEdgesChange={onEdgesChange}
+              onConnect={onConnect}
+              onSelect={setSelectedId}
+              fitToken={fitToken}
+              hint={canvasHint}
+            />
+          </div>
         </div>
         <aside
           style={{
@@ -515,7 +515,7 @@ export function DesignView({ dagId }: { dagId: string }) {
             borderRadius: 8,
             padding: 16,
             overflow: "auto",
-            maxHeight: "calc(100vh - 280px)",
+            minHeight: 0,
           }}
         >
           {selected ? (
@@ -530,12 +530,12 @@ export function DesignView({ dagId }: { dagId: string }) {
             />
           ) : (
             <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
-              Add an operator, drag nodes, and connect from the right side to the left side of the next node. Select a node to edit its config here.
+              Select a node to edit its configuration.
             </Typography.Paragraph>
           )}
         </aside>
       </div>
-    </>
+    </div>
   );
 }
 

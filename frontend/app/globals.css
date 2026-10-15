@@ -13,12 +13,67 @@ body {
 }
 
 .design-canvas {
-  height: calc(100vh - 280px);
-  min-height: 420px;
+  flex: 1 1 0;
+  min-height: 0;
   border: 1px solid #e5e7eb;
   border-radius: 8px;
   overflow: hidden;
   background: #fff;
+}
+
+.operator-node {
+  min-width: 164px;
+  max-width: 220px;
+  padding: 7px 10px 8px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  box-shadow: none;
+}
+
+.operator-node.is-start {
+  background: #f0fdf4;
+  border-color: #86efac;
+}
+
+.operator-node.is-selected {
+  border-color: #2563eb;
+  background: #eff6ff;
+  box-shadow: inset 3px 0 0 #2563eb, 0 0 0 3px rgba(37, 99, 235, 0.18);
+}
+
+.operator-node.is-start.is-selected {
+  background: #f0fdf4;
+}
+
+.react-flow__node:hover .operator-node:not(.is-selected) {
+  border-color: #93c5fd;
+}
+
+.operator-node__label {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: #111827;
+}
+
+.operator-node__id {
+  margin-top: 1px;
+  font-size: 11px;
+  line-height: 16px;
+  color: #6b7280;
+}
+
+.operator-node__summary {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid #e5e7eb;
+  font-size: 12px;
+  line-height: 16px;
+  color: #374151;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .run-snapshot {

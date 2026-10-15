@@ -37,6 +37,27 @@ export function isOperator(value: string): value is OperatorName {
   return (OPERATORS as readonly string[]).includes(value);
 }
 
+export function operatorLabel(operator: NodeOperator): string {
+  switch (operator) {
+    case "start":
+      return "Start";
+    case "bash":
+      return "Bash";
+    case "python":
+      return "Python";
+    case "ssh":
+      return "SSH";
+    case "sql_execute":
+      return "SQL execute";
+    case "timedelta":
+      return "Timedelta";
+    default: {
+      const unknown: never = operator;
+      return unknown;
+    }
+  }
+}
+
 export function defaultConfig(operator: OperatorName): OperatorConfig {
   if (operator === "python") return { code: "" };
   if (operator === "sql_execute") return { data_source: "", sql: "" };
