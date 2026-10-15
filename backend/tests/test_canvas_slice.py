@@ -46,7 +46,7 @@ def test_unpublished_task_debug_is_separate_from_formal_history(client):
     dag_id = _dag(client, "draft")
     refused = client.post(f"/dags/{dag_id}/trigger", json={})
     assert refused.status_code == 400
-    assert refused.json()["detail"] == "task is unpublished"
+    assert refused.json()["detail"] == "This task is unpublished. You can only edit, debug, and dry-run it."
     assert client.get(f"/dags/{dag_id}").json()["published"] is False
 
     empty = client.post(f"/dags/{dag_id}/debug", json={"definition": {"nodes": [], "edges": []}})

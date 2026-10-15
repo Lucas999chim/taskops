@@ -190,7 +190,7 @@ curl -s -o /tmp/conflict.json -w '%{http_code}\n' \
   -d '{}'
 ```
 
-The second trigger prints `409`. `/tmp/conflict.json` has the holder. `POST /dags/1/versions` with `{"nodes":[],"edges":[]}` returns `400` and `empty graph cannot be published`. A task with no published version returns `400` and `task is unpublished` from `POST /dags/{id}/trigger`. Then:
+The second trigger prints `409`. `/tmp/conflict.json` has the holder. `POST /dags/1/versions` with `{"nodes":[],"edges":[]}` returns `400` and `empty graph cannot be published`. A task with no published version returns `400` and `This task is unpublished. You can only edit, debug, and dry-run it.` from `POST /dags/{id}/trigger`. Then:
 
 ```bash
 python -m app.worker --once

@@ -238,7 +238,10 @@ def archive_dag_version(
     except DagVersionNotFound:
         raise HTTPException(status_code=404, detail="version not found") from None
     except DagVersionNotPublished:
-        raise HTTPException(status_code=400, detail="version is not published") from None
+        raise HTTPException(
+            status_code=400,
+            detail="This version is not published and cannot be run formally. You can debug or dry-run it.",
+        ) from None
     return version_payload(version)
 
 
@@ -660,9 +663,15 @@ def _raise_queue_error(exc: Exception) -> None:
     if isinstance(exc, DagVersionArchived):
         raise HTTPException(status_code=400, detail="version is archived") from None
     if isinstance(exc, DagVersionNotPublished):
-        raise HTTPException(status_code=400, detail="version is not published") from None
+        raise HTTPException(
+            status_code=400,
+            detail="This version is not published and cannot be run formally. You can debug or dry-run it.",
+        ) from None
     if isinstance(exc, DagVersionMissing):
-        raise HTTPException(status_code=400, detail="task is unpublished") from None
+        raise HTTPException(
+            status_code=400,
+            detail="This task is unpublished. You can only edit, debug, and dry-run it.",
+        ) from None
     if isinstance(exc, EmptyGraph):
         raise HTTPException(status_code=400, detail="empty graph") from None
     if isinstance(exc, StartNodeTryRun):

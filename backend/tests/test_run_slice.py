@@ -55,7 +55,7 @@ def test_duplicate_dag_name_and_trigger_without_version(client):
     assert duplicate.status_code == 409
     missing = client.post("/dags/1/trigger", json={})
     assert missing.status_code == 400
-    assert missing.json()["detail"] == "task is unpublished"
+    assert missing.json()["detail"] == "This task is unpublished. You can only edit, debug, and dry-run it."
     assert client.post("/dags/999/trigger", json={}).status_code == 404
 
 
