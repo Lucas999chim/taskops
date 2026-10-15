@@ -4,8 +4,9 @@
 the run's previous status. Attempts that operator execution already moved, and
 attempts Clear marked read-only, keep their status. ``set_attempt_status``
 moves a single writable attempt and does not change the run. Success and
-failure are only reachable from running. Cancel is also allowed from queued so
-a concurrency slot can be released before a worker claims the run.
+failure are only reachable from running. Cancel is allowed only from queued or
+running and lands on cancelled in that same transition. Cancel from queued
+releases a concurrency slot before a worker claims the run.
 Reopening a terminal run is not a transition; that is ``app.services.clear``.
 """
 

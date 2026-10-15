@@ -119,7 +119,7 @@ queued → running → success | failed | cancelled
 queued → cancelled
 ```
 
-Success and failure are only reachable from `running`. Cancel from `queued` releases a concurrency slot that the worker has not claimed yet.
+Success and failure are only reachable from `running`. Cancel is allowed only from `queued` or `running`, and that request sets the run to `cancelled`. The status set is `queued`, `running`, `success`, `failed`, and `cancelled`. `cancelling`, `cancel_requested`, `try_cancel`, and `cancel_failed` are not statuses. Cancel from `queued` releases a concurrency slot the worker has not claimed. Cancel from `running` is the same direct transition; the executor notices the run is no longer `running` and stops in-flight work on a best-effort basis by killing the operator process group. The run-detail Cancel button is shown only while the status is `queued` or `running`. Its loading spinner tracks that HTTP request.
 
 `concurrency` on a task is the maximum number of simultaneous formal runs. New tasks default to `1`. `POST /dags/{id}/trigger` takes a SQLite `BEGIN IMMEDIATE` transaction. When queued or running formal runs already reach that limit, the handler commits an append-only audit row `trigger_rejected` (`reason` is `concurrency`) and responds `409`:
 

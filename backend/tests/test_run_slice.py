@@ -14,7 +14,7 @@ from app.models.audit import Audit, AuditAppendOnlyError
 from app.models.run import CLEAR_CONFIRM_TEXT, Run, RunStatus
 from app.services.clear_policy import evaluate_clear
 from app.services.job_claim import claim_next_job
-from app.services.lifecycle import transition_run
+from app.services.lifecycle import ALLOWED_TRANSITIONS, transition_run
 from app.services.trigger import trigger_dag
 
 
@@ -175,6 +175,24 @@ def test_invalid_transition_leaves_attempt_queued(client):
     current = client.get(f"/runs/{run_id}").json()
     assert current["status"] == "queued"
     assert current["attempts"][0]["status"] == "queued"
+
+
+def test_cancel_has_no_intermediate_status():
+    assert {status.value for status in RunStatus} == {
+        "queued",
+        "running",
+        "success",
+        "failed",
+        "cancelled",
+    }
+    assert ALLOWED_TRANSITIONS[RunStatus.QUEUED] == frozenset(
+        {RunStatus.RUNNING, RunStatus.CANCELLED}
+    )
+    assert ALLOWED_TRANSITIONS[RunStatus.RUNNING] == frozenset(
+        {RunStatus.SUCCESS, RunStatus.FAILED, RunStatus.CANCELLED}
+    )
+    for terminal in (RunStatus.SUCCESS, RunStatus.FAILED, RunStatus.CANCELLED):
+        assert ALLOWED_TRANSITIONS[terminal] == frozenset()
 
 
 def test_terminal_run_cannot_be_cancelled(client):
