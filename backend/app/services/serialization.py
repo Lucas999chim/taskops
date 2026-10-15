@@ -38,6 +38,12 @@ def run_payload(
     attempts: list[Attempt],
     definition: object | None = None,
 ) -> dict:
+    """Run detail, including the immutable graph snapshot for this run.
+
+    ``definition`` is the DagVersion this run was queued against. Later
+    publishes do not replace it. List endpoints stay on the summary payload
+    and do not include the graph.
+    """
     operators = _operators(definition)
     return {
         "id": run.id,
@@ -51,6 +57,7 @@ def run_payload(
         "created_at": _iso(run.created_at),
         "started_at": _iso(run.started_at),
         "finished_at": _iso(run.finished_at),
+        "definition": definition if isinstance(definition, dict) else None,
         "attempts": [
             attempt_payload(
                 attempt,
