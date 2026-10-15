@@ -2,7 +2,9 @@
 
 Locked constraints:
 - Lifecycle: queued → running → success | failed | cancelled.
-  Success and failure can be entered only from running. queued can also enter cancelled, which
+  Success and failure can be entered only from running. Cancel is allowed only from queued
+  or running, and that transition lands on cancelled in one step. cancelling,
+  cancel_requested, try_cancel, and cancel_failed are not statuses. Cancel from queued
   releases a concurrency slot the worker has not claimed yet. Transitions are performed by
   app.services.lifecycle.transition_run, which syncs Attempt.status in the same transaction.
 - A concurrency conflict is returned by the API trigger lock as 409 plus occupancy (run_id, status, triggered_by).

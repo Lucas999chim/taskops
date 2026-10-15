@@ -472,6 +472,11 @@ def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -
 
 @router.post("/runs/{run_id}/cancel")
 def cancel_run(run_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+    """Cancel a queued or running run.
+
+    The status becomes ``cancelled`` in this request. In-flight work is stopped
+    best-effort after the executor sees the run is no longer running.
+    """
     actor = require(request, "read_runs")
     run = session.get(Run, run_id)
     if run is None:
