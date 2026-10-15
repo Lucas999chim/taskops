@@ -20,15 +20,16 @@
 - 未映射默认拒绝（或 viewer，实现时与产品确认默认 deny）
 
 ## 核心对象
-- Dag / DagVersion（发布不可变 current；旧版保留只读可执行除非 archived）
+- Dag / DagVersion（发布不可变 current；旧版保留只读可执行除非 archived。归档最新已发布版本返回 400，`The latest version cannot be archived.` 没有 unarchive。未发布的任务或版本不能正式 trigger，文案允许 debug 与 dry-run。dry-run 只检查图、配置和连接，不执行算子，不进正式历史）
 - Run: queued → running → success|failed|cancelled（终态不可变）
 - Attempt: pending → running → success|failed|skipped|cancelled
 - concurrency: 最大同时正式 Run 数，整数 ≥ 1，默认 1。触发时事务检查 queued|running 的正式 Run，达到 N 则 409 + holder（run_id、status、triggered_by）+ trigger_rejected 审计。旧库里的 single_run 无论 true 还是 false 都迁移为 concurrency = 1。debug / try-run / dry-run 不计入
-- cancel: only from `queued` or `running`, in one step to terminal `cancelled`. Owner or admin. In-flight work stops best-effort (kill the process group). Status values are only `queued`, `running`, `success`, `failed`, and `cancelled` — `cancelling`, `cancel_requested`, `try_cancel`, and `cancel_failed` are not statuses. The run-detail Cancel button is offered only while the run is `queued` or `running`; its spinner tracks that HTTP request.
+- cancel: only from `queued` or `running`, in one step to terminal `cancelled`. Owner or admin. Status values are only `queued`, `running`, `success`, `failed`, and `cancelled` — `cancelling`, `cancel_requested`, `try_cancel`, and `cancel_failed` are not statuses. `CancelWatch` then best-effort stops in-flight work: SIGTERM the operator process group (bash, python, ssh, timedelta) and `interrupt()` the sqlite connection for `sql_execute`. The run-detail Cancel button is offered only while the run is `queued` or `running`; its spinner tracks that HTTP request.
+- 删除 DataSource / Host：非归档版本里任意算子的 `data_source` 或 `host` 配置键（含嵌套）仍引用则 409，`detail.tasks` 列出任务 id 与 name。未发布的 debug 快照未归档，仍阻止删除。已归档版本不阻止
 - 审计: 业务写路径仍 append-only，普通写入不可 UPDATE/DELETE。仅 admin 可通过受控 API 按 id 删除（`DELETE /audits/{id}`）或按截止时间归档/清理（`POST /audits/purge`，`before` 为截止时间，删掉更早的行）。非 admin 无删改（403）。审计页提供对应入口。ORM 与 SQLite 触发器仍拒绝普通删改；受控路径只在当前语句把 `audit_purge_guard.flag` 设为 1，然后清回 0
 
 ## 算子
-sql_execute, ssh, bash, timedelta, python（首期 Python 仅内联源码；独立解释器；cancel=杀进程组；禁直接读 Connection 明文）
+sql_execute, ssh, bash, timedelta, python（首期 Python 仅内联源码；独立解释器；cancel=进程组 SIGTERM，sql_execute 为 sqlite interrupt；禁直接读 Connection 明文）
 
 ## 日志
 每 Attempt 一份: logs/{dag_id}/{run_id}/{attempt_id}.log；UI offset 续读 + 下载；无任务级总日志

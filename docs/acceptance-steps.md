@@ -2,7 +2,8 @@
 
 仓：https://cursor.com/codebase/lucas-chim/task-orchestrator · `main` · PRIVATE  
 口径（Lucas 已拍板）：角色名 `developer`；Clear **仅**在非 `running`/`queued` 时可清；弹窗**默认级联下游但可选**；确认文案「我知晓无自动回滚，确认」。仓内若仍写「仅 running 拒绝」属待改注释/实现，用例以本拍板为准。  
-标记：`✅ 今日可跑`｜`🚧 业务接线后接着跑（步骤已写好）`
+标记：`✅ 今日可跑`｜`🚧 业务接线后接着跑（步骤已写好）`  
+新增行为（concurrency、未发布 / dry-run、归档、连接删除、Cancel）的界面和接口文案默认英文；本脚手架其余中文步骤不改。
 
 ---
 
@@ -41,8 +42,8 @@ python -m app.worker
 
 | 步骤 | 操作 | 期望 |
 |---|---|---|
-| A2.1 | 启动 worker | 日志含 `worker empty loop starting (poll=5.0s, retry=5.0s)`（间隔以 env 为准） |
-| A2.2 | 等一轮 | 出现 `connected; claim placeholder skipped` |
+| A2.1 | 启动 worker | 日志含 `worker starting (poll=5.0s, retry=5.0s)`（间隔以 env 为准） |
+| A2.2 | 等一轮（队列为空） | 出现 `no queued run to claim` |
 | A2.3 | Ctrl+C | `worker stopped`，干净退出 |
 
 ### A3. 前端 ✅
@@ -104,7 +105,7 @@ PY
 | # | 操作 | 期望 |
 |---|---|---|
 | 1 | 按 A1 起 API | `/health` = `{"status":"ok"}` |
-| 2 | 按 A2 起 Worker | 出现 `claim placeholder skipped` |
+| 2 | 按 A2 起 Worker | 出现 `no queued run to claim` |
 | 3 | 按 A3 起前端 | `/` → `/tasks` |
 | 4 | 浏览器开 http://127.0.0.1:43123/admin | 页内 API 探活成功（绿/成功 Alert，含 `/health` 响应） |
 | 5 | 停掉 API 后刷新 `/admin` | HealthProbe 变为失败提示（可再起 API 恢复） |
@@ -179,28 +180,41 @@ PY
 
 ---
 
-### UC-06 触发 Run + concurrency 409 🚧
+### UC-06 触发 Run + concurrency 409 ✅
 
-今日可做的准备：
-
-| # | 操作 | 期望 |
-|---|---|---|
-| 1 | 读 `backend/app/models/dag.py` 注释 / `Dag.concurrency` 默认 | 默认 `1`；正式 Run 达到 N 时冲突 409 |
-| 2 | 读 `run.py` 注释 | 409 带 occupancy：`run_id` / `status` / `triggered_by` |
-
-接线后执行：
+`concurrency` 是整数，≥ 1，新建任务默认 `1`。只统计 `queued` 或 `running` 的正式 Run。debug、try-run、dry-run 不占槽。前置：API 已起；`$TOKEN` 见 README Exercise 的登录（下文 UC-14～17 共用）。
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 3 | 建 `concurrency=1` 的任务，operator+ 触发 Run | 201/200；Run=`queued`；有 Attempt |
-| 4 | 在仍为 `queued` 或 `running` 的正式 Run 已达 N 时再触发 | **HTTP 409** + occupancy |
-| 5 | `concurrency=2` 时允许两条正式 Run，第三条 409 | debug / try-run / dry-run 不计入 |
-
-命令占位（路径以码仔 API 为准，记下后替换）：
+| 1 | `POST /dags`，正文只有 `{"name":"<唯一名>"}`，不传 `concurrency` | 201。`concurrency` 为整数 `1`。`GET /dags` 与 `GET /dags/{id}` 同为 `1` |
+| 2 | `PATCH /dags/{id}` `{"concurrency":0}`；再 `{"concurrency":2}` | `0` 为 422。`2` 为 200，之后 GET 为 `2` |
+| 3 | 先把 `concurrency` 改回 `1`。`POST /dags/{id}/versions` 发布一版 bash（`command` 为 `true`）。`POST /dags/{id}/trigger` 正文 `{}` | 201。`status` 为 `queued`。有 Attempt |
+| 4 | 该正式 Run 仍为 `queued` 或 `running` 时再 `POST /dags/{id}/trigger` | **409**。`detail.message` 为 `concurrency conflict`。`detail.holder` 含 `run_id`、`status`、`triggered_by`。审计有一条 `trigger_rejected`，`detail.reason` 为 `concurrency`，`detail.concurrency` 为 `1` |
+| 5 | `PATCH` 成 `concurrency` `2` 后连续正式 trigger 三次 | 前两次 201，第三次 409 |
+| 6 | 把 `concurrency` 设回 `1`。多出来的正式 Run 先 cancel，只留一条 `queued`。再 `POST /dags/{id}/debug`（带 definition）、`POST /dags/{id}/try-run` `{"node_id":"n"}`、`POST /dags/{id}/dry-run` `{}` | 三者都 201。再一次正式 trigger 仍 409，`holder.run_id` 是那条正式 Run，不是 debug / try-run / dry-run |
+| 7 | `POST /runs/{正式 run}/cancel` 后立刻再正式 trigger | cancel 的响应里状态已是 `cancelled`。新 trigger 为 201 |
 
 ```bash
-# 示例，待 OpenAPI 落地后改
-# curl -si -X POST http://127.0.0.1:8765/api/.../runs -H 'Authorization: ...'
+# 名称勿与已有任务重复
+DAG=$(curl -s -X POST http://127.0.0.1:8765/dags \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"name":"conc-default"}' | python -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+curl -s "http://127.0.0.1:8765/dags/$DAG" -H "authorization: Bearer $TOKEN"
+# "concurrency": 1
+
+curl -s -o /dev/null -w '%{http_code}\n' -X PATCH "http://127.0.0.1:8765/dags/$DAG" \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"concurrency":0}'
+# 422
+
+DEF='{"definition":{"nodes":[{"id":"n","operator":"bash","config":{"command":"true"}}],"edges":[]}}'
+curl -s -X POST "http://127.0.0.1:8765/dags/$DAG/versions" \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d "$DEF"
+curl -s -X POST "http://127.0.0.1:8765/dags/$DAG/trigger" \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{}'
+curl -s -o /tmp/conflict.json -w '%{http_code}\n' -X POST "http://127.0.0.1:8765/dags/$DAG/trigger" \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{}'
+# 409；/tmp/conflict.json 的 holder 含 run_id、status、triggered_by
 ```
 
 ---
@@ -220,8 +234,8 @@ PY
 |---|---|---|
 | 3 | 触发 → Worker 领取 | `queued → running` |
 | 4 | 成功结束 | → `success`；Attempt 同状 |
-| 5 | 失败 / 取消 | → `failed` / `cancelled` |
-| 6 | 非法跳跃（如 `success → running`） | API 拒绝 |
+| 5 | 失败，或按 UC-17 cancel | 失败为 `failed`。cancel 只从 `queued` 或 `running` 直接到 `cancelled` |
+| 6 | 非法跳跃（如 `success → running`，或对 `queued` 调 complete success） | API 400，`detail.message` 为 `invalid transition`；Run 与 Attempt 保持原状态 |
 
 ---
 
@@ -230,8 +244,8 @@ PY
 | # | 操作 | 期望 |
 |---|---|---|
 | 1 | 只起一个 `python -m app.worker` | 循环正常，见 UC-01 |
-| 2 | 再开一个终端起第二个 worker | 两个都连 DB、都打印 placeholder skipped；**都不改行** |
-| 3 | 读 `worker.py` 模块头注释 | 写明 concurrency 锁与抢单锁分离 / 状态机 / 日志路径约束 |
+| 2 | 再开一个终端起第二个 worker | 两个都连 DB、都打印 `no queued run to claim`；**都不改行** |
+| 3 | 读 `worker.py` 模块头注释 | 写明抢单锁不是 API `concurrency` 锁：worker 不返回 409，不写 `trigger_rejected` |
 
 🚧 接线后：投放一条 `queued` Attempt；双 worker；仅一条变为 `running`；另一进程不双执行。
 
@@ -239,7 +253,7 @@ PY
 
 ### UC-09 五算子 + 日志路径 ✅ 常量 / 🚧 执行（本刀先 bash + sql_execute）
 
-详细对照与测例要点见同目录 [`UC09-算子执行-验收对照.md`](./UC09-算子执行-验收对照.md)。
+Cancel 的可执行步骤在 UC-17。本表只保留算子与日志。
 
 | # | 操作 | 期望 |
 |---|---|---|
@@ -256,14 +270,12 @@ PY
 | 6 | `sql_execute` 指向测试 DataSource，合法 SQL | Attempt/Run success；日志无明文密码 |
 | 7 | `sql_execute` 故意错误 SQL 或坏连接 | Attempt/Run failed；日志与 API 响应无明文 secret |
 | 8 | 上游 bash 失败（exit 1）+ 下游 bash | 下游不跑成 success；Run failed |
-| 9 | 节点为 `ssh`/`python`/`timedelta` | 显式失败（本刀不做真执行） |
-| 10 | 长跑 `bash`（`sleep 60`）中 cancel | best-effort 杀掉；该请求内 Run/Attempt 直接变为 `cancelled`，没有中间态 |
+| 9 | `ssh` / `python` / `timedelta` | 本表不测成功路径。仓内已会执行，不是「显式失败」 |
+| 10 | 长跑 `bash` 或 `sql_execute` 中 cancel | 见 UC-17。该请求内已是 `cancelled`；worker 侧 best-effort 停进程组或打断 SQL |
 | 11 | `GET` DataSource/Connection 列表或详情 | **无**密码明文、无解密 secret 字段给前端 |
 | 12 | Clear 后重跑 | 旧 Attempt 只读不变；新 Attempt 再执行并写新日志 |
 
-声明外：LDAP；`ssh`/`python`/`timedelta` 真执行。
-
-Cancel is allowed only from `queued` or `running`. That request sets the run and its writable attempts to terminal `cancelled`. `cancelling`, `cancel_requested`, `try_cancel`, and `cancel_failed` are not statuses and are not deferred work. The run-detail Cancel control is shown only for those two statuses; its spinner tracks the in-flight request.
+声明外：LDAP；本表不把 `ssh`/`python`/`timedelta` 的成功路径当必测。Cancel 的进程组与 SQL 打断见 UC-17。
 
 ---
 
@@ -333,6 +345,110 @@ Cancel is allowed only from `queued` or `running`. That request sets the run and
 
 ---
 
+### UC-14 未发布文案与 dry-run ✅
+
+正式 trigger 不能跑未发布的任务或版本。debug 与 dry-run 可以，并且不发布那份 definition。dry-run 只检查图、配置和连接，不执行算子。前置同 UC-06 的 `$TOKEN`。
+
+| # | 操作 | 期望 |
+|---|---|---|
+| 1 | 新建任务，不发布版本。`POST /dags/{id}/trigger` 正文 `{}` | 400。`detail` 恰好 `This task is unpublished. You can only edit, debug, and dry-run it.` |
+| 2 | `POST /dags/{id}/debug`，definition 里 bash 会写一个标记文件 | 201。`debug` 为 true，`dry_run` 为 false。`GET /dags/{id}/versions` 不含该 `dag_version_id`（未发布快照）。`GET /dags/{id}/debug-runs` 含该 run；`GET /runs` 不含 |
+| 3 | 另建任务。`POST /dags/{id}/dry-run`，definition 里 bash 会写 `/tmp/dry-marker` | 201。`dry_run` 为 true，`debug` 为 true。`GET /dags/{id}/dry-runs` 含该 id；`GET /runs`、`GET /dags/{id}/runs`、`GET /dags/{id}/debug-runs` 都不含 |
+| 4 | 先 cancel 掉其它 `queued` Run（含步骤 2 的 debug）。队列里只留这一条 dry-run，再在 `backend/` 跑 `python -m app.worker --once` | Run 为 `success`。日志含 `dry-run: bash checked; not executed`。`/tmp/dry-marker` 不存在。日志无明文密码 |
+| 5 | `POST /dags/{id}/trigger`，`dag_version_id` 用上一步未发布快照 | 400。`detail` 恰好 `This version is not published and cannot be run formally. You can debug or dry-run it.` |
+| 6 | `POST /dags/{id}/dry-run`，definition 只有 start、没有算子 | 400。`detail` 为 `empty graph`。`GET /dags/{id}/dry-runs` 不新增行 |
+| 7 | 打开 `/tasks`，看未发布任务；再打开该任务设计页 | 行上有英文 Tag `Unpublished`。Run 按钮禁用，悬停为 `Not published yet. You can only edit, debug, and dry-run it.`。设计页副标题为 `No version has been published yet. You can debug or dry-run the current canvas.` 说明里写明 dry-run 只检查图、配置和连接，不执行算子 |
+
+```bash
+DAG=$(curl -s -X POST http://127.0.0.1:8765/dags \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"name":"unpub-copy"}' | python -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+curl -s -o /tmp/unpub.json -w '%{http_code}\n' -X POST "http://127.0.0.1:8765/dags/$DAG/trigger" \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{}'
+# 400；detail 为 This task is unpublished. You can only edit, debug, and dry-run it.
+
+DRY=$(curl -s -X POST "http://127.0.0.1:8765/dags/$DAG/dry-run" \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"definition":{"nodes":[{"id":"n","operator":"bash","config":{"command":"echo hi > /tmp/dry-marker"}}],"edges":[]}}')
+# dry_run true，debug true。然后在 backend/：python -m app.worker --once
+# 日志含 dry-run: bash checked; not executed；/tmp/dry-marker 不存在
+```
+
+---
+
+### UC-15 归档最新版本 ✅
+
+`POST /dags/{id}/versions/{version_id}/archive` 归档已发布版本，行还在。最新已发布且未归档的版本返回 400。再归档同一个旧 id 仍是 archived。没有 unarchive。
+
+| # | 操作 | 期望 |
+|---|---|---|
+| 1 | 只发布 v1。`POST .../versions/{v1}/archive` | 400。`detail` 恰好 `The latest version cannot be archived.`。`GET /dags/{id}/versions` 仍只有 v1，`archived` 为 false |
+| 2 | 再发布 v2、v3。归档 v3 | 同样 400。三版都还在列表里 |
+| 3 | 归档 v1，再归档 v2 | 都 200，响应 `archived` 为 true。再归档 v3 仍 400。`GET .../versions` 只剩 v3 |
+| 4 | 对已归档的 v1 再 `POST .../archive` | 200，仍是 archived。`POST .../versions/{v1}/unarchive` 为 404。没有 unarchive |
+| 5 | `POST /dags/{id}/debug` 写入未发布快照后，再归档当前最新已发布版；然后归档该快照 id | 最新已发布版仍 400，detail 仍是 latest 那句。快照为 400，detail 为 `This version is not published and cannot be run formally. You can debug or dry-run it.` |
+| 6 | 打开设计页版本表 | 最新一行是英文 `Latest`，没有 Archive。更旧一行有 Archive。确认文案写明 archive cannot be undone |
+
+```bash
+# $DAG 已有唯一任务名。依次发布 v1、v2 后：
+curl -s -o /tmp/archive-latest.json -w '%{http_code}\n' \
+  -X POST "http://127.0.0.1:8765/dags/$DAG/versions/$LATEST/archive" \
+  -H "authorization: Bearer $TOKEN"
+# 只有一版，或 $LATEST 是当前最大已发布版本号时：400
+# The latest version cannot be archived.
+```
+
+---
+
+### UC-16 删除连接的引用扫描 ✅
+
+`DELETE /data-sources/{id}` 与 `DELETE /hosts/{id}`。非归档版本里，任意算子配置上的 `data_source` 或 `host` 键（含嵌套）都算引用。`command`、`code`、`sql`、`cwd`、`env`、`seconds` 里仅仅出现同名字符串不算。纯数字字符串先按 id 解析，对上了就不再按名字。未发布的 debug 快照没有归档，仍阻止删除。已归档版本不阻止。409 的 `detail.tasks` 是任务 `id` 与 `name`。响应里没有密码或私钥。
+
+| # | 操作 | 期望 |
+|---|---|---|
+| 1 | 建数据源和主机。任务只发布 bash `true`（config 里没有这两个键）。`DELETE` 两者 | 204，正文为空。列表里没有它们。再删为 404 |
+| 2 | 发布：`sql_execute` 的 `data_source` 用名字；`python` 的 `data_source` 用名字；`ssh` 的 `data_source` 用 id 字符串。`DELETE` 该数据源 | 409。`detail.message` 为 `connection is referenced by tasks`。`detail.tasks` 含这些任务的 `id` 与 `name`。行还在 |
+| 3 | 发布：bash 的 `host`、timedelta 的嵌套 `options.host`、`sql_execute` 的 `host`。`DELETE` 该主机 | 409，`tasks` 列出这些任务 |
+| 4 | 另建数据源。唯一引用是 bash 的 `command` / `cwd` / `env` 里出现它的名字，没有 `data_source` 键 | `DELETE` 为 204 |
+| 5 | 不发布，只 `POST /dags/{id}/debug`，definition 里 `host` 指向该主机 | `DELETE` 主机仍 409 |
+| 6 | 先发布一版 python，`data_source` 指向它；再发布一版 bash，不引用。归档旧版后再 `DELETE` | 归档前 409。归档后 204 |
+| 7 | 连接页删除仍被引用的行 | 英文：`Still referenced by tasks, so it cannot be deleted:` 后接 `name (id)` |
+
+```bash
+SRC=$(curl -s -X POST http://127.0.0.1:8765/data-sources \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"name":"warehouse","jdbc_url":"jdbc:sqlite::memory:","password":"s3cret-db-pass"}' \
+  | python -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+# 有版本的 config.data_source 为 "warehouse" 时：
+curl -s -o /tmp/ref.json -w '%{http_code}\n' -X DELETE "http://127.0.0.1:8765/data-sources/$SRC" \
+  -H "authorization: Bearer $TOKEN"
+# 409；detail.tasks 为 [{"id":...,"name":...}]；正文无 s3cret-db-pass
+```
+
+---
+
+### UC-17 Cancel：直接进入 cancelled ✅
+
+只允许从 `queued` 或 `running` cancel。这一次 `POST /runs/{id}/cancel` 把 Run 和可写 Attempt 写成终态 `cancelled`。没有 `cancelling`、`cancel_requested`、`try_cancel`、`cancel_failed`。worker 里的 `CancelWatch` 看到 run 不再是 `running` 之后 best-effort 停掉正在做的算子：bash / python / ssh / timedelta 对进程组发 SIGTERM；`sql_execute` 对 sqlite 连接 `interrupt()`。运行详情只在这两个状态显示 Cancel，按钮转圈只表示这次请求还没返回。
+
+| # | 操作 | 期望 |
+|---|---|---|
+| 1 | 跑 B4 的 `RunStatus` | 只有 `queued` `running` `success` `failed` `cancelled` |
+| 2 | 正式 Run 仍是 `queued` 时 `POST /runs/{id}/cancel` | 200。响应里 `status` 与 Attempt 已是 `cancelled`。同任务再 trigger 为 201 |
+| 3 | 对 `success` 或 `failed` 再 cancel | 400。`detail.message` 为 `invalid transition`，`current` 是原状态，`target` 为 `cancelled`。GET 状态不变 |
+| 4 | 发布 bash：`sleep 30; echo ran > /tmp/cancel-marker`。另开 `python -m app.worker`。Attempt 变为 `running` 后立刻 cancel | 该 HTTP 响应已是 `cancelled`。worker 回到空闲。日志含 `process group killed`。`/tmp/cancel-marker` 不存在 |
+| 5 | 建 `jdbc:sqlite` 数据源。`sql_execute` 跑一条很长的递归查询，`timeout_seconds` 设 30。`running` 后 cancel | 响应已是 `cancelled`。日志含 `cancelled: sql interrupted` |
+| 6 | 打开 `/runs/{id}` | 仅 `queued` 或 `running` 有 Cancel。确认文案为英文：`The run becomes cancelled immediately. Queued work is released. Work already running stops on a best-effort basis.` |
+
+```bash
+# $RUN 为仍 queued 的正式 run
+curl -s -X POST "http://127.0.0.1:8765/runs/$RUN/cancel" \
+  -H "authorization: Bearer $TOKEN"
+# "status": "cancelled"，attempts 里也是 cancelled
+```
+
+---
+
 ## D. 今日最短通过包（约 15 分钟）
 
 1. A1 → A2 → A3  
@@ -340,6 +456,7 @@ Cancel is allowed only from `queued` or `running`. That request sets the run and
 3. UC-01、UC-02 全表、UC-03、UC-05.1–4、UC-04.1–4、UC-11.1–3、UC-12、UC-13.1  
 4. 结果记录：日期 / 机器 / 是否全绿 / 失败项编号  
 5. 记下脚手架 Clear 文案是否仍只提 running（文案债，不挡今日冒烟）
+6. 已落地 API：UC-06、UC-14、UC-15、UC-16、UC-17（需 `$TOKEN`）
 
 业务 PR 落地后按各 UC 的 🚧 行接着勾；Clear 实现必须拒 `queued`。
 
@@ -354,7 +471,12 @@ Cancel is allowed only from `queued` or `running`. That request sets the run and
 | Clear 级联 | 弹窗**默认级联下游，可选关闭** | 实现时默认勾选、可取消 |
 | Clear 确认文案 | `我知晓无自动回滚，确认` | 常量 `CLEAR_CONFIRM_TEXT` 已对齐 |
 | 设计路由 | `/tasks/[id]/design` | 已与仓一致 |
-| API | 仅 `/health`；其余 🚧 | — |
+| concurrency | 整数，默认 `1`。正式 Run 占槽；debug / try-run / dry-run 不占。满则 409 + holder | 见 UC-06 |
+| 未发布 / dry-run | 正式 trigger 400，文案允许 edit、debug、dry-run。dry-run 不执行算子，不进正式历史 | 见 UC-14 |
+| 归档 | 最新已发布版本 400，`The latest version cannot be archived.` 没有 unarchive | 见 UC-15 |
+| 删除连接 | 任意 `data_source` / `host` 键（含嵌套、任意算子）。未发布 debug 快照仍阻止；已归档版本不阻止 | 见 UC-16 |
+| Cancel | 仅 `queued`\|`running`，该请求直接 `cancelled`。`CancelWatch` best-effort 停进程组或打断 SQL | 见 UC-17 |
+| API | 上列路径已落地；`/health` 仍公开 | 登录后带 Bearer。见 README Exercise |
 | 审计 | 业务写入仍 append-only，普通写入不可 UPDATE/DELETE。仅 admin 可 `DELETE /audits/{id}` 或 `POST /audits/purge` 按截止时间归档/清理 | 非 admin 403。审计页有对应入口。见 UC-12 |
 
 *测仔 · 可执行步骤版 · 对齐 README 与前端壳文案*

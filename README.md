@@ -77,7 +77,7 @@ That claim is the worker job-claim lock. It is not the API `concurrency` lock: t
 
 An empty graph cannot be published, and a run whose graph has no nodes fails instead of staying `running`. A node with `"operator": "start"` succeeds immediately and runs first when it has no upstream. `pass_output_to_downstream` defaults to false. When the dag flag or the node flag is true, a successful node publishes log lines that start with `XCOM ` and are a JSON object. A direct downstream node reads one key with `{{ xcom.<node_id>.<key> }}` inside `command`, `code`, or `sql`. See [XCom](#xcom).
 
-Cancel while a node is running kills the bash, python, ssh, or timedelta process group. A running `sql_execute` is interrupted on a best-effort, session-level basis.
+Cancel while a node is running is best-effort via `CancelWatch`: it SIGTERMs the bash, python, ssh, or timedelta process group, and interrupts a running `sql_execute` on the sqlite connection.
 
 Claim once, execute, and exit:
 
@@ -119,7 +119,7 @@ queued → running → success | failed | cancelled
 queued → cancelled
 ```
 
-Success and failure are only reachable from `running`. Cancel is allowed only from `queued` or `running`, and that request sets the run to `cancelled`. The status set is `queued`, `running`, `success`, `failed`, and `cancelled`. `cancelling`, `cancel_requested`, `try_cancel`, and `cancel_failed` are not statuses. Cancel from `queued` releases a concurrency slot the worker has not claimed. Cancel from `running` is the same direct transition; the executor notices the run is no longer `running` and stops in-flight work on a best-effort basis by killing the operator process group. The run-detail Cancel button is shown only while the status is `queued` or `running`. Its loading spinner tracks that HTTP request.
+Success and failure are only reachable from `running`. Cancel is allowed only from `queued` or `running`, and that request sets the run to `cancelled`. The status set is `queued`, `running`, `success`, `failed`, and `cancelled`. `cancelling`, `cancel_requested`, `try_cancel`, and `cancel_failed` are not statuses. Cancel from `queued` releases a concurrency slot the worker has not claimed. Cancel from `running` is the same direct transition. `CancelWatch` notices the run is no longer `running` and stops in-flight work on a best-effort basis: SIGTERM to the operator process group for bash, python, ssh, and timedelta, and `interrupt()` on the sqlite connection for `sql_execute`. The run-detail Cancel button is shown only while the status is `queued` or `running`. Its loading spinner tracks that HTTP request.
 
 `concurrency` on a task is the maximum number of simultaneous formal runs. New tasks default to `1`. `POST /dags/{id}/trigger` takes a SQLite `BEGIN IMMEDIATE` transaction. When queued or running formal runs already reach that limit, the handler commits an append-only audit row `trigger_rejected` (`reason` is `concurrency`) and responds `409`:
 
