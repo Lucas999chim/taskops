@@ -60,7 +60,9 @@ from app.schemas import (
     DryRunCreate,
     TryRunCreate,
     DataSourceCreate,
+    DataSourceUpdate,
     HostCreate,
+    HostUpdate,
     AuditPurgeCreate,
     RoleMappingCreate,
     ScheduleWrite,
@@ -417,6 +419,7 @@ def create_data_source(
         username=body.username,
         password_ref=None,
         password_ciphertext=encrypt_secret(body.password) if body.password else None,
+        extra=body.extra,
     )
     session.add(row)
     try:
@@ -439,6 +442,7 @@ def create_host(body: HostCreate, request: Request, session: Session = Depends(g
         credential_ref=None,
         password_ciphertext=encrypt_secret(password) if password else None,
         private_key_ciphertext=encrypt_secret(private_key) if private_key else None,
+        extra=body.extra,
     )
     session.add(row)
     try:
@@ -460,6 +464,80 @@ def list_data_sources(request: Request, session: Session = Depends(get_db)) -> l
     require(request, "read_connections")
     rows = session.scalars(select(DataSource).order_by(DataSource.id.asc())).all()
     return [data_source_payload(row) for row in rows]
+
+
+@router.patch("/data-sources/{source_id}")
+def update_data_source(
+    source_id: int,
+    body: DataSourceUpdate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    require(request, "write_connections")
+    row = session.get(DataSource, source_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="data source not found")
+    fields = body.model_fields_set
+    if "name" in fields:
+        if body.name is None:
+            raise HTTPException(status_code=422, detail="name is required")
+        row.name = body.name
+    if "jdbc_url" in fields:
+        if body.jdbc_url is None:
+            raise HTTPException(status_code=422, detail="jdbc_url is required")
+        row.jdbc_url = body.jdbc_url
+    if "driver" in fields:
+        row.driver = _empty_as_none(body.driver)
+    if "username" in fields:
+        row.username = _empty_as_none(body.username)
+    if "password" in fields:
+        row.password_ciphertext = encrypt_secret(body.password) if body.password else None
+    if "extra" in fields:
+        row.extra = body.extra
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="data source name already exists") from None
+    return data_source_payload(row)
+
+
+@router.patch("/hosts/{host_id}")
+def update_host(
+    host_id: int,
+    body: HostUpdate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    require(request, "write_connections")
+    row = session.get(Host, host_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="host not found")
+    fields = body.model_fields_set
+    if "name" in fields:
+        if body.name is None:
+            raise HTTPException(status_code=422, detail="name is required")
+        row.name = body.name
+    if "hostname" in fields:
+        if body.hostname is None:
+            raise HTTPException(status_code=422, detail="hostname is required")
+        row.hostname = body.hostname
+    if "port" in fields:
+        if body.port is None:
+            raise HTTPException(status_code=422, detail="port is required")
+        row.port = body.port
+    if "username" in fields:
+        row.username = _empty_as_none(body.username)
+    if "password" in fields:
+        row.password_ciphertext = encrypt_secret(body.password) if body.password else None
+    if "private_key" in fields:
+        row.private_key_ciphertext = encrypt_secret(body.private_key) if body.private_key else None
+    if "extra" in fields:
+        row.extra = body.extra
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="host name already exists") from None
+    return host_payload(row)
 
 
 @router.post("/data-sources/{source_id}/test")
@@ -512,6 +590,12 @@ def delete_host(
     if row is None:
         raise HTTPException(status_code=404, detail="host not found")
     _delete_connection(session, row, kind="host")
+
+
+def _empty_as_none(value: str | None) -> str | None:
+    if value is None or value == "":
+        return None
+    return value
 
 
 def _delete_connection(session: Session, row: DataSource | Host, *, kind: ConnectionKind) -> None:

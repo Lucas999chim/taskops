@@ -3,13 +3,30 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, Field, field_validator
 
 from app.models.dag import DEFAULT_CONCURRENCY, DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM
 from app.models.run import CLEAR_CASCADE_DEFAULT
+from app.services.connection_extra import validate_connection_extra
 from app.services.jdbc_url import require_jdbc_url
+
+
+def _parse_extra(kind: Literal["data_source", "host"]):
+    def parse(value: object) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        return validate_connection_extra(value, kind=kind)
+
+    return parse
+
+
+DataSourceExtra = Annotated[
+    dict[str, Any] | None,
+    BeforeValidator(_parse_extra("data_source")),
+]
+HostExtra = Annotated[dict[str, Any] | None, BeforeValidator(_parse_extra("host"))]
 
 
 class DagCreate(BaseModel):
@@ -74,10 +91,29 @@ class DataSourceCreate(BaseModel):
     username: str | None = Field(default=None, max_length=255)
     # Accepted on write, encrypted before insert, never returned.
     password: str | None = Field(default=None, max_length=1024)
+    extra: DataSourceExtra = None
 
     @field_validator("jdbc_url")
     @classmethod
     def check_jdbc_url(cls, value: str) -> str:
+        return require_jdbc_url(value)
+
+
+class DataSourceUpdate(BaseModel):
+    """Partial update. Omitted fields stay as they are. ``extra: null`` clears it."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    jdbc_url: str | None = Field(default=None, min_length=1, max_length=1024)
+    driver: str | None = Field(default=None, max_length=255)
+    username: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, max_length=1024)
+    extra: DataSourceExtra = None
+
+    @field_validator("jdbc_url")
+    @classmethod
+    def check_jdbc_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         return require_jdbc_url(value)
 
 
@@ -89,6 +125,19 @@ class HostCreate(BaseModel):
     # Accepted on write, encrypted before insert, never returned.
     password: str | None = Field(default=None, max_length=8192)
     private_key: str | None = Field(default=None, max_length=65536)
+    extra: HostExtra = None
+
+
+class HostUpdate(BaseModel):
+    """Partial update. Omitted fields stay as they are. ``extra: null`` clears it."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    hostname: str | None = Field(default=None, min_length=1, max_length=255)
+    port: int | None = Field(default=None, ge=1, le=65535)
+    username: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, max_length=8192)
+    private_key: str | None = Field(default=None, max_length=65536)
+    extra: HostExtra = None
 
 
 class LoginCreate(BaseModel):
