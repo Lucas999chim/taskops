@@ -12,12 +12,14 @@ attempt log as a key/value dict for this run only. A direct child reads one
 key with ``{{ xcom.<node_id>.<key> }}`` in ``command``, ``code``, or ``sql``.
 Stdout is not copied into env or stdin. Clear does not read the flag.
 
-bash, sql_execute, ssh, python, and timedelta run. Python is inline
-source only. ssh uses a host launch from ``app.services.credentials`` and
-does not read the plaintext secret. timedelta waits for ``config.seconds``
-in its own process group. A ``start`` node succeeds immediately and, when it
-has no upstream, runs before the other roots. A graph with no nodes fails
-instead of staying running.
+bash, sql_execute, ssh, python, timedelta, and branch run. Python is
+inline source only. ssh uses a host launch from ``app.services.credentials``
+and does not read the plaintext secret. timedelta waits for
+``config.seconds`` in its own process group. branch compares one upstream
+pass_output field with a literal and then runs only the matching ``true`` or
+``false`` edge. A ``start`` node succeeds immediately and, when it has no
+upstream, runs before the other roots. A graph with no nodes fails instead
+of staying running.
 
 A dry-run uses the same order and only checks config and connection
 resolution. It does not start bash, python, ssh, sql, or timedelta.
@@ -50,7 +52,7 @@ from app.services.credentials import (
 )
 from app.services.sql_driver import SqlDriverError
 from app.services.dry_run import check_node, graph_reason
-from app.services.graph import START_OPERATOR, start_node_id
+from app.services.graph import START_OPERATOR, reachable_node_ids, start_node_id
 from app.services.lifecycle import (
     as_status,
     load_attempts,
@@ -60,6 +62,7 @@ from app.services.lifecycle import (
 )
 from app.services.logs import append_log, attempt_log_file
 from app.services.operators.bash import run_bash
+from app.services.operators.branch import run_branch
 from app.services.operators.log_text import failed_message, started_message
 from app.services.operators.python import run_python
 from app.services.operators.ssh import run_ssh
@@ -67,11 +70,11 @@ from app.services.operators.sql_execute import run_sql_execute
 from app.services.operators.timedelta import run_timedelta
 from app.services.operators.types import OperatorOutcome
 from app.services.secrets import CredentialError
-from app.services.xcom import XcomError, parse_xcom_log, render_templates
+from app.services.xcom import XcomError, parse_xcom_log, parse_xcom_typed, render_templates
 
 logger = logging.getLogger("task_orchestrator.worker")
 
-EXECUTABLE = frozenset({"bash", "sql_execute", "ssh", "python", "timedelta"})
+EXECUTABLE = frozenset({"bash", "sql_execute", "ssh", "python", "timedelta", "branch"})
 _PYTHON_FILE_KEYS = ("path", "file", "script", "script_path", "filename")
 
 
@@ -162,8 +165,23 @@ def _execute(run_id: int) -> str:
     beat = Heartbeat(run_id, owner)
     watch = CancelWatch(run_id)
     xcom: dict[str, dict[str, str]] = {}
+    typed: dict[str, dict[str, object]] = {}
+    decisions: dict[str, str] = {}
     try:
         for index, item in enumerate(existing):
+            live = reachable_node_ids(definition, decisions)
+            if live is not None and item.node_id not in live:
+                _move(item.id, RunStatus.CANCELLED)
+                released = _unowned_status(
+                    run_id,
+                    owner,
+                    [later.id for later in existing[index:]],
+                    node_id=item.node_id,
+                    when="before",
+                )
+                if released is not None:
+                    return released
+                continue
             pending = [later.id for later in existing[index:]]
             released = _unowned_status(run_id, owner, pending, node_id=item.node_id, when="before")
             if released is not None:
@@ -188,9 +206,11 @@ def _execute(run_id: int) -> str:
                 dag_id=dag_id,
                 item=item,
                 node=node,
+                definition=definition,
                 dag_pass=dag_pass,
                 watch=watch,
                 xcom=xcom,
+                typed=typed,
                 parents=_direct_parents(definition, item.node_id),
                 dry_run=dry_run,
             )
@@ -223,6 +243,8 @@ def _execute(run_id: int) -> str:
                     return released
                 _cancel_ids(later)
                 return RunStatus.CANCELLED.value
+            if outcome.selected_edge in {"true", "false"}:
+                decisions[item.node_id] = outcome.selected_edge
         logger.info("run %s operators succeeded", run_id)
         return _finish(run_id, RunStatus.SUCCESS, {})
     finally:
@@ -236,15 +258,18 @@ def _run_node(
     dag_id: int,
     item: _NodeAttempt,
     node: dict,
+    definition: object,
     dag_pass: bool,
     watch: CancelWatch,
     xcom: dict[str, dict[str, str]],
+    typed: dict[str, dict[str, object]],
     parents: set[str],
     dry_run: bool = False,
 ) -> OperatorOutcome:
     log_path = attempt_log_file(dag_id, run_id, item.id)
+    outgoing = _outgoing_labels(definition, item.node_id)
     if dry_run:
-        return check_node(node, parents=parents, log_path=log_path)
+        return check_node(node, parents=parents, log_path=log_path, outgoing=outgoing)
     operator = node.get("operator")
     if operator == START_OPERATOR:
         append_log(log_path, started_message("start"), level="INFO")
@@ -277,7 +302,7 @@ def _run_node(
             cwd=cwd if isinstance(cwd, str) else None,
             extra_env=env,
         )
-        return _publish(log_path, item.node_id, requested, xcom, outcome)
+        return _publish(log_path, item.node_id, requested, xcom, typed, outcome)
     if operator == "python":
         if any(key in config for key in _PYTHON_FILE_KEYS):
             return _operator_failed(log_path, "python", "inline source only")
@@ -291,13 +316,14 @@ def _run_node(
             cwd=cwd if isinstance(cwd, str) else None,
             extra_env=env,
         )
-        return _publish(log_path, item.node_id, requested, xcom, outcome)
+        return _publish(log_path, item.node_id, requested, xcom, typed, outcome)
     if operator == "ssh":
         return _publish(
             log_path,
             item.node_id,
             requested,
             xcom,
+            typed,
             _run_ssh(config, log_path, watch, timeout),
         )
     if operator == "timedelta":
@@ -306,11 +332,27 @@ def _run_node(
             item.node_id,
             requested,
             xcom,
+            typed,
             run_timedelta(
                 seconds=config.get("seconds"),
                 log_path=log_path,
                 cancel=watch,
                 timeout_seconds=timeout,
+            ),
+        )
+    if operator == "branch":
+        return _publish(
+            log_path,
+            item.node_id,
+            requested,
+            xcom,
+            typed,
+            run_branch(
+                config=config,
+                parents=parents,
+                values=typed,
+                outgoing=outgoing,
+                log_path=log_path,
             ),
         )
     ref = config.get("data_source")
@@ -331,6 +373,7 @@ def _run_node(
             item.node_id,
             requested,
             xcom,
+            typed,
             run_sql_execute(
                 connection=connection,
                 sql=config.get("sql", ""),
@@ -348,6 +391,7 @@ def _publish(
     node_id: str,
     requested: bool,
     xcom: dict[str, dict[str, str]],
+    typed: dict[str, dict[str, object]],
     outcome: OperatorOutcome,
 ) -> OperatorOutcome:
     """After success, store this node's XCOM lines when the flag is on."""
@@ -358,10 +402,12 @@ def _publish(
         text = log_path.read_text(encoding="utf-8", errors="replace")
     try:
         pushed = parse_xcom_log(text)
+        typed_pushed = parse_xcom_typed(text)
     except XcomError as exc:
         append_log(log_path, exc.reason, level="ERROR")
         return OperatorOutcome("failed", exc.reason)
     xcom[node_id] = pushed
+    typed[node_id] = typed_pushed
     if pushed:
         append_log(log_path, "xcom pushed " + ",".join(sorted(pushed)), level="INFO")
     else:
@@ -415,6 +461,19 @@ def _note_empty(run_id: int, dag_id: int) -> None:
                 "empty graph: no nodes to run",
                 level="ERROR",
             )
+
+
+def _outgoing_labels(definition: object, node_id: str) -> list[object]:
+    if not isinstance(definition, dict):
+        return []
+    raw = definition.get("edges", [])
+    if not isinstance(raw, list):
+        return []
+    labels: list[object] = []
+    for edge in raw:
+        if isinstance(edge, dict) and edge.get("source") == node_id:
+            labels.append(edge.get("label"))
+    return labels
 
 
 def _direct_parents(definition: object, node_id: str) -> set[str]:

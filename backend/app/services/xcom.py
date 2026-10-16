@@ -30,8 +30,27 @@ class XcomError(Exception):
 
 
 def parse_xcom_log(text: str) -> dict[str, str]:
-    """Collect XCOM object lines. Other lines are ignored."""
-    pushed: dict[str, str] = {}
+    """Collect XCOM object lines as strings. Other lines are ignored."""
+    rendered: dict[str, str] = {}
+    for key, value in _collect_xcom(text).items():
+        text_value = _value(value)
+        if text_value is None:
+            raise XcomError(f"xcom value must be a string: {key}")
+        rendered[key] = text_value
+    return rendered
+
+
+def parse_xcom_typed(text: str) -> dict[str, object]:
+    """Same lines as ``parse_xcom_log``, keeping JSON bool, number, and string.
+
+    Template substitution still uses the string form. Branch comparison uses
+    this form so ``true`` stays a bool and ``1`` stays a number.
+    """
+    return _collect_xcom(text)
+
+
+def _collect_xcom(text: str) -> dict[str, object]:
+    pushed: dict[str, object] = {}
     for raw in text.splitlines():
         line = log_message(raw.strip()).strip()
         if not line.startswith("XCOM "):
@@ -51,7 +70,7 @@ def parse_xcom_log(text: str) -> dict[str, str]:
                 raise XcomError(f"xcom value must be a string: {key}")
             if len(rendered) > _MAX_VALUE:
                 raise XcomError(f"xcom value is too large: {key}")
-            pushed[key] = rendered
+            pushed[key] = value
             if len(pushed) > _MAX_KEYS:
                 raise XcomError("xcom has too many keys")
     return pushed

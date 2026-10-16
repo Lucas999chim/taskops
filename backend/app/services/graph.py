@@ -1,16 +1,22 @@
 """Shape checks for publish, debug, try-run, dry-run, and execution.
 
-``start`` is not one of the five operators. A start node succeeds immediately
-so a run can begin there. A definition with no other nodes is an empty graph.
-Try-run keeps one operator node and drops every edge. The start node is refused.
+``start`` is not an operator. A start node succeeds immediately so a run can
+begin there. A definition with no other nodes is an empty graph. Try-run
+keeps one operator node and drops every edge. The start node is refused.
+
+A ``branch`` node publishes with exactly two outgoing edges, labeled ``true``
+and ``false``. Execution walks only the label selected by that node.
 """
 
 from __future__ import annotations
+
+from collections.abc import Mapping
 
 from app.errors import StartNodeTryRun, TryNodeMissing, TryNodeNotOperator
 from app.models.dag_version import OPERATORS
 
 START_OPERATOR = "start"
+BRANCH_OPERATOR = "branch"
 
 
 def is_empty_graph(definition: object) -> bool:
@@ -47,6 +53,90 @@ def isolate_operator_node(definition: object, node_id: str) -> dict:
             raise TryNodeNotOperator(node_id)
         return {"nodes": [dict(node)], "edges": []}
     raise TryNodeMissing(node_id)
+
+
+def branch_edge_error(definition: object) -> str | None:
+    """Refuse a branch node whose outgoing labels are not exactly true and false."""
+    if not isinstance(definition, dict):
+        return None
+    raw_nodes = definition.get("nodes")
+    raw_edges = definition.get("edges")
+    if not isinstance(raw_nodes, list) or not isinstance(raw_edges, list):
+        return None
+    for node in raw_nodes:
+        if not isinstance(node, dict) or node.get("operator") != BRANCH_OPERATOR:
+            continue
+        node_id = node.get("id")
+        if not isinstance(node_id, str) or node_id == "":
+            continue
+        labels: list[object] = []
+        for edge in raw_edges:
+            if isinstance(edge, dict) and edge.get("source") == node_id:
+                labels.append(edge.get("label"))
+        if (
+            len(labels) == 2
+            and labels[0] in ("true", "false")
+            and labels[1] in ("true", "false")
+            and labels[0] != labels[1]
+        ):
+            continue
+        return f"{node_id}: branch requires outgoing edges labeled true and false"
+    return None
+
+
+def reachable_node_ids(definition: object, decisions: Mapping[str, str]) -> set[str] | None:
+    """Nodes reachable from roots when each decided branch follows one label.
+
+    A branch that has not run yet still exposes both outgoing edges. A decided
+    branch exposes only the edge whose label equals that decision. Other
+    operators expose every outgoing edge. Returns None when the graph cannot
+    be read.
+    """
+    if not isinstance(definition, dict):
+        return None
+    raw_nodes = definition.get("nodes")
+    raw_edges = definition.get("edges")
+    if not isinstance(raw_nodes, list) or not isinstance(raw_edges, list):
+        return None
+    operators: dict[str, str] = {}
+    order: list[str] = []
+    for node in raw_nodes:
+        if not isinstance(node, dict):
+            return None
+        node_id = node.get("id")
+        if not isinstance(node_id, str) or node_id == "":
+            return None
+        operator = node.get("operator")
+        operators[node_id] = operator if isinstance(operator, str) else ""
+        order.append(node_id)
+    outgoing: dict[str, list[tuple[str, str | None]]] = {node_id: [] for node_id in order}
+    indegree = {node_id: 0 for node_id in order}
+    for edge in raw_edges:
+        if not isinstance(edge, dict):
+            return None
+        source = edge.get("source")
+        target = edge.get("target")
+        if not isinstance(source, str) or not isinstance(target, str):
+            return None
+        if source not in outgoing or target not in indegree:
+            return None
+        label = edge.get("label")
+        outgoing[source].append((target, label if isinstance(label, str) else None))
+        indegree[target] += 1
+    seen: set[str] = set()
+    stack = [node_id for node_id in order if indegree[node_id] == 0]
+    while stack:
+        name = stack.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        chosen = decisions.get(name) if operators.get(name) == BRANCH_OPERATOR else None
+        for target, label in outgoing[name]:
+            if chosen is not None and label != chosen:
+                continue
+            if target not in seen:
+                stack.append(target)
+    return seen
 
 
 def start_node_id(definition: object) -> str | None:

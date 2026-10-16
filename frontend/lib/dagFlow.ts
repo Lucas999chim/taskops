@@ -39,6 +39,7 @@ export function flowFromDefinition(raw: unknown): { nodes: OperatorFlowNode[]; e
       id: edgeId(edge.source, edge.target),
       source: edge.source,
       target: edge.target,
+      ...labeledEdgeProps(edge.label),
     })),
   };
 }
@@ -71,7 +72,12 @@ export function definitionFromFlow(nodes: OperatorFlowNode[], edges: Edge[]): Da
     })),
     edges: edges
       .filter((edge) => edge.source && edge.target)
-      .map((edge) => ({ source: edge.source, target: edge.target })),
+      .map((edge) => {
+        const label = edgeLabel(edge);
+        return label
+          ? { source: edge.source, target: edge.target, label }
+          : { source: edge.source, target: edge.target };
+      }),
   });
 }
 
@@ -86,11 +92,51 @@ export function nextNodeId(nodes: OperatorFlowNode[]): string {
   return `n${index}`;
 }
 
-export function canConnect(edges: Edge[], source: string | null, target: string | null): boolean {
+export function canConnect(
+  nodes: OperatorFlowNode[],
+  edges: Edge[],
+  source: string | null,
+  target: string | null,
+  sourceHandle?: string | null,
+): boolean {
   if (!source || !target || source === target) return false;
   if (edges.some((edge) => edge.source === source && edge.target === target)) return false;
+  const sourceNode = nodes.find((node) => node.id === source);
+  if (sourceNode?.data.operator === "branch") {
+    if (sourceHandle !== "true" && sourceHandle !== "false") return false;
+    const used = edges.filter((edge) => edge.source === source).map((edge) => edgeLabel(edge));
+    if (used.includes(sourceHandle) || used.length >= 2) return false;
+  }
   const existing: DagEdge[] = edges.map((edge) => ({ source: edge.source, target: edge.target }));
   return !wouldCycle(existing, { source, target });
+}
+
+export function edgeLabel(edge: Edge): "true" | "false" | undefined {
+  return branchHandle(edge.label) ?? branchHandle(edge.sourceHandle);
+}
+
+function branchHandle(value: unknown): "true" | "false" | undefined {
+  if (value === "true" || value === "false") return value;
+  return undefined;
+}
+
+export function labeledEdgeProps(label: "true" | "false" | undefined): {
+  label?: "true" | "false";
+  sourceHandle?: "true" | "false";
+  labelStyle?: { fill: string; fontWeight: number; fontSize: number };
+  labelBgStyle?: { fill: string };
+  labelBgPadding?: [number, number];
+  labelBgBorderRadius?: number;
+} {
+  if (!label) return {};
+  return {
+    label,
+    sourceHandle: label,
+    labelStyle: { fill: "#374151", fontWeight: 600, fontSize: 12 },
+    labelBgStyle: { fill: "#ffffff" },
+    labelBgPadding: [4, 2],
+    labelBgBorderRadius: 4,
+  };
 }
 
 export function edgeId(source: string, target: string): string {

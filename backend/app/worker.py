@@ -1,9 +1,10 @@
 """Worker loop. Separate process, no Celery.
 
 Each poll claims at most one queued run and moves it to running, then executes
-``bash``, ``sql_execute``, ``ssh``, ``python``, and ``timedelta`` attempts in
-topological order. A start node succeeds immediately. A graph with no nodes
-fails instead of staying running.
+``bash``, ``sql_execute``, ``ssh``, ``python``, ``timedelta``, and ``branch``
+attempts in topological order. A branch node runs only the outgoing edge
+labeled ``true`` or ``false`` that matches its comparison. A start node
+succeeds immediately. A graph with no nodes fails instead of staying running.
 
 The claim lock is ``app.services.job_claim``. It is not the API concurrency
 trigger lock: this process does not return 409 and does not write

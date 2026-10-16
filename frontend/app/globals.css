@@ -22,6 +22,7 @@ body {
 }
 
 .operator-node {
+  position: relative;
   min-width: 164px;
   max-width: 220px;
   padding: 7px 10px 8px;
@@ -29,6 +30,21 @@ body {
   background: #ffffff;
   border: 1px solid #e5e7eb;
   box-shadow: none;
+}
+
+.operator-node.is-branch {
+  min-height: 76px;
+  padding-right: 40px;
+}
+
+.operator-node__port {
+  position: absolute;
+  right: 14px;
+  transform: translateY(-50%);
+  font-size: 10px;
+  line-height: 12px;
+  color: #6b7280;
+  pointer-events: none;
 }
 
 .operator-node.is-start {
