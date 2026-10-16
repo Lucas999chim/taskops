@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import subprocess
 import sys
 from typing import cast
@@ -18,7 +17,7 @@ from app.services.logs import (
     logged_stdout,
     read_log_slice,
 )
-from app.services.operators.sql_execute import _log_result, format_sql_table
+from app.services.operators.sql_execute import _log_result
 
 
 def _attempt(client) -> tuple[int, int, int]:
@@ -116,41 +115,31 @@ def test_logged_stdout_prefixes_child_lines(tmp_path):
     ]
 
 
-def test_format_sql_table_aligns_columns():
-    text = format_sql_table(["n", "name"], [(1, "a"), (20, None)])
-    assert text.splitlines() == [
-        "+----+------+",
-        "| n  | name |",
-        "+----+------+",
-        "| 1  | a    |",
-        "| 20 | NULL |",
-        "+----+------+",
-    ]
-
-
-def test_sql_result_log_warns_when_more_rows_exist(tmp_path):
+def test_sql_result_log_counts_rows_without_dumping_cells(tmp_path):
     path = tmp_path / "rows.log"
+    secret = "cell-must-not-be-logged"
 
     class _Cursor:
-        description = [("n",)]
-        rowcount = 21
+        description = [("n",), ("label",)]
+        rowcount = -1
 
         def __init__(self) -> None:
-            self._rows = [(index,) for index in range(21)]
+            self._rows = [(index, secret) for index in range(21)]
 
-        def fetchmany(self, count: int) -> list[tuple[int]]:
+        def fetchmany(self, count: int) -> list[tuple[int, str]]:
             batch = self._rows[:count]
             del self._rows[:count]
             return batch
 
     _log_result(path, _Cursor())
-    lines = path.read_text(encoding="utf-8").splitlines()
+    text = path.read_text(encoding="utf-8")
+    lines = text.splitlines()
     messages = [log_message(line) for line in lines]
-    assert any(re.fullmatch(r"\|\s*0\s*\|", message) for message in messages)
-    assert any(re.fullmatch(r"\|\s*19\s*\|", message) for message in messages)
-    assert not any(re.fullmatch(r"\|\s*20\s*\|", message) for message in messages)
-    assert "20 rows shown; more omitted" in messages
-    assert any(" WARN - 20 rows shown; more omitted" in line for line in lines)
+    assert messages == ["21 rows"]
+    assert " INFO - 21 rows" in lines[0]
+    assert secret not in text
+    assert "|" not in text
+    assert "omitted" not in text
 
 
 def test_sql_result_log_reports_rows_affected(tmp_path):
