@@ -2,7 +2,23 @@
 
 from __future__ import annotations
 
-from app.services.logs import attempt_log_file, read_log_slice
+import re
+import subprocess
+import sys
+from typing import cast
+
+import pytest
+
+from app.services.logs import (
+    LOG_PREFIX,
+    LogLevel,
+    append_log,
+    attempt_log_file,
+    log_message,
+    logged_stdout,
+    read_log_slice,
+)
+from app.services.operators.sql_execute import _log_result, format_sql_table
 
 
 def _attempt(client) -> tuple[int, int, int]:
@@ -60,6 +76,105 @@ def test_read_log_slice_continues_on_utf8_boundaries(client, monkeypatch):
     assert eof is True
     content, next_offset, eof = read_log_slice(dag_id, run_id, attempt_id, 100)
     assert (content, next_offset, eof) == ("", len(payload), True)
+
+
+def test_append_log_prefixes_timestamp_level_and_message(tmp_path):
+    path = tmp_path / "attempt.log"
+    append_log(path, "hello")
+    append_log(path, "careful", level="WARN")
+    append_log(path, "boom", level="ERROR")
+    append_log(path, "a\nb", level="DEBUG")
+    append_log(path, "\n", level="INFO")
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert [log_message(line) for line in lines] == ["hello", "careful", "boom", "a", "b", ""]
+    assert " INFO - hello" in lines[0]
+    assert " WARN - careful" in lines[1]
+    assert " ERROR - boom" in lines[2]
+    assert " DEBUG - a" in lines[3]
+    assert all(LOG_PREFIX.fullmatch(line) for line in lines)
+    assert log_message("plain old line") == "plain old line"
+    before = path.read_text(encoding="utf-8")
+    append_log(path, "")
+    assert path.read_text(encoding="utf-8") == before
+    with pytest.raises(ValueError):
+        append_log(path, "nope", level=cast(LogLevel, "TRACE"))
+
+
+def test_logged_stdout_prefixes_child_lines(tmp_path):
+    path = tmp_path / "child.log"
+    with logged_stdout(path) as handle:
+        process = subprocess.Popen(
+            [sys.executable, "-c", "print('out'); print(); print('err')"],
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+        )
+        assert process.wait(timeout=10) == 0
+    assert [log_message(line) for line in path.read_text(encoding="utf-8").splitlines()] == [
+        "out",
+        "",
+        "err",
+    ]
+
+
+def test_format_sql_table_aligns_columns():
+    text = format_sql_table(["n", "name"], [(1, "a"), (20, None)])
+    assert text.splitlines() == [
+        "+----+------+",
+        "| n  | name |",
+        "+----+------+",
+        "| 1  | a    |",
+        "| 20 | NULL |",
+        "+----+------+",
+    ]
+
+
+def test_sql_result_log_warns_when_more_rows_exist(tmp_path):
+    path = tmp_path / "rows.log"
+
+    class _Cursor:
+        description = [("n",)]
+        rowcount = 21
+
+        def __init__(self) -> None:
+            self._rows = [(index,) for index in range(21)]
+
+        def fetchmany(self, count: int) -> list[tuple[int]]:
+            batch = self._rows[:count]
+            del self._rows[:count]
+            return batch
+
+    _log_result(path, _Cursor())
+    lines = path.read_text(encoding="utf-8").splitlines()
+    messages = [log_message(line) for line in lines]
+    assert any(re.fullmatch(r"\|\s*0\s*\|", message) for message in messages)
+    assert any(re.fullmatch(r"\|\s*19\s*\|", message) for message in messages)
+    assert not any(re.fullmatch(r"\|\s*20\s*\|", message) for message in messages)
+    assert "20 rows shown; more omitted" in messages
+    assert any(" WARN - 20 rows shown; more omitted" in line for line in lines)
+
+
+def test_sql_result_log_reports_rows_affected(tmp_path):
+    path = tmp_path / "dml.log"
+
+    class _Cursor:
+        description = None
+        rowcount = 2
+
+    _log_result(path, _Cursor())
+    line = path.read_text(encoding="utf-8").splitlines()[0]
+    assert log_message(line) == "2 rows affected"
+    assert " INFO - 2 rows affected" in line
+
+
+def test_old_plain_log_still_reads(client):
+    dag_id, run_id, attempt_id = _attempt(client)
+    payload = "hello\nno prefix here\n"
+    _write(dag_id, run_id, attempt_id, payload.encode())
+    content, next_offset, eof = read_log_slice(dag_id, run_id, attempt_id, 0)
+    assert content == payload
+    assert next_offset == len(payload.encode())
+    assert eof is True
+    assert [log_message(line) for line in content.splitlines()] == ["hello", "no prefix here"]
 
 
 def test_missing_log_is_eof(client):

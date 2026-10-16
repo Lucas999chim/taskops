@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 
 from app.services.cancel_watch import CancelWatch
-from app.services.logs import append_log
+from app.services.logs import append_log, logged_stdout
 from app.services.operators.process_group import kept_env, outcome_from_exit, wait_process_group
 from app.services.operators.types import OperatorOutcome
 
@@ -25,12 +25,11 @@ def run_timedelta(
 ) -> OperatorOutcome:
     duration = _seconds(seconds)
     if duration is None:
-        append_log(log_path, "timedelta: seconds must be a number >= 0")
+        append_log(log_path, "timedelta: seconds must be a number >= 0", level="ERROR")
         return OperatorOutcome("failed", "seconds is required")
     label = _format_seconds(duration)
-    append_log(log_path, f"timedelta: wait {label}s")
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    with log_path.open("ab") as handle:
+    append_log(log_path, f"timedelta: wait {label}s", level="INFO")
+    with logged_stdout(log_path) as handle:
         try:
             process = subprocess.Popen(
                 ["sleep", label],
@@ -40,7 +39,7 @@ def run_timedelta(
                 start_new_session=True,
             )
         except OSError:
-            append_log(log_path, "timedelta: failed to start")
+            append_log(log_path, "timedelta: failed to start", level="ERROR")
             return OperatorOutcome("failed", "failed to start")
         cancel.bind_process_group(process.pid)
         code = wait_process_group(process, cancel, timeout_seconds)

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -27,13 +28,13 @@ def run_sql_execute(
     timeout_seconds: float,
 ) -> OperatorOutcome:
     if not isinstance(sql, str) or sql.strip() == "":
-        append_log(log_path, "sql_execute: sql is required")
+        append_log(log_path, "sql_execute: sql is required", level="ERROR")
         return OperatorOutcome("failed", "sql is required")
     statements = [part.strip() for part in sql.split(";") if part.strip()]
     if not statements:
-        append_log(log_path, "sql_execute: sql is required")
+        append_log(log_path, "sql_execute: sql is required", level="ERROR")
         return OperatorOutcome("failed", "sql is required")
-    append_log(log_path, sql.rstrip())
+    append_log(log_path, sql.rstrip(), level="INFO")
     if isinstance(connection, sqlite3.Connection):
         return _run_sqlite(
             connection,
@@ -78,7 +79,7 @@ def _run_sqlite(
         for statement in statements:
             if cancel.cancelled:
                 connection.rollback()
-                append_log(log_path, "cancelled: sql interrupted")
+                append_log(log_path, "cancelled: sql interrupted", level="WARN")
                 return OperatorOutcome("cancelled", "sql interrupted")
             cursor.execute(statement)
             _log_result(log_path, cursor)
@@ -86,22 +87,22 @@ def _run_sqlite(
     except sqlite3.OperationalError as exc:
         connection.rollback()
         if cancel.cancelled:
-            append_log(log_path, "cancelled: sql interrupted")
+            append_log(log_path, "cancelled: sql interrupted", level="WARN")
             return OperatorOutcome("cancelled", "sql interrupted")
         if timed_out:
-            append_log(log_path, "failed: sql timeout")
+            append_log(log_path, "failed: sql timeout", level="ERROR")
             return OperatorOutcome("failed", "timeout")
-        append_log(log_path, f"failed: {exc}")
+        append_log(log_path, f"failed: {exc}", level="ERROR")
         return OperatorOutcome("failed", "sql failed")
     except sqlite3.Error as exc:
         connection.rollback()
-        append_log(log_path, f"failed: {exc}")
+        append_log(log_path, f"failed: {exc}", level="ERROR")
         return OperatorOutcome("failed", "sql failed")
     finally:
         connection.set_progress_handler(None, 0)
     if cancel.cancelled:
         return OperatorOutcome("cancelled", "sql interrupted")
-    append_log(log_path, "ok")
+    append_log(log_path, "ok", level="INFO")
     return OperatorOutcome("success", "ok")
 
 
@@ -120,7 +121,7 @@ def _run_dbapi(
         for statement in statements:
             if cancel.cancelled:
                 _rollback(connection)
-                append_log(log_path, "cancelled: sql interrupted")
+                append_log(log_path, "cancelled: sql interrupted", level="WARN")
                 return OperatorOutcome("cancelled", "sql interrupted")
             cursor.execute(statement)
             _log_result(log_path, cursor)
@@ -128,15 +129,15 @@ def _run_dbapi(
     except Exception as exc:
         _rollback(connection)
         if cancel.cancelled:
-            append_log(log_path, "cancelled: sql interrupted")
+            append_log(log_path, "cancelled: sql interrupted", level="WARN")
             return OperatorOutcome("cancelled", "sql interrupted")
-        append_log(log_path, f"failed: {exc}")
+        append_log(log_path, f"failed: {exc}", level="ERROR")
         return OperatorOutcome("failed", "sql failed")
     finally:
         cursor.close()
     if cancel.cancelled:
         return OperatorOutcome("cancelled", "sql interrupted")
-    append_log(log_path, "ok")
+    append_log(log_path, "ok", level="INFO")
     return OperatorOutcome("success", "ok")
 
 
@@ -158,7 +159,7 @@ def _apply_statement_timeout(connection: object, cursor: object, timeout_seconds
         if module.startswith("oracledb"):
             connection.call_timeout = milliseconds
     except Exception:
-        append_log(log_path, "sql_execute: statement timeout was not applied")
+        append_log(log_path, "sql_execute: statement timeout was not applied", level="WARN")
 
 
 def _rollback(connection: object) -> None:
@@ -168,15 +169,82 @@ def _rollback(connection: object) -> None:
         return
 
 
+_MAX_CELL = 64
+_SAMPLE_ROWS = 20
+
+
+def format_sql_table(columns: Sequence[object], rows: Sequence[Sequence[object]]) -> str:
+    """Render a SELECT sample as a monospace text table.
+
+    Cells stay on one line. ``None`` is ``NULL``. A very long cell is cut so
+    the row remains readable. This is not a spreadsheet.
+    """
+    headers = [_header(name, index) for index, name in enumerate(columns)]
+    if not headers:
+        return "(no columns)"
+    body = [_cells(row, len(headers)) for row in rows]
+    widths = [len(header) for header in headers]
+    for line in body:
+        for index, cell in enumerate(line):
+            widths[index] = max(widths[index], len(cell))
+
+    def rule() -> str:
+        return "+" + "+".join("-" * (width + 2) for width in widths) + "+"
+
+    def render(cells: Sequence[str]) -> str:
+        return "| " + " | ".join(cell.ljust(widths[index]) for index, cell in enumerate(cells)) + " |"
+
+    lines = [rule(), render(headers), rule()]
+    lines.extend(render(line) for line in body)
+    lines.append(rule())
+    return "\n".join(lines)
+
+
 def _log_result(path: Path, cursor: Any) -> None:
     if cursor.description is None:
-        append_log(path, f"rowcount {cursor.rowcount}")
+        count = cursor.rowcount
+        if isinstance(count, int) and count >= 0:
+            noun = "row" if count == 1 else "rows"
+            append_log(path, f"{count} {noun} affected", level="INFO")
+        else:
+            append_log(path, "statement completed", level="INFO")
         return
-    rows = cursor.fetchmany(20)
+    rows = [tuple(row) for row in cursor.fetchmany(_SAMPLE_ROWS)]
     columns = [item[0] for item in cursor.description]
-    append_log(path, "columns " + ", ".join(columns))
-    for row in rows:
-        append_log(path, "\t".join("" if value is None else str(value) for value in row))
-    leftover = cursor.fetchmany(1)
-    if leftover:
-        append_log(path, "… more rows omitted")
+    truncated = bool(cursor.fetchmany(1))
+    append_log(path, format_sql_table(columns, rows), level="INFO")
+    shown = len(rows)
+    if truncated:
+        append_log(path, f"{shown} rows shown; more omitted", level="WARN")
+        return
+    if shown == 1:
+        append_log(path, "1 row", level="INFO")
+        return
+    append_log(path, f"{shown} rows", level="INFO")
+
+
+def _header(name: object, index: int) -> str:
+    if name is None:
+        return f"column{index + 1}"
+    text = _cell(name)
+    if text.strip() == "":
+        return f"column{index + 1}"
+    return text
+
+
+def _cells(row: Sequence[object], width: int) -> list[str]:
+    cells = [_cell(value) for value in row]
+    if len(cells) < width:
+        cells.extend([""] * (width - len(cells)))
+    elif len(cells) > width:
+        del cells[width:]
+    return cells
+
+
+def _cell(value: object) -> str:
+    if value is None:
+        return "NULL"
+    text = str(value).replace("\r\n", " ").replace("\n", " ").replace("\r", " ").replace("\t", " ")
+    if len(text) > _MAX_CELL:
+        return text[: _MAX_CELL - 1] + "…"
+    return text
