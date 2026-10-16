@@ -89,8 +89,9 @@ def test_python_runs_inline_in_a_separate_interpreter(client, tmp_path):
     assert pid_text == sid_text
     content = client.get(f"/runs/{run_id}/attempts/{attempt['id']}/log").json()["content"]
     assert "py-ok" in content
-    assert "inline interpreter" in content
-    assert "exit 0" in content
+    assert "started python" in content
+    assert "running python: inline interpreter" in content
+    assert "python exited with code 0: inline interpreter" in content
 
 
 def test_python_rejects_a_file_and_a_failure_cancels_downstream(client, tmp_path):
@@ -193,7 +194,7 @@ def test_python_cancel_kills_the_process_group(client, tmp_path):
     assert row["status"] == "cancelled"
     assert row["operator"] == "python"
     log = client.get(f"/runs/{run_id}/attempts/{row['id']}/log").json()["content"]
-    assert "process group killed" in log
+    assert "cancelled python" in log
     deadline = time.monotonic() + 2
     while time.monotonic() < deadline and _alive(child_pid):
         time.sleep(0.05)
@@ -279,7 +280,8 @@ def test_ssh_uses_host_key_and_hides_it(client, tmp_path):
         log = client.get(f"/runs/{run_id}/attempts/{by_node['remote']['id']}/log").json()
         assert log["log_path"] == f"logs/{dag_id}/{run_id}/{by_node['remote']['id']}.log"
         assert "ssh-ok" in log["content"]
-        assert "exit 0" in log["content"]
+        assert "started ssh" in log["content"]
+        assert "ssh exited with code 0" in log["content"]
         assert server.private_key not in log["content"]
         assert "unused-secret" not in log["content"]
 
@@ -314,7 +316,7 @@ def test_ssh_failure_cancels_downstream(client, tmp_path):
         assert by_node["later"]["status"] == "cancelled"
         assert marker.exists() is False
         log = client.get(f"/runs/{run_id}/attempts/{by_node['bad']['id']}/log").json()["content"]
-        assert "exit 5" in log
+        assert "ssh exited with code 5" in log
         assert server.private_key not in log
 
 
@@ -362,7 +364,7 @@ def test_ssh_cancel_kills_the_process_group(client, tmp_path):
         row = next(item for item in body["attempts"] if item["node_id"] == "sleep")
         assert row["status"] == "cancelled"
         log = client.get(f"/runs/{run_id}/attempts/{row['id']}/log").json()["content"]
-        assert "process group killed" in log
+        assert "cancelled ssh" in log
         assert marker.exists() is False
         assert server.private_key not in log
 

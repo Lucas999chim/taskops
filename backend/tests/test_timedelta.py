@@ -55,8 +55,9 @@ def test_timedelta_waits_then_downstream_runs(client, tmp_path):
     assert marker.read_text(encoding="utf-8").strip() == "ran"
     log = client.get(f"/runs/{run_id}/attempts/{by_node['wait']['id']}/log").json()
     assert log["log_path"] == by_node["wait"]["log_path"]
-    assert "timedelta: wait 0.4s" in log["content"]
-    assert "exit 0" in log["content"]
+    assert "started timedelta" in log["content"]
+    assert "running timedelta: wait 0.4s" in log["content"]
+    assert "timedelta exited with code 0: wait 0.4s" in log["content"]
 
 
 def test_timedelta_cancel_kills_the_process_group(client, tmp_path):
@@ -110,7 +111,7 @@ def test_timedelta_cancel_kills_the_process_group(client, tmp_path):
     assert by_node["later"]["status"] == "cancelled"
     assert marker.exists() is False
     log = client.get(f"/runs/{run_id}/attempts/{by_node['wait']['id']}/log").json()["content"]
-    assert "process group killed" in log
+    assert "cancelled timedelta" in log
 
 
 def test_timedelta_timeout_kills_the_wait(client, tmp_path):

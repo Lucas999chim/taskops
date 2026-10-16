@@ -13,6 +13,7 @@ from typing import BinaryIO, Protocol
 
 from app.services.cancel_watch import CancelWatch
 from app.services.logs import append_log, logged_stdout
+from app.services.operators.log_text import failed_message, running_message, started_message
 from app.services.operators.process_group import outcome_from_exit, wait_process_group
 from app.services.operators.types import OperatorOutcome
 
@@ -35,21 +36,22 @@ def run_ssh(
     cancel: CancelWatch,
     timeout_seconds: float,
 ) -> OperatorOutcome:
+    append_log(log_path, started_message("ssh"), level="INFO")
     if not isinstance(command, str) or command.strip() == "":
-        append_log(log_path, "ssh: command is required", level="ERROR")
+        append_log(log_path, failed_message("ssh", "command is required"), level="ERROR")
         return OperatorOutcome("failed", "command is required")
     who = launch.username or ""
     target = f"{who}@{launch.hostname}" if who else launch.hostname
-    append_log(log_path, f"ssh {target}:{launch.port}", level="INFO")
+    append_log(log_path, f"connecting ssh: {target}:{launch.port}", level="INFO")
     if launch.extra_note:
         append_log(log_path, launch.extra_note, level="INFO")
-    append_log(log_path, "\n".join(f"$ {line}" for line in command.splitlines() or [""]), level="INFO")
+    append_log(log_path, running_message("ssh", command), level="INFO")
     with logged_stdout(log_path) as handle:
         try:
             process = launch.start(command, handle)
         except OSError:
-            append_log(log_path, "ssh: failed to start", level="ERROR")
+            append_log(log_path, failed_message("ssh", "failed to start"), level="ERROR")
             return OperatorOutcome("failed", "failed to start")
         cancel.bind_process_group(process.pid)
         code = wait_process_group(process, cancel, timeout_seconds)
-    return outcome_from_exit(log_path, code, cancel)
+    return outcome_from_exit(log_path, code, cancel, operator="ssh", detail=command)

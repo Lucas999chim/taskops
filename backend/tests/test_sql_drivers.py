@@ -268,7 +268,9 @@ def test_mysql_postgresql_and_oracle_can_probe_and_run_sql(client, monkeypatch):
         if case["stored_driver"] == "oracle":
             assert isinstance(kwargs["ssl_context"], ssl.SSLContext)
         log = _run_sql(client, case["name"], "SELECT 1")
-        assert "ok" in log
+        assert "started sql_execute" in log
+        assert "running sql_execute: SELECT 1" in log
+        assert "SELECT returned 1 row" in log
         assert connections[-1].committed is True
         assert "SELECT 1" in connections[-1].statements
 
