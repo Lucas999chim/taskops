@@ -61,11 +61,14 @@ def test_invalid_jdbc_url_is_rejected_and_sqlite_can_be_saved(client, tmp_path):
 
     other = client.post(
         "/data-sources",
-        json={"name": "pg", "jdbc_url": "jdbc:postgresql://db.example/app", "password": "s3cret-db-pass"},
+        json={"name": "pg", "jdbc_url": "jdbc:sqlserver://db.example/app", "password": "s3cret-db-pass"},
     )
     assert other.status_code == 201, other.text
     skipped = client.post(f"/data-sources/{other.json()['id']}/test")
-    assert skipped.json() == {"ok": False, "error": "only jdbc:sqlite URLs can be tested"}
+    assert skipped.json() == {
+        "ok": False,
+        "error": 'JDBC subprotocol "sqlserver" is not supported. Choose sqlite, MySQL, PostgreSQL, or Oracle.',
+    }
     assert "s3cret-db-pass" not in skipped.text
     assert client.post("/data-sources/999999/test").status_code == 404
 
