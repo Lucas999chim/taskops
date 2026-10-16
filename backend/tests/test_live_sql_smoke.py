@@ -24,6 +24,7 @@ import pymysql
 import pytest
 
 from app.services import sql_driver
+from app.services.logs import log_message
 from app.worker import poll_once
 
 _OFF = {"0", "false", "no", "off"}
@@ -190,9 +191,11 @@ def _run_select_one(client, source_name: str, password: str) -> str:
     log = client.get(f"/runs/{run_id}/attempts/{attempt['id']}/log").json()["content"]
     if password:
         assert password not in log
-    assert "SELECT 1" in log
-    assert any(line == "1" for line in log.splitlines()), log
-    assert "ok" in log.splitlines()
+    messages = [log_message(line) for line in log.splitlines()]
+    assert "SELECT 1" in messages
+    assert "ok" in messages
+    assert "1 row" in messages
+    assert not any("|" in message or message.startswith("+") for message in messages), log
     return log
 
 

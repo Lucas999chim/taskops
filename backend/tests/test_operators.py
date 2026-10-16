@@ -14,6 +14,7 @@ from app.models.attempt import Attempt
 from app.models.data_source import DataSource
 from app.models.run import RunStatus
 from app.services.job_claim import claim_next_job
+from app.services.logs import log_message
 from app.services.lifecycle import set_attempt_status, transition_run
 from app.services.operators import sql_execute as sql_execute_module
 from app.worker import poll_once
@@ -107,8 +108,10 @@ def test_bash_stderr_is_in_the_attempt_log(client):
     body = client.get(f"/runs/{run_id}").json()
     attempt = next(row for row in body["attempts"] if row["node_id"] == "only")
     content = client.get(f"/runs/{run_id}/attempts/{attempt['id']}/log").json()["content"]
-    assert "out" in content
-    assert "err" in content
+    messages = [log_message(line) for line in content.splitlines()]
+    assert "out" in messages
+    assert "err" in messages
+    assert any(log_message(line) == "out" and line != "out" for line in content.splitlines())
 
 
 def test_bash_failure_cancels_downstream(client, tmp_path):
@@ -258,7 +261,11 @@ def test_pass_output_true_pushes_keys_for_a_direct_child(client):
     up_log = client.get(f"/runs/{run_id}/attempts/{by_node['up']['id']}/log").json()["content"]
     down_log = client.get(f"/runs/{run_id}/attempts/{by_node['down']['id']}/log").json()["content"]
     py_log = client.get(f"/runs/{run_id}/attempts/{by_node['py']['id']}/log").json()["content"]
-    pushed = [line for line in up_log.splitlines() if line.startswith("xcom pushed")]
+    pushed = [
+        log_message(line)
+        for line in up_log.splitlines()
+        if log_message(line).startswith("xcom pushed")
+    ]
     assert pushed == ["xcom pushed n,token"]
     assert "secret-token-zz" not in pushed[0]
     assert "got-secret-token-zz-3" in down_log
@@ -508,7 +515,10 @@ def test_sql_execute_decrypts_in_backend_and_hides_the_password(client, tmp_path
     assert body["status"] == "success"
     by_node = {row["node_id"]: row for row in body["attempts"]}
     read_log = client.get(f"/runs/{run_id}/attempts/{by_node['read']['id']}/log").json()
-    assert "7" in read_log["content"]
+    read_messages = [log_message(line) for line in read_log["content"].splitlines()]
+    assert "1 row" in read_messages
+    assert not any("|" in message or "+---" in message for message in read_messages)
+    assert not any(message == "7" for message in read_messages)
     assert password not in read_log["content"]
     load_log = client.get(f"/runs/{run_id}/attempts/{by_node['load']['id']}/log").json()
     assert password not in load_log["content"]

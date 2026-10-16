@@ -27,13 +27,13 @@ def run_sql_execute(
     timeout_seconds: float,
 ) -> OperatorOutcome:
     if not isinstance(sql, str) or sql.strip() == "":
-        append_log(log_path, "sql_execute: sql is required")
+        append_log(log_path, "sql_execute: sql is required", level="ERROR")
         return OperatorOutcome("failed", "sql is required")
     statements = [part.strip() for part in sql.split(";") if part.strip()]
     if not statements:
-        append_log(log_path, "sql_execute: sql is required")
+        append_log(log_path, "sql_execute: sql is required", level="ERROR")
         return OperatorOutcome("failed", "sql is required")
-    append_log(log_path, sql.rstrip())
+    append_log(log_path, sql.rstrip(), level="INFO")
     if isinstance(connection, sqlite3.Connection):
         return _run_sqlite(
             connection,
@@ -78,7 +78,7 @@ def _run_sqlite(
         for statement in statements:
             if cancel.cancelled:
                 connection.rollback()
-                append_log(log_path, "cancelled: sql interrupted")
+                append_log(log_path, "cancelled: sql interrupted", level="WARN")
                 return OperatorOutcome("cancelled", "sql interrupted")
             cursor.execute(statement)
             _log_result(log_path, cursor)
@@ -86,22 +86,22 @@ def _run_sqlite(
     except sqlite3.OperationalError as exc:
         connection.rollback()
         if cancel.cancelled:
-            append_log(log_path, "cancelled: sql interrupted")
+            append_log(log_path, "cancelled: sql interrupted", level="WARN")
             return OperatorOutcome("cancelled", "sql interrupted")
         if timed_out:
-            append_log(log_path, "failed: sql timeout")
+            append_log(log_path, "failed: sql timeout", level="ERROR")
             return OperatorOutcome("failed", "timeout")
-        append_log(log_path, f"failed: {exc}")
+        append_log(log_path, f"failed: {exc}", level="ERROR")
         return OperatorOutcome("failed", "sql failed")
     except sqlite3.Error as exc:
         connection.rollback()
-        append_log(log_path, f"failed: {exc}")
+        append_log(log_path, f"failed: {exc}", level="ERROR")
         return OperatorOutcome("failed", "sql failed")
     finally:
         connection.set_progress_handler(None, 0)
     if cancel.cancelled:
         return OperatorOutcome("cancelled", "sql interrupted")
-    append_log(log_path, "ok")
+    append_log(log_path, "ok", level="INFO")
     return OperatorOutcome("success", "ok")
 
 
@@ -120,7 +120,7 @@ def _run_dbapi(
         for statement in statements:
             if cancel.cancelled:
                 _rollback(connection)
-                append_log(log_path, "cancelled: sql interrupted")
+                append_log(log_path, "cancelled: sql interrupted", level="WARN")
                 return OperatorOutcome("cancelled", "sql interrupted")
             cursor.execute(statement)
             _log_result(log_path, cursor)
@@ -128,15 +128,15 @@ def _run_dbapi(
     except Exception as exc:
         _rollback(connection)
         if cancel.cancelled:
-            append_log(log_path, "cancelled: sql interrupted")
+            append_log(log_path, "cancelled: sql interrupted", level="WARN")
             return OperatorOutcome("cancelled", "sql interrupted")
-        append_log(log_path, f"failed: {exc}")
+        append_log(log_path, f"failed: {exc}", level="ERROR")
         return OperatorOutcome("failed", "sql failed")
     finally:
         cursor.close()
     if cancel.cancelled:
         return OperatorOutcome("cancelled", "sql interrupted")
-    append_log(log_path, "ok")
+    append_log(log_path, "ok", level="INFO")
     return OperatorOutcome("success", "ok")
 
 
@@ -158,7 +158,7 @@ def _apply_statement_timeout(connection: object, cursor: object, timeout_seconds
         if module.startswith("oracledb"):
             connection.call_timeout = milliseconds
     except Exception:
-        append_log(log_path, "sql_execute: statement timeout was not applied")
+        append_log(log_path, "sql_execute: statement timeout was not applied", level="WARN")
 
 
 def _rollback(connection: object) -> None:
@@ -168,15 +168,32 @@ def _rollback(connection: object) -> None:
         return
 
 
+# Count in batches and discard each batch. A large SELECT is not copied into
+# the attempt log.
+_COUNT_BATCH = 256
+
+
 def _log_result(path: Path, cursor: Any) -> None:
+    """Log statement outcome and a row count. Never log result cells."""
     if cursor.description is None:
-        append_log(path, f"rowcount {cursor.rowcount}")
+        count = cursor.rowcount
+        if isinstance(count, int) and count >= 0:
+            append_log(path, f"{_rows_noun(count)} affected", level="INFO")
+        else:
+            append_log(path, "statement completed", level="INFO")
         return
-    rows = cursor.fetchmany(20)
-    columns = [item[0] for item in cursor.description]
-    append_log(path, "columns " + ", ".join(columns))
-    for row in rows:
-        append_log(path, "\t".join("" if value is None else str(value) for value in row))
-    leftover = cursor.fetchmany(1)
-    if leftover:
-        append_log(path, "… more rows omitted")
+    append_log(path, _rows_noun(_count_rows(cursor)), level="INFO")
+
+
+def _count_rows(cursor: Any) -> int:
+    total = 0
+    while True:
+        batch = cursor.fetchmany(_COUNT_BATCH)
+        if not batch:
+            return total
+        total += len(batch)
+
+
+def _rows_noun(count: int) -> str:
+    noun = "row" if count == 1 else "rows"
+    return f"{count} {noun}"

@@ -246,23 +246,23 @@ def _run_node(
         return check_node(node, parents=parents, log_path=log_path)
     operator = node.get("operator")
     if operator == START_OPERATOR:
-        append_log(log_path, "start")
+        append_log(log_path, "start", level="INFO")
         return OperatorOutcome("success", "")
     config = node.get("config") if isinstance(node.get("config"), dict) else {}
     node_pass = bool(node.get("pass_output_to_downstream", False))
     requested = dag_pass or node_pass
     if requested:
-        append_log(log_path, "pass_output_to_downstream is true")
+        append_log(log_path, "pass_output_to_downstream is true", level="INFO")
     else:
-        append_log(log_path, "pass_output_to_downstream is false")
+        append_log(log_path, "pass_output_to_downstream is false", level="INFO")
     try:
         config = render_templates(config, parents=parents, xcom=xcom)
     except XcomError as exc:
-        append_log(log_path, exc.reason)
+        append_log(log_path, exc.reason, level="ERROR")
         return OperatorOutcome("failed", exc.reason)
-    append_log(log_path, f"operator {operator} node {item.node_id}")
+    append_log(log_path, f"operator {operator} node {item.node_id}", level="INFO")
     if operator not in EXECUTABLE:
-        append_log(log_path, f"operator {operator!r} is not executed in this slice")
+        append_log(log_path, f"operator {operator!r} is not executed in this slice", level="ERROR")
         return OperatorOutcome("failed", "operator not executed")
     timeout = _timeout(config)
     if operator == "bash":
@@ -279,7 +279,7 @@ def _run_node(
         return _publish(log_path, item.node_id, requested, xcom, outcome)
     if operator == "python":
         if any(key in config for key in _PYTHON_FILE_KEYS):
-            append_log(log_path, "python: inline source only")
+            append_log(log_path, "python: inline source only", level="ERROR")
             return OperatorOutcome("failed", "inline source only")
         env = _string_env(config.get("env"))
         cwd = config.get("cwd")
@@ -315,19 +315,19 @@ def _run_node(
         )
     ref = config.get("data_source")
     if not isinstance(ref, (str, int)) or isinstance(ref, bool):
-        append_log(log_path, "sql_execute: data_source is required")
+        append_log(log_path, "sql_execute: data_source is required", level="ERROR")
         return OperatorOutcome("failed", "data_source is required")
     try:
         with get_session_factory()() as session:
             connection = open_sql_connection(session, ref)
     except DataSourceNotFound:
-        append_log(log_path, "sql_execute: data source not found")
+        append_log(log_path, "sql_execute: data source not found", level="ERROR")
         return OperatorOutcome("failed", "data source not found")
     except SqlDriverError as exc:
-        append_log(log_path, f"sql_execute: {exc}")
+        append_log(log_path, f"sql_execute: {exc}", level="ERROR")
         return OperatorOutcome("failed", str(exc))
     except CredentialError:
-        append_log(log_path, "sql_execute: credential decrypt failed")
+        append_log(log_path, "sql_execute: credential decrypt failed", level="ERROR")
         return OperatorOutcome("failed", "credential decrypt failed")
     try:
         return _publish(
@@ -363,13 +363,13 @@ def _publish(
     try:
         pushed = parse_xcom_log(text)
     except XcomError as exc:
-        append_log(log_path, exc.reason)
+        append_log(log_path, exc.reason, level="ERROR")
         return OperatorOutcome("failed", exc.reason)
     xcom[node_id] = pushed
     if pushed:
-        append_log(log_path, "xcom pushed " + ",".join(sorted(pushed)))
+        append_log(log_path, "xcom pushed " + ",".join(sorted(pushed)), level="INFO")
     else:
-        append_log(log_path, "xcom pushed none")
+        append_log(log_path, "xcom pushed none", level="INFO")
     return outcome
 
 
@@ -405,6 +405,7 @@ def _note_dry_reason(run_id: int, dag_id: int, reason: str) -> None:
             append_log(
                 attempt_log_file(dag_id, run_id, attempt.id),
                 f"dry-run: {reason}",
+                level="ERROR",
             )
 
 
@@ -416,6 +417,7 @@ def _note_empty(run_id: int, dag_id: int) -> None:
             append_log(
                 attempt_log_file(dag_id, run_id, attempt.id),
                 "empty graph: no nodes to run",
+                level="ERROR",
             )
 
 
@@ -439,19 +441,19 @@ def _direct_parents(definition: object, node_id: str) -> set[str]:
 def _run_ssh(config: dict, log_path, watch: CancelWatch, timeout: float) -> OperatorOutcome:
     ref = config.get("host")
     if not isinstance(ref, (str, int)) or isinstance(ref, bool):
-        append_log(log_path, "ssh: host is required")
+        append_log(log_path, "ssh: host is required", level="ERROR")
         return OperatorOutcome("failed", "host is required")
     try:
         with get_session_factory()() as session:
             launch = open_ssh_launch(session, ref)
     except HostNotFound:
-        append_log(log_path, "ssh: host not found")
+        append_log(log_path, "ssh: host not found", level="ERROR")
         return OperatorOutcome("failed", "host not found")
     except HostCredentialMissing:
-        append_log(log_path, "ssh: host credential is required")
+        append_log(log_path, "ssh: host credential is required", level="ERROR")
         return OperatorOutcome("failed", "host credential is required")
     except CredentialError:
-        append_log(log_path, "ssh: credential decrypt failed")
+        append_log(log_path, "ssh: credential decrypt failed", level="ERROR")
         return OperatorOutcome("failed", "credential decrypt failed")
     try:
         return run_ssh(
