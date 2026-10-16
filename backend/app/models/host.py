@@ -8,7 +8,7 @@ credential_ref remains an external reference and operators do not use it.
 
 from __future__ import annotations
 
-from sqlalchemy import Integer, String, Text
+from sqlalchemy import JSON, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
@@ -27,3 +27,5 @@ class Host(Base, TimestampMixin):
     # Fernet ciphertext. Plaintext is not stored. Operators do not read these columns.
     password_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
     private_key_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Airflow-style JSON. NULL matches an empty object. See connection_extra.
+    extra: Mapped[dict | None] = mapped_column(JSON, nullable=True)

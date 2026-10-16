@@ -22,6 +22,12 @@ from sqlalchemy.orm import Session
 
 from app.models.data_source import DataSource
 from app.models.host import Host
+from app.services.connection_extra import (
+    SshOptions,
+    resolve_ssh_options,
+    sql_connect_timeout,
+    ssh_extra_note,
+)
 from app.services.operators.process_group import kept_env
 from app.services.secrets import decrypt_secret
 
@@ -41,7 +47,8 @@ def open_sql_connection(session: Session, ref: str | int) -> sqlite3.Connection:
 
     The password is not returned. SQLite file URLs in this slice do not send
     the password to the driver; it is decrypted here and then dropped so the
-    credential path stays in the backend.
+    credential path stays in the backend. The busy timeout comes from extra
+    ``connect_timeout`` or ``timeout``, and is 30 seconds when both are absent.
     """
     row = _load(session, ref)
     if row is None or not row.jdbc_url:
@@ -50,7 +57,10 @@ def open_sql_connection(session: Session, ref: str | int) -> sqlite3.Connection:
     # receive only the connection this function returns.
     if row.password_ciphertext:
         decrypt_secret(row.password_ciphertext)
-    return sqlite3.connect(_sqlite_target(row.jdbc_url), timeout=30)
+    return sqlite3.connect(
+        _sqlite_target(row.jdbc_url),
+        timeout=sql_connect_timeout(row.extra),
+    )
 
 
 def resolve_data_source(session: Session, ref: str | int) -> None:
@@ -104,10 +114,12 @@ class SshLaunch:
         username: str | None,
         starter,
         cleanup,
+        extra_note: str | None = None,
     ) -> None:
         self.hostname = hostname
         self.port = port
         self.username = username
+        self.extra_note = extra_note
         self._starter = starter
         self._cleanup = cleanup
         self._closed = False
@@ -127,12 +139,18 @@ def open_ssh_launch(
     ref: str | int,
     *,
     connect_timeout: int | None = None,
+    probe: bool = False,
 ) -> SshLaunch:
     """Decrypt the host secret and return a launch that can start ssh.
 
     The secret is not returned. A private key is preferred when both a key
     and a password are stored. The key or password is written into a 0700
     temp directory and removed by ``SshLaunch.close``.
+
+    Timeout, host-key checking, and proxy jump come from the host extra
+    object. ``connect_timeout`` overrides that timeout when it is not None.
+    ``probe`` selects the 5 second default used when extra does not set one.
+    A task run leaves ConnectTimeout unset in that case.
     """
     row = _load_host(session, ref)
     if row is None or not row.hostname:
@@ -151,10 +169,20 @@ def open_ssh_launch(
     if private_key is None and password is None:
         raise HostCredentialMissing
 
+    options = resolve_ssh_options(row.extra, probe=probe)
+    if connect_timeout is not None:
+        options = SshOptions(
+            connect_timeout=connect_timeout,
+            proxy_jump=options.proxy_jump,
+            verify_host_key=options.verify_host_key,
+        )
+    note = ssh_extra_note(row.extra, options)
     hostname = row.hostname
     port = int(row.port)
     username = row.username
-    timeout = connect_timeout
+    timeout = options.connect_timeout
+    proxy_jump = options.proxy_jump
+    verify_host_key = options.verify_host_key
     directory = Path(tempfile.mkdtemp(prefix="to-ssh-"))
     os.chmod(directory, 0o700)
     known_hosts = directory / "known_hosts"
@@ -178,6 +206,8 @@ def open_ssh_launch(
             encoding="utf-8",
         )
         os.chmod(askpass, 0o700)
+    host_key_mode = "accept-new" if verify_host_key else "no"
+    host_key_file = str(known_hosts) if verify_host_key else "/dev/null"
 
     def cleanup() -> None:
         shutil.rmtree(directory, ignore_errors=True)
@@ -189,15 +219,21 @@ def open_ssh_launch(
             "/dev/null",
             "-p",
             str(port),
-            "-o",
-            "StrictHostKeyChecking=accept-new",
-            "-o",
-            f"UserKnownHostsFile={known_hosts}",
-            "-o",
-            "GlobalKnownHostsFile=/dev/null",
-            "-o",
-            "LogLevel=ERROR",
         ]
+        if proxy_jump is not None:
+            argv.extend(["-J", proxy_jump])
+        argv.extend(
+            [
+                "-o",
+                f"StrictHostKeyChecking={host_key_mode}",
+                "-o",
+                f"UserKnownHostsFile={host_key_file}",
+                "-o",
+                "GlobalKnownHostsFile=/dev/null",
+                "-o",
+                "LogLevel=ERROR",
+            ]
+        )
         if timeout is not None:
             argv.extend(["-o", f"ConnectTimeout={timeout}"])
         env = kept_env()
@@ -250,6 +286,7 @@ def open_ssh_launch(
         username=username,
         starter=starter,
         cleanup=cleanup,
+        extra_note=note,
     )
 
 
