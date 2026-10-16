@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -169,82 +168,32 @@ def _rollback(connection: object) -> None:
         return
 
 
-_MAX_CELL = 64
-_SAMPLE_ROWS = 20
-
-
-def format_sql_table(columns: Sequence[object], rows: Sequence[Sequence[object]]) -> str:
-    """Render a SELECT sample as a monospace text table.
-
-    Cells stay on one line. ``None`` is ``NULL``. A very long cell is cut so
-    the row remains readable. This is not a spreadsheet.
-    """
-    headers = [_header(name, index) for index, name in enumerate(columns)]
-    if not headers:
-        return "(no columns)"
-    body = [_cells(row, len(headers)) for row in rows]
-    widths = [len(header) for header in headers]
-    for line in body:
-        for index, cell in enumerate(line):
-            widths[index] = max(widths[index], len(cell))
-
-    def rule() -> str:
-        return "+" + "+".join("-" * (width + 2) for width in widths) + "+"
-
-    def render(cells: Sequence[str]) -> str:
-        return "| " + " | ".join(cell.ljust(widths[index]) for index, cell in enumerate(cells)) + " |"
-
-    lines = [rule(), render(headers), rule()]
-    lines.extend(render(line) for line in body)
-    lines.append(rule())
-    return "\n".join(lines)
+# Count in batches and discard each batch. A large SELECT is not copied into
+# the attempt log.
+_COUNT_BATCH = 256
 
 
 def _log_result(path: Path, cursor: Any) -> None:
+    """Log statement outcome and a row count. Never log result cells."""
     if cursor.description is None:
         count = cursor.rowcount
         if isinstance(count, int) and count >= 0:
-            noun = "row" if count == 1 else "rows"
-            append_log(path, f"{count} {noun} affected", level="INFO")
+            append_log(path, f"{_rows_noun(count)} affected", level="INFO")
         else:
             append_log(path, "statement completed", level="INFO")
         return
-    rows = [tuple(row) for row in cursor.fetchmany(_SAMPLE_ROWS)]
-    columns = [item[0] for item in cursor.description]
-    truncated = bool(cursor.fetchmany(1))
-    append_log(path, format_sql_table(columns, rows), level="INFO")
-    shown = len(rows)
-    if truncated:
-        append_log(path, f"{shown} rows shown; more omitted", level="WARN")
-        return
-    if shown == 1:
-        append_log(path, "1 row", level="INFO")
-        return
-    append_log(path, f"{shown} rows", level="INFO")
+    append_log(path, _rows_noun(_count_rows(cursor)), level="INFO")
 
 
-def _header(name: object, index: int) -> str:
-    if name is None:
-        return f"column{index + 1}"
-    text = _cell(name)
-    if text.strip() == "":
-        return f"column{index + 1}"
-    return text
+def _count_rows(cursor: Any) -> int:
+    total = 0
+    while True:
+        batch = cursor.fetchmany(_COUNT_BATCH)
+        if not batch:
+            return total
+        total += len(batch)
 
 
-def _cells(row: Sequence[object], width: int) -> list[str]:
-    cells = [_cell(value) for value in row]
-    if len(cells) < width:
-        cells.extend([""] * (width - len(cells)))
-    elif len(cells) > width:
-        del cells[width:]
-    return cells
-
-
-def _cell(value: object) -> str:
-    if value is None:
-        return "NULL"
-    text = str(value).replace("\r\n", " ").replace("\n", " ").replace("\r", " ").replace("\t", " ")
-    if len(text) > _MAX_CELL:
-        return text[: _MAX_CELL - 1] + "…"
-    return text
+def _rows_noun(count: int) -> str:
+    noun = "row" if count == 1 else "rows"
+    return f"{count} {noun}"

@@ -515,9 +515,10 @@ def test_sql_execute_decrypts_in_backend_and_hides_the_password(client, tmp_path
     assert body["status"] == "success"
     by_node = {row["node_id"]: row for row in body["attempts"]}
     read_log = client.get(f"/runs/{run_id}/attempts/{by_node['read']['id']}/log").json()
-    assert "| 7 |" in read_log["content"]
-    assert "+---+" in read_log["content"]
-    assert "1 row" in read_log["content"]
+    read_messages = [log_message(line) for line in read_log["content"].splitlines()]
+    assert "1 row" in read_messages
+    assert not any("|" in message or "+---" in message for message in read_messages)
+    assert not any(message == "7" for message in read_messages)
     assert password not in read_log["content"]
     load_log = client.get(f"/runs/{run_id}/attempts/{by_node['load']['id']}/log").json()
     assert password not in load_log["content"]

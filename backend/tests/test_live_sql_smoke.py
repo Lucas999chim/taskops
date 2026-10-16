@@ -15,7 +15,6 @@ Start the servers from the repo root:
 from __future__ import annotations
 
 import os
-import re
 import socket
 from dataclasses import dataclass
 from urllib.parse import quote
@@ -194,14 +193,10 @@ def _run_select_one(client, source_name: str, password: str) -> str:
         assert password not in log
     messages = [log_message(line) for line in log.splitlines()]
     assert "SELECT 1" in messages
-    assert any(_sql_cell(message, "1") for message in messages), log
     assert "ok" in messages
     assert "1 row" in messages
+    assert not any("|" in message or message.startswith("+") for message in messages), log
     return log
-
-
-def _sql_cell(message: str, value: str) -> bool:
-    return re.fullmatch(rf"\|\s*{re.escape(value)}\s*\|", message) is not None
 
 
 def _exercise(client, target: LiveTarget) -> None:
