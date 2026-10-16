@@ -1,7 +1,7 @@
 "use client";
 
 import { parseDefinition } from "@/lib/dagDefinition";
-import { edgeId } from "@/lib/dagFlow";
+import { edgeId, labeledEdgeProps } from "@/lib/dagFlow";
 import {
   Background,
   Controls,
@@ -111,7 +111,14 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
       <div style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>
         {data.status ?? "no attempt"}
       </div>
-      <Handle type="source" position={Position.Right} isConnectable={false} />
+      {data.operator === "branch" ? (
+        <>
+          <Handle type="source" id="true" position={Position.Right} style={{ top: "35%" }} isConnectable={false} />
+          <Handle type="source" id="false" position={Position.Right} style={{ top: "70%" }} isConnectable={false} />
+        </>
+      ) : (
+        <Handle type="source" position={Position.Right} isConnectable={false} />
+      )}
     </div>
   );
 }
@@ -140,6 +147,7 @@ function snapshotFlow(definition: unknown, attempts: AttemptRef[], runStatus: st
       id: edgeId(edge.source, edge.target),
       source: edge.source,
       target: edge.target,
+      ...labeledEdgeProps(edge.label),
       deletable: false,
       selectable: false,
       focusable: false,

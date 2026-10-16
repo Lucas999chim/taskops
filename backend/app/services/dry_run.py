@@ -21,6 +21,7 @@ from app.services.credentials import (
 from app.services.sql_driver import SqlDriverError
 from app.services.graph import START_OPERATOR
 from app.services.logs import append_log
+from app.services.operators.branch import branch_static_problem
 from app.services.operators.types import OperatorOutcome
 from app.services.secrets import CredentialError
 from app.services.xcom import XcomError, check_template_parents
@@ -41,7 +42,13 @@ def graph_reason(cause: str) -> str:
     return _GRAPH_REASONS.get(cause, cause.replace("_", " "))
 
 
-def check_node(node: dict, *, parents: set[str], log_path: Path) -> OperatorOutcome:
+def check_node(
+    node: dict,
+    *,
+    parents: set[str],
+    log_path: Path,
+    outgoing: list[object] | None = None,
+) -> OperatorOutcome:
     """Check one node. Success means it could run; nothing was executed."""
     operator = node.get("operator")
     if operator == START_OPERATOR:
@@ -52,7 +59,7 @@ def check_node(node: dict, *, parents: set[str], log_path: Path) -> OperatorOutc
         check_template_parents(config, parents=parents)
     except XcomError as exc:
         return _fail(log_path, exc.reason)
-    reason = _problem(operator, config)
+    reason = _problem(operator, config, parents=parents, outgoing=outgoing or [])
     if reason:
         return _fail(log_path, reason)
     append_log(log_path, f"dry-run: {operator} checked; not executed", level="INFO")
@@ -64,7 +71,13 @@ def _fail(log_path: Path, reason: str) -> OperatorOutcome:
     return OperatorOutcome("failed", reason)
 
 
-def _problem(operator: object, config: dict) -> str | None:
+def _problem(
+    operator: object,
+    config: dict,
+    *,
+    parents: set[str],
+    outgoing: list[object],
+) -> str | None:
     if operator == "bash":
         command = config.get("command")
         if not isinstance(command, str) or command.strip() == "":
@@ -88,6 +101,11 @@ def _problem(operator: object, config: dict) -> str | None:
     if operator == "timedelta":
         if _seconds(config.get("seconds")) is None:
             return "timedelta: seconds must be a number >= 0"
+        return None
+    if operator == "branch":
+        reason = branch_static_problem(config, parents=parents, outgoing=outgoing)
+        if reason:
+            return f"branch: {reason}"
         return None
     if operator == "sql_execute":
         problem = _sql_connection(config)

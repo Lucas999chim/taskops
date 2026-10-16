@@ -2,7 +2,7 @@
 
 Skeleton for a JDBC task orchestration platform. It has a FastAPI process, a separate worker process, and a Next.js shell.
 
-The worker executes `bash`, `sql_execute`, `ssh`, `python`, and `timedelta`. Login is a local emergency admin plus LDAP group mappings.
+The worker executes `bash`, `sql_execute`, `ssh`, `python`, `timedelta`, and `branch`. Login is a local emergency admin plus LDAP group mappings.
 
 SQLite is the database. There is no Celery.
 
@@ -132,7 +132,7 @@ python -m app.worker
 
 The default poll interval is 2 seconds (`WORKER_POLL_INTERVAL_SECONDS`), the concrete value inside the architecture lock of 1–2 seconds. A loop error still waits `WORKER_RETRY_SECONDS` (default 5). Heartbeat refresh stays at 5 seconds, shorter than the 60 second stale timeout.
 
-Each poll claims at most one `queued` run and moves that run and its current attempts to `running`. It then executes `bash`, `sql_execute`, `ssh`, `python`, and `timedelta` attempts in topological order and finishes the run as `success` or `failed`. On failure it logs and retries. Stop it with Ctrl+C.
+Each poll claims at most one `queued` run and moves that run and its current attempts to `running`. It then executes `bash`, `sql_execute`, `ssh`, `python`, `timedelta`, and `branch` attempts in topological order and finishes the run as `success` or `failed`. A branch node runs only the outgoing edge labeled `true` or `false` that matches its comparison. On failure it logs and retries. Stop it with Ctrl+C.
 
 That claim is the worker job-claim lock. It is not the API `concurrency` lock: the worker does not return 409 and does not write `trigger_rejected`. Claim stores `worker_id` and `heartbeat_at`. While the run executes, the worker refreshes `heartbeat_at`. On API startup and each poll, a `running` run whose heartbeat is missing or older than `WORKER_STALE_TIMEOUT_SECONDS` is marked `failed`. `WORKER_STALE_REQUEUE=true` (the default) puts that run back on the queue once first; the next stale timeout fails it. The queue stays in SQLite. There is no Celery or Redis.
 
@@ -330,6 +330,8 @@ JDBC query parameters on the URL are stored as part of the URL and are not appli
 
 `timedelta` config is `{"seconds": 1}`. `seconds` is a number greater than or equal to zero. The worker sleeps for that long in its own process group, then marks the attempt success. Optional `timeout_seconds` applies: a wait longer than the timeout is killed and the attempt fails. Cancel kills the process group and does not let the rest of the wait finish. A missing, negative, or non-numeric `seconds` fails the attempt.
 
+`branch` config is `{"left_node": "up", "left_field": "row_count", "op": "==", "right": 0}`. `left_node` is a direct upstream node. `left_field` is one key that node published, such as `row_count`, `ok`, or `status`. `op` is one of `==`, `!=`, `>`, `>=`, `<`, `<=`. `right` is a JSON number, string, or boolean. The node has two outgoing edges labeled `true` and `false`. The comparison picks the edge that runs. A missing field, null, or a type mismatch fails the node and does not follow the false edge. JSON `true` and `false` are the only booleans. `1` and `"true"` are not true. Publish and debug refuse a branch that does not have those two labels.
+
 The worker writes `logs/{dag_id}/{run_id}/{attempt_id}.log` for each executed attempt. Line format, levels, and operator messages are defined only in [docs/attempt-log-standard.md](docs/attempt-log-standard.md).
 
 `GET /runs/{id}/attempts/{attempt_id}/log?offset=0` continue-reads that file. `offset` is a byte index, not a line index. The JSON body is `content`, `next_offset`, and `eof`. `content` is the UTF-8 text of that slice. `next_offset` is the next byte index. `eof` is true when `next_offset` is at the current end of the file. A slice that is not at the end stops on a UTF-8 character boundary. The run detail log dialog polls `next_offset` and appends, so it does not re-read the prefix. While the attempt is still queued or running, the dialog keeps polling after `eof` in case the file grows. The dialog parses those same lines: a prefixed line shows the timestamp, a level chip, and the message; a line without the prefix shows the message only.
@@ -358,7 +360,7 @@ Print one JSON object per line, prefixed with `XCOM `:
 printf '%s\n' 'XCOM {"token":"secret-token-zz","n":3}'
 ```
 
-Keys match `[A-Za-z_][A-Za-z0-9_]*`. Values are strings, booleans, or numbers and are stored as strings. Objects and arrays are rejected. At most 32 keys, and each value is at most 4096 characters. Later lines override the same key. The attempt log line `xcom pushed token,n` lists key names only. Other stdout stays in that attempt log.
+Keys match `[A-Za-z_][A-Za-z0-9_]*`. Values are strings, booleans, or numbers. Template substitution stores them as strings. The branch operator reads the original JSON type of the same value. Objects and arrays are rejected. At most 32 keys, and each value is at most 4096 characters. Later lines override the same key. The attempt log line `xcom pushed token,n` lists key names only. Other stdout stays in that attempt log.
 
 A direct child (an edge from that node) can read a key in `command`, `code`, or `sql`:
 

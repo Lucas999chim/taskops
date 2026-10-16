@@ -1,12 +1,22 @@
 "use client";
 
-import { Button, Input, InputNumber, Switch, Typography } from "antd";
+import { Button, Input, InputNumber, Select, Switch, Typography } from "antd";
 import { useState, type ReactNode } from "react";
-import { formatEnv, operatorLabel, parseEnvText, type OperatorConfig } from "@/lib/dagDefinition";
+import {
+  BRANCH_OPS,
+  formatEnv,
+  operatorLabel,
+  parseEnvText,
+  rightKind,
+  withRightKind,
+  type OperatorConfig,
+  type RightKind,
+} from "@/lib/dagDefinition";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
 
 export function OperatorConfigForm({
   node,
+  nodes,
   onChange,
   onDelete,
   onTryRun,
@@ -14,6 +24,7 @@ export function OperatorConfigForm({
   tryHint,
 }: {
   node: OperatorFlowNode;
+  nodes: OperatorFlowNode[];
   onChange: (config: OperatorConfig, passOutput: boolean) => void;
   onDelete: () => void;
   onTryRun?: () => void;
@@ -24,6 +35,20 @@ export function OperatorConfigForm({
 
   function patch(partial: OperatorConfig, passOutput = node.data.passOutput) {
     onChange({ ...node.data.config, ...partial }, passOutput);
+  }
+
+  if (node.data.operator === "branch") {
+    return (
+      <BranchConfig
+        node={node}
+        nodes={nodes}
+        onChange={onChange}
+        onDelete={onDelete}
+        onTryRun={onTryRun}
+        trying={trying}
+        tryHint={tryHint}
+      />
+    );
   }
 
   if (node.data.operator === "start") {
@@ -159,6 +184,136 @@ export function OperatorConfigForm({
       </Button>
     </div>
   );
+}
+
+function BranchConfig({
+  node,
+  nodes,
+  onChange,
+  onDelete,
+  onTryRun,
+  trying,
+  tryHint,
+}: {
+  node: OperatorFlowNode;
+  nodes: OperatorFlowNode[];
+  onChange: (config: OperatorConfig, passOutput: boolean) => void;
+  onDelete: () => void;
+  onTryRun?: () => void;
+  trying: boolean;
+  tryHint?: string;
+}) {
+  const config = node.data.config;
+  const kind = rightKind(config);
+
+  function patch(partial: OperatorConfig) {
+    onChange({ ...config, ...partial }, node.data.passOutput);
+  }
+
+  const upstream = nodes
+    .filter((item) => item.id !== node.id)
+    .map((item) => ({
+      value: item.id,
+      label: `${item.id} (${operatorLabel(item.data.operator)})`,
+    }));
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <NodeHeading id={node.id} operator={node.data.operator} />
+      <Field label="Left">
+        <Select
+          showSearch
+          style={{ width: "100%" }}
+          placeholder="Upstream node"
+          value={config.left_node || undefined}
+          options={upstream}
+          onChange={(value: string) => patch({ left_node: value })}
+        />
+        <Input
+          style={{ marginTop: 8 }}
+          value={config.left_field ?? ""}
+          placeholder="pass_output field, such as row_count"
+          onChange={(event) => patch({ left_field: event.target.value })}
+        />
+      </Field>
+      <Field label="Op">
+        <Select
+          style={{ width: "100%" }}
+          value={config.op ?? "=="}
+          options={BRANCH_OPS.map((op) => ({ value: op, label: op }))}
+          onChange={(value: (typeof BRANCH_OPS)[number]) => patch({ op: value })}
+        />
+      </Field>
+      <Field label="Right">
+        <Select
+          style={{ width: "100%" }}
+          value={kind}
+          options={[
+            { value: "number", label: "Number" },
+            { value: "string", label: "String" },
+            { value: "bool", label: "Bool" },
+          ]}
+          onChange={(value: RightKind) => patch(withRightKind(config, value))}
+        />
+        <div style={{ marginTop: 8 }}>{rightControl(kind, config, patch)}</div>
+      </Field>
+      <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
+        Compare the upstream pass_output field with this literal. Connect the true and false handles. Only the matching edge runs. A missing field, null, or a type mismatch fails the node.
+      </Typography.Paragraph>
+      {onTryRun ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <Button loading={trying} onClick={onTryRun}>
+            Try run
+          </Button>
+          <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
+            {tryHint ?? "Runs only this operator. The result is stored on a debug run. The start node cannot be try-run."}
+          </Typography.Paragraph>
+        </div>
+      ) : null}
+      <Button danger onClick={onDelete}>
+        Delete node
+      </Button>
+    </div>
+  );
+}
+
+function rightControl(
+  kind: RightKind,
+  config: OperatorConfig,
+  patch: (partial: OperatorConfig) => void,
+): ReactNode {
+  if (kind === "number") {
+    return (
+      <InputNumber
+        style={{ width: "100%" }}
+        value={typeof config.right === "number" ? config.right : undefined}
+        onChange={(value) => patch({ right_kind: "number", right: typeof value === "number" ? value : undefined })}
+      />
+    );
+  }
+  if (kind === "bool") {
+    return (
+      <Select
+        style={{ width: "100%" }}
+        value={config.right === true ? "true" : "false"}
+        options={[
+          { value: "true", label: "true" },
+          { value: "false", label: "false" },
+        ]}
+        onChange={(value: "true" | "false") => patch({ right_kind: "bool", right: value === "true" })}
+      />
+    );
+  }
+  if (kind === "string") {
+    return (
+      <Input
+        value={typeof config.right === "string" ? config.right : ""}
+        onChange={(event) => patch({ right_kind: "string", right: event.target.value })}
+      />
+    );
+  }
+  const unexpected: never = kind;
+  return unexpected;
 }
 
 function NodeHeading({ id, operator }: { id: string; operator: OperatorFlowNode["data"]["operator"] }) {

@@ -1,4 +1,10 @@
-export const OPERATORS = ["bash", "python", "ssh", "sql_execute", "timedelta"] as const;
+export const OPERATORS = ["bash", "python", "ssh", "sql_execute", "timedelta", "branch"] as const;
+
+export const BRANCH_OPS = ["==", "!=", ">", ">=", "<", "<="] as const;
+
+export type BranchOp = (typeof BRANCH_OPS)[number];
+
+export type RightKind = "number" | "string" | "bool";
 
 export const START_OPERATOR = "start";
 
@@ -16,6 +22,11 @@ export type OperatorConfig = {
   seconds?: number;
   timeout_seconds?: number;
   env?: Record<string, string>;
+  left_node?: string;
+  left_field?: string;
+  op?: BranchOp;
+  right?: string | number | boolean;
+  right_kind?: RightKind;
 };
 
 export type DagNode = {
@@ -26,7 +37,7 @@ export type DagNode = {
   position: { x: number; y: number };
 };
 
-export type DagEdge = { source: string; target: string };
+export type DagEdge = { source: string; target: string; label?: "true" | "false" };
 
 export type DagDefinition = {
   nodes: DagNode[];
@@ -51,6 +62,8 @@ export function operatorLabel(operator: NodeOperator): string {
       return "SQL execute";
     case "timedelta":
       return "Timedelta";
+    case "branch":
+      return "Branch";
     default: {
       const unknown: never = operator;
       return unknown;
@@ -63,6 +76,9 @@ export function defaultConfig(operator: OperatorName): OperatorConfig {
   if (operator === "sql_execute") return { data_source: "", sql: "" };
   if (operator === "ssh") return { host: "", command: "" };
   if (operator === "timedelta") return { seconds: 1 };
+  if (operator === "branch") {
+    return { left_node: "", left_field: "", op: "==", right: "", right_kind: "string" };
+  }
   return { command: "" };
 }
 
@@ -111,7 +127,8 @@ export function parseDefinition(raw: unknown): DagDefinition {
       const target = typeof edge.target === "string" ? edge.target : "";
       if (!source || !target || source === target || !ids.has(source) || !ids.has(target)) continue;
       if (edges.some((existing) => existing.source === source && existing.target === target)) continue;
-      edges.push({ source, target });
+      const label = edge.label === "true" || edge.label === "false" ? edge.label : undefined;
+      edges.push(label ? { source, target, label } : { source, target });
     }
   }
   return { nodes, edges };
@@ -129,7 +146,11 @@ export function serializeDefinition(definition: DagDefinition): DagDefinition {
         y: Math.round(node.position.y),
       },
     })),
-    edges: definition.edges.map((edge) => ({ source: edge.source, target: edge.target })),
+    edges: definition.edges.map((edge) => {
+      const next: DagEdge = { source: edge.source, target: edge.target };
+      if (edge.label === "true" || edge.label === "false") next.label = edge.label;
+      return next;
+    }),
   };
 }
 
@@ -149,7 +170,7 @@ export function definitionError(definition: DagDefinition): string | null {
     if (!known.has(edge.source) || !known.has(edge.target)) return "An edge endpoint does not exist";
   }
   if (hasCycle(definition)) return "The graph has a cycle and cannot be published";
-  return null;
+  return branchDefinitionError(definition);
 }
 
 export function wouldCycle(edges: DagEdge[], next: DagEdge): boolean {
@@ -207,6 +228,14 @@ function configError(node: DagNode): string | null {
       return "timedelta seconds must be a number greater than or equal to 0";
     }
   }
+  if (node.operator === "branch") {
+    if (!config.left_node?.trim()) return "branch requires an upstream node";
+    if (!config.left_field?.trim() || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(config.left_field.trim())) {
+      return "branch requires a pass_output field";
+    }
+    if (!isBranchOp(config.op)) return "branch op must be ==, !=, >, >=, <, or <=";
+    if (!rightIsLiteral(config)) return "branch right must be a number, string, or bool";
+  }
   if (
     config.timeout_seconds !== undefined &&
     (typeof config.timeout_seconds !== "number" ||
@@ -242,6 +271,14 @@ function readConfig(operator: OperatorName, raw: unknown): OperatorConfig {
     config.host = String(source.host);
   }
   if (typeof source.seconds === "number" && Number.isFinite(source.seconds)) config.seconds = source.seconds;
+  if (typeof source.left_node === "string") config.left_node = source.left_node;
+  if (typeof source.left_field === "string") config.left_field = source.left_field;
+  if (isBranchOp(source.op)) config.op = source.op;
+  if (source.right_kind === "number" || source.right_kind === "string" || source.right_kind === "bool") {
+    config.right_kind = source.right_kind;
+  }
+  if (typeof source.right === "string" || typeof source.right === "boolean") config.right = source.right;
+  if (typeof source.right === "number" && Number.isFinite(source.right)) config.right = source.right;
   if (typeof source.timeout_seconds === "number" && Number.isFinite(source.timeout_seconds)) {
     config.timeout_seconds = source.timeout_seconds;
   }
@@ -266,6 +303,20 @@ function compactConfig(operator: NodeOperator, config: OperatorConfig): Operator
     next.sql = config.sql ?? "";
   }
   if (operator === "timedelta") next.seconds = config.seconds ?? 0;
+  if (operator === "branch") {
+    const kind = rightKind(config);
+    next.left_node = config.left_node ?? "";
+    next.left_field = config.left_field ?? "";
+    next.op = isBranchOp(config.op) ? config.op : "==";
+    next.right_kind = kind;
+    if (kind === "number" && typeof config.right === "number" && Number.isFinite(config.right)) {
+      next.right = config.right;
+    } else if (kind === "bool") {
+      next.right = config.right === true;
+    } else {
+      next.right = typeof config.right === "string" ? config.right : "";
+    }
+  }
   if ((operator === "bash" || operator === "python") && config.cwd?.trim()) next.cwd = config.cwd.trim();
   if (config.timeout_seconds !== undefined && Number.isFinite(config.timeout_seconds)) {
     next.timeout_seconds = config.timeout_seconds;
@@ -274,6 +325,59 @@ function compactConfig(operator: NodeOperator, config: OperatorConfig): Operator
     next.env = config.env;
   }
   return next;
+}
+
+export function isBranchOp(value: unknown): value is BranchOp {
+  return typeof value === "string" && (BRANCH_OPS as readonly string[]).includes(value);
+}
+
+export function rightKind(config: OperatorConfig): RightKind {
+  if (config.right_kind === "number" || config.right_kind === "string" || config.right_kind === "bool") {
+    return config.right_kind;
+  }
+  if (typeof config.right === "boolean") return "bool";
+  if (typeof config.right === "number") return "number";
+  return "string";
+}
+
+export function withRightKind(config: OperatorConfig, kind: RightKind): OperatorConfig {
+  if (kind === "number") {
+    const current = config.right;
+    const number = typeof current === "number" && Number.isFinite(current) ? current : 0;
+    return { right_kind: "number", right: number };
+  }
+  if (kind === "bool") {
+    return { right_kind: "bool", right: config.right === true };
+  }
+  return { right_kind: "string", right: typeof config.right === "string" ? config.right : "" };
+}
+
+function rightIsLiteral(config: OperatorConfig): boolean {
+  const kind = rightKind(config);
+  if (kind === "number") return typeof config.right === "number" && Number.isFinite(config.right);
+  if (kind === "bool") return typeof config.right === "boolean";
+  if (kind === "string") return typeof config.right === "string";
+  const unexpected: never = kind;
+  return unexpected;
+}
+
+function branchDefinitionError(definition: DagDefinition): string | null {
+  for (const node of definition.nodes) {
+    if (node.operator !== "branch") continue;
+    const outgoing = definition.edges.filter((edge) => edge.source === node.id);
+    const labels = outgoing.map((edge) => edge.label);
+    const labeled =
+      outgoing.length === 2 &&
+      labels.includes("true") &&
+      labels.includes("false") &&
+      labels.every((label) => label === "true" || label === "false");
+    if (!labeled) return `${node.id}: branch requires outgoing edges labeled true and false`;
+    const parents = definition.edges.filter((edge) => edge.target === node.id).map((edge) => edge.source);
+    if (!node.config.left_node || !parents.includes(node.config.left_node)) {
+      return `${node.id}: branch left node must be a direct upstream node`;
+    }
+  }
+  return null;
 }
 
 export function parseEnvText(text: string): Record<string, string> {
