@@ -320,7 +320,7 @@ def main() -> None:
             f"/runs/{wait_run.json()['id']}/attempts/{wait_nodes['wait']['id']}/log"
         )
         _expect(wait_log, 200)
-        if "timedelta: wait 0.4s" not in wait_log.json()["content"] or "exit 0" not in wait_log.json()["content"]:
+        if "running timedelta: wait 0.4s" not in wait_log.json()["content"] or "timedelta exited with code 0" not in wait_log.json()["content"]:
             raise SystemExit("timedelta log did not record the wait")
 
         cancel_marker = workspace / "timedelta-cancel"
@@ -378,7 +378,7 @@ def main() -> None:
             f"/runs/{cancel_run_id}/attempts/{cancel_nodes['wait']['id']}/log"
         )
         _expect(cancel_log, 200)
-        if "process group killed" not in cancel_log.json()["content"]:
+        if "cancelled timedelta" not in cancel_log.json()["content"]:
             raise SystemExit("timedelta cancel did not kill the process group")
 
     print("ok")

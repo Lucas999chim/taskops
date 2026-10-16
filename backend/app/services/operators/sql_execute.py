@@ -15,6 +15,13 @@ from typing import Any
 
 from app.services.cancel_watch import CancelWatch
 from app.services.logs import append_log
+from app.services.operators.log_text import (
+    cancelled_message,
+    failed_message,
+    running_message,
+    started_message,
+    statement_verb,
+)
 from app.services.operators.types import OperatorOutcome
 
 
@@ -26,14 +33,12 @@ def run_sql_execute(
     cancel: CancelWatch,
     timeout_seconds: float,
 ) -> OperatorOutcome:
+    append_log(log_path, started_message("sql_execute"), level="INFO")
     if not isinstance(sql, str) or sql.strip() == "":
-        append_log(log_path, "sql_execute: sql is required", level="ERROR")
-        return OperatorOutcome("failed", "sql is required")
+        return _fail(log_path, "sql is required", "sql is required")
     statements = [part.strip() for part in sql.split(";") if part.strip()]
     if not statements:
-        append_log(log_path, "sql_execute: sql is required", level="ERROR")
-        return OperatorOutcome("failed", "sql is required")
-    append_log(log_path, sql.rstrip(), level="INFO")
+        return _fail(log_path, "sql is required", "sql is required")
     if isinstance(connection, sqlite3.Connection):
         return _run_sqlite(
             connection,
@@ -78,31 +83,26 @@ def _run_sqlite(
         for statement in statements:
             if cancel.cancelled:
                 connection.rollback()
-                append_log(log_path, "cancelled: sql interrupted", level="WARN")
-                return OperatorOutcome("cancelled", "sql interrupted")
+                return _cancel(log_path)
+            append_log(log_path, running_message("sql_execute", statement), level="INFO")
             cursor.execute(statement)
-            _log_result(log_path, cursor)
+            _log_result(log_path, cursor, statement)
         connection.commit()
     except sqlite3.OperationalError as exc:
         connection.rollback()
         if cancel.cancelled:
-            append_log(log_path, "cancelled: sql interrupted", level="WARN")
-            return OperatorOutcome("cancelled", "sql interrupted")
+            return _cancel(log_path)
         if timed_out:
-            append_log(log_path, "failed: sql timeout", level="ERROR")
-            return OperatorOutcome("failed", "timeout")
-        append_log(log_path, f"failed: {exc}", level="ERROR")
-        return OperatorOutcome("failed", "sql failed")
+            return _fail(log_path, "timeout", "timeout")
+        return _fail(log_path, str(exc), "sql failed")
     except sqlite3.Error as exc:
         connection.rollback()
-        append_log(log_path, f"failed: {exc}", level="ERROR")
-        return OperatorOutcome("failed", "sql failed")
+        return _fail(log_path, str(exc), "sql failed")
     finally:
         connection.set_progress_handler(None, 0)
     if cancel.cancelled:
-        return OperatorOutcome("cancelled", "sql interrupted")
-    append_log(log_path, "ok", level="INFO")
-    return OperatorOutcome("success", "ok")
+        return _cancel(log_path)
+    return OperatorOutcome("success", "completed")
 
 
 def _run_dbapi(
@@ -120,24 +120,21 @@ def _run_dbapi(
         for statement in statements:
             if cancel.cancelled:
                 _rollback(connection)
-                append_log(log_path, "cancelled: sql interrupted", level="WARN")
-                return OperatorOutcome("cancelled", "sql interrupted")
+                return _cancel(log_path)
+            append_log(log_path, running_message("sql_execute", statement), level="INFO")
             cursor.execute(statement)
-            _log_result(log_path, cursor)
+            _log_result(log_path, cursor, statement)
         connection.commit()
     except Exception as exc:
         _rollback(connection)
         if cancel.cancelled:
-            append_log(log_path, "cancelled: sql interrupted", level="WARN")
-            return OperatorOutcome("cancelled", "sql interrupted")
-        append_log(log_path, f"failed: {exc}", level="ERROR")
-        return OperatorOutcome("failed", "sql failed")
+            return _cancel(log_path)
+        return _fail(log_path, str(exc), "sql failed")
     finally:
         cursor.close()
     if cancel.cancelled:
-        return OperatorOutcome("cancelled", "sql interrupted")
-    append_log(log_path, "ok", level="INFO")
-    return OperatorOutcome("success", "ok")
+        return _cancel(log_path)
+    return OperatorOutcome("success", "completed")
 
 
 def _apply_statement_timeout(connection: object, cursor: object, timeout_seconds: float, log_path: Path) -> None:
@@ -158,7 +155,7 @@ def _apply_statement_timeout(connection: object, cursor: object, timeout_seconds
         if module.startswith("oracledb"):
             connection.call_timeout = milliseconds
     except Exception:
-        append_log(log_path, "sql_execute: statement timeout was not applied", level="WARN")
+        append_log(log_path, "sql_execute continued without a statement timeout", level="WARN")
 
 
 def _rollback(connection: object) -> None:
@@ -173,16 +170,30 @@ def _rollback(connection: object) -> None:
 _COUNT_BATCH = 256
 
 
-def _log_result(path: Path, cursor: Any) -> None:
-    """Log statement outcome and a row count. Never log result cells."""
-    if cursor.description is None:
-        count = cursor.rowcount
-        if isinstance(count, int) and count >= 0:
-            append_log(path, f"{_rows_noun(count)} affected", level="INFO")
-        else:
-            append_log(path, "statement completed", level="INFO")
+_DML = frozenset({"INSERT", "UPDATE", "DELETE"})
+
+
+def _log_result(path: Path, cursor: Any, statement: str) -> None:
+    """One result line. Count only, or completed when the driver has no count."""
+    verb = statement_verb(statement)
+    if cursor.description is not None:
+        append_log(path, f"{verb} returned {_rows_noun(_count_rows(cursor))}", level="INFO")
         return
-    append_log(path, _rows_noun(_count_rows(cursor)), level="INFO")
+    count = cursor.rowcount
+    if verb in _DML and isinstance(count, int) and count >= 0:
+        append_log(path, f"{verb} affected {_rows_noun(count)}", level="INFO")
+        return
+    append_log(path, f"{verb} completed", level="INFO")
+
+
+def _fail(log_path: Path, reason: str, outcome: str) -> OperatorOutcome:
+    append_log(log_path, failed_message("sql_execute", reason), level="ERROR")
+    return OperatorOutcome("failed", outcome)
+
+
+def _cancel(log_path: Path) -> OperatorOutcome:
+    append_log(log_path, cancelled_message("sql_execute"), level="WARN")
+    return OperatorOutcome("cancelled", "sql interrupted")
 
 
 def _count_rows(cursor: Any) -> int:

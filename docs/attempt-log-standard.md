@@ -4,7 +4,7 @@ This file is the only source of truth for attempt-log lines. Operator messages, 
 
 `append_log` in `backend/app/services/logs.py` already writes the prefix below. The same pattern is parsed in `frontend/lib/logLines.ts`. This document does not change that writer. It is the contract for the message text those lines carry.
 
-Operator modules still write their current strings. A later change moves those strings onto this file. Until that change, a new run can still contain an older message such as `ok` or `2 rows`. Lines already on disk keep the text they were written with.
+Operator modules write the messages in this file. A log written before these messages were adopted can still contain an older message such as `ok` or `2 rows`. Lines already on disk keep the text they were written with.
 
 ## File
 
