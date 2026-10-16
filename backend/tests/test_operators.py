@@ -527,7 +527,7 @@ def test_sql_failure_and_unsupported_driver(client):
         "/data-sources",
         json={
             "name": "broken",
-            "jdbc_url": "jdbc:postgresql://db.example/app",
+            "jdbc_url": "jdbc:sqlserver://db.example/app",
             "password": "s3cret-db-pass",
         },
     )
@@ -555,7 +555,8 @@ def test_sql_failure_and_unsupported_driver(client):
     assert body["status"] == "failed"
     attempt = next(row for row in body["attempts"] if row["node_id"] == "nope")
     log = client.get(f"/runs/{run_id}/attempts/{attempt['id']}/log").json()["content"]
-    assert "only sqlite" in log
+    assert 'JDBC subprotocol "sqlserver" is not supported' in log
+    assert "Choose sqlite, MySQL, PostgreSQL, or Oracle." in log
     assert "s3cret-db-pass" not in log
 
 

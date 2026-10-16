@@ -45,10 +45,10 @@ from app.services.credentials import (
     DataSourceNotFound,
     HostCredentialMissing,
     HostNotFound,
-    UnsupportedSqlDriver,
     open_sql_connection,
     open_ssh_launch,
 )
+from app.services.sql_driver import SqlDriverError
 from app.services.dry_run import check_node, graph_reason
 from app.services.graph import START_OPERATOR, start_node_id
 from app.services.lifecycle import (
@@ -323,9 +323,9 @@ def _run_node(
     except DataSourceNotFound:
         append_log(log_path, "sql_execute: data source not found")
         return OperatorOutcome("failed", "data source not found")
-    except UnsupportedSqlDriver:
-        append_log(log_path, "sql_execute: only sqlite jdbc urls are executed in this slice")
-        return OperatorOutcome("failed", "unsupported driver")
+    except SqlDriverError as exc:
+        append_log(log_path, f"sql_execute: {exc}")
+        return OperatorOutcome("failed", str(exc))
     except CredentialError:
         append_log(log_path, "sql_execute: credential decrypt failed")
         return OperatorOutcome("failed", "credential decrypt failed")

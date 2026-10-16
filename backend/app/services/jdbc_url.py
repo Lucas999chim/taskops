@@ -1,7 +1,7 @@
 """JDBC URL shape check.
 
-A legal URL is ``jdbc:<subprotocol>:<subname>``. This does not add drivers.
-Only ``jdbc:sqlite:`` is executed in this slice.
+A legal URL is ``jdbc:<subprotocol>:<subname>``. Which drivers can be opened
+is decided in ``app.services.sql_driver``.
 """
 
 from __future__ import annotations

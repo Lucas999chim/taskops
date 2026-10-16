@@ -11,6 +11,7 @@ from app.models.dag import DEFAULT_CONCURRENCY, DEFAULT_PASS_OUTPUT_TO_DOWNSTREA
 from app.models.run import CLEAR_CASCADE_DEFAULT
 from app.services.connection_extra import validate_connection_extra
 from app.services.jdbc_url import require_jdbc_url
+from app.services.sql_driver import normalize_driver_name
 
 
 def _parse_extra(kind: Literal["data_source", "host"]):
@@ -98,6 +99,11 @@ class DataSourceCreate(BaseModel):
     def check_jdbc_url(cls, value: str) -> str:
         return require_jdbc_url(value)
 
+    @field_validator("driver")
+    @classmethod
+    def check_driver(cls, value: str | None) -> str | None:
+        return normalize_driver_name(value)
+
 
 class DataSourceUpdate(BaseModel):
     """Partial update. Omitted fields stay as they are. ``extra: null`` clears it."""
@@ -115,6 +121,11 @@ class DataSourceUpdate(BaseModel):
         if value is None:
             return None
         return require_jdbc_url(value)
+
+    @field_validator("driver")
+    @classmethod
+    def check_driver(cls, value: str | None) -> str | None:
+        return normalize_driver_name(value)
 
 
 class HostCreate(BaseModel):

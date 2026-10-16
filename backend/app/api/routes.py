@@ -76,6 +76,7 @@ from app.services.connection_refs import ConnectionKind, referencing_tasks
 from app.services.lifecycle import load_attempts, transition_run
 from app.services.logs import attempt_log_file, read_log_slice
 from app.services.secrets import encrypt_secret
+from app.services.sql_driver import UnsupportedSqlDriver, validate_saved_driver
 from app.services.serialization import (
     audit_payload,
     dag_payload,
@@ -421,6 +422,7 @@ def create_data_source(
         password_ciphertext=encrypt_secret(body.password) if body.password else None,
         extra=body.extra,
     )
+    _reject_driver_pair(row.driver, row.jdbc_url)
     session.add(row)
     try:
         session.flush()
@@ -494,6 +496,8 @@ def update_data_source(
         row.password_ciphertext = encrypt_secret(body.password) if body.password else None
     if "extra" in fields:
         row.extra = body.extra
+    if "driver" in fields or "jdbc_url" in fields:
+        _reject_driver_pair(row.driver, row.jdbc_url)
     try:
         session.flush()
     except IntegrityError:
@@ -590,6 +594,13 @@ def delete_host(
     if row is None:
         raise HTTPException(status_code=404, detail="host not found")
     _delete_connection(session, row, kind="host")
+
+
+def _reject_driver_pair(driver: str | None, jdbc_url: str | None) -> None:
+    try:
+        validate_saved_driver(driver, jdbc_url)
+    except UnsupportedSqlDriver as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
 def _empty_as_none(value: str | None) -> str | None:

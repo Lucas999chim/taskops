@@ -4,7 +4,7 @@ The plaintext password or private key exists only inside this module, long
 enough to open the connection or write a temp file. Callers receive a DB-API
 connection or an ``SshLaunch`` and never see the secret. Operators must not
 read ``DataSource`` or ``Host`` credential columns, and must not read
-plaintext off the launch.
+plaintext off the launch. SQL drivers are sqlite, MySQL, PostgreSQL, and Oracle.
 """
 
 from __future__ import annotations
@@ -30,6 +30,11 @@ from app.services.connection_extra import (
 )
 from app.services.operators.process_group import kept_env
 from app.services.secrets import decrypt_secret
+from app.services.sql_driver import (
+    UnsupportedSqlDriver,
+    open_network_connection,
+    plan_sql_target,
+)
 
 
 class DataSourceNotFound(Exception):
@@ -38,29 +43,36 @@ class DataSourceNotFound(Exception):
         super().__init__("data source not found")
 
 
-class UnsupportedSqlDriver(Exception):
-    """This slice executes sqlite JDBC URLs only."""
+def open_sql_connection(session: Session, ref: str | int):
+    """Decrypt the DataSource password and return an open DB-API connection.
 
-
-def open_sql_connection(session: Session, ref: str | int) -> sqlite3.Connection:
-    """Decrypt the DataSource password and return an open sqlite connection.
-
-    The password is not returned. SQLite file URLs in this slice do not send
-    the password to the driver; it is decrypted here and then dropped so the
-    credential path stays in the backend. The busy timeout comes from extra
-    ``connect_timeout`` or ``timeout``, and is 30 seconds when both are absent.
+    The password is not returned. sqlite receives no password. MySQL,
+    PostgreSQL, and Oracle receive the username and password as connect
+    arguments. Timeout and SSL come from ``extra`` where that driver supports
+    them. See ``app.services.connection_extra``.
     """
     row = _load(session, ref)
     if row is None or not row.jdbc_url:
         raise DataSourceNotFound(str(ref))
-    # Decrypted here and discarded. sqlite3 has no password argument; operators
-    # receive only the connection this function returns.
-    if row.password_ciphertext:
-        decrypt_secret(row.password_ciphertext)
-    return sqlite3.connect(
-        _sqlite_target(row.jdbc_url),
-        timeout=sql_connect_timeout(row.extra),
-    )
+    password = decrypt_secret(row.password_ciphertext) if row.password_ciphertext else None
+    try:
+        target = plan_sql_target(row.driver, row.jdbc_url)
+        if target.driver == "sqlite":
+            # sqlite3 has no password argument. Drop the plaintext here.
+            if target.sqlite_database is None:
+                raise UnsupportedSqlDriver("SQLite JDBC URL must look like jdbc:sqlite:<database>")
+            return sqlite3.connect(
+                target.sqlite_database,
+                timeout=sql_connect_timeout(row.extra),
+            )
+        return open_network_connection(
+            target,
+            username=row.username,
+            password=password,
+            extra=row.extra,
+        )
+    finally:
+        password = None
 
 
 def resolve_data_source(session: Session, ref: str | int) -> None:
@@ -68,7 +80,7 @@ def resolve_data_source(session: Session, ref: str | int) -> None:
     row = _load(session, ref)
     if row is None or not row.jdbc_url:
         raise DataSourceNotFound(str(ref))
-    _sqlite_target(row.jdbc_url)
+    plan_sql_target(row.driver, row.jdbc_url)
     if row.password_ciphertext:
         decrypt_secret(row.password_ciphertext)
 
@@ -330,15 +342,3 @@ def _load_host(session: Session, ref: str | int) -> Host | None:
 
 def _shell_quote(path: Path) -> str:
     return "'" + str(path).replace("'", "'\\''") + "'"
-
-
-def _sqlite_target(jdbc_url: str) -> str:
-    if jdbc_url.startswith("jdbc:sqlite:"):
-        target = jdbc_url[len("jdbc:sqlite:") :]
-    elif jdbc_url.startswith("sqlite:///"):
-        target = jdbc_url[len("sqlite:///") :]
-    else:
-        raise UnsupportedSqlDriver
-    if target == "":
-        raise UnsupportedSqlDriver
-    return target
