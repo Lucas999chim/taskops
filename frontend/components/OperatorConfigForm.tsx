@@ -2,6 +2,7 @@
 
 import { Button, Input, InputNumber, Select, Switch, Typography } from "antd";
 import { useState, type ReactNode } from "react";
+import { OperatorHelp } from "@/components/OperatorHelp";
 import {
   BRANCH_OPS,
   formatEnv,
@@ -55,9 +56,7 @@ export function OperatorConfigForm({
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <NodeHeading id={node.id} operator={node.data.operator} />
-        <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
-          The graph starts at the start node. Connect it to the first operator. The start node does not run a command and cannot be deleted.
-        </Typography.Paragraph>
+        <OperatorHelp operator={node.data.operator} />
       </div>
     );
   }
@@ -68,6 +67,7 @@ export function OperatorConfigForm({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <NodeHeading id={node.id} operator={node.data.operator} />
+      <OperatorHelp operator={node.data.operator} />
       {node.data.operator === "bash" || node.data.operator === "ssh" ? (
         <Field label="command">
           <Input.TextArea
@@ -220,6 +220,7 @@ function BranchConfig({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <NodeHeading id={node.id} operator={node.data.operator} />
+      <OperatorHelp operator={node.data.operator} />
       <Field label="Left">
         <Select
           showSearch
@@ -257,9 +258,6 @@ function BranchConfig({
         />
         <div style={{ marginTop: 8 }}>{rightControl(kind, config, patch)}</div>
       </Field>
-      <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
-        Compare the upstream pass_output field with this literal. Connect the true and false handles. Only the matching edge runs. A missing field, null, or a type mismatch fails the node.
-      </Typography.Paragraph>
       {onTryRun ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <Button loading={trying} onClick={onTryRun}>
