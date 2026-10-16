@@ -2,14 +2,14 @@
 
 The API cancel path calls ``transition_run`` and writes ``cancelled`` directly.
 This thread notices that the run is no longer running, kills the bash process
-group, and interrupts the sqlite connection. Both are best effort.
+group, and interrupts the SQL connection. sqlite uses ``interrupt``. Other
+drivers use ``cancel`` when the connection provides it. Both are best effort.
 """
 
 from __future__ import annotations
 
 import os
 import signal
-import sqlite3
 import threading
 
 from sqlalchemy import select
@@ -29,7 +29,7 @@ class CancelWatch:
         self._stopped = threading.Event()
         self._lock = threading.Lock()
         self._pid: int | None = None
-        self._connections: list[sqlite3.Connection] = []
+        self._connections: list[object] = []
         self._thread = threading.Thread(
             target=self._loop,
             name=f"cancel-watch-{run_id}",
@@ -47,7 +47,7 @@ class CancelWatch:
         if self.cancelled:
             _kill_group(pid)
 
-    def bind_sql(self, connection: sqlite3.Connection) -> None:
+    def bind_sql(self, connection: object) -> None:
         with self._lock:
             self._connections.append(connection)
         if self.cancelled:
@@ -96,8 +96,18 @@ def _kill_group(pid: int) -> None:
     # in the operator, not here, so a fast exit is not double-killed blindly.
 
 
-def _interrupt(connection: sqlite3.Connection) -> None:
+def _interrupt(connection: object) -> None:
+    interrupt = getattr(connection, "interrupt", None)
+    if callable(interrupt):
+        try:
+            interrupt()
+        except Exception:
+            return
+        return
+    cancel = getattr(connection, "cancel", None)
+    if not callable(cancel):
+        return
     try:
-        connection.interrupt()
-    except sqlite3.Error:
+        cancel()
+    except Exception:
         return

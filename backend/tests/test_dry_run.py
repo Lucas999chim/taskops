@@ -367,7 +367,7 @@ def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch):
         session.commit()
     other = client.post(
         "/data-sources",
-        json={"name": "remote-db", "jdbc_url": "jdbc:postgresql://db.example/app"},
+        json={"name": "remote-db", "jdbc_url": "jdbc:sqlserver://db.example/app"},
     )
     assert other.status_code == 201, other.text
     bare = client.post("/hosts", json={"name": "bare", "hostname": "192.0.2.3"})
@@ -451,7 +451,7 @@ def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch):
                 ],
                 "edges": [],
             },
-            "sql_execute: only sqlite jdbc urls are executed in this slice",
+            'sql_execute: JDBC subprotocol "sqlserver" is not supported. Choose sqlite, MySQL, PostgreSQL, or Oracle.',
         ),
         (
             {

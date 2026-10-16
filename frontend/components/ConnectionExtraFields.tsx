@@ -14,6 +14,7 @@ import {
   type ConnectionExtraKind,
   type SslChoice,
 } from "@/lib/connectionExtra";
+import { classifySqlDriver, type SqlDriverId } from "@/lib/sqlDrivers";
 import { Input, InputNumber, Select, Typography } from "antd";
 import type { ReactNode } from "react";
 
@@ -25,17 +26,19 @@ const SSL_OPTIONS: { value: SslChoice; label: string }[] = [
 
 export function ConnectionExtraFields({
   kind,
+  driver,
   value,
   onChange,
 }: {
   kind: ConnectionExtraKind;
+  driver?: string;
   value: string;
   onChange: (value: string) => void;
 }) {
   const parsed = parseForForm(value);
   const extra = parsed.extra;
   const disabled = extra === null;
-  const hints = fieldHints(kind);
+  const hints = fieldHints(kind, driver);
 
   function commit(change: (current: Record<string, unknown>) => Record<string, unknown>) {
     const next = applyExtraChange(value, change);
@@ -128,15 +131,13 @@ function parseForForm(value: string): { extra: Record<string, unknown> | null; e
   }
 }
 
-function fieldHints(kind: ConnectionExtraKind): { timeout: string; ssl: string; proxy: string; json: string } {
+function fieldHints(
+  kind: ConnectionExtraKind,
+  driver: string | undefined,
+): { timeout: string; ssl: string; proxy: string; json: string } {
   switch (kind) {
     case "jdbc":
-      return {
-        timeout: "Used when SQLite opens this database. Empty means 30 seconds.",
-        ssl: "Saved on the connection. Default stores nothing. SQLite does not apply SSL.",
-        proxy: "Saved on the connection. Empty removes a text proxy. SQLite does not use a proxy.",
-        json: "The whole object is stored, including keys that are not listed above. SQLite reads connect_timeout, or timeout when connect_timeout is absent. SSL, proxy, and every other key are kept and not applied.",
-      };
+      return jdbcHints(classifySqlDriver(driver));
     case "ssh":
       return {
         timeout:
@@ -148,6 +149,51 @@ function fieldHints(kind: ConnectionExtraKind): { timeout: string; ssl: string; 
       };
     default: {
       const unexpected: never = kind;
+      return unexpected;
+    }
+  }
+}
+
+function jdbcHints(driver: SqlDriverId | "other"): { timeout: string; ssl: string; proxy: string; json: string } {
+  switch (driver) {
+    case "sqlite":
+      return {
+        timeout: "SQLite busy timeout in seconds. Empty means 30 seconds.",
+        ssl: "Saved on the connection. SQLite does not use TLS, so this value is stored and not applied.",
+        proxy: "Saved on the connection. SQLite does not use a proxy.",
+        json: "The whole object is stored. SQLite reads connect_timeout, or timeout when connect_timeout is absent. SSL, proxy, proxy_jump, and every other key are kept and not applied.",
+      };
+    case "mysql":
+      return {
+        timeout: "Passed to MySQL as the connect timeout in seconds. Empty means 30 seconds.",
+        ssl: "On requires TLS. Off disables TLS. Default leaves MySQL preferred mode, which can use TLS or plaintext.",
+        proxy: "Saved on the connection. MySQL does not open this proxy.",
+        json: "The whole object is stored. MySQL reads connect_timeout (or timeout) and a boolean ssl. Proxy, proxy_jump, and every other key are kept and not applied.",
+      };
+    case "postgresql":
+      return {
+        timeout:
+          "Passed to PostgreSQL as connect_timeout in seconds. Empty means 30 seconds. Values below 2 seconds are raised to 2 by the driver.",
+        ssl: "On sets sslmode to require. Off sets sslmode to disable. Default leaves the driver default.",
+        proxy: "Saved on the connection. PostgreSQL does not open this proxy.",
+        json: "The whole object is stored. PostgreSQL reads connect_timeout (or timeout) and a boolean ssl. Proxy, proxy_jump, and every other key are kept and not applied.",
+      };
+    case "oracle":
+      return {
+        timeout: "Passed to Oracle as the TCP connect timeout in seconds. Empty means 30 seconds.",
+        ssl: "On passes a default TLS context. Off and Default use plain TCP. Wallet paths and other TLS files are stored and not applied.",
+        proxy: "Saved on the connection. Oracle does not open this proxy.",
+        json: "The whole object is stored. Oracle reads connect_timeout (or timeout) and a boolean ssl. Proxy, proxy_jump, and every other key are kept and not applied.",
+      };
+    case "other":
+      return {
+        timeout: "Stored until the driver is sqlite, MySQL, PostgreSQL, or Oracle.",
+        ssl: "Stored until the driver is sqlite, MySQL, PostgreSQL, or Oracle.",
+        proxy: "Saved on the connection. SQL drivers do not open this proxy.",
+        json: "The whole object is stored. Choose sqlite, MySQL, PostgreSQL, or Oracle before timeout and SSL are applied.",
+      };
+    default: {
+      const unexpected: never = driver;
       return unexpected;
     }
   }

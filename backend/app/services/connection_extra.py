@@ -27,13 +27,27 @@ SSH host (``open_ssh_launch`` and ``probe_host``)
                          ``StrictHostKeyChecking=no``. SSH has no TLS; this
                          flag is host-key checking.
 
-JDBC data source (``open_sql_connection``, sqlite only)
-    ``connect_timeout``  Integer seconds, 1–3600. ``sqlite3.connect(timeout=)``.
-                         When it is absent, ``timeout`` is used the same way.
-                         When both are absent, the busy timeout is 30 seconds.
-    ``ssl``              Stored only. SQLite has no TLS.
-    ``proxy``            Stored only. SQLite is a local file.
-    ``proxy_jump``       Stored only. SQLite is a local file.
+JDBC data source (``open_sql_connection``)
+    ``connect_timeout``  Integer seconds, 1–3600. When it is absent, ``timeout``
+                         is used the same way. When both are absent, 30 seconds.
+                         sqlite: ``sqlite3.connect(timeout=)`` busy timeout.
+                         MySQL: PyMySQL ``connect_timeout``.
+                         PostgreSQL: psycopg ``connect_timeout``. Values below
+                         2 seconds are raised to 2 by that driver.
+                         Oracle: python-oracledb ``tcp_connect_timeout``.
+    ``ssl``              Boolean, or stored and not applied when it is not a
+                         boolean.
+                         sqlite: stored only. SQLite has no TLS.
+                         MySQL: true requires TLS and does not verify a certificate.
+                         false sets ``ssl_disabled``. Absent leaves preferred
+                         mode. Certificate paths in other keys are stored only.
+                         PostgreSQL: true sets ``sslmode=require``. false sets
+                         ``sslmode=disable``. Absent leaves the driver default.
+                         Oracle: true passes a default SSL context. false and
+                         absent use plain TCP. Wallet paths are stored only.
+    ``proxy``            Stored only for every SQL driver.
+    ``proxy_jump``       Stored only for every SQL driver.
+    JDBC query parameters on the URL are not applied. Unknown keys are stored.
 """
 
 from __future__ import annotations
@@ -90,11 +104,25 @@ def validate_connection_extra(value: object, *, kind: ConnectionKind) -> dict[st
 
 
 def sql_connect_timeout(extra: object) -> int:
-    """Sqlite busy timeout in seconds. Missing or unusable keys use 30."""
+    """Connect or sqlite busy timeout in seconds. Missing keys use 30."""
     parsed = _first_timeout(as_mapping(extra))
     if parsed is None:
         return DEFAULT_SQL_CONNECT_TIMEOUT_SECONDS
     return parsed
+
+
+def sql_ssl_enabled(extra: object) -> bool | None:
+    """Boolean ``ssl``, or None when it is absent or not a boolean.
+
+    None means the driver default. A non-boolean value is stored and not applied.
+    """
+    data = as_mapping(extra)
+    if "ssl" not in data:
+        return None
+    value = data["ssl"]
+    if isinstance(value, bool):
+        return value
+    return None
 
 
 def ssh_connect_timeout(extra: object, *, probe: bool) -> int | None:

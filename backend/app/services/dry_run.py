@@ -15,10 +15,10 @@ from app.services.credentials import (
     DataSourceNotFound,
     HostCredentialMissing,
     HostNotFound,
-    UnsupportedSqlDriver,
     resolve_data_source,
     resolve_host,
 )
+from app.services.sql_driver import SqlDriverError
 from app.services.graph import START_OPERATOR
 from app.services.logs import append_log
 from app.services.operators.types import OperatorOutcome
@@ -127,8 +127,8 @@ def _sql_connection(config: dict) -> str | None:
             resolve_data_source(session, ref)
     except DataSourceNotFound:
         return "sql_execute: data source not found"
-    except UnsupportedSqlDriver:
-        return "sql_execute: only sqlite jdbc urls are executed in this slice"
+    except SqlDriverError as exc:
+        return f"sql_execute: {exc}"
     except CredentialError:
         return "sql_execute: credential decrypt failed"
     return None
