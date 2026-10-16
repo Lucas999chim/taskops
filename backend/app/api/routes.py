@@ -731,7 +731,8 @@ def read_attempt_log(
     ``offset`` is a byte index into ``logs/{dag_id}/{run_id}/{attempt_id}.log``,
     not a line index. The JSON body has ``content``, ``next_offset``, and
     ``eof``. Pass ``next_offset`` as the next ``offset`` to append only the
-    new bytes. ``download=true`` returns the raw file and ignores ``offset``.
+    new bytes. ``download=true`` returns the file as written, including
+    timestamp and level prefixes, and ignores ``offset``.
     """
     actor = require(request, "read_runs")
     run = session.get(Run, run_id)

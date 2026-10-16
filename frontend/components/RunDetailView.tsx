@@ -1,5 +1,6 @@
 "use client";
 
+import { AttemptLog } from "@/components/AttemptLog";
 import { EmptyHint } from "@/components/EmptyHint";
 import { Forbidden } from "@/components/Forbidden";
 import { PageHeader } from "@/components/PageHeader";
@@ -12,6 +13,7 @@ import { useSession } from "@/components/SessionGate";
 import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
 import { canMutateRun } from "@/lib/session";
+import { DownloadOutlined } from "@ant-design/icons";
 import { useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -26,7 +28,6 @@ import {
   Table,
   Tag,
   Typography,
-  theme,
 } from "antd";
 import type { TableColumnsType } from "antd";
 import Link from "next/link";
@@ -70,7 +71,6 @@ type RunBody = {
 export function RunDetailView({ runId }: { runId: string }) {
   const { message, modal } = App.useApp();
   const { me } = useSession();
-  const { token } = theme.useToken();
   const [run, setRun] = useState<RunBody | null>(null);
   const [forbidden, setForbidden] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -81,11 +81,12 @@ export function RunDetailView({ runId }: { runId: string }) {
   const [logEof, setLogEof] = useState(false);
   const [logLoading, setLogLoading] = useState(false);
   const [logError, setLogError] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
   // In-flight Cancel request. The response status is cancelled.
   const [cancelling, setCancelling] = useState(false);
   const attemptsRef = useRef<AttemptRow[]>([]);
-  const logBodyRef = useRef<HTMLPreElement>(null);
+  const logBodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let stopped = false;
@@ -214,6 +215,34 @@ export function RunDetailView({ runId }: { runId: string }) {
   function closeLog() {
     setDrawerOpen(false);
     setLogAttemptId(null);
+  }
+
+  async function downloadLog() {
+    if (logAttemptId === null) return;
+    setDownloading(true);
+    try {
+      const response = await apiFetch(
+        `/runs/${runId}/attempts/${logAttemptId}/log?download=true`,
+      );
+      if (!response.ok) {
+        const body: unknown = await response.json().catch(() => null);
+        message.error(explainFailure(body, response.status));
+        return;
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${logAttemptId}.log`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error: unknown) {
+      message.error(error instanceof Error ? error.message : "Download failed");
+    } finally {
+      setDownloading(false);
+    }
   }
 
   const attemptColumns: TableColumnsType<AttemptRow> = [
@@ -532,22 +561,32 @@ export function RunDetailView({ runId }: { runId: string }) {
       </div>
       <Drawer
         title="Log"
-        size={480}
+        size={800}
         open={drawerOpen}
         onClose={closeLog}
         styles={{ body: { background: "#FFFFFF" } }}
       >
-        <Select
-          style={{ width: "100%", marginBottom: 12 }}
-          placeholder="Select an attempt"
-          value={logAttemptId ?? undefined}
-          disabled={attempts.length === 0}
-          options={attempts.map((row) => ({
-            value: row.id,
-            label: attemptLabel(row),
-          }))}
-          onChange={(value) => openLog(value)}
-        />
+        <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+          <Select
+            style={{ flex: 1, minWidth: 0 }}
+            placeholder="Select an attempt"
+            value={logAttemptId ?? undefined}
+            disabled={attempts.length === 0}
+            options={attempts.map((row) => ({
+              value: row.id,
+              label: attemptLabel(row),
+            }))}
+            onChange={(value) => openLog(value)}
+          />
+          <Button
+            icon={<DownloadOutlined />}
+            disabled={logAttemptId === null}
+            loading={downloading}
+            onClick={() => void downloadLog()}
+          >
+            Download
+          </Button>
+        </div>
         {logError ? (
           <Alert type="error" showIcon style={{ marginBottom: 12 }} title={logError} />
         ) : null}
@@ -562,7 +601,7 @@ export function RunDetailView({ runId }: { runId: string }) {
             }
           />
         ) : (
-          <pre
+          <div
             ref={logBodyRef}
             style={{
               margin: 0,
@@ -573,14 +612,10 @@ export function RunDetailView({ runId }: { runId: string }) {
               borderRadius: 8,
               background: "#F3F4F6",
               color: "#1F2937",
-              fontFamily: token.fontFamilyCode,
-              fontSize: 12,
-              lineHeight: "20px",
-              whiteSpace: "pre-wrap",
             }}
           >
-            {logLoading && logText === "" ? "Reading log" : logText}
-          </pre>
+            {logLoading && logText === "" ? "Reading log" : <AttemptLog text={logText} />}
+          </div>
         )}
         {logEof && logText !== "" ? (
           <Typography.Paragraph type="secondary" style={{ margin: "12px 0 0", fontSize: 12 }}>

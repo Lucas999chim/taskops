@@ -3,13 +3,16 @@
 This is not a variable store. Values live only while that run is executing.
 A node pushes by printing ``XCOM {"key": "value"}``. A direct downstream node
 reads one key with ``{{ xcom.<node_id>.<key> }}`` inside ``command``, ``code``,
-or ``sql``. Stdout is not copied into env or stdin.
+or ``sql``. Stdout is not copied into env or stdin. Attempt logs prefix each
+line with a timestamp and level; parsing uses the message after that prefix.
 """
 
 from __future__ import annotations
 
 import json
 import re
+
+from app.services.logs import log_message
 
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _PLACEHOLDER = re.compile(
@@ -30,7 +33,7 @@ def parse_xcom_log(text: str) -> dict[str, str]:
     """Collect XCOM object lines. Other lines are ignored."""
     pushed: dict[str, str] = {}
     for raw in text.splitlines():
-        line = raw.strip()
+        line = log_message(raw.strip()).strip()
         if not line.startswith("XCOM "):
             continue
         payload = line[len("XCOM ") :].strip()

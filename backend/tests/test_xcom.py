@@ -16,6 +16,11 @@ def test_parse_merges_objects_and_coerces_scalars():
     assert parse_xcom_log(text) == {"token": "secret-token-zz", "ok": "true", "n": "4"}
 
 
+def test_parse_xcom_log_reads_a_prefixed_line():
+    text = '[2026-10-16T05:55:01.123Z] INFO - XCOM {"token": "secret-token-zz"}\nnoise\n'
+    assert parse_xcom_log(text) == {"token": "secret-token-zz"}
+
+
 def test_parse_rejects_invalid_json_objects_and_size():
     try:
         parse_xcom_log("XCOM nope")
