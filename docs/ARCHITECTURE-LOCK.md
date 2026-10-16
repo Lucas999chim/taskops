@@ -32,7 +32,7 @@
 sql_execute, ssh, bash, timedelta, python（首期 Python 仅内联源码；独立解释器；cancel=进程组 SIGTERM，sql_execute 为 sqlite interrupt；禁直接读 Connection 明文）
 
 ## 日志
-每 Attempt 一份: logs/{dag_id}/{run_id}/{attempt_id}.log；UI offset 续读 + 下载；无任务级总日志
+每 Attempt 一份: logs/{dag_id}/{run_id}/{attempt_id}.log；UI offset 续读 + 下载；无任务级总日志。行格式与算子文案以 `docs/attempt-log-standard.md` 为准。
 
 ## Clear / 重跑
 - 非 running/queued 可 clear；弹窗默认级联下游（可取消）；确认文案：「我知晓无自动回滚，确认」
