@@ -192,9 +192,10 @@ def _run_select_one(client, source_name: str, password: str) -> str:
     if password:
         assert password not in log
     messages = [log_message(line) for line in log.splitlines()]
-    assert "SELECT 1" in messages
-    assert "ok" in messages
-    assert "1 row" in messages
+    assert "started sql_execute" in messages
+    assert "running sql_execute: SELECT 1" in messages
+    assert "SELECT returned 1 row" in messages
+    assert "ok" not in messages
     assert not any("|" in message or message.startswith("+") for message in messages), log
     return log
 

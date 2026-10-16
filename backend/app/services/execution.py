@@ -60,6 +60,7 @@ from app.services.lifecycle import (
 )
 from app.services.logs import append_log, attempt_log_file
 from app.services.operators.bash import run_bash
+from app.services.operators.log_text import failed_message, started_message
 from app.services.operators.python import run_python
 from app.services.operators.ssh import run_ssh
 from app.services.operators.sql_execute import run_sql_execute
@@ -246,7 +247,9 @@ def _run_node(
         return check_node(node, parents=parents, log_path=log_path)
     operator = node.get("operator")
     if operator == START_OPERATOR:
-        append_log(log_path, "start", level="INFO")
+        append_log(log_path, started_message("start"), level="INFO")
+        append_log(log_path, "running start", level="INFO")
+        append_log(log_path, "start completed", level="INFO")
         return OperatorOutcome("success", "")
     config = node.get("config") if isinstance(node.get("config"), dict) else {}
     node_pass = bool(node.get("pass_output_to_downstream", False))
@@ -258,12 +261,10 @@ def _run_node(
     try:
         config = render_templates(config, parents=parents, xcom=xcom)
     except XcomError as exc:
-        append_log(log_path, exc.reason, level="ERROR")
-        return OperatorOutcome("failed", exc.reason)
+        return _operator_failed(log_path, operator, exc.reason)
     append_log(log_path, f"operator {operator} node {item.node_id}", level="INFO")
     if operator not in EXECUTABLE:
-        append_log(log_path, f"operator {operator!r} is not executed in this slice", level="ERROR")
-        return OperatorOutcome("failed", "operator not executed")
+        return _operator_failed(log_path, operator, "operator is not executed in this slice")
     timeout = _timeout(config)
     if operator == "bash":
         env = _string_env(config.get("env"))
@@ -279,8 +280,7 @@ def _run_node(
         return _publish(log_path, item.node_id, requested, xcom, outcome)
     if operator == "python":
         if any(key in config for key in _PYTHON_FILE_KEYS):
-            append_log(log_path, "python: inline source only", level="ERROR")
-            return OperatorOutcome("failed", "inline source only")
+            return _operator_failed(log_path, "python", "inline source only")
         env = _string_env(config.get("env"))
         cwd = config.get("cwd")
         outcome = run_python(
@@ -315,20 +315,16 @@ def _run_node(
         )
     ref = config.get("data_source")
     if not isinstance(ref, (str, int)) or isinstance(ref, bool):
-        append_log(log_path, "sql_execute: data_source is required", level="ERROR")
-        return OperatorOutcome("failed", "data_source is required")
+        return _operator_failed(log_path, "sql_execute", "data_source is required")
     try:
         with get_session_factory()() as session:
             connection = open_sql_connection(session, ref)
     except DataSourceNotFound:
-        append_log(log_path, "sql_execute: data source not found", level="ERROR")
-        return OperatorOutcome("failed", "data source not found")
+        return _operator_failed(log_path, "sql_execute", "data source not found")
     except SqlDriverError as exc:
-        append_log(log_path, f"sql_execute: {exc}", level="ERROR")
-        return OperatorOutcome("failed", str(exc))
+        return _operator_failed(log_path, "sql_execute", str(exc))
     except CredentialError:
-        append_log(log_path, "sql_execute: credential decrypt failed", level="ERROR")
-        return OperatorOutcome("failed", "credential decrypt failed")
+        return _operator_failed(log_path, "sql_execute", "credential decrypt failed")
     try:
         return _publish(
             log_path,
@@ -438,23 +434,33 @@ def _direct_parents(definition: object, node_id: str) -> set[str]:
     return parents
 
 
+def _operator_name(operator: object) -> str:
+    if isinstance(operator, str) and operator.strip():
+        return operator
+    return "operator"
+
+
+def _operator_failed(log_path, operator: object, reason: str) -> OperatorOutcome:
+    """Start line plus one ERROR sentence for an attempt that never ran."""
+    name = _operator_name(operator)
+    append_log(log_path, started_message(name), level="INFO")
+    append_log(log_path, failed_message(name, reason), level="ERROR")
+    return OperatorOutcome("failed", reason)
+
+
 def _run_ssh(config: dict, log_path, watch: CancelWatch, timeout: float) -> OperatorOutcome:
     ref = config.get("host")
     if not isinstance(ref, (str, int)) or isinstance(ref, bool):
-        append_log(log_path, "ssh: host is required", level="ERROR")
-        return OperatorOutcome("failed", "host is required")
+        return _operator_failed(log_path, "ssh", "host is required")
     try:
         with get_session_factory()() as session:
             launch = open_ssh_launch(session, ref)
     except HostNotFound:
-        append_log(log_path, "ssh: host not found", level="ERROR")
-        return OperatorOutcome("failed", "host not found")
+        return _operator_failed(log_path, "ssh", "host not found")
     except HostCredentialMissing:
-        append_log(log_path, "ssh: host credential is required", level="ERROR")
-        return OperatorOutcome("failed", "host credential is required")
+        return _operator_failed(log_path, "ssh", "host credential is required")
     except CredentialError:
-        append_log(log_path, "ssh: credential decrypt failed", level="ERROR")
-        return OperatorOutcome("failed", "credential decrypt failed")
+        return _operator_failed(log_path, "ssh", "credential decrypt failed")
     try:
         return run_ssh(
             launch=launch,
