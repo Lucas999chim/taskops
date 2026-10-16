@@ -255,6 +255,18 @@ This slice runs sqlite JDBC URLs (`jdbc:sqlite:/path/to.db`). Other drivers fail
 
 `ssh` config is `{"host": "edge", "command": "echo hi"}`. `host` is a host name or id from `POST /hosts`. The password and private key are encrypted with `CREDENTIAL_KEY` before they are stored. The API never returns them. Only the backend decrypts them, and only while starting ssh. When both are stored, the private key is used. The ssh operator does not read the host row or the plaintext. Optional `timeout_seconds` applies. Cancel kills the ssh process group.
 
+`POST` and `PATCH` for `/data-sources` and `/hosts` accept `extra`, a JSON object. Fixed fields stay as they are. `extra` does not replace them. Omit it, or send null on PATCH, and the connection behaves as before. Invalid JSON, a non-object, and a wired key of the wrong type are rejected with 422. Unknown keys are stored and returned. Do not put passwords or private keys in `extra`; the API returns the object. The Connections page edits the common keys and the raw JSON together.
+
+Wired keys are read when a worker or connectivity test opens the connection. Other keys are only persisted.
+
+| Key | JDBC (sqlite) | SSH |
+| --- | --- | --- |
+| `connect_timeout` | Busy timeout in seconds, 1–3600. Default 30. | `ssh -o ConnectTimeout`. If absent, `timeout` is used. If both are absent, a test waits 5 seconds and a task run leaves ConnectTimeout unset. |
+| `timeout` | Same as `connect_timeout` when that key is absent. | Same as `connect_timeout` when that key is absent. |
+| `ssl` | Stored only. SQLite has no TLS. | Boolean. Default and `true` keep `StrictHostKeyChecking=accept-new`. `false` sets `StrictHostKeyChecking=no`. SSH has no TLS. |
+| `proxy_jump` | Stored only. | OpenSSH jump host (`host`, `user@host`, or `host:port`) passed as `ssh -J`. Absent means a direct connection. |
+| `proxy` | Stored only. | Used as the jump host only when it is a host string and `proxy_jump` is absent. Any other shape is stored and not applied. |
+
 `timedelta` config is `{"seconds": 1}`. `seconds` is a number greater than or equal to zero. The worker sleeps for that long in its own process group, then marks the attempt success. Optional `timeout_seconds` applies: a wait longer than the timeout is killed and the attempt fails. Cancel kills the process group and does not let the rest of the wait finish. A missing, negative, or non-numeric `seconds` fails the attempt.
 
 The worker writes `logs/{dag_id}/{run_id}/{attempt_id}.log` for each executed attempt.

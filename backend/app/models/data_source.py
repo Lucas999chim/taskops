@@ -8,7 +8,7 @@ Connectivity tests go through app.services.connection_probe. Plaintext does not 
 
 from __future__ import annotations
 
-from sqlalchemy import String, Text
+from sqlalchemy import JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
@@ -26,3 +26,5 @@ class DataSource(Base, TimestampMixin):
     password_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # Fernet ciphertext. Plaintext is not stored. Operators do not read this column.
     password_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Airflow-style JSON. NULL matches an empty object. See connection_extra.
+    extra: Mapped[dict | None] = mapped_column(JSON, nullable=True)

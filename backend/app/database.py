@@ -189,6 +189,7 @@ def init_db() -> None:
             _ensure_attempt_read_only(connection)
             _ensure_password_ciphertext(connection)
             _ensure_host_secrets(connection)
+            _ensure_connection_extra(connection)
             _ensure_version_published(connection)
             _ensure_version_archived(connection)
             _ensure_run_debug(connection)
@@ -254,6 +255,15 @@ def _ensure_password_ciphertext(connection: Connection) -> None:
     if "password_ciphertext" in columns:
         return
     connection.execute(text("ALTER TABLE data_sources ADD COLUMN password_ciphertext TEXT"))
+
+
+def _ensure_connection_extra(connection: Connection) -> None:
+    """Add nullable ``extra`` on connections created before Airflow-style extra."""
+    for table in ("data_sources", "hosts"):
+        columns = _table_columns(connection, table)
+        if columns is None or "extra" in columns:
+            continue
+        connection.execute(text(f"ALTER TABLE {table} ADD COLUMN extra JSON"))
 
 
 def _ensure_host_secrets(connection: Connection) -> None:

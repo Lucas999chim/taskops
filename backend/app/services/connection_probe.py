@@ -15,15 +15,13 @@ from sqlalchemy.orm import Session
 
 from app.models.data_source import DataSource
 from app.models.host import Host
+from app.services.connection_extra import probe_command_timeout, ssh_connect_timeout
 from app.services.credentials import (
     HostCredentialMissing,
     UnsupportedSqlDriver,
     open_sql_connection,
     open_ssh_launch,
 )
-
-_CONNECT_TIMEOUT = 5
-_COMMAND_TIMEOUT = 8
 
 
 class ProbeTargetMissing(Exception):
@@ -57,8 +55,9 @@ def probe_host(session: Session, host_id: int) -> dict:
     row = session.get(Host, host_id)
     if row is None:
         raise ProbeTargetMissing("host not found")
+    connect_timeout = ssh_connect_timeout(row.extra, probe=True)
     try:
-        launch = open_ssh_launch(session, host_id, connect_timeout=_CONNECT_TIMEOUT)
+        launch = open_ssh_launch(session, host_id, probe=True)
     except HostCredentialMissing:
         return {"ok": False, "error": "host has no password or private key"}
     except Exception as exc:
@@ -70,7 +69,7 @@ def probe_host(session: Session, host_id: int) -> dict:
         except FileNotFoundError:
             return {"ok": False, "error": "ssh is not available"}
         try:
-            code = process.wait(timeout=_COMMAND_TIMEOUT)
+            code = process.wait(timeout=probe_command_timeout(connect_timeout))
         except subprocess.TimeoutExpired:
             _stop(process)
             return {"ok": False, "error": "connection timed out"}
