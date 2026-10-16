@@ -29,7 +29,7 @@
 - 审计: 业务写路径仍 append-only，普通写入不可 UPDATE/DELETE。仅 admin 可通过受控 API 按 id 删除（`DELETE /audits/{id}`）或按截止时间归档/清理（`POST /audits/purge`，`before` 为截止时间，删掉更早的行）。非 admin 无删改（403）。审计页提供对应入口。ORM 与 SQLite 触发器仍拒绝普通删改；受控路径只在当前语句把 `audit_purge_guard.flag` 设为 1，然后清回 0
 
 ## 算子
-sql_execute, ssh, bash, timedelta, python（首期 Python 仅内联源码；独立解释器；cancel=进程组 SIGTERM，sql_execute 为 sqlite interrupt；禁直接读 Connection 明文）
+sql_execute, ssh, bash, timedelta, python, branch（首期 Python 仅内联源码；独立解释器；cancel=进程组 SIGTERM，sql_execute 为 sqlite interrupt；禁直接读 Connection 明文）。branch 比较直接上游 pass_output 的 JSON 类型与字面量（number / string / bool），只走标成 `true` 或 `false` 的一条出边。缺字段、null、类型不一致为该节点 ERROR，不走 false 边。
 
 ## 日志
 每 Attempt 一份: logs/{dag_id}/{run_id}/{attempt_id}.log；UI offset 续读 + 下载；无任务级总日志。行格式与算子文案以 `docs/attempt-log-standard.md` 为准。

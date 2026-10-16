@@ -12,3 +12,5 @@ OperatorStatus = Literal["success", "failed", "cancelled"]
 class OperatorOutcome:
     status: OperatorStatus
     message: str
+    # Set when a branch comparison succeeds. "true" or "false" is the edge to walk.
+    selected_edge: str | None = None

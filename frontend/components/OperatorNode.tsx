@@ -11,6 +11,7 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
   const className = [
     "operator-node",
     data.operator === "start" ? "is-start" : "",
+    data.operator === "branch" ? "is-branch" : "",
     selected ? "is-selected" : "",
   ]
     .filter(Boolean)
@@ -28,9 +29,35 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
       <div className="operator-node__label">{operatorLabel(data.operator)}</div>
       <div className="operator-node__id">{`ID ${id}`}</div>
       {summary ? <div className="operator-node__summary">{summary}</div> : null}
-      <Handle type="source" position={Position.Right} style={handleStyle} />
+      {data.operator === "branch" ? (
+        <>
+          <span className="operator-node__port" style={{ top: "38%" }}>
+            true
+          </span>
+          <span className="operator-node__port" style={{ top: "72%" }}>
+            false
+          </span>
+          <Handle id="true" type="source" position={Position.Right} style={{ ...handleStyle, top: "38%" }} />
+          <Handle id="false" type="source" position={Position.Right} style={{ ...handleStyle, top: "72%" }} />
+        </>
+      ) : (
+        <Handle type="source" position={Position.Right} style={handleStyle} />
+      )}
     </div>
   );
+}
+
+function branchSummary(config: OperatorConfig): string | null {
+  const field = config.left_field?.trim();
+  if (!field) return null;
+  return clip(`${field} ${config.op ?? "=="} ${formatLiteral(config.right)}`);
+}
+
+function formatLiteral(value: OperatorConfig["right"]): string {
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "number") return String(value);
+  return "";
 }
 
 function operatorSummary(operator: NodeOperator, config: OperatorConfig): string | null {
@@ -47,6 +74,8 @@ function operatorSummary(operator: NodeOperator, config: OperatorConfig): string
       return joinSummary(config.data_source, config.sql);
     case "timedelta":
       return typeof config.seconds === "number" ? `${config.seconds}s` : null;
+    case "branch":
+      return branchSummary(config);
     default: {
       const unknown: never = operator;
       return unknown;

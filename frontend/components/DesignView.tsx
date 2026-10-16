@@ -139,11 +139,19 @@ export function DesignView({ dagId }: { dagId: string }) {
 
   function onConnect(connection: Connection) {
     if (!connection.source || !connection.target) return;
+    const sourceNode = nodes.find((node) => node.id === connection.source);
+    const handle = connection.sourceHandle;
+    const label =
+      sourceNode?.data.operator === "branch" && (handle === "true" || handle === "false")
+        ? handle
+        : undefined;
     setEdges((current) =>
       addEdge(
         {
           ...connection,
           id: edgeId(connection.source ?? "", connection.target ?? ""),
+          label,
+          sourceHandle: label,
         },
         current,
       ),
@@ -547,6 +555,7 @@ export function DesignView({ dagId }: { dagId: string }) {
             <OperatorConfigForm
               key={selected.id}
               node={selected}
+              nodes={nodes}
               onChange={updateSelected}
               onDelete={deleteSelected}
               onTryRun={selected.data.operator === "start" ? undefined : () => void tryRunNode()}

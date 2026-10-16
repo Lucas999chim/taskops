@@ -72,7 +72,9 @@ function CanvasInner({
       onConnect={onConnect}
       onNodeClick={(_event, node) => onSelect(node.id)}
       onPaneClick={() => onSelect(null)}
-      isValidConnection={(connection) => canConnect(edges, connection.source, connection.target)}
+      isValidConnection={(connection) =>
+        canConnect(nodes, edges, connection.source, connection.target, connection.sourceHandle)
+      }
       deleteKeyCode={["Backspace", "Delete"]}
       fitView
       proOptions={{ hideAttribution: false }}
