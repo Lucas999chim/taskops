@@ -35,15 +35,17 @@ const SUBPROTOCOL: Record<string, SqlDriverId> = {
 
 const PLACEHOLDER: Record<SqlDriverId, string> = {
   sqlite: "jdbc:sqlite:/path/to.db",
-  mysql: "jdbc:mysql://host:3306/database",
-  postgresql: "jdbc:postgresql://host:5432/database",
+  mysql: "jdbc:mysql://127.0.0.1:3306/orchestrator",
+  postgresql: "jdbc:postgresql://127.0.0.1:5432/orchestrator",
   oracle: "jdbc:oracle:thin:@//host:1521/service",
 };
 
 const HELP: Record<SqlDriverId, string> = {
   sqlite: "Example: jdbc:sqlite:/path/to.db or jdbc:sqlite::memory:",
-  mysql: "Example: jdbc:mysql://host:3306/database",
-  postgresql: "Example: jdbc:postgresql://host:5432/database",
+  mysql:
+    "Local Compose from this machine: jdbc:mysql://127.0.0.1:3306/orchestrator, user orchestrator, password live-sql-secret. When the API and worker run in Compose, use host mysql instead of 127.0.0.1.",
+  postgresql:
+    "Local Compose from this machine: jdbc:postgresql://127.0.0.1:5432/orchestrator, user orchestrator, password live-sql-secret. When the API and worker run in Compose, use host postgres instead of 127.0.0.1.",
   oracle: "Example: jdbc:oracle:thin:@//host:1521/service or jdbc:oracle:thin:@host:1521:ORCL",
 };
 

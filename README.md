@@ -41,6 +41,64 @@ docker compose down -v
 
 要改端口或密钥时，把根目录 `.env.example` 复制为 `.env` 再改。`NEXT_PUBLIC_API_BASE_URL` 会在构建前端镜像时写进页面，改完需要重新 `docker compose up --build`。`CORS_ORIGINS` 要包含你实际打开的前端地址（默认同时允许 `http://127.0.0.1:43123` 和 `http://localhost:43123`）。
 
+## Live MySQL and PostgreSQL
+
+The app database stays SQLite. MySQL and PostgreSQL in this section are optional servers for a real connectivity test and `sql_execute`. Oracle is out of scope for this smoke. CI does not start MySQL or PostgreSQL, and `docker compose up --build` does not start them either.
+
+From the repo root:
+
+```bash
+docker compose --profile live-sql up -d --wait mysql postgres
+```
+
+Stop them without removing data:
+
+```bash
+docker compose --profile live-sql stop mysql postgres
+```
+
+Defaults match `.env.example`. These passwords are only for the local smoke servers.
+
+| | MySQL | PostgreSQL |
+| --- | --- | --- |
+| Host from pytest or a host-side API and worker | `127.0.0.1` | `127.0.0.1` |
+| Host from the api and worker containers | `mysql` | `postgres` |
+| Port | 3306 | 5432 |
+| Database | `orchestrator` | `orchestrator` |
+| User | `orchestrator` | `orchestrator` |
+| Password | `live-sql-secret` | `live-sql-secret` |
+
+On the Connections page, choose MySQL or PostgreSQL, then save the URL, username, and password. The connectivity test runs in the API process. `sql_execute` runs in the worker. Use a host both of those processes can open.
+
+Host-side API and worker:
+
+```text
+jdbc:mysql://127.0.0.1:3306/orchestrator
+jdbc:postgresql://127.0.0.1:5432/orchestrator
+```
+
+API and worker inside Compose:
+
+```text
+jdbc:mysql://mysql:3306/orchestrator
+jdbc:postgresql://postgres:5432/orchestrator
+```
+
+Create the data source, run Test, then publish a task with one `sql_execute` node, `data_source` set to that name and `sql` set to `SELECT 1`, and trigger it. The attempt succeeds.
+
+`LIVE_SQL_MYSQL_HOST`, `LIVE_SQL_MYSQL_PORT`, `LIVE_SQL_MYSQL_DATABASE`, `LIVE_SQL_MYSQL_USER`, and `LIVE_SQL_MYSQL_PASSWORD` override the MySQL target for pytest. `LIVE_SQL_POSTGRES_HOST`, `LIVE_SQL_POSTGRES_PORT`, `LIVE_SQL_POSTGRES_DATABASE`, `LIVE_SQL_POSTGRES_USER`, and `LIVE_SQL_POSTGRES_PASSWORD` do the same for PostgreSQL. Compose reads the port, database, user, and password variables. It does not read the host variables: containers always use the service names above.
+
+From `backend/` with the virtualenv active:
+
+```bash
+pytest
+pytest -m live_sql
+LIVE_SQL=1 pytest -m live_sql
+LIVE_SQL=0 pytest
+```
+
+`pytest` runs the sqlite tests and the mocked MySQL, PostgreSQL, and Oracle driver tests with no live server. Tests marked `live_sql` open real PyMySQL and psycopg connections. They skip when nothing accepts TCP on the configured ports, which is the CI case. `LIVE_SQL=1` fails those tests instead of skipping when a server is down. `LIVE_SQL=0` skips them even when a server is listening. A listening port is exercised for real: those tests do not mock `connect`.
+
 ## API
 
 From `backend/`:
@@ -249,7 +307,7 @@ A node looks like this:
 
 `bash` config is `{"command": "echo hello"}`. Optional `cwd`, `env`, and `timeout_seconds` apply to bash. `sql_execute` also accepts `timeout_seconds`. The data source is created with `POST /data-sources`. The password is encrypted with `CREDENTIAL_KEY` before it is stored. The API never returns it. Only the backend decrypts it, and only while opening the connection. Operators do not read the ciphertext or a plaintext password.
 
-`sql_execute` opens sqlite, MySQL, PostgreSQL, or Oracle. The data source `driver` selects the client: sqlite (`sqlite3`), MySQL (PyMySQL), PostgreSQL (psycopg), and Oracle (python-oracledb, thin mode). An empty driver is inferred from the JDBC subprotocol, so an existing sqlite row with no driver still opens. The URL subprotocol must match the selected driver. `jdbc:postgres:` is accepted for PostgreSQL. Examples: `jdbc:sqlite:/path/to.db`, `jdbc:mysql://host:3306/database`, `jdbc:postgresql://host:5432/database`, `jdbc:oracle:thin:@//host:1521/service`, and `jdbc:oracle:thin:@host:1521:ORCL`. An unsupported driver or subprotocol fails the attempt and the connectivity test with a clear English error. A mismatch is rejected with HTTP 422 when the driver is saved. `POST /data-sources` rejects a URL that is not `jdbc:<subprotocol>:<subname>`. `POST /data-sources/{id}/test` and `POST /hosts/{id}/test` check connectivity for developer and admin. The body is `{"ok": true}` or `{"ok": false, "error": "..."}` and does not include a password or private key. `DELETE /data-sources/{id}` and `DELETE /hosts/{id}` remove a connection when no non-archived task version still names it. A version names a data source through any `data_source` config field and a host through any `host` config field, on any operator, including a nested field. An unpublished debug snapshot is not archived, so it still blocks delete. Archived versions do not. If a version names the connection, the response is HTTP 409 and `detail.tasks` lists each referencing task `id` and `name`. The row stays.
+`sql_execute` opens sqlite, MySQL, PostgreSQL, or Oracle. A real MySQL or PostgreSQL `SELECT 1` against the optional Compose servers is described in [Live MySQL and PostgreSQL](#live-mysql-and-postgresql). CI does not start those servers. Oracle is out of scope for that smoke. The data source `driver` selects the client: sqlite (`sqlite3`), MySQL (PyMySQL), PostgreSQL (psycopg), and Oracle (python-oracledb, thin mode). An empty driver is inferred from the JDBC subprotocol, so an existing sqlite row with no driver still opens. The URL subprotocol must match the selected driver. `jdbc:postgres:` is accepted for PostgreSQL. Examples: `jdbc:sqlite:/path/to.db`, `jdbc:mysql://host:3306/database`, `jdbc:postgresql://host:5432/database`, `jdbc:oracle:thin:@//host:1521/service`, and `jdbc:oracle:thin:@host:1521:ORCL`. An unsupported driver or subprotocol fails the attempt and the connectivity test with a clear English error. A mismatch is rejected with HTTP 422 when the driver is saved. `POST /data-sources` rejects a URL that is not `jdbc:<subprotocol>:<subname>`. `POST /data-sources/{id}/test` and `POST /hosts/{id}/test` check connectivity for developer and admin. The body is `{"ok": true}` or `{"ok": false, "error": "..."}` and does not include a password or private key. `DELETE /data-sources/{id}` and `DELETE /hosts/{id}` remove a connection when no non-archived task version still names it. A version names a data source through any `data_source` config field and a host through any `host` config field, on any operator, including a nested field. An unpublished debug snapshot is not archived, so it still blocks delete. Archived versions do not. If a version names the connection, the response is HTTP 409 and `detail.tasks` lists each referencing task `id` and `name`. The row stays.
 
 `python` config is `{"code": "print(1)"}`. That source is the whole program. `path`, `file`, `script`, `script_path`, and `filename` are refused. The worker starts a separate interpreter and writes the source to its stdin. Optional `cwd`, `env`, and `timeout_seconds` apply. Cancel kills the process group.
 
