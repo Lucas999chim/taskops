@@ -131,12 +131,12 @@ def test_sql_result_log_counts_rows_without_dumping_cells(tmp_path):
             del self._rows[:count]
             return batch
 
-    _log_result(path, _Cursor())
+    _log_result(path, _Cursor(), "SELECT n, label FROM secret")
     text = path.read_text(encoding="utf-8")
     lines = text.splitlines()
     messages = [log_message(line) for line in lines]
-    assert messages == ["21 rows"]
-    assert " INFO - 21 rows" in lines[0]
+    assert messages == ["SELECT returned 21 rows"]
+    assert " INFO - SELECT returned 21 rows" in lines[0]
     assert secret not in text
     assert "|" not in text
     assert "omitted" not in text
@@ -149,10 +149,10 @@ def test_sql_result_log_reports_rows_affected(tmp_path):
         description = None
         rowcount = 2
 
-    _log_result(path, _Cursor())
+    _log_result(path, _Cursor(), "UPDATE accounts SET active = 0")
     line = path.read_text(encoding="utf-8").splitlines()[0]
-    assert log_message(line) == "2 rows affected"
-    assert " INFO - 2 rows affected" in line
+    assert log_message(line) == "UPDATE affected 2 rows"
+    assert " INFO - UPDATE affected 2 rows" in line
 
 
 def test_old_plain_log_still_reads(client):

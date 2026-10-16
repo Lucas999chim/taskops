@@ -74,7 +74,8 @@ def test_bash_runs_in_topological_order_and_writes_logs(client, tmp_path):
         assert payload["eof"] is True
         assert payload["next_offset"] == len(payload["content"].encode("utf-8"))
         assert payload["log_path"] == f"logs/{dag_id}/{body['id']}/{row['id']}.log"
-        assert "exit 0" in payload["content"]
+        assert "bash exited with code 0" in payload["content"]
+        assert "started bash" in payload["content"]
         assert "pass_output_to_downstream is false" in payload["content"]
     stderr = nodes[0]
     # The second node proves order. The first log also keeps stderr with stdout.
@@ -140,7 +141,7 @@ def test_bash_failure_cancels_downstream(client, tmp_path):
     assert by_node["later"]["status"] == "cancelled"
     assert marker.exists() is False
     log = client.get(f"/runs/{run_id}/attempts/{by_node['bad']['id']}/log").json()["content"]
-    assert "exit 3" in log
+    assert "bash exited with code 3" in log
     assert "no" in log
 
 
@@ -516,7 +517,7 @@ def test_sql_execute_decrypts_in_backend_and_hides_the_password(client, tmp_path
     by_node = {row["node_id"]: row for row in body["attempts"]}
     read_log = client.get(f"/runs/{run_id}/attempts/{by_node['read']['id']}/log").json()
     read_messages = [log_message(line) for line in read_log["content"].splitlines()]
-    assert "1 row" in read_messages
+    assert "SELECT returned 1 row" in read_messages
     assert not any("|" in message or "+---" in message for message in read_messages)
     assert not any(message == "7" for message in read_messages)
     assert password not in read_log["content"]
@@ -636,7 +637,7 @@ def test_cancel_kills_the_bash_process_group(client, tmp_path):
     assert sleep_row["status"] == "cancelled"
     assert marker.exists() is False
     log = client.get(f"/runs/{run_id}/attempts/{sleep_row['id']}/log").json()["content"]
-    assert "process group killed" in log
+    assert "cancelled bash" in log
 
 
 def test_cancel_interrupts_sql(client, tmp_path):

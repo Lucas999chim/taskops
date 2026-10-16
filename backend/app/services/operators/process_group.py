@@ -13,6 +13,7 @@ from pathlib import Path
 
 from app.services.cancel_watch import CancelWatch, kill_process_group
 from app.services.logs import append_log
+from app.services.operators.log_text import cancelled_message, exited_message, failed_message
 from app.services.operators.types import OperatorOutcome
 
 KEPT_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TZ", "USER")
@@ -48,14 +49,25 @@ def outcome_from_exit(
     log_path: Path,
     code: int | None,
     cancel: CancelWatch,
+    *,
+    operator: str,
+    detail: str,
 ) -> OperatorOutcome:
     if code is None:
-        append_log(log_path, "failed: timeout; process group killed", level="ERROR")
+        append_log(
+            log_path,
+            failed_message(operator, "timeout; process group killed"),
+            level="ERROR",
+        )
         return OperatorOutcome("failed", "timeout")
     if cancel.cancelled and code != 0:
-        append_log(log_path, f"cancelled: process group killed (exit {code})", level="WARN")
+        append_log(log_path, cancelled_message(operator), level="WARN")
         return OperatorOutcome("cancelled", "process group killed")
-    append_log(log_path, f"exit {code}", level="INFO" if code == 0 else "ERROR")
+    append_log(
+        log_path,
+        exited_message(operator, code, detail),
+        level="INFO" if code == 0 else "ERROR",
+    )
     if code == 0:
         return OperatorOutcome("success", "exit 0")
     return OperatorOutcome("failed", f"exit {code}")
