@@ -1,10 +1,19 @@
 "use client";
 
+import { ConnectionExtraFields } from "@/components/ConnectionExtraFields";
 import { EmptyHint } from "@/components/EmptyHint";
 import { Forbidden } from "@/components/Forbidden";
 import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionGate";
 import { apiFetch } from "@/lib/api";
+import {
+  formatExtra,
+  parseExtraText,
+  readProxy,
+  readSsl,
+  readTimeout,
+  type ConnectionExtraKind,
+} from "@/lib/connectionExtra";
 import { canConfigure } from "@/lib/session";
 import { ReloadOutlined } from "@ant-design/icons";
 import { Alert, App, Button, Empty, Input, InputNumber, Modal, Space, Table, Tabs } from "antd";
@@ -19,6 +28,7 @@ type DataSourceRow = {
   driver: string | null;
   username: string | null;
   has_password: boolean;
+  extra: Record<string, unknown>;
 };
 
 type HostRow = {
@@ -29,6 +39,7 @@ type HostRow = {
   username: string | null;
   has_password: boolean;
   has_private_key: boolean;
+  extra: Record<string, unknown>;
 };
 
 type SourceDraft = {
@@ -37,6 +48,7 @@ type SourceDraft = {
   driver: string;
   username: string;
   password: string;
+  extraText: string;
 };
 
 type HostDraft = {
@@ -46,6 +58,7 @@ type HostDraft = {
   username: string;
   password: string;
   private_key: string;
+  extraText: string;
 };
 
 const emptySource = (): SourceDraft => ({
@@ -54,6 +67,7 @@ const emptySource = (): SourceDraft => ({
   driver: "",
   username: "",
   password: "",
+  extraText: "{}",
 });
 
 type ConnectionTab = "sources" | "hosts";
@@ -65,6 +79,7 @@ const emptyHost = (): HostDraft => ({
   username: "",
   password: "",
   private_key: "",
+  extraText: "{}",
 });
 
 export function ConnectionsView() {
@@ -81,8 +96,10 @@ export function ConnectionsView() {
   const [hostOpen, setHostOpen] = useState(false);
   const [sourceDraft, setSourceDraft] = useState<SourceDraft>(emptySource);
   const [hostDraft, setHostDraft] = useState<HostDraft>(emptyHost);
-  const [creatingSource, setCreatingSource] = useState(false);
-  const [creatingHost, setCreatingHost] = useState(false);
+  const [savingSource, setSavingSource] = useState(false);
+  const [savingHost, setSavingHost] = useState(false);
+  const [sourceEditingId, setSourceEditingId] = useState<number | null>(null);
+  const [hostEditingId, setHostEditingId] = useState<number | null>(null);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [tab, setTab] = useState<ConnectionTab>("sources");
 
@@ -148,29 +165,60 @@ export function ConnectionsView() {
   }, [allowed, loadHosts, loadSources]);
 
   function openSource() {
+    setSourceEditingId(null);
     setSourceDraft(emptySource());
     setSourceOpen(true);
   }
 
+  function openSourceEdit(row: DataSourceRow) {
+    setSourceEditingId(row.id);
+    setSourceDraft({
+      name: row.name,
+      jdbc_url: row.jdbc_url ?? "",
+      driver: row.driver ?? "",
+      username: row.username ?? "",
+      password: "",
+      extraText: formatExtra(row.extra),
+    });
+    setSourceOpen(true);
+  }
+
   function openHost() {
+    setHostEditingId(null);
     setHostDraft(emptyHost());
     setHostOpen(true);
   }
 
+  function openHostEdit(row: HostRow) {
+    setHostEditingId(row.id);
+    setHostDraft({
+      name: row.name,
+      hostname: row.hostname,
+      port: row.port,
+      username: row.username ?? "",
+      password: "",
+      private_key: "",
+      extraText: formatExtra(row.extra),
+    });
+    setHostOpen(true);
+  }
+
   function closeSource() {
-    if (creatingSource) return;
+    if (savingSource) return;
     setSourceDraft(emptySource());
+    setSourceEditingId(null);
     setSourceOpen(false);
   }
 
   function closeHost() {
-    if (creatingHost) return;
+    if (savingHost) return;
     setHostDraft(emptyHost());
+    setHostEditingId(null);
     setHostOpen(false);
   }
 
-  async function createSource() {
-    if (creatingSource) return;
+  async function saveSource() {
+    if (savingSource) return;
     const name = sourceDraft.name.trim();
     const jdbcUrl = sourceDraft.jdbc_url.trim();
     if (!name) {
@@ -185,17 +233,30 @@ export function ConnectionsView() {
       message.error("JDBC URL must look like jdbc:<subprotocol>:<address>");
       return;
     }
-    const payload: Record<string, string> = { name, jdbc_url: jdbcUrl };
+    const parsed = parseExtraText(sourceDraft.extraText);
+    if (!parsed.ok) {
+      message.error(parsed.error);
+      return;
+    }
+    const editing = sourceEditingId !== null;
     const driver = sourceDraft.driver.trim();
     const username = sourceDraft.username.trim();
-    if (driver) payload.driver = driver;
-    if (username) payload.username = username;
+    const payload: Record<string, unknown> = { name, jdbc_url: jdbcUrl };
+    if (editing) {
+      payload.driver = driver || null;
+      payload.username = username || null;
+      payload.extra = parsed.value;
+    } else {
+      if (driver) payload.driver = driver;
+      if (username) payload.username = username;
+      if (parsed.value && Object.keys(parsed.value).length > 0) payload.extra = parsed.value;
+    }
     if (sourceDraft.password !== "") payload.password = sourceDraft.password;
 
-    setCreatingSource(true);
+    setSavingSource(true);
     try {
-      const response = await apiFetch("/data-sources", {
-        method: "POST",
+      const response = await apiFetch(editing ? `/data-sources/${sourceEditingId}` : "/data-sources", {
+        method: editing ? "PATCH" : "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),
       });
@@ -205,18 +266,19 @@ export function ConnectionsView() {
         return;
       }
       setSourceDraft(emptySource());
+      setSourceEditingId(null);
       setSourceOpen(false);
-      message.success("Data source created");
+      message.success(editing ? "Data source updated" : "Data source created");
       await loadSources();
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
-      setCreatingSource(false);
+      setSavingSource(false);
     }
   }
 
-  async function createHost() {
-    if (creatingHost) return;
+  async function saveHost() {
+    if (savingHost) return;
     const name = hostDraft.name.trim();
     const hostname = hostDraft.hostname.trim();
     if (!name) {
@@ -231,20 +293,28 @@ export function ConnectionsView() {
       message.error("Port must be an integer from 1 to 65535");
       return;
     }
-    const payload: Record<string, string | number> = {
-      name,
-      hostname,
-      port: hostDraft.port,
-    };
+    const parsed = parseExtraText(hostDraft.extraText);
+    if (!parsed.ok) {
+      message.error(parsed.error);
+      return;
+    }
+    const editing = hostEditingId !== null;
     const username = hostDraft.username.trim();
-    if (username) payload.username = username;
+    const payload: Record<string, unknown> = { name, hostname, port: hostDraft.port };
+    if (editing) {
+      payload.username = username || null;
+      payload.extra = parsed.value;
+    } else {
+      if (username) payload.username = username;
+      if (parsed.value && Object.keys(parsed.value).length > 0) payload.extra = parsed.value;
+    }
     if (hostDraft.password !== "") payload.password = hostDraft.password;
     if (hostDraft.private_key !== "") payload.private_key = hostDraft.private_key;
 
-    setCreatingHost(true);
+    setSavingHost(true);
     try {
-      const response = await apiFetch("/hosts", {
-        method: "POST",
+      const response = await apiFetch(editing ? `/hosts/${hostEditingId}` : "/hosts", {
+        method: editing ? "PATCH" : "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),
       });
@@ -254,13 +324,14 @@ export function ConnectionsView() {
         return;
       }
       setHostDraft(emptyHost());
+      setHostEditingId(null);
       setHostOpen(false);
-      message.success("Host created");
+      message.success(editing ? "Host updated" : "Host created");
       await loadHosts();
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
-      setCreatingHost(false);
+      setSavingHost(false);
     }
   }
 
@@ -357,7 +428,7 @@ export function ConnectionsView() {
     <>
       <PageHeader
         title="Connections"
-        description="JDBC data sources and SSH hosts. Passwords and private keys are stored when you create a connection and are not shown again."
+        description="JDBC data sources and SSH hosts. Passwords and private keys are stored when you save a connection and are not shown again. Use Extra for timeout, SSL, and proxy."
         extra={
           <Space size={12}>
             <Button icon={<ReloadOutlined />} onClick={() => refreshActive(tab)}>
@@ -387,6 +458,7 @@ export function ConnectionsView() {
                   rowKey="id"
                   columns={withActions(
                     sourceColumns,
+                    (row) => openSourceEdit(row),
                     (row) => testConnection("source", row.id),
                     (row) => confirmDelete("source", row.id, row.name),
                     testingKey,
@@ -430,6 +502,7 @@ export function ConnectionsView() {
                   rowKey="id"
                   columns={withActions(
                     hostColumns,
+                    (row) => openHostEdit(row),
                     (row) => testConnection("host", row.id),
                     (row) => confirmDelete("host", row.id, row.name),
                     testingKey,
@@ -462,16 +535,17 @@ export function ConnectionsView() {
         ]}
       />
       <Modal
-        title="New data source"
+        title={sourceEditingId === null ? "New data source" : "Edit data source"}
         open={sourceOpen}
-        okText="Create"
+        okText={sourceEditingId === null ? "Create" : "Save"}
         cancelText="Cancel"
-        confirmLoading={creatingSource}
+        confirmLoading={savingSource}
         destroyOnHidden
+        width={720}
         onCancel={closeSource}
-        onOk={() => void createSource()}
+        onOk={() => void saveSource()}
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 12, maxHeight: "70vh", overflowY: "auto" }}>
           <Field label="Name">
             <Input
               autoFocus
@@ -511,26 +585,36 @@ export function ConnectionsView() {
             <Input.Password
               autoComplete="new-password"
               maxLength={1024}
-              placeholder="Optional. Not shown again after submit"
+              placeholder={
+                sourceEditingId === null
+                  ? "Optional. Not shown again after submit"
+                  : "Leave blank to keep the stored password"
+              }
               value={sourceDraft.password}
               onChange={(event) =>
                 setSourceDraft((current) => ({ ...current, password: event.target.value }))
               }
             />
           </Field>
+          <ConnectionExtraFields
+            kind="jdbc"
+            value={sourceDraft.extraText}
+            onChange={(extraText) => setSourceDraft((current) => ({ ...current, extraText }))}
+          />
         </div>
       </Modal>
       <Modal
-        title="New host"
+        title={hostEditingId === null ? "New host" : "Edit host"}
         open={hostOpen}
-        okText="Create"
+        okText={hostEditingId === null ? "Create" : "Save"}
         cancelText="Cancel"
-        confirmLoading={creatingHost}
+        confirmLoading={savingHost}
         destroyOnHidden
+        width={720}
         onCancel={closeHost}
-        onOk={() => void createHost()}
+        onOk={() => void saveHost()}
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 12, maxHeight: "70vh", overflowY: "auto" }}>
           <Field label="Name">
             <Input
               autoFocus
@@ -573,7 +657,11 @@ export function ConnectionsView() {
             <Input.Password
               autoComplete="new-password"
               maxLength={8192}
-              placeholder="Optional. Not shown again after submit"
+              placeholder={
+                hostEditingId === null
+                  ? "Optional. Not shown again after submit"
+                  : "Leave blank to keep the stored password"
+              }
               value={hostDraft.password}
               onChange={(event) => setHostDraft((current) => ({ ...current, password: event.target.value }))}
             />
@@ -584,13 +672,22 @@ export function ConnectionsView() {
               spellCheck={false}
               maxLength={65536}
               autoSize={{ minRows: 4, maxRows: 8 }}
-              placeholder={"Optional. Not shown again after submit"}
+              placeholder={
+                hostEditingId === null
+                  ? "Optional. Not shown again after submit"
+                  : "Leave blank to keep the stored private key"
+              }
               value={hostDraft.private_key}
               onChange={(event) =>
                 setHostDraft((current) => ({ ...current, private_key: event.target.value }))
               }
             />
           </Field>
+          <ConnectionExtraFields
+            kind="ssh"
+            value={hostDraft.extraText}
+            onChange={(extraText) => setHostDraft((current) => ({ ...current, extraText }))}
+          />
         </div>
       </Modal>
     </>
@@ -603,6 +700,12 @@ const sourceColumns: TableColumnsType<DataSourceRow> = [
   { title: "Driver", dataIndex: "driver", render: textOrDash },
   { title: "Username", dataIndex: "username", render: textOrDash },
   { title: "Password", dataIndex: "has_password", render: secretLabel },
+  {
+    title: "Extra",
+    dataIndex: "extra",
+    ellipsis: true,
+    render: (value: Record<string, unknown>) => extraSummary(value, "jdbc"),
+  },
 ];
 
 const hostColumns: TableColumnsType<HostRow> = [
@@ -612,6 +715,12 @@ const hostColumns: TableColumnsType<HostRow> = [
   { title: "Username", dataIndex: "username", render: textOrDash },
   { title: "Password", dataIndex: "has_password", render: secretLabel },
   { title: "Private key", dataIndex: "has_private_key", render: secretLabel },
+  {
+    title: "Extra",
+    dataIndex: "extra",
+    ellipsis: true,
+    render: (value: Record<string, unknown>) => extraSummary(value, "ssh"),
+  },
 ];
 
 function createLabel(tab: ConnectionTab): string {
@@ -718,6 +827,7 @@ function readSource(item: unknown): DataSourceRow | null {
     driver: optionalString(row.driver),
     username: optionalString(row.username),
     has_password: row.has_password === true,
+    extra: readExtra(row.extra),
   };
 }
 
@@ -740,7 +850,50 @@ function readHost(item: unknown): HostRow | null {
     username: optionalString(row.username),
     has_password: row.has_password === true,
     has_private_key: row.has_private_key === true,
+    extra: readExtra(row.extra),
   };
+}
+
+function readExtra(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return value as Record<string, unknown>;
+}
+
+function extraSummary(extra: Record<string, unknown>, kind: ConnectionExtraKind): string {
+  const keys = Object.keys(extra);
+  if (keys.length === 0) return "Default";
+  const parts: string[] = [];
+  const timeout = readTimeout(extra);
+  if (timeout !== null) parts.push(`${timeout}s timeout`);
+  const ssl = readSsl(extra);
+  switch (ssl) {
+    case "on":
+      parts.push("SSL on");
+      break;
+    case "off":
+      parts.push("SSL off");
+      break;
+    case "default":
+      break;
+    case null:
+      parts.push("SSL set");
+      break;
+    default: {
+      const unexpected: never = ssl;
+      return unexpected;
+    }
+  }
+  if (readProxy(kind, extra) || hasStoredProxy(extra)) parts.push("proxy");
+  const known = new Set(["connect_timeout", "timeout", "ssl", "proxy", "proxy_jump"]);
+  const rest = keys.filter((key) => !known.has(key)).length;
+  if (rest > 0) {
+    parts.push(parts.length === 0 ? `${rest} ${rest === 1 ? "field" : "fields"}` : `+${rest}`);
+  }
+  return parts.length > 0 ? parts.join(", ") : "Default";
+}
+
+function hasStoredProxy(extra: Record<string, unknown>): boolean {
+  return "proxy" in extra || "proxy_jump" in extra;
 }
 
 function optionalString(value: unknown): string | null {
@@ -749,6 +902,7 @@ function optionalString(value: unknown): string | null {
 
 function withActions<Row extends { id: number }>(
   columns: TableColumnsType<Row>,
+  onEdit: (row: Row) => void,
   onTest: (row: Row) => void,
   onDelete: (row: Row) => void,
   testingKey: string | null,
@@ -759,9 +913,12 @@ function withActions<Row extends { id: number }>(
     {
       title: "Actions",
       key: "actions",
-      width: 120,
+      width: 168,
       render: (_value: unknown, row) => (
         <span style={{ display: "inline-flex", gap: 12 }}>
+          <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => onEdit(row)}>
+            Edit
+          </Button>
           <Button
             type="link"
             size="small"

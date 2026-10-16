@@ -131,6 +131,7 @@ def host_payload(row: Host) -> dict:
         "username": row.username,
         "has_password": bool(row.password_ciphertext),
         "has_private_key": bool(row.private_key_ciphertext),
+        "extra": _extra_payload(row.extra),
     }
 
 
@@ -143,7 +144,15 @@ def data_source_payload(row: DataSource) -> dict:
         "driver": row.driver,
         "username": row.username,
         "has_password": bool(row.password_ciphertext),
+        "extra": _extra_payload(row.extra),
     }
+
+
+def _extra_payload(value: object) -> dict:
+    """Public extra object. NULL and non-objects are an empty object."""
+    if isinstance(value, dict):
+        return dict(value)
+    return {}
 
 
 def _operators(definition: object) -> dict[str, str]:

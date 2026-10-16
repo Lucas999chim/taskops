@@ -21,6 +21,7 @@ class SshLaunch(Protocol):
     hostname: str
     port: int
     username: str | None
+    extra_note: str | None
 
     def start(self, command: str, stdout: BinaryIO) -> subprocess.Popen[bytes]:
         """Start ssh in its own session. The returned process has no secret."""
@@ -40,6 +41,8 @@ def run_ssh(
     who = launch.username or ""
     target = f"{who}@{launch.hostname}" if who else launch.hostname
     append_log(log_path, f"ssh {target}:{launch.port}")
+    if launch.extra_note:
+        append_log(log_path, launch.extra_note)
     append_log(log_path, "\n".join(f"$ {line}" for line in command.splitlines() or [""]))
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("ab") as handle:
