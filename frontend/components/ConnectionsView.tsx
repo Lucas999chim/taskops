@@ -1,12 +1,13 @@
 "use client";
 
+import { EmptyHint } from "@/components/EmptyHint";
 import { Forbidden } from "@/components/Forbidden";
 import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionGate";
 import { apiFetch } from "@/lib/api";
 import { canConfigure } from "@/lib/session";
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Empty, Input, InputNumber, Modal, Table, Tabs } from "antd";
+import { Alert, App, Button, Empty, Input, InputNumber, Modal, Space, Table, Tabs } from "antd";
 import type { TableColumnsType } from "antd";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
@@ -55,6 +56,8 @@ const emptySource = (): SourceDraft => ({
   password: "",
 });
 
+type ConnectionTab = "sources" | "hosts";
+
 const emptyHost = (): HostDraft => ({
   name: "",
   hostname: "",
@@ -81,6 +84,7 @@ export function ConnectionsView() {
   const [creatingSource, setCreatingSource] = useState(false);
   const [creatingHost, setCreatingHost] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
+  const [tab, setTab] = useState<ConnectionTab>("sources");
 
   const loadSources = useCallback(async () => {
     setSourceLoading(true);
@@ -317,15 +321,57 @@ export function ConnectionsView() {
     }
   }
 
+  function refreshActive(active: ConnectionTab) {
+    switch (active) {
+      case "sources":
+        void loadSources();
+        return;
+      case "hosts":
+        void loadHosts();
+        return;
+      default: {
+        const unexpected: never = active;
+        return unexpected;
+      }
+    }
+  }
+
+  function openCreate(active: ConnectionTab) {
+    switch (active) {
+      case "sources":
+        openSource();
+        return;
+      case "hosts":
+        openHost();
+        return;
+      default: {
+        const unexpected: never = active;
+        return unexpected;
+      }
+    }
+  }
+
   if (ready && !allowed) return <Forbidden />;
 
   return (
     <>
       <PageHeader
         title="Connections"
-        description="JDBC data sources and ssh hosts. Passwords and private keys are written only when created and are not shown again in the list."
+        description="JDBC data sources and SSH hosts. Passwords and private keys are stored when you create a connection and are not shown again."
+        extra={
+          <Space size={12}>
+            <Button icon={<ReloadOutlined />} onClick={() => refreshActive(tab)}>
+              Refresh
+            </Button>
+            <Button type="primary" onClick={() => openCreate(tab)}>
+              {createLabel(tab)}
+            </Button>
+          </Space>
+        }
       />
       <Tabs
+        activeKey={tab}
+        onChange={(key) => setTab(key === "hosts" ? "hosts" : "sources")}
         items={[
           {
             key: "sources",
@@ -335,9 +381,6 @@ export function ConnectionsView() {
                 errorTitle="Could not load data sources"
                 error={sourceError}
                 onRetry={() => void loadSources()}
-                onRefresh={() => void loadSources()}
-                createLabel="New data source"
-                onCreate={openSource}
               >
                 <Table<DataSourceRow>
                   size="middle"
@@ -357,7 +400,14 @@ export function ConnectionsView() {
                       <Empty
                         image={Empty.PRESENTED_IMAGE_SIMPLE}
                         description={
-                          <EmptyCopy title="No data sources yet" hint="After you create one, reference it by name or id in sql_execute" />
+                          <EmptyHint
+                            title={sourceError ? "Data sources could not be loaded" : "No data sources yet"}
+                            hint={
+                              sourceError
+                                ? "Use Retry above to load them again."
+                                : "After you create one, reference it by name or id in sql_execute."
+                            }
+                          />
                         }
                       />
                     ),
@@ -374,9 +424,6 @@ export function ConnectionsView() {
                 errorTitle="Could not load hosts"
                 error={hostError}
                 onRetry={() => void loadHosts()}
-                onRefresh={() => void loadHosts()}
-                createLabel="New host"
-                onCreate={openHost}
               >
                 <Table<HostRow>
                   size="middle"
@@ -396,7 +443,14 @@ export function ConnectionsView() {
                       <Empty
                         image={Empty.PRESENTED_IMAGE_SIMPLE}
                         description={
-                          <EmptyCopy title="No hosts yet" hint="After you create one, reference it by name or id in ssh" />
+                          <EmptyHint
+                            title={hostError ? "Hosts could not be loaded" : "No hosts yet"}
+                            hint={
+                              hostError
+                                ? "Use Retry above to load them again."
+                                : "After you create one, reference it by name or id in ssh."
+                            }
+                          />
                         }
                       />
                     ),
@@ -560,33 +614,32 @@ const hostColumns: TableColumnsType<HostRow> = [
   { title: "Private key", dataIndex: "has_private_key", render: secretLabel },
 ];
 
+function createLabel(tab: ConnectionTab): string {
+  switch (tab) {
+    case "sources":
+      return "New data source";
+    case "hosts":
+      return "New host";
+    default: {
+      const unexpected: never = tab;
+      return unexpected;
+    }
+  }
+}
+
 function Panel({
   errorTitle,
   error,
   onRetry,
-  onRefresh,
-  createLabel,
-  onCreate,
   children,
 }: {
   errorTitle: string;
   error: string | null;
   onRetry: () => void;
-  onRefresh: () => void;
-  createLabel: string;
-  onCreate: () => void;
   children: ReactNode;
 }) {
   return (
     <>
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: 12, marginBottom: 16 }}>
-        <Button icon={<ReloadOutlined />} onClick={onRefresh}>
-          Refresh
-        </Button>
-        <Button type="primary" onClick={onCreate}>
-          {createLabel}
-        </Button>
-      </div>
       {error ? (
         <Alert
           type="error"
@@ -621,15 +674,6 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
       <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>{label}</span>
       {children}
     </label>
-  );
-}
-
-function EmptyCopy({ title, hint }: { title: string; hint: string }) {
-  return (
-    <div>
-      <div style={{ color: "#111827", lineHeight: "22px" }}>{title}</div>
-      <div style={{ color: "#6B7280", fontSize: 12, lineHeight: "20px" }}>{hint}</div>
-    </div>
   );
 }
 

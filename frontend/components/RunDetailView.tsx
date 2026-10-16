@@ -1,5 +1,6 @@
 "use client";
 
+import { EmptyHint } from "@/components/EmptyHint";
 import { Forbidden } from "@/components/Forbidden";
 import { PageHeader } from "@/components/PageHeader";
 import {
@@ -253,6 +254,7 @@ export function RunDetailView({ runId }: { runId: string }) {
   const allowCancel = allowMutate && inProgress;
   const allowRetry = allowMutate && run?.status === "failed";
   const allowClear = allowMutate;
+  const loading = run === null && !loadError;
   const taskLabel = run?.dag_name?.trim() ? run.dag_name : "";
   const taskHref = run ? `/tasks/${run.dag_id}` : "/tasks";
   const attempts = run?.attempts ?? [];
@@ -353,6 +355,13 @@ export function RunDetailView({ runId }: { runId: string }) {
       />
       <PageHeader
         title={`Run ${runId}`}
+        description={
+          loadError
+            ? "This run could not be loaded."
+            : loading
+              ? "Loading this run."
+              : "Open the log from the header or from a node on the snapshot."
+        }
         tags={
           run ? (
             <Space size={8}>
@@ -366,20 +375,26 @@ export function RunDetailView({ runId }: { runId: string }) {
         }
         extra={
           <Space size={12}>
-            <Button onClick={() => openLog(attempts.at(-1)?.id ?? null)}>View log</Button>
             {allowCancel ? (
               <Button danger loading={cancelling} onClick={confirmCancel}>
                 Cancel
               </Button>
             ) : null}
+            {allowClear && !allowRetry ? (
+              <Button danger disabled={clearBlocked} onClick={confirmClear}>
+                Clear
+              </Button>
+            ) : null}
+            <Button
+              type={allowRetry ? "default" : "primary"}
+              disabled={!run}
+              onClick={() => openLog(attempts.at(-1)?.id ?? null)}
+            >
+              View log
+            </Button>
             {allowRetry ? (
               <Button type="primary" onClick={confirmRetry}>
                 Retry
-              </Button>
-            ) : null}
-            {allowClear && !allowRetry ? (
-              <Button danger type="primary" disabled={clearBlocked} onClick={confirmClear}>
-                Clear
               </Button>
             ) : null}
           </Space>
@@ -459,7 +474,15 @@ export function RunDetailView({ runId }: { runId: string }) {
             Read-only graph for this run. It does not change the design canvas.
           </Typography.Paragraph>
           {snapshotNodeCount(run.definition) === 0 ? (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="This run has no graph snapshot" />
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={
+                <EmptyHint
+                  title="This run has no graph snapshot"
+                  hint="The snapshot is the graph captured when the run was queued."
+                />
+              }
+            />
           ) : (
             <RunSnapshotDiagram
               definition={run.definition}
@@ -470,6 +493,9 @@ export function RunDetailView({ runId }: { runId: string }) {
           )}
         </div>
       ) : null}
+      <Typography.Title level={5} style={{ margin: "0 0 8px", fontSize: 16, lineHeight: "24px" }}>
+        Attempts
+      </Typography.Title>
       <div
         style={{
           background: "#FFFFFF",
@@ -483,13 +509,30 @@ export function RunDetailView({ runId }: { runId: string }) {
           rowKey="id"
           columns={attemptColumns}
           dataSource={attempts}
+          loading={loading}
           pagination={false}
-          locale={{ emptyText: loadError ?? "No attempts yet" }}
+          locale={{
+            emptyText: (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={
+                  <EmptyHint
+                    title={loadError ? "Attempts could not be loaded" : "No attempts yet"}
+                    hint={
+                      loadError
+                        ? "Use Retry above to load this run again."
+                        : "Attempts show up here after the run starts."
+                    }
+                  />
+                }
+              />
+            ),
+          }}
         />
       </div>
       <Drawer
         title="Log"
-        width={480}
+        size={480}
         open={drawerOpen}
         onClose={closeLog}
         styles={{ body: { background: "#FFFFFF" } }}
@@ -509,7 +552,15 @@ export function RunDetailView({ runId }: { runId: string }) {
           <Alert type="error" showIcon style={{ marginBottom: 12 }} title={logError} />
         ) : null}
         {logEmpty ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No log yet" />
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={
+              <EmptyHint
+                title="No log yet"
+                hint="Log lines show up here after the attempt starts writing output."
+              />
+            }
+          />
         ) : (
           <pre
             ref={logBodyRef}

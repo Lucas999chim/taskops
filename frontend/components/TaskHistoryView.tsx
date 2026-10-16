@@ -1,5 +1,6 @@
 "use client";
 
+import { EmptyHint } from "@/components/EmptyHint";
 import { ListPager } from "@/components/ListPager";
 import { PageHeader } from "@/components/PageHeader";
 import { ScheduleSettings } from "@/components/ScheduleSettings";
@@ -145,6 +146,12 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
     return () => window.clearTimeout(timer);
   }, [load]);
 
+  useEffect(() => {
+    if (loading || !task) return;
+    if (window.location.hash !== "#settings") return;
+    document.getElementById("settings")?.scrollIntoView();
+  }, [loading, task]);
+
   async function saveConcurrency() {
     if (savingConcurrency) return;
     if (!Number.isInteger(concurrency) || concurrency < 1) {
@@ -224,39 +231,85 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
         ]}
       />
       <PageHeader
-        title={taskName || "Run history"}
+        title={taskName || "Task"}
+        tags={task ? <Tag>{task.published ? "Published" : "Unpublished"}</Tag> : null}
         description={
-          task
-            ? `Concurrency ${task.concurrency}. Formal runs, debug runs, and dry runs are listed separately. Debug, try-run, and dry-run do not count toward concurrency.`
-            : "Formal runs, debug runs, and dry runs are listed separately. Debug, try-run, and dry-run do not count toward concurrency."
+          error && !task
+            ? "Run history and settings could not be loaded."
+            : loading && !task
+              ? "Loading run history and settings."
+              : "Run history is below. Concurrency is in Settings. After publish, the schedule is there too."
         }
         extra={
           <Space size={12}>
-            <Link href={`/tasks/${taskId}/design`} style={{ color: "#2563EB" }}>
-              Edit
-            </Link>
             <Button icon={<ReloadOutlined />} onClick={() => void load()}>
               Refresh
             </Button>
+            {allowConfigure ? (
+              <Button type="primary" onClick={() => router.push(`/tasks/${taskId}/design`)}>
+                Design
+              </Button>
+            ) : null}
           </Space>
         }
       />
-      {allowConfigure && task ? (
-        <Space style={{ marginBottom: 16 }} size={8}>
-          <InputNumber
-            min={1}
-            precision={0}
-            value={concurrency}
-            onChange={(value) => setConcurrency(typeof value === "number" ? value : 1)}
-          />
-          <Button
-            loading={savingConcurrency}
-            disabled={concurrency === task.concurrency}
-            onClick={() => void saveConcurrency()}
+      {task && task.published === false ? (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          title="Not published yet"
+          description={
+            allowConfigure
+              ? "Open Design to publish a version. You can still edit, debug, and dry-run. Formal runs and the schedule stay unavailable until then."
+              : "This task is not published, so formal runs and the schedule are unavailable."
+          }
+        />
+      ) : null}
+      {task ? (
+        <section id="settings" style={{ marginBottom: 16 }}>
+          <Typography.Title level={5} style={{ margin: "0 0 8px", fontSize: 16 }}>
+            Settings
+          </Typography.Title>
+          <div
+            style={{
+              background: "#FFFFFF",
+              border: "1px solid #E5E7EB",
+              borderRadius: 8,
+              padding: 20,
+            }}
           >
-            Save concurrency
-          </Button>
-        </Space>
+            <div style={{ marginBottom: 4, color: "#374151" }}>Concurrency</div>
+            {allowConfigure ? (
+              <Space size={8}>
+                <InputNumber
+                  min={1}
+                  precision={0}
+                  value={concurrency}
+                  onChange={(value) => setConcurrency(typeof value === "number" ? value : 1)}
+                  aria-label="Concurrency"
+                />
+                <Button
+                  loading={savingConcurrency}
+                  disabled={concurrency === task.concurrency}
+                  onClick={() => void saveConcurrency()}
+                >
+                  Save concurrency
+                </Button>
+              </Space>
+            ) : (
+              <div style={{ lineHeight: "22px" }}>{task.concurrency}</div>
+            )}
+            <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4 }}>
+              Maximum simultaneous formal runs. Debug, try-run, and dry-run do not count.
+            </div>
+            <div style={{ color: "#6B7280", fontSize: 12, marginTop: 8 }}>
+              {task.published
+                ? "Schedule is in the next section. It runs the latest published version."
+                : "Publish a version from Design before the schedule is available."}
+            </div>
+          </div>
+        </section>
       ) : null}
       {task?.published ? (
         <ScheduleSettings taskId={taskId} published allowConfigure={allowConfigure} />
@@ -279,8 +332,10 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
         title="Formal runs"
         rows={runs}
         loading={loading}
-        emptyTitle="No formal runs yet"
-        emptyHint="Runs triggered after publish show up here"
+        emptyTitle={error ? "Formal runs could not be loaded" : "No formal runs yet"}
+        emptyHint={
+          error ? "Use Retry above to load them again." : "Runs triggered after publish show up here."
+        }
         onOpen={(id) => router.push(`/runs/${id}`)}
         columns={columns}
         page={formalPage}
@@ -292,8 +347,12 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
         title="Debug runs"
         rows={debugRuns}
         loading={loading}
-        emptyTitle="No debug runs yet"
-        emptyHint="Debug and try-runs from the design page show up here and do not become formal runs"
+        emptyTitle={error ? "Debug runs could not be loaded" : "No debug runs yet"}
+        emptyHint={
+          error
+            ? "Use Retry above to load them again."
+            : "Debug and try-runs from Design show up here and do not become formal runs."
+        }
         onOpen={(id) => router.push(`/runs/${id}`)}
         columns={columns}
         page={debugPage}
@@ -305,8 +364,12 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
         title="Dry runs"
         rows={dryRuns}
         loading={loading}
-        emptyTitle="No dry runs yet"
-        emptyHint="Dry runs from the design page show up here. A dry run does not execute operators. Failure reasons are in the run log."
+        emptyTitle={error ? "Dry runs could not be loaded" : "No dry runs yet"}
+        emptyHint={
+          error
+            ? "Use Retry above to load them again."
+            : "Dry runs from Design show up here. A dry run does not execute operators. Failure reasons are in the run log."
+        }
         onOpen={(id) => router.push(`/runs/${id}`)}
         columns={columns}
         page={dryPage}
@@ -370,17 +433,7 @@ function RunTable({
           })}
           locale={{
             emptyText: (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={
-                  <div>
-                    <div style={{ color: "#111827", lineHeight: "22px" }}>{emptyTitle}</div>
-                    <div style={{ color: "#6B7280", fontSize: 12, lineHeight: "20px" }}>
-                      {emptyHint}
-                    </div>
-                  </div>
-                }
-              />
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={<EmptyHint title={emptyTitle} hint={emptyHint} />} />
             ),
           }}
         />

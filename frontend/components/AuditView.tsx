@@ -1,13 +1,15 @@
 "use client";
 
+import { EmptyHint } from "@/components/EmptyHint";
 import { ListPager } from "@/components/ListPager";
 import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionGate";
 import { apiFetch } from "@/lib/api";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Empty, Input, Space, Table } from "antd";
+import { Alert, App, Button, Empty, Input, Table } from "antd";
 import type { TableColumnsType } from "antd";
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 
@@ -145,13 +147,17 @@ export function AuditView() {
       render: (value: string | null) => formatTime(value),
     },
     { title: "Actor", dataIndex: "actor", width: 120 },
-    { title: "Action", dataIndex: "action", width: 160 },
+    {
+      title: "Action",
+      dataIndex: "action",
+      width: 160,
+      render: (action: string) => actionLabel(action),
+    },
     {
       title: "Resource",
       key: "resource",
-      width: 140,
-      render: (_value: unknown, row) =>
-        row.resource_id ? `${row.resource_type} ${row.resource_id}` : row.resource_type,
+      width: 160,
+      render: (_value: unknown, row) => resourceCell(row),
     },
     {
       title: "Detail",
@@ -196,31 +202,30 @@ export function AuditView() {
         title="Audit"
         description={
           isAdmin
-            ? "Business writes are append-only. Admins can delete one entry, or purge earlier entries by cutoff time. Newest first."
-            : "Append-only. This role cannot delete entries. Newest first."
+            ? "Newest first. Business writes stay append-only. Admins can delete one entry or purge earlier ones."
+            : "Newest first. Business writes stay append-only. This role cannot delete entries."
         }
         extra={
-          <Space>
-            {isAdmin ? (
-              <Input
-                type="datetime-local"
-                value={before}
-                onChange={(event) => setBefore(event.target.value)}
-                style={{ width: 220 }}
-                aria-label="Cutoff time"
-              />
-            ) : null}
-            {isAdmin ? (
-              <Button danger loading={purging} onClick={confirmPurge}>
-                Purge earlier entries
-              </Button>
-            ) : null}
-            <Button icon={<ReloadOutlined />} onClick={() => void load()}>
-              Refresh
-            </Button>
-          </Space>
+          <Button icon={<ReloadOutlined />} onClick={() => void load()}>
+            Refresh
+          </Button>
         }
       />
+      {isAdmin ? (
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16 }}>
+          <span style={{ color: "#374151" }}>Purge entries before</span>
+          <Input
+            type="datetime-local"
+            value={before}
+            onChange={(event) => setBefore(event.target.value)}
+            style={{ width: 220 }}
+            aria-label="Cutoff time"
+          />
+          <Button danger loading={purging} onClick={confirmPurge}>
+            Purge
+          </Button>
+        </div>
+      ) : null}
       {error ? (
         <Alert
           type="error"
@@ -255,12 +260,14 @@ export function AuditView() {
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description={
-                  <div>
-                    <div style={{ color: "#111827", lineHeight: "22px" }}>No audit entries yet</div>
-                    <div style={{ color: "#6B7280", fontSize: 12, lineHeight: "20px" }}>
-                      Triggers, execution, and Clear append entries here
-                    </div>
-                  </div>
+                  <EmptyHint
+                    title={error ? "Audit entries could not be loaded" : "No audit entries yet"}
+                    hint={
+                      error
+                        ? "Use Retry above to load the list again."
+                        : "Triggers, runs, and setting changes append entries here."
+                    }
+                  />
                 }
               />
             ),
@@ -292,6 +299,62 @@ function readAudit(item: unknown): AuditRow | null {
     detail: "detail" in row ? row.detail : null,
     created_at: typeof row.created_at === "string" ? row.created_at : null,
   };
+}
+
+const ACTION_LABEL: Record<string, string> = {
+  trigger: "Trigger",
+  trigger_rejected: "Trigger rejected",
+  schedule_updated: "Schedule updated",
+  clear: "Clear",
+  clear_rejected: "Clear rejected",
+  execute: "Execute",
+  stale_requeue: "Stale requeue",
+  stale_failed: "Stale failed",
+  audit_purged: "Audit purged",
+};
+
+function actionLabel(action: string): string {
+  return ACTION_LABEL[action] ?? action;
+}
+
+function resourceLabel(type: string): string {
+  switch (type) {
+    case "run":
+      return "Run";
+    case "dag":
+      return "Task";
+    case "audit":
+      return "Audit";
+    default:
+      return type;
+  }
+}
+
+function resourceCell(row: AuditRow) {
+  const label = resourceLabel(row.resource_type);
+  if (!row.resource_id) return label;
+  const text = `${label} ${row.resource_id}`;
+  const href = resourceHref(row.resource_type, row.resource_id);
+  if (!href) return text;
+  return (
+    <Link href={href} style={{ color: "#2563EB" }}>
+      {text}
+    </Link>
+  );
+}
+
+function resourceHref(type: string, id: string): string | null {
+  if (!/^\d+$/.test(id)) return null;
+  switch (type) {
+    case "run":
+      return `/runs/${id}`;
+    case "dag":
+      return `/tasks/${id}`;
+    case "audit":
+      return null;
+    default:
+      return null;
+  }
 }
 
 function formatDetail(detail: unknown): string {
