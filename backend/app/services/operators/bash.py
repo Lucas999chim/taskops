@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 
 from app.services.cancel_watch import CancelWatch
-from app.services.logs import append_log
+from app.services.logs import append_log, logged_stdout
 from app.services.operators.process_group import kept_env, outcome_from_exit, wait_process_group
 from app.services.operators.types import OperatorOutcome
 
@@ -26,15 +26,14 @@ def run_bash(
     extra_env: dict[str, str] | None = None,
 ) -> OperatorOutcome:
     if not isinstance(command, str) or command.strip() == "":
-        append_log(log_path, "bash: command is required")
+        append_log(log_path, "bash: command is required", level="ERROR")
         return OperatorOutcome("failed", "command is required")
     workdir = cwd or os.getcwd()
     if not os.path.isdir(workdir):
-        append_log(log_path, f"bash: cwd does not exist: {workdir}")
+        append_log(log_path, f"bash: cwd does not exist: {workdir}", level="ERROR")
         return OperatorOutcome("failed", "cwd does not exist")
-    append_log(log_path, "\n".join(f"$ {line}" for line in command.splitlines() or [""]))
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    with log_path.open("ab") as handle:
+    append_log(log_path, "\n".join(f"$ {line}" for line in command.splitlines() or [""]), level="INFO")
+    with logged_stdout(log_path) as handle:
         process = subprocess.Popen(
             ["bash", "-lc", command],
             stdout=handle,

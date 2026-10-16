@@ -3,6 +3,16 @@
 The stored path stays ``logs/{dag_id}/{run_id}/{attempt_id}.log``. The file
 itself is created under ``Settings.log_dir`` when an attempt executes.
 
+Each line written here has an Airflow-style prefix::
+
+    [2026-10-16T05:55:01.123Z] INFO - message
+
+The level is ``DEBUG``, ``INFO``, ``WARN``, or ``ERROR``. ``append_log``
+puts that prefix on every physical line. Command output captured for an
+attempt is written the same way. ``download=true`` returns this file
+unchanged. A file from before prefixes existed is still plain text: a line
+that does not match is the message itself.
+
 Reads use a byte offset. ``next_offset`` is the next byte index, and ``eof``
 is true when that index is at the current end of the file. A slice that is
 not at eof stops on a UTF-8 character boundary.
@@ -10,12 +20,32 @@ not at eof stops on a UTF-8 character boundary.
 
 from __future__ import annotations
 
+import os
+import re
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import BinaryIO, Literal
 
 from app.config import BACKEND_ROOT, get_settings
 
 # One continue-read returns at most this many bytes.
 LOG_READ_LIMIT = 65536
+
+LogLevel = Literal["DEBUG", "INFO", "WARN", "ERROR"]
+_LEVELS: tuple[LogLevel, ...] = ("DEBUG", "INFO", "WARN", "ERROR")
+_WRITE_LOCK = threading.Lock()
+# Flush a child line that never sees a newline so one huge write cannot grow
+# without bound. The cut is on a UTF-8 boundary.
+_MAX_PENDING = 1_048_576
+
+# Keep this in sync with frontend/lib/logLines.ts.
+LOG_PREFIX = re.compile(
+    r"^\[(?P<timestamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\] "
+    r"(?P<level>DEBUG|INFO|WARN|ERROR) - (?P<message>.*)\Z"
+)
 
 
 def attempt_log_file(dag_id: int, run_id: int, attempt_id: int) -> Path:
@@ -25,12 +55,112 @@ def attempt_log_file(dag_id: int, run_id: int, attempt_id: int) -> Path:
     return root / str(dag_id) / str(run_id) / f"{attempt_id}.log"
 
 
-def append_log(path: Path, text: str) -> None:
+def log_timestamp(now: datetime | None = None) -> str:
+    """UTC timestamp used in the log prefix, with millisecond precision."""
+    moment = datetime.now(timezone.utc) if now is None else now
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    else:
+        moment = moment.astimezone(timezone.utc)
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
+
+
+def log_message(line: str) -> str:
+    """Return the message from a prefixed line, or the line when it is plain."""
+    match = LOG_PREFIX.fullmatch(line)
+    if match is None:
+        return line
+    return match.group("message")
+
+
+def append_log(path: Path, text: str, *, level: LogLevel = "INFO") -> None:
+    """Append ``text`` as prefixed lines.
+
+    An empty string still creates the file and writes nothing. Every other
+    value becomes one prefixed line per physical line, including a blank
+    line when ``text`` is a newline. The level defaults to ``INFO``.
+    """
+    if level not in _LEVELS:
+        raise ValueError(f"log level must be one of {', '.join(_LEVELS)}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(text)
-        if text and not text.endswith("\n"):
-            handle.write("\n")
+    with _WRITE_LOCK:
+        if text == "":
+            path.open("a", encoding="utf-8").close()
+            return
+        stamp = log_timestamp()
+        payload = "".join(f"[{stamp}] {level} - {line}\n" for line in text.splitlines())
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(payload)
+
+
+@contextmanager
+def logged_stdout(path: Path, *, level: LogLevel = "INFO") -> Iterator[BinaryIO]:
+    """Yield a binary pipe for a child process.
+
+    Each line the child writes is appended to ``path`` with ``level``. The
+    caller must let this context exit after the child has exited so the pipe
+    closes and the remaining bytes are written.
+    """
+    if level not in _LEVELS:
+        raise ValueError(f"log level must be one of {', '.join(_LEVELS)}")
+    read_fd, write_fd = os.pipe()
+    os.set_inheritable(read_fd, False)
+    writer = os.fdopen(write_fd, "wb", buffering=0)
+    errors: list[BaseException] = []
+
+    def drain() -> None:
+        try:
+            with os.fdopen(read_fd, "rb", buffering=0) as reader:
+                pending = bytearray()
+                while True:
+                    chunk = reader.read(8192)
+                    if not chunk:
+                        break
+                    pending.extend(chunk)
+                    pending = _emit_pending(path, pending, level, flush=False)
+                if pending:
+                    _emit_pending(path, pending, level, flush=True)
+        except BaseException as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=drain, name="attempt-log", daemon=True)
+    thread.start()
+    try:
+        yield writer
+    finally:
+        try:
+            writer.close()
+        finally:
+            thread.join()
+            if errors:
+                raise errors[0]
+
+
+def _emit_pending(path: Path, pending: bytearray, level: LogLevel, *, flush: bool) -> bytearray:
+    while True:
+        newline = pending.find(b"\n")
+        if newline < 0:
+            break
+        raw = bytes(pending[:newline])
+        del pending[: newline + 1]
+        _write_raw_line(path, raw, level)
+    if flush:
+        if pending:
+            _write_raw_line(path, bytes(pending), level)
+        return bytearray()
+    if len(pending) < _MAX_PENDING:
+        return pending
+    chunk = _utf8_boundary(bytes(pending))
+    if not chunk:
+        chunk = bytes(pending)
+    del pending[: len(chunk)]
+    _write_raw_line(path, chunk, level)
+    return pending
+
+
+def _write_raw_line(path: Path, raw: bytes, level: LogLevel) -> None:
+    text = raw.decode("utf-8", errors="replace").rstrip("\r")
+    append_log(path, text if text else "\n", level=level)
 
 
 def read_log_slice(

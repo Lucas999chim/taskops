@@ -45,7 +45,7 @@ def check_node(node: dict, *, parents: set[str], log_path: Path) -> OperatorOutc
     """Check one node. Success means it could run; nothing was executed."""
     operator = node.get("operator")
     if operator == START_OPERATOR:
-        append_log(log_path, "dry-run: start")
+        append_log(log_path, "dry-run: start", level="INFO")
         return OperatorOutcome("success", "")
     config = node.get("config") if isinstance(node.get("config"), dict) else {}
     try:
@@ -55,12 +55,12 @@ def check_node(node: dict, *, parents: set[str], log_path: Path) -> OperatorOutc
     reason = _problem(operator, config)
     if reason:
         return _fail(log_path, reason)
-    append_log(log_path, f"dry-run: {operator} checked; not executed")
+    append_log(log_path, f"dry-run: {operator} checked; not executed", level="INFO")
     return OperatorOutcome("success", "")
 
 
 def _fail(log_path: Path, reason: str) -> OperatorOutcome:
-    append_log(log_path, f"dry-run: {reason}")
+    append_log(log_path, f"dry-run: {reason}", level="ERROR")
     return OperatorOutcome("failed", reason)
 
 
