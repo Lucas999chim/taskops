@@ -15,8 +15,16 @@ import {
   type ConnectionExtraKind,
 } from "@/lib/connectionExtra";
 import { canConfigure } from "@/lib/session";
+import {
+  driverLabel,
+  driverSelectOptions,
+  driverUrlProblem,
+  initialDriver,
+  jdbcHelp,
+  jdbcPlaceholder,
+} from "@/lib/sqlDrivers";
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Empty, Input, InputNumber, Modal, Space, Table, Tabs } from "antd";
+import { Alert, App, Button, Empty, Input, InputNumber, Modal, Select, Space, Table, Tabs } from "antd";
 import type { TableColumnsType } from "antd";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
@@ -64,7 +72,7 @@ type HostDraft = {
 const emptySource = (): SourceDraft => ({
   name: "",
   jdbc_url: "",
-  driver: "",
+  driver: "sqlite",
   username: "",
   password: "",
   extraText: "{}",
@@ -175,7 +183,7 @@ export function ConnectionsView() {
     setSourceDraft({
       name: row.name,
       jdbc_url: row.jdbc_url ?? "",
-      driver: row.driver ?? "",
+      driver: initialDriver(row.driver, row.jdbc_url),
       username: row.username ?? "",
       password: "",
       extraText: formatExtra(row.extra),
@@ -231,6 +239,11 @@ export function ConnectionsView() {
     }
     if (!/^jdbc:[A-Za-z][A-Za-z0-9+.-]*:.+$/.test(jdbcUrl)) {
       message.error("JDBC URL must look like jdbc:<subprotocol>:<address>");
+      return;
+    }
+    const pairProblem = driverUrlProblem(sourceDraft.driver, jdbcUrl);
+    if (pairProblem) {
+      message.error(pairProblem);
       return;
     }
     const parsed = parseExtraText(sourceDraft.extraText);
@@ -554,23 +567,27 @@ export function ConnectionsView() {
               onChange={(event) => setSourceDraft((current) => ({ ...current, name: event.target.value }))}
             />
           </Field>
+          <Field label="Driver">
+            <Select<string>
+              style={{ width: "100%" }}
+              value={sourceDraft.driver}
+              options={driverSelectOptions(sourceDraft.driver)}
+              onChange={(driver) => setSourceDraft((current) => ({ ...current, driver }))}
+            />
+            <FieldHint>
+              sqlite, MySQL, PostgreSQL, and Oracle can be opened. The JDBC URL must use that driver.
+            </FieldHint>
+          </Field>
           <Field label="JDBC URL">
             <Input
               maxLength={1024}
-              placeholder="jdbc:sqlite:/path/to.db"
+              placeholder={jdbcPlaceholder(sourceDraft.driver)}
               value={sourceDraft.jdbc_url}
               onChange={(event) =>
                 setSourceDraft((current) => ({ ...current, jdbc_url: event.target.value }))
               }
             />
-          </Field>
-          <Field label="Driver">
-            <Input
-              maxLength={255}
-              placeholder="Optional, for example sqlite"
-              value={sourceDraft.driver}
-              onChange={(event) => setSourceDraft((current) => ({ ...current, driver: event.target.value }))}
-            />
+            <FieldHint>{jdbcHelp(sourceDraft.driver)}</FieldHint>
           </Field>
           <Field label="Username">
             <Input
@@ -598,6 +615,7 @@ export function ConnectionsView() {
           </Field>
           <ConnectionExtraFields
             kind="jdbc"
+            driver={sourceDraft.driver}
             value={sourceDraft.extraText}
             onChange={(extraText) => setSourceDraft((current) => ({ ...current, extraText }))}
           />
@@ -697,7 +715,7 @@ export function ConnectionsView() {
 const sourceColumns: TableColumnsType<DataSourceRow> = [
   { title: "Name", dataIndex: "name" },
   { title: "JDBC URL", dataIndex: "jdbc_url", ellipsis: true, render: textOrDash },
-  { title: "Driver", dataIndex: "driver", render: textOrDash },
+  { title: "Driver", dataIndex: "driver", render: (value: string | null) => driverLabel(value) },
   { title: "Username", dataIndex: "username", render: textOrDash },
   { title: "Password", dataIndex: "has_password", render: secretLabel },
   {
@@ -784,6 +802,10 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
       {children}
     </label>
   );
+}
+
+function FieldHint({ children }: { children: ReactNode }) {
+  return <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>{children}</span>;
 }
 
 function textOrDash(value: string | null | undefined) {
@@ -960,7 +982,6 @@ function referencedTaskMessage(detail: unknown): string | null {
 }
 
 function probeError(error: string): string {
-  if (error === "only jdbc:sqlite URLs can be tested") return "Only jdbc:sqlite URLs can be tested right now";
   if (error === "host has no password or private key") return "This host has no password or private key";
   if (error === "connection timed out") return "Connection timed out";
   if (error === "ssh is not available") return "ssh is not available on this machine";

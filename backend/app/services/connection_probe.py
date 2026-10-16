@@ -1,7 +1,8 @@
 """Connectivity checks for a stored data source or host.
 
 The response is ok plus a short error. Passwords and private keys are not
-included. Only jdbc:sqlite is opened; other JDBC subprotocols stay untested.
+included. sqlite, MySQL, PostgreSQL, and Oracle are opened. Any other driver
+returns a clear error and does not open a connection.
 """
 
 from __future__ import annotations
@@ -16,12 +17,8 @@ from sqlalchemy.orm import Session
 from app.models.data_source import DataSource
 from app.models.host import Host
 from app.services.connection_extra import probe_command_timeout, ssh_connect_timeout
-from app.services.credentials import (
-    HostCredentialMissing,
-    UnsupportedSqlDriver,
-    open_sql_connection,
-    open_ssh_launch,
-)
+from app.services.credentials import HostCredentialMissing, open_sql_connection, open_ssh_launch
+from app.services.sql_driver import SqlDriverError
 
 
 class ProbeTargetMissing(Exception):
@@ -34,16 +31,25 @@ def probe_data_source(session: Session, source_id: int) -> dict:
     row = session.get(DataSource, source_id)
     if row is None:
         raise ProbeTargetMissing("data source not found")
-    if not row.jdbc_url or not row.jdbc_url.startswith("jdbc:sqlite:"):
-        return {"ok": False, "error": "only jdbc:sqlite URLs can be tested"}
+    if not row.jdbc_url:
+        return {"ok": False, "error": "JDBC URL is required"}
     try:
         connection = open_sql_connection(session, source_id)
-    except UnsupportedSqlDriver:
-        return {"ok": False, "error": "only jdbc:sqlite URLs can be tested"}
+    except SqlDriverError as exc:
+        return {"ok": False, "error": str(exc)}
     except Exception as exc:
         return {"ok": False, "error": public_error(exc)}
     try:
-        connection.execute("SELECT 1")
+        cursor = connection.cursor()
+        try:
+            cursor.execute("SELECT 1")
+            fetchone = getattr(cursor, "fetchone", None)
+            if callable(fetchone):
+                fetchone()
+            else:
+                cursor.fetchmany(1)
+        finally:
+            cursor.close()
     except Exception as exc:
         return {"ok": False, "error": public_error(exc)}
     finally:
