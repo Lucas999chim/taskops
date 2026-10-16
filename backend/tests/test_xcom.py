@@ -1,6 +1,6 @@
 """Per-run XCom parse and placeholder rules."""
 
-from app.services.xcom import XcomError, parse_xcom_log, render_templates
+from app.services.xcom import XcomError, parse_xcom_log, parse_xcom_typed, render_templates
 
 
 def test_parse_merges_objects_and_coerces_scalars():
@@ -14,6 +14,12 @@ def test_parse_merges_objects_and_coerces_scalars():
         ]
     )
     assert parse_xcom_log(text) == {"token": "secret-token-zz", "ok": "true", "n": "4"}
+
+
+def test_parse_xcom_typed_keeps_json_types():
+    text = 'XCOM {"ok": true, "n": 0, "name": "true"}'
+    assert parse_xcom_typed(text) == {"ok": True, "n": 0, "name": "true"}
+    assert parse_xcom_log(text) == {"ok": "true", "n": "0", "name": "true"}
 
 
 def test_parse_xcom_log_reads_a_prefixed_line():

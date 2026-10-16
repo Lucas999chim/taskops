@@ -90,6 +90,14 @@ class EmptyGraph(Exception):
     """The definition has no operator nodes. Publish and debug both refuse it."""
 
 
+class BranchGraphError(Exception):
+    """A branch node does not have outgoing edges labeled true and false."""
+
+    def __init__(self, detail: str) -> None:
+        self.detail = detail
+        super().__init__(detail)
+
+
 class StartNodeTryRun(Exception):
     """The start node is not a try-run target."""
 

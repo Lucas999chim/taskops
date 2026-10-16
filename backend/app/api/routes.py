@@ -34,6 +34,7 @@ from app.errors import (
     DagVersionMissing,
     DagVersionNotFound,
     DagVersionNotPublished,
+    BranchGraphError,
     EmptyGraph,
     ScheduleRejected,
     InvalidTransition,
@@ -87,7 +88,7 @@ from app.services.serialization import (
     run_summary_payload,
     version_payload,
 )
-from app.services.graph import is_empty_graph
+from app.services.graph import branch_edge_error, is_empty_graph
 from app.services.rbac import sees_all_runs, sees_unpublished
 from app.services.schedule import (
     preview_schedule,
@@ -307,6 +308,9 @@ def create_dag_version(
         raise HTTPException(status_code=404, detail="dag not found")
     if is_empty_graph(body.definition):
         raise HTTPException(status_code=400, detail="empty graph cannot be published")
+    problem = branch_edge_error(body.definition)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
     version = append_version(session, dag_id, body.definition, published=True)
     return {"id": version.id, "dag_id": dag_id, "version": version.version}
 
@@ -881,6 +885,8 @@ def _raise_queue_error(exc: Exception) -> None:
         ) from None
     if isinstance(exc, EmptyGraph):
         raise HTTPException(status_code=400, detail="empty graph") from None
+    if isinstance(exc, BranchGraphError):
+        raise HTTPException(status_code=400, detail=exc.detail) from None
     if isinstance(exc, StartNodeTryRun):
         raise HTTPException(status_code=400, detail="start node cannot be try-run") from None
     if isinstance(exc, TryNodeMissing):

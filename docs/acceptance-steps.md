@@ -81,7 +81,7 @@ from app.models import (
 from app.config import get_settings
 s = get_settings()
 assert CLEAR_CONFIRM_TEXT == "我知晓无自动回滚，确认"
-assert OPERATORS == ("sql_execute", "ssh", "bash", "timedelta", "python")
+assert OPERATORS == ("sql_execute", "ssh", "bash", "timedelta", "python", "branch")
 assert DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM is False
 assert LOG_PATH_TEMPLATE == "logs/{dag_id}/{run_id}/{attempt_id}.log"
 assert {r.value for r in RoleName} == {"admin", "developer", "operator", "viewer"}
@@ -257,7 +257,7 @@ Cancel 的可执行步骤在 UC-17。本表只保留算子与日志。
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | B4：`OPERATORS` | 五元组齐全 |
+| 1 | B4：`OPERATORS` | 含 `branch` |
 | 2 | `/tasks/demo/design` 文案 | 五算子点名 |
 | 3 | `/runs/demo` 日志项 | 展示 `logs/{dag_id}/{run_id}/{attempt_id}.log` |
 | 4 | `echo $PWD` 在 backend 看 `LOG_DIR` | 默认相对 `backend/logs`（文件脚手架期可不存在） |

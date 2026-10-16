@@ -23,6 +23,7 @@ from app.errors import (
     DagVersionMissing,
     DagVersionNotFound,
     DagVersionNotPublished,
+    BranchGraphError,
     EmptyGraph,
     Occupancy,
     ConcurrencyConflict,
@@ -32,7 +33,7 @@ from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.audit_log import TRIGGER, TRIGGER_REJECTED, append_audit
-from app.services.graph import is_empty_graph, isolate_operator_node
+from app.services.graph import branch_edge_error, is_empty_graph, isolate_operator_node
 from app.services.lifecycle import active_formal_runs, load_attempts, status_value, utcnow
 from app.services.serialization import run_payload
 
@@ -94,6 +95,8 @@ def debug_dag(
     """
     if dag_version_id is None and definition is not None and is_empty_graph(definition):
         raise EmptyGraph()
+    if definition is not None:
+        _require_branch_edges(definition)
     with immediate_transaction() as tx:
         dag = tx.session.get(Dag, dag_id)
         if dag is None:
@@ -126,6 +129,8 @@ def dry_run_dag(
     """
     if dag_version_id is None and definition is not None and is_empty_graph(definition):
         raise EmptyGraph()
+    if definition is not None:
+        _require_branch_edges(definition)
     with immediate_transaction() as tx:
         dag = tx.session.get(Dag, dag_id)
         if dag is None:
@@ -176,6 +181,12 @@ def try_run_node(
         )
         tx.commit()
         return payload
+
+
+def _require_branch_edges(definition: object) -> None:
+    problem = branch_edge_error(definition)
+    if problem:
+        raise BranchGraphError(problem)
 
 
 def append_version(

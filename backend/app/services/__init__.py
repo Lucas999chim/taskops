@@ -11,5 +11,5 @@ Two locks stay separate:
   than the configured timeout. With requeue enabled it returns that run to the
   queue once first. It is not the trigger lock and it is not Clear.
 - ``clear_run`` reopens one terminal run on the same id. It is not either lock.
-- ``execute_claimed_run`` runs bash, sql_execute, ssh, python, and timedelta after a claim. It is not a lock.
+- ``execute_claimed_run`` runs bash, sql_execute, ssh, python, timedelta, and branch after a claim. It is not a lock.
 """
