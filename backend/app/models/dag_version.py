@@ -54,8 +54,9 @@ class DagVersion(Base):
         default=True,
         server_default="1",
     )
-    # Archived versions stay stored and are not selectable for formal, debug,
-    # try-run, or dry-run. Archive is one-way; there is no unarchive.
+    # Archived versions stay in the version list, read-only. They are not
+    # selectable for formal, debug, try-run, or dry-run. Archive is one-way;
+    # there is no unarchive.
     archived: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

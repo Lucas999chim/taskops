@@ -87,17 +87,19 @@ export function DesignView({ dagId }: { dagId: string }) {
         setError(explain(taskBody, taskResponse.status));
         return;
       }
-      if (!versionResponse.ok || !Array.isArray(versionBody)) {
+      if (!versionResponse.ok) {
         setError(explain(versionBody, versionResponse.status));
         return;
       }
       if (taskBody && typeof taskBody === "object" && "name" in taskBody && typeof taskBody.name === "string") {
         setTaskName(taskBody.name);
       }
-      const rows = (versionBody as VersionRow[]).filter(
-        (row) => row && typeof row.id === "number" && row.archived !== true,
-      );
-      const latest = rows[0];
+      const rows = parseVersionRows(versionBody);
+      if (!rows) {
+        setError(explain(versionBody, versionResponse.status));
+        return;
+      }
+      const latest = latestLiveVersion(rows);
       const flow = flowFromDefinition(latest?.definition);
       setVersions(rows);
       setVersion(latest ? latest.version : null);
@@ -194,6 +196,11 @@ export function DesignView({ dagId }: { dagId: string }) {
 
   async function debugRun() {
     const onCanvas = runsCurrentCanvas(dirty, versionChoice);
+    const targetId = liveVersionId(versions, versionChoice);
+    if (!onCanvas && targetId === null) {
+      message.error("This version is archived and cannot be selected");
+      return;
+    }
     if (onCanvas && nodes.every((node) => node.data.operator === "start")) {
       message.warning("There are no operator nodes yet, so this cannot be debugged");
       return;
@@ -209,7 +216,7 @@ export function DesignView({ dagId }: { dagId: string }) {
     try {
       const payload = onCanvas
         ? { definition: definitionFromFlow(nodes, edges) }
-        : { dag_version_id: versionChoice };
+        : { dag_version_id: targetId };
       const response = await apiFetch(`/dags/${dagId}/debug`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -235,6 +242,11 @@ export function DesignView({ dagId }: { dagId: string }) {
 
   async function dryRun() {
     const onCanvas = runsCurrentCanvas(dirty, versionChoice);
+    const targetId = liveVersionId(versions, versionChoice);
+    if (!onCanvas && targetId === null) {
+      message.error("This version is archived and cannot be selected");
+      return;
+    }
     if (onCanvas && nodes.every((node) => node.data.operator === "start")) {
       message.warning("There are no operator nodes yet, so this cannot be dry-run");
       return;
@@ -250,7 +262,7 @@ export function DesignView({ dagId }: { dagId: string }) {
     try {
       const payload = onCanvas
         ? { definition: definitionFromFlow(nodes, edges) }
-        : { dag_version_id: versionChoice };
+        : { dag_version_id: targetId };
       const response = await apiFetch(`/dags/${dagId}/dry-run`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -282,6 +294,11 @@ export function DesignView({ dagId }: { dagId: string }) {
       return;
     }
     const onCanvas = runsCurrentCanvas(dirty, versionChoice);
+    const targetId = liveVersionId(versions, versionChoice);
+    if (!onCanvas && targetId === null) {
+      message.error("This version is archived and cannot be selected");
+      return;
+    }
     if (onCanvas) {
       const problem = publishError([node], []);
       if (problem) {
@@ -293,7 +310,7 @@ export function DesignView({ dagId }: { dagId: string }) {
     try {
       const payload = onCanvas
         ? { node_id: node.id, definition: definitionFromFlow(nodes, edges) }
-        : { node_id: node.id, dag_version_id: versionChoice };
+        : { node_id: node.id, dag_version_id: targetId };
       const response = await apiFetch(`/dags/${dagId}/try-run`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -330,19 +347,22 @@ export function DesignView({ dagId }: { dagId: string }) {
       }
       const listed = await apiFetch(`/dags/${dagId}/versions`);
       const listedBody: unknown = await listed.json().catch(() => null);
-      if (!listed.ok || !Array.isArray(listedBody)) {
+      if (!listed.ok) {
         message.error(explain(listedBody, listed.status));
         return;
       }
-      const rows = (listedBody as VersionRow[]).filter(
-        (item) => item && typeof item.id === "number" && item.archived !== true,
-      );
+      const rows = parseVersionRows(listedBody);
+      if (!rows) {
+        message.error(explain(listedBody, listed.status));
+        return;
+      }
+      const latest = latestLiveVersion(rows);
       setVersions(rows);
-      setVersion(rows[0] ? rows[0].version : null);
+      setVersion(latest ? latest.version : null);
       setVersionChoice((choice) => {
         if (choice === CANVAS_VERSION) return choice;
-        if (rows.some((item) => item.id === choice)) return choice;
-        return rows[0] ? rows[0].id : CANVAS_VERSION;
+        if (liveVersionId(rows, choice) !== null) return choice;
+        return latest ? latest.id : CANVAS_VERSION;
       });
       message.success(`Archived v${row.version}`);
     } catch (cause: unknown) {
@@ -395,7 +415,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   const runsCanvas = runsCurrentCanvas(dirty, versionChoice);
   const chosenVersion = runsCanvas
     ? null
-    : versions.find((row) => row.id === versionChoice) ?? null;
+    : versions.find((row) => row.id === versionChoice && row.archived !== true) ?? null;
   const tryHint = chosenVersion
     ? `Runs this operator with the configuration in v${chosenVersion.version}. The result is stored on a debug run.`
     : dirty
@@ -404,8 +424,10 @@ export function DesignView({ dagId }: { dagId: string }) {
   const protectedIds = new Set(
     nodes.filter((node) => node.data.operator === "start").map((node) => node.id),
   );
-  const latestVersionNumber = versions.reduce((max, row) => Math.max(max, row.version), 0);
-  const olderVersions = versions.filter((row) => row.version < latestVersionNumber);
+  const latestVersionNumber = latestLiveVersion(versions)?.version ?? 0;
+  const olderVersions = versions.filter(
+    (row) => row.archived === true || row.version < latestVersionNumber,
+  );
   const canvasHint = !loading && workCount === 0 ? EMPTY_CANVAS_HINT : null;
 
   if (ready && !allowed) return <Forbidden />;
@@ -445,17 +467,20 @@ export function DesignView({ dagId }: { dagId: string }) {
             <span className="design-target-label">Debug target</span>
             <Select<VersionChoice>
               aria-label="Debug target"
-              style={{ width: 172 }}
+              style={{ width: 208 }}
               value={runsCanvas ? CANVAS_VERSION : versionChoice}
               onChange={(value) => {
                 if (dirty && value !== CANVAS_VERSION) return;
+                if (typeof value === "number" && versions.some((row) => row.id === value && row.archived)) {
+                  return;
+                }
                 setVersionChoice(value);
               }}
               options={[
                 ...versions.map((row) => ({
                   value: row.id,
-                  label: `v${row.version}`,
-                  disabled: dirty,
+                  label: versionMenuLabel(row),
+                  disabled: dirty || row.archived === true,
                 })),
                 { value: CANVAS_VERSION, label: "Current canvas" },
               ]}
@@ -471,32 +496,38 @@ export function DesignView({ dagId }: { dagId: string }) {
                     {olderVersions.map((row) => (
                       <div
                         key={row.id}
+                        aria-disabled={row.archived || undefined}
                         style={{
                           display: "flex",
                           alignItems: "center",
                           justifyContent: "space-between",
                           gap: 12,
+                          color: row.archived ? "#9CA3AF" : undefined,
                         }}
                       >
                         <span>{`v${row.version}`}</span>
-                        <Popconfirm
-                          title={`Archive v${row.version}`}
-                          description="After archive, this version cannot be selected. Existing runs can still be viewed, and archive cannot be undone."
-                          okText="Archive"
-                          cancelText="Cancel"
-                          okButtonProps={{ danger: true }}
-                          onConfirm={() => archiveVersion(row)}
-                        >
-                          <Button
-                            type="link"
-                            size="small"
-                            danger
-                            loading={archivingId === row.id}
-                            style={{ paddingInline: 0 }}
+                        {row.archived ? (
+                          <Typography.Text type="secondary">Archived</Typography.Text>
+                        ) : (
+                          <Popconfirm
+                            title={`Archive v${row.version}`}
+                            description="After archive, this version stays in the list as read-only and cannot be selected to run. Existing runs can still be viewed, and archive cannot be undone."
+                            okText="Archive"
+                            cancelText="Cancel"
+                            okButtonProps={{ danger: true }}
+                            onConfirm={() => archiveVersion(row)}
                           >
-                            Archive
-                          </Button>
-                        </Popconfirm>
+                            <Button
+                              type="link"
+                              size="small"
+                              danger
+                              loading={archivingId === row.id}
+                              style={{ paddingInline: 0 }}
+                            >
+                              Archive
+                            </Button>
+                          </Popconfirm>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -655,6 +686,37 @@ function designDescription(
 
 function runsCurrentCanvas(dirty: boolean, versionChoice: VersionChoice): boolean {
   return dirty || versionChoice === CANVAS_VERSION;
+}
+
+function parseVersionRows(body: unknown): VersionRow[] | null {
+  if (!Array.isArray(body)) return null;
+  const rows: VersionRow[] = [];
+  for (const item of body) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as VersionRow;
+    if (typeof row.id !== "number" || typeof row.version !== "number") continue;
+    rows.push({ ...row, archived: row.archived === true });
+  }
+  return rows;
+}
+
+function latestLiveVersion(rows: VersionRow[]): VersionRow | null {
+  return rows.reduce<VersionRow | null>((best, row) => {
+    if (row.archived) return best;
+    if (!best || row.version > best.version) return row;
+    return best;
+  }, null);
+}
+
+function liveVersionId(rows: VersionRow[], choice: VersionChoice): number | null {
+  if (choice === CANVAS_VERSION) return null;
+  const row = rows.find((item) => item.id === choice);
+  if (!row || row.archived) return null;
+  return row.id;
+}
+
+function versionMenuLabel(row: VersionRow): string {
+  return row.archived ? `v${row.version} · Archived` : `v${row.version}`;
 }
 
 function announceRun(
