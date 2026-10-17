@@ -11,7 +11,7 @@ import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import { useSession } from "@/components/SessionGate";
 import { canConfigure, canTrigger } from "@/lib/session";
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, App, Breadcrumb, Button, Empty, InputNumber, Space, Table, Tag, Tooltip, Typography } from "antd";
+import { Alert, App, Breadcrumb, Button, Empty, Input, InputNumber, Space, Table, Tag, Tooltip, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -43,6 +43,8 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
   const allowTrigger = me ? canTrigger(me.role) : false;
   const router = useRouter();
   const [task, setTask] = useState<TaskBody | null>(null);
+  const [name, setName] = useState("");
+  const [savingName, setSavingName] = useState(false);
   const [concurrency, setConcurrency] = useState(1);
   const [savingConcurrency, setSavingConcurrency] = useState(false);
   const [runs, setRuns] = useState<RunRow[]>([]);
@@ -113,6 +115,9 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
       }
       const loaded = taskBody as TaskBody;
       setTask(loaded);
+      if (typeof loaded.name === "string") {
+        setName(loaded.name);
+      }
       if (typeof loaded.concurrency === "number") {
         setConcurrency(loaded.concurrency);
       }
@@ -162,6 +167,37 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
     if (window.location.hash !== "#settings") return;
     document.getElementById("settings")?.scrollIntoView();
   }, [loading, task]);
+
+  async function saveName() {
+    if (savingName || !task) return;
+    const next = name.trim();
+    if (!next) {
+      message.error("Enter a task name");
+      return;
+    }
+    setSavingName(true);
+    try {
+      const response = await apiFetch(`/dags/${taskId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: next, concurrency: task.concurrency }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      const saved = body as TaskBody;
+      const savedName = typeof saved.name === "string" ? saved.name : next;
+      setName(savedName);
+      setTask((current) => (current ? { ...current, name: savedName } : current));
+      message.success("Name saved");
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setSavingName(false);
+    }
+  }
 
   async function saveConcurrency() {
     if (savingConcurrency) return;
@@ -250,8 +286,8 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
             : loading && !task
               ? "Loading run history and settings."
               : allowTrigger
-                ? "Run queues a published version. History is below. Concurrency is in Settings. After publish, the schedule is there too."
-                : "Run history is below. Concurrency is in Settings. After publish, the schedule is there too."
+                ? "Run queues a published version. History is below. Name and concurrency are in Settings. After publish, the schedule is there too."
+                : "Run history is below. Name and concurrency are in Settings. After publish, the schedule is there too."
         }
         extra={
           <Space size={12}>
@@ -312,6 +348,30 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
               padding: 20,
             }}
           >
+            <div style={{ marginBottom: 4, color: "#374151" }}>Name</div>
+            {allowConfigure ? (
+              <Space size={8}>
+                <Input
+                  maxLength={255}
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  aria-label="Task name"
+                  style={{ width: 280 }}
+                />
+                <Button
+                  loading={savingName}
+                  disabled={name.trim() === task.name}
+                  onClick={() => void saveName()}
+                >
+                  Save name
+                </Button>
+              </Space>
+            ) : (
+              <div style={{ lineHeight: "22px" }}>{task.name}</div>
+            )}
+            <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4, marginBottom: 16 }}>
+              Task names are unique. A name already in use is refused.
+            </div>
             <div style={{ marginBottom: 4, color: "#374151" }}>Concurrency</div>
             {allowConfigure ? (
               <Space size={8}>
@@ -508,6 +568,7 @@ function formatTime(value: string | null): string {
 
 function explain(body: unknown, status: number): string {
   if (body && typeof body === "object" && "detail" in body && typeof body.detail === "string") {
+    if (body.detail === "dag name already exists") return "A task with this name already exists";
     return body.detail;
   }
   return `Request failed (${status})`;
