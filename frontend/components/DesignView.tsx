@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { addEdge, useEdgesState, useNodesState, type Connection, type Edge } from "@xyflow/react";
 import { Alert, App, Breadcrumb, Button, Popconfirm, Popover, Select, Space, Tag, Typography } from "antd";
 import Link from "next/link";
+import { CanvasRunBanner, CanvasRunProvider, useCanvasRun } from "@/components/CanvasRunWatch";
 import { DesignCanvas, type CanvasHint } from "@/components/DesignCanvas";
 import { DesignLeaveGuard } from "@/components/DesignLeaveGuard";
 import { Forbidden } from "@/components/Forbidden";
@@ -69,6 +70,8 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [archivingId, setArchivingId] = useState<number | null>(null);
   const [fitToken, setFitToken] = useState(0);
   const [publishNotice, setPublishNotice] = useState<number | null | false>(false);
+  const [watched, setWatched] = useState<{ dagId: string; runId: number } | null>(null);
+  const watchedRunId = watched?.dagId === dagId ? watched.runId : null;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -221,6 +224,7 @@ export function DesignView({ dagId }: { dagId: string }) {
         body && typeof body === "object" && "id" in body && typeof body.id === "number"
           ? body.id
           : null;
+      if (runId !== null) setWatched({ dagId, runId });
       announceRun(message, "Debug run", runId);
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
@@ -261,6 +265,7 @@ export function DesignView({ dagId }: { dagId: string }) {
         body && typeof body === "object" && "id" in body && typeof body.id === "number"
           ? body.id
           : null;
+      if (runId !== null) setWatched({ dagId, runId });
       announceRun(message, "Dry run", runId, "Operators were not executed.");
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
@@ -303,6 +308,7 @@ export function DesignView({ dagId }: { dagId: string }) {
         body && typeof body === "object" && "id" in body && typeof body.id === "number"
           ? body.id
           : null;
+      if (runId !== null) setWatched({ dagId, runId });
       announceRun(message, "Try run", runId);
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
@@ -541,25 +547,33 @@ export function DesignView({ dagId }: { dagId: string }) {
               {operatorCountLabel(workCount)}
             </Typography.Text>
           </div>
-          <div className="design-canvas" style={{ opacity: loading ? 0.6 : 1 }}>
-            <DesignCanvas
-              nodes={nodes}
-              edges={edges}
-              onNodesChange={(changes) => {
-                onNodesChange(
-                  changes.filter((change) => {
-                    if (change.type !== "remove") return true;
-                    return !protectedIds.has(change.id);
-                  }),
-                );
-              }}
-              onEdgesChange={onEdgesChange}
-              onConnect={onConnect}
-              onSelect={setSelectedId}
-              fitToken={fitToken}
-              hint={canvasHint}
-            />
-          </div>
+          <CanvasRunProvider key={watchedRunId ?? "none"} runId={watchedRunId}>
+            <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: 8 }}>
+              <CanvasRunBanner
+                nodeIds={nodes.map((node) => node.id)}
+                onDismiss={() => setWatched(null)}
+              />
+              <div className="design-canvas" style={{ opacity: loading ? 0.6 : 1 }}>
+                <WatchedCanvas
+                  nodes={nodes}
+                  edges={edges}
+                  onNodesChange={(changes) => {
+                    onNodesChange(
+                      changes.filter((change) => {
+                        if (change.type !== "remove") return true;
+                        return !protectedIds.has(change.id);
+                      }),
+                    );
+                  }}
+                  onEdgesChange={onEdgesChange}
+                  onConnect={onConnect}
+                  onSelect={setSelectedId}
+                  fitToken={fitToken}
+                  hint={canvasHint}
+                />
+              </div>
+            </div>
+          </CanvasRunProvider>
         </div>
         <aside
           style={{
@@ -596,6 +610,11 @@ export function DesignView({ dagId }: { dagId: string }) {
   );
 }
 
+function WatchedCanvas(props: Omit<Parameters<typeof DesignCanvas>[0], "onInspect">) {
+  const watched = useCanvasRun();
+  return <DesignCanvas {...props} onInspect={(nodeId) => watched?.openNode(nodeId)} />;
+}
+
 function operatorCountLabel(count: number): string {
   if (count === 0) return "No operators";
   if (count === 1) return "1 operator";
@@ -621,7 +640,9 @@ function announceRun(
     message.success(note ? `${label} started. ${note}` : `${label} started`);
     return;
   }
-  const lead = note ? `${label} ${runId} started. ${note}` : `${label} ${runId} started.`;
+  const lead = note
+    ? `${label} ${runId} is on the canvas. ${note}`
+    : `${label} ${runId} is on the canvas.`;
   message.success({
     duration: 6,
     content: <FollowUp lead={lead} href={`/runs/${runId}`} label="Open run detail" />,
