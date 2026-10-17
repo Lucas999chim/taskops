@@ -71,6 +71,19 @@ body {
   line-height: 18px;
   font-weight: 600;
   color: #111827;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.operator-node__type {
+  margin-top: 1px;
+  font-size: 11px;
+  line-height: 16px;
+  color: #6b7280;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .operator-node__id {

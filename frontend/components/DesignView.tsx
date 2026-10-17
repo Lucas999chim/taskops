@@ -171,6 +171,15 @@ export function DesignView({ dagId }: { dagId: string }) {
     );
   }
 
+  function updateDisplayName(displayName: string) {
+    if (!selectedId) return;
+    setNodes((current) =>
+      current.map((node) =>
+        node.id === selectedId ? { ...node, data: { ...node.data, displayName } } : node,
+      ),
+    );
+  }
+
   function deleteSelected() {
     if (!selectedId) return;
     if (nodes.some((node) => node.id === selectedId && node.data.operator === "start")) return;
@@ -570,6 +579,7 @@ export function DesignView({ dagId }: { dagId: string }) {
               node={selected}
               nodes={nodes}
               onChange={updateSelected}
+              onDisplayName={updateDisplayName}
               onDelete={deleteSelected}
               onTryRun={selected.data.operator === "start" ? undefined : () => void tryRunNode()}
               trying={trying}
