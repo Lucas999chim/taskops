@@ -11,6 +11,8 @@ Locked constraints:
   in the log that start with XCOM become key/value pairs for this run. Direct downstream
   nodes read them in command, code, and sql with {{ xcom.<node id>.<key> }}.
   false does not publish. Clear does not read this switch.
+- display_name is an optional canvas label. Execution, edges, and XCom use id.
+  A missing or blank display_name is not an identity.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ class DagVersion(Base):
     # {
     #   "nodes": [{
     #     "id": "n1",
+    #     "display_name": "optional canvas label; not an id",
     #     "operator": "sql_execute | ssh | bash | timedelta | python | branch",
     #     "pass_output_to_downstream": false,
     #     "config": {}

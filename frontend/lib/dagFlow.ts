@@ -16,6 +16,8 @@ export type OperatorNodeData = {
   operator: OperatorName | typeof START_OPERATOR;
   config: OperatorConfig;
   passOutput: boolean;
+  /** Canvas label. Empty falls back to the operator type. Never used as an id. */
+  displayName?: string;
 };
 
 export type OperatorFlowNode = Node<OperatorNodeData, "operator">;
@@ -31,6 +33,7 @@ export function flowFromDefinition(raw: unknown): { nodes: OperatorFlowNode[]; e
       operator: node.operator,
       config: node.config,
       passOutput: node.pass_output_to_downstream,
+      displayName: node.display_name,
     },
   }));
   return {
@@ -70,6 +73,7 @@ export function definitionFromFlow(nodes: OperatorFlowNode[], edges: Edge[]): Da
     nodes: nodes.map((node) => ({
       id: node.id,
       operator: node.data.operator,
+      display_name: node.data.displayName,
       pass_output_to_downstream: node.data.passOutput,
       config: node.data.config,
       position: node.position,
