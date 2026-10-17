@@ -5,16 +5,18 @@ import { useCallback, useEffect, useState } from "react";
 import { addEdge, useEdgesState, useNodesState, type Connection, type Edge } from "@xyflow/react";
 import { Alert, App, Breadcrumb, Button, Popconfirm, Popover, Select, Space, Tag, Typography } from "antd";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { DesignCanvas, type CanvasHint } from "@/components/DesignCanvas";
+import { DesignLeaveGuard } from "@/components/DesignLeaveGuard";
 import { Forbidden } from "@/components/Forbidden";
 import { OperatorConfigForm } from "@/components/OperatorConfigForm";
 import { FollowUp } from "@/components/FollowUp";
+import { useLeaveGuard } from "@/components/LeaveGuard";
 import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionGate";
 import { canConfigure } from "@/lib/session";
 import { OPERATORS, operatorLabel, type OperatorConfig, type OperatorName } from "@/lib/dagDefinition";
 import {
+  canvasSignature,
   definitionFromFlow,
   edgeId,
   flowFromDefinition,
@@ -47,7 +49,7 @@ type VersionRow = {
 
 export function DesignView({ dagId }: { dagId: string }) {
   const { message } = App.useApp();
-  const router = useRouter();
+  const { requestNavigate } = useLeaveGuard();
   const { me, ready } = useSession();
   const allowed = Boolean(me && canConfigure(me.role));
   const [taskName, setTaskName] = useState("");
@@ -56,6 +58,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [versionChoice, setVersionChoice] = useState<VersionChoice>(CANVAS_VERSION);
   const [nodes, setNodes, onNodesChange] = useNodesState<OperatorFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+  const [savedSignature, setSavedSignature] = useState(() => canvasSignature([], []));
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -96,6 +99,7 @@ export function DesignView({ dagId }: { dagId: string }) {
       setVersions(rows);
       setVersion(latest ? latest.version : null);
       setVersionChoice(latest ? latest.id : CANVAS_VERSION);
+      setSavedSignature(canvasSignature(flow.nodes, flow.edges));
       setNodes(flow.nodes);
       setEdges(flow.edges);
       setSelectedId(null);
@@ -333,11 +337,11 @@ export function DesignView({ dagId }: { dagId: string }) {
     }
   }
 
-  async function publish() {
+  async function publish(): Promise<boolean> {
     const problem = publishError(nodes, edges);
     if (problem) {
       message.error(problem);
-      return;
+      return false;
     }
     setPublishing(true);
     try {
@@ -350,7 +354,7 @@ export function DesignView({ dagId }: { dagId: string }) {
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         message.error(explain(body, response.status));
-        return;
+        return false;
       }
       const published =
         body && typeof body === "object" && "version" in body && typeof body.version === "number"
@@ -358,14 +362,17 @@ export function DesignView({ dagId }: { dagId: string }) {
           : null;
       setPublishNotice(published);
       await load();
+      return true;
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
+      return false;
     } finally {
       setPublishing(false);
     }
   }
 
   const selected = nodes.find((node) => node.id === selectedId) ?? null;
+  const dirty = canvasSignature(nodes, edges) !== savedSignature;
   const workCount = nodes.filter((node) => node.data.operator !== "start").length;
   const chosenVersion =
     versionChoice === CANVAS_VERSION
@@ -393,6 +400,12 @@ export function DesignView({ dagId }: { dagId: string }) {
         minHeight: 560,
       }}
     >
+      <DesignLeaveGuard
+        dagId={dagId}
+        dirty={dirty}
+        publishing={publishing}
+        onPublish={() => publish()}
+      />
       <Breadcrumb
         style={{ marginBottom: 8 }}
         items={[
@@ -462,7 +475,7 @@ export function DesignView({ dagId }: { dagId: string }) {
                 <Button>Older versions</Button>
               </Popover>
             ) : null}
-            <Button onClick={() => router.push(`/tasks/${dagId}#settings`)}>Settings</Button>
+            <Button onClick={() => requestNavigate(`/tasks/${dagId}#settings`)}>Settings</Button>
             <Button loading={debugging} onClick={() => void debugRun()}>
               {chosenVersion ? `Debug v${chosenVersion.version}` : "Debug canvas"}
             </Button>
@@ -484,7 +497,7 @@ export function DesignView({ dagId }: { dagId: string }) {
           title={publishNotice === null ? "Version published" : `Published v${publishNotice}`}
           description="Open the task to run this version. Concurrency and schedule are in Settings on that page."
           action={
-            <Button size="small" type="primary" onClick={() => router.push(`/tasks/${dagId}`)}>
+            <Button size="small" type="primary" onClick={() => requestNavigate(`/tasks/${dagId}`)}>
               Open task
             </Button>
           }
