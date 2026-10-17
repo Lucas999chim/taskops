@@ -108,6 +108,7 @@ export function useTriggerRun(onTriggered: () => void | Promise<void>) {
         <Typography.Text type="secondary">No versions available</Typography.Text>
       ) : (
         <Select
+          aria-label="Version"
           style={{ width: "100%" }}
           value={chosenVersionId ?? undefined}
           onChange={(value: number) => setChosenVersionId(value)}
