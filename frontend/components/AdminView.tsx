@@ -5,7 +5,7 @@ import { HealthProbe } from "@/components/HealthProbe";
 import { useSession } from "@/components/SessionGate";
 import { apiFetch } from "@/lib/api";
 import type { RoleName } from "@/lib/session";
-import { App, Button, Input, Select, Space, Table, Typography } from "antd";
+import { App, Button, Input, Popconfirm, Select, Space, Table, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
@@ -32,7 +32,7 @@ const roles: RoleRow[] = [
   {
     key: "developer",
     role: "developer",
-    note: "Renamed from editor. Can configure DAGs, data sources, and hosts, and publish. Cannot manage other people's runs.",
+    note: "Can configure tasks, data sources, and hosts, and publish versions. Cannot manage other people's runs.",
   },
   { key: "admin", role: "admin", note: "Can manage role mappings and cancel other people's runs. Audits remain append-only." },
 ];
@@ -76,8 +76,9 @@ export function AdminView() {
       </Section>
       <Section title="Local admin">
         <Typography.Paragraph style={{ margin: 0, padding: 16 }}>
-          LOCAL_ADMIN_USERNAME lives only in configuration. It is not in the RoleName
-          enum or the role table. The password is hashed on first startup, and later environment changes do not reset it. The UI cannot create another local break-glass admin.
+          One local emergency admin is created from server configuration. It is not a fifth role.
+          The password is hashed on first startup, and later changes to that configuration do not
+          reset it. This page cannot create another local admin.
         </Typography.Paragraph>
       </Section>
       <Section title="API">
@@ -194,9 +195,24 @@ function RoleMappings() {
       key: "actions",
       width: 100,
       render: (_value: unknown, row) => (
-        <Button type="link" danger size="small" style={{ paddingInline: 0 }} onClick={() => void removeMapping(row.id)}>
-          Delete
-        </Button>
+        <Popconfirm
+          title={`Delete mapping for ${row.ldap_group}`}
+          description={`${row.ldap_group} will no longer grant the ${row.role} role.`}
+          okText="Delete mapping"
+          cancelText="Cancel"
+          okButtonProps={{ danger: true }}
+          onConfirm={() => removeMapping(row.id)}
+        >
+          <Button
+            type="link"
+            danger
+            size="small"
+            style={{ paddingInline: 0 }}
+            aria-label={`Delete mapping for ${row.ldap_group}`}
+          >
+            Delete
+          </Button>
+        </Popconfirm>
       ),
     },
   ];
@@ -205,6 +221,7 @@ function RoleMappings() {
     <div style={{ padding: 16 }}>
       <Space key={formKey} style={{ marginBottom: 12 }} wrap>
         <Input
+          aria-label="LDAP group"
           placeholder="LDAP group"
           maxLength={512}
           value={group}
@@ -212,6 +229,7 @@ function RoleMappings() {
           style={{ width: 280 }}
         />
         <Select<RoleName>
+          aria-label="Role"
           value={role}
           options={roleOptions}
           onChange={setRole}

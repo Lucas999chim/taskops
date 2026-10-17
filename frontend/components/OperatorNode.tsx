@@ -27,7 +27,7 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
     width: 8,
     height: 8,
     border: "2px solid #FFFFFF",
-    background: selected ? "#2563EB" : "#9CA3AF",
+    background: selected ? "#2563EB" : "#6B7280",
   };
 
   return (

@@ -3,7 +3,7 @@
 import { apiFetch } from "@/lib/api";
 import { useCallback, useEffect, useState } from "react";
 import { addEdge, useEdgesState, useNodesState, type Connection, type Edge } from "@xyflow/react";
-import { Alert, App, Breadcrumb, Button, Popconfirm, Popover, Select, Space, Tag, Typography } from "antd";
+import { Alert, App, Breadcrumb, Button, Popconfirm, Popover, Select, Tag, Typography } from "antd";
 import Link from "next/link";
 import { CanvasRunBanner, CanvasRunProvider, useCanvasRun } from "@/components/CanvasRunWatch";
 import { DesignCanvas, type CanvasHint } from "@/components/DesignCanvas";
@@ -193,7 +193,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   async function debugRun() {
-    const onCanvas = versionChoice === CANVAS_VERSION;
+    const onCanvas = runsCurrentCanvas(dirty, versionChoice);
     if (onCanvas && nodes.every((node) => node.data.operator === "start")) {
       message.warning("There are no operator nodes yet, so this cannot be debugged");
       return;
@@ -234,7 +234,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   async function dryRun() {
-    const onCanvas = versionChoice === CANVAS_VERSION;
+    const onCanvas = runsCurrentCanvas(dirty, versionChoice);
     if (onCanvas && nodes.every((node) => node.data.operator === "start")) {
       message.warning("There are no operator nodes yet, so this cannot be dry-run");
       return;
@@ -281,7 +281,7 @@ export function DesignView({ dagId }: { dagId: string }) {
       message.warning("The start node cannot be try-run");
       return;
     }
-    const onCanvas = versionChoice === CANVAS_VERSION;
+    const onCanvas = runsCurrentCanvas(dirty, versionChoice);
     if (onCanvas) {
       const problem = publishError([node], []);
       if (problem) {
@@ -388,15 +388,19 @@ export function DesignView({ dagId }: { dagId: string }) {
 
   const selected = nodes.find((node) => node.id === selectedId) ?? null;
   const dirty = canvasSignature(nodes, edges) !== savedSignature;
+  if (dirty && versionChoice !== CANVAS_VERSION) {
+    setVersionChoice(CANVAS_VERSION);
+  }
   const workCount = nodes.filter((node) => node.data.operator !== "start").length;
-  const chosenVersion =
-    versionChoice === CANVAS_VERSION
-      ? null
-      : versions.find((row) => row.id === versionChoice) ?? null;
-  const tryHint =
-    chosenVersion === null
-      ? "Runs this operator with the configuration on the canvas. The result is stored on a debug run."
-      : `Runs this operator with the configuration in v${chosenVersion.version}. The result is stored on a debug run.`;
+  const runsCanvas = runsCurrentCanvas(dirty, versionChoice);
+  const chosenVersion = runsCanvas
+    ? null
+    : versions.find((row) => row.id === versionChoice) ?? null;
+  const tryHint = chosenVersion
+    ? `Runs this operator with the configuration in v${chosenVersion.version}. The result is stored on a debug run.`
+    : dirty
+      ? "Unsaved edits. Runs this operator with the configuration on the canvas. The result is stored on a debug run."
+      : "Runs this operator with the configuration on the canvas. The result is stored on a debug run.";
   const protectedIds = new Set(
     nodes.filter((node) => node.data.operator === "start").map((node) => node.id),
   );
@@ -432,20 +436,31 @@ export function DesignView({ dagId }: { dagId: string }) {
         ]}
       />
       <PageHeader
+        className="design-page-header"
         title={taskName || "Design"}
         tags={<Tag>Design</Tag>}
-        description={designDescription(loading, version, error !== null)}
+        description={designDescription(loading, version, error !== null, dirty)}
         extra={
-          <Space wrap>
+          <div className="design-toolbar">
+            <span className="design-target-label">Debug target</span>
             <Select<VersionChoice>
-              style={{ width: 148 }}
-              value={versionChoice}
-              onChange={setVersionChoice}
+              aria-label="Debug target"
+              style={{ width: 172 }}
+              value={runsCanvas ? CANVAS_VERSION : versionChoice}
+              onChange={(value) => {
+                if (dirty && value !== CANVAS_VERSION) return;
+                setVersionChoice(value);
+              }}
               options={[
-                ...versions.map((row) => ({ value: row.id, label: `v${row.version}` })),
+                ...versions.map((row) => ({
+                  value: row.id,
+                  label: `v${row.version}`,
+                  disabled: dirty,
+                })),
                 { value: CANVAS_VERSION, label: "Current canvas" },
               ]}
             />
+            {dirty ? <Tag>Unsaved</Tag> : null}
             {olderVersions.length > 0 ? (
               <Popover
                 trigger="click"
@@ -500,7 +515,7 @@ export function DesignView({ dagId }: { dagId: string }) {
             <Button type="primary" loading={publishing} onClick={() => void publish()}>
               Publish version
             </Button>
-          </Space>
+          </div>
         }
       />
       {publishNotice !== false ? (
@@ -621,13 +636,25 @@ function operatorCountLabel(count: number): string {
   return `${count} operators`;
 }
 
-function designDescription(loading: boolean, version: number | null, failed: boolean): string {
+function designDescription(
+  loading: boolean,
+  version: number | null,
+  failed: boolean,
+  dirty: boolean,
+): string {
   if (loading) return "Loading the canvas.";
   if (failed && version === null) return "The canvas could not be loaded.";
+  if (dirty) {
+    return "Unsaved edits. Debug, dry-run, and try run use the current canvas, not a published version.";
+  }
   if (version === null) {
     return "Nothing published yet. Debug and dry-run use the canvas. Publish before a formal run.";
   }
   return `Latest v${version}. Debug and dry-run follow the version menu. Settings and formal runs are on the task page.`;
+}
+
+function runsCurrentCanvas(dirty: boolean, versionChoice: VersionChoice): boolean {
+  return dirty || versionChoice === CANVAS_VERSION;
 }
 
 function announceRun(

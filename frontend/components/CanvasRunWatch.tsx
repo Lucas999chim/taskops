@@ -11,6 +11,7 @@ import {
   type CanvasTone,
 } from "@/lib/attemptStatus";
 import { parseDefinition } from "@/lib/dagDefinition";
+import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
 import { DownloadOutlined } from "@ant-design/icons";
 import { Alert, App, Button, Drawer, Empty, Space, Typography } from "antd";
 import Link from "next/link";
@@ -72,8 +73,9 @@ export function CanvasRunProvider({
   const [logError, setLogError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
   const attemptsRef = useRef<WatchedAttempt[]>([]);
-  const logBodyRef = useRef<HTMLDivElement>(null);
   const logAttemptRef = useRef<number | null>(null);
+  const logBodyRef = useRef<HTMLDivElement>(null);
+  const onLogScroll = usePinnedLogScroll(logBodyRef, logText, logAttemptId);
 
   useEffect(() => {
     attemptsRef.current = run?.attempts ?? [];
@@ -183,11 +185,6 @@ export function CanvasRunProvider({
     };
   }, [logAttemptId, runId]);
 
-  useEffect(() => {
-    const node = logBodyRef.current;
-    if (node) node.scrollTop = node.scrollHeight;
-  }, [logText]);
-
   const marks = useMemo(() => marksFor(run), [run]);
 
   const openNode = useCallback(
@@ -283,6 +280,7 @@ export function CanvasRunProvider({
         ) : (
           <div
             ref={logBodyRef}
+            onScroll={onLogScroll}
             style={{
               margin: 0,
               minHeight: 240,
