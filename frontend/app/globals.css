@@ -249,3 +249,31 @@ body {
 .operator-node__status.is-run-cancelled {
   color: #b45309;
 }
+
+.design-page-header {
+  container-type: inline-size;
+}
+
+.design-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.design-target-label {
+  color: #374151;
+  font-size: 14px;
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+@container (min-width: 1080px) {
+  .design-toolbar {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+}

@@ -168,8 +168,9 @@ export function OperatorConfigForm({
       ) : null}
       {passOutputText ? (
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <span>pass_output_to_downstream</span>
+          <span id={`pass-output-${node.id}`}>pass_output_to_downstream</span>
           <Switch
+            aria-labelledby={`pass-output-${node.id}`}
             checked={node.data.passOutput}
             onChange={(checked) => patch({}, checked)}
           />

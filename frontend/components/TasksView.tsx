@@ -168,7 +168,7 @@ export function TasksView() {
               <Tag style={{ marginLeft: 8 }}>Schedule on</Tag>
             </Tooltip>
           ) : null}
-          <div style={{ color: "#9CA3AF", fontSize: 12, lineHeight: "20px" }}>{row.id}</div>
+          <div style={{ color: "#4B5563", fontSize: 12, lineHeight: "20px" }}>{row.id}</div>
         </div>
       ),
     },
@@ -331,8 +331,15 @@ export function TasksView() {
             onPressEnter={() => void createTask()}
           />
           <div>
-            <div style={{ marginBottom: 4, color: "#374151" }}>Concurrency</div>
+            <label
+              htmlFor="new-task-concurrency"
+              style={{ display: "block", marginBottom: 4, color: "#374151" }}
+            >
+              Concurrency
+            </label>
             <InputNumber
+              id="new-task-concurrency"
+              aria-label="Concurrency"
               min={1}
               precision={0}
               value={createConcurrency}

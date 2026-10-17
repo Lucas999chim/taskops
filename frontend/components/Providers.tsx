@@ -24,7 +24,7 @@ export function Providers({ children }: { children: ReactNode }) {
           colorError: "#DC2626",
           colorText: "#111827",
           colorTextSecondary: "#6B7280",
-          colorTextTertiary: "#9CA3AF",
+          colorTextTertiary: "#4B5563",
           colorBorder: "#E5E7EB",
           colorBorderSecondary: "#F3F4F6",
           colorBgLayout: "#F9FAFB",
