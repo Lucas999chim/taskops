@@ -86,25 +86,6 @@ body {
   white-space: nowrap;
 }
 
-.operator-node__id {
-  margin-top: 1px;
-  font-size: 11px;
-  line-height: 16px;
-  color: #6b7280;
-}
-
-.operator-node__summary {
-  margin-top: 4px;
-  padding-top: 4px;
-  border-top: 1px solid #e5e7eb;
-  font-size: 12px;
-  line-height: 16px;
-  color: #374151;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .run-snapshot {
   height: 360px;
   border: 1px solid #e5e7eb;
