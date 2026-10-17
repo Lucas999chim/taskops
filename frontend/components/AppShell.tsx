@@ -12,6 +12,7 @@ import type { MenuProps } from "antd";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { apiFetch } from "@/lib/api";
+import { LeaveGuard, useLeaveGuard } from "@/components/LeaveGuard";
 import { clearSession, type RoleName } from "@/lib/session";
 import { useSession } from "@/components/SessionGate";
 
@@ -32,11 +33,11 @@ function selectedKey(pathname: string): string {
 }
 
 function Brand() {
-  const router = useRouter();
+  const { requestNavigate } = useLeaveGuard();
   return (
     <button
       type="button"
-      onClick={() => router.push("/tasks")}
+      onClick={() => requestNavigate("/tasks")}
       style={{
         display: "flex",
         alignItems: "center",
@@ -76,19 +77,27 @@ function visible(role: RoleName, key: string) {
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
+  return (
+    <LeaveGuard>
+      <AppShellFrame>{children}</AppShellFrame>
+    </LeaveGuard>
+  );
+}
+
+function AppShellFrame({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const { me } = useSession();
+  const { requestNavigate } = useLeaveGuard();
   const items = (NAV_ITEMS ?? []).filter((item) => {
     if (!item || !("key" in item) || typeof item.key !== "string" || !me) return false;
     return visible(me.role, item.key);
   });
 
-  async function logout() {
-    await apiFetch("/auth/logout", { method: "POST" });
-    clearSession();
-    router.push("/login");
-    router.refresh();
+  function logout() {
+    requestNavigate("/login", () => {
+      void finishLogout(router);
+    });
   }
 
   return (
@@ -141,11 +150,18 @@ export function AppShell({ children }: { children: ReactNode }) {
             style={{ borderInlineEnd: 0, paddingTop: 8, background: "#FFFFFF" }}
             selectedKeys={[selectedKey(pathname)]}
             items={items}
-            onClick={({ key }) => router.push(key)}
+            onClick={({ key }) => requestNavigate(key)}
           />
         </Layout.Sider>
         <Layout.Content style={{ background: "#F9FAFB", padding: 32 }}>{children}</Layout.Content>
       </Layout>
     </Layout>
   );
+}
+
+async function finishLogout(router: ReturnType<typeof useRouter>) {
+  await apiFetch("/auth/logout", { method: "POST" });
+  clearSession();
+  router.push("/login");
+  router.refresh();
 }
