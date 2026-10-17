@@ -86,25 +86,6 @@ body {
   white-space: nowrap;
 }
 
-.operator-node__id {
-  margin-top: 1px;
-  font-size: 11px;
-  line-height: 16px;
-  color: #6b7280;
-}
-
-.operator-node__summary {
-  margin-top: 4px;
-  padding-top: 4px;
-  border-top: 1px solid #e5e7eb;
-  font-size: 12px;
-  line-height: 16px;
-  color: #374151;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .run-snapshot {
   height: 360px;
   border: 1px solid #e5e7eb;
@@ -139,4 +120,132 @@ body {
 
 .canvas-hint li + li {
   margin-top: 2px;
+}
+
+.operator-node.is-run {
+  cursor: pointer;
+}
+
+.react-flow__node .operator-node.is-run-queued {
+  border-color: #d1d5db;
+}
+
+.react-flow__node .operator-node.is-run-running,
+.react-flow__node .operator-node.is-run-checking,
+.react-flow__node:hover .operator-node.is-run-running,
+.react-flow__node:hover .operator-node.is-run-checking {
+  border-color: #2563eb;
+}
+
+.react-flow__node .operator-node.is-run-success,
+.react-flow__node:hover .operator-node.is-run-success {
+  border-color: #16a34a;
+}
+
+.react-flow__node .operator-node.is-run-failed,
+.react-flow__node .operator-node.is-run-check-failed,
+.react-flow__node:hover .operator-node.is-run-failed,
+.react-flow__node:hover .operator-node.is-run-check-failed {
+  border-color: #dc2626;
+}
+
+.react-flow__node .operator-node.is-run-cancelled,
+.react-flow__node:hover .operator-node.is-run-cancelled {
+  border-color: #d97706;
+}
+
+.react-flow__node .operator-node.is-run-checked,
+.react-flow__node:hover .operator-node.is-run-checked,
+.react-flow__node .operator-node.is-start.is-run-checked {
+  background: #f9fafb;
+  border-color: #4b5563;
+  border-style: dashed;
+}
+
+.react-flow__node .operator-node.is-start.is-run:not(.is-run-checked):not(.is-run-success):not(.is-selected) {
+  background: #ffffff;
+}
+
+.react-flow__node .operator-node.is-selected.is-run-queued {
+  border-color: #d1d5db;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(107, 114, 128, 0.2);
+}
+
+.react-flow__node .operator-node.is-selected.is-run-running,
+.react-flow__node .operator-node.is-selected.is-run-checking {
+  border-color: #2563eb;
+  background: #eff6ff;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+}
+
+.react-flow__node .operator-node.is-selected.is-run-success {
+  border-color: #16a34a;
+  background: #f0fdf4;
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.18);
+}
+
+.react-flow__node .operator-node.is-selected.is-run-failed,
+.react-flow__node .operator-node.is-selected.is-run-check-failed {
+  border-color: #dc2626;
+  background: #fef2f2;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.16);
+}
+
+.react-flow__node .operator-node.is-selected.is-run-cancelled {
+  border-color: #d97706;
+  background: #fffbeb;
+  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.18);
+}
+
+.react-flow__node .operator-node.is-selected.is-run-checked,
+.react-flow__node .operator-node.is-start.is-selected.is-run-checked {
+  background: #f9fafb;
+  border-color: #4b5563;
+  border-style: dashed;
+  box-shadow: 0 0 0 3px rgba(75, 85, 99, 0.16);
+}
+
+.operator-node__status {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 4px 0 0;
+  border: 0;
+  border-top: 1px solid #e5e7eb;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.operator-node__status:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.operator-node__status.is-run-queued,
+.operator-node__status.is-run-checked {
+  color: #374151;
+}
+
+.operator-node__status.is-run-running,
+.operator-node__status.is-run-checking {
+  color: #1d4ed8;
+}
+
+.operator-node__status.is-run-success {
+  color: #15803d;
+}
+
+.operator-node__status.is-run-failed,
+.operator-node__status.is-run-check-failed {
+  color: #b91c1c;
+}
+
+.operator-node__status.is-run-cancelled {
+  color: #b45309;
 }
