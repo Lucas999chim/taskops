@@ -37,11 +37,11 @@ type WatchedRun = {
 };
 
 type CanvasRunValue = {
+  runId: number | null;
   marks: ReadonlyMap<string, CanvasTone>;
   openNode: (nodeId: string) => void;
   run: WatchedRun | null;
   error: string | null;
-  loading: boolean;
   retry: () => void;
 };
 
@@ -61,7 +61,6 @@ export function CanvasRunProvider({
   const { message } = App.useApp();
   const [run, setRun] = useState<WatchedRun | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(runId !== null);
   const [reloadToken, setReloadToken] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [logAttemptId, setLogAttemptId] = useState<number | null>(null);
@@ -74,11 +73,9 @@ export function CanvasRunProvider({
   const [downloading, setDownloading] = useState(false);
   const attemptsRef = useRef<WatchedAttempt[]>([]);
   const logBodyRef = useRef<HTMLDivElement>(null);
-  const runRef = useRef<WatchedRun | null>(null);
   const logAttemptRef = useRef<number | null>(null);
 
   useEffect(() => {
-    runRef.current = run;
     attemptsRef.current = run?.attempts ?? [];
   }, [run]);
 
@@ -96,19 +93,16 @@ export function CanvasRunProvider({
         if (!response.ok) {
           setRun(null);
           setLoadError(explainFailure(body, response.status));
-          setLoading(false);
           return;
         }
         const next = readRun(body);
         if (!next) {
           setRun(null);
           setLoadError("Run response has an unexpected format");
-          setLoading(false);
           return;
         }
         setRun(next);
         setLoadError(null);
-        setLoading(false);
         if (next.status === "queued" || next.status === "running") {
           timer = window.setTimeout(() => {
             if (!stopped) void load();
@@ -118,7 +112,6 @@ export function CanvasRunProvider({
         if (stopped || (error instanceof DOMException && error.name === "AbortError")) return;
         setRun(null);
         setLoadError(error instanceof Error ? error.message : "Request failed");
-        setLoading(false);
       }
     }
 
@@ -199,11 +192,10 @@ export function CanvasRunProvider({
 
   const openNode = useCallback(
     (nodeId: string) => {
-      const current = runRef.current;
-      if (!current || nodeId === "") return;
-      const inRun = parseDefinition(current.definition).nodes.some((node) => node.id === nodeId);
+      if (!run || nodeId === "") return;
+      const inRun = parseDefinition(run.definition).nodes.some((node) => node.id === nodeId);
       if (!inRun) return;
-      const attemptId = attemptIdForNode(current.attempts, nodeId);
+      const attemptId = attemptIdForNode(run.attempts, nodeId);
       if (attemptId === null) {
         message.info("This node has no log yet");
         return;
@@ -222,18 +214,17 @@ export function CanvasRunProvider({
       setLogAttemptId(attemptId);
       setDrawerOpen(true);
     },
-    [message],
+    [message, run],
   );
 
   const retry = useCallback(() => {
-    setLoading(true);
     setLoadError(null);
     setReloadToken((value) => value + 1);
   }, []);
 
   const value = useMemo(
-    () => ({ marks, openNode, run, error: loadError, loading, retry }),
-    [marks, openNode, run, loadError, loading, retry],
+    () => ({ runId, marks, openNode, run, error: loadError, retry }),
+    [runId, marks, openNode, run, loadError, retry],
   );
   const logAttempt = run?.attempts.find((row) => row.id === logAttemptId) ?? null;
   const dryRun = run?.dry_run === true;
@@ -325,8 +316,8 @@ export function CanvasRunBanner({
 }) {
   const watched = useCanvasRun();
   if (!watched) return null;
-  const { run, error, loading, retry, openNode } = watched;
-  if (!run && !error && !loading) return null;
+  const { runId, run, error, retry, openNode } = watched;
+  if (runId === null && !error) return null;
   if (error) {
     return (
       <Alert
@@ -354,7 +345,7 @@ export function CanvasRunBanner({
         type="info"
         showIcon
         style={{ marginBottom: 8 }}
-        title="Loading run"
+        title={runId === null ? "Loading run" : `Loading run ${runId}`}
         description="Node status appears here as soon as the run is available."
         action={
           <Button size="small" onClick={onDismiss}>
