@@ -13,7 +13,9 @@ Locked constraints:
 - The Clear dialog cascades downstream by default, but cascade is optional and the caller can turn it off.
 - Clear confirmation text must equal CLEAR_CONFIRM_TEXT, or the request is refused.
 - Clear runs in app.services.clear: the same run_id returns to queued,
-  old attempts become read-only, and a new attempt is appended. If downstream traversal fails, the whole request is refused and audited.
+  old attempts become read-only, and a new attempt is appended for each node
+  in the plan. node_ids limits that plan to the confirmed subset; other nodes
+  get no new attempt. If downstream traversal fails, the whole request is refused and audited.
   transition_run still cannot move from a terminal status back to queued.
 - Claim stores worker_id and heartbeat_at. A running run whose heartbeat is
   older than the configured timeout is marked failed. When requeue is enabled,
