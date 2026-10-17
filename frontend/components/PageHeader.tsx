@@ -8,14 +8,17 @@ export function PageHeader({
   description,
   tags,
   extra,
+  className,
 }: {
   title: string;
   description?: string;
   tags?: ReactNode;
   extra?: ReactNode;
+  className?: string;
 }) {
   return (
     <header
+      className={className}
       style={{
         display: "flex",
         alignItems: "center",

@@ -189,11 +189,11 @@ export function RunsView() {
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description={
                   <EmptyHint
-                    title={error ? "Runs could not be loaded" : "No runs yet"}
+                    title={error ? "Runs could not be loaded" : "No formal runs yet"}
                     hint={
                       error
                         ? "Use Retry above to load the list again."
-                        : "Publish a task, then use Run on the task list. Scheduled runs are listed here too."
+                        : "This list is formal runs only. Publish a task, then use Run on the task list. Scheduled runs are listed here too. Debug and dry runs stay on the task page."
                     }
                   />
                 }
