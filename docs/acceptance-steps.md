@@ -378,16 +378,17 @@ DRY=$(curl -s -X POST "http://127.0.0.1:8765/dags/$DAG/dry-run" \
 
 ### UC-15 归档最新版本 ✅
 
-`POST /dags/{id}/versions/{version_id}/archive` 归档已发布版本，行还在。最新已发布且未归档的版本返回 400。再归档同一个旧 id 仍是 archived。没有 unarchive。
+`POST /dags/{id}/versions/{version_id}/archive` 归档已发布版本，行还在。`GET /dags/{id}/versions` 包含已归档行。最新已发布且未归档的版本返回 400。再归档同一个旧 id 仍是 archived。没有 unarchive。
 
 | # | 操作 | 期望 |
 |---|---|---|
 | 1 | 只发布 v1。`POST .../versions/{v1}/archive` | 400。`detail` 恰好 `The latest version cannot be archived.`。`GET /dags/{id}/versions` 仍只有 v1，`archived` 为 false |
 | 2 | 再发布 v2、v3。归档 v3 | 同样 400。三版都还在列表里 |
-| 3 | 归档 v1，再归档 v2 | 都 200，响应 `archived` 为 true。再归档 v3 仍 400。`GET .../versions` 只剩 v3 |
+| 3 | 归档 v1，再归档 v2 | 都 200，响应 `archived` 为 true。再归档 v3 仍 400。`GET .../versions` 仍含 v1、v2、v3，其中 v1 与 v2 的 `archived` 为 true，v3 为 false |
 | 4 | 对已归档的 v1 再 `POST .../archive` | 200，仍是 archived。`POST .../versions/{v1}/unarchive` 为 404。没有 unarchive |
 | 5 | `POST /dags/{id}/debug` 写入未发布快照后，再归档当前最新已发布版；然后归档该快照 id | 最新已发布版仍 400，detail 仍是 latest 那句。快照为 400，detail 为 `This version is not published and cannot be run formally. You can debug or dry-run it.` |
 | 6 | 打开设计页版本表 | 最新一行是英文 `Latest`，没有 Archive。更旧一行有 Archive。确认文案写明 archive cannot be undone |
+| 7 | 归档旧版后看设计页版本表、Debug target，以及任务页 Run 的版本菜单 | 已归档行仍在，灰色并标 `Archived`，没有 Archive，也不能选作 debug、dry-run、try 或正式 Run。该版本已有的 Run 仍能打开 |
 
 ```bash
 # $DAG 已有唯一任务名。依次发布 v1、v2 后：

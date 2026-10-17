@@ -57,7 +57,7 @@ class DagVersionNotFound(Exception):
 
 
 class DagVersionArchived(Exception):
-    """Archived versions stay stored and are not selectable."""
+    """Archived versions stay listed and are not selectable to run."""
 
     def __init__(self, dag_version_id: int) -> None:
         self.dag_version_id = dag_version_id
