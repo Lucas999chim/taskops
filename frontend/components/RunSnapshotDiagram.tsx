@@ -1,5 +1,12 @@
 "use client";
 
+import {
+  attemptIdForNode,
+  attemptStatusColor,
+  nodeAttemptStatus,
+  type AttemptRef,
+  type AttemptStatus,
+} from "@/lib/attemptStatus";
 import { parseDefinition } from "@/lib/dagDefinition";
 import { edgeId, labeledEdgeProps } from "@/lib/dagFlow";
 import {
@@ -15,8 +22,6 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useMemo } from "react";
 
-type AttemptStatus = "queued" | "running" | "success" | "failed" | "cancelled";
-
 type SnapshotNodeData = {
   operator: string;
   status: AttemptStatus | null;
@@ -24,15 +29,9 @@ type SnapshotNodeData = {
 
 type SnapshotNode = Node<SnapshotNodeData, "snapshot">;
 
-type AttemptRef = {
-  id: number;
-  node_id: string | null;
-  attempt_number: number;
-  status: string;
-  read_only: boolean;
-};
-
 const nodeTypes = { snapshot: SnapshotNodeView };
+
+export { attemptIdForNode };
 
 export function RunSnapshotDiagram({
   definition,
@@ -86,12 +85,8 @@ export function snapshotNodeCount(definition: unknown): number {
   return parseDefinition(definition).nodes.length;
 }
 
-export function attemptIdForNode(attempts: AttemptRef[], nodeId: string): number | null {
-  return currentAttempt(attempts, nodeId)?.id ?? null;
-}
-
 function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
-  const accent = data.status ? statusColor(data.status) : "#E5E7EB";
+  const accent = data.status ? attemptStatusColor(data.status) : "#E5E7EB";
   return (
     <div
       style={{
@@ -126,9 +121,7 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
 function snapshotFlow(definition: unknown, attempts: AttemptRef[], runStatus: string) {
   const parsed = parseDefinition(definition);
   const nodes: SnapshotNode[] = parsed.nodes.map((node) => {
-    const attempt = currentAttempt(attempts, node.id);
-    const pending = runStatus === "queued" || runStatus === "running" ? "queued" : null;
-    const status = attempt ? asAttemptStatus(attempt.status) : pending;
+    const status = nodeAttemptStatus(attempts, node.id, runStatus);
     return {
       id: node.id,
       type: "snapshot",
@@ -156,54 +149,3 @@ function snapshotFlow(definition: unknown, attempts: AttemptRef[], runStatus: st
   };
 }
 
-function currentAttempt(attempts: AttemptRef[], nodeId: string): AttemptRef | null {
-  let chosen: AttemptRef | null = null;
-  for (const attempt of attempts) {
-    if (attempt.node_id !== nodeId) continue;
-    if (chosen === null || preferAttempt(attempt, chosen)) chosen = attempt;
-  }
-  return chosen;
-}
-
-function preferAttempt(candidate: AttemptRef, current: AttemptRef): boolean {
-  if (!candidate.read_only && current.read_only) return true;
-  if (candidate.read_only && !current.read_only) return false;
-  return candidate.attempt_number >= current.attempt_number;
-}
-
-function asAttemptStatus(status: string): AttemptStatus | null {
-  if (isAttemptStatus(status)) return status;
-  return null;
-}
-
-function isAttemptStatus(status: string): status is AttemptStatus {
-  switch (status) {
-    case "queued":
-    case "running":
-    case "success":
-    case "failed":
-    case "cancelled":
-      return true;
-    default:
-      return false;
-  }
-}
-
-function statusColor(status: AttemptStatus): string {
-  switch (status) {
-    case "queued":
-      return "#D1D5DB";
-    case "running":
-      return "#2563EB";
-    case "success":
-      return "#16A34A";
-    case "failed":
-      return "#DC2626";
-    case "cancelled":
-      return "#D97706";
-    default: {
-      const unexpected: never = status;
-      return unexpected;
-    }
-  }
-}

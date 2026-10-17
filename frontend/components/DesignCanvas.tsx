@@ -31,6 +31,7 @@ type CanvasProps = {
   onEdgesChange: OnEdgesChange;
   onConnect: (connection: Connection) => void;
   onSelect: (nodeId: string | null) => void;
+  onInspect?: (nodeId: string) => void;
   fitToken: number;
   hint?: CanvasHint | null;
 };
@@ -50,6 +51,7 @@ function CanvasInner({
   onEdgesChange,
   onConnect,
   onSelect,
+  onInspect,
   fitToken,
   hint,
 }: CanvasProps) {
@@ -70,7 +72,12 @@ function CanvasInner({
       onNodesChange={onNodesChange}
       onEdgesChange={onEdgesChange}
       onConnect={onConnect}
-      onNodeClick={(_event, node) => onSelect(node.id)}
+      onNodeClick={(event, node) => {
+        onSelect(node.id);
+        const target = event.target;
+        if (target instanceof Element && target.closest(".react-flow__handle")) return;
+        onInspect?.(node.id);
+      }}
       onPaneClick={() => onSelect(null)}
       isValidConnection={(connection) =>
         canConnect(nodes, edges, connection.source, connection.target, connection.sourceHandle)
