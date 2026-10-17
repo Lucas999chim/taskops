@@ -20,7 +20,7 @@
 - 未映射默认拒绝（或 viewer，实现时与产品确认默认 deny）
 
 ## 核心对象
-- Dag / DagVersion（发布不可变 current；旧版保留只读可执行除非 archived。归档最新已发布版本返回 400，`The latest version cannot be archived.` 没有 unarchive。未发布的任务或版本不能正式 trigger，文案允许 debug 与 dry-run。dry-run 只检查图、配置和连接，不执行算子，不进正式历史）
+- Dag / DagVersion（发布不可变 current；旧版保留只读可执行除非 archived。已归档版本仍列在 `GET /dags/{id}/versions` 与设计页版本表，灰显并标 Archived，只读，不可作为正式 trigger、debug、try、dry-run 的目标。历史 Run 仍可查看。归档最新已发布版本返回 400，`The latest version cannot be archived.` 没有 unarchive。未发布的任务或版本不能正式 trigger，文案允许 debug 与 dry-run。dry-run 只检查图、配置和连接，不执行算子，不进正式历史）
 - Run: queued → running → success|failed|cancelled（终态不可变）
 - Attempt: pending → running → success|failed|skipped|cancelled
 - concurrency: 最大同时正式 Run 数，整数 ≥ 1，默认 1。触发时事务检查 queued|running 的正式 Run，达到 N 则 409 + holder（run_id、status、triggered_by）+ trigger_rejected 审计。旧库里的 single_run 无论 true 还是 false 都迁移为 concurrency = 1。debug / try-run / dry-run 不计入
