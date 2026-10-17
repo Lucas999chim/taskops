@@ -518,7 +518,7 @@ export function DesignView({ dagId }: { dagId: string }) {
           </div>
         }
       />
-      {publishNotice !== false ? (
+      {publishNotice !== false && !dirty ? (
         <Alert
           type="success"
           showIcon

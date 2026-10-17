@@ -193,7 +193,7 @@ export function RunsView() {
                     hint={
                       error
                         ? "Use Retry above to load the list again."
-                        : "This list is formal runs only. Publish a task, then use Run on the task list. Scheduled runs are listed here too. Debug runs stay on the task."
+                        : "This list is formal runs only. Publish a task, then use Run on the task list. Scheduled runs are listed here too. Debug and dry runs stay on the task page."
                     }
                   />
                 }
