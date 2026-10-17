@@ -196,7 +196,8 @@ def test_trigger_chooses_version_and_skips_archived(client, tmp_path):
 
     _archive(second["id"])
     visible = client.get(f"/dags/{dag_id}/versions").json()
-    assert [row["id"] for row in visible] == [first["id"]]
+    assert [row["id"] for row in visible] == [second["id"], first["id"]]
+    assert [row["archived"] for row in visible] == [True, False]
     assert client.get(f"/dags/{dag_id}").json()["published"] is True
     fallback = client.post(f"/dags/{dag_id}/trigger", json={})
     assert fallback.status_code == 201, fallback.text
@@ -206,7 +207,9 @@ def test_trigger_chooses_version_and_skips_archived(client, tmp_path):
     assert archived.json()["detail"] == "version is archived"
 
     _archive(first["id"])
-    assert client.get(f"/dags/{dag_id}/versions").json() == []
+    listed = client.get(f"/dags/{dag_id}/versions").json()
+    assert [row["id"] for row in listed] == [second["id"], first["id"]]
+    assert all(row["archived"] is True for row in listed)
     assert client.get(f"/dags/{dag_id}").json()["published"] is False
     refused = client.post(f"/dags/{dag_id}/trigger", json={})
     assert refused.status_code == 400

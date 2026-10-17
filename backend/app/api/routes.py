@@ -286,6 +286,11 @@ def list_dag_dry_runs(
 
 @router.get("/dags/{dag_id}/versions")
 def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(get_db)) -> list[dict]:
+    """Published versions, newest first, including archived rows.
+
+    Archived rows stay visible and read-only. Trigger, debug, try-run, and
+    dry-run still reject an archived id.
+    """
     require_any(request, "write_tasks", "trigger")
     dag = session.get(Dag, dag_id)
     if dag is None:
@@ -295,7 +300,6 @@ def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(
         .where(
             DagVersion.dag_id == dag_id,
             DagVersion.published.is_(True),
-            DagVersion.archived.is_(False),
         )
         .order_by(DagVersion.version.desc())
     ).all()

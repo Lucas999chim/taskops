@@ -38,10 +38,10 @@ export function useTriggerRun(onTriggered: () => void | Promise<void>) {
         return;
       }
       const options = (body as VersionOption[]).filter(
-        (row) => row && typeof row.id === "number" && row.archived !== true,
+        (row) => row && typeof row.id === "number" && typeof row.version === "number",
       );
       setVersionOptions(options);
-      setChosenVersionId(options[0]?.id ?? null);
+      setChosenVersionId(options.find((row) => row.archived !== true)?.id ?? null);
     } catch (cause: unknown) {
       setRunTaskId(null);
       message.error(cause instanceof Error ? cause.message : "Request failed");
@@ -100,7 +100,7 @@ export function useTriggerRun(onTriggered: () => void | Promise<void>) {
       onOk={() => void triggerRun()}
     >
       <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
-        The default is the latest unarchived version. Archived versions cannot be selected.
+        The default is the latest version that is not archived. Archived versions stay in the list and cannot be selected.
       </Typography.Paragraph>
       {versionsLoading ? (
         <Typography.Text type="secondary">Loading versions</Typography.Text>
@@ -111,10 +111,15 @@ export function useTriggerRun(onTriggered: () => void | Promise<void>) {
           aria-label="Version"
           style={{ width: "100%" }}
           value={chosenVersionId ?? undefined}
-          onChange={(value: number) => setChosenVersionId(value)}
+          onChange={(value: number) => {
+            const row = versionOptions.find((item) => item.id === value);
+            if (!row || row.archived) return;
+            setChosenVersionId(value);
+          }}
           options={versionOptions.map((row) => ({
             value: row.id,
-            label: `v${row.version}`,
+            label: row.archived ? `v${row.version} · Archived` : `v${row.version}`,
+            disabled: row.archived === true,
           }))}
         />
       )}
