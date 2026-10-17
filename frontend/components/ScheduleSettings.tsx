@@ -189,12 +189,16 @@ export function ScheduleSettings({
         {allowConfigure ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 12, maxWidth: 480 }}>
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <Switch checked={enabled} onChange={setEnabled} />
+              <Switch aria-label="Schedule enabled" checked={enabled} onChange={setEnabled} />
               <span>Enabled</span>
             </label>
             <div>
-              <div style={{ marginBottom: 4 }}>Cron expression</div>
+              <label htmlFor="schedule-cron" style={{ display: "block", marginBottom: 4 }}>
+                Cron expression
+              </label>
               <Input
+                id="schedule-cron"
+                aria-label="Cron expression"
                 value={cron}
                 placeholder="0 9 * * 1-5"
                 onChange={(event) => setCron(event.target.value)}
@@ -204,8 +208,12 @@ export function ScheduleSettings({
               </div>
             </div>
             <div>
-              <div style={{ marginBottom: 4 }}>Daily time</div>
+              <label htmlFor="schedule-daily-time" style={{ display: "block", marginBottom: 4 }}>
+                Daily time
+              </label>
               <Input
+                id="schedule-daily-time"
+                aria-label="Daily time"
                 value={dailyTime}
                 placeholder="09:00"
                 maxLength={5}
@@ -216,8 +224,12 @@ export function ScheduleSettings({
               </div>
             </div>
             <div>
-              <div style={{ marginBottom: 4 }}>Timezone</div>
+              <label htmlFor="schedule-timezone" style={{ display: "block", marginBottom: 4 }}>
+                Timezone
+              </label>
               <Select
+                id="schedule-timezone"
+                aria-label="Timezone"
                 showSearch
                 style={{ width: "100%" }}
                 value={timeZone}

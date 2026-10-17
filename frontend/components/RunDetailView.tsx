@@ -12,6 +12,7 @@ import {
 import { useSession } from "@/components/SessionGate";
 import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
+import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
 import { canMutateRun } from "@/lib/session";
 import { DownloadOutlined } from "@ant-design/icons";
 import { useEffect, useRef, useState } from "react";
@@ -87,6 +88,7 @@ export function RunDetailView({ runId }: { runId: string }) {
   const [cancelling, setCancelling] = useState(false);
   const attemptsRef = useRef<AttemptRow[]>([]);
   const logBodyRef = useRef<HTMLDivElement>(null);
+  const onLogScroll = usePinnedLogScroll(logBodyRef, logText, logAttemptId);
 
   useEffect(() => {
     let stopped = false;
@@ -196,11 +198,6 @@ export function RunDetailView({ runId }: { runId: string }) {
       controller.abort();
     };
   }, [logAttemptId, runId]);
-
-  useEffect(() => {
-    const node = logBodyRef.current;
-    if (node) node.scrollTop = node.scrollHeight;
-  }, [logText]);
 
   function openLog(attemptId: number | null) {
     setDrawerOpen(true);
@@ -603,6 +600,7 @@ export function RunDetailView({ runId }: { runId: string }) {
         ) : (
           <div
             ref={logBodyRef}
+            onScroll={onLogScroll}
             style={{
               margin: 0,
               minHeight: 240,
