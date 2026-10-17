@@ -5,12 +5,13 @@ import { ListPager } from "@/components/ListPager";
 import { PageHeader } from "@/components/PageHeader";
 import { ScheduleSettings } from "@/components/ScheduleSettings";
 import { StatusTag } from "@/components/StatusTag";
+import { useTriggerRun } from "@/components/TriggerRunModal";
 import { apiFetch } from "@/lib/api";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import { useSession } from "@/components/SessionGate";
-import { canConfigure } from "@/lib/session";
+import { canConfigure, canTrigger } from "@/lib/session";
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, App, Breadcrumb, Button, Empty, InputNumber, Space, Table, Tag, Typography } from "antd";
+import { Alert, App, Breadcrumb, Button, Empty, InputNumber, Space, Table, Tag, Tooltip, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -39,6 +40,7 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
   const { message } = App.useApp();
   const { me } = useSession();
   const allowConfigure = me ? canConfigure(me.role) : false;
+  const allowTrigger = me ? canTrigger(me.role) : false;
   const router = useRouter();
   const [task, setTask] = useState<TaskBody | null>(null);
   const [concurrency, setConcurrency] = useState(1);
@@ -146,6 +148,15 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
     return () => window.clearTimeout(timer);
   }, [load]);
 
+  const numericTaskId = Number(taskId);
+  const { openRun, triggeringId, modal: triggerModal } = useTriggerRun(async () => {
+    if (formalPage !== 1) {
+      setFormalPage(1);
+      return;
+    }
+    await load();
+  });
+
   useEffect(() => {
     if (loading || !task) return;
     if (window.location.hash !== "#settings") return;
@@ -238,13 +249,35 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
             ? "Run history and settings could not be loaded."
             : loading && !task
               ? "Loading run history and settings."
-              : "Run history is below. Concurrency is in Settings. After publish, the schedule is there too."
+              : allowTrigger
+                ? "Run queues a published version. History is below. Concurrency is in Settings. After publish, the schedule is there too."
+                : "Run history is below. Concurrency is in Settings. After publish, the schedule is there too."
         }
         extra={
           <Space size={12}>
             <Button icon={<ReloadOutlined />} onClick={() => void load()}>
               Refresh
             </Button>
+            {allowTrigger ? (
+              <Tooltip
+                title={
+                  task && task.published !== true
+                    ? "Not published yet. You can only edit, debug, and dry-run it."
+                    : undefined
+                }
+              >
+                <span>
+                  <Button
+                    type={allowConfigure ? "default" : "primary"}
+                    disabled={!task || task.published !== true || !Number.isInteger(numericTaskId)}
+                    loading={triggeringId === numericTaskId}
+                    onClick={() => void openRun(numericTaskId)}
+                  >
+                    Run
+                  </Button>
+                </span>
+              </Tooltip>
+            ) : null}
             {allowConfigure ? (
               <Button type="primary" onClick={() => router.push(`/tasks/${taskId}/design`)}>
                 Design
@@ -334,7 +367,11 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
         loading={loading}
         emptyTitle={error ? "Formal runs could not be loaded" : "No formal runs yet"}
         emptyHint={
-          error ? "Use Retry above to load them again." : "Runs triggered after publish show up here."
+          error
+            ? "Use Retry above to load them again."
+            : task?.published && allowTrigger
+              ? "Use Run above to queue a published version."
+              : "Runs triggered after publish show up here."
         }
         onOpen={(id) => router.push(`/runs/${id}`)}
         columns={columns}
@@ -376,6 +413,7 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
         total={dryTotal}
         onPageChange={setDryPage}
       />
+      {triggerModal}
     </>
   );
 }
