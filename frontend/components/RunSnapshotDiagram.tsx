@@ -20,7 +20,7 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useMemo } from "react";
+import { createContext, useContext, useMemo } from "react";
 
 type SnapshotNodeData = {
   operator: string;
@@ -31,6 +31,8 @@ type SnapshotNode = Node<SnapshotNodeData, "snapshot">;
 
 const nodeTypes = { snapshot: SnapshotNodeView };
 
+const SnapshotAttemptsContext = createContext<(nodeId: string) => void>(() => undefined);
+
 export { attemptIdForNode };
 
 export function RunSnapshotDiagram({
@@ -38,11 +40,13 @@ export function RunSnapshotDiagram({
   attempts,
   runStatus,
   onOpenNode,
+  onOpenAttempts,
 }: {
   definition: unknown;
   attempts: AttemptRef[];
   runStatus: string;
   onOpenNode: (nodeId: string) => void;
+  onOpenAttempts: (nodeId: string) => void;
 }) {
   const flow = useMemo(
     () => snapshotFlow(definition, attempts, runStatus),
@@ -55,28 +59,30 @@ export function RunSnapshotDiagram({
 
   return (
     <ReactFlowProvider>
-      <div className="run-snapshot">
-        <ReactFlow
-          nodes={flow.nodes}
-          edges={flow.edges}
-          nodeTypes={nodeTypes}
-          nodesDraggable={false}
-          nodesConnectable={false}
-          edgesReconnectable={false}
-          elementsSelectable={false}
-          nodesFocusable={false}
-          edgesFocusable={false}
-          deleteKeyCode={null}
-          selectionKeyCode={null}
-          multiSelectionKeyCode={null}
-          onNodeClick={(_event, node) => onOpenNode(node.id)}
-          fitView
-          proOptions={{ hideAttribution: false }}
-        >
-          <Background gap={20} color="#E5E7EB" />
-          <Controls showInteractive={false} />
-        </ReactFlow>
-      </div>
+      <SnapshotAttemptsContext.Provider value={onOpenAttempts}>
+        <div className="run-snapshot">
+          <ReactFlow
+            nodes={flow.nodes}
+            edges={flow.edges}
+            nodeTypes={nodeTypes}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            edgesReconnectable={false}
+            elementsSelectable={false}
+            nodesFocusable={false}
+            edgesFocusable={false}
+            deleteKeyCode={null}
+            selectionKeyCode={null}
+            multiSelectionKeyCode={null}
+            onNodeClick={(_event, node) => onOpenNode(node.id)}
+            fitView
+            proOptions={{ hideAttribution: false }}
+          >
+            <Background gap={20} color="#E5E7EB" />
+            <Controls showInteractive={false} />
+          </ReactFlow>
+        </div>
+      </SnapshotAttemptsContext.Provider>
     </ReactFlowProvider>
   );
 }
@@ -86,6 +92,7 @@ export function snapshotNodeCount(definition: unknown): number {
 }
 
 function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
+  const openAttempts = useContext(SnapshotAttemptsContext);
   const accent = data.status ? attemptStatusColor(data.status) : "#E5E7EB";
   return (
     <div
@@ -106,6 +113,27 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
       <div style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>
         {data.status ?? "no attempt"}
       </div>
+      <button
+        type="button"
+        aria-label={`Attempts for ${id}`}
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          openAttempts(id);
+        }}
+        style={{
+          marginTop: 4,
+          padding: 0,
+          border: 0,
+          background: "transparent",
+          color: "#2563EB",
+          fontSize: 12,
+          lineHeight: "20px",
+          cursor: "pointer",
+        }}
+      >
+        Logs
+      </button>
       {data.operator === "branch" ? (
         <>
           <Handle type="source" id="true" position={Position.Right} style={{ top: "35%" }} isConnectable={false} />

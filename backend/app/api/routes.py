@@ -700,6 +700,7 @@ def clear_run_route(run_id: int, body: ClearCreate, request: Request, session: S
             confirm_text=body.confirm_text,
             cascade=body.cascade,
             node_id=body.node_id,
+            node_ids=body.node_ids,
             actor=actor.username,
         )
     except RunNotFound:
