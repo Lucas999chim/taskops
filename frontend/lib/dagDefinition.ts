@@ -32,6 +32,8 @@ export type OperatorConfig = {
 export type DagNode = {
   id: string;
   operator: NodeOperator;
+  /** Canvas label only. Edges and XCom keep using `id`. */
+  display_name?: string;
   pass_output_to_downstream: boolean;
   config: OperatorConfig;
   position: { x: number; y: number };
@@ -99,6 +101,7 @@ export function parseDefinition(raw: unknown): DagDefinition {
         nodes.push({
           id,
           operator: START_OPERATOR,
+          ...displayNameField(node.display_name),
           pass_output_to_downstream: false,
           config: {},
           position: readPosition(node.position, index),
@@ -111,6 +114,7 @@ export function parseDefinition(raw: unknown): DagDefinition {
       nodes.push({
         id,
         operator,
+        ...displayNameField(node.display_name),
         pass_output_to_downstream: node.pass_output_to_downstream === true,
         config: readConfig(operator, node.config),
         position,
@@ -139,6 +143,7 @@ export function serializeDefinition(definition: DagDefinition): DagDefinition {
     nodes: definition.nodes.map((node) => ({
       id: node.id,
       operator: node.operator,
+      ...displayNameField(node.display_name),
       pass_output_to_downstream: node.pass_output_to_downstream,
       config: compactConfig(node.operator, node.config),
       position: {
@@ -245,6 +250,13 @@ function configError(node: DagNode): string | null {
     return "timeout_seconds must be a number greater than 0";
   }
   return null;
+}
+
+function displayNameField(value: unknown): { display_name: string } | Record<string, never> {
+  if (typeof value !== "string") return {};
+  const trimmed = value.trim();
+  if (!trimmed) return {};
+  return { display_name: trimmed };
 }
 
 function readPosition(raw: unknown, index: number): { x: number; y: number } {

@@ -74,6 +74,33 @@ def test_published_versions_stay_immutable(client):
     assert client.get("/dags/999/versions").status_code == 404
 
 
+def test_display_name_round_trips_and_id_stays_the_node_key(client):
+    dag_id = _dag(client, "named-node")
+    definition = {
+        "nodes": [
+            {
+                "id": "write",
+                "display_name": "Load orders",
+                "operator": "bash",
+                "pass_output_to_downstream": False,
+                "config": {"command": "echo hi"},
+                "position": {"x": 40, "y": 80},
+            }
+        ],
+        "edges": [],
+    }
+    created = client.post(f"/dags/{dag_id}/versions", json={"definition": definition})
+    assert created.status_code == 201, created.text
+    listed = client.get(f"/dags/{dag_id}/versions")
+    assert listed.status_code == 200, listed.text
+    stored = listed.json()[0]["definition"]
+    assert stored == definition
+    node = stored["nodes"][0]
+    assert node["id"] == "write"
+    assert node["display_name"] == "Load orders"
+    assert node["config"]["command"] == "echo hi"
+
+
 def test_dag_without_versions_lists_empty(client):
     dag_id = _dag(client, "blank-canvas")
     listed = client.get(f"/dags/{dag_id}/versions")

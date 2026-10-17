@@ -8,6 +8,9 @@ const SUMMARY_LIMIT = 42;
 
 export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>) {
   const summary = operatorSummary(data.operator, data.config);
+  const typeLabel = operatorLabel(data.operator);
+  const customName = data.displayName?.trim() ?? "";
+  const title = customName || typeLabel;
   const className = [
     "operator-node",
     data.operator === "start" ? "is-start" : "",
@@ -26,7 +29,10 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
   return (
     <div className={className}>
       <Handle type="target" position={Position.Left} style={handleStyle} />
-      <div className="operator-node__label">{operatorLabel(data.operator)}</div>
+      <div className="operator-node__label" title={title}>
+        {title}
+      </div>
+      {customName ? <div className="operator-node__type">{typeLabel}</div> : null}
       <div className="operator-node__id">{`ID ${id}`}</div>
       {summary ? <div className="operator-node__summary">{summary}</div> : null}
       {data.operator === "branch" ? (
