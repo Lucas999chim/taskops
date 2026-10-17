@@ -1,7 +1,7 @@
 "use client";
 
 import { Typography } from "antd";
-import { OPERATOR_HELP } from "@/lib/operatorHelp";
+import { OPERATOR_HELP, passOutputHelp } from "@/lib/operatorHelp";
 import type { NodeOperator } from "@/lib/dagDefinition";
 
 export function OperatorHelp({ operator }: { operator: NodeOperator }) {
@@ -15,5 +15,15 @@ export function OperatorHelp({ operator }: { operator: NodeOperator }) {
         {help.usage}
       </Typography.Paragraph>
     </div>
+  );
+}
+
+export function PassOutputHelp({ operator }: { operator: NodeOperator }) {
+  const text = passOutputHelp(operator);
+  if (!text) return null;
+  return (
+    <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
+      {text}
+    </Typography.Paragraph>
   );
 }
