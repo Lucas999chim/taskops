@@ -231,8 +231,15 @@ def update_dag(
     dag = session.get(Dag, dag_id)
     if dag is None:
         raise HTTPException(status_code=404, detail="dag not found")
+    if "name" in body.model_fields_set:
+        if body.name is None:
+            raise HTTPException(status_code=422, detail="name is required")
+        dag.name = body.name
     dag.concurrency = body.concurrency
-    session.flush()
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="dag name already exists") from None
     owner = None if sees_all_runs(actor.role) else actor.username
     return _dag_body(
         dag,
