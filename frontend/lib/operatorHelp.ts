@@ -5,6 +5,27 @@ export type OperatorHelpCopy = {
   usage: string;
 };
 
+export const PASS_OUTPUT_HELP =
+  "Off by default. When on, print XCOM {json} lines. At most 32 keys, and each value is at most 4096 characters. Over the limit or invalid XCOM fails the node, and the run fails. A direct downstream node reads a value with {{ xcom.<node_id>.<key> }} in command, code, or sql.";
+
+export function passOutputHelp(operator: NodeOperator): string | null {
+  switch (operator) {
+    case "bash":
+    case "python":
+    case "ssh":
+    case "timedelta":
+      return PASS_OUTPUT_HELP;
+    case "sql_execute":
+    case "start":
+    case "branch":
+      return null;
+    default: {
+      const unknown: never = operator;
+      return unknown;
+    }
+  }
+}
+
 export const OPERATOR_HELP: Record<NodeOperator, OperatorHelpCopy> = {
   start: {
     fields: "Nothing to configure.",
