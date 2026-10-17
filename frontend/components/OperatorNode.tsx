@@ -1,5 +1,7 @@
 "use client";
 
+import { useCanvasRun } from "@/components/CanvasRunWatch";
+import { canvasToneLabel } from "@/lib/attemptStatus";
 import { operatorLabel, type NodeOperator, type OperatorConfig } from "@/lib/dagDefinition";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
@@ -7,15 +9,20 @@ import { Handle, Position, type NodeProps } from "@xyflow/react";
 const SUMMARY_LIMIT = 42;
 
 export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>) {
+  const watched = useCanvasRun();
+  const tone = watched?.marks.get(id);
   const summary = operatorSummary(data.operator, data.config);
   const typeLabel = operatorLabel(data.operator);
   const customName = data.displayName?.trim() ?? "";
   const title = customName || typeLabel;
+  const statusLabel = tone ? canvasToneLabel(tone) : null;
   const className = [
     "operator-node",
     data.operator === "start" ? "is-start" : "",
     data.operator === "branch" ? "is-branch" : "",
     selected ? "is-selected" : "",
+    tone ? "is-run" : "",
+    tone ? `is-run-${tone}` : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -35,6 +42,19 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
       {customName ? <div className="operator-node__type">{typeLabel}</div> : null}
       <div className="operator-node__id">{`ID ${id}`}</div>
       {summary ? <div className="operator-node__summary">{summary}</div> : null}
+      {statusLabel && tone ? (
+        <button
+          type="button"
+          className={`operator-node__status nodrag nopan is-run-${tone}`}
+          aria-label={`${statusLabel}. Read log for ${id}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            watched?.openNode(id);
+          }}
+        >
+          {statusLabel}
+        </button>
+      ) : null}
       {data.operator === "branch" ? (
         <>
           <span className="operator-node__port" style={{ top: "38%" }}>
