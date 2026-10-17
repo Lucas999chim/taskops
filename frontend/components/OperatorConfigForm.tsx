@@ -20,6 +20,7 @@ export function OperatorConfigForm({
   node,
   nodes,
   onChange,
+  onDisplayName,
   onDelete,
   onTryRun,
   trying = false,
@@ -28,6 +29,7 @@ export function OperatorConfigForm({
   node: OperatorFlowNode;
   nodes: OperatorFlowNode[];
   onChange: (config: OperatorConfig, passOutput: boolean) => void;
+  onDisplayName: (displayName: string) => void;
   onDelete: () => void;
   onTryRun?: () => void;
   trying?: boolean;
@@ -45,6 +47,7 @@ export function OperatorConfigForm({
         node={node}
         nodes={nodes}
         onChange={onChange}
+        onDisplayName={onDisplayName}
         onDelete={onDelete}
         onTryRun={onTryRun}
         trying={trying}
@@ -57,6 +60,7 @@ export function OperatorConfigForm({
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <NodeHeading id={node.id} operator={node.data.operator} />
+        <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
         <OperatorHelp operator={node.data.operator} />
       </div>
     );
@@ -69,6 +73,7 @@ export function OperatorConfigForm({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <NodeHeading id={node.id} operator={node.data.operator} />
+      <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
       <OperatorHelp operator={node.data.operator} />
       {node.data.operator === "bash" || node.data.operator === "ssh" ? (
         <Field label="command">
@@ -192,6 +197,7 @@ function BranchConfig({
   node,
   nodes,
   onChange,
+  onDisplayName,
   onDelete,
   onTryRun,
   trying,
@@ -200,6 +206,7 @@ function BranchConfig({
   node: OperatorFlowNode;
   nodes: OperatorFlowNode[];
   onChange: (config: OperatorConfig, passOutput: boolean) => void;
+  onDisplayName: (displayName: string) => void;
   onDelete: () => void;
   onTryRun?: () => void;
   trying: boolean;
@@ -222,6 +229,7 @@ function BranchConfig({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <NodeHeading id={node.id} operator={node.data.operator} />
+      <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
       <OperatorHelp operator={node.data.operator} />
       <Field label="Left">
         <Select
@@ -314,6 +322,28 @@ function rightControl(
   }
   const unexpected: never = kind;
   return unexpected;
+}
+
+function DisplayNameField({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (displayName: string) => void;
+}) {
+  return (
+    <Field label="Display name">
+      <Input
+        value={value}
+        allowClear
+        placeholder="Optional"
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <Typography.Paragraph type="secondary" style={{ margin: "4px 0 0", fontSize: 12 }}>
+        Shown on the canvas. Leave empty to use the operator type. The node id does not change.
+      </Typography.Paragraph>
+    </Field>
+  );
 }
 
 function NodeHeading({ id, operator }: { id: string; operator: OperatorFlowNode["data"]["operator"] }) {
