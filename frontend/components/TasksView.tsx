@@ -6,10 +6,11 @@ import { PageHeader } from "@/components/PageHeader";
 import { formatScheduleTime } from "@/components/ScheduleSettings";
 import { useSession } from "@/components/SessionGate";
 import { StatusTag } from "@/components/StatusTag";
+import { useTriggerRun } from "@/components/TriggerRunModal";
 import { apiFetch } from "@/lib/api";
 import { canConfigure, canTrigger } from "@/lib/session";
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Empty, Input, InputNumber, Modal, Select, Space, Table, Tag, Tooltip, Typography } from "antd";
+import { Alert, App, Button, Empty, Input, InputNumber, Modal, Space, Table, Tag, Tooltip } from "antd";
 import type { TableColumnsType } from "antd";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -19,12 +20,6 @@ type RunSummary = {
   id: number;
   status: string;
   created_at: string | null;
-};
-
-type VersionOption = {
-  id: number;
-  version: number;
-  archived?: boolean;
 };
 
 type TaskRow = {
@@ -49,11 +44,6 @@ export function TasksView() {
   const [tasks, setTasks] = useState<TaskRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [triggeringId, setTriggeringId] = useState<number | null>(null);
-  const [runTaskId, setRunTaskId] = useState<number | null>(null);
-  const [versionOptions, setVersionOptions] = useState<VersionOption[]>([]);
-  const [chosenVersionId, setChosenVersionId] = useState<number | null>(null);
-  const [versionsLoading, setVersionsLoading] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState("");
   const [createConcurrency, setCreateConcurrency] = useState(1);
@@ -91,67 +81,7 @@ export function TasksView() {
     return () => window.clearTimeout(timer);
   }, [load]);
 
-  async function openRun(taskId: number) {
-    setRunTaskId(taskId);
-    setVersionOptions([]);
-    setChosenVersionId(null);
-    setVersionsLoading(true);
-    try {
-      const response = await apiFetch(`/dags/${taskId}/versions`);
-      const body: unknown = await response.json().catch(() => null);
-      if (!response.ok || !Array.isArray(body)) {
-        message.error(explain(body, response.status));
-        setRunTaskId(null);
-        return;
-      }
-      const options = (body as VersionOption[]).filter(
-        (row) => row && typeof row.id === "number" && row.archived !== true,
-      );
-      setVersionOptions(options);
-      setChosenVersionId(options[0]?.id ?? null);
-    } catch (cause: unknown) {
-      setRunTaskId(null);
-      message.error(cause instanceof Error ? cause.message : "Request failed");
-    } finally {
-      setVersionsLoading(false);
-    }
-  }
-
-  async function triggerRun() {
-    if (runTaskId === null || chosenVersionId === null) return;
-    const taskId = runTaskId;
-    setTriggeringId(taskId);
-    try {
-      const response = await apiFetch(`/dags/${taskId}/trigger`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ dag_version_id: chosenVersionId }),
-      });
-      const body: unknown = await response.json().catch(() => null);
-      if (!response.ok) {
-        message.error(explain(body, response.status));
-        return;
-      }
-      const runId =
-        body && typeof body === "object" && "id" in body && typeof body.id === "number"
-          ? body.id
-          : null;
-      if (runId === null) {
-        message.success("Run triggered");
-      } else {
-        message.success({
-          duration: 6,
-          content: <FollowUp lead={`Run ${runId} triggered.`} href={`/runs/${runId}`} label="Open run" />,
-        });
-      }
-      setRunTaskId(null);
-      await load();
-    } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "Request failed");
-    } finally {
-      setTriggeringId(null);
-    }
-  }
+  const { openRun, triggeringId, modal: triggerModal } = useTriggerRun(load);
 
   async function createTask() {
     if (creating) return;
@@ -379,37 +309,7 @@ export function TasksView() {
           }}
         />
       </div>
-      <Modal
-        title="Choose a version and run"
-        open={runTaskId !== null}
-        okText="Run"
-        cancelText="Cancel"
-        confirmLoading={triggeringId !== null}
-        okButtonProps={{ disabled: versionsLoading || chosenVersionId === null }}
-        onCancel={() => {
-          if (triggeringId === null) setRunTaskId(null);
-        }}
-        onOk={() => void triggerRun()}
-      >
-        <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
-          The default is the latest unarchived version. Archived versions cannot be selected.
-        </Typography.Paragraph>
-        {versionsLoading ? (
-          <Typography.Text type="secondary">Loading versions</Typography.Text>
-        ) : versionOptions.length === 0 ? (
-          <Typography.Text type="secondary">No versions available</Typography.Text>
-        ) : (
-          <Select
-            style={{ width: "100%" }}
-            value={chosenVersionId ?? undefined}
-            onChange={(value: number) => setChosenVersionId(value)}
-            options={versionOptions.map((row) => ({
-              value: row.id,
-              label: `v${row.version}`,
-            }))}
-          />
-        )}
-      </Modal>
+      {triggerModal}
       <Modal
         title="New task"
         open={createOpen}
