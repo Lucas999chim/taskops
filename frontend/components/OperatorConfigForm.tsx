@@ -2,7 +2,7 @@
 
 import { Button, Input, InputNumber, Select, Switch, Typography } from "antd";
 import { useState, type ReactNode } from "react";
-import { OperatorHelp } from "@/components/OperatorHelp";
+import { OperatorHelp, PassOutputHelp } from "@/components/OperatorHelp";
 import {
   BRANCH_OPS,
   formatEnv,
@@ -14,6 +14,7 @@ import {
   type RightKind,
 } from "@/lib/dagDefinition";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
+import { passOutputHelp } from "@/lib/operatorHelp";
 
 export function OperatorConfigForm({
   node,
@@ -63,6 +64,7 @@ export function OperatorConfigForm({
 
   const config = node.data.config;
   const showEnv = node.data.operator === "bash" || node.data.operator === "python";
+  const passOutputText = passOutputHelp(node.data.operator);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -159,16 +161,16 @@ export function OperatorConfigForm({
           />
         </Field>
       ) : null}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <span>pass_output_to_downstream</span>
-        <Switch
-          checked={node.data.passOutput}
-          onChange={(checked) => patch({}, checked)}
-        />
-      </div>
-      <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
-        {`Off by default. When on, a successful node collects XCOM {"key":"value"} objects from its log. Direct downstream nodes read them in command, code, and sql with {{ xcom.<node id>.<key> }}.`}
-      </Typography.Paragraph>
+      {passOutputText ? (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <span>pass_output_to_downstream</span>
+          <Switch
+            checked={node.data.passOutput}
+            onChange={(checked) => patch({}, checked)}
+          />
+        </div>
+      ) : null}
+      <PassOutputHelp operator={node.data.operator} />
       {onTryRun ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <Button loading={trying} onClick={onTryRun}>
