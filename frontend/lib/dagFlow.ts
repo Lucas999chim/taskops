@@ -61,6 +61,10 @@ export function ensureStartNode(nodes: OperatorFlowNode[]): OperatorFlowNode[] {
   ];
 }
 
+export function canvasSignature(nodes: OperatorFlowNode[], edges: Edge[]): string {
+  return JSON.stringify(definitionFromFlow(nodes, edges));
+}
+
 export function definitionFromFlow(nodes: OperatorFlowNode[], edges: Edge[]): DagDefinition {
   return serializeDefinition({
     nodes: nodes.map((node) => ({
