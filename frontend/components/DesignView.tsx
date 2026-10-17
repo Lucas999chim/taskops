@@ -248,7 +248,7 @@ export function DesignView({ dagId }: { dagId: string }) {
         body && typeof body === "object" && "id" in body && typeof body.id === "number"
           ? body.id
           : null;
-      announceRun(message, "Dry run", runId);
+      announceRun(message, "Dry run", runId, "Operators were not executed.");
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
@@ -592,14 +592,16 @@ function announceRun(
   message: ReturnType<typeof App.useApp>["message"],
   label: string,
   runId: number | null,
+  note?: string,
 ) {
   if (runId === null) {
-    message.success(`${label} started`);
+    message.success(note ? `${label} started. ${note}` : `${label} started`);
     return;
   }
+  const lead = note ? `${label} ${runId} started. ${note}` : `${label} ${runId} started.`;
   message.success({
     duration: 6,
-    content: <FollowUp lead={`${label} ${runId} started.`} href={`/runs/${runId}`} label="Open run" />,
+    content: <FollowUp lead={lead} href={`/runs/${runId}`} label="Open run detail" />,
   });
 }
 
