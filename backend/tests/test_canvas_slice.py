@@ -174,19 +174,57 @@ def test_start_with_no_downstream_succeeds_and_stays_on_the_snapshot(client):
 
     debugged = client.post(f"/dags/{dag_id}/debug", json={"definition": definition})
     assert debugged.status_code == 201, debugged.text
-    assert poll_once() == debugged.json()["id"]
-    debug_body = client.get(f"/runs/{debugged.json()['id']}").json()
-    assert debug_body["status"] == "success"
-    assert debug_body["debug"] is True
-    assert debug_body["definition"]["nodes"][0]["operator"] == "start"
+    assert debugged.json()["status"] == "success"
+    assert debugged.json()["debug"] is True
+    assert debugged.json()["definition"]["nodes"][0]["operator"] == "start"
 
     dried = client.post(f"/dags/{dag_id}/dry-run", json={"definition": definition})
     assert dried.status_code == 201, dried.text
-    assert poll_once() == dried.json()["id"]
-    dry_body = client.get(f"/runs/{dried.json()['id']}").json()
-    assert dry_body["status"] == "success"
-    assert dry_body["dry_run"] is True
-    assert [row["node_id"] for row in dry_body["attempts"] if row["node_id"]] == ["start"]
+    assert dried.json()["status"] == "success"
+    assert dried.json()["dry_run"] is True
+    assert [row["node_id"] for row in dried.json()["attempts"] if row["node_id"]] == ["start"]
+
+
+def test_design_debug_and_dry_run_execute_without_the_worker(client, tmp_path):
+    """Design debug and dry-run leave queued in the request. Formal trigger does not."""
+    marker = tmp_path / "debug-now"
+    dag_id = _dag(client, "on-demand")
+    definition = {
+        "nodes": [
+            {
+                "id": "work",
+                "display_name": "work",
+                "operator": "bash",
+                "config": {"command": f"echo ran > {marker}"},
+            }
+        ],
+        "edges": [],
+    }
+    published = client.post(f"/dags/{dag_id}/versions", json={"definition": definition})
+    assert published.status_code == 201, published.text
+    formal = client.post(f"/dags/{dag_id}/trigger", json={})
+    assert formal.status_code == 201, formal.text
+    assert formal.json()["status"] == "queued"
+
+    debugged = client.post(
+        f"/dags/{dag_id}/debug",
+        json={"dag_version_id": formal.json()["dag_version_id"]},
+    )
+    assert debugged.status_code == 201, debugged.text
+    assert debugged.json()["status"] != "queued"
+    assert debugged.json()["debug"] is True
+    assert marker.read_text(encoding="utf-8").strip() == "ran"
+    marker.unlink()
+
+    dried = client.post(f"/dags/{dag_id}/dry-run", json={"definition": definition})
+    assert dried.status_code == 201, dried.text
+    assert dried.json()["status"] != "queued"
+    assert dried.json()["dry_run"] is True
+    assert not marker.exists()
+
+    assert client.get(f"/runs/{formal.json()['id']}").json()["status"] == "queued"
+    assert poll_once() == formal.json()["id"]
+    assert client.get(f"/runs/{formal.json()['id']}").json()["status"] == "success"
 
 
 def test_empty_run_fails_instead_of_staying_running(client):
