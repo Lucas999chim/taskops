@@ -346,7 +346,7 @@ Trigger still records one run-level attempt. The worker appends one attempt per 
 
 Local admin: set `LOCAL_ADMIN_PASSWORD` (and `SECRET_KEY`) and start the API. The first boot hashes one row. Sign in at `/login` with `LOCAL_ADMIN_USERNAME`. A wrong password stays on that page. `POST /auth/logout` then `GET /dags` returns 401. There is no route to create a second local admin.
 
-LDAP: set `LDAP_URL`. The API imports `ldap3` only then. Bind uses `LDAP_USER_DN_TEMPLATE` (`{username}` and `{base}`). Group values from `LDAP_GROUP_ATTRIBUTE` must equal `RoleMapping.ldap_group`. An admin adds those rows in the admin page or with `POST /role-mappings`. Unmapped groups are denied. Tests use a directory double (`set_directory`) instead of a live server.
+LDAP: set `LDAP_URL`. The API imports `ldap3` only then. Bind uses `LDAP_USER_DN_TEMPLATE` (`{username}` and `{base}`). Group values from `LDAP_GROUP_ATTRIBUTE` must equal `RoleMapping.ldap_group`. An admin adds those rows in the admin page or with `POST /role-mappings`. Unmapped groups are denied. The username must also be on the login whitelist. An admin adds it on the admin page or with `POST /login-whitelist` and a body of `{"username": "alice"}`. The match is exact and case-sensitive, and the server does not trim. An empty whitelist blocks every LDAP user. The local admin (`LOCAL_ADMIN_USERNAME`) is never checked against it. Removing a username blocks that user's next sign-in. An open session stays valid until logout. Upgrading creates an empty whitelist, so sign in as the local admin and add LDAP users before they can sign in again. Tests use a directory double (`set_directory`) instead of a live server.
 
 `triggered_by` on a trigger is the logged-in username. A client-supplied actor is ignored.
 
