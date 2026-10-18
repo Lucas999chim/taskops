@@ -237,6 +237,8 @@ def update_dag(
         if body.name is None:
             raise HTTPException(status_code=422, detail="name is required")
         dag.name = body.name
+    if "description" in body.model_fields_set:
+        dag.description = body.description
     dag.concurrency = body.concurrency
     try:
         session.flush()
