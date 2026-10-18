@@ -308,11 +308,6 @@ def test_empty_graph_cannot_be_published_or_triggered(client):
     )
     assert refused.status_code == 400
     assert refused.json()["detail"] == "empty graph cannot be published"
-    start_only = client.post(
-        f"/dags/{dag_id}/versions",
-        json={"definition": {"nodes": [{"id": "start", "display_name": "start", "operator": "start"}], "edges": []}},
-    )
-    assert start_only.status_code == 400
     triggered = client.post(f"/dags/{dag_id}/trigger", json={})
     assert triggered.status_code == 400
     assert triggered.json()["detail"] == "This task is unpublished. You can only edit, debug, and dry-run it."

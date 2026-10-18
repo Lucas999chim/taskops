@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Integer, String, Text
+from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
@@ -62,3 +62,5 @@ class Dag(Base, TimestampMixin):
     # Last minute the tick has already considered. Fires at or before this stay put.
     schedule_cursor: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     schedule_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Canvas draft. Not a published version. Formal trigger does not read it.
+    draft_definition: Mapped[dict | None] = mapped_column(JSON, nullable=True)

@@ -37,7 +37,7 @@ def _dag(client, name: str, *, concurrency: int = 1) -> int:
 
 def test_empty_shapes():
     assert is_empty_graph({"nodes": [], "edges": []}) is True
-    assert is_empty_graph({"nodes": [{"id": "start", "display_name": "start", "operator": "start"}], "edges": []}) is True
+    assert is_empty_graph({"nodes": [{"id": "start", "display_name": "start", "operator": "start"}], "edges": []}) is False
     assert is_empty_graph({"nodes": [{"id": "a", "display_name": "a"}], "edges": []}) is False
     assert is_empty_graph(BASH) is False
 
@@ -133,6 +133,98 @@ def test_start_node_runs_before_downstream(client, tmp_path):
     assert marker.read_text(encoding="utf-8").strip() == "ran"
     start_log = client.get(f"/runs/{run_id}/attempts/{node_rows[0]['id']}/log").json()["content"]
     assert "start" in start_log
+
+
+def test_start_with_no_downstream_succeeds_and_stays_on_the_snapshot(client):
+    """Only Start, and no edges, finishes success. It does not stay queued.
+
+    The run detail definition still contains that Start node. The Runs canvas
+    draws the snapshot from this definition, so Start remains visible.
+    """
+    dag_id = _dag(client, "start-alone")
+    definition = {
+        "nodes": [
+            {
+                "id": "start",
+                "display_name": "Start",
+                "operator": "start",
+                "config": {},
+                "position": {"x": 40, "y": 120},
+            }
+        ],
+        "edges": [],
+    }
+    published = client.post(f"/dags/{dag_id}/versions", json={"definition": definition})
+    assert published.status_code == 201, published.text
+    queued = client.post(f"/dags/{dag_id}/trigger", json={})
+    assert queued.status_code == 201, queued.text
+    assert queued.json()["status"] == "queued"
+    run_id = queued.json()["id"]
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success"
+    assert body["finished_at"] is not None
+    assert body["definition"]["nodes"] == definition["nodes"]
+    assert body["definition"]["edges"] == []
+    node_rows = [row for row in body["attempts"] if row["node_id"]]
+    assert [(row["node_id"], row["status"], row["operator"]) for row in node_rows] == [
+        ("start", "success", "start")
+    ]
+    assert run_id in {row["id"] for row in client.get("/runs").json()["items"]}
+
+    debugged = client.post(f"/dags/{dag_id}/debug", json={"definition": definition})
+    assert debugged.status_code == 201, debugged.text
+    assert debugged.json()["status"] == "success"
+    assert debugged.json()["debug"] is True
+    assert debugged.json()["definition"]["nodes"][0]["operator"] == "start"
+
+    dried = client.post(f"/dags/{dag_id}/dry-run", json={"definition": definition})
+    assert dried.status_code == 201, dried.text
+    assert dried.json()["status"] == "success"
+    assert dried.json()["dry_run"] is True
+    assert [row["node_id"] for row in dried.json()["attempts"] if row["node_id"]] == ["start"]
+
+
+def test_design_debug_and_dry_run_execute_without_the_worker(client, tmp_path):
+    """Design debug and dry-run leave queued in the request. Formal trigger does not."""
+    marker = tmp_path / "debug-now"
+    dag_id = _dag(client, "on-demand")
+    definition = {
+        "nodes": [
+            {
+                "id": "work",
+                "display_name": "work",
+                "operator": "bash",
+                "config": {"command": f"echo ran > {marker}"},
+            }
+        ],
+        "edges": [],
+    }
+    published = client.post(f"/dags/{dag_id}/versions", json={"definition": definition})
+    assert published.status_code == 201, published.text
+    formal = client.post(f"/dags/{dag_id}/trigger", json={})
+    assert formal.status_code == 201, formal.text
+    assert formal.json()["status"] == "queued"
+
+    debugged = client.post(
+        f"/dags/{dag_id}/debug",
+        json={"dag_version_id": formal.json()["dag_version_id"]},
+    )
+    assert debugged.status_code == 201, debugged.text
+    assert debugged.json()["status"] != "queued"
+    assert debugged.json()["debug"] is True
+    assert marker.read_text(encoding="utf-8").strip() == "ran"
+    marker.unlink()
+
+    dried = client.post(f"/dags/{dag_id}/dry-run", json={"definition": definition})
+    assert dried.status_code == 201, dried.text
+    assert dried.json()["status"] != "queued"
+    assert dried.json()["dry_run"] is True
+    assert not marker.exists()
+
+    assert client.get(f"/runs/{formal.json()['id']}").json()["status"] == "queued"
+    assert poll_once() == formal.json()["id"]
+    assert client.get(f"/runs/{formal.json()['id']}").json()["status"] == "success"
 
 
 def test_empty_run_fails_instead_of_staying_running(client):
