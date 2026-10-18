@@ -6,6 +6,13 @@ import { useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { saveSession } from "@/lib/session";
 
+// Keys are the API's login error details. Unknown details are shown as sent.
+const DENIAL_MESSAGES = new Map<string, string>([
+  ["invalid credentials", "Username or password is incorrect"],
+  ["ldap group is not mapped", "This LDAP group has no role mapping"],
+  ["ldap user is not whitelisted", "This LDAP user is not on the login whitelist"],
+]);
+
 export function LoginForm() {
   const { message } = App.useApp();
   const router = useRouter();
@@ -31,7 +38,7 @@ export function LoginForm() {
           body && typeof body === "object" && "detail" in body && typeof body.detail === "string"
             ? body.detail
             : "Sign-in failed";
-        message.error(detail === "invalid credentials" ? "Username or password is incorrect" : detail === "ldap group is not mapped" ? "This LDAP group has no role mapping" : detail);
+        message.error(DENIAL_MESSAGES.get(detail) ?? detail);
         return;
       }
       const token =
@@ -67,7 +74,7 @@ export function LoginForm() {
           Sign in
         </Typography.Title>
         <Typography.Paragraph type="secondary">
-          LDAP users are mapped by group to viewer, operator, developer, and admin. Unmapped groups cannot sign in. There is also one local break-glass admin.
+          LDAP users must be on the login whitelist and are mapped by group to viewer, operator, developer, and admin. Unmapped groups cannot sign in. There is also one local break-glass admin.
         </Typography.Paragraph>
         <Form layout="vertical" requiredMark={false} onFinish={(values) => void onFinish(values)}>
           <Form.Item label="Username" name="username">
