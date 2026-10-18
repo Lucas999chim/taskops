@@ -234,15 +234,15 @@ def test_debug_and_try_run_reject_archived_and_can_target_a_version(client, tmp_
     assert debugged.json()["debug"] is True
     assert debugged.json()["try_node_id"] is None
     assert debugged.json()["dag_version_id"] == first["id"]
+    assert debugged.json()["status"] != "queued"
     assert [row["id"] for row in client.get(f"/dags/{dag_id}/versions").json()] == before
-    assert poll_once() == debugged.json()["id"]
     assert older.read_text(encoding="utf-8").strip() == "old"
     assert not newer.exists()
 
     default_debug = client.post(f"/dags/{dag_id}/debug", json={})
     assert default_debug.status_code == 201, default_debug.text
     assert default_debug.json()["dag_version_id"] == second["id"]
-    assert poll_once() == default_debug.json()["id"]
+    assert default_debug.json()["status"] != "queued"
     newer.unlink()
 
     explicit = client.post(
