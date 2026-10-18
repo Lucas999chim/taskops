@@ -928,7 +928,6 @@ def create_login_whitelist_entry(
     session: Session = Depends(get_db),
 ) -> dict:
     require(request, "manage_roles")
-    # Do not strip. Login compares the username exactly as sent.
     row = LoginWhitelistEntry(username=body.username)
     session.add(row)
     try:

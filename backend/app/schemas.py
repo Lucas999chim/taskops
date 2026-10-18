@@ -169,7 +169,6 @@ class HostUpdate(BaseModel):
     extra: HostExtra = None
 
 
-# A whitelist entry accepts exactly the usernames a login accepts. Neither strips.
 Username = Annotated[str, Field(min_length=1, max_length=255)]
 
 

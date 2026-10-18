@@ -6,7 +6,6 @@ import { useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { saveSession } from "@/lib/session";
 
-// Keys are the API's login error details. Unknown details are shown as sent.
 const DENIAL_MESSAGES = new Map<string, string>([
   ["invalid credentials", "Username or password is incorrect"],
   ["ldap group is not mapped", "This LDAP group has no role mapping"],
