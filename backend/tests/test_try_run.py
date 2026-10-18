@@ -150,6 +150,8 @@ def test_operator_cannot_try_run_and_viewer_cannot_list_versions(client):
     )
     assert client.post("/role-mappings", json={"ldap_group": "runners", "role": "operator"}).status_code == 201
     assert client.post("/role-mappings", json={"ldap_group": "readers", "role": "viewer"}).status_code == 201
+    for username in ("ops", "view"):
+        assert client.post("/login-whitelist", json={"username": username}).status_code == 201
     dag_id = _dag(client, "roles")
     published = _publish(client, dag_id, {"nodes": [_bash("work", "true")], "edges": []})
     operator = client.post("/auth/login", json={"username": "ops", "password": "secret"})

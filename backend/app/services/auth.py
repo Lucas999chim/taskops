@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import enum
 import hashlib
 import secrets
 from dataclasses import dataclass
@@ -12,16 +13,32 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.models.auth_session import AuthSession
 from app.models.local_admin import LocalAdmin
+from app.models.login_whitelist import LoginWhitelistEntry
 from app.models.role_mapping import RoleMapping
 from app.services.ldap_auth import get_directory
 from app.services.passwords import hash_password, verify_password
 from app.services.rbac import Actor, choose_role
 
 
+@enum.unique
+class LoginDenial(str, enum.Enum):
+    """Why a login was refused. The value is the public error detail.
+
+    INVALID_CREDENTIALS is the only member raised before the password is
+    verified. Every other member is raised after a successful bind, so the API
+    answers 403 with the member's own detail. A new member therefore never
+    reads as "invalid credentials".
+    """
+
+    INVALID_CREDENTIALS = "invalid credentials"
+    NOT_WHITELISTED = "ldap user is not whitelisted"
+    UNMAPPED_GROUP = "ldap group is not mapped"
+
+
 class LoginDenied(Exception):
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: LoginDenial) -> None:
         self.reason = reason
-        super().__init__(reason)
+        super().__init__(reason.value)
 
 
 @dataclass(frozen=True)
@@ -58,24 +75,45 @@ def bootstrap_local_admin() -> None:
 
 
 def authenticate(session: Session, username: str, password: str) -> Actor:
+    """Return the actor for a login, or raise LoginDenied.
+
+    Order is the policy:
+    1. LOCAL_ADMIN_USERNAME is checked against LocalAdmin only. It is never sent
+       to LDAP and is not subject to the whitelist.
+    2. LDAP bind. Failure (including empty LDAP_URL) is INVALID_CREDENTIALS.
+    3. Whitelist. Checked only after a successful bind, so the denial does not
+       reveal list membership to someone without the password.
+    4. Role mapping. Unmapped groups stay denied.
+    """
     settings = get_settings()
     if username == settings.local_admin_username:
         row = session.scalar(select(LocalAdmin).where(LocalAdmin.username == username))
         if row is None or not verify_password(password, row.password_hash):
-            raise LoginDenied("invalid credentials")
+            raise LoginDenied(LoginDenial.INVALID_CREDENTIALS)
         return Actor(username=row.username, role="admin", auth_source="local")
 
     groups = get_directory().authenticate(username, password)
     if groups is None:
-        raise LoginDenied("invalid credentials")
+        raise LoginDenied(LoginDenial.INVALID_CREDENTIALS)
+    if not _is_whitelisted(session, username):
+        raise LoginDenied(LoginDenial.NOT_WHITELISTED)
     mapped = {
         item.ldap_group: item.role.value if hasattr(item.role, "value") else str(item.role)
         for item in session.scalars(select(RoleMapping)).all()
     }
     role = choose_role(groups, mapped)
     if role is None:
-        raise LoginDenied("unmapped")
+        raise LoginDenied(LoginDenial.UNMAPPED_GROUP)
     return Actor(username=username, role=role, auth_source="ldap")
+
+
+def _is_whitelisted(session: Session, username: str) -> bool:
+    return (
+        session.scalar(
+            select(LoginWhitelistEntry.id).where(LoginWhitelistEntry.username == username)
+        )
+        is not None
+    )
 
 
 def issue_session(session: Session, actor: Actor) -> IssuedSession:

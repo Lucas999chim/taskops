@@ -337,6 +337,8 @@ def test_viewer_and_operator_cannot_delete_connections(client):
     assert client.post("/role-mappings", json={"ldap_group": "readers", "role": "viewer"}).status_code == 201
     assert client.post("/role-mappings", json={"ldap_group": "runners", "role": "operator"}).status_code == 201
     assert client.post("/role-mappings", json={"ldap_group": "builders", "role": "developer"}).status_code == 201
+    for username in ("view", "ops", "dev"):
+        assert client.post("/login-whitelist", json={"username": username}).status_code == 201
 
     for username in ("view", "ops"):
         logged_in = client.post("/auth/login", json={"username": username, "password": "secret"})
