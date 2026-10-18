@@ -146,7 +146,7 @@ export function ScheduleSettings({
     : null;
 
   return (
-    <section id="schedule" style={{ marginBottom: 16 }}>
+    <section id="schedule">
       <div style={{ display: "flex", alignItems: "center", gap: 8, margin: "0 0 8px" }}>
         <Typography.Title level={5} style={{ margin: 0, fontSize: 16 }}>
           Schedule
@@ -187,7 +187,7 @@ export function ScheduleSettings({
                 : "This schedule is off. Turn it on to run the task automatically."}
         </Typography.Paragraph>
         {allowConfigure ? (
-          <div style={{ display: "flex", flexDirection: "column", gap: 12, maxWidth: 480 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <Switch aria-label="Schedule enabled" checked={enabled} onChange={setEnabled} />
               <span>Enabled</span>
