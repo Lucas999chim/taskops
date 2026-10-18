@@ -158,7 +158,13 @@ export function DesignView({ dagId }: { dagId: string }) {
     });
   }, [selectedId, setNodes]);
 
+  function viewingArchived(): boolean {
+    if (versionChoice === CANVAS_VERSION) return false;
+    return versions.some((row) => row.id === versionChoice && row.archived === true);
+  }
+
   function addOperator(operator: OperatorName) {
+    if (viewingArchived()) return;
     const id = nextNodeId(nodes);
     const index = Number(id.slice(1));
     const node = freshNode(operator, Number.isFinite(index) ? index : nodes.length + 1);
@@ -168,6 +174,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   function onConnect(connection: Connection) {
+    if (viewingArchived()) return;
     if (!connection.source || !connection.target) return;
     const sourceNode = nodes.find((node) => node.id === connection.source);
     const handle = connection.sourceHandle;
@@ -189,7 +196,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   function updateSelected(config: OperatorConfig, passOutput: boolean) {
-    if (!selectedId) return;
+    if (viewingArchived() || !selectedId) return;
     setNodes((current) =>
       current.map((node) =>
         node.id === selectedId ? { ...node, data: { ...node.data, config, passOutput } } : node,
@@ -198,7 +205,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   function updateDisplayName(displayName: string) {
-    if (!selectedId) return;
+    if (viewingArchived() || !selectedId) return;
     setNodes((current) =>
       current.map((node) =>
         node.id === selectedId ? { ...node, data: { ...node.data, displayName } } : node,
@@ -207,7 +214,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   function updateDescription(description: string) {
-    if (!selectedId) return;
+    if (viewingArchived() || !selectedId) return;
     setNodes((current) =>
       current.map((node) =>
         node.id === selectedId ? { ...node, data: { ...node.data, description } } : node,
@@ -216,7 +223,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   function deleteSelected() {
-    if (!selectedId) return;
+    if (viewingArchived() || !selectedId) return;
     if (nodes.some((node) => node.id === selectedId && node.data.operator === "start")) return;
     const id = selectedId;
     setNodes((current) => current.filter((node) => node.id !== id));
@@ -395,6 +402,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   async function saveDraft() {
+    if (viewingArchived()) return;
     setSavingDraft(true);
     try {
       const definition = definitionFromFlow(nodes, edges);
@@ -419,6 +427,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   async function publish(): Promise<boolean> {
+    if (viewingArchived()) return false;
     const problem = publishError(nodes, edges);
     if (problem) {
       message.error(problem);
@@ -470,6 +479,8 @@ export function DesignView({ dagId }: { dagId: string }) {
   const protectedIds = new Set(
     nodes.filter((node) => node.data.operator === "start").map((node) => node.id),
   );
+  const archivedView =
+    !runsCanvas && versions.some((row) => row.id === versionChoice && row.archived === true);
   const latestLive = latestLiveVersion(versions);
   const archiveTarget =
     chosenVersion && latestLive && chosenVersion.id !== latestLive.id ? chosenVersion : null;
@@ -521,7 +532,7 @@ export function DesignView({ dagId }: { dagId: string }) {
                   return;
                 }
                 const row = versions.find((item) => item.id === value);
-                if (!row || row.archived) return;
+                if (!row) return;
                 setVersionChoice(row.id);
                 applyDefinition(row.definition);
               }}
@@ -529,13 +540,13 @@ export function DesignView({ dagId }: { dagId: string }) {
                 ...versions.map((row) => ({
                   value: row.id,
                   label: versionMenuLabel(row),
-                  disabled: dirty || row.archived === true,
+                  disabled: dirty,
                 })),
                 { value: CANVAS_VERSION, label: "Draft" },
               ]}
             />
             {dirty ? <Tag>Unsaved</Tag> : null}
-            {dirty ? (
+            {dirty && !archivedView ? (
               <Button loading={savingDraft} onClick={() => void saveDraft()}>
                 Save draft
               </Button>
@@ -554,15 +565,21 @@ export function DesignView({ dagId }: { dagId: string }) {
                 </Button>
               </Popconfirm>
             ) : null}
-            <Button loading={debugging} onClick={() => void debugRun()}>
-              Debug
-            </Button>
-            <Button loading={drying} onClick={() => void dryRun()}>
-              Dry-run
-            </Button>
-            <Button type="primary" loading={publishing} onClick={() => void publish()}>
-              Publish version
-            </Button>
+            {archivedView ? null : (
+              <Button loading={debugging} onClick={() => void debugRun()}>
+                Debug
+              </Button>
+            )}
+            {archivedView ? null : (
+              <Button loading={drying} onClick={() => void dryRun()}>
+                Dry-run
+              </Button>
+            )}
+            {archivedView ? null : (
+              <Button type="primary" loading={publishing} onClick={() => void publish()}>
+                Publish version
+              </Button>
+            )}
           </div>
         }
       />
@@ -602,7 +619,12 @@ export function DesignView({ dagId }: { dagId: string }) {
               Add
             </Typography.Text>
             {OPERATORS.map((operator) => (
-              <Button key={operator} size="small" onClick={() => addOperator(operator)}>
+              <Button
+                key={operator}
+                size="small"
+                disabled={archivedView}
+                onClick={() => addOperator(operator)}
+              >
                 {operatorLabel(operator)}
               </Button>
             ))}
@@ -633,6 +655,7 @@ export function DesignView({ dagId }: { dagId: string }) {
                   onSelect={setSelectedId}
                   fitToken={fitToken}
                   hint={canvasHint}
+                  readOnly={archivedView}
                 />
               </div>
             </div>
@@ -650,22 +673,35 @@ export function DesignView({ dagId }: { dagId: string }) {
             minHeight: 0,
           }}
         >
+          {archivedView ? (
+            <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
+              This archived version is read-only.
+            </Typography.Paragraph>
+          ) : null}
           {selected ? (
-            <OperatorConfigForm
-              key={selected.id}
-              node={selected}
-              nodes={nodes}
-              onChange={updateSelected}
-              onDisplayName={updateDisplayName}
-              onDescription={updateDescription}
-              onDelete={deleteSelected}
-              onTryRun={selected.data.operator === "start" ? undefined : () => void tryRunNode()}
-              trying={trying}
-              tryHint={tryHint}
-            />
+            <div inert={archivedView ? true : undefined}>
+              <OperatorConfigForm
+                key={selected.id}
+                node={selected}
+                nodes={nodes}
+                onChange={updateSelected}
+                onDisplayName={updateDisplayName}
+                onDescription={updateDescription}
+                onDelete={deleteSelected}
+                onTryRun={
+                  archivedView || selected.data.operator === "start"
+                    ? undefined
+                    : () => void tryRunNode()
+                }
+                trying={trying}
+                tryHint={tryHint}
+              />
+            </div>
           ) : (
             <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
-              Select a node to edit its configuration. Add an operator from the row above the canvas.
+              {archivedView
+                ? "Select a node to view its configuration."
+                : "Select a node to edit its configuration. Add an operator from the row above the canvas."}
             </Typography.Paragraph>
           )}
         </aside>
