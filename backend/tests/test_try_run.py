@@ -40,13 +40,13 @@ def _archive(version_id: int) -> None:
 
 
 def _bash(node_id: str, command: str) -> dict:
-    return {"id": node_id, "operator": "bash", "config": {"command": command}}
+    return {"id": node_id, "display_name": node_id, "operator": "bash", "config": {"command": command}}
 
 
 def _graph(work_command: str, other_command: str) -> dict:
     return {
         "nodes": [
-            {"id": "start", "operator": "start", "config": {}},
+            {"id": "start", "display_name": "start", "operator": "start", "config": {}},
             _bash("work", work_command),
             _bash("other", other_command),
         ],
@@ -114,7 +114,7 @@ def test_start_node_and_missing_node_are_refused(client):
         f"/dags/{dag_id}/try-run",
         json={
             "node_id": "nope",
-            "definition": {"nodes": [{"id": "nope", "operator": "nope"}], "edges": []},
+            "definition": {"nodes": [{"id": "nope", "display_name": "nope", "operator": "nope"}], "edges": []},
         },
     )
     assert unknown.status_code == 400

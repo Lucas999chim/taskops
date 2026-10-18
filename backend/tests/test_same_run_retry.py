@@ -7,9 +7,9 @@ from app.worker import poll_once
 
 CHAIN = {
     "nodes": [
-        {"id": "start", "operator": "start"},
-        {"id": "extract", "operator": "bash", "config": {"command": "echo extract"}},
-        {"id": "load", "operator": "bash", "config": {"command": "echo load"}},
+        {"id": "start", "display_name": "start", "operator": "start"},
+        {"id": "extract", "display_name": "extract", "operator": "bash", "config": {"command": "echo extract"}},
+        {"id": "load", "display_name": "load", "operator": "bash", "config": {"command": "echo load"}},
     ],
     "edges": [
         {"source": "start", "target": "extract"},
@@ -58,14 +58,14 @@ def test_confirmed_subset_stays_on_the_same_run_and_leaves_the_rest(client, tmp_
     load_marker = tmp_path / "load.txt"
     definition = {
         "nodes": [
-            {"id": "start", "operator": "start"},
+            {"id": "start", "display_name": "start", "operator": "start"},
             {
-                "id": "extract",
+                "id": "extract", "display_name": "extract",
                 "operator": "bash",
                 "config": {"command": f"echo ran >> {extract_marker}"},
             },
             {
-                "id": "load",
+                "id": "load", "display_name": "load",
                 "operator": "bash",
                 "config": {"command": f"echo ran >> {load_marker}"},
             },

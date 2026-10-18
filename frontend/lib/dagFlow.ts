@@ -7,6 +7,7 @@ import {
   type OperatorName,
   defaultConfig,
   definitionError,
+  operatorLabel,
   parseDefinition,
   serializeDefinition,
   wouldCycle,
@@ -16,8 +17,10 @@ export type OperatorNodeData = {
   operator: OperatorName | typeof START_OPERATOR;
   config: OperatorConfig;
   passOutput: boolean;
-  /** Canvas label. Empty falls back to the operator type. Never used as an id. */
+  /** Required canvas label. Never used as an id. */
   displayName?: string;
+  /** Optional note. Blank is omitted when the canvas is saved. */
+  description?: string;
 };
 
 export type OperatorFlowNode = Node<OperatorNodeData, "operator">;
@@ -34,6 +37,7 @@ export function flowFromDefinition(raw: unknown): { nodes: OperatorFlowNode[]; e
       config: node.config,
       passOutput: node.pass_output_to_downstream,
       displayName: node.display_name,
+      description: node.description,
     },
   }));
   return {
@@ -58,7 +62,7 @@ export function ensureStartNode(nodes: OperatorFlowNode[]): OperatorFlowNode[] {
       type: "operator" as const,
       position: { x: 40, y: 120 },
       deletable: false,
-      data: { operator: START_OPERATOR, config: {}, passOutput: false },
+      data: { operator: START_OPERATOR, config: {}, passOutput: false, displayName: "Start" },
     },
     ...nodes,
   ];
@@ -74,6 +78,7 @@ export function definitionFromFlow(nodes: OperatorFlowNode[], edges: Edge[]): Da
       id: node.id,
       operator: node.data.operator,
       display_name: node.data.displayName,
+      description: node.data.description,
       pass_output_to_downstream: node.data.passOutput,
       config: node.data.config,
       position: node.position,
@@ -156,6 +161,11 @@ export function freshNode(operator: OperatorName, index: number): OperatorFlowNo
     id: `n${index}`,
     type: "operator" as const,
     position: { x: 80 + ((index - 1) % 4) * 220, y: 80 + Math.floor((index - 1) / 4) * 120 },
-    data: { operator, config: defaultConfig(operator), passOutput: false },
+    data: {
+      operator,
+      config: defaultConfig(operator),
+      passOutput: false,
+      displayName: operatorLabel(operator),
+    },
   };
 }

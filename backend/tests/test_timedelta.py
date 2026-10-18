@@ -30,9 +30,9 @@ def test_timedelta_waits_then_downstream_runs(client, tmp_path):
         "wait-then-bash",
         {
             "nodes": [
-                {"id": "wait", "operator": "timedelta", "config": {"seconds": 0.4}},
+                {"id": "wait", "display_name": "wait", "operator": "timedelta", "config": {"seconds": 0.4}},
                 {
-                    "id": "later",
+                    "id": "later", "display_name": "later",
                     "operator": "bash",
                     "config": {"command": f"echo ran > {marker}"},
                 },
@@ -68,12 +68,12 @@ def test_timedelta_cancel_kills_the_process_group(client, tmp_path):
         {
             "nodes": [
                 {
-                    "id": "wait",
+                    "id": "wait", "display_name": "wait",
                     "operator": "timedelta",
                     "config": {"seconds": 30},
                 },
                 {
-                    "id": "later",
+                    "id": "later", "display_name": "later",
                     "operator": "bash",
                     "config": {"command": f"echo ran > {marker}"},
                 },
@@ -122,12 +122,12 @@ def test_timedelta_timeout_kills_the_wait(client, tmp_path):
         {
             "nodes": [
                 {
-                    "id": "wait",
+                    "id": "wait", "display_name": "wait",
                     "operator": "timedelta",
                     "config": {"seconds": 30, "timeout_seconds": 0.5},
                 },
                 {
-                    "id": "later",
+                    "id": "later", "display_name": "later",
                     "operator": "bash",
                     "config": {"command": f"echo ran > {marker}"},
                 },
@@ -164,9 +164,9 @@ def test_timedelta_rejects_bad_durations(client, tmp_path):
             f"bad-wait-{name}",
             {
                 "nodes": [
-                    {"id": "wait", "operator": "timedelta", "config": config},
+                    {"id": "wait", "display_name": "wait", "operator": "timedelta", "config": config},
                     {
-                        "id": "later",
+                        "id": "later", "display_name": "later",
                         "operator": "bash",
                         "config": {"command": f"echo ran > {marker}"},
                     },

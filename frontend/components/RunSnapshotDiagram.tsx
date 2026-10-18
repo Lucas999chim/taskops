@@ -27,6 +27,7 @@ type SnapshotNodeData = {
   label: string;
   operator: string;
   operatorName: string;
+  description: string | null;
   status: string | null;
   selected: boolean;
   startedAt: string | null;
@@ -106,6 +107,7 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
       content={
         <NodeHoverCard
           operatorName={data.operatorName}
+          description={data.description}
           status={data.status}
           startedAt={data.startedAt}
           finishedAt={data.finishedAt}
@@ -144,12 +146,14 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
 
 function NodeHoverCard({
   operatorName,
+  description,
   status,
   startedAt,
   finishedAt,
   onLogs,
 }: {
   operatorName: string;
+  description: string | null;
   status: string | null;
   startedAt: string | null;
   finishedAt: string | null;
@@ -163,6 +167,7 @@ function NodeHoverCard({
     { label: "Status", value: status ?? "no attempt" },
     { label: "Operator", value: operatorName },
   ];
+  if (description) rows.push({ label: "Description", value: description });
   return (
     <div style={{ minWidth: 220 }}>
       {rows.map((row) => (
@@ -204,6 +209,7 @@ function snapshotFlow(definition: unknown, attempts: AttemptRef[], selectedNodeI
         label: snapshotNodeLabel(node.operator, node.display_name),
         operator: node.operator,
         operatorName,
+        description: node.description?.trim() ? node.description.trim() : null,
         status: attempt?.status ?? null,
         selected: node.id === selectedNodeId,
         startedAt: attempt?.started_at ?? null,

@@ -44,18 +44,18 @@ def _graph(
     definition = {
         "nodes": [
             {
-                "id": "up",
+                "id": "up", "display_name": "up",
                 "operator": "bash",
                 "pass_output_to_downstream": True,
                 "config": {"command": _xcom_command(body)},
             },
             {
-                "id": "other",
+                "id": "other", "display_name": "other",
                 "operator": "bash",
                 "config": {"command": f"echo other > {other}"},
             },
             {
-                "id": "gate",
+                "id": "gate", "display_name": "gate",
                 "operator": "branch",
                 "config": {
                     "left_node": "up",
@@ -64,9 +64,9 @@ def _graph(
                     "right": right,
                 },
             },
-            {"id": "yes", "operator": "bash", "config": {"command": f"echo yes > {yes}"}},
-            {"id": "no", "operator": "bash", "config": {"command": f"echo no > {no}"}},
-            {"id": "after", "operator": "bash", "config": {"command": f"echo after > {after}"}},
+            {"id": "yes", "display_name": "yes", "operator": "bash", "config": {"command": f"echo yes > {yes}"}},
+            {"id": "no", "display_name": "no", "operator": "bash", "config": {"command": f"echo no > {no}"}},
+            {"id": "after", "display_name": "after", "operator": "bash", "config": {"command": f"echo after > {after}"}},
         ],
         "edges": [
             {"source": "up", "target": "gate"},
@@ -205,9 +205,9 @@ def test_publish_and_debug_require_true_and_false_edges(client):
     dag_id = created.json()["id"]
     definition = {
         "nodes": [
-            {"id": "up", "operator": "bash", "config": {"command": "true"}},
+            {"id": "up", "display_name": "up", "operator": "bash", "config": {"command": "true"}},
             {
-                "id": "gate",
+                "id": "gate", "display_name": "gate",
                 "operator": "branch",
                 "config": {
                     "left_node": "up",
@@ -216,7 +216,7 @@ def test_publish_and_debug_require_true_and_false_edges(client):
                     "right": True,
                 },
             },
-            {"id": "yes", "operator": "bash", "config": {"command": "true"}},
+            {"id": "yes", "display_name": "yes", "operator": "bash", "config": {"command": "true"}},
         ],
         "edges": [
             {"source": "up", "target": "gate"},
@@ -301,12 +301,12 @@ def test_null_number_one_and_string_true_do_not_match_bool(tmp_path):
 def test_reachable_node_ids_follow_only_the_selected_label():
     definition = {
         "nodes": [
-            {"id": "up", "operator": "bash"},
-            {"id": "gate", "operator": "branch"},
-            {"id": "yes", "operator": "bash"},
-            {"id": "no", "operator": "bash"},
-            {"id": "after", "operator": "bash"},
-            {"id": "other", "operator": "bash"},
+            {"id": "up", "display_name": "up", "operator": "bash"},
+            {"id": "gate", "display_name": "gate", "operator": "branch"},
+            {"id": "yes", "display_name": "yes", "operator": "bash"},
+            {"id": "no", "display_name": "no", "operator": "bash"},
+            {"id": "after", "display_name": "after", "operator": "bash"},
+            {"id": "other", "display_name": "other", "operator": "bash"},
         ],
         "edges": [
             {"source": "up", "target": "gate"},

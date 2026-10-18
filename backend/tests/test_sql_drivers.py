@@ -90,7 +90,7 @@ def _run_sql(client, name: str, sql: str) -> str:
             "definition": {
                 "nodes": [
                     {
-                        "id": "read",
+                        "id": "read", "display_name": "read",
                         "operator": "sql_execute",
                         "config": {"data_source": name, "sql": sql},
                     }
@@ -330,7 +330,7 @@ def test_connect_failure_hides_the_password(client, monkeypatch):
             "definition": {
                 "nodes": [
                     {
-                        "id": "read",
+                        "id": "read", "display_name": "read",
                         "operator": "sql_execute",
                         "config": {"data_source": "denied", "sql": "SELECT 1"},
                     }

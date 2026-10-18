@@ -75,7 +75,7 @@ def test_viewer_cannot_trigger_and_unmapped_ldap_is_denied(client):
         f"/dags/{dag_id}/versions",
         json={
             "definition": {
-                "nodes": [{"id": "n", "operator": "bash", "config": {"command": "true"}}],
+                "nodes": [{"id": "n", "display_name": "n", "operator": "bash", "config": {"command": "true"}}],
                 "edges": [],
             }
         },
@@ -120,7 +120,7 @@ def test_admin_mapping_and_developer_cannot_cancel_another_run(client):
         f"/dags/{dag_id}/versions",
         json={
             "definition": {
-                "nodes": [{"id": "n", "operator": "bash", "config": {"command": "true"}}],
+                "nodes": [{"id": "n", "display_name": "n", "operator": "bash", "config": {"command": "true"}}],
                 "edges": [],
             }
         },

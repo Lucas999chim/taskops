@@ -16,9 +16,9 @@ from app.services.job_claim import claim_next_job
 
 CHAIN = {
     "nodes": [
-        {"id": "extract"},
-        {"id": "transform"},
-        {"id": "load"},
+        {"id": "extract", "display_name": "extract"},
+        {"id": "transform", "display_name": "transform"},
+        {"id": "load", "display_name": "load"},
     ],
     "edges": [
         {"source": "extract", "target": "transform"},
@@ -28,10 +28,10 @@ CHAIN = {
 
 DIAMOND = {
     "nodes": [
-        {"id": "a"},
-        {"id": "b"},
-        {"id": "c"},
-        {"id": "d"},
+        {"id": "a", "display_name": "a"},
+        {"id": "b", "display_name": "b"},
+        {"id": "c", "display_name": "c"},
+        {"id": "d", "display_name": "d"},
     ],
     "edges": [
         {"source": "a", "target": "b"},
@@ -89,7 +89,7 @@ def test_plan_orders_downstream_and_honors_the_switch():
 
 def test_plan_rejects_cycles_missing_nodes_and_bad_shapes():
     cycle = {
-        "nodes": [{"id": "a"}, {"id": "b"}],
+        "nodes": [{"id": "a", "display_name": "a"}, {"id": "b", "display_name": "b"}],
         "edges": [
             {"source": "a", "target": "b"},
             {"source": "b", "target": "a"},
@@ -104,7 +104,7 @@ def test_plan_rejects_cycles_missing_nodes_and_bad_shapes():
     assert plan_clear_nodes(cycle, cascade=False, node_id="a") == ["a"]
 
     side_cycle = {
-        "nodes": [{"id": "a"}, {"id": "b"}, {"id": "c"}],
+        "nodes": [{"id": "a", "display_name": "a"}, {"id": "b", "display_name": "b"}, {"id": "c", "display_name": "c"}],
         "edges": [
             {"source": "a", "target": "b"},
             {"source": "c", "target": "c"},
@@ -117,13 +117,13 @@ def test_plan_rejects_cycles_missing_nodes_and_bad_shapes():
     assert missing.value.cause == "node_not_in_graph"
     with pytest.raises(TraversalError) as dangling:
         plan_clear_nodes(
-            {"nodes": [{"id": "a"}], "edges": [{"source": "a", "target": "gone"}]},
+            {"nodes": [{"id": "a", "display_name": "a"}], "edges": [{"source": "a", "target": "gone"}]},
             cascade=False,
             node_id=None,
         )
     assert dangling.value.cause == "edge_endpoint_missing"
     with pytest.raises(TraversalError):
-        plan_clear_nodes({"nodes": [{"id": "a"}, {"id": "a"}], "edges": []}, cascade=True, node_id=None)
+        plan_clear_nodes({"nodes": [{"id": "a", "display_name": "a"}, {"id": "a", "display_name": "a"}], "edges": []}, cascade=True, node_id=None)
     with pytest.raises(TraversalError):
         plan_clear_nodes(["not-a-graph"], cascade=True, node_id=None)
 
@@ -254,7 +254,7 @@ def test_node_id_limits_the_downstream_walk(client):
 
 def test_cycle_rejects_the_whole_clear_and_audits(client):
     definition = {
-        "nodes": [{"id": "a"}, {"id": "b"}],
+        "nodes": [{"id": "a", "display_name": "a"}, {"id": "b", "display_name": "b"}],
         "edges": [
             {"source": "a", "target": "b"},
             {"source": "b", "target": "a"},
@@ -286,7 +286,7 @@ def test_cycle_rejects_the_whole_clear_and_audits(client):
 
 
 def test_dangling_edge_rejects_without_changing_attempts(client):
-    definition = {"nodes": [{"id": "a"}], "edges": [{"source": "a", "target": "missing"}]}
+    definition = {"nodes": [{"id": "a", "display_name": "a"}], "edges": [{"source": "a", "target": "missing"}]}
     dag_id = _dag(client, "dangling", definition)
     run_id = _finish(client, dag_id)["id"]
     rejected = _clear(client, run_id, cascade=False)
@@ -310,7 +310,7 @@ def test_empty_graph_cannot_be_published_or_triggered(client):
     assert refused.json()["detail"] == "empty graph cannot be published"
     start_only = client.post(
         f"/dags/{dag_id}/versions",
-        json={"definition": {"nodes": [{"id": "start", "operator": "start"}], "edges": []}},
+        json={"definition": {"nodes": [{"id": "start", "display_name": "start", "operator": "start"}], "edges": []}},
     )
     assert start_only.status_code == 400
     triggered = client.post(f"/dags/{dag_id}/trigger", json={})
