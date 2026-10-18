@@ -274,7 +274,7 @@ def test_dry_run_version_choice_matches_debug(client, tmp_path, monkeypatch):
     empty_dag = _dag(client, "blank")
     empty = client.post(
         f"/dags/{empty_dag}/dry-run",
-        json={"definition": {"nodes": [{"id": "start", "display_name": "start", "operator": "start"}], "edges": []}},
+        json={"definition": {"nodes": [], "edges": []}},
     )
     assert empty.status_code == 400
     assert empty.json()["detail"] == "empty graph"

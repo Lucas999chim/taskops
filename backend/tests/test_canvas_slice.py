@@ -37,7 +37,7 @@ def _dag(client, name: str, *, concurrency: int = 1) -> int:
 
 def test_empty_shapes():
     assert is_empty_graph({"nodes": [], "edges": []}) is True
-    assert is_empty_graph({"nodes": [{"id": "start", "display_name": "start", "operator": "start"}], "edges": []}) is True
+    assert is_empty_graph({"nodes": [{"id": "start", "display_name": "start", "operator": "start"}], "edges": []}) is False
     assert is_empty_graph({"nodes": [{"id": "a", "display_name": "a"}], "edges": []}) is False
     assert is_empty_graph(BASH) is False
 
@@ -133,6 +133,60 @@ def test_start_node_runs_before_downstream(client, tmp_path):
     assert marker.read_text(encoding="utf-8").strip() == "ran"
     start_log = client.get(f"/runs/{run_id}/attempts/{node_rows[0]['id']}/log").json()["content"]
     assert "start" in start_log
+
+
+def test_start_with_no_downstream_succeeds_and_stays_on_the_snapshot(client):
+    """Only Start, and no edges, finishes success. It does not stay queued.
+
+    The run detail definition still contains that Start node. The Runs canvas
+    draws the snapshot from this definition, so Start remains visible.
+    """
+    dag_id = _dag(client, "start-alone")
+    definition = {
+        "nodes": [
+            {
+                "id": "start",
+                "display_name": "Start",
+                "operator": "start",
+                "config": {},
+                "position": {"x": 40, "y": 120},
+            }
+        ],
+        "edges": [],
+    }
+    published = client.post(f"/dags/{dag_id}/versions", json={"definition": definition})
+    assert published.status_code == 201, published.text
+    queued = client.post(f"/dags/{dag_id}/trigger", json={})
+    assert queued.status_code == 201, queued.text
+    assert queued.json()["status"] == "queued"
+    run_id = queued.json()["id"]
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success"
+    assert body["finished_at"] is not None
+    assert body["definition"]["nodes"] == definition["nodes"]
+    assert body["definition"]["edges"] == []
+    node_rows = [row for row in body["attempts"] if row["node_id"]]
+    assert [(row["node_id"], row["status"], row["operator"]) for row in node_rows] == [
+        ("start", "success", "start")
+    ]
+    assert run_id in {row["id"] for row in client.get("/runs").json()["items"]}
+
+    debugged = client.post(f"/dags/{dag_id}/debug", json={"definition": definition})
+    assert debugged.status_code == 201, debugged.text
+    assert poll_once() == debugged.json()["id"]
+    debug_body = client.get(f"/runs/{debugged.json()['id']}").json()
+    assert debug_body["status"] == "success"
+    assert debug_body["debug"] is True
+    assert debug_body["definition"]["nodes"][0]["operator"] == "start"
+
+    dried = client.post(f"/dags/{dag_id}/dry-run", json={"definition": definition})
+    assert dried.status_code == 201, dried.text
+    assert poll_once() == dried.json()["id"]
+    dry_body = client.get(f"/runs/{dried.json()['id']}").json()
+    assert dry_body["status"] == "success"
+    assert dry_body["dry_run"] is True
+    assert [row["node_id"] for row in dry_body["attempts"] if row["node_id"]] == ["start"]
 
 
 def test_empty_run_fails_instead_of_staying_running(client):
