@@ -7,7 +7,14 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.schemas import LoginCreate
-from app.services.auth import LoginDenied, actor_for_token, authenticate, issue_session, revoke_token
+from app.services.auth import (
+    LoginDenial,
+    LoginDenied,
+    actor_for_token,
+    authenticate,
+    issue_session,
+    revoke_token,
+)
 
 router = APIRouter()
 
@@ -17,9 +24,8 @@ def login(body: LoginCreate, session: Session = Depends(get_db)) -> dict:
     try:
         actor = authenticate(session, body.username, body.password)
     except LoginDenied as exc:
-        if exc.reason == "unmapped":
-            raise HTTPException(status_code=403, detail="ldap group is not mapped") from None
-        raise HTTPException(status_code=401, detail="invalid credentials") from None
+        status = 401 if exc.reason is LoginDenial.INVALID_CREDENTIALS else 403
+        raise HTTPException(status_code=status, detail=exc.reason.value) from None
     issued = issue_session(session, actor)
     return {
         "token": issued.token,

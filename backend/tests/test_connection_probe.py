@@ -104,6 +104,7 @@ def test_viewer_cannot_test_connections(client, tmp_path):
     source_id = created.json()["id"]
     set_directory(FakeDirectory({"view": ("secret", ["readers"])}))
     assert client.post("/role-mappings", json={"ldap_group": "readers", "role": "viewer"}).status_code == 201
+    assert client.post("/login-whitelist", json={"username": "view"}).status_code == 201
     logged_in = client.post("/auth/login", json={"username": "view", "password": "secret"})
     headers = {"Authorization": f"Bearer {logged_in.json()['token']}"}
     assert client.post(f"/data-sources/{source_id}/test", headers=headers).status_code == 403
