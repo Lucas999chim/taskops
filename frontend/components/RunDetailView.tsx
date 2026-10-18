@@ -29,11 +29,9 @@ import {
   Modal,
   Select,
   Space,
-  Table,
   Tag,
   Typography,
 } from "antd";
-import type { TableColumnsType } from "antd";
 import Link from "next/link";
 
 const CLEAR_CONFIRM_TEXT = "我知晓无自动回滚，确认";
@@ -56,6 +54,8 @@ type AttemptRow = {
   status: string;
   read_only: boolean;
   log_path: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
 };
 
 type RunBody = {
@@ -95,6 +95,7 @@ export function RunDetailView({ runId }: { runId: string }) {
   const [retryPlan, setRetryPlan] = useState<string[]>([]);
   const [retryChecked, setRetryChecked] = useState<string[]>([]);
   const [retrying, setRetrying] = useState(false);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   // In-flight Cancel request. The response status is cancelled.
   const [cancelling, setCancelling] = useState(false);
   const attemptsRef = useRef<AttemptRow[]>([]);
@@ -255,36 +256,6 @@ export function RunDetailView({ runId }: { runId: string }) {
     }
   }
 
-  const attemptColumns: TableColumnsType<AttemptRow> = [
-    { title: "#", dataIndex: "id", width: 72 },
-    { title: "Node", dataIndex: "node_id", render: (value: string | null) => value ?? "—" },
-    { title: "Operator", dataIndex: "operator", render: (value: string | null) => value ?? "—" },
-    {
-      title: "Status",
-      dataIndex: "status",
-      render: (value: string) => <StatusTag status={value} />,
-    },
-    {
-      title: "Span",
-      key: "span",
-      render: () => "—",
-    },
-    {
-      title: "Duration",
-      key: "duration",
-      render: () => "—",
-    },
-    {
-      title: "Log",
-      key: "log",
-      render: (_value: unknown, row: AttemptRow) => (
-        <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => openLog(row.id, row.node_id)}>
-          Log
-        </Button>
-      ),
-    },
-  ];
-
   const inProgress = run?.status === "queued" || run?.status === "running";
   const allowMutate = Boolean(
     me && run && canMutateRun(me.role, me.username, run.triggered_by),
@@ -377,12 +348,8 @@ export function RunDetailView({ runId }: { runId: string }) {
     openLog(attemptId, nodeId);
   }
 
-  function openCanvasNode(nodeId: string) {
-    if (allowReopen) {
-      openRetry(nodeId);
-      return;
-    }
-    openNodeAttempts(nodeId);
+  function selectNode(nodeId: string) {
+    setSelectedNodeId(nodeId);
   }
 
   if (forbidden) return <Forbidden />;
@@ -406,9 +373,7 @@ export function RunDetailView({ runId }: { runId: string }) {
             ? "This run could not be loaded."
             : loading
               ? "Loading this run."
-              : allowReopen
-              ? "Click a node to retry it on this run. Logs on a node opens its attempts."
-              : "Open the log from the header or from a node on the snapshot."
+              : "Click a node to select it. Retry selected confirms that node and its downstream."
         }
         tags={
           run ? (
@@ -505,14 +470,29 @@ export function RunDetailView({ runId }: { runId: string }) {
             marginBottom: 16,
           }}
         >
-          <Typography.Title level={5} style={{ margin: 0, fontSize: 16, lineHeight: "24px" }}>
-            Snapshot
-          </Typography.Title>
-          <Typography.Paragraph type="secondary" style={{ margin: "6px 0 12px" }}>
-            {allowReopen
-              ? "Click a node to retry it and its downstream on this same run. Logs opens that node's attempts."
-              : "Click a node or Logs to open that node's attempts. This graph does not change the design canvas."}
-          </Typography.Paragraph>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start" }}>
+            <div>
+              <Typography.Title level={5} style={{ margin: 0, fontSize: 16, lineHeight: "24px" }}>
+                Snapshot
+              </Typography.Title>
+              <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
+                Click a node to select it. Retry selected confirms that node and its downstream on this same run.
+              </Typography.Paragraph>
+            </div>
+            <Space>
+              <Button disabled={selectedNodeId === null} onClick={() => selectedNodeId && openNodeAttempts(selectedNodeId)}>
+                Logs
+              </Button>
+              <Button
+                type="primary"
+                disabled={selectedNodeId === null || !allowReopen}
+                onClick={() => selectedNodeId && openRetry(selectedNodeId)}
+              >
+                Retry selected
+              </Button>
+            </Space>
+          </div>
+          <div style={{ height: 12 }} />
           {snapshotNodeCount(run.definition) === 0 ? (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -527,50 +507,13 @@ export function RunDetailView({ runId }: { runId: string }) {
             <RunSnapshotDiagram
               definition={run.definition}
               attempts={attempts}
-              runStatus={run.status}
-              onOpenNode={openCanvasNode}
+              selectedNodeId={selectedNodeId}
+              onSelectNode={selectNode}
               onOpenAttempts={openNodeAttempts}
             />
           )}
         </div>
       ) : null}
-      <Typography.Title level={5} style={{ margin: "0 0 8px", fontSize: 16, lineHeight: "24px" }}>
-        Attempts
-      </Typography.Title>
-      <div
-        style={{
-          background: "#FFFFFF",
-          border: "1px solid #E5E7EB",
-          borderRadius: 8,
-          overflow: "hidden",
-        }}
-      >
-        <Table<AttemptRow>
-          size="middle"
-          rowKey="id"
-          columns={attemptColumns}
-          dataSource={attempts}
-          loading={loading}
-          pagination={false}
-          locale={{
-            emptyText: (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={
-                  <EmptyHint
-                    title={loadError ? "Attempts could not be loaded" : "No attempts yet"}
-                    hint={
-                      loadError
-                        ? "Use Retry above to load this run again."
-                        : "Attempts show up here after the run starts."
-                    }
-                  />
-                }
-              />
-            ),
-          }}
-        />
-      </div>
       <Drawer
         title={logNodeId ? `Attempts · ${logNodeId}` : "Log"}
         size={800}

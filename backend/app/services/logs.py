@@ -65,6 +65,45 @@ def log_timestamp(now: datetime | None = None) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
 
 
+def log_time_bounds(path: Path) -> tuple[str | None, str | None]:
+    """First and last prefixed timestamps in an attempt log.
+
+    A missing or empty file has neither. Only the head and tail are read.
+    """
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return None, None
+    if size <= 0:
+        return None, None
+    with path.open("rb") as handle:
+        head = handle.read(4096)
+        if size > 8192:
+            handle.seek(size - 8192)
+            tail = handle.read()
+            drop_partial = True
+        else:
+            tail = head if size <= 4096 else head + handle.read()
+            drop_partial = False
+    first = _stamps(head, drop_partial_first=False)
+    last = _stamps(tail, drop_partial_first=drop_partial)
+    started = first[0] if first else None
+    finished = last[-1] if last else started
+    return started, finished
+
+
+def _stamps(raw: bytes, *, drop_partial_first: bool) -> list[str]:
+    lines = raw.decode("utf-8", errors="replace").splitlines()
+    if drop_partial_first and lines:
+        lines = lines[1:]
+    found: list[str] = []
+    for line in lines:
+        match = LOG_PREFIX.fullmatch(line)
+        if match is not None:
+            found.append(match.group("timestamp"))
+    return found
+
+
 def log_message(line: str) -> str:
     """Return the message from a prefixed line, or the line when it is plain."""
     match = LOG_PREFIX.fullmatch(line)
