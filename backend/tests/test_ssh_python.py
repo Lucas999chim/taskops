@@ -60,7 +60,7 @@ def test_python_runs_inline_in_a_separate_interpreter(client, tmp_path):
         {
             "nodes": [
                 {
-                    "id": "script",
+                    "id": "script", "display_name": "script",
                     "operator": "python",
                     "config": {
                         "code": (
@@ -102,7 +102,7 @@ def test_python_rejects_a_file_and_a_failure_cancels_downstream(client, tmp_path
         {
             "nodes": [
                 {
-                    "id": "file",
+                    "id": "file", "display_name": "file",
                     "operator": "python",
                     "config": {"path": "/etc/passwd", "code": "print(1)"},
                 }
@@ -124,9 +124,9 @@ def test_python_rejects_a_file_and_a_failure_cancels_downstream(client, tmp_path
         "py-fail",
         {
             "nodes": [
-                {"id": "bad", "operator": "python", "config": {"code": "raise SystemExit(4)"}},
+                {"id": "bad", "display_name": "bad", "operator": "python", "config": {"code": "raise SystemExit(4)"}},
                 {
-                    "id": "later",
+                    "id": "later", "display_name": "later",
                     "operator": "bash",
                     "config": {"command": f"echo ran > {marker}"},
                 },
@@ -152,7 +152,7 @@ def test_python_cancel_kills_the_process_group(client, tmp_path):
         {
             "nodes": [
                 {
-                    "id": "sleep",
+                    "id": "sleep", "display_name": "sleep",
                     "operator": "python",
                     "config": {
                         "code": (
@@ -247,7 +247,7 @@ def test_ssh_uses_host_key_and_hides_it(client, tmp_path):
             {
                 "nodes": [
                     {
-                        "id": "prep",
+                        "id": "prep", "display_name": "prep",
                         "operator": "python",
                         "config": {
                             "code": (
@@ -257,7 +257,7 @@ def test_ssh_uses_host_key_and_hides_it(client, tmp_path):
                         },
                     },
                     {
-                        "id": "remote",
+                        "id": "remote", "display_name": "remote",
                         "operator": "ssh",
                         "config": {
                             "host": "edge",
@@ -295,9 +295,9 @@ def test_ssh_failure_cancels_downstream(client, tmp_path):
             "ssh-fail",
             {
                 "nodes": [
-                    {"id": "bad", "operator": "ssh", "config": {"host": "edge", "command": "exit 5"}},
+                    {"id": "bad", "display_name": "bad", "operator": "ssh", "config": {"host": "edge", "command": "exit 5"}},
                     {
-                        "id": "later",
+                        "id": "later", "display_name": "later",
                         "operator": "python",
                         "config": {
                             "code": f"from pathlib import Path\nPath({str(marker)!r}).write_text('ran')\n"
@@ -331,7 +331,7 @@ def test_ssh_cancel_kills_the_process_group(client, tmp_path):
             {
                 "nodes": [
                     {
-                        "id": "sleep",
+                        "id": "sleep", "display_name": "sleep",
                         "operator": "ssh",
                         "config": {
                             "host": "edge",
@@ -411,7 +411,7 @@ def test_ssh_password_is_decrypted_only_for_askpass(client, tmp_path, monkeypatc
         {
             "nodes": [
                 {
-                    "id": "remote",
+                    "id": "remote", "display_name": "remote",
                     "operator": "ssh",
                     "config": {"host": "ask", "command": "echo hi"},
                 }
@@ -447,8 +447,8 @@ def test_ssh_missing_host_and_credential(client):
         "ssh-missing",
         {
             "nodes": [
-                {"id": "gone", "operator": "ssh", "config": {"host": "missing", "command": "echo hi"}},
-                {"id": "bare", "operator": "ssh", "config": {"host": "bare", "command": "echo hi"}},
+                {"id": "gone", "display_name": "gone", "operator": "ssh", "config": {"host": "missing", "command": "echo hi"}},
+                {"id": "bare", "display_name": "bare", "operator": "ssh", "config": {"host": "bare", "command": "echo hi"}},
             ],
             "edges": [{"source": "gone", "target": "bare"}],
         },
@@ -484,7 +484,7 @@ def test_ssh_decrypt_failure_does_not_log_the_ciphertext(client):
         {
             "nodes": [
                 {
-                    "id": "remote",
+                    "id": "remote", "display_name": "remote",
                     "operator": "ssh",
                     "config": {"host": "bad-secret", "command": "echo hi"},
                 }

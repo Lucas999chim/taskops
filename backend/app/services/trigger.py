@@ -17,23 +17,29 @@ from sqlalchemy.orm import Session
 
 from app.database import immediate_transaction
 from app.errors import (
+    BranchGraphError,
+    ConcurrencyConflict,
     DagNotFound,
     DagVersionArchived,
     DagVersionIsLatest,
     DagVersionMissing,
     DagVersionNotFound,
     DagVersionNotPublished,
-    BranchGraphError,
+    DisplayNameRequired,
     EmptyGraph,
     Occupancy,
-    ConcurrencyConflict,
 )
 from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.audit_log import TRIGGER, TRIGGER_REJECTED, append_audit
-from app.services.graph import branch_edge_error, is_empty_graph, isolate_operator_node
+from app.services.graph import (
+    branch_edge_error,
+    display_name_error,
+    is_empty_graph,
+    isolate_operator_node,
+)
 from app.services.lifecycle import active_formal_runs, load_attempts, status_value, utcnow
 from app.services.serialization import run_payload
 
@@ -97,6 +103,7 @@ def debug_dag(
         raise EmptyGraph()
     if definition is not None:
         _require_branch_edges(definition)
+        _require_display_names(definition)
     with immediate_transaction() as tx:
         dag = tx.session.get(Dag, dag_id)
         if dag is None:
@@ -131,6 +138,7 @@ def dry_run_dag(
         raise EmptyGraph()
     if definition is not None:
         _require_branch_edges(definition)
+        _require_display_names(definition)
     with immediate_transaction() as tx:
         dag = tx.session.get(Dag, dag_id)
         if dag is None:
@@ -167,6 +175,8 @@ def try_run_node(
         dag = tx.session.get(Dag, dag_id)
         if dag is None:
             raise DagNotFound(dag_id)
+        if definition is not None and dag_version_id is None:
+            _require_display_names(definition)
         graph, source_id = _try_source(tx.session, dag.id, definition, dag_version_id)
         isolated = isolate_operator_node(graph, node_id)
         version = append_version(tx.session, dag.id, isolated, published=False)
@@ -187,6 +197,12 @@ def _require_branch_edges(definition: object) -> None:
     problem = branch_edge_error(definition)
     if problem:
         raise BranchGraphError(problem)
+
+
+def _require_display_names(definition: object) -> None:
+    problem = display_name_error(definition)
+    if problem:
+        raise DisplayNameRequired(problem)
 
 
 def append_version(

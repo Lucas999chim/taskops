@@ -98,6 +98,14 @@ class BranchGraphError(Exception):
         super().__init__(detail)
 
 
+class DisplayNameRequired(Exception):
+    """A node was saved without a display name."""
+
+    def __init__(self, detail: str) -> None:
+        self.detail = detail
+        super().__init__(detail)
+
+
 class StartNodeTryRun(Exception):
     """The start node is not a try-run target."""
 

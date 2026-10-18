@@ -8,13 +8,13 @@ from app.services.job_claim import claim_next_job
 SNAPSHOT = {
     "nodes": [
         {
-            "id": "extract",
+            "id": "extract", "display_name": "extract",
             "operator": "bash",
             "config": {"command": "echo v1"},
             "position": {"x": 80, "y": 80},
         },
         {
-            "id": "load",
+            "id": "load", "display_name": "load",
             "operator": "bash",
             "config": {"command": "echo down"},
             "position": {"x": 300, "y": 80},
@@ -26,7 +26,7 @@ SNAPSHOT = {
 LATER = {
     "nodes": [
         {
-            "id": "extract",
+            "id": "extract", "display_name": "extract",
             "operator": "bash",
             "config": {"command": "echo v2"},
             "position": {"x": 80, "y": 80},

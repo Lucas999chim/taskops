@@ -13,7 +13,7 @@ from app.services.lifecycle import utcnow
 from app.worker import poll_once
 
 BASH = {
-    "nodes": [{"id": "n", "operator": "bash", "config": {"command": "true"}}],
+    "nodes": [{"id": "n", "display_name": "n", "operator": "bash", "config": {"command": "true"}}],
     "edges": [],
 }
 
@@ -37,8 +37,8 @@ def _dag(client, name: str, *, concurrency: int = 1) -> int:
 
 def test_empty_shapes():
     assert is_empty_graph({"nodes": [], "edges": []}) is True
-    assert is_empty_graph({"nodes": [{"id": "start", "operator": "start"}], "edges": []}) is True
-    assert is_empty_graph({"nodes": [{"id": "a"}], "edges": []}) is False
+    assert is_empty_graph({"nodes": [{"id": "start", "display_name": "start", "operator": "start"}], "edges": []}) is True
+    assert is_empty_graph({"nodes": [{"id": "a", "display_name": "a"}], "edges": []}) is False
     assert is_empty_graph(BASH) is False
 
 
@@ -112,9 +112,9 @@ def test_start_node_runs_before_downstream(client, tmp_path):
     dag_id = _dag(client, "begun")
     definition = {
         "nodes": [
-            {"id": "work", "operator": "bash", "config": {"command": f"echo ran > {marker}"}},
-            {"id": "start", "operator": "start", "config": {}},
-            {"id": "side", "operator": "bash", "config": {"command": f"echo side > {side}"}},
+            {"id": "work", "display_name": "work", "operator": "bash", "config": {"command": f"echo ran > {marker}"}},
+            {"id": "start", "display_name": "start", "operator": "start", "config": {}},
+            {"id": "side", "display_name": "side", "operator": "bash", "config": {"command": f"echo side > {side}"}},
         ],
         "edges": [{"source": "start", "target": "work"}],
     }

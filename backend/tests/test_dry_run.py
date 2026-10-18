@@ -50,7 +50,7 @@ def _archive(version_id: int) -> None:
 
 def _bash(command: str, node_id: str = "work") -> dict:
     return {
-        "nodes": [{"id": node_id, "operator": "bash", "config": {"command": command}}],
+        "nodes": [{"id": node_id, "display_name": node_id, "operator": "bash", "config": {"command": command}}],
         "edges": [],
     }
 
@@ -131,15 +131,15 @@ def test_dry_run_checks_graph_and_connections_without_side_effects(client, tmp_p
     dag_id = _dag(client, "checked")
     definition = {
         "nodes": [
-            {"id": "start", "operator": "start", "config": {}},
+            {"id": "start", "display_name": "start", "operator": "start", "config": {}},
             {
-                "id": "sh",
+                "id": "sh", "display_name": "sh",
                 "operator": "bash",
                 "pass_output_to_downstream": True,
                 "config": {"command": f"echo hi > {bash_marker}"},
             },
             {
-                "id": "py",
+                "id": "py", "display_name": "py",
                 "operator": "python",
                 "config": {
                     "code": (
@@ -147,19 +147,19 @@ def test_dry_run_checks_graph_and_connections_without_side_effects(client, tmp_p
                     )
                 },
             },
-            {"id": "wait", "operator": "timedelta", "config": {"seconds": 30}},
+            {"id": "wait", "display_name": "wait", "operator": "timedelta", "config": {"seconds": 30}},
             {
-                "id": "remote",
+                "id": "remote", "display_name": "remote",
                 "operator": "ssh",
                 "config": {"host": "jump", "command": "echo pw"},
             },
             {
-                "id": "keyed",
+                "id": "keyed", "display_name": "keyed",
                 "operator": "ssh",
                 "config": {"host": "keyed", "command": "echo key"},
             },
             {
-                "id": "sql",
+                "id": "sql", "display_name": "sql",
                 "operator": "sql_execute",
                 "config": {
                     "data_source": "warehouse",
@@ -274,7 +274,7 @@ def test_dry_run_version_choice_matches_debug(client, tmp_path, monkeypatch):
     empty_dag = _dag(client, "blank")
     empty = client.post(
         f"/dags/{empty_dag}/dry-run",
-        json={"definition": {"nodes": [{"id": "start", "operator": "start"}], "edges": []}},
+        json={"definition": {"nodes": [{"id": "start", "display_name": "start", "operator": "start"}], "edges": []}},
     )
     assert empty.status_code == 400
     assert empty.json()["detail"] == "empty graph"
@@ -380,7 +380,7 @@ def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch):
             {
                 "nodes": [
                     {
-                        "id": "work",
+                        "id": "work", "display_name": "work",
                         "operator": "bash",
                         "config": {"command": "true", "cwd": "/no/such/dry-run-dir"},
                     }
@@ -393,7 +393,7 @@ def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch):
             {
                 "nodes": [
                     {
-                        "id": "work",
+                        "id": "work", "display_name": "work",
                         "operator": "python",
                         "config": {"code": "print(1)\n", "path": "script.py"},
                     }
@@ -404,7 +404,7 @@ def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch):
         ),
         (
             {
-                "nodes": [{"id": "work", "operator": "timedelta", "config": {"seconds": -1}}],
+                "nodes": [{"id": "work", "display_name": "work", "operator": "timedelta", "config": {"seconds": -1}}],
                 "edges": [],
             },
             "timedelta: seconds must be a number >= 0",
@@ -412,7 +412,7 @@ def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch):
         (
             {
                 "nodes": [
-                    {"id": "work", "operator": "ssh", "config": {"host": "missing", "command": "true"}}
+                    {"id": "work", "display_name": "work", "operator": "ssh", "config": {"host": "missing", "command": "true"}}
                 ],
                 "edges": [],
             },
@@ -421,7 +421,7 @@ def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch):
         (
             {
                 "nodes": [
-                    {"id": "work", "operator": "ssh", "config": {"host": "bare", "command": "true"}}
+                    {"id": "work", "display_name": "work", "operator": "ssh", "config": {"host": "bare", "command": "true"}}
                 ],
                 "edges": [],
             },
@@ -431,7 +431,7 @@ def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch):
             {
                 "nodes": [
                     {
-                        "id": "work",
+                        "id": "work", "display_name": "work",
                         "operator": "sql_execute",
                         "config": {"data_source": "missing", "sql": "SELECT 1"},
                     }
@@ -444,7 +444,7 @@ def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch):
             {
                 "nodes": [
                     {
-                        "id": "work",
+                        "id": "work", "display_name": "work",
                         "operator": "sql_execute",
                         "config": {"data_source": "remote-db", "sql": "SELECT 1"},
                     }
@@ -457,7 +457,7 @@ def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch):
             {
                 "nodes": [
                     {
-                        "id": "work",
+                        "id": "work", "display_name": "work",
                         "operator": "sql_execute",
                         "config": {"data_source": "broken", "sql": "SELECT 1"},
                     }
@@ -469,7 +469,7 @@ def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch):
         (
             {
                 "nodes": [
-                    {"id": "work", "operator": "bash", "config": {"command": "echo {{ xcom.other.token }}"}}
+                    {"id": "work", "display_name": "work", "operator": "bash", "config": {"command": "echo {{ xcom.other.token }}"}}
                 ],
                 "edges": [],
             },
@@ -477,7 +477,7 @@ def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch):
         ),
         (
             {
-                "nodes": [{"id": "work", "operator": "nope", "config": {}}],
+                "nodes": [{"id": "work", "display_name": "work", "operator": "nope", "config": {}}],
                 "edges": [],
             },
             "operator 'nope' is not executed in this slice",
@@ -485,8 +485,8 @@ def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch):
         (
             {
                 "nodes": [
-                    {"id": "a", "operator": "bash", "config": {"command": "true"}},
-                    {"id": "b", "operator": "bash", "config": {"command": "true"}},
+                    {"id": "a", "display_name": "a", "operator": "bash", "config": {"command": "true"}},
+                    {"id": "b", "display_name": "b", "operator": "bash", "config": {"command": "true"}},
                 ],
                 "edges": [
                     {"source": "a", "target": "b"},

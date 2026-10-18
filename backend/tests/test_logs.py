@@ -28,7 +28,7 @@ def _attempt(client) -> tuple[int, int, int]:
         f"/dags/{dag_id}/versions",
         json={
             "definition": {
-                "nodes": [{"id": "n", "operator": "bash", "config": {"command": "true"}}],
+                "nodes": [{"id": "n", "display_name": "n", "operator": "bash", "config": {"command": "true"}}],
                 "edges": [],
             }
         },
