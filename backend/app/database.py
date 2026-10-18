@@ -199,6 +199,7 @@ def init_db() -> None:
             _ensure_run_scheduled(connection)
             _ensure_dag_concurrency(connection)
             _ensure_dag_schedule(connection)
+            _ensure_dag_draft(connection)
             connection.execute(text(_AUDIT_UPDATE_TRIGGER))
             _ensure_audit_purge_guard(connection)
             connection.execute(text(_ATTEMPT_GUARD_SQL))
@@ -361,6 +362,14 @@ def _ensure_run_dry_run(connection: Connection) -> None:
     if columns is None or "dry_run" in columns:
         return
     connection.execute(text("ALTER TABLE runs ADD COLUMN dry_run BOOLEAN NOT NULL DEFAULT 0"))
+
+
+def _ensure_dag_draft(connection: Connection) -> None:
+    """Add ``dags.draft_definition`` on databases created before saved drafts."""
+    columns = _table_columns(connection, "dags")
+    if columns is None or "draft_definition" in columns:
+        return
+    connection.execute(text("ALTER TABLE dags ADD COLUMN draft_definition JSON"))
 
 
 def _ensure_dag_schedule(connection: Connection) -> None:
