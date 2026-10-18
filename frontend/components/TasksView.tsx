@@ -5,7 +5,7 @@ import { FollowUp } from "@/components/FollowUp";
 import { PageHeader } from "@/components/PageHeader";
 import { formatScheduleTime } from "@/components/ScheduleSettings";
 import { useSession } from "@/components/SessionGate";
-import { StatusTag } from "@/components/StatusTag";
+import { TaskDescriptionText } from "@/components/TaskDescriptionText";
 import { useTriggerRun } from "@/components/TriggerRunModal";
 import { apiFetch } from "@/lib/api";
 import { canConfigure, canTrigger } from "@/lib/session";
@@ -31,6 +31,7 @@ type TaskRow = {
   schedule_timezone?: string | null;
   schedule_next_run_at?: string | null;
   updated_at: string | null;
+  description: string | null;
   latest_run: RunSummary | null;
 };
 
@@ -173,15 +174,15 @@ export function TasksView() {
       ),
     },
     {
+      title: "Description",
+      dataIndex: "description",
+      width: 280,
+      render: (value: string | null) => <TaskDescriptionText text={value ?? ""} maxWidth={260} />,
+    },
+    {
       title: "Concurrency",
       dataIndex: "concurrency",
       width: 120,
-    },
-    {
-      title: "Status",
-      dataIndex: "latest_run",
-      render: (latest: RunSummary | null) =>
-        latest ? <StatusTag status={latest.status} /> : "—",
     },
     {
       title: "Latest run",

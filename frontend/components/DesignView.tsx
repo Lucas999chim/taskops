@@ -6,7 +6,7 @@ import { addEdge, useEdgesState, useNodesState, type Connection, type Edge } fro
 import { Alert, App, Breadcrumb, Button, Popconfirm, Select, Tag, Typography } from "antd";
 import Link from "next/link";
 import { CanvasRunBanner, CanvasRunProvider, useCanvasRun } from "@/components/CanvasRunWatch";
-import { DesignCanvas, type CanvasHint } from "@/components/DesignCanvas";
+import { DesignCanvas, type CanvasHint, type NodeFocus } from "@/components/DesignCanvas";
 import { DesignLeaveGuard } from "@/components/DesignLeaveGuard";
 import { Forbidden } from "@/components/Forbidden";
 import { OperatorConfigForm } from "@/components/OperatorConfigForm";
@@ -74,6 +74,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [trying, setTrying] = useState(false);
   const [archivingId, setArchivingId] = useState<number | null>(null);
   const [fitToken, setFitToken] = useState(0);
+  const [nodeFocus, setNodeFocus] = useState<NodeFocus | null>(null);
   const [publishNotice, setPublishNotice] = useState<number | null | false>(false);
   const [watched, setWatched] = useState<{ dagId: string; runId: number } | null>(null);
   const watchedRunId = watched?.dagId === dagId ? watched.runId : null;
@@ -171,6 +172,7 @@ export function DesignView({ dagId }: { dagId: string }) {
     node.id = id;
     setNodes((current) => [...current, node]);
     setSelectedId(id);
+    setNodeFocus((current) => ({ id, seq: (current?.seq ?? 0) + 1 }));
   }
 
   function onConnect(connection: Connection) {
@@ -654,6 +656,7 @@ export function DesignView({ dagId }: { dagId: string }) {
                   onConnect={onConnect}
                   onSelect={setSelectedId}
                   fitToken={fitToken}
+                  nodeFocus={nodeFocus}
                   hint={canvasHint}
                   readOnly={archivedView}
                 />
