@@ -218,10 +218,6 @@ export function DesignView({ dagId }: { dagId: string }) {
       message.error("This version is archived and cannot be selected");
       return;
     }
-    if (onCanvas && nodes.every((node) => node.data.operator === "start")) {
-      message.warning("There are no operator nodes yet, so this cannot be debugged");
-      return;
-    }
     if (onCanvas) {
       const problem = publishError(nodes, edges);
       if (problem) {
@@ -262,10 +258,6 @@ export function DesignView({ dagId }: { dagId: string }) {
     const targetId = liveVersionId(versions, versionChoice);
     if (!onCanvas && targetId === null) {
       message.error("This version is archived and cannot be selected");
-      return;
-    }
-    if (onCanvas && nodes.every((node) => node.data.operator === "start")) {
-      message.warning("There are no operator nodes yet, so this cannot be dry-run");
       return;
     }
     if (onCanvas) {
@@ -502,7 +494,7 @@ export function DesignView({ dagId }: { dagId: string }) {
                   label: versionMenuLabel(row),
                   disabled: dirty || row.archived === true,
                 })),
-                { value: CANVAS_VERSION, label: "Current canvas" },
+                { value: CANVAS_VERSION, label: "Draft" },
               ]}
             />
             {dirty ? <Tag>Unsaved</Tag> : null}
@@ -521,10 +513,10 @@ export function DesignView({ dagId }: { dagId: string }) {
               </Popconfirm>
             ) : null}
             <Button loading={debugging} onClick={() => void debugRun()}>
-              {chosenVersion ? "Debug" : "Debug canvas"}
+              Debug
             </Button>
             <Button loading={drying} onClick={() => void dryRun()}>
-              {chosenVersion ? "Dry-run" : "Dry-run canvas"}
+              Dry-run
             </Button>
             <Button type="primary" loading={publishing} onClick={() => void publish()}>
               Publish version
