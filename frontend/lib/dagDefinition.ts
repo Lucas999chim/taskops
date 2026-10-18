@@ -165,7 +165,7 @@ export function serializeDefinition(definition: DagDefinition): DagDefinition {
 }
 
 export function definitionError(definition: DagDefinition): string | null {
-  if (!definition.nodes.some((node) => node.operator !== START_OPERATOR)) {
+  if (definition.nodes.length === 0) {
     return "An empty graph cannot be published";
   }
   const ids = definition.nodes.map((node) => node.id);

@@ -58,6 +58,7 @@ from app.schemas import (
     DagCreate,
     DagUpdate,
     DagVersionCreate,
+    DraftWrite,
     DebugCreate,
     DryRunCreate,
     TryRunCreate,
@@ -305,6 +306,33 @@ def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(
         .order_by(DagVersion.version.desc())
     ).all()
     return [version_payload(row) for row in rows]
+
+
+@router.get("/dags/{dag_id}/draft")
+def get_dag_draft(dag_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+    """The saved canvas draft, or null when none has been saved."""
+    require(request, "write_tasks")
+    dag = session.get(Dag, dag_id)
+    if dag is None:
+        raise HTTPException(status_code=404, detail="dag not found")
+    return {"definition": dag.draft_definition}
+
+
+@router.put("/dags/{dag_id}/draft")
+def put_dag_draft(
+    dag_id: int,
+    body: DraftWrite,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    """Store the canvas without publishing a version."""
+    require(request, "write_tasks")
+    dag = session.get(Dag, dag_id)
+    if dag is None:
+        raise HTTPException(status_code=404, detail="dag not found")
+    dag.draft_definition = body.definition
+    session.flush()
+    return {"definition": dag.draft_definition}
 
 
 @router.post("/dags/{dag_id}/versions", status_code=201)

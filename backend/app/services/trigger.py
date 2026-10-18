@@ -12,10 +12,12 @@ no ``SELECT FOR UPDATE``; the immediate transaction is the write lock.
 
 from __future__ import annotations
 
+import logging
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.database import immediate_transaction
+from app.database import get_session_factory, immediate_transaction
 from app.errors import (
     BranchGraphError,
     ConcurrencyConflict,
@@ -28,20 +30,25 @@ from app.errors import (
     DisplayNameRequired,
     EmptyGraph,
     Occupancy,
+    RunNotFound,
 )
 from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.audit_log import TRIGGER, TRIGGER_REJECTED, append_audit
+from app.services.execution import execute_claimed_run
 from app.services.graph import (
     branch_edge_error,
     display_name_error,
     is_empty_graph,
     isolate_operator_node,
 )
+from app.services.job_claim import claim_queued_run
 from app.services.lifecycle import active_formal_runs, load_attempts, status_value, utcnow
 from app.services.serialization import run_payload
+
+logger = logging.getLogger("task_orchestrator.api")
 
 
 def trigger_locked_run(
@@ -93,11 +100,12 @@ def debug_dag(
     definition: dict | None = None,
     dag_version_id: int | None = None,
 ) -> dict:
-    """Queue a debug run without publishing.
+    """Create a debug run and execute it in this request.
 
     An explicit ``dag_version_id`` runs that stored version. Otherwise a
     ``definition`` is snapshotted unpublished. With neither, the latest
     published non-archived version is used. An empty graph does not insert a run.
+    The run is not left queued for the worker poll. Formal trigger still is.
     """
     if dag_version_id is None and definition is not None and is_empty_graph(definition):
         raise EmptyGraph()
@@ -116,8 +124,9 @@ def debug_dag(
             triggered_by,
             debug=True,
         )
+        run_id = int(payload["id"])
         tx.commit()
-        return payload
+    return _execute_on_demand(run_id)
 
 
 def dry_run_dag(
@@ -127,7 +136,7 @@ def dry_run_dag(
     definition: dict | None = None,
     dag_version_id: int | None = None,
 ) -> dict:
-    """Queue a dry-run without publishing. The worker checks the graph and does not execute operators.
+    """Create a dry-run and execute it in this request. Operators are not started.
 
     Version choice matches debug: an explicit ``dag_version_id``, otherwise a
     ``definition`` snapshot, otherwise the latest published non-archived
@@ -152,8 +161,9 @@ def dry_run_dag(
             debug=True,
             dry_run=True,
         )
+        run_id = int(payload["id"])
         tx.commit()
-        return payload
+    return _execute_on_demand(run_id)
 
 
 def try_run_node(
@@ -383,6 +393,27 @@ def _latest_selectable(
         if not is_empty_graph(row.definition):
             return row
     return None
+
+
+def _execute_on_demand(run_id: int) -> dict:
+    """Claim this debug or dry-run and execute it before the response returns."""
+    claimed = claim_queued_run(run_id)
+    if claimed is not None:
+        try:
+            execute_claimed_run(claimed)
+        except Exception:
+            logger.exception("on-demand execution failed for run %s", run_id)
+    return _reload_run_payload(run_id)
+
+
+def _reload_run_payload(run_id: int) -> dict:
+    with get_session_factory()() as session:
+        run = session.get(Run, run_id)
+        if run is None:
+            raise RunNotFound(run_id)
+        version = session.get(DagVersion, run.dag_version_id)
+        definition = version.definition if version is not None else None
+        return run_payload(run, load_attempts(session, run.id), definition)
 
 
 def _queue_run(

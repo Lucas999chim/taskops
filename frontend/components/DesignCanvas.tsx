@@ -34,6 +34,7 @@ type CanvasProps = {
   onInspect?: (nodeId: string) => void;
   fitToken: number;
   hint?: CanvasHint | null;
+  readOnly?: boolean;
 };
 
 export function DesignCanvas(props: CanvasProps) {
@@ -54,6 +55,7 @@ function CanvasInner({
   onInspect,
   fitToken,
   hint,
+  readOnly = false,
 }: CanvasProps) {
   const flow = useReactFlow();
 
@@ -69,9 +71,19 @@ function CanvasInner({
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}
-      onNodesChange={onNodesChange}
-      onEdgesChange={onEdgesChange}
-      onConnect={onConnect}
+      nodesDraggable={!readOnly}
+      nodesConnectable={!readOnly}
+      onNodesChange={
+        readOnly
+          ? (changes) => onNodesChange(changes.filter((change) => change.type === "select"))
+          : onNodesChange
+      }
+      onEdgesChange={
+        readOnly
+          ? (changes) => onEdgesChange(changes.filter((change) => change.type === "select"))
+          : onEdgesChange
+      }
+      onConnect={readOnly ? () => undefined : onConnect}
       onNodeClick={(event, node) => {
         onSelect(node.id);
         const target = event.target;
@@ -82,7 +94,7 @@ function CanvasInner({
       isValidConnection={(connection) =>
         canConnect(nodes, edges, connection.source, connection.target, connection.sourceHandle)
       }
-      deleteKeyCode={["Backspace", "Delete"]}
+      deleteKeyCode={readOnly ? null : ["Backspace", "Delete"]}
       fitView
       proOptions={{ hideAttribution: false }}
     >

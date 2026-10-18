@@ -1,8 +1,10 @@
 """Shape checks for publish, debug, try-run, dry-run, and execution.
 
 ``start`` is not an operator. A start node succeeds immediately so a run can
-begin there. A definition with no other nodes is an empty graph. Try-run
-keeps one operator node and drops every edge. The start node is refused.
+begin there. A start node with no downstream is still a graph: the run
+finishes success and that node stays on the snapshot. A definition with no
+nodes is an empty graph. Try-run keeps one operator node and drops every
+edge. The start node is refused.
 
 A ``branch`` node publishes with exactly two outgoing edges, labeled ``true``
 and ``false``. Execution walks only the label selected by that node.
@@ -43,7 +45,10 @@ def display_name_error(definition: object) -> str | None:
 
 
 def is_empty_graph(definition: object) -> bool:
-    """True when nothing but start nodes would run."""
+    """True when the definition has no identifiable node.
+
+    A start node counts. A run of only that node succeeds, even with no edges.
+    """
     if not isinstance(definition, dict):
         return True
     raw = definition.get("nodes")
@@ -53,11 +58,8 @@ def is_empty_graph(definition: object) -> bool:
         if not isinstance(node, dict):
             continue
         node_id = node.get("id")
-        if not isinstance(node_id, str) or node_id == "":
-            continue
-        if node.get("operator") == START_OPERATOR:
-            continue
-        return False
+        if isinstance(node_id, str) and node_id != "":
+            return False
     return True
 
 

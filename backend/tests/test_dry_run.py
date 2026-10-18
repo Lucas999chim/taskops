@@ -10,8 +10,6 @@ from app.database import get_session_factory
 from app.models.dag_version import DagVersion
 from app.models.data_source import DataSource
 from app.services.ldap_auth import set_directory
-from app.worker import poll_once
-
 
 class FakeDirectory:
     def __init__(self, users: dict[str, tuple[str, list[str]]]) -> None:
@@ -58,7 +56,7 @@ def _bash(command: str, node_id: str = "work") -> dict:
 def _dry(client, dag_id: int, body: dict) -> dict:
     response = client.post(f"/dags/{dag_id}/dry-run", json=body)
     assert response.status_code == 201, response.text
-    assert poll_once() == response.json()["id"]
+    assert response.json()["status"] != "queued"
     return response.json()
 
 
@@ -274,7 +272,7 @@ def test_dry_run_version_choice_matches_debug(client, tmp_path, monkeypatch):
     empty_dag = _dag(client, "blank")
     empty = client.post(
         f"/dags/{empty_dag}/dry-run",
-        json={"definition": {"nodes": [{"id": "start", "display_name": "start", "operator": "start"}], "edges": []}},
+        json={"definition": {"nodes": [], "edges": []}},
     )
     assert empty.status_code == 400
     assert empty.json()["detail"] == "empty graph"

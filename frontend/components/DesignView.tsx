@@ -1,9 +1,9 @@
 "use client";
 
 import { apiFetch } from "@/lib/api";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { addEdge, useEdgesState, useNodesState, type Connection, type Edge } from "@xyflow/react";
-import { Alert, App, Breadcrumb, Button, Popconfirm, Popover, Select, Tag, Typography } from "antd";
+import { Alert, App, Breadcrumb, Button, Popconfirm, Select, Tag, Typography } from "antd";
 import Link from "next/link";
 import { CanvasRunBanner, CanvasRunProvider, useCanvasRun } from "@/components/CanvasRunWatch";
 import { DesignCanvas, type CanvasHint } from "@/components/DesignCanvas";
@@ -57,6 +57,10 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [versions, setVersions] = useState<VersionRow[]>([]);
   const [version, setVersion] = useState<number | null>(null);
   const [versionChoice, setVersionChoice] = useState<VersionChoice>(CANVAS_VERSION);
+  const versionChoiceRef = useRef<VersionChoice>(versionChoice);
+  useEffect(() => {
+    versionChoiceRef.current = versionChoice;
+  }, [versionChoice]);
   const [nodes, setNodes, onNodesChange] = useNodesState<OperatorFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [savedSignature, setSavedSignature] = useState(() => canvasSignature([], []));
@@ -64,6 +68,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
   const [debugging, setDebugging] = useState(false);
   const [drying, setDrying] = useState(false);
   const [trying, setTrying] = useState(false);
@@ -73,22 +78,37 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [watched, setWatched] = useState<{ dagId: string; runId: number } | null>(null);
   const watchedRunId = watched?.dagId === dagId ? watched.runId : null;
 
+  const applyDefinition = useCallback((definition: unknown) => {
+    const flow = flowFromDefinition(definition);
+    setSavedSignature(canvasSignature(flow.nodes, flow.edges));
+    setNodes(flow.nodes);
+    setEdges(flow.edges);
+    setSelectedId(null);
+    setFitToken((value) => value + 1);
+  }, [setEdges, setNodes]);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [taskResponse, versionResponse] = await Promise.all([
+      const [taskResponse, versionResponse, draftResponse] = await Promise.all([
         apiFetch(`/dags/${dagId}`),
         apiFetch(`/dags/${dagId}/versions`),
+        apiFetch(`/dags/${dagId}/draft`),
       ]);
       const taskBody: unknown = await taskResponse.json().catch(() => null);
       const versionBody: unknown = await versionResponse.json().catch(() => null);
+      const draftBody: unknown = await draftResponse.json().catch(() => null);
       if (!taskResponse.ok) {
         setError(explain(taskBody, taskResponse.status));
         return;
       }
       if (!versionResponse.ok) {
         setError(explain(versionBody, versionResponse.status));
+        return;
+      }
+      if (!draftResponse.ok) {
+        setError(explain(draftBody, draftResponse.status));
         return;
       }
       if (taskBody && typeof taskBody === "object" && "name" in taskBody && typeof taskBody.name === "string") {
@@ -100,21 +120,22 @@ export function DesignView({ dagId }: { dagId: string }) {
         return;
       }
       const latest = latestLiveVersion(rows);
-      const flow = flowFromDefinition(latest?.definition);
+      const draft = parseDraftDefinition(draftBody);
       setVersions(rows);
       setVersion(latest ? latest.version : null);
-      setVersionChoice(latest ? latest.id : CANVAS_VERSION);
-      setSavedSignature(canvasSignature(flow.nodes, flow.edges));
-      setNodes(flow.nodes);
-      setEdges(flow.edges);
-      setSelectedId(null);
-      setFitToken((value) => value + 1);
+      if (draft) {
+        setVersionChoice(CANVAS_VERSION);
+        applyDefinition(draft);
+      } else {
+        setVersionChoice(latest ? latest.id : CANVAS_VERSION);
+        applyDefinition(latest?.definition);
+      }
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setLoading(false);
     }
-  }, [dagId, setEdges, setNodes]);
+  }, [applyDefinition, dagId]);
 
   useEffect(() => {
     if (!allowed) return;
@@ -137,7 +158,13 @@ export function DesignView({ dagId }: { dagId: string }) {
     });
   }, [selectedId, setNodes]);
 
+  function viewingArchived(): boolean {
+    if (versionChoice === CANVAS_VERSION) return false;
+    return versions.some((row) => row.id === versionChoice && row.archived === true);
+  }
+
   function addOperator(operator: OperatorName) {
+    if (viewingArchived()) return;
     const id = nextNodeId(nodes);
     const index = Number(id.slice(1));
     const node = freshNode(operator, Number.isFinite(index) ? index : nodes.length + 1);
@@ -147,6 +174,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   function onConnect(connection: Connection) {
+    if (viewingArchived()) return;
     if (!connection.source || !connection.target) return;
     const sourceNode = nodes.find((node) => node.id === connection.source);
     const handle = connection.sourceHandle;
@@ -168,7 +196,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   function updateSelected(config: OperatorConfig, passOutput: boolean) {
-    if (!selectedId) return;
+    if (viewingArchived() || !selectedId) return;
     setNodes((current) =>
       current.map((node) =>
         node.id === selectedId ? { ...node, data: { ...node.data, config, passOutput } } : node,
@@ -177,7 +205,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   function updateDisplayName(displayName: string) {
-    if (!selectedId) return;
+    if (viewingArchived() || !selectedId) return;
     setNodes((current) =>
       current.map((node) =>
         node.id === selectedId ? { ...node, data: { ...node.data, displayName } } : node,
@@ -186,7 +214,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   function updateDescription(description: string) {
-    if (!selectedId) return;
+    if (viewingArchived() || !selectedId) return;
     setNodes((current) =>
       current.map((node) =>
         node.id === selectedId ? { ...node, data: { ...node.data, description } } : node,
@@ -195,7 +223,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   function deleteSelected() {
-    if (!selectedId) return;
+    if (viewingArchived() || !selectedId) return;
     if (nodes.some((node) => node.id === selectedId && node.data.operator === "start")) return;
     const id = selectedId;
     setNodes((current) => current.filter((node) => node.id !== id));
@@ -208,10 +236,6 @@ export function DesignView({ dagId }: { dagId: string }) {
     const targetId = liveVersionId(versions, versionChoice);
     if (!onCanvas && targetId === null) {
       message.error("This version is archived and cannot be selected");
-      return;
-    }
-    if (onCanvas && nodes.every((node) => node.data.operator === "start")) {
-      message.warning("There are no operator nodes yet, so this cannot be debugged");
       return;
     }
     if (onCanvas) {
@@ -254,10 +278,6 @@ export function DesignView({ dagId }: { dagId: string }) {
     const targetId = liveVersionId(versions, versionChoice);
     if (!onCanvas && targetId === null) {
       message.error("This version is archived and cannot be selected");
-      return;
-    }
-    if (onCanvas && nodes.every((node) => node.data.operator === "start")) {
-      message.warning("There are no operator nodes yet, so this cannot be dry-run");
       return;
     }
     if (onCanvas) {
@@ -368,11 +388,11 @@ export function DesignView({ dagId }: { dagId: string }) {
       const latest = latestLiveVersion(rows);
       setVersions(rows);
       setVersion(latest ? latest.version : null);
-      setVersionChoice((choice) => {
-        if (choice === CANVAS_VERSION) return choice;
-        if (liveVersionId(rows, choice) !== null) return choice;
-        return latest ? latest.id : CANVAS_VERSION;
-      });
+      const choice = versionChoiceRef.current;
+      if (choice !== CANVAS_VERSION && liveVersionId(rows, choice) === null) {
+        setVersionChoice(latest ? latest.id : CANVAS_VERSION);
+        applyDefinition(latest?.definition);
+      }
       message.success(`Archived v${row.version}`);
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
@@ -381,7 +401,33 @@ export function DesignView({ dagId }: { dagId: string }) {
     }
   }
 
+  async function saveDraft() {
+    if (viewingArchived()) return;
+    setSavingDraft(true);
+    try {
+      const definition = definitionFromFlow(nodes, edges);
+      const response = await apiFetch(`/dags/${dagId}/draft`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ definition }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      setSavedSignature(canvasSignature(nodes, edges));
+      setVersionChoice(CANVAS_VERSION);
+      message.success("Draft saved");
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setSavingDraft(false);
+    }
+  }
+
   async function publish(): Promise<boolean> {
+    if (viewingArchived()) return false;
     const problem = publishError(nodes, edges);
     if (problem) {
       message.error(problem);
@@ -433,10 +479,11 @@ export function DesignView({ dagId }: { dagId: string }) {
   const protectedIds = new Set(
     nodes.filter((node) => node.data.operator === "start").map((node) => node.id),
   );
-  const latestVersionNumber = latestLiveVersion(versions)?.version ?? 0;
-  const olderVersions = versions.filter(
-    (row) => row.archived === true || row.version < latestVersionNumber,
-  );
+  const archivedView =
+    !runsCanvas && versions.some((row) => row.id === versionChoice && row.archived === true);
+  const latestLive = latestLiveVersion(versions);
+  const archiveTarget =
+    chosenVersion && latestLive && chosenVersion.id !== latestLive.id ? chosenVersion : null;
   const canvasHint = !loading && workCount === 0 ? EMPTY_CANVAS_HINT : null;
 
   if (ready && !allowed) return <Forbidden />;
@@ -473,88 +520,66 @@ export function DesignView({ dagId }: { dagId: string }) {
         description={designDescription(loading, version, error !== null, dirty)}
         extra={
           <div className="design-toolbar">
-            <span className="design-target-label">Debug target</span>
+            <span className="design-target-label">Version</span>
             <Select<VersionChoice>
-              aria-label="Debug target"
+              aria-label="Version"
               style={{ width: 208 }}
               value={runsCanvas ? CANVAS_VERSION : versionChoice}
               onChange={(value) => {
                 if (dirty && value !== CANVAS_VERSION) return;
-                if (typeof value === "number" && versions.some((row) => row.id === value && row.archived)) {
+                if (value === CANVAS_VERSION) {
+                  setVersionChoice(CANVAS_VERSION);
                   return;
                 }
-                setVersionChoice(value);
+                const row = versions.find((item) => item.id === value);
+                if (!row) return;
+                setVersionChoice(row.id);
+                applyDefinition(row.definition);
               }}
               options={[
                 ...versions.map((row) => ({
                   value: row.id,
                   label: versionMenuLabel(row),
-                  disabled: dirty || row.archived === true,
+                  disabled: dirty,
                 })),
-                { value: CANVAS_VERSION, label: "Current canvas" },
+                { value: CANVAS_VERSION, label: "Draft" },
               ]}
             />
             {dirty ? <Tag>Unsaved</Tag> : null}
-            {olderVersions.length > 0 ? (
-              <Popover
-                trigger="click"
-                placement="bottomRight"
-                title="Older versions"
-                content={
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 180 }}>
-                    {olderVersions.map((row) => (
-                      <div
-                        key={row.id}
-                        aria-disabled={row.archived || undefined}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: 12,
-                          color: row.archived ? "#9CA3AF" : undefined,
-                        }}
-                      >
-                        <span>{`v${row.version}`}</span>
-                        {row.archived ? (
-                          <Typography.Text type="secondary">Archived</Typography.Text>
-                        ) : (
-                          <Popconfirm
-                            title={`Archive v${row.version}`}
-                            description="After archive, this version stays in the list as read-only and cannot be selected to run. Existing runs can still be viewed, and archive cannot be undone."
-                            okText="Archive"
-                            cancelText="Cancel"
-                            okButtonProps={{ danger: true }}
-                            onConfirm={() => archiveVersion(row)}
-                          >
-                            <Button
-                              type="link"
-                              size="small"
-                              danger
-                              loading={archivingId === row.id}
-                              style={{ paddingInline: 0 }}
-                            >
-                              Archive
-                            </Button>
-                          </Popconfirm>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                }
-              >
-                <Button>Older versions</Button>
-              </Popover>
+            {dirty && !archivedView ? (
+              <Button loading={savingDraft} onClick={() => void saveDraft()}>
+                Save draft
+              </Button>
             ) : null}
-            <Button onClick={() => requestNavigate(`/tasks/${dagId}#settings`)}>Settings</Button>
-            <Button loading={debugging} onClick={() => void debugRun()}>
-              {chosenVersion ? `Debug v${chosenVersion.version}` : "Debug canvas"}
-            </Button>
-            <Button loading={drying} onClick={() => void dryRun()}>
-              {chosenVersion ? `Dry-run v${chosenVersion.version}` : "Dry-run canvas"}
-            </Button>
-            <Button type="primary" loading={publishing} onClick={() => void publish()}>
-              Publish version
-            </Button>
+            {archiveTarget ? (
+              <Popconfirm
+                title={`Archive v${archiveTarget.version}`}
+                description="After archive, this version stays in the list as read-only and cannot be selected to run. Existing runs can still be viewed, and archive cannot be undone."
+                okText="Archive"
+                cancelText="Cancel"
+                okButtonProps={{ danger: true }}
+                onConfirm={() => archiveVersion(archiveTarget)}
+              >
+                <Button danger loading={archivingId === archiveTarget.id}>
+                  Archive
+                </Button>
+              </Popconfirm>
+            ) : null}
+            {archivedView ? null : (
+              <Button loading={debugging} onClick={() => void debugRun()}>
+                Debug
+              </Button>
+            )}
+            {archivedView ? null : (
+              <Button loading={drying} onClick={() => void dryRun()}>
+                Dry-run
+              </Button>
+            )}
+            {archivedView ? null : (
+              <Button type="primary" loading={publishing} onClick={() => void publish()}>
+                Publish version
+              </Button>
+            )}
           </div>
         }
       />
@@ -594,7 +619,12 @@ export function DesignView({ dagId }: { dagId: string }) {
               Add
             </Typography.Text>
             {OPERATORS.map((operator) => (
-              <Button key={operator} size="small" onClick={() => addOperator(operator)}>
+              <Button
+                key={operator}
+                size="small"
+                disabled={archivedView}
+                onClick={() => addOperator(operator)}
+              >
                 {operatorLabel(operator)}
               </Button>
             ))}
@@ -625,6 +655,7 @@ export function DesignView({ dagId }: { dagId: string }) {
                   onSelect={setSelectedId}
                   fitToken={fitToken}
                   hint={canvasHint}
+                  readOnly={archivedView}
                 />
               </div>
             </div>
@@ -642,22 +673,35 @@ export function DesignView({ dagId }: { dagId: string }) {
             minHeight: 0,
           }}
         >
+          {archivedView ? (
+            <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
+              This archived version is read-only.
+            </Typography.Paragraph>
+          ) : null}
           {selected ? (
-            <OperatorConfigForm
-              key={selected.id}
-              node={selected}
-              nodes={nodes}
-              onChange={updateSelected}
-              onDisplayName={updateDisplayName}
-              onDescription={updateDescription}
-              onDelete={deleteSelected}
-              onTryRun={selected.data.operator === "start" ? undefined : () => void tryRunNode()}
-              trying={trying}
-              tryHint={tryHint}
-            />
+            <div inert={archivedView ? true : undefined}>
+              <OperatorConfigForm
+                key={selected.id}
+                node={selected}
+                nodes={nodes}
+                onChange={updateSelected}
+                onDisplayName={updateDisplayName}
+                onDescription={updateDescription}
+                onDelete={deleteSelected}
+                onTryRun={
+                  archivedView || selected.data.operator === "start"
+                    ? undefined
+                    : () => void tryRunNode()
+                }
+                trying={trying}
+                tryHint={tryHint}
+              />
+            </div>
           ) : (
             <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
-              Select a node to edit its configuration. Add an operator from the row above the canvas.
+              {archivedView
+                ? "Select a node to view its configuration."
+                : "Select a node to edit its configuration. Add an operator from the row above the canvas."}
             </Typography.Paragraph>
           )}
         </aside>
@@ -696,6 +740,13 @@ function designDescription(
 
 function runsCurrentCanvas(dirty: boolean, versionChoice: VersionChoice): boolean {
   return dirty || versionChoice === CANVAS_VERSION;
+}
+
+function parseDraftDefinition(body: unknown): unknown | null {
+  if (!body || typeof body !== "object" || !("definition" in body)) return null;
+  const definition = (body as { definition: unknown }).definition;
+  if (!definition || typeof definition !== "object") return null;
+  return definition;
 }
 
 function parseVersionRows(body: unknown): VersionRow[] | null {
