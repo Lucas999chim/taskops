@@ -521,10 +521,10 @@ export function DesignView({ dagId }: { dagId: string }) {
               </Popconfirm>
             ) : null}
             <Button loading={debugging} onClick={() => void debugRun()}>
-              {chosenVersion ? `Debug v${chosenVersion.version}` : "Debug canvas"}
+              {chosenVersion ? "Debug" : "Debug canvas"}
             </Button>
             <Button loading={drying} onClick={() => void dryRun()}>
-              {chosenVersion ? `Dry-run v${chosenVersion.version}` : "Dry-run canvas"}
+              {chosenVersion ? "Dry-run" : "Dry-run canvas"}
             </Button>
             <Button type="primary" loading={publishing} onClick={() => void publish()}>
               Publish version
