@@ -43,12 +43,12 @@ def test_bash_runs_in_topological_order_and_writes_logs(client, tmp_path):
         {
             "nodes": [
                 {
-                    "id": "first",
+                    "id": "first", "display_name": "first",
                     "operator": "bash",
                     "config": {"command": f"echo first > {marker}"},
                 },
                 {
-                    "id": "second",
+                    "id": "second", "display_name": "second",
                     "operator": "bash",
                     "config": {"command": f"grep -q first {marker} && echo second >> {marker}"},
                 },
@@ -96,7 +96,7 @@ def test_bash_stderr_is_in_the_attempt_log(client):
         {
             "nodes": [
                 {
-                    "id": "only",
+                    "id": "only", "display_name": "only",
                     "operator": "bash",
                     "config": {"command": "echo out; echo err >&2"},
                 }
@@ -122,9 +122,9 @@ def test_bash_failure_cancels_downstream(client, tmp_path):
         "bash-fail",
         {
             "nodes": [
-                {"id": "bad", "operator": "bash", "config": {"command": "echo no >&2; exit 3"}},
+                {"id": "bad", "display_name": "bad", "operator": "bash", "config": {"command": "echo no >&2; exit 3"}},
                 {
-                    "id": "later",
+                    "id": "later", "display_name": "later",
                     "operator": "bash",
                     "config": {"command": f"echo ran > {marker}"},
                 },
@@ -158,12 +158,12 @@ def test_pass_output_true_does_not_forward(client):
             "definition": {
                 "nodes": [
                     {
-                        "id": "up",
+                        "id": "up", "display_name": "up",
                         "operator": "bash",
                         "pass_output_to_downstream": True,
                         "config": {"command": "echo upstream-token-9f3"},
                     },
-                    {"id": "down", "operator": "bash", "config": {"command": "cat"}},
+                    {"id": "down", "display_name": "down", "operator": "bash", "config": {"command": "cat"}},
                 ],
                 "edges": [{"source": "up", "target": "down"}],
             }
@@ -191,14 +191,14 @@ def test_pass_output_false_does_not_publish_xcom(client):
         {
             "nodes": [
                 {
-                    "id": "up",
+                    "id": "up", "display_name": "up",
                     "operator": "bash",
                     "config": {
                         "command": """printf '%s\n' 'XCOM {"token":"secret-token-zz"}'"""
                     },
                 },
                 {
-                    "id": "down",
+                    "id": "down", "display_name": "down",
                     "operator": "bash",
                     "config": {"command": "echo {{ xcom.up.token }}"},
                 },
@@ -228,7 +228,7 @@ def test_pass_output_true_pushes_keys_for_a_direct_child(client):
         {
             "nodes": [
                 {
-                    "id": "up",
+                    "id": "up", "display_name": "up",
                     "operator": "bash",
                     "pass_output_to_downstream": True,
                     "config": {
@@ -236,12 +236,12 @@ def test_pass_output_true_pushes_keys_for_a_direct_child(client):
                     },
                 },
                 {
-                    "id": "down",
+                    "id": "down", "display_name": "down",
                     "operator": "bash",
                     "config": {"command": "echo got-{{ xcom.up.token }}-{{ xcom.up.n }}"},
                 },
                 {
-                    "id": "py",
+                    "id": "py", "display_name": "py",
                     "operator": "python",
                     "config": {"code": "print('py-{{ xcom.up.token }}')"},
                 },
@@ -280,14 +280,14 @@ def test_xcom_value_is_not_copied_into_the_environment(client):
         {
             "nodes": [
                 {
-                    "id": "up",
+                    "id": "up", "display_name": "up",
                     "operator": "bash",
                     "pass_output_to_downstream": True,
                     "config": {
                         "command": """printf '%s\n' 'XCOM {"token":"secret-token-zz"}'"""
                     },
                 },
-                {"id": "down", "operator": "bash", "config": {"command": "env"}},
+                {"id": "down", "display_name": "down", "operator": "bash", "config": {"command": "env"}},
             ],
             "edges": [{"source": "up", "target": "down"}],
         },
@@ -309,13 +309,13 @@ def test_xcom_missing_key_and_invalid_json_fail_the_attempt(client, tmp_path):
         {
             "nodes": [
                 {
-                    "id": "up",
+                    "id": "up", "display_name": "up",
                     "operator": "bash",
                     "pass_output_to_downstream": True,
                     "config": {"command": "echo 'XCOM nope'"},
                 },
                 {
-                    "id": "down",
+                    "id": "down", "display_name": "down",
                     "operator": "bash",
                     "config": {"command": f"echo ran > {marker}"},
                 },
@@ -340,7 +340,7 @@ def test_xcom_missing_key_and_invalid_json_fail_the_attempt(client, tmp_path):
         {
             "nodes": [
                 {
-                    "id": "up",
+                    "id": "up", "display_name": "up",
                     "operator": "bash",
                     "pass_output_to_downstream": True,
                     "config": {
@@ -348,7 +348,7 @@ def test_xcom_missing_key_and_invalid_json_fail_the_attempt(client, tmp_path):
                     },
                 },
                 {
-                    "id": "down",
+                    "id": "down", "display_name": "down",
                     "operator": "bash",
                     "config": {"command": "echo {{ xcom.up.other }}"},
                 },
@@ -371,16 +371,16 @@ def test_xcom_missing_key_and_invalid_json_fail_the_attempt(client, tmp_path):
         {
             "nodes": [
                 {
-                    "id": "up",
+                    "id": "up", "display_name": "up",
                     "operator": "bash",
                     "pass_output_to_downstream": True,
                     "config": {
                         "command": """printf '%s\n' 'XCOM {"token":"secret-token-zz"}'"""
                     },
                 },
-                {"id": "mid", "operator": "bash", "config": {"command": "echo mid"}},
+                {"id": "mid", "display_name": "mid", "operator": "bash", "config": {"command": "echo mid"}},
                 {
-                    "id": "late",
+                    "id": "late", "display_name": "late",
                     "operator": "bash",
                     "config": {"command": "echo {{ xcom.up.token }}"},
                 },
@@ -419,7 +419,7 @@ def test_claim_alone_does_not_execute(client, tmp_path):
         "claim-only",
         {
             "nodes": [
-                {"id": "only", "operator": "bash", "config": {"command": f"echo ran > {marker}"}}
+                {"id": "only", "display_name": "only", "operator": "bash", "config": {"command": f"echo ran > {marker}"}}
             ],
             "edges": [],
         },
@@ -439,9 +439,9 @@ def test_unknown_operator_fails_the_attempt(client, tmp_path):
         "unknown-op",
         {
             "nodes": [
-                {"id": "wait", "operator": "nope", "config": {}},
+                {"id": "wait", "display_name": "wait", "operator": "nope", "config": {}},
                 {
-                    "id": "later",
+                    "id": "later", "display_name": "later",
                     "operator": "bash",
                     "config": {"command": f"echo ran > {marker}"},
                 },
@@ -494,7 +494,7 @@ def test_sql_execute_decrypts_in_backend_and_hides_the_password(client, tmp_path
         {
             "nodes": [
                 {
-                    "id": "load",
+                    "id": "load", "display_name": "load",
                     "operator": "sql_execute",
                     "config": {
                         "data_source": "warehouse",
@@ -502,7 +502,7 @@ def test_sql_execute_decrypts_in_backend_and_hides_the_password(client, tmp_path
                     },
                 },
                 {
-                    "id": "read",
+                    "id": "read", "display_name": "read",
                     "operator": "sql_execute",
                     "config": {"data_source": "warehouse", "sql": "SELECT n FROM t;"},
                 },
@@ -549,7 +549,7 @@ def test_sql_failure_and_unsupported_driver(client):
         {
             "nodes": [
                 {
-                    "id": "nope",
+                    "id": "nope", "display_name": "nope",
                     "operator": "sql_execute",
                     "config": {
                         "data_source": "broken",
@@ -583,7 +583,7 @@ def test_sql_statement_error_fails_the_attempt(client, tmp_path):
         {
             "nodes": [
                 {
-                    "id": "bad",
+                    "id": "bad", "display_name": "bad",
                     "operator": "sql_execute",
                     "config": {"data_source": "ops", "sql": "SELECT missing_column"},
                 }
@@ -606,7 +606,7 @@ def test_cancel_kills_the_bash_process_group(client, tmp_path):
         {
             "nodes": [
                 {
-                    "id": "sleep",
+                    "id": "sleep", "display_name": "sleep",
                     "operator": "bash",
                     "config": {"command": f"sleep 30; echo ran > {marker}"},
                 }
@@ -652,7 +652,7 @@ def test_cancel_interrupts_sql(client, tmp_path):
         {
             "nodes": [
                 {
-                    "id": "spin",
+                    "id": "spin", "display_name": "spin",
                     "operator": "sql_execute",
                     "config": {
                         "data_source": "slow",
@@ -697,7 +697,7 @@ def test_finished_attempt_status_survives_run_failure(client):
     dag_id = _version(
         client,
         "partial",
-        {"nodes": [{"id": "n", "operator": "bash", "config": {"command": "true"}}], "edges": []},
+        {"nodes": [{"id": "n", "display_name": "n", "operator": "bash", "config": {"command": "true"}}], "edges": []},
     )
     run_id = _trigger(client, dag_id)["id"]
     assert claim_next_job() == run_id
@@ -729,8 +729,8 @@ def test_clear_then_worker_executes_node_attempts(client, tmp_path):
     marker = tmp_path / "cleared"
     definition = {
         "nodes": [
-            {"id": "extract", "operator": "bash", "config": {"command": f"echo ok > {marker}"}},
-            {"id": "load", "operator": "bash", "config": {"command": f"grep -q ok {marker}"}},
+            {"id": "extract", "display_name": "extract", "operator": "bash", "config": {"command": f"echo ok > {marker}"}},
+            {"id": "load", "display_name": "load", "operator": "bash", "config": {"command": f"grep -q ok {marker}"}},
         ],
         "edges": [{"source": "extract", "target": "load"}],
     }
@@ -761,7 +761,7 @@ def test_bash_timeout_kills_the_group(client, tmp_path):
         {
             "nodes": [
                 {
-                    "id": "slow",
+                    "id": "slow", "display_name": "slow",
                     "operator": "bash",
                     "config": {
                         "command": f"sleep 30; echo late > {marker}",

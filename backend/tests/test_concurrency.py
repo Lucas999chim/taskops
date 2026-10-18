@@ -43,7 +43,7 @@ def test_debug_try_and_dry_run_do_not_consume_concurrency(client):
     assert created.status_code == 201, created.text
     dag_id = created.json()["id"]
     definition = {
-        "nodes": [{"id": "n", "operator": "bash", "config": {"command": "true"}}],
+        "nodes": [{"id": "n", "display_name": "n", "operator": "bash", "config": {"command": "true"}}],
         "edges": [],
     }
     assert client.post(f"/dags/{dag_id}/versions", json={"definition": definition}).status_code == 201

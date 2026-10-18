@@ -12,6 +12,9 @@ import {
 import { useSession } from "@/components/SessionGate";
 import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
+import { snapshotNodeLabel } from "@/lib/attemptStatus";
+import { parseDefinition } from "@/lib/dagDefinition";
+import { downstreamInOrder } from "@/lib/retryPlan";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
 import { canMutateRun } from "@/lib/session";
 import { DownloadOutlined } from "@ant-design/icons";
@@ -21,16 +24,16 @@ import {
   App,
   Breadcrumb,
   Button,
+  Checkbox,
   Descriptions,
   Drawer,
   Empty,
+  Modal,
   Select,
   Space,
-  Table,
   Tag,
   Typography,
 } from "antd";
-import type { TableColumnsType } from "antd";
 import Link from "next/link";
 
 const CLEAR_CONFIRM_TEXT = "我知晓无自动回滚，确认";
@@ -40,6 +43,9 @@ const REASON_TEXT: Record<string, string> = {
   confirm_text_mismatch: "Confirmation text must exactly equal “我知晓无自动回滚，确认”.",
   downstream_traversal_failed: "Downstream traversal failed, so this Clear was refused entirely.",
   concurrency: "This task is already at its concurrency limit, so Clear was refused.",
+  retry_nodes_empty: "Select at least one node to retry.",
+  duplicate_retry_node: "The same node was listed twice.",
+  node_not_in_downstream: "A selected node is not downstream of the node you clicked.",
 };
 
 type AttemptRow = {
@@ -50,6 +56,8 @@ type AttemptRow = {
   status: string;
   read_only: boolean;
   log_path: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
 };
 
 type RunBody = {
@@ -82,8 +90,14 @@ export function RunDetailView({ runId }: { runId: string }) {
   const [logEof, setLogEof] = useState(false);
   const [logLoading, setLogLoading] = useState(false);
   const [logError, setLogError] = useState<string | null>(null);
+  const [logNodeId, setLogNodeId] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
+  const [retryNodeId, setRetryNodeId] = useState<string | null>(null);
+  const [retryPlan, setRetryPlan] = useState<string[]>([]);
+  const [retryChecked, setRetryChecked] = useState<string[]>([]);
+  const [retrying, setRetrying] = useState(false);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   // In-flight Cancel request. The response status is cancelled.
   const [cancelling, setCancelling] = useState(false);
   const attemptsRef = useRef<AttemptRow[]>([]);
@@ -199,8 +213,9 @@ export function RunDetailView({ runId }: { runId: string }) {
     };
   }, [logAttemptId, runId]);
 
-  function openLog(attemptId: number | null) {
+  function openLog(attemptId: number | null, nodeId: string | null) {
     setDrawerOpen(true);
+    setLogNodeId(nodeId);
     setLogAttemptId(attemptId);
     setLogText("");
     setLogOffset(0);
@@ -212,6 +227,7 @@ export function RunDetailView({ runId }: { runId: string }) {
   function closeLog() {
     setDrawerOpen(false);
     setLogAttemptId(null);
+    setLogNodeId(null);
   }
 
   async function downloadLog() {
@@ -242,49 +258,21 @@ export function RunDetailView({ runId }: { runId: string }) {
     }
   }
 
-  const attemptColumns: TableColumnsType<AttemptRow> = [
-    { title: "#", dataIndex: "id", width: 72 },
-    { title: "Node", dataIndex: "node_id", render: (value: string | null) => value ?? "—" },
-    { title: "Operator", dataIndex: "operator", render: (value: string | null) => value ?? "—" },
-    {
-      title: "Status",
-      dataIndex: "status",
-      render: (value: string) => <StatusTag status={value} />,
-    },
-    {
-      title: "Span",
-      key: "span",
-      render: () => "—",
-    },
-    {
-      title: "Duration",
-      key: "duration",
-      render: () => "—",
-    },
-    {
-      title: "Log",
-      key: "log",
-      render: (_value: unknown, row: AttemptRow) => (
-        <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => openLog(row.id)}>
-          Log
-        </Button>
-      ),
-    },
-  ];
-
   const inProgress = run?.status === "queued" || run?.status === "running";
-  const clearBlocked = inProgress;
   const allowMutate = Boolean(
     me && run && canMutateRun(me.role, me.username, run.triggered_by),
   );
   const allowCancel = allowMutate && inProgress;
-  const allowRetry = allowMutate && run?.status === "failed";
-  const allowClear = allowMutate;
+  const allowReopen = allowMutate && !inProgress;
   const loading = run === null && !loadError;
   const taskLabel = run?.dag_name?.trim() ? run.dag_name : "";
   const taskHref = run ? `/tasks/${run.dag_id}` : "/tasks";
   const attempts = run?.attempts ?? [];
+  const logAttempts = logNodeId
+    ? attempts.filter((row) => row.node_id === logNodeId)
+    : attempts;
   const logEmpty = !logLoading && !logError && logText === "";
+  const retrySelection = retryPlan.filter((id) => retryChecked.includes(id));
 
   async function performCancel() {
     setCancelling(true);
@@ -304,21 +292,45 @@ export function RunDetailView({ runId }: { runId: string }) {
     }
   }
 
-  async function performReopen(kind: "clear" | "retry") {
-    const response = await apiFetch(`/runs/${runId}/clear`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ confirm_text: CLEAR_CONFIRM_TEXT, cascade: true }),
-    });
-    const body: unknown = await response.json().catch(() => null);
-    if (!response.ok) {
-      const text = explainFailure(body, response.status);
-      message.error(text);
-      throw new Error(text);
+  function openRetry(nodeId: string) {
+    const plan = downstreamInOrder(run?.definition, nodeId);
+    if (plan === null || plan.length === 0) {
+      message.error("This node cannot be retried.");
+      return;
     }
-    setRun(body as RunBody);
-    setReloadToken((value) => value + 1);
-    message.success(reopenMessage(kind));
+    setRetryNodeId(nodeId);
+    setRetryPlan(plan);
+    setRetryChecked(plan);
+  }
+
+  async function performRetry() {
+    if (retrying || retryNodeId === null) return;
+    const nodeIds = retryPlan.filter((id) => retryChecked.includes(id));
+    if (nodeIds.length === 0) return;
+    setRetrying(true);
+    try {
+      const response = await apiFetch(`/runs/${runId}/clear`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          confirm_text: CLEAR_CONFIRM_TEXT,
+          cascade: true,
+          node_id: retryNodeId,
+          node_ids: nodeIds,
+        }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explainFailure(body, response.status));
+        return;
+      }
+      setRun(body as RunBody);
+      setReloadToken((value) => value + 1);
+      setRetryNodeId(null);
+      message.success("Retry queued");
+    } finally {
+      setRetrying(false);
+    }
   }
 
   function confirmCancel() {
@@ -333,36 +345,13 @@ export function RunDetailView({ runId }: { runId: string }) {
     });
   }
 
-  function confirmRetry() {
-    modal.confirm({
-      title: "Retry this failed run?",
-      content:
-        "This reopens the same run. Previous attempts stay read-only, and the snapshot is queued again.",
-      okText: "Retry",
-      cancelText: "Cancel",
-      onOk: () => performReopen("retry"),
-    });
-  }
-
-  function confirmClear() {
-    modal.confirm({
-      title: "Clear this run?",
-      content:
-        "This reopens the same run. Previous attempts stay read-only, and the snapshot is queued again.",
-      okText: "Clear",
-      cancelText: "Cancel",
-      okButtonProps: { danger: true },
-      onOk: () => performReopen("clear"),
-    });
-  }
-
-  function openNodeLog(nodeId: string) {
+  function openNodeAttempts(nodeId: string) {
     const attemptId = attemptIdForNode(attempts, nodeId);
-    if (attemptId === null) {
-      message.info("This node has no log yet");
-      return;
-    }
-    openLog(attemptId);
+    openLog(attemptId, nodeId);
+  }
+
+  function selectNode(nodeId: string) {
+    setSelectedNodeId(nodeId);
   }
 
   if (forbidden) return <Forbidden />;
@@ -386,7 +375,7 @@ export function RunDetailView({ runId }: { runId: string }) {
             ? "This run could not be loaded."
             : loading
               ? "Loading this run."
-              : "Open the log from the header or from a node on the snapshot."
+              : "Click a node to select it. Retry selected confirms that node and its downstream."
         }
         tags={
           run ? (
@@ -406,23 +395,13 @@ export function RunDetailView({ runId }: { runId: string }) {
                 Cancel
               </Button>
             ) : null}
-            {allowClear && !allowRetry ? (
-              <Button danger disabled={clearBlocked} onClick={confirmClear}>
-                Clear
-              </Button>
-            ) : null}
             <Button
-              type={allowRetry ? "default" : "primary"}
+              type="primary"
               disabled={!run}
-              onClick={() => openLog(attempts.at(-1)?.id ?? null)}
+              onClick={() => openLog(attempts.at(-1)?.id ?? null, null)}
             >
               View log
             </Button>
-            {allowRetry ? (
-              <Button type="primary" onClick={confirmRetry}>
-                Retry
-              </Button>
-            ) : null}
           </Space>
         }
       />
@@ -493,12 +472,29 @@ export function RunDetailView({ runId }: { runId: string }) {
             marginBottom: 16,
           }}
         >
-          <Typography.Title level={5} style={{ margin: 0, fontSize: 16, lineHeight: "24px" }}>
-            Snapshot
-          </Typography.Title>
-          <Typography.Paragraph type="secondary" style={{ margin: "6px 0 12px" }}>
-            Read-only graph for this run. It does not change the design canvas.
-          </Typography.Paragraph>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start" }}>
+            <div>
+              <Typography.Title level={5} style={{ margin: 0, fontSize: 16, lineHeight: "24px" }}>
+                Snapshot
+              </Typography.Title>
+              <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
+                Click a node to select it. Retry selected confirms that node and its downstream on this same run.
+              </Typography.Paragraph>
+            </div>
+            <Space>
+              <Button disabled={selectedNodeId === null} onClick={() => selectedNodeId && openNodeAttempts(selectedNodeId)}>
+                Logs
+              </Button>
+              <Button
+                type="primary"
+                disabled={selectedNodeId === null || !allowReopen}
+                onClick={() => selectedNodeId && openRetry(selectedNodeId)}
+              >
+                Retry selected
+              </Button>
+            </Space>
+          </div>
+          <div style={{ height: 12 }} />
           {snapshotNodeCount(run.definition) === 0 ? (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -513,51 +509,15 @@ export function RunDetailView({ runId }: { runId: string }) {
             <RunSnapshotDiagram
               definition={run.definition}
               attempts={attempts}
-              runStatus={run.status}
-              onOpenNode={openNodeLog}
+              selectedNodeId={selectedNodeId}
+              onSelectNode={selectNode}
+              onOpenAttempts={openNodeAttempts}
             />
           )}
         </div>
       ) : null}
-      <Typography.Title level={5} style={{ margin: "0 0 8px", fontSize: 16, lineHeight: "24px" }}>
-        Attempts
-      </Typography.Title>
-      <div
-        style={{
-          background: "#FFFFFF",
-          border: "1px solid #E5E7EB",
-          borderRadius: 8,
-          overflow: "hidden",
-        }}
-      >
-        <Table<AttemptRow>
-          size="middle"
-          rowKey="id"
-          columns={attemptColumns}
-          dataSource={attempts}
-          loading={loading}
-          pagination={false}
-          locale={{
-            emptyText: (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={
-                  <EmptyHint
-                    title={loadError ? "Attempts could not be loaded" : "No attempts yet"}
-                    hint={
-                      loadError
-                        ? "Use Retry above to load this run again."
-                        : "Attempts show up here after the run starts."
-                    }
-                  />
-                }
-              />
-            ),
-          }}
-        />
-      </div>
       <Drawer
-        title="Log"
+        title={logNodeId ? `Attempts · ${logNodeId}` : "Log"}
         size={800}
         open={drawerOpen}
         onClose={closeLog}
@@ -568,12 +528,12 @@ export function RunDetailView({ runId }: { runId: string }) {
             style={{ flex: 1, minWidth: 0 }}
             placeholder="Select an attempt"
             value={logAttemptId ?? undefined}
-            disabled={attempts.length === 0}
-            options={attempts.map((row) => ({
+            disabled={logAttempts.length === 0}
+            options={logAttempts.map((row) => ({
               value: row.id,
-              label: attemptLabel(row),
+              label: logNodeId ? `#${row.attempt_number}` : attemptLabel(row),
             }))}
-            onChange={(value) => openLog(value)}
+            onChange={(value) => openLog(value, logNodeId)}
           />
           <Button
             icon={<DownloadOutlined />}
@@ -621,21 +581,41 @@ export function RunDetailView({ runId }: { runId: string }) {
           </Typography.Paragraph>
         ) : null}
       </Drawer>
+      <Modal
+        title={retryNodeId ? `Retry from ${canvasLabel(run?.definition, retryNodeId)}` : "Retry"}
+        open={retryNodeId !== null}
+        okText="Confirm"
+        cancelText="Cancel"
+        confirmLoading={retrying}
+        okButtonProps={{ disabled: retrySelection.length === 0 }}
+        onCancel={() => {
+          if (!retrying) setRetryNodeId(null);
+        }}
+        onOk={() => void performRetry()}
+      >
+        <Typography.Paragraph style={{ marginTop: 0 }}>
+          Same run. Checked nodes run again. Unchecked nodes keep their status.
+        </Typography.Paragraph>
+        <Checkbox.Group
+          value={retryChecked}
+          onChange={(checked) => setRetryChecked(checked.map((item) => String(item)))}
+          style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8 }}
+        >
+          {retryPlan.map((id) => (
+            <Checkbox key={id} value={id}>
+              {canvasLabel(run?.definition, id)}
+            </Checkbox>
+          ))}
+        </Checkbox.Group>
+      </Modal>
     </>
   );
 }
 
-function reopenMessage(kind: "clear" | "retry"): string {
-  switch (kind) {
-    case "clear":
-      return "Clear completed";
-    case "retry":
-      return "Retry queued";
-    default: {
-      const unexpected: never = kind;
-      return unexpected;
-    }
-  }
+function canvasLabel(definition: unknown, nodeId: string): string {
+  const node = parseDefinition(definition).nodes.find((item) => item.id === nodeId);
+  if (!node) return snapshotNodeLabel("", undefined);
+  return snapshotNodeLabel(node.operator, node.display_name);
 }
 
 function attemptLabel(row: AttemptRow): string {

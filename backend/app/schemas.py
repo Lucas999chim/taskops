@@ -173,6 +173,8 @@ class ClearCreate(BaseModel):
     confirm_text: str
     cascade: bool = CLEAR_CASCADE_DEFAULT
     node_id: str | None = None
+    # Confirmed retry set. Omitted means the cascade plan. An empty list is refused.
+    node_ids: list[str] | None = None
     actor: str = Field(default="developer", min_length=1, max_length=255)
 
     @field_validator("actor")

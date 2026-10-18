@@ -35,6 +35,7 @@ from app.errors import (
     DagVersionNotFound,
     DagVersionNotPublished,
     BranchGraphError,
+    DisplayNameRequired,
     EmptyGraph,
     ScheduleRejected,
     InvalidTransition,
@@ -88,7 +89,7 @@ from app.services.serialization import (
     run_summary_payload,
     version_payload,
 )
-from app.services.graph import branch_edge_error, is_empty_graph
+from app.services.graph import branch_edge_error, display_name_error, is_empty_graph
 from app.services.rbac import sees_all_runs, sees_unpublished
 from app.services.schedule import (
     preview_schedule,
@@ -319,6 +320,9 @@ def create_dag_version(
         raise HTTPException(status_code=404, detail="dag not found")
     if is_empty_graph(body.definition):
         raise HTTPException(status_code=400, detail="empty graph cannot be published")
+    name_problem = display_name_error(body.definition)
+    if name_problem:
+        raise HTTPException(status_code=400, detail=name_problem)
     problem = branch_edge_error(body.definition)
     if problem:
         raise HTTPException(status_code=400, detail=problem)
@@ -700,6 +704,7 @@ def clear_run_route(run_id: int, body: ClearCreate, request: Request, session: S
             confirm_text=body.confirm_text,
             cascade=body.cascade,
             node_id=body.node_id,
+            node_ids=body.node_ids,
             actor=actor.username,
         )
     except RunNotFound:
@@ -897,6 +902,8 @@ def _raise_queue_error(exc: Exception) -> None:
     if isinstance(exc, EmptyGraph):
         raise HTTPException(status_code=400, detail="empty graph") from None
     if isinstance(exc, BranchGraphError):
+        raise HTTPException(status_code=400, detail=exc.detail) from None
+    if isinstance(exc, DisplayNameRequired):
         raise HTTPException(status_code=400, detail=exc.detail) from None
     if isinstance(exc, StartNodeTryRun):
         raise HTTPException(status_code=400, detail="start node cannot be try-run") from None

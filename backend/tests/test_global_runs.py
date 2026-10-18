@@ -11,7 +11,7 @@ def _dag(client, name: str) -> int:
         f"/dags/{dag_id}/versions",
         json={
             "definition": {
-                "nodes": [{"id": "n", "operator": "bash", "config": {"command": "true"}}],
+                "nodes": [{"id": "n", "display_name": "n", "operator": "bash", "config": {"command": "true"}}],
                 "edges": [],
             }
         },

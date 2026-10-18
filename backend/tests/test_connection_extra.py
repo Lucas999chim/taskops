@@ -196,7 +196,7 @@ def test_sqlite_timeout_uses_extra_and_defaults_when_absent(client, tmp_path, mo
             "definition": {
                 "nodes": [
                     {
-                        "id": "read",
+                        "id": "read", "display_name": "read",
                         "operator": "sql_execute",
                         "config": {"data_source": "tuned", "sql": "SELECT 1"},
                     }
@@ -361,7 +361,7 @@ def test_ssh_task_logs_wired_extra(client, tmp_path, monkeypatch):
             "definition": {
                 "nodes": [
                     {
-                        "id": "remote",
+                        "id": "remote", "display_name": "remote",
                         "operator": "ssh",
                         "config": {"host": "edge", "command": "echo hi"},
                     }

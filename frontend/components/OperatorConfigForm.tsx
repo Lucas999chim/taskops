@@ -21,6 +21,7 @@ export function OperatorConfigForm({
   nodes,
   onChange,
   onDisplayName,
+  onDescription,
   onDelete,
   onTryRun,
   trying = false,
@@ -30,6 +31,7 @@ export function OperatorConfigForm({
   nodes: OperatorFlowNode[];
   onChange: (config: OperatorConfig, passOutput: boolean) => void;
   onDisplayName: (displayName: string) => void;
+  onDescription: (description: string) => void;
   onDelete: () => void;
   onTryRun?: () => void;
   trying?: boolean;
@@ -48,6 +50,7 @@ export function OperatorConfigForm({
         nodes={nodes}
         onChange={onChange}
         onDisplayName={onDisplayName}
+        onDescription={onDescription}
         onDelete={onDelete}
         onTryRun={onTryRun}
         trying={trying}
@@ -61,6 +64,7 @@ export function OperatorConfigForm({
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <NodeHeading id={node.id} operator={node.data.operator} />
         <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
+        <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
         <OperatorHelp operator={node.data.operator} />
       </div>
     );
@@ -74,6 +78,7 @@ export function OperatorConfigForm({
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <NodeHeading id={node.id} operator={node.data.operator} />
       <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
+      <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
       <OperatorHelp operator={node.data.operator} />
       {node.data.operator === "bash" || node.data.operator === "ssh" ? (
         <Field label="command">
@@ -199,6 +204,7 @@ function BranchConfig({
   nodes,
   onChange,
   onDisplayName,
+  onDescription,
   onDelete,
   onTryRun,
   trying,
@@ -208,6 +214,7 @@ function BranchConfig({
   nodes: OperatorFlowNode[];
   onChange: (config: OperatorConfig, passOutput: boolean) => void;
   onDisplayName: (displayName: string) => void;
+  onDescription: (description: string) => void;
   onDelete: () => void;
   onTryRun?: () => void;
   trying: boolean;
@@ -231,6 +238,7 @@ function BranchConfig({
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <NodeHeading id={node.id} operator={node.data.operator} />
       <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
+      <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
       <OperatorHelp operator={node.data.operator} />
       <Field label="Left">
         <Select
@@ -332,17 +340,45 @@ function DisplayNameField({
   value: string;
   onChange: (displayName: string) => void;
 }) {
+  const missing = value.trim() === "";
   return (
     <Field label="Display name">
       <Input
         value={value}
-        allowClear
+        required
+        aria-required
+        status={missing ? "error" : undefined}
+        placeholder="Required"
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {missing ? (
+        <Typography.Paragraph type="danger" style={{ margin: "4px 0 0", fontSize: 12 }}>
+          Display name is required.
+        </Typography.Paragraph>
+      ) : (
+        <Typography.Paragraph type="secondary" style={{ margin: "4px 0 0", fontSize: 12 }}>
+          Shown on the canvas. The node id does not change.
+        </Typography.Paragraph>
+      )}
+    </Field>
+  );
+}
+
+function DescriptionField({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (description: string) => void;
+}) {
+  return (
+    <Field label="Description">
+      <Input.TextArea
+        value={value}
+        autoSize={{ minRows: 2, maxRows: 4 }}
         placeholder="Optional"
         onChange={(event) => onChange(event.target.value)}
       />
-      <Typography.Paragraph type="secondary" style={{ margin: "4px 0 0", fontSize: 12 }}>
-        Shown on the canvas. Leave empty to use the operator type. The node id does not change.
-      </Typography.Paragraph>
     </Field>
   );
 }
