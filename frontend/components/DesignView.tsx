@@ -1,9 +1,9 @@
 "use client";
 
 import { apiFetch } from "@/lib/api";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { addEdge, useEdgesState, useNodesState, type Connection, type Edge } from "@xyflow/react";
-import { Alert, App, Breadcrumb, Button, Popconfirm, Popover, Select, Tag, Typography } from "antd";
+import { Alert, App, Breadcrumb, Button, Popconfirm, Select, Tag, Typography } from "antd";
 import Link from "next/link";
 import { CanvasRunBanner, CanvasRunProvider, useCanvasRun } from "@/components/CanvasRunWatch";
 import { DesignCanvas, type CanvasHint } from "@/components/DesignCanvas";
@@ -57,6 +57,10 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [versions, setVersions] = useState<VersionRow[]>([]);
   const [version, setVersion] = useState<number | null>(null);
   const [versionChoice, setVersionChoice] = useState<VersionChoice>(CANVAS_VERSION);
+  const versionChoiceRef = useRef<VersionChoice>(versionChoice);
+  useEffect(() => {
+    versionChoiceRef.current = versionChoice;
+  }, [versionChoice]);
   const [nodes, setNodes, onNodesChange] = useNodesState<OperatorFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [savedSignature, setSavedSignature] = useState(() => canvasSignature([], []));
@@ -72,6 +76,15 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [publishNotice, setPublishNotice] = useState<number | null | false>(false);
   const [watched, setWatched] = useState<{ dagId: string; runId: number } | null>(null);
   const watchedRunId = watched?.dagId === dagId ? watched.runId : null;
+
+  const applyDefinition = useCallback((definition: unknown) => {
+    const flow = flowFromDefinition(definition);
+    setSavedSignature(canvasSignature(flow.nodes, flow.edges));
+    setNodes(flow.nodes);
+    setEdges(flow.edges);
+    setSelectedId(null);
+    setFitToken((value) => value + 1);
+  }, [setEdges, setNodes]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -100,21 +113,16 @@ export function DesignView({ dagId }: { dagId: string }) {
         return;
       }
       const latest = latestLiveVersion(rows);
-      const flow = flowFromDefinition(latest?.definition);
       setVersions(rows);
       setVersion(latest ? latest.version : null);
       setVersionChoice(latest ? latest.id : CANVAS_VERSION);
-      setSavedSignature(canvasSignature(flow.nodes, flow.edges));
-      setNodes(flow.nodes);
-      setEdges(flow.edges);
-      setSelectedId(null);
-      setFitToken((value) => value + 1);
+      applyDefinition(latest?.definition);
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : "Request failed");
     } finally {
       setLoading(false);
     }
-  }, [dagId, setEdges, setNodes]);
+  }, [applyDefinition, dagId]);
 
   useEffect(() => {
     if (!allowed) return;
@@ -368,11 +376,11 @@ export function DesignView({ dagId }: { dagId: string }) {
       const latest = latestLiveVersion(rows);
       setVersions(rows);
       setVersion(latest ? latest.version : null);
-      setVersionChoice((choice) => {
-        if (choice === CANVAS_VERSION) return choice;
-        if (liveVersionId(rows, choice) !== null) return choice;
-        return latest ? latest.id : CANVAS_VERSION;
-      });
+      const choice = versionChoiceRef.current;
+      if (choice !== CANVAS_VERSION && liveVersionId(rows, choice) === null) {
+        setVersionChoice(latest ? latest.id : CANVAS_VERSION);
+        applyDefinition(latest?.definition);
+      }
       message.success(`Archived v${row.version}`);
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
@@ -433,10 +441,9 @@ export function DesignView({ dagId }: { dagId: string }) {
   const protectedIds = new Set(
     nodes.filter((node) => node.data.operator === "start").map((node) => node.id),
   );
-  const latestVersionNumber = latestLiveVersion(versions)?.version ?? 0;
-  const olderVersions = versions.filter(
-    (row) => row.archived === true || row.version < latestVersionNumber,
-  );
+  const latestLive = latestLiveVersion(versions);
+  const archiveTarget =
+    chosenVersion && latestLive && chosenVersion.id !== latestLive.id ? chosenVersion : null;
   const canvasHint = !loading && workCount === 0 ? EMPTY_CANVAS_HINT : null;
 
   if (ready && !allowed) return <Forbidden />;
@@ -473,17 +480,21 @@ export function DesignView({ dagId }: { dagId: string }) {
         description={designDescription(loading, version, error !== null, dirty)}
         extra={
           <div className="design-toolbar">
-            <span className="design-target-label">Debug target</span>
+            <span className="design-target-label">Version</span>
             <Select<VersionChoice>
-              aria-label="Debug target"
+              aria-label="Version"
               style={{ width: 208 }}
               value={runsCanvas ? CANVAS_VERSION : versionChoice}
               onChange={(value) => {
                 if (dirty && value !== CANVAS_VERSION) return;
-                if (typeof value === "number" && versions.some((row) => row.id === value && row.archived)) {
+                if (value === CANVAS_VERSION) {
+                  setVersionChoice(CANVAS_VERSION);
                   return;
                 }
-                setVersionChoice(value);
+                const row = versions.find((item) => item.id === value);
+                if (!row || row.archived) return;
+                setVersionChoice(row.id);
+                applyDefinition(row.definition);
               }}
               options={[
                 ...versions.map((row) => ({
@@ -495,55 +506,19 @@ export function DesignView({ dagId }: { dagId: string }) {
               ]}
             />
             {dirty ? <Tag>Unsaved</Tag> : null}
-            {olderVersions.length > 0 ? (
-              <Popover
-                trigger="click"
-                placement="bottomRight"
-                title="Older versions"
-                content={
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 180 }}>
-                    {olderVersions.map((row) => (
-                      <div
-                        key={row.id}
-                        aria-disabled={row.archived || undefined}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: 12,
-                          color: row.archived ? "#9CA3AF" : undefined,
-                        }}
-                      >
-                        <span>{`v${row.version}`}</span>
-                        {row.archived ? (
-                          <Typography.Text type="secondary">Archived</Typography.Text>
-                        ) : (
-                          <Popconfirm
-                            title={`Archive v${row.version}`}
-                            description="After archive, this version stays in the list as read-only and cannot be selected to run. Existing runs can still be viewed, and archive cannot be undone."
-                            okText="Archive"
-                            cancelText="Cancel"
-                            okButtonProps={{ danger: true }}
-                            onConfirm={() => archiveVersion(row)}
-                          >
-                            <Button
-                              type="link"
-                              size="small"
-                              danger
-                              loading={archivingId === row.id}
-                              style={{ paddingInline: 0 }}
-                            >
-                              Archive
-                            </Button>
-                          </Popconfirm>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                }
+            {archiveTarget ? (
+              <Popconfirm
+                title={`Archive v${archiveTarget.version}`}
+                description="After archive, this version stays in the list as read-only and cannot be selected to run. Existing runs can still be viewed, and archive cannot be undone."
+                okText="Archive"
+                cancelText="Cancel"
+                okButtonProps={{ danger: true }}
+                onConfirm={() => archiveVersion(archiveTarget)}
               >
-                <Button>Older versions</Button>
-              </Popover>
+                <Button danger loading={archivingId === archiveTarget.id}>
+                  Archive
+                </Button>
+              </Popconfirm>
             ) : null}
             <Button onClick={() => requestNavigate(`/tasks/${dagId}#settings`)}>Settings</Button>
             <Button loading={debugging} onClick={() => void debugRun()}>
