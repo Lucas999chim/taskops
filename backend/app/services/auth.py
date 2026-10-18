@@ -22,14 +22,6 @@ from app.services.rbac import Actor, choose_role
 
 @enum.unique
 class LoginDenial(str, enum.Enum):
-    """Why a login was refused. The value is the public error detail.
-
-    INVALID_CREDENTIALS is the only member raised before the password is
-    verified. Every other member is raised after a successful bind, so the API
-    answers 403 with the member's own detail. A new member therefore never
-    reads as "invalid credentials".
-    """
-
     INVALID_CREDENTIALS = "invalid credentials"
     NOT_WHITELISTED = "ldap user is not whitelisted"
     UNMAPPED_GROUP = "ldap group is not mapped"
@@ -75,16 +67,6 @@ def bootstrap_local_admin() -> None:
 
 
 def authenticate(session: Session, username: str, password: str) -> Actor:
-    """Return the actor for a login, or raise LoginDenied.
-
-    Order is the policy:
-    1. LOCAL_ADMIN_USERNAME is checked against LocalAdmin only. It is never sent
-       to LDAP and is not subject to the whitelist.
-    2. LDAP bind. Failure (including empty LDAP_URL) is INVALID_CREDENTIALS.
-    3. Whitelist. Checked only after a successful bind, so the denial does not
-       reveal list membership to someone without the password.
-    4. Role mapping. Unmapped groups stay denied.
-    """
     settings = get_settings()
     if username == settings.local_admin_username:
         row = session.scalar(select(LocalAdmin).where(LocalAdmin.username == username))
