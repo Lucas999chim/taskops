@@ -32,6 +32,7 @@ type SnapshotNodeData = {
   selected: boolean;
   startedAt: string | null;
   finishedAt: string | null;
+  attemptNumber: number | null;
 };
 
 type SnapshotNode = Node<SnapshotNodeData, "snapshot">;
@@ -111,6 +112,7 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
           status={data.status}
           startedAt={data.startedAt}
           finishedAt={data.finishedAt}
+          attemptNumber={data.attemptNumber}
           onLogs={() => openAttempts(id)}
         />
       }
@@ -150,6 +152,7 @@ function NodeHoverCard({
   status,
   startedAt,
   finishedAt,
+  attemptNumber,
   onLogs,
 }: {
   operatorName: string;
@@ -157,6 +160,7 @@ function NodeHoverCard({
   status: string | null;
   startedAt: string | null;
   finishedAt: string | null;
+  attemptNumber: number | null;
   onLogs: () => void;
 }) {
   const rows: Array<{ label: string; value: string }> = [
@@ -165,6 +169,7 @@ function NodeHoverCard({
     { label: "Duration", value: formatDuration(startedAt, finishedAt) },
     { label: "Span", value: formatRange(startedAt, finishedAt) },
     { label: "Status", value: status ?? "no attempt" },
+    { label: "Attempt", value: formatAttempt(attemptNumber) },
     { label: "Operator", value: operatorName },
   ];
   if (description) rows.push({ label: "Description", value: description });
@@ -214,6 +219,7 @@ function snapshotFlow(definition: unknown, attempts: AttemptRef[], selectedNodeI
         selected: node.id === selectedNodeId,
         startedAt: attempt?.started_at ?? null,
         finishedAt: attempt?.finished_at ?? null,
+        attemptNumber: attempt?.attempt_number ?? null,
       },
     };
   });
@@ -230,6 +236,11 @@ function snapshotFlow(definition: unknown, attempts: AttemptRef[], selectedNodeI
       reconnectable: false,
     })),
   };
+}
+
+function formatAttempt(attemptNumber: number | null): string {
+  if (attemptNumber === null) return "—";
+  return `#${attemptNumber}`;
 }
 
 function formatRange(start: string | null, end: string | null): string {
