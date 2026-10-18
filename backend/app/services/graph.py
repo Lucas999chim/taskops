@@ -19,6 +19,29 @@ START_OPERATOR = "start"
 BRANCH_OPERATOR = "branch"
 
 
+def display_name_error(definition: object) -> str | None:
+    """Refuse a node whose display name is missing or blank.
+
+    ``description`` is optional and is not checked. The node id stays the
+    identity used by edges and execution.
+    """
+    if not isinstance(definition, dict):
+        return None
+    nodes = definition.get("nodes")
+    if not isinstance(nodes, list):
+        return None
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        name = node.get("display_name")
+        if isinstance(name, str) and name.strip():
+            continue
+        node_id = node.get("id")
+        label = node_id if isinstance(node_id, str) and node_id else "node"
+        return f"{label}: display name is required"
+    return None
+
+
 def is_empty_graph(definition: object) -> bool:
     """True when nothing but start nodes would run."""
     if not isinstance(definition, dict):

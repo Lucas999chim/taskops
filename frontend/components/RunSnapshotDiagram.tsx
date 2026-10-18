@@ -1,11 +1,11 @@
 "use client";
 
 import {
+  attemptForNode,
   attemptIdForNode,
-  attemptStatusColor,
-  nodeAttemptStatus,
+  snapshotNodeBorder,
+  snapshotNodeLabel,
   type AttemptRef,
-  type AttemptStatus,
 } from "@/lib/attemptStatus";
 import { parseDefinition } from "@/lib/dagDefinition";
 import { edgeId, labeledEdgeProps } from "@/lib/dagFlow";
@@ -20,33 +20,44 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useMemo } from "react";
+import { Button, Popover } from "antd";
+import { createContext, useContext, useMemo } from "react";
 
 type SnapshotNodeData = {
+  label: string;
   operator: string;
-  status: AttemptStatus | null;
+  operatorName: string;
+  description: string | null;
+  status: string | null;
+  selected: boolean;
+  startedAt: string | null;
+  finishedAt: string | null;
 };
 
 type SnapshotNode = Node<SnapshotNodeData, "snapshot">;
 
 const nodeTypes = { snapshot: SnapshotNodeView };
 
+const SnapshotAttemptsContext = createContext<(nodeId: string) => void>(() => undefined);
+
 export { attemptIdForNode };
 
 export function RunSnapshotDiagram({
   definition,
   attempts,
-  runStatus,
-  onOpenNode,
+  selectedNodeId,
+  onSelectNode,
+  onOpenAttempts,
 }: {
   definition: unknown;
   attempts: AttemptRef[];
-  runStatus: string;
-  onOpenNode: (nodeId: string) => void;
+  selectedNodeId: string | null;
+  onSelectNode: (nodeId: string) => void;
+  onOpenAttempts: (nodeId: string) => void;
 }) {
   const flow = useMemo(
-    () => snapshotFlow(definition, attempts, runStatus),
-    [definition, attempts, runStatus],
+    () => snapshotFlow(definition, attempts, selectedNodeId),
+    [definition, attempts, selectedNodeId],
   );
 
   if (flow.nodes.length === 0) {
@@ -55,28 +66,30 @@ export function RunSnapshotDiagram({
 
   return (
     <ReactFlowProvider>
-      <div className="run-snapshot">
-        <ReactFlow
-          nodes={flow.nodes}
-          edges={flow.edges}
-          nodeTypes={nodeTypes}
-          nodesDraggable={false}
-          nodesConnectable={false}
-          edgesReconnectable={false}
-          elementsSelectable={false}
-          nodesFocusable={false}
-          edgesFocusable={false}
-          deleteKeyCode={null}
-          selectionKeyCode={null}
-          multiSelectionKeyCode={null}
-          onNodeClick={(_event, node) => onOpenNode(node.id)}
-          fitView
-          proOptions={{ hideAttribution: false }}
-        >
-          <Background gap={20} color="#E5E7EB" />
-          <Controls showInteractive={false} />
-        </ReactFlow>
-      </div>
+      <SnapshotAttemptsContext.Provider value={onOpenAttempts}>
+        <div className="run-snapshot">
+          <ReactFlow
+            nodes={flow.nodes}
+            edges={flow.edges}
+            nodeTypes={nodeTypes}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            edgesReconnectable={false}
+            elementsSelectable={false}
+            nodesFocusable={false}
+            edgesFocusable={false}
+            deleteKeyCode={null}
+            selectionKeyCode={null}
+            multiSelectionKeyCode={null}
+            onNodeClick={(_event, node) => onSelectNode(node.id)}
+            fitView
+            proOptions={{ hideAttribution: false }}
+          >
+            <Background gap={20} color="#E5E7EB" />
+            <Controls showInteractive={false} />
+          </ReactFlow>
+        </div>
+      </SnapshotAttemptsContext.Provider>
     </ReactFlowProvider>
   );
 }
@@ -86,42 +99,103 @@ export function snapshotNodeCount(definition: unknown): number {
 }
 
 function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
-  const accent = data.status ? attemptStatusColor(data.status) : "#E5E7EB";
+  const openAttempts = useContext(SnapshotAttemptsContext);
+  const border = snapshotNodeBorder(data.status);
   return (
-    <div
-      style={{
-        minWidth: 148,
-        padding: "8px 12px",
-        borderRadius: 8,
-        background: data.operator === "start" ? "#F0FDF4" : "#FFFFFF",
-        border: `1px solid ${accent}`,
-        cursor: "pointer",
-      }}
+    <Popover
+      trigger="hover"
+      content={
+        <NodeHoverCard
+          operatorName={data.operatorName}
+          description={data.description}
+          status={data.status}
+          startedAt={data.startedAt}
+          finishedAt={data.finishedAt}
+          onLogs={() => openAttempts(id)}
+        />
+      }
     >
-      <Handle type="target" position={Position.Left} isConnectable={false} />
-      <div style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>{id}</div>
-      <div style={{ fontSize: 14, lineHeight: "22px", fontWeight: 600, color: "#111827" }}>
-        {data.operator === "start" ? "Start" : data.operator}
+      <div
+        aria-pressed={data.selected}
+        style={{
+          minWidth: 148,
+          padding: "8px 12px",
+          borderRadius: 8,
+          background: "#FFFFFF",
+          border: `1px ${border.dashed ? "dashed" : "solid"} ${border.color}`,
+          boxShadow: data.selected ? "0 0 0 2px #111827" : undefined,
+          cursor: "pointer",
+        }}
+      >
+        <Handle type="target" position={Position.Left} isConnectable={false} />
+        <div style={{ fontSize: 14, lineHeight: "22px", fontWeight: 600, color: "#111827" }}>
+          {data.label}
+        </div>
+        {data.operator === "branch" ? (
+          <>
+            <Handle type="source" id="true" position={Position.Right} style={{ top: "35%" }} isConnectable={false} />
+            <Handle type="source" id="false" position={Position.Right} style={{ top: "70%" }} isConnectable={false} />
+          </>
+        ) : (
+          <Handle type="source" position={Position.Right} isConnectable={false} />
+        )}
       </div>
-      <div style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>
-        {data.status ?? "no attempt"}
-      </div>
-      {data.operator === "branch" ? (
-        <>
-          <Handle type="source" id="true" position={Position.Right} style={{ top: "35%" }} isConnectable={false} />
-          <Handle type="source" id="false" position={Position.Right} style={{ top: "70%" }} isConnectable={false} />
-        </>
-      ) : (
-        <Handle type="source" position={Position.Right} isConnectable={false} />
-      )}
+    </Popover>
+  );
+}
+
+function NodeHoverCard({
+  operatorName,
+  description,
+  status,
+  startedAt,
+  finishedAt,
+  onLogs,
+}: {
+  operatorName: string;
+  description: string | null;
+  status: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  onLogs: () => void;
+}) {
+  const rows: Array<{ label: string; value: string }> = [
+    { label: "Start", value: formatTime(startedAt) },
+    { label: "End", value: formatTime(finishedAt) },
+    { label: "Duration", value: formatDuration(startedAt, finishedAt) },
+    { label: "Span", value: formatRange(startedAt, finishedAt) },
+    { label: "Status", value: status ?? "no attempt" },
+    { label: "Operator", value: operatorName },
+  ];
+  if (description) rows.push({ label: "Description", value: description });
+  return (
+    <div style={{ minWidth: 220 }}>
+      {rows.map((row) => (
+        <div key={row.label} style={{ display: "flex", gap: 8, fontSize: 12, lineHeight: "20px" }}>
+          <span style={{ width: 72, color: "#4B5563" }}>{row.label}</span>
+          <span style={{ color: "#111827" }}>{row.value}</span>
+        </div>
+      ))}
+      <Button
+        size="small"
+        style={{ marginTop: 8 }}
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          onLogs();
+        }}
+      >
+        Logs
+      </Button>
     </div>
   );
 }
 
-function snapshotFlow(definition: unknown, attempts: AttemptRef[], runStatus: string) {
+function snapshotFlow(definition: unknown, attempts: AttemptRef[], selectedNodeId: string | null) {
   const parsed = parseDefinition(definition);
   const nodes: SnapshotNode[] = parsed.nodes.map((node) => {
-    const status = nodeAttemptStatus(attempts, node.id, runStatus);
+    const attempt = attemptForNode(attempts, node.id);
+    const operatorName = snapshotNodeLabel(node.operator, undefined);
     return {
       id: node.id,
       type: "snapshot",
@@ -131,7 +205,16 @@ function snapshotFlow(definition: unknown, attempts: AttemptRef[], runStatus: st
       selectable: false,
       deletable: false,
       focusable: false,
-      data: { operator: node.operator, status },
+      data: {
+        label: snapshotNodeLabel(node.operator, node.display_name),
+        operator: node.operator,
+        operatorName,
+        description: node.description?.trim() ? node.description.trim() : null,
+        status: attempt?.status ?? null,
+        selected: node.id === selectedNodeId,
+        startedAt: attempt?.started_at ?? null,
+        finishedAt: attempt?.finished_at ?? null,
+      },
     };
   });
   return {
@@ -149,3 +232,27 @@ function snapshotFlow(definition: unknown, attempts: AttemptRef[], runStatus: st
   };
 }
 
+function formatRange(start: string | null, end: string | null): string {
+  if (!start && !end) return "—";
+  return `${formatTime(start)} – ${formatTime(end)}`;
+}
+
+function formatTime(value: string | null): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function formatDuration(start: string | null, end: string | null): string {
+  if (!start || !end) return "—";
+  const ms = new Date(end).getTime() - new Date(start).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  if (ms < 1000) return `${ms} ms`;
+  const seconds = ms / 1000;
+  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)} s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+  return `${minutes} min ${rest} s`;
+}

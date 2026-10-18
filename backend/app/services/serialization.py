@@ -12,6 +12,7 @@ from app.models.data_source import DataSource
 from app.models.host import Host
 from app.models.run import Run
 from app.services.lifecycle import status_value
+from app.services.logs import attempt_log_file, log_time_bounds
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -20,7 +21,18 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat()
 
 
-def attempt_payload(attempt: Attempt, operator: str | None = None) -> dict:
+def attempt_payload(
+    attempt: Attempt,
+    operator: str | None = None,
+    *,
+    dag_id: int | None = None,
+) -> dict:
+    started_at = None
+    finished_at = None
+    if dag_id is not None:
+        started_at, finished_at = log_time_bounds(
+            attempt_log_file(dag_id, attempt.run_id, attempt.id)
+        )
     return {
         "id": attempt.id,
         "run_id": attempt.run_id,
@@ -30,6 +42,8 @@ def attempt_payload(attempt: Attempt, operator: str | None = None) -> dict:
         "status": status_value(attempt.status),
         "read_only": bool(attempt.read_only),
         "log_path": attempt.log_path,
+        "started_at": started_at,
+        "finished_at": finished_at,
     }
 
 
@@ -63,6 +77,7 @@ def run_payload(
             attempt_payload(
                 attempt,
                 operators.get(attempt.node_id) if attempt.node_id else None,
+                dag_id=run.dag_id,
             )
             for attempt in attempts
         ],

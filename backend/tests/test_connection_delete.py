@@ -61,7 +61,7 @@ def _sql(ref: str | int) -> dict:
     return {
         "nodes": [
             {
-                "id": "load",
+                "id": "load", "display_name": "load",
                 "operator": "sql_execute",
                 "config": {"data_source": ref, "sql": "SELECT 1"},
             }
@@ -73,7 +73,7 @@ def _sql(ref: str | int) -> dict:
 def _ssh(ref: str | int) -> dict:
     return {
         "nodes": [
-            {"id": "jump", "operator": "ssh", "config": {"host": ref, "command": "true"}}
+            {"id": "jump", "display_name": "jump", "operator": "ssh", "config": {"host": ref, "command": "true"}}
         ],
         "edges": [],
     }
@@ -81,13 +81,13 @@ def _ssh(ref: str | int) -> dict:
 
 def _bash() -> dict:
     return {
-        "nodes": [{"id": "local", "operator": "bash", "config": {"command": "true"}}],
+        "nodes": [{"id": "local", "display_name": "local", "operator": "bash", "config": {"command": "true"}}],
         "edges": [],
     }
 
 
 def _graph(operator: str, config: dict, node_id: str = "n") -> dict:
-    return {"nodes": [{"id": node_id, "operator": operator, "config": config}], "edges": []}
+    return {"nodes": [{"id": node_id, "display_name": node_id, "operator": operator, "config": config}], "edges": []}
 
 
 def test_unreferenced_connection_can_be_deleted(client):
@@ -197,12 +197,12 @@ def test_connection_fields_on_any_operator_block_delete(client):
         {
             "nodes": [
                 {
-                    "id": "start",
+                    "id": "start", "display_name": "start",
                     "operator": "start",
                     "config": {"data_source": "warehouse"},
                 },
                 {
-                    "id": "wait",
+                    "id": "wait", "display_name": "wait",
                     "operator": "timedelta",
                     "config": {"seconds": source["id"], "options": {"host": "edge"}},
                 },
@@ -229,7 +229,7 @@ def test_connection_fields_on_any_operator_block_delete(client):
         {
             "nodes": [
                 {
-                    "id": "local",
+                    "id": "local", "display_name": "local",
                     "operator": "bash",
                     "config": {
                         "command": "warehouse",
@@ -237,10 +237,10 @@ def test_connection_fields_on_any_operator_block_delete(client):
                         "env": {"DB": "warehouse", "JUMP": str(host["id"])},
                     },
                 },
-                {"id": "script", "operator": "python", "config": {"code": str(source["id"])}},
-                {"id": "start", "operator": "start", "config": {"label": "warehouse"}},
+                {"id": "script", "display_name": "script", "operator": "python", "config": {"code": str(source["id"])}},
+                {"id": "start", "display_name": "start", "operator": "start", "config": {"label": "warehouse"}},
                 {
-                    "id": "jump",
+                    "id": "jump", "display_name": "jump",
                     "operator": "ssh",
                     "config": {"command": "edge", "endpoint": {"name": "edge"}},
                 },

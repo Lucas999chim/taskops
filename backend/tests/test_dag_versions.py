@@ -27,7 +27,7 @@ def test_published_versions_stay_immutable(client):
     first_definition = {
         "nodes": [
             {
-                "id": "write",
+                "id": "write", "display_name": "write",
                 "operator": "bash",
                 "pass_output_to_downstream": False,
                 "config": {"command": "echo v1"},
@@ -43,14 +43,14 @@ def test_published_versions_stay_immutable(client):
     second_definition = {
         "nodes": [
             {
-                "id": "write",
+                "id": "write", "display_name": "write",
                 "operator": "bash",
                 "pass_output_to_downstream": False,
                 "config": {"command": "echo v2"},
                 "position": {"x": 120, "y": 80},
             },
             {
-                "id": "wait",
+                "id": "wait", "display_name": "wait",
                 "operator": "timedelta",
                 "pass_output_to_downstream": False,
                 "config": {"seconds": 1},
@@ -72,6 +72,72 @@ def test_published_versions_stay_immutable(client):
     assert rows[1]["definition"]["nodes"][0]["config"]["command"] == "echo v1"
 
     assert client.get("/dags/999/versions").status_code == 404
+
+
+def test_blank_display_name_cannot_be_saved(client):
+    dag_id = _dag(client, "name-required")
+    missing = {
+        "nodes": [
+            {
+                "id": "write",
+                "operator": "bash",
+                "config": {"command": "echo hi"},
+            }
+        ],
+        "edges": [],
+    }
+    refused = client.post(f"/dags/{dag_id}/versions", json={"definition": missing})
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["detail"] == "write: display name is required"
+    blank = {
+        "nodes": [
+            {
+                "id": "write",
+                "operator": "bash",
+                "display_name": "  ",
+                "config": {"command": "echo hi"},
+            }
+        ],
+        "edges": [],
+    }
+    also = client.post(f"/dags/{dag_id}/versions", json={"definition": blank})
+    assert also.status_code == 400, also.text
+    assert also.json()["detail"] == "write: display name is required"
+    assert client.get(f"/dags/{dag_id}/versions").json() == []
+
+
+def test_description_is_optional_and_round_trips(client):
+    dag_id = _dag(client, "described-node")
+    definition = {
+        "nodes": [
+            {
+                "id": "write",
+                "display_name": "Load orders",
+                "description": "Pulls the nightly file",
+                "operator": "bash",
+                "config": {"command": "echo hi"},
+            }
+        ],
+        "edges": [],
+    }
+    created = client.post(f"/dags/{dag_id}/versions", json={"definition": definition})
+    assert created.status_code == 201, created.text
+    stored = client.get(f"/dags/{dag_id}/versions").json()[0]["definition"]
+    assert stored["nodes"][0]["description"] == "Pulls the nightly file"
+    assert stored["nodes"][0]["display_name"] == "Load orders"
+    without = {
+        "nodes": [
+            {
+                "id": "write",
+                "display_name": "Load orders",
+                "operator": "bash",
+                "config": {"command": "echo hi"},
+            }
+        ],
+        "edges": [],
+    }
+    again = client.post(f"/dags/{dag_id}/versions", json={"definition": without})
+    assert again.status_code == 201, again.text
 
 
 def test_display_name_round_trips_and_id_stays_the_node_key(client):
@@ -112,7 +178,7 @@ def _bash(command: str) -> dict:
     return {
         "nodes": [
             {
-                "id": "write",
+                "id": "write", "display_name": "write",
                 "operator": "bash",
                 "pass_output_to_downstream": False,
                 "config": {"command": command},

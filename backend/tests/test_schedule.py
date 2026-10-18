@@ -13,7 +13,7 @@ from app.services.cronexpr import cron_matches, compile_cron
 from app.services.ldap_auth import set_directory
 
 BASH = {
-    "nodes": [{"id": "n", "operator": "bash", "config": {"command": "true"}}],
+    "nodes": [{"id": "n", "display_name": "n", "operator": "bash", "config": {"command": "true"}}],
     "edges": [],
 }
 

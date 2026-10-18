@@ -171,7 +171,7 @@ def _run_select_one(client, source_name: str, password: str) -> str:
             "definition": {
                 "nodes": [
                     {
-                        "id": "read",
+                        "id": "read", "display_name": "read",
                         "operator": "sql_execute",
                         "config": {"data_source": source_name, "sql": "SELECT 1"},
                     }

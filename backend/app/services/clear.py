@@ -5,9 +5,12 @@ running, and the confirm text must match exactly. This module does the rest.
 
 The same ``run_id`` is reopened to queued. Previous attempts are marked
 read-only and keep the status they already had. New attempts are appended for
-the planned nodes. ``transition_run`` still refuses to leave a terminal
-status; only this path reopens a run, so the worker claim lock can take the
-new attempts. Clear also drops ``worker_id``, ``heartbeat_at``, and
+the planned nodes. ``node_ids``, when set, is the confirmed subset of the
+entry node's downstream plan: only those nodes get a new attempt. Every other
+node keeps its existing attempt and status, and is not run again. Omitting
+``node_ids`` keeps the cascade plan. ``transition_run`` still refuses to leave
+a terminal status; only this path reopens a run, so the worker claim lock can
+take the new attempts. Clear also drops ``worker_id``, ``heartbeat_at``, and
 ``requeue_count`` so the reopened run gets a fresh claim and one new stale
 requeue. If the downstream walk fails, nothing on the run changes and a
 ``clear_rejected`` audit is committed.
@@ -39,6 +42,7 @@ def clear_run(
     confirm_text: str,
     cascade: bool = CLEAR_CASCADE_DEFAULT,
     node_id: str | None = None,
+    node_ids: list[str] | None = None,
     actor: str,
 ) -> dict:
     with immediate_transaction() as tx:
@@ -49,6 +53,7 @@ def clear_run(
                 confirm_text=confirm_text,
                 cascade=cascade,
                 node_id=node_id,
+                node_ids=node_ids,
                 actor=actor,
             )
         except ClearRejected:
@@ -65,6 +70,7 @@ def _clear_locked(
     confirm_text: str,
     cascade: bool,
     node_id: str | None,
+    node_ids: list[str] | None,
     actor: str,
 ) -> dict:
     run = session.get(Run, run_id)
@@ -96,7 +102,23 @@ def _clear_locked(
             cause="missing_version",
         )
     try:
-        plan = plan_clear_nodes(version.definition, cascade=cascade, node_id=node_id)
+        plan = _resolve_plan(
+            version.definition,
+            cascade=cascade,
+            node_id=node_id,
+            node_ids=node_ids,
+        )
+    except _SelectionError as exc:
+        _reject(
+            session,
+            run=run,
+            actor=actor,
+            reason=exc.reason,
+            cascade=cascade,
+            node_id=node_id,
+            status_code=400,
+            cause=exc.cause,
+        )
     except TraversalError as exc:
         _reject(
             session,
@@ -169,6 +191,44 @@ def _clear_locked(
     if fresh is None:
         raise RunNotFound(run.id)
     return run_payload(fresh, load_attempts(session, fresh.id), version.definition)
+
+
+class _SelectionError(Exception):
+    """The confirmed node set is not a subset of the downstream plan."""
+
+    def __init__(self, reason: str, cause: str | None = None) -> None:
+        self.reason = reason
+        self.cause = cause
+        super().__init__(reason)
+
+
+def _resolve_plan(
+    definition: object,
+    *,
+    cascade: bool,
+    node_id: str | None,
+    node_ids: list[str] | None,
+) -> list[str]:
+    """Nodes that receive a new attempt, in topological order.
+
+    Without ``node_ids``, the plan is the existing cascade walk. With
+    ``node_ids``, the allowed set is the entry node plus its downstream, and
+    the plan is that list filtered to the confirmed ids.
+    """
+    if node_ids is None:
+        return plan_clear_nodes(definition, cascade=cascade, node_id=node_id)
+    allowed = plan_clear_nodes(definition, cascade=True, node_id=node_id)
+    if not node_ids:
+        raise _SelectionError("retry_nodes_empty")
+    allowed_set = set(allowed)
+    seen: set[str] = set()
+    for name in node_ids:
+        if name in seen:
+            raise _SelectionError("duplicate_retry_node", name)
+        if name not in allowed_set:
+            raise _SelectionError("node_not_in_downstream", name)
+        seen.add(name)
+    return [name for name in allowed if name in seen]
 
 
 def _append_attempts(session: Session, run: Run, plan: list[str]) -> list[Attempt]:
