@@ -12,6 +12,8 @@ import {
 import { useSession } from "@/components/SessionGate";
 import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
+import { snapshotNodeLabel } from "@/lib/attemptStatus";
+import { parseDefinition } from "@/lib/dagDefinition";
 import { downstreamInOrder } from "@/lib/retryPlan";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
 import { canMutateRun } from "@/lib/session";
@@ -529,7 +531,7 @@ export function RunDetailView({ runId }: { runId: string }) {
             disabled={logAttempts.length === 0}
             options={logAttempts.map((row) => ({
               value: row.id,
-              label: attemptLabel(row),
+              label: logNodeId ? `#${row.attempt_number}` : attemptLabel(row),
             }))}
             onChange={(value) => openLog(value, logNodeId)}
           />
@@ -580,7 +582,7 @@ export function RunDetailView({ runId }: { runId: string }) {
         ) : null}
       </Drawer>
       <Modal
-        title={retryNodeId ? `Retry from ${retryNodeId}` : "Retry"}
+        title={retryNodeId ? `Retry from ${canvasLabel(run?.definition, retryNodeId)}` : "Retry"}
         open={retryNodeId !== null}
         okText="Confirm"
         cancelText="Cancel"
@@ -601,13 +603,19 @@ export function RunDetailView({ runId }: { runId: string }) {
         >
           {retryPlan.map((id) => (
             <Checkbox key={id} value={id}>
-              {id}
+              {canvasLabel(run?.definition, id)}
             </Checkbox>
           ))}
         </Checkbox.Group>
       </Modal>
     </>
   );
+}
+
+function canvasLabel(definition: unknown, nodeId: string): string {
+  const node = parseDefinition(definition).nodes.find((item) => item.id === nodeId);
+  if (!node) return snapshotNodeLabel("", undefined);
+  return snapshotNodeLabel(node.operator, node.display_name);
 }
 
 function attemptLabel(row: AttemptRow): string {
