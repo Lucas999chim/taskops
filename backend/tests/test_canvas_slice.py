@@ -95,6 +95,7 @@ def test_debug_does_not_count_toward_concurrency(client):
 def test_viewer_cannot_debug(client):
     set_directory(FakeDirectory({"view": ("secret", ["readers"])}))
     assert client.post("/role-mappings", json={"ldap_group": "readers", "role": "viewer"}).status_code == 201
+    assert client.post("/login-whitelist", json={"username": "view"}).status_code == 201
     dag_id = _dag(client, "hidden")
     logged_in = client.post("/auth/login", json={"username": "view", "password": "secret"})
     assert logged_in.status_code == 200, logged_in.text

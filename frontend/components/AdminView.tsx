@@ -59,7 +59,8 @@ export function AdminView() {
           Admin
         </Typography.Title>
         <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
-          Four roles: viewer, operator, developer, and admin. Unmapped LDAP groups are denied by default.
+          Four roles: viewer, operator, developer, and admin. LDAP users must be on the login whitelist,
+          and unmapped LDAP groups are denied by default.
         </Typography.Paragraph>
       </header>
       <Section title="Roles">
@@ -74,11 +75,15 @@ export function AdminView() {
       <Section title="LDAP group mappings">
         <RoleMappings />
       </Section>
+      <Section title="Login whitelist">
+        <LoginWhitelist />
+      </Section>
       <Section title="Local admin">
         <Typography.Paragraph style={{ margin: 0, padding: 16 }}>
           One local emergency admin is created from server configuration. It is not a fifth role.
           The password is hashed on first startup, and later changes to that configuration do not
-          reset it. This page cannot create another local admin.
+          reset it. This page cannot create another local admin. The local admin is not checked
+          against the login whitelist.
         </Typography.Paragraph>
       </Section>
       <Section title="API">
@@ -252,6 +257,159 @@ function RoleMappings() {
         loading={loading}
         pagination={false}
         locale={{ emptyText: "No LDAP group mappings yet" }}
+      />
+    </div>
+  );
+}
+
+type WhitelistRow = { id: number; username: string };
+
+function LoginWhitelist() {
+  const { message } = App.useApp();
+  const [rows, setRows] = useState<WhitelistRow[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [username, setUsername] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [formKey, setFormKey] = useState(0);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await apiFetch("/login-whitelist");
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok || !Array.isArray(body)) {
+        setRows([]);
+        setError(explain(body, response.status));
+        return;
+      }
+      setRows(
+        body.flatMap((item) => {
+          if (!item || typeof item !== "object") return [];
+          const record = item as Record<string, unknown>;
+          if (typeof record.id !== "number" || typeof record.username !== "string") return [];
+          return [{ id: record.id, username: record.username }];
+        }),
+      );
+    } catch (cause: unknown) {
+      setRows([]);
+      setError(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void load();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [load]);
+
+  async function addUser() {
+    const value = username.trim();
+    if (!value) {
+      message.error("Enter an LDAP username");
+      return;
+    }
+    setSaving(true);
+    try {
+      const response = await apiFetch("/login-whitelist", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username: value }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(
+          response.status === 409 ? "This username is already on the whitelist" : explain(body, response.status),
+        );
+        return;
+      }
+      setUsername("");
+      setFormKey((current) => current + 1);
+      message.success("User added to the whitelist");
+      await load();
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function removeUser(id: number) {
+    try {
+      const response = await apiFetch(`/login-whitelist/${id}`, { method: "DELETE" });
+      if (!response.ok && response.status !== 204) {
+        const body: unknown = await response.json().catch(() => null);
+        message.error(explain(body, response.status));
+        return;
+      }
+      message.success("User removed");
+      await load();
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    }
+  }
+
+  const whitelistColumns: TableColumnsType<WhitelistRow> = [
+    { title: "Username", dataIndex: "username" },
+    {
+      title: "Actions",
+      key: "actions",
+      width: 100,
+      render: (_value: unknown, row) => (
+        <Popconfirm
+          title={`Remove ${row.username} from the whitelist`}
+          description={`${row.username} will not be able to sign in again. An open session stays valid until logout.`}
+          okText="Remove"
+          cancelText="Cancel"
+          okButtonProps={{ danger: true }}
+          onConfirm={() => removeUser(row.id)}
+        >
+          <Button
+            type="link"
+            danger
+            size="small"
+            style={{ paddingInline: 0 }}
+            aria-label={`Remove ${row.username} from the whitelist`}
+          >
+            Remove
+          </Button>
+        </Popconfirm>
+      ),
+    },
+  ];
+
+  return (
+    <div style={{ padding: 16 }}>
+      <Space key={formKey} style={{ marginBottom: 12 }} wrap>
+        <Input
+          aria-label="LDAP username"
+          placeholder="LDAP username"
+          maxLength={255}
+          value={username}
+          onChange={(event) => setUsername(event.target.value)}
+          style={{ width: 280 }}
+        />
+        <Button type="primary" loading={saving} onClick={() => void addUser()}>
+          Add user
+        </Button>
+      </Space>
+      {error ? (
+        <Typography.Paragraph type="danger" style={{ marginBottom: 12 }}>
+          {error}
+        </Typography.Paragraph>
+      ) : null}
+      <Table<WhitelistRow>
+        size="middle"
+        rowKey="id"
+        columns={whitelistColumns}
+        dataSource={rows}
+        loading={loading}
+        pagination={false}
+        locale={{ emptyText: "No users yet. LDAP users cannot sign in until they are added." }}
       />
     </div>
   );
