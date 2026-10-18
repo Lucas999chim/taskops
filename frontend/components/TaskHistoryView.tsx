@@ -11,7 +11,7 @@ import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import { useSession } from "@/components/SessionGate";
 import { canConfigure, canTrigger } from "@/lib/session";
 import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, App, Breadcrumb, Button, Empty, Input, InputNumber, Space, Table, Tag, Tooltip, Typography } from "antd";
+import { Alert, App, Breadcrumb, Button, Empty, Input, InputNumber, Segmented, Space, Table, Tabs, Tag, Tooltip, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -36,17 +36,36 @@ type TaskBody = {
   published?: boolean;
 };
 
-export function TaskHistoryView({ taskId }: { taskId: string }) {
+type TaskTab = "settings" | "runs";
+type RunKind = "formal" | "debug" | "dry";
+
+const DEFAULT_TAB: TaskTab = "settings";
+
+const panelStyle = {
+  background: "#FFFFFF",
+  border: "1px solid #E5E7EB",
+  borderRadius: 8,
+  padding: 20,
+} as const;
+
+export function TaskHistoryView({
+  taskId,
+  initialTab,
+}: {
+  taskId: string;
+  initialTab?: string;
+}) {
   const { message } = App.useApp();
   const { me } = useSession();
   const allowConfigure = me ? canConfigure(me.role) : false;
   const allowTrigger = me ? canTrigger(me.role) : false;
   const router = useRouter();
+  const tab = parseTab(initialTab) ?? DEFAULT_TAB;
+  const [runKind, setRunKind] = useState<RunKind>("formal");
   const [task, setTask] = useState<TaskBody | null>(null);
   const [name, setName] = useState("");
-  const [savingName, setSavingName] = useState(false);
   const [concurrency, setConcurrency] = useState(1);
-  const [savingConcurrency, setSavingConcurrency] = useState(false);
+  const [savingIdentity, setSavingIdentity] = useState(false);
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [debugRuns, setDebugRuns] = useState<RunRow[]>([]);
   const [dryRuns, setDryRuns] = useState<RunRow[]>([]);
@@ -162,55 +181,33 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
     await load();
   });
 
-  useEffect(() => {
-    if (loading || !task) return;
-    if (window.location.hash !== "#settings") return;
-    document.getElementById("settings")?.scrollIntoView();
-  }, [loading, task]);
+  function selectTab(next: TaskTab) {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("tab") === next && window.location.hash === "") return;
+    params.set("tab", next);
+    router.replace(`/tasks/${taskId}?${params.toString()}`, { scroll: false });
+  }
 
-  async function saveName() {
-    if (savingName || !task) return;
-    const next = name.trim();
-    if (!next) {
+  async function saveIdentity() {
+    if (savingIdentity || !task) return;
+    const nextName = name.trim();
+    if (!nextName) {
       message.error("Enter a task name");
       return;
     }
-    setSavingName(true);
-    try {
-      const response = await apiFetch(`/dags/${taskId}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: next, concurrency: task.concurrency }),
-      });
-      const body: unknown = await response.json().catch(() => null);
-      if (!response.ok) {
-        message.error(explain(body, response.status));
-        return;
-      }
-      const saved = body as TaskBody;
-      const savedName = typeof saved.name === "string" ? saved.name : next;
-      setName(savedName);
-      setTask((current) => (current ? { ...current, name: savedName } : current));
-      message.success("Name saved");
-    } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "Request failed");
-    } finally {
-      setSavingName(false);
-    }
-  }
-
-  async function saveConcurrency() {
-    if (savingConcurrency) return;
     if (!Number.isInteger(concurrency) || concurrency < 1) {
       message.error("Concurrency must be an integer of at least 1");
       return;
     }
-    setSavingConcurrency(true);
+    const nameChanged = nextName !== task.name;
+    const concurrencyChanged = concurrency !== task.concurrency;
+    if (!nameChanged && !concurrencyChanged) return;
+    setSavingIdentity(true);
     try {
       const response = await apiFetch(`/dags/${taskId}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ concurrency }),
+        body: JSON.stringify({ name: nextName, concurrency }),
       });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
@@ -218,14 +215,18 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
         return;
       }
       const saved = body as TaskBody;
+      const savedName = typeof saved.name === "string" ? saved.name : nextName;
+      const savedConcurrency = typeof saved.concurrency === "number" ? saved.concurrency : concurrency;
+      setName(savedName);
+      setConcurrency(savedConcurrency);
       setTask((current) =>
-        current ? { ...current, concurrency: saved.concurrency ?? concurrency } : current,
+        current ? { ...current, name: savedName, concurrency: savedConcurrency } : current,
       );
-      message.success("Concurrency saved");
+      message.success(identitySavedMessage(nameChanged, concurrencyChanged));
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
-      setSavingConcurrency(false);
+      setSavingIdentity(false);
     }
   }
 
@@ -286,8 +287,8 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
             : loading && !task
               ? "Loading run history and settings."
               : allowTrigger
-                ? "Run queues a published version. History is below. Name and concurrency are in Settings. After publish, the schedule is there too."
-                : "Run history is below. Name and concurrency are in Settings. After publish, the schedule is there too."
+                ? "Run queues a published version. Settings holds the name, concurrency, and schedule. Runs lists formal, debug, and dry history."
+                : "Settings holds the name, concurrency, and schedule. Runs lists formal, debug, and dry history."
         }
         extra={
           <Space size={12}>
@@ -335,78 +336,6 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
           }
         />
       ) : null}
-      {task ? (
-        <section id="settings" style={{ marginBottom: 16 }}>
-          <Typography.Title level={5} style={{ margin: "0 0 8px", fontSize: 16 }}>
-            Settings
-          </Typography.Title>
-          <div
-            style={{
-              background: "#FFFFFF",
-              border: "1px solid #E5E7EB",
-              borderRadius: 8,
-              padding: 20,
-            }}
-          >
-            <div style={{ marginBottom: 4, color: "#374151" }}>Name</div>
-            {allowConfigure ? (
-              <Space size={8}>
-                <Input
-                  maxLength={255}
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  aria-label="Task name"
-                  style={{ width: 280 }}
-                />
-                <Button
-                  loading={savingName}
-                  disabled={name.trim() === task.name}
-                  onClick={() => void saveName()}
-                >
-                  Save name
-                </Button>
-              </Space>
-            ) : (
-              <div style={{ lineHeight: "22px" }}>{task.name}</div>
-            )}
-            <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4, marginBottom: 16 }}>
-              Task names are unique. A name already in use is refused.
-            </div>
-            <div style={{ marginBottom: 4, color: "#374151" }}>Concurrency</div>
-            {allowConfigure ? (
-              <Space size={8}>
-                <InputNumber
-                  min={1}
-                  precision={0}
-                  value={concurrency}
-                  onChange={(value) => setConcurrency(typeof value === "number" ? value : 1)}
-                  aria-label="Concurrency"
-                />
-                <Button
-                  loading={savingConcurrency}
-                  disabled={concurrency === task.concurrency}
-                  onClick={() => void saveConcurrency()}
-                >
-                  Save concurrency
-                </Button>
-              </Space>
-            ) : (
-              <div style={{ lineHeight: "22px" }}>{task.concurrency}</div>
-            )}
-            <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4 }}>
-              Maximum simultaneous formal runs. Debug, try-run, and dry-run do not count.
-            </div>
-            <div style={{ color: "#6B7280", fontSize: 12, marginTop: 8 }}>
-              {task.published
-                ? "Schedule is in the next section. It runs the latest published version."
-                : "Publish a version from Design before the schedule is available."}
-            </div>
-          </div>
-        </section>
-      ) : null}
-      {task?.published ? (
-        <ScheduleSettings taskId={taskId} published allowConfigure={allowConfigure} />
-      ) : null}
       {error ? (
         <Alert
           type="error"
@@ -421,65 +350,182 @@ export function TaskHistoryView({ taskId }: { taskId: string }) {
           }
         />
       ) : null}
-      <RunTable
-        title="Formal runs"
-        rows={runs}
-        loading={loading}
-        emptyTitle={error ? "Formal runs could not be loaded" : "No formal runs yet"}
-        emptyHint={
-          error
-            ? "Use Retry above to load them again."
-            : task?.published && allowTrigger
-              ? "Use Run above to queue a published version."
-              : "Runs triggered after publish show up here."
-        }
-        onOpen={(id) => router.push(`/runs/${id}`)}
-        columns={columns}
-        page={formalPage}
-        total={formalTotal}
-        onPageChange={setFormalPage}
-      />
-      <div style={{ height: 16 }} />
-      <RunTable
-        title="Debug runs"
-        rows={debugRuns}
-        loading={loading}
-        emptyTitle={error ? "Debug runs could not be loaded" : "No debug runs yet"}
-        emptyHint={
-          error
-            ? "Use Retry above to load them again."
-            : "Debug and try-runs from Design show up here and do not become formal runs."
-        }
-        onOpen={(id) => router.push(`/runs/${id}`)}
-        columns={columns}
-        page={debugPage}
-        total={debugTotal}
-        onPageChange={setDebugPage}
-      />
-      <div style={{ height: 16 }} />
-      <RunTable
-        title="Dry runs"
-        rows={dryRuns}
-        loading={loading}
-        emptyTitle={error ? "Dry runs could not be loaded" : "No dry runs yet"}
-        emptyHint={
-          error
-            ? "Use Retry above to load them again."
-            : "Dry runs from Design show up here. A dry run does not execute operators. Failure reasons are in the run log."
-        }
-        onOpen={(id) => router.push(`/runs/${id}`)}
-        columns={columns}
-        page={dryPage}
-        total={dryTotal}
-        onPageChange={setDryPage}
+      <Tabs
+        activeKey={tab}
+        onChange={(key) => {
+          const next = parseTab(key);
+          if (next) selectTab(next);
+        }}
+        items={[
+          {
+            key: "settings",
+            label: "Settings",
+            children: task ? (
+              <div
+                id="settings"
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 28rem), 1fr))",
+                  gap: 16,
+                  alignItems: "start",
+                }}
+              >
+                <section>
+                  <Typography.Title level={5} style={{ margin: "0 0 8px", fontSize: 16 }}>
+                    Identity
+                  </Typography.Title>
+                  <div style={panelStyle}>
+                    <div style={{ marginBottom: 4, color: "#374151" }}>Name</div>
+                    {allowConfigure ? (
+                      <Input
+                        maxLength={255}
+                        value={name}
+                        onChange={(event) => setName(event.target.value)}
+                        aria-label="Task name"
+                      />
+                    ) : (
+                      <div style={{ lineHeight: "22px" }}>{task.name}</div>
+                    )}
+                    <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4, marginBottom: 16 }}>
+                      Task names are unique. A name already in use is refused.
+                    </div>
+                    <div style={{ marginBottom: 4, color: "#374151" }}>Concurrency</div>
+                    {allowConfigure ? (
+                      <InputNumber
+                        min={1}
+                        precision={0}
+                        value={concurrency}
+                        onChange={(value) => setConcurrency(typeof value === "number" ? value : 1)}
+                        aria-label="Concurrency"
+                        style={{ width: "100%" }}
+                      />
+                    ) : (
+                      <div style={{ lineHeight: "22px" }}>{task.concurrency}</div>
+                    )}
+                    <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4 }}>
+                      Maximum simultaneous formal runs. Debug, try-run, and dry-run do not count.
+                    </div>
+                    {allowConfigure ? (
+                      <div style={{ marginTop: 16 }}>
+                        <Button
+                          loading={savingIdentity}
+                          disabled={name.trim() === task.name && concurrency === task.concurrency}
+                          onClick={() => void saveIdentity()}
+                        >
+                          Save
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                </section>
+                {task.published ? (
+                  <ScheduleSettings taskId={taskId} published allowConfigure={allowConfigure} />
+                ) : (
+                  <section>
+                    <Typography.Title level={5} style={{ margin: "0 0 8px", fontSize: 16 }}>
+                      Schedule
+                    </Typography.Title>
+                    <div style={panelStyle}>
+                      <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                        Publish a version from Design before the schedule is available.
+                      </Typography.Paragraph>
+                    </div>
+                  </section>
+                )}
+              </div>
+            ) : null,
+          },
+          {
+            key: "runs",
+            label: "Runs",
+            children: (
+              <RunHistory
+                kind={runKind}
+                onKind={setRunKind}
+                loading={loading}
+                error={error}
+                published={task?.published === true}
+                allowTrigger={allowTrigger}
+                formal={{ rows: runs, page: formalPage, total: formalTotal, onPageChange: setFormalPage }}
+                debug={{ rows: debugRuns, page: debugPage, total: debugTotal, onPageChange: setDebugPage }}
+                dry={{ rows: dryRuns, page: dryPage, total: dryTotal, onPageChange: setDryPage }}
+                columns={columns}
+                onOpen={(id) => router.push(`/runs/${id}`)}
+              />
+            ),
+          },
+        ]}
       />
       {triggerModal}
     </>
   );
 }
 
+type RunPage = {
+  rows: RunRow[];
+  page: number;
+  total: number;
+  onPageChange: (page: number) => void;
+};
+
+function RunHistory({
+  kind,
+  onKind,
+  loading,
+  error,
+  published,
+  allowTrigger,
+  formal,
+  debug,
+  dry,
+  columns,
+  onOpen,
+}: {
+  kind: RunKind;
+  onKind: (kind: RunKind) => void;
+  loading: boolean;
+  error: string | null;
+  published: boolean;
+  allowTrigger: boolean;
+  formal: RunPage;
+  debug: RunPage;
+  dry: RunPage;
+  columns: TableColumnsType<RunRow>;
+  onOpen: (id: number) => void;
+}) {
+  const active = runSlice(kind, formal, debug, dry);
+  const copy = runCopy(kind, error !== null, published, allowTrigger);
+  return (
+    <div>
+      <Segmented<RunKind>
+        aria-label="Run kind"
+        value={kind}
+        onChange={(value) => {
+          if (isRunKind(value)) onKind(value);
+        }}
+        options={[
+          { label: "Formal", value: "formal" },
+          { label: "Debug", value: "debug" },
+          { label: "Dry", value: "dry" },
+        ]}
+      />
+      <div style={{ height: 12 }} />
+      <RunTable
+        rows={active.rows}
+        loading={loading}
+        emptyTitle={copy.title}
+        emptyHint={copy.hint}
+        onOpen={onOpen}
+        columns={columns}
+        page={active.page}
+        total={active.total}
+        onPageChange={active.onPageChange}
+      />
+    </div>
+  );
+}
+
 function RunTable({
-  title,
   rows,
   loading,
   emptyTitle,
@@ -490,7 +536,6 @@ function RunTable({
   total,
   onPageChange,
 }: {
-  title: string;
   rows: RunRow[];
   loading: boolean;
   emptyTitle: string;
@@ -503,9 +548,6 @@ function RunTable({
 }) {
   return (
     <div>
-      <Typography.Title level={5} style={{ margin: "0 0 8px", fontSize: 16 }}>
-        {title}
-      </Typography.Title>
       <div
         style={{
           background: "#FFFFFF",
@@ -572,4 +614,80 @@ function explain(body: unknown, status: number): string {
     return body.detail;
   }
   return `Request failed (${status})`;
+}
+
+function parseTab(value: string | undefined): TaskTab | null {
+  if (value === "settings" || value === "runs") return value;
+  return null;
+}
+
+function isRunKind(value: string | number): value is RunKind {
+  return value === "formal" || value === "debug" || value === "dry";
+}
+
+function runSlice(kind: RunKind, formal: RunPage, debug: RunPage, dry: RunPage): RunPage {
+  switch (kind) {
+    case "formal":
+      return formal;
+    case "debug":
+      return debug;
+    case "dry":
+      return dry;
+    default: {
+      const unexpected: never = kind;
+      return unexpected;
+    }
+  }
+}
+
+function runCopy(
+  kind: RunKind,
+  failed: boolean,
+  published: boolean,
+  allowTrigger: boolean,
+): { title: string; hint: string } {
+  if (failed) {
+    switch (kind) {
+      case "formal":
+        return { title: "Formal runs could not be loaded", hint: "Use Retry above to load them again." };
+      case "debug":
+        return { title: "Debug runs could not be loaded", hint: "Use Retry above to load them again." };
+      case "dry":
+        return { title: "Dry runs could not be loaded", hint: "Use Retry above to load them again." };
+      default: {
+        const unexpected: never = kind;
+        return unexpected;
+      }
+    }
+  }
+  switch (kind) {
+    case "formal":
+      return {
+        title: "No formal runs yet",
+        hint:
+          published && allowTrigger
+            ? "Use Run above to queue a published version."
+            : "Runs triggered after publish show up here.",
+      };
+    case "debug":
+      return {
+        title: "No debug runs yet",
+        hint: "Debug and try-runs from Design show up here and do not become formal runs.",
+      };
+    case "dry":
+      return {
+        title: "No dry runs yet",
+        hint: "Dry runs from Design show up here. A dry run does not execute operators. Failure reasons are in the run log.",
+      };
+    default: {
+      const unexpected: never = kind;
+      return unexpected;
+    }
+  }
+}
+
+function identitySavedMessage(nameChanged: boolean, concurrencyChanged: boolean): string {
+  if (nameChanged && concurrencyChanged) return "Name and concurrency saved";
+  if (nameChanged) return "Name saved";
+  return "Concurrency saved";
 }
