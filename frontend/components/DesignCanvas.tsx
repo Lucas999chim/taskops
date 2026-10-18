@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import {
   Background,
   Controls,
@@ -24,6 +24,11 @@ export type CanvasHint = {
   steps: readonly string[];
 };
 
+export type NodeFocus = {
+  id: string;
+  seq: number;
+};
+
 type CanvasProps = {
   nodes: OperatorFlowNode[];
   edges: Edge[];
@@ -33,9 +38,14 @@ type CanvasProps = {
   onSelect: (nodeId: string | null) => void;
   onInspect?: (nodeId: string) => void;
   fitToken: number;
+  nodeFocus?: NodeFocus | null;
   hint?: CanvasHint | null;
   readOnly?: boolean;
 };
+
+const READABLE_ZOOM = 0.85;
+const FOCUS_NODE_WIDTH = 180;
+const FOCUS_NODE_HEIGHT = 44;
 
 export function DesignCanvas(props: CanvasProps) {
   return (
@@ -54,10 +64,12 @@ function CanvasInner({
   onSelect,
   onInspect,
   fitToken,
+  nodeFocus = null,
   hint,
   readOnly = false,
 }: CanvasProps) {
-  const flow = useReactFlow();
+  const flow = useReactFlow<OperatorFlowNode>();
+  const appliedFocus = useRef<number | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -65,6 +77,26 @@ function CanvasInner({
     }, 0);
     return () => window.clearTimeout(timer);
   }, [flow, fitToken]);
+
+  useEffect(() => {
+    if (!nodeFocus || appliedFocus.current === nodeFocus.seq) return;
+    const id = nodeFocus.id;
+    const seq = nodeFocus.seq;
+    const node = nodes.find((item) => item.id === id);
+    if (!node) return;
+    const timer = window.setTimeout(() => {
+      appliedFocus.current = seq;
+      const live = flow.getNode(id);
+      const width = positiveSize(live?.measured?.width) ?? FOCUS_NODE_WIDTH;
+      const height = positiveSize(live?.measured?.height) ?? FOCUS_NODE_HEIGHT;
+      const zoom = flow.getZoom();
+      void flow.setCenter(node.position.x + width / 2, node.position.y + height / 2, {
+        zoom: zoom < READABLE_ZOOM ? READABLE_ZOOM : zoom,
+        duration: 200,
+      });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [flow, nodeFocus, nodes]);
 
   return (
     <ReactFlow
@@ -114,4 +146,9 @@ function CanvasInner({
       ) : null}
     </ReactFlow>
   );
+}
+
+function positiveSize(value: number | undefined): number | undefined {
+  if (typeof value !== "number" || value <= 0) return undefined;
+  return value;
 }

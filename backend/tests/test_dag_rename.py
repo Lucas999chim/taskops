@@ -53,6 +53,48 @@ def test_duplicate_name_is_409_and_leaves_the_task_unchanged(client):
     assert client.get(f"/dags/{second.json()['id']}").json()["name"] == "weekly"
 
 
+def test_patch_updates_description_and_keeps_it_when_the_field_is_omitted(client):
+    created = client.post(
+        "/dags",
+        json={"name": "nightly", "concurrency": 1, "description": "Nightly pull"},
+    )
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+    assert client.get(f"/dags/{dag_id}").json()["description"] == "Nightly pull"
+
+    updated = client.patch(
+        f"/dags/{dag_id}",
+        json={"name": "nightly-etl", "concurrency": 2, "description": "  Pulls the file  "},
+    )
+    assert updated.status_code == 200, updated.text
+    body = updated.json()
+    assert body["name"] == "nightly-etl"
+    assert body["concurrency"] == 2
+    assert body["description"] == "Pulls the file"
+
+    cleared = client.patch(f"/dags/{dag_id}", json={"concurrency": 2, "description": "   "})
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["description"] is None
+    assert cleared.json()["name"] == "nightly-etl"
+
+    nulled = client.patch(f"/dags/{dag_id}", json={"concurrency": 2, "description": None})
+    assert nulled.status_code == 200, nulled.text
+    assert nulled.json()["description"] is None
+
+    restored = client.patch(f"/dags/{dag_id}", json={"concurrency": 3, "description": "Kept"})
+    assert restored.status_code == 200, restored.text
+    omitted = client.patch(f"/dags/{dag_id}", json={"concurrency": 4})
+    assert omitted.status_code == 200, omitted.text
+    assert omitted.json()["description"] == "Kept"
+    assert omitted.json()["concurrency"] == 4
+    assert omitted.json()["name"] == "nightly-etl"
+
+    listed = client.get("/dags")
+    assert listed.status_code == 200, listed.text
+    row = next(item for item in listed.json() if item["id"] == dag_id)
+    assert row["description"] == "Kept"
+
+
 def test_rename_rejects_a_blank_or_missing_name_and_a_missing_task(client):
     created = client.post("/dags", json={"name": "nightly"})
     assert created.status_code == 201, created.text

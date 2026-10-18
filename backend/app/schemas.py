@@ -38,10 +38,19 @@ class DagCreate(BaseModel):
 
 
 class DagUpdate(BaseModel):
-    """Patch a task. ``concurrency`` is required. ``name`` is applied only when sent."""
+    """Patch a task. ``concurrency`` is required. ``name`` and ``description`` apply only when sent."""
 
     name: str | None = Field(default=None, min_length=1, max_length=255)
+    description: str | None = None
     concurrency: int = Field(ge=1)
+
+    @field_validator("description")
+    @classmethod
+    def strip_description(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
 
 
 class DagVersionCreate(BaseModel):

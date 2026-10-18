@@ -5,6 +5,7 @@ import { ListPager } from "@/components/ListPager";
 import { PageHeader } from "@/components/PageHeader";
 import { ScheduleSettings } from "@/components/ScheduleSettings";
 import { StatusTag } from "@/components/StatusTag";
+import { TaskDescriptionText } from "@/components/TaskDescriptionText";
 import { useTriggerRun } from "@/components/TriggerRunModal";
 import { apiFetch } from "@/lib/api";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
@@ -32,6 +33,7 @@ type RunRow = {
 type TaskBody = {
   id: number;
   name: string;
+  description: string | null;
   concurrency: number;
   published?: boolean;
 };
@@ -64,6 +66,7 @@ export function TaskHistoryView({
   const [runKind, setRunKind] = useState<RunKind>("formal");
   const [task, setTask] = useState<TaskBody | null>(null);
   const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
   const [concurrency, setConcurrency] = useState(1);
   const [savingIdentity, setSavingIdentity] = useState(false);
   const [runs, setRuns] = useState<RunRow[]>([]);
@@ -137,6 +140,7 @@ export function TaskHistoryView({
       if (typeof loaded.name === "string") {
         setName(loaded.name);
       }
+      setDescription(typeof loaded.description === "string" ? loaded.description : "");
       if (typeof loaded.concurrency === "number") {
         setConcurrency(loaded.concurrency);
       }
@@ -191,6 +195,7 @@ export function TaskHistoryView({
   async function saveIdentity() {
     if (savingIdentity || !task) return;
     const nextName = name.trim();
+    const nextDescription = description.trim();
     if (!nextName) {
       message.error("Enter a task name");
       return;
@@ -200,14 +205,19 @@ export function TaskHistoryView({
       return;
     }
     const nameChanged = nextName !== task.name;
+    const descriptionChanged = nextDescription !== (task.description ?? "").trim();
     const concurrencyChanged = concurrency !== task.concurrency;
-    if (!nameChanged && !concurrencyChanged) return;
+    if (!nameChanged && !descriptionChanged && !concurrencyChanged) return;
     setSavingIdentity(true);
     try {
       const response = await apiFetch(`/dags/${taskId}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: nextName, concurrency }),
+        body: JSON.stringify({
+          name: nextName,
+          description: nextDescription || null,
+          concurrency,
+        }),
       });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
@@ -216,13 +226,22 @@ export function TaskHistoryView({
       }
       const saved = body as TaskBody;
       const savedName = typeof saved.name === "string" ? saved.name : nextName;
+      const savedDescription = typeof saved.description === "string" ? saved.description : "";
       const savedConcurrency = typeof saved.concurrency === "number" ? saved.concurrency : concurrency;
       setName(savedName);
+      setDescription(savedDescription);
       setConcurrency(savedConcurrency);
       setTask((current) =>
-        current ? { ...current, name: savedName, concurrency: savedConcurrency } : current,
+        current
+          ? {
+              ...current,
+              name: savedName,
+              description: savedDescription || null,
+              concurrency: savedConcurrency,
+            }
+          : current,
       );
-      message.success(identitySavedMessage(nameChanged, concurrencyChanged));
+      message.success(identitySavedMessage(nameChanged, descriptionChanged, concurrencyChanged));
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
@@ -268,6 +287,7 @@ export function TaskHistoryView({
   ];
 
   const taskName = task?.name ?? "";
+  const savedDescription = typeof task?.description === "string" ? task.description.trim() : "";
 
   return (
     <>
@@ -281,6 +301,13 @@ export function TaskHistoryView({
       <PageHeader
         title={taskName || "Task"}
         tags={task ? <Tag>{task.published ? "Published" : "Unpublished"}</Tag> : null}
+        detail={
+          savedDescription ? (
+            <div style={{ marginTop: 6, maxWidth: "min(720px, 100%)" }}>
+              <TaskDescriptionText text={savedDescription} block />
+            </div>
+          ) : null
+        }
         description={
           error && !task
             ? "Run history and settings could not be loaded."
@@ -389,6 +416,23 @@ export function TaskHistoryView({
                     <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4, marginBottom: 16 }}>
                       Task names are unique. A name already in use is refused.
                     </div>
+                    <div style={{ marginBottom: 4, color: "#374151" }}>Description</div>
+                    {allowConfigure ? (
+                      <Input.TextArea
+                        value={description}
+                        autoSize={{ minRows: 2, maxRows: 6 }}
+                        placeholder="Optional"
+                        aria-label="Task description"
+                        onChange={(event) => setDescription(event.target.value)}
+                      />
+                    ) : (
+                      <div style={{ whiteSpace: "pre-wrap", lineHeight: "22px", maxHeight: 160, overflow: "auto" }}>
+                        {savedDescription || "—"}
+                      </div>
+                    )}
+                    <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4, marginBottom: 16 }}>
+                      Optional. The task list and this page show one line. Hover that line for the full text.
+                    </div>
                     <div style={{ marginBottom: 4, color: "#374151" }}>Concurrency</div>
                     {allowConfigure ? (
                       <InputNumber
@@ -409,7 +453,11 @@ export function TaskHistoryView({
                       <div style={{ marginTop: 16 }}>
                         <Button
                           loading={savingIdentity}
-                          disabled={name.trim() === task.name && concurrency === task.concurrency}
+                          disabled={
+                            name.trim() === task.name &&
+                            description.trim() === (task.description ?? "").trim() &&
+                            concurrency === task.concurrency
+                          }
                           onClick={() => void saveIdentity()}
                         >
                           Save
@@ -686,8 +734,18 @@ function runCopy(
   }
 }
 
-function identitySavedMessage(nameChanged: boolean, concurrencyChanged: boolean): string {
-  if (nameChanged && concurrencyChanged) return "Name and concurrency saved";
-  if (nameChanged) return "Name saved";
-  return "Concurrency saved";
+function identitySavedMessage(
+  nameChanged: boolean,
+  descriptionChanged: boolean,
+  concurrencyChanged: boolean,
+): string {
+  const changed = [
+    nameChanged ? "Name" : null,
+    descriptionChanged ? "Description" : null,
+    concurrencyChanged ? "Concurrency" : null,
+  ].filter((part): part is string => part !== null);
+  if (changed.length === 0) return "Saved";
+  if (changed.length === 1) return `${changed[0]} saved`;
+  if (changed.length === 2) return `${changed[0]} and ${changed[1].toLowerCase()} saved`;
+  return "Name, description, and concurrency saved";
 }

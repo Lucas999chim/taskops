@@ -6,12 +6,14 @@ import type { ReactNode } from "react";
 export function PageHeader({
   title,
   description,
+  detail,
   tags,
   extra,
   className,
 }: {
   title: string;
   description?: string;
+  detail?: ReactNode;
   tags?: ReactNode;
   extra?: ReactNode;
   className?: string;
@@ -37,6 +39,7 @@ export function PageHeader({
           </Typography.Title>
           {tags}
         </div>
+        {detail}
         {description ? (
           <Typography.Paragraph
             type="secondary"
