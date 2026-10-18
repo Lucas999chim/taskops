@@ -520,7 +520,6 @@ export function DesignView({ dagId }: { dagId: string }) {
                 </Button>
               </Popconfirm>
             ) : null}
-            <Button onClick={() => requestNavigate(`/tasks/${dagId}#settings`)}>Settings</Button>
             <Button loading={debugging} onClick={() => void debugRun()}>
               {chosenVersion ? `Debug v${chosenVersion.version}` : "Debug canvas"}
             </Button>
