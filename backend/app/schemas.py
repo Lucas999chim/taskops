@@ -48,6 +48,12 @@ class DagVersionCreate(BaseModel):
     definition: dict = Field(default_factory=lambda: {"nodes": [], "edges": []})
 
 
+class DraftWrite(BaseModel):
+    """Canvas draft. This does not publish a version."""
+
+    definition: dict
+
+
 class DebugCreate(BaseModel):
     definition: dict | None = None
     dag_version_id: int | None = Field(default=None, ge=1)

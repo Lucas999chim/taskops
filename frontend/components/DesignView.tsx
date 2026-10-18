@@ -68,6 +68,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
   const [debugging, setDebugging] = useState(false);
   const [drying, setDrying] = useState(false);
   const [trying, setTrying] = useState(false);
@@ -90,18 +91,24 @@ export function DesignView({ dagId }: { dagId: string }) {
     setLoading(true);
     setError(null);
     try {
-      const [taskResponse, versionResponse] = await Promise.all([
+      const [taskResponse, versionResponse, draftResponse] = await Promise.all([
         apiFetch(`/dags/${dagId}`),
         apiFetch(`/dags/${dagId}/versions`),
+        apiFetch(`/dags/${dagId}/draft`),
       ]);
       const taskBody: unknown = await taskResponse.json().catch(() => null);
       const versionBody: unknown = await versionResponse.json().catch(() => null);
+      const draftBody: unknown = await draftResponse.json().catch(() => null);
       if (!taskResponse.ok) {
         setError(explain(taskBody, taskResponse.status));
         return;
       }
       if (!versionResponse.ok) {
         setError(explain(versionBody, versionResponse.status));
+        return;
+      }
+      if (!draftResponse.ok) {
+        setError(explain(draftBody, draftResponse.status));
         return;
       }
       if (taskBody && typeof taskBody === "object" && "name" in taskBody && typeof taskBody.name === "string") {
@@ -113,10 +120,16 @@ export function DesignView({ dagId }: { dagId: string }) {
         return;
       }
       const latest = latestLiveVersion(rows);
+      const draft = parseDraftDefinition(draftBody);
       setVersions(rows);
       setVersion(latest ? latest.version : null);
-      setVersionChoice(latest ? latest.id : CANVAS_VERSION);
-      applyDefinition(latest?.definition);
+      if (draft) {
+        setVersionChoice(CANVAS_VERSION);
+        applyDefinition(draft);
+      } else {
+        setVersionChoice(latest ? latest.id : CANVAS_VERSION);
+        applyDefinition(latest?.definition);
+      }
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : "Request failed");
     } finally {
@@ -381,6 +394,30 @@ export function DesignView({ dagId }: { dagId: string }) {
     }
   }
 
+  async function saveDraft() {
+    setSavingDraft(true);
+    try {
+      const definition = definitionFromFlow(nodes, edges);
+      const response = await apiFetch(`/dags/${dagId}/draft`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ definition }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      setSavedSignature(canvasSignature(nodes, edges));
+      setVersionChoice(CANVAS_VERSION);
+      message.success("Draft saved");
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setSavingDraft(false);
+    }
+  }
+
   async function publish(): Promise<boolean> {
     const problem = publishError(nodes, edges);
     if (problem) {
@@ -498,6 +535,11 @@ export function DesignView({ dagId }: { dagId: string }) {
               ]}
             />
             {dirty ? <Tag>Unsaved</Tag> : null}
+            {dirty ? (
+              <Button loading={savingDraft} onClick={() => void saveDraft()}>
+                Save draft
+              </Button>
+            ) : null}
             {archiveTarget ? (
               <Popconfirm
                 title={`Archive v${archiveTarget.version}`}
@@ -662,6 +704,13 @@ function designDescription(
 
 function runsCurrentCanvas(dirty: boolean, versionChoice: VersionChoice): boolean {
   return dirty || versionChoice === CANVAS_VERSION;
+}
+
+function parseDraftDefinition(body: unknown): unknown | null {
+  if (!body || typeof body !== "object" || !("definition" in body)) return null;
+  const definition = (body as { definition: unknown }).definition;
+  if (!definition || typeof definition !== "object") return null;
+  return definition;
 }
 
 function parseVersionRows(body: unknown): VersionRow[] | null {

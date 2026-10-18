@@ -1,0 +1,115 @@
+"""A saved canvas draft is not a published version."""
+
+from __future__ import annotations
+
+from app.services.ldap_auth import set_directory
+from app.worker import poll_once
+
+
+class FakeDirectory:
+    def __init__(self, users: dict[str, tuple[str, list[str]]]) -> None:
+        self.users = users
+
+    def authenticate(self, username: str, password: str) -> list[str] | None:
+        row = self.users.get(username)
+        if row is None or row[0] != password:
+            return None
+        return list(row[1])
+
+
+def _dag(client, name: str) -> int:
+    created = client.post("/dags", json={"name": name})
+    assert created.status_code == 201, created.text
+    return created.json()["id"]
+
+
+PUBLISHED = {
+    "nodes": [
+        {
+            "id": "write",
+            "display_name": "write",
+            "operator": "bash",
+            "config": {"command": "echo published"},
+        }
+    ],
+    "edges": [],
+}
+
+DRAFT = {
+    "nodes": [
+        {
+            "id": "write",
+            "display_name": "write",
+            "operator": "bash",
+            "config": {"command": "echo draft"},
+        }
+    ],
+    "edges": [],
+}
+
+
+def test_save_draft_reloads_apart_from_the_published_version(client, tmp_path):
+    marker = tmp_path / "ran"
+    dag_id = _dag(client, "draft-save")
+    published = dict(PUBLISHED)
+    published["nodes"] = [
+        {
+            "id": "write",
+            "display_name": "write",
+            "operator": "bash",
+            "config": {"command": f"echo published > {marker}"},
+        }
+    ]
+    created = client.post(f"/dags/{dag_id}/versions", json={"definition": published})
+    assert created.status_code == 201, created.text
+    assert client.get(f"/dags/{dag_id}/draft").json() == {"definition": None}
+
+    saved = client.put(f"/dags/{dag_id}/draft", json={"definition": DRAFT})
+    assert saved.status_code == 200, saved.text
+    assert saved.json() == {"definition": DRAFT}
+    assert client.get(f"/dags/{dag_id}/draft").json() == {"definition": DRAFT}
+
+    versions = client.get(f"/dags/{dag_id}/versions").json()
+    assert [row["version"] for row in versions] == [1]
+    assert versions[0]["definition"] == published
+    assert versions[0]["published"] is True
+
+    replaced = client.put(
+        f"/dags/{dag_id}/draft",
+        json={"definition": {"nodes": [{"id": "note", "display_name": "note", "operator": "bash"}], "edges": []}},
+    )
+    assert replaced.status_code == 200, replaced.text
+    assert replaced.json()["definition"]["nodes"][0]["id"] == "note"
+    assert [row["version"] for row in client.get(f"/dags/{dag_id}/versions").json()] == [1]
+
+    triggered = client.post(f"/dags/{dag_id}/trigger", json={})
+    assert triggered.status_code == 201, triggered.text
+    assert triggered.json()["status"] == "queued"
+    assert triggered.json()["dag_version_id"] == created.json()["id"]
+    assert poll_once() == triggered.json()["id"]
+    body = client.get(f"/runs/{triggered.json()['id']}").json()
+    assert body["status"] == "success"
+    assert body["definition"] == published
+    assert marker.read_text(encoding="utf-8").strip() == "published"
+    assert client.get(f"/dags/{dag_id}/draft").json()["definition"]["nodes"][0]["id"] == "note"
+
+
+def test_operator_cannot_save_a_draft(client):
+    set_directory(FakeDirectory({"ops": ("secret", ["runners"])}))
+    assert client.post("/role-mappings", json={"ldap_group": "runners", "role": "operator"}).status_code == 201
+    dag_id = _dag(client, "draft-role")
+    logged_in = client.post("/auth/login", json={"username": "ops", "password": "secret"})
+    assert logged_in.status_code == 200, logged_in.text
+    denied = client.put(
+        f"/dags/{dag_id}/draft",
+        headers={"Authorization": f"Bearer {logged_in.json()['token']}"},
+        json={"definition": DRAFT},
+    )
+    assert denied.status_code == 403
+    assert client.get(f"/dags/{dag_id}/draft").json() == {"definition": None}
+
+
+def test_missing_dag_has_no_draft(client):
+    assert client.get("/dags/999/draft").status_code == 404
+    missing = client.put("/dags/999/draft", json={"definition": DRAFT})
+    assert missing.status_code == 404
