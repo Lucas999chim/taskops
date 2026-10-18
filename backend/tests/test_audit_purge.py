@@ -111,6 +111,8 @@ def test_non_admin_cannot_delete_or_purge_audits(client):
     assert client.post("/role-mappings", json={"ldap_group": "readers", "role": "viewer"}).status_code == 201
     assert client.post("/role-mappings", json={"ldap_group": "builders", "role": "developer"}).status_code == 201
     assert client.post("/role-mappings", json={"ldap_group": "runners", "role": "operator"}).status_code == 201
+    for username in ("view", "dev", "ops"):
+        assert client.post("/login-whitelist", json={"username": username}).status_code == 201
     old_id = next(row["id"] for row in client.get("/audits").json()["items"] if row["action"] == "old")
     for username in ("view", "dev", "ops"):
         headers = _headers(client, username)

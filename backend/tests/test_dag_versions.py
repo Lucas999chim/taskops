@@ -391,6 +391,8 @@ def test_operator_cannot_archive_a_version(client):
     )
     assert client.post("/role-mappings", json={"ldap_group": "runners", "role": "operator"}).status_code == 201
     assert client.post("/role-mappings", json={"ldap_group": "builders", "role": "developer"}).status_code == 201
+    for username in ("ops", "dev"):
+        assert client.post("/login-whitelist", json={"username": username}).status_code == 201
     dag_id = _dag(client, "archive-role")
     first = client.post(f"/dags/{dag_id}/versions", json={"definition": _bash("echo v1")})
     second = client.post(f"/dags/{dag_id}/versions", json={"definition": _bash("echo v2")})

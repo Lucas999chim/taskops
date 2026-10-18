@@ -323,6 +323,8 @@ def test_operator_cannot_dry_run(client):
     set_directory(FakeDirectory({"ops": ("secret", ["runners"]), "view": ("secret", ["readers"])}))
     assert client.post("/role-mappings", json={"ldap_group": "runners", "role": "operator"}).status_code == 201
     assert client.post("/role-mappings", json={"ldap_group": "readers", "role": "viewer"}).status_code == 201
+    for username in ("ops", "view"):
+        assert client.post("/login-whitelist", json={"username": username}).status_code == 201
     dag_id = _dag(client, "roles")
     _publish(client, dag_id, _bash("true"))
     operator = client.post("/auth/login", json={"username": "ops", "password": "secret"})

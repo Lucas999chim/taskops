@@ -304,6 +304,7 @@ def test_viewer_can_read_schedule_and_scheduled_run_but_cannot_write(client):
         "/role-mappings",
         json={"ldap_group": "readers", "role": "viewer"},
     ).status_code == 201
+    assert client.post("/login-whitelist", json={"username": "viewer"}).status_code == 201
     dag_id = _publish(client, "visible")
     saved = _save(
         client,

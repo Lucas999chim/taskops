@@ -4,7 +4,7 @@ viewer reads published tasks and their own runs, logs, and audit rows.
 operator may also trigger a published task and cancel or clear their own runs.
 developer may configure tasks, data sources, and hosts, and publish versions.
 developer does not manage another user's runs.
-admin may manage role mappings, cancel or clear any run, and read every audit.
+admin may manage role mappings and the login whitelist, cancel or clear any run, and read every audit.
 Business writes stay append-only. Only admin may purge audit rows.
 """
 

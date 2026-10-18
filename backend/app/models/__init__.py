@@ -9,6 +9,7 @@ from app.models.dag_version import OPERATORS, DagVersion
 from app.models.data_source import DataSource
 from app.models.host import Host
 from app.models.local_admin import LocalAdmin
+from app.models.login_whitelist import LoginWhitelistEntry
 from app.models.role_mapping import RoleMapping, RoleName
 from app.models.schedule_fire import ScheduleFire
 from app.models.run import (
@@ -38,6 +39,7 @@ __all__ = [
     "AuthSession",
     "Host",
     "LocalAdmin",
+    "LoginWhitelistEntry",
     "RoleMapping",
     "RoleName",
     "Run",
