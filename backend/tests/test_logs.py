@@ -216,3 +216,20 @@ def test_log_route_continue_read_and_download(client, monkeypatch):
     assert missing.status_code == 404
     negative = client.get(url, params={"offset": -1})
     assert negative.status_code == 400
+
+
+def test_run_detail_reports_attempt_log_start_and_end(client):
+    dag_id, run_id, attempt_id = _attempt(client)
+    bare = client.get(f"/runs/{run_id}").json()["attempts"][0]
+    assert bare["started_at"] is None
+    assert bare["finished_at"] is None
+    _write(
+        dag_id,
+        run_id,
+        attempt_id,
+        b"[2026-10-16T05:55:01.123Z] INFO - started bash\n"
+        b"[2026-10-16T05:55:03.051Z] INFO - bash exited with code 0: true\n",
+    )
+    row = client.get(f"/runs/{run_id}").json()["attempts"][0]
+    assert row["started_at"] == "2026-10-16T05:55:01.123Z"
+    assert row["finished_at"] == "2026-10-16T05:55:03.051Z"

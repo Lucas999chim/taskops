@@ -1,3 +1,5 @@
+import { isOperator, operatorLabel, START_OPERATOR } from "@/lib/dagDefinition";
+
 export type AttemptStatus = "queued" | "running" | "success" | "failed" | "cancelled";
 
 export type CanvasTone = AttemptStatus | "checking" | "checked" | "check-failed";
@@ -8,10 +10,69 @@ export type AttemptRef = {
   attempt_number: number;
   status: string;
   read_only: boolean;
+  started_at?: string | null;
+  finished_at?: string | null;
 };
+
+export type SnapshotBorder = { color: string; dashed: boolean };
+
+type BorderKind = "pending" | "running" | "success" | "failed" | "cancelled" | "skipped" | "none";
+
+/** Run-detail node border. Queued uses the pending color. No attempt is dashed. */
+export function snapshotNodeBorder(status: string | null): SnapshotBorder {
+  const kind = borderKind(status);
+  switch (kind) {
+    case "pending":
+      return { color: "#94a3b8", dashed: false };
+    case "running":
+      return { color: "#3b82f6", dashed: false };
+    case "success":
+      return { color: "#22c55e", dashed: false };
+    case "failed":
+      return { color: "#ef4444", dashed: false };
+    case "cancelled":
+      return { color: "#f59e0b", dashed: false };
+    case "skipped":
+      return { color: "#a855f7", dashed: false };
+    case "none":
+      return { color: "#cbd5e1", dashed: true };
+    default: {
+      const unexpected: never = kind;
+      return unexpected;
+    }
+  }
+}
+
+export function snapshotNodeLabel(operator: string, displayName: string | undefined): string {
+  const trimmed = displayName?.trim() ?? "";
+  if (trimmed) return trimmed;
+  if (operator === START_OPERATOR || isOperator(operator)) return operatorLabel(operator);
+  if (operator) return operator;
+  return "Operator";
+}
+
+function borderKind(status: string | null): BorderKind {
+  switch (status) {
+    case "pending":
+    case "queued":
+      return "pending";
+    case "running":
+    case "success":
+    case "failed":
+    case "cancelled":
+    case "skipped":
+      return status;
+    default:
+      return "none";
+  }
+}
 
 export function attemptIdForNode(attempts: AttemptRef[], nodeId: string): number | null {
   return currentAttempt(attempts, nodeId)?.id ?? null;
+}
+
+export function attemptForNode(attempts: AttemptRef[], nodeId: string): AttemptRef | null {
+  return currentAttempt(attempts, nodeId);
 }
 
 /** Status painted for one node. Pending work is queued only while the run is still active. */
