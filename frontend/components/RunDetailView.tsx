@@ -1,6 +1,7 @@
 "use client";
 
 import { AttemptLog } from "@/components/AttemptLog";
+import { XcomPanel } from "@/components/XcomPanel";
 import { EmptyHint } from "@/components/EmptyHint";
 import { Forbidden } from "@/components/Forbidden";
 import { PageHeader } from "@/components/PageHeader";
@@ -571,6 +572,13 @@ export function RunDetailView({
             Download
           </Button>
         </div>
+        <XcomPanel
+          key={logAttemptId ?? "none"}
+          runId={runId}
+          attemptId={logAttemptId}
+          attemptStatus={openAttempt?.status ?? null}
+          open={drawerOpen}
+        />
         {logError ? (
           <Alert type="error" showIcon style={{ marginBottom: 12 }} title={logError} />
         ) : null}
