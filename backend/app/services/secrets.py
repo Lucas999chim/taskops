@@ -1,9 +1,6 @@
 """Encrypt secrets before they touch the database.
 
-Decryption stays in this module. Callers are ``app.services.credentials``
-for connections and ``app.services.run_inputs`` for run inputs. Run-input
-decryption happens inside ``open_scope`` on a non-dry execution. Operators
-do not import here.
+Decryption stays in this module. Operators do not import here.
 """
 
 from __future__ import annotations

@@ -190,8 +190,6 @@ ErrorCode = Literal[
 
 @dataclass(frozen=True)
 class FieldError:
-    """One input-form error. The message is built from the field name and code, never the value."""
-
     field: str | None
     code: ErrorCode
     message: str
@@ -201,9 +199,9 @@ class FieldError:
 
 
 class InputsRejected(Exception):
-    """The whole form is refused. ``errors`` is non-empty."""
-
     def __init__(self, errors: list[FieldError]) -> None:
+        if not errors:
+            raise ValueError("inputs rejected needs a field error")
         self.errors = errors
         super().__init__("inputs rejected")
 

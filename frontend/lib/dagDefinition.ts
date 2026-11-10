@@ -47,7 +47,6 @@ export type DagNode = {
   description?: string;
   pass_output_to_downstream: boolean;
   config: OperatorConfig;
-  /** Input schema. On Start this is the task schema. */
   inputs: InputField[];
   position: { x: number; y: number };
 };
@@ -181,7 +180,6 @@ export function serializeDefinition(definition: DagDefinition): DagDefinition {
       return next;
     }),
     ...(storedVariables ? { variables: storedVariables } : {}),
-    // An empty list is omitted so a graph with no inputs or variables stays byte-identical.
   } as DagDefinition;
 }
 

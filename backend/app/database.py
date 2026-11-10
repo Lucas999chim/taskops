@@ -52,7 +52,6 @@ BEGIN
 END
 """
 
-# Clear updates other run columns. This fires only when the pin itself changes.
 _RUN_INPUTS_GUARD_SQL = """
 CREATE TRIGGER runs_inputs_pinned
 BEFORE UPDATE ON runs

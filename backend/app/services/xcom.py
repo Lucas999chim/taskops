@@ -1,10 +1,9 @@
-"""Per-run XCom, task variables, and run inputs inside command, code, and sql.
+"""Per-run values substituted into command, code, and sql.
 
-XCom values live only while that run is executing. A node pushes by printing
+XCom lives only while that run is executing. A node pushes by printing
 ``XCOM {"key": "value"}``. A direct downstream node reads one key with
 ``{{ xcom.<node_id>.<key> }}``. ``{{ var.name }}`` and ``{{ input.name }}``
-read the pinned version. Stdout is not copied into env or stdin. Attempt logs
-prefix each line; parsing uses the message after that prefix.
+use the same pass. Stdout is not copied into env or stdin.
 """
 
 from __future__ import annotations
@@ -42,7 +41,7 @@ class TemplateError(Exception):
 
 
 class XcomError(TemplateError):
-    """XCom placeholder failures. Log parsers still match this name."""
+    pass
 
 
 InputType = Literal["string", "number", "boolean", "file", "string[]", "number[]"]
@@ -52,8 +51,6 @@ _MASK = "***"
 
 @dataclass(frozen=True)
 class BoundInput:
-    """One pinned input. ``masked`` is the log copy, already replaced with ``***``."""
-
     type: InputType
     value: object | None
     sensitive: bool
@@ -66,8 +63,7 @@ class TemplateScope:
     variables: Mapping[str, str]
     inputs: Mapping[str, BoundInput]
 
-    def masked(self) -> TemplateScope:
-        """Same names. Sensitive values are ``***`` so the running line can be quoted."""
+    def for_log(self) -> TemplateScope:
         hidden: dict[str, BoundInput] = {}
         for name, bound in self.inputs.items():
             if bound.sensitive and not bound.empty:
@@ -140,12 +136,6 @@ def _collect_xcom(text: str) -> dict[str, object]:
 
 
 def check_templates(config: dict, *, parents: set[str], scope: TemplateScope) -> None:
-    """Reject a placeholder that cannot resolve.
-
-    Dry-run does not execute upstream, so a missing xcom value is not an error.
-    A node that is not a direct parent still fails. Variable and input names
-    must already be on this run.
-    """
     for field in _FIELDS:
         value = config.get(field)
         if not isinstance(value, str):
@@ -161,11 +151,6 @@ def render_templates(
     xcom: dict[str, dict[str, str]],
     scope: TemplateScope,
 ) -> dict:
-    """Replace placeholders in command, code, and sql. One pass. No rescan.
-
-    ``{{ var.name }}`` and xcom are copied as stored. ``{{ input.name }}`` is
-    quoted for the field being rewritten. Other config keys stay put.
-    """
     rendered = dict(config)
     for field in _FIELDS:
         value = rendered.get(field)
