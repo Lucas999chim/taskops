@@ -310,13 +310,16 @@ def test_clear_policy_refuses_queued_and_running_and_requires_exact_text(client)
         running = evaluate_clear(status=RunStatus.RUNNING, confirm_text=CLEAR_CONFIRM_TEXT, cascade=False)
         assert running.allowed is False
         assert running.cascade is False
-        mismatch = evaluate_clear(status=RunStatus.SUCCESS, confirm_text="我知晓无自动回滚，确认 ")
+        mismatch = evaluate_clear(
+            status=RunStatus.SUCCESS,
+            confirm_text="I understand there is no automatic rollback, and I confirm. ",
+        )
         assert mismatch.allowed is False
         assert mismatch.reason == "confirm_text_mismatch"
         allowed = evaluate_clear(status=RunStatus.SUCCESS, confirm_text=CLEAR_CONFIRM_TEXT, cascade=False)
         assert allowed.allowed is True
         assert allowed.cascade is False
-        assert allowed.confirm_text == "我知晓无自动回滚，确认"
+        assert allowed.confirm_text == "I understand there is no automatic rollback, and I confirm."
         assert run.status is RunStatus.QUEUED
 
 

@@ -28,7 +28,7 @@ export type AttemptRef = {
   connection_wait?: ConnectionWaitRef | null;
 };
 
-export const CONNECTION_WAIT_TAG = "等待连接";
+export const CONNECTION_WAIT_TAG = "Waiting for connection";
 
 export function connectionWaitTag(attempt: AttemptRef | null): typeof CONNECTION_WAIT_TAG | null {
   return attempt?.connection_wait ? CONNECTION_WAIT_TAG : null;

@@ -15,7 +15,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-CONFIRM = "我知晓无自动回滚，确认"
+CONFIRM = "I understand there is no automatic rollback, and I confirm."
 
 CHAIN = {
     "nodes": [
@@ -69,7 +69,7 @@ def main() -> None:
         run_id, dag_id = _finished_run(client, "chain", CHAIN, claim_next_job)
         print(f"finished run {run_id} on dag {dag_id}")
 
-        wrong = _clear(client, run_id, confirm_text="我知晓无自动回滚，确认 ")
+        wrong = _clear(client, run_id, confirm_text="I understand there is no automatic rollback, and I confirm. ")
         _expect(wrong, 400)
         print(f"clear bad confirm -> 400 {wrong.json()['detail']['reason']}")
 

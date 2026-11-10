@@ -1,7 +1,7 @@
 # task-orchestrator — 可执行验收步骤（脚手架）
 
 仓：https://cursor.com/codebase/lucas-chim/task-orchestrator · `main` · PRIVATE  
-口径（Lucas 已拍板）：角色名 `developer`；Clear **仅**在非 `running`/`queued` 时可清；弹窗**默认级联下游但可选**；确认文案「我知晓无自动回滚，确认」。仓内若仍写「仅 running 拒绝」属待改注释/实现，用例以本拍板为准。  
+口径（Lucas 已拍板）：角色名 `developer`；Clear **仅**在非 `running`/`queued` 时可清；弹窗**默认级联下游但可选**；确认文案「I understand there is no automatic rollback, and I confirm.」。仓内若仍写「仅 running 拒绝」属待改注释/实现，用例以本拍板为准。  
 标记：`✅ 今日可跑`｜`🚧 业务接线后接着跑（步骤已写好）`  
 新增行为（concurrency、未发布 / dry-run、归档、连接删除、Cancel）的界面和接口文案默认英文；本脚手架其余中文步骤不改。
 
@@ -80,7 +80,7 @@ from app.models import (
 )
 from app.config import get_settings
 s = get_settings()
-assert CLEAR_CONFIRM_TEXT == "我知晓无自动回滚，确认"
+assert CLEAR_CONFIRM_TEXT == "I understand there is no automatic rollback, and I confirm."
 assert OPERATORS == ("sql_execute", "ssh", "bash", "timedelta", "python", "branch")
 assert DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM is False
 assert LOG_PATH_TEMPLATE == "logs/{dag_id}/{run_id}/{attempt_id}.log"
@@ -299,7 +299,7 @@ Cancel 的可执行步骤在 UC-17。本表只保留算子与日志。
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | B4 | `CLEAR_CONFIRM_TEXT == "我知晓无自动回滚，确认"` |
+| 1 | B4 | `CLEAR_CONFIRM_TEXT == "I understand there is no automatic rollback, and I confirm."` |
 | 2 | 打开 `/runs/demo` | 见 Clear 相关提示与禁用按钮（脚手架文案可能仍只写 running——记为文案债，实现须拒 queued） |
 | 3 | 看 Clear 按钮 | **disabled**（脚手架） |
 
@@ -470,7 +470,7 @@ curl -s -X POST "http://127.0.0.1:8765/runs/$RUN/cancel" \
 | 角色 | `viewer` / `operator` / `developer` / `admin` + 本地应急 admin | 已与仓一致 |
 | Clear 可清条件 | **非** `running` **且非** `queued` | 注释/UI 若仍写「仅 running 拒绝」→ 码仔需改成也拒 `queued` |
 | Clear 级联 | 弹窗**默认级联下游，可选关闭** | 实现时默认勾选、可取消 |
-| Clear 确认文案 | `我知晓无自动回滚，确认` | 常量 `CLEAR_CONFIRM_TEXT` 已对齐 |
+| Clear 确认文案 | `I understand there is no automatic rollback, and I confirm.` | 常量 `CLEAR_CONFIRM_TEXT` 已对齐 |
 | 设计路由 | `/tasks/[id]/design` | 已与仓一致 |
 | concurrency | 整数，默认 `1`。正式 Run 占槽；debug / try-run / dry-run 不占。满则 409 + holder | 见 UC-06 |
 | 未发布 / dry-run | 正式 trigger 400，文案允许 edit、debug、dry-run。dry-run 不执行算子，不进正式历史 | 见 UC-14 |

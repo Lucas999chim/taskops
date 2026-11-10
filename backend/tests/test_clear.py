@@ -156,11 +156,13 @@ def test_clear_refuses_queued_and_running_and_writes_audit(client):
 def test_confirm_text_must_match_exactly(client):
     dag_id = _dag(client, "confirm")
     run_id = _finish(client, dag_id)["id"]
-    mismatch = _clear(client, run_id, confirm_text="我知晓无自动回滚，确认 ")
+    mismatch = _clear(client, run_id, confirm_text="I understand there is no automatic rollback, and I confirm. ")
     assert mismatch.status_code == 400
     assert mismatch.json()["detail"]["reason"] == "confirm_text_mismatch"
-    ascii_comma = _clear(client, run_id, confirm_text="我知晓无自动回滚,确认")
-    assert ascii_comma.status_code == 400
+    changed_punctuation = _clear(
+        client, run_id, confirm_text="I understand there is no automatic rollback and I confirm."
+    )
+    assert changed_punctuation.status_code == 400
     body = client.get(f"/runs/{run_id}").json()
     assert body["status"] == "success"
     assert len(body["attempts"]) == 1

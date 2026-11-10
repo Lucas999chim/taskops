@@ -73,7 +73,7 @@ Cancel is `WARN` and names the operator and the cancel. It does not replace a su
 A `sql_execute` node, or an `ssh` node with a command, takes a connection seat before it starts. The executor writes these `INFO` lines before `started <operator>`. The wait line appears once, and only when the connection was full.
 
 ```text
-waiting for connection slot: 连接「<name>」繁忙（<in use>/<limit>），正在排队等待空闲槽位…
+waiting for connection slot: Connection "<name>" is busy (<in use>/<limit>), waiting for a free slot…
 acquired connection slot: <name> (<in use>/<limit>)
 ```
 

@@ -741,7 +741,11 @@ def test_clear_then_worker_executes_node_attempts(client, tmp_path):
     assert done.status_code == 200, done.text
     cleared = client.post(
         f"/runs/{run_id}/clear",
-        json={"confirm_text": "我知晓无自动回滚，确认", "cascade": True, "actor": "ada"},
+        json={
+            "confirm_text": "I understand there is no automatic rollback, and I confirm.",
+            "cascade": True,
+            "actor": "ada",
+        },
     )
     assert cleared.status_code == 200, cleared.text
     assert poll_once() == run_id
