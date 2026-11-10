@@ -111,6 +111,8 @@ class DataSourceCreate(BaseModel):
     # Accepted on write, encrypted before insert, never returned.
     password: str | None = Field(default=None, max_length=1024)
     extra: DataSourceExtra = None
+    # Null uses the platform default seat limit.
+    max_concurrency: int | None = Field(default=None, ge=1)
 
     @field_validator("jdbc_url")
     @classmethod
@@ -132,6 +134,8 @@ class DataSourceUpdate(BaseModel):
     username: str | None = Field(default=None, max_length=255)
     password: str | None = Field(default=None, max_length=1024)
     extra: DataSourceExtra = None
+    # Null uses the platform default seat limit.
+    max_concurrency: int | None = Field(default=None, ge=1)
 
     @field_validator("jdbc_url")
     @classmethod
@@ -155,6 +159,8 @@ class HostCreate(BaseModel):
     password: str | None = Field(default=None, max_length=8192)
     private_key: str | None = Field(default=None, max_length=65536)
     extra: HostExtra = None
+    # Null uses the platform default seat limit.
+    max_concurrency: int | None = Field(default=None, ge=1)
 
 
 class HostUpdate(BaseModel):
@@ -167,6 +173,8 @@ class HostUpdate(BaseModel):
     password: str | None = Field(default=None, max_length=8192)
     private_key: str | None = Field(default=None, max_length=65536)
     extra: HostExtra = None
+    # Null uses the platform default seat limit.
+    max_concurrency: int | None = Field(default=None, ge=1)
 
 
 Username = Annotated[str, Field(min_length=1, max_length=255)]

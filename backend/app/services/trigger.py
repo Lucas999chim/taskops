@@ -13,6 +13,7 @@ no ``SELECT FOR UPDATE``; the immediate transaction is the write lock.
 from __future__ import annotations
 
 import logging
+import threading
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -37,6 +38,7 @@ from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.audit_log import TRIGGER, TRIGGER_REJECTED, append_audit
+from app.services.connection_gate import connection_waits
 from app.services.execution import execute_claimed_run
 from app.services.graph import (
     branch_edge_error,
@@ -49,6 +51,8 @@ from app.services.lifecycle import active_formal_runs, load_attempts, status_val
 from app.services.serialization import run_payload
 
 logger = logging.getLogger("task_orchestrator.api")
+
+_ON_DEMAND_POLL_SECONDS = 0.1
 
 
 def trigger_locked_run(
@@ -396,14 +400,32 @@ def _latest_selectable(
 
 
 def _execute_on_demand(run_id: int) -> dict:
-    """Claim this debug or dry-run and execute it before the response returns."""
+    """Claim this debug or dry-run and execute it before the response returns.
+
+    A debug run that parks on a busy connection seat keeps executing in the
+    background. The reply then carries status running so the canvas can poll.
+    """
     claimed = claim_queued_run(run_id)
-    if claimed is not None:
+    if claimed is None:
+        return _reload_run_payload(run_id)
+
+    def execute() -> None:
         try:
             execute_claimed_run(claimed)
         except Exception:
             logger.exception("on-demand execution failed for run %s", run_id)
-    return _reload_run_payload(run_id)
+
+    worker = threading.Thread(target=execute, name=f"on-demand-run-{run_id}", daemon=True)
+    worker.start()
+    while True:
+        worker.join(_ON_DEMAND_POLL_SECONDS)
+        if not worker.is_alive() or _parked(run_id):
+            return _reload_run_payload(run_id)
+
+
+def _parked(run_id: int) -> bool:
+    with get_session_factory()() as session:
+        return bool(connection_waits(session, run_id))
 
 
 def _reload_run_payload(run_id: int) -> dict:
@@ -412,7 +434,9 @@ def _reload_run_payload(run_id: int) -> dict:
         if run is None:
             raise RunNotFound(run_id)
         version = session.get(DagVersion, run.dag_version_id)
-        return run_payload(run, load_attempts(session, run.id), version)
+        return run_payload(
+            run, load_attempts(session, run.id), version, connection_waits(session, run.id)
+        )
 
 
 def _queue_run(
@@ -483,4 +507,6 @@ def _queue_run(
         resource_id=str(run.id),
         detail=detail,
     )
-    return run_payload(run, load_attempts(session, run.id), version)
+    return run_payload(
+        run, load_attempts(session, run.id), version, connection_waits(session, run.id)
+    )

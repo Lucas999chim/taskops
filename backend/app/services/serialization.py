@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Never
 
+from app.config import get_settings
 from app.models.attempt import Attempt
 from app.models.audit import Audit
 from app.models.dag import Dag
@@ -12,6 +14,7 @@ from app.models.dag_version import DagVersion
 from app.models.data_source import DataSource
 from app.models.host import Host
 from app.models.run import Run
+from app.services.connection_gate import ConnectionWait
 from app.services.design_lock import HEARTBEAT_SECONDS, LEASE_TTL_SECONDS, ClaimResult, Holding, Watching
 from app.services.lifecycle import status_value
 from app.services.logs import attempt_log_file, log_time_bounds
@@ -28,6 +31,7 @@ def attempt_payload(
     operator: str | None = None,
     *,
     dag_id: int | None = None,
+    wait: ConnectionWait | None = None,
 ) -> dict:
     started_at = None
     finished_at = None
@@ -46,6 +50,7 @@ def attempt_payload(
         "log_path": attempt.log_path,
         "started_at": started_at,
         "finished_at": finished_at,
+        "connection_wait": wait.as_dict() if wait is not None else None,
     }
 
 
@@ -53,12 +58,14 @@ def run_payload(
     run: Run,
     attempts: list[Attempt],
     version: DagVersion | None,
+    waits: Mapping[int, ConnectionWait],
 ) -> dict:
     """Run detail, including the immutable graph snapshot for this run.
 
     ``version`` is the DagVersion this run was queued against. Later
     publishes do not replace it. List endpoints stay on the summary payload
-    and do not include the graph.
+    and do not include the graph. ``waits`` comes from
+    ``connection_gate.connection_waits`` and marks attempts waiting for a seat.
     """
     definition = version.definition if version is not None else None
     operators = _operators(definition)
@@ -69,6 +76,7 @@ def run_payload(
             attempt,
             operators.get(attempt.node_id) if attempt.node_id else None,
             dag_id=run.dag_id,
+            wait=waits.get(attempt.id),
         )
         for attempt in attempts
     ]
@@ -181,6 +189,7 @@ def host_payload(row: Host) -> dict:
         "has_password": bool(row.password_ciphertext),
         "has_private_key": bool(row.private_key_ciphertext),
         "extra": _extra_payload(row.extra),
+        **_seat_payload(row.max_concurrency),
     }
 
 
@@ -194,6 +203,15 @@ def data_source_payload(row: DataSource) -> dict:
         "username": row.username,
         "has_password": bool(row.password_ciphertext),
         "extra": _extra_payload(row.extra),
+        **_seat_payload(row.max_concurrency),
+    }
+
+
+def _seat_payload(max_concurrency: int | None) -> dict:
+    """The stored limit, or null, plus the platform default that null means."""
+    return {
+        "max_concurrency": max_concurrency,
+        "max_concurrency_default": get_settings().connection_max_concurrency_default,
     }
 
 

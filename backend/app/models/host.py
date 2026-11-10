@@ -8,7 +8,7 @@ credential_ref remains an external reference and operators do not use it.
 
 from __future__ import annotations
 
-from sqlalchemy import JSON, Integer, String, Text
+from sqlalchemy import JSON, CheckConstraint, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
@@ -16,6 +16,12 @@ from app.models.base import Base, TimestampMixin
 
 class Host(Base, TimestampMixin):
     __tablename__ = "hosts"
+    __table_args__ = (
+        CheckConstraint(
+            "max_concurrency IS NULL OR max_concurrency >= 1",
+            name="ck_hosts_max_concurrency_min",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
@@ -29,3 +35,5 @@ class Host(Base, TimestampMixin):
     private_key_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Airflow-style JSON. NULL matches an empty object. See connection_extra.
     extra: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Seats for ssh across all runs. NULL uses the platform default.
+    max_concurrency: Mapped[int | None] = mapped_column(Integer, nullable=True)
