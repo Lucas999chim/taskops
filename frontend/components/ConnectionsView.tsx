@@ -37,6 +37,8 @@ type DataSourceRow = {
   username: string | null;
   has_password: boolean;
   extra: Record<string, unknown>;
+  max_concurrency: number | null;
+  max_concurrency_default: number | null;
 };
 
 type HostRow = {
@@ -48,6 +50,8 @@ type HostRow = {
   has_password: boolean;
   has_private_key: boolean;
   extra: Record<string, unknown>;
+  max_concurrency: number | null;
+  max_concurrency_default: number | null;
 };
 
 type SourceDraft = {
@@ -57,6 +61,7 @@ type SourceDraft = {
   username: string;
   password: string;
   extraText: string;
+  maxConcurrency: number | null;
 };
 
 type HostDraft = {
@@ -67,6 +72,7 @@ type HostDraft = {
   password: string;
   private_key: string;
   extraText: string;
+  maxConcurrency: number | null;
 };
 
 const emptySource = (): SourceDraft => ({
@@ -76,6 +82,7 @@ const emptySource = (): SourceDraft => ({
   username: "",
   password: "",
   extraText: "{}",
+  maxConcurrency: null,
 });
 
 type ConnectionTab = "sources" | "hosts";
@@ -88,6 +95,7 @@ const emptyHost = (): HostDraft => ({
   password: "",
   private_key: "",
   extraText: "{}",
+  maxConcurrency: null,
 });
 
 export function ConnectionsView() {
@@ -110,6 +118,10 @@ export function ConnectionsView() {
   const [hostEditingId, setHostEditingId] = useState<number | null>(null);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [tab, setTab] = useState<ConnectionTab>("sources");
+  const seatDefault =
+    sources.find((row) => row.max_concurrency_default !== null)?.max_concurrency_default ??
+    hosts.find((row) => row.max_concurrency_default !== null)?.max_concurrency_default ??
+    null;
 
   const loadSources = useCallback(async () => {
     setSourceLoading(true);
@@ -187,6 +199,7 @@ export function ConnectionsView() {
       username: row.username ?? "",
       password: "",
       extraText: formatExtra(row.extra),
+      maxConcurrency: row.max_concurrency,
     });
     setSourceOpen(true);
   }
@@ -207,6 +220,7 @@ export function ConnectionsView() {
       password: "",
       private_key: "",
       extraText: formatExtra(row.extra),
+      maxConcurrency: row.max_concurrency,
     });
     setHostOpen(true);
   }
@@ -246,6 +260,10 @@ export function ConnectionsView() {
       message.error(pairProblem);
       return;
     }
+    if (!validSeatLimit(sourceDraft.maxConcurrency)) {
+      message.error("最大并发 must be an integer of at least 1");
+      return;
+    }
     const parsed = parseExtraText(sourceDraft.extraText);
     if (!parsed.ok) {
       message.error(parsed.error);
@@ -259,7 +277,9 @@ export function ConnectionsView() {
       payload.driver = driver || null;
       payload.username = username || null;
       payload.extra = parsed.value;
+      payload.max_concurrency = sourceDraft.maxConcurrency;
     } else {
+      if (sourceDraft.maxConcurrency !== null) payload.max_concurrency = sourceDraft.maxConcurrency;
       if (driver) payload.driver = driver;
       if (username) payload.username = username;
       if (parsed.value && Object.keys(parsed.value).length > 0) payload.extra = parsed.value;
@@ -306,6 +326,10 @@ export function ConnectionsView() {
       message.error("Port must be an integer from 1 to 65535");
       return;
     }
+    if (!validSeatLimit(hostDraft.maxConcurrency)) {
+      message.error("最大并发 must be an integer of at least 1");
+      return;
+    }
     const parsed = parseExtraText(hostDraft.extraText);
     if (!parsed.ok) {
       message.error(parsed.error);
@@ -317,7 +341,9 @@ export function ConnectionsView() {
     if (editing) {
       payload.username = username || null;
       payload.extra = parsed.value;
+      payload.max_concurrency = hostDraft.maxConcurrency;
     } else {
+      if (hostDraft.maxConcurrency !== null) payload.max_concurrency = hostDraft.maxConcurrency;
       if (username) payload.username = username;
       if (parsed.value && Object.keys(parsed.value).length > 0) payload.extra = parsed.value;
     }
@@ -614,6 +640,11 @@ export function ConnectionsView() {
               }
             />
           </Field>
+          <SeatLimitField
+            value={sourceDraft.maxConcurrency}
+            platformDefault={seatDefault}
+            onChange={(maxConcurrency) => setSourceDraft((current) => ({ ...current, maxConcurrency }))}
+          />
           <ConnectionExtraFields
             kind="jdbc"
             driver={sourceDraft.driver}
@@ -704,6 +735,11 @@ export function ConnectionsView() {
               }
             />
           </Field>
+          <SeatLimitField
+            value={hostDraft.maxConcurrency}
+            platformDefault={seatDefault}
+            onChange={(maxConcurrency) => setHostDraft((current) => ({ ...current, maxConcurrency }))}
+          />
           <ConnectionExtraFields
             kind="ssh"
             value={hostDraft.extraText}
@@ -728,6 +764,7 @@ const sourceColumns: TableColumnsType<DataSourceRow> = [
     ellipsis: true,
     render: (value: Record<string, unknown>) => extraSummary(value, "jdbc"),
   },
+  { title: "最大并发", key: "max_concurrency", width: 104, render: (_value, row) => seatLimitLabel(row) },
 ];
 
 const hostColumns: TableColumnsType<HostRow> = [
@@ -743,6 +780,7 @@ const hostColumns: TableColumnsType<HostRow> = [
     ellipsis: true,
     render: (value: Record<string, unknown>) => extraSummary(value, "ssh"),
   },
+  { title: "最大并发", key: "max_concurrency", width: 104, render: (_value, row) => seatLimitLabel(row) },
 ];
 
 function createLabel(tab: ConnectionTab): string {
@@ -854,6 +892,8 @@ function readSource(item: unknown): DataSourceRow | null {
     username: optionalString(row.username),
     has_password: row.has_password === true,
     extra: readExtra(row.extra),
+    max_concurrency: optionalCount(row.max_concurrency),
+    max_concurrency_default: optionalCount(row.max_concurrency_default),
   };
 }
 
@@ -877,6 +917,8 @@ function readHost(item: unknown): HostRow | null {
     has_password: row.has_password === true,
     has_private_key: row.has_private_key === true,
     extra: readExtra(row.extra),
+    max_concurrency: optionalCount(row.max_concurrency),
+    max_concurrency_default: optionalCount(row.max_concurrency_default),
   };
 }
 
@@ -920,6 +962,46 @@ function extraSummary(extra: Record<string, unknown>, kind: ConnectionExtraKind)
 
 function hasStoredProxy(extra: Record<string, unknown>): boolean {
   return "proxy" in extra || "proxy_jump" in extra;
+}
+
+function optionalCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : null;
+}
+
+function validSeatLimit(value: number | null): boolean {
+  return value === null || (Number.isInteger(value) && value >= 1);
+}
+
+function seatLimitLabel(row: { max_concurrency: number | null; max_concurrency_default: number | null }) {
+  if (row.max_concurrency !== null) return String(row.max_concurrency);
+  return row.max_concurrency_default !== null ? `默认 ${row.max_concurrency_default}` : "默认";
+}
+
+function SeatLimitField({
+  value,
+  platformDefault,
+  onChange,
+}: {
+  value: number | null;
+  platformDefault: number | null;
+  onChange: (value: number | null) => void;
+}) {
+  return (
+    <Field label="最大并发">
+      <InputNumber<number>
+        min={1}
+        precision={0}
+        style={{ width: "100%" }}
+        placeholder={platformDefault !== null ? `默认 ${platformDefault}` : "默认"}
+        value={value}
+        onChange={(next) => onChange(typeof next === "number" ? next : null)}
+      />
+      <FieldHint>
+        Nodes that open this connection at the same time, across all runs. Leave blank for the platform
+        default. Extra nodes wait for a free seat.
+      </FieldHint>
+    </Field>
+  );
 }
 
 function optionalString(value: unknown): string | null {
