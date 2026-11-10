@@ -112,7 +112,6 @@ export function RunDetailView({
   const [retryChecked, setRetryChecked] = useState<string[]>([]);
   const [retrying, setRetrying] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  // In-flight Cancel request. The response status is cancelled.
   const [cancelling, setCancelling] = useState(false);
   const attemptsRef = useRef<AttemptRow[]>([]);
   const logBodyRef = useRef<HTMLDivElement>(null);
