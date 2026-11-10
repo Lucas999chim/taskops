@@ -8,10 +8,12 @@ export function OperatorHelp({ operator }: { operator: NodeOperator }) {
   const help = OPERATOR_HELP[operator];
   return (
     <div>
-      <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
-        {help.fields}
-      </Typography.Paragraph>
-      <Typography.Paragraph type="secondary" style={{ margin: "4px 0 0" }}>
+      {help.fields ? (
+        <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
+          {help.fields}
+        </Typography.Paragraph>
+      ) : null}
+      <Typography.Paragraph type="secondary" style={{ margin: help.fields ? "4px 0 0" : 0 }}>
         {help.usage}
       </Typography.Paragraph>
     </div>
