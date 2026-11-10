@@ -8,63 +8,47 @@ export function AttemptLog({ text }: { text: string }) {
   const rows = parseLogLines(text);
   return (
     <div style={{ minWidth: "max-content" }}>
-      {rows.map((row) =>
-        row.timestamp && row.level ? (
-          <div
-            key={row.key}
+      {rows.map((row) => (
+        <div
+          key={row.key}
+          style={{
+            display: "grid",
+            gridTemplateColumns: "188px 56px auto",
+            columnGap: 8,
+            alignItems: "start",
+            padding: "1px 0",
+            fontSize: 12,
+            lineHeight: "20px",
+          }}
+        >
+          <span
             style={{
-              display: "grid",
-              gridTemplateColumns: "188px 56px auto",
-              columnGap: 8,
-              alignItems: "start",
-              padding: "1px 0",
-              fontSize: 12,
-              lineHeight: "20px",
+              color: token.colorTextTertiary,
+              fontFamily: token.fontFamilyCode,
+              whiteSpace: "pre",
             }}
           >
-            <span
-              style={{
-                color: token.colorTextTertiary,
-                fontFamily: token.fontFamilyCode,
-                whiteSpace: "pre",
-              }}
-            >
-              {row.timestamp}
-            </span>
-            <LevelChip level={row.level} />
-            <span
-              style={{
-                color: token.colorText,
-                fontFamily: token.fontFamilyCode,
-                whiteSpace: "pre",
-              }}
-            >
-              {row.message === "" ? "\u00a0" : row.message}
-            </span>
-          </div>
-        ) : (
-          <div
-            key={row.key}
+            {row.timestamp ?? ""}
+          </span>
+          <LevelChip level={row.level} />
+          <span
             style={{
-              padding: "1px 0",
               color: token.colorText,
               fontFamily: token.fontFamilyCode,
-              fontSize: 12,
-              lineHeight: "20px",
               whiteSpace: "pre",
             }}
           >
             {row.message === "" ? "\u00a0" : row.message}
-          </div>
-        ),
-      )}
+          </span>
+        </div>
+      ))}
     </div>
   );
 }
 
 function LevelChip({ level }: { level: LogLevel }) {
   const { token } = theme.useToken();
-  const paint = levelPaint(level);
+  const paint = levelPaint(level, token);
   return (
     <span
       style={{
@@ -87,16 +71,34 @@ function LevelChip({ level }: { level: LogLevel }) {
   );
 }
 
-function levelPaint(level: LogLevel): { color: string; background: string; border: string } {
+type ThemeToken = ReturnType<typeof theme.useToken>["token"];
+
+function levelPaint(level: LogLevel, token: ThemeToken): { color: string; background: string; border: string } {
   switch (level) {
     case "DEBUG":
-      return { color: "#4B5563", background: "#F3F4F6", border: "#D1D5DB" };
+      return {
+        color: token.colorTextTertiary,
+        background: token.colorFillTertiary,
+        border: token.colorBorder,
+      };
     case "INFO":
-      return { color: "#1D4ED8", background: "#EFF6FF", border: "#BFDBFE" };
+      return {
+        color: token.colorInfo,
+        background: token.colorInfoBg,
+        border: token.colorInfoBorder,
+      };
     case "WARN":
-      return { color: "#B45309", background: "#FFFBEB", border: "#FDE68A" };
+      return {
+        color: token.colorWarning,
+        background: token.colorWarningBg,
+        border: token.colorWarningBorder,
+      };
     case "ERROR":
-      return { color: "#B91C1C", background: "#FEF2F2", border: "#FECACA" };
+      return {
+        color: token.colorError,
+        background: token.colorErrorBg,
+        border: token.colorErrorBorder,
+      };
     default: {
       const unexpected: never = level;
       return unexpected;

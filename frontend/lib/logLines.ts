@@ -7,7 +7,7 @@ export type LogLevel = "DEBUG" | "INFO" | "WARN" | "ERROR";
 export type LogRow = {
   key: string;
   timestamp: string | null;
-  level: LogLevel | null;
+  level: LogLevel;
   message: string;
 };
 
@@ -30,7 +30,7 @@ function parseLogLine(line: string, index: number): LogRow {
     message === undefined ||
     !isLevel(rawLevel)
   ) {
-    return { key: String(index), timestamp: null, level: null, message: line };
+    return { key: String(index), timestamp: null, level: "INFO", message: line };
   }
   return { key: String(index), timestamp, level: rawLevel, message };
 }
