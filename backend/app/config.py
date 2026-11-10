@@ -42,6 +42,8 @@ class Settings(BaseSettings):
     # Operators never read this value.
     credential_key: str = ""
     operator_timeout_seconds: float = 60
+    # Seats per Data Source or Host when its max_concurrency is unset.
+    connection_max_concurrency_default: int = 10
     # Signs session token hashes. Change this outside local development.
     secret_key: str = "dev-secret"
     # Exactly one local emergency admin. The password is hashed on first boot.

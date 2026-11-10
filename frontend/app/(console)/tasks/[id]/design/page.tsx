@@ -9,5 +9,5 @@ export default async function DesignPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  return <DesignView dagId={id} />;
+  return <DesignView key={id} dagId={id} />;
 }

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from app.models.run import RunStatus
+
+GuardedAction = Literal["save", "publish", "archive"]
 
 
 @dataclass(frozen=True)
@@ -31,6 +34,23 @@ class ConcurrencyConflict(Exception):
         super().__init__(
             f"concurrency conflict: run {holder.run_id} is {holder.status}"
         )
+
+
+class DesignLocked(Exception):
+    def __init__(self, holder: str, action: GuardedAction) -> None:
+        self.holder = holder
+        self.action = action
+        super().__init__(f"{holder} holds the design lease; {action} refused")
+
+
+class DesignLeaseLost(Exception):
+    def __init__(self, action: GuardedAction) -> None:
+        self.action = action
+        super().__init__(f"design lease lost; {action} refused")
+
+
+class InvalidLeaseKey(Exception):
+    pass
 
 
 class DagNotFound(Exception):

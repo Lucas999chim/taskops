@@ -13,7 +13,12 @@ import {
 import { useSession } from "@/components/SessionGate";
 import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
-import { snapshotNodeLabel, type AttemptContext } from "@/lib/attemptStatus";
+import {
+  connectionWaitTag,
+  snapshotNodeLabel,
+  type AttemptContext,
+  type ConnectionWaitRef,
+} from "@/lib/attemptStatus";
 import { formatRunTime, kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
 import { parseDefinition } from "@/lib/dagDefinition";
 import { downstreamInOrder } from "@/lib/retryPlan";
@@ -61,6 +66,7 @@ type AttemptRow = {
   log_path: string | null;
   started_at?: string | null;
   finished_at?: string | null;
+  connection_wait?: ConnectionWaitRef | null;
 };
 
 type RunBody = {
@@ -309,6 +315,7 @@ export function RunDetailView({
     ? attempts.filter((row) => row.node_id === logNodeId)
     : [];
   const openAttempt = logAttempts.find((row) => row.id === logAttemptId) ?? null;
+  const waiting = attempts.filter((row) => row.node_id !== null && connectionWaitTag(row) !== null);
   const logEmpty = !logLoading && !logError && logText === "";
   const retrySelection = retryPlan.filter((id) => retryChecked.includes(id));
 
@@ -519,6 +526,23 @@ export function RunDetailView({
             </Space>
           </div>
           <div style={{ height: 12 }} />
+          {waiting.length > 0 ? (
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 12 }}
+              title={
+                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                  {waiting.map((row) => (
+                    <div key={row.id}>
+                      <Tag color="gold">{connectionWaitTag(row)}</Tag>
+                      {`${canvasLabel(run.definition, row.node_id ?? "")} · ${row.connection_wait?.message ?? ""}`}
+                    </div>
+                  ))}
+                </div>
+              }
+            />
+          ) : null}
           {snapshotNodeCount(run.definition) === 0 ? (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}

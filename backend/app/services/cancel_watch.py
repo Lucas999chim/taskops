@@ -41,6 +41,9 @@ class CancelWatch:
     def cancelled(self) -> bool:
         return self._cancelled.is_set()
 
+    def wait(self, timeout: float) -> bool:
+        return self._cancelled.wait(timeout)
+
     def bind_process_group(self, pid: int) -> None:
         with self._lock:
             self._pid = pid

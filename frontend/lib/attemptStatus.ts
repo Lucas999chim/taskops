@@ -9,6 +9,14 @@ export type AttemptContext = {
   attemptId: number | null;
 };
 
+export type ConnectionWaitRef = {
+  kind: "data_source" | "host";
+  connection: string;
+  in_use: number;
+  limit: number;
+  message: string;
+};
+
 export type AttemptRef = {
   id: number;
   node_id: string | null;
@@ -17,7 +25,29 @@ export type AttemptRef = {
   read_only: boolean;
   started_at?: string | null;
   finished_at?: string | null;
+  connection_wait?: ConnectionWaitRef | null;
 };
+
+export const CONNECTION_WAIT_TAG = "等待连接";
+
+export function connectionWaitTag(attempt: AttemptRef | null): typeof CONNECTION_WAIT_TAG | null {
+  return attempt?.connection_wait ? CONNECTION_WAIT_TAG : null;
+}
+
+export function readConnectionWait(value: unknown): ConnectionWaitRef | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  if (row.kind !== "data_source" && row.kind !== "host") return null;
+  if (typeof row.connection !== "string" || typeof row.message !== "string") return null;
+  if (typeof row.in_use !== "number" || typeof row.limit !== "number") return null;
+  return {
+    kind: row.kind,
+    connection: row.connection,
+    in_use: row.in_use,
+    limit: row.limit,
+    message: row.message,
+  };
+}
 
 export type SnapshotBorder = { color: string; dashed: boolean };
 
