@@ -1,5 +1,3 @@
-"""List kind is a filter. Display kind is derived. Version is the dag version number."""
-
 from __future__ import annotations
 
 from sqlalchemy import select

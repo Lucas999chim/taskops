@@ -1,5 +1,3 @@
-"""GET /runs/{id}/xcom reads attempt logs and does not write them."""
-
 from __future__ import annotations
 
 from app.services.logs import attempt_log_file
