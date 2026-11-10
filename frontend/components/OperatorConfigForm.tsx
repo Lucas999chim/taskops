@@ -27,6 +27,7 @@ export function OperatorConfigForm({
   onTryRun,
   trying = false,
   tryHint,
+  readOnly = false,
 }: {
   node: OperatorFlowNode;
   nodes: OperatorFlowNode[];
@@ -38,6 +39,7 @@ export function OperatorConfigForm({
   onTryRun?: () => void;
   trying?: boolean;
   tryHint?: string;
+  readOnly?: boolean;
 }) {
   const [envText, setEnvText] = useState(() => formatEnv(node.data.config.env));
 
@@ -58,6 +60,7 @@ export function OperatorConfigForm({
         onTryRun={onTryRun}
         trying={trying}
         tryHint={tryHint}
+        readOnly={readOnly}
       />
     );
   }
@@ -66,8 +69,10 @@ export function OperatorConfigForm({
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <NodeHeading id={node.id} operator={node.data.operator} />
-        <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
-        <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
+        <Fields readOnly={readOnly}>
+          <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
+          <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
+        </Fields>
         <OperatorHelp operator={node.data.operator} />
       </div>
     );
@@ -80,112 +85,121 @@ export function OperatorConfigForm({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <NodeHeading id={node.id} operator={node.data.operator} />
-      <NodeActions onCopy={onCopy} onDelete={onDelete} onTryRun={onTryRun} trying={trying} tryHint={tryHint} />
-      <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
-      <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
-      <OperatorHelp operator={node.data.operator} />
-      {node.data.operator === "bash" || node.data.operator === "ssh" ? (
-        <Field label="Command">
-          <Input.TextArea
-            value={config.command ?? ""}
-            autoSize={{ minRows: 3, maxRows: 8 }}
-            onChange={(event) => patch({ command: event.target.value })}
-          />
-        </Field>
-      ) : null}
-      {node.data.operator === "python" ? (
-        <Field label="Code">
-          <Input.TextArea
-            value={config.code ?? ""}
-            autoSize={{ minRows: 5, maxRows: 12 }}
-            placeholder="print(1)"
-            onChange={(event) => patch({ code: event.target.value })}
-          />
-        </Field>
-      ) : null}
-      {node.data.operator === "ssh" ? (
-        <Field label="Host">
-          <Input
-            value={config.host ?? ""}
-            placeholder="Host name or id"
-            onChange={(event) => patch({ host: event.target.value })}
-          />
-        </Field>
-      ) : null}
-      {node.data.operator === "sql_execute" ? (
-        <>
-          <Field label="Data source">
-            <Input
-              value={config.data_source ?? ""}
-              placeholder="Data source name or id"
-              onChange={(event) => patch({ data_source: event.target.value })}
-            />
-          </Field>
-          <Field label="SQL">
+      <NodeActions
+        onCopy={onCopy}
+        onDelete={onDelete}
+        onTryRun={onTryRun}
+        trying={trying}
+        tryHint={tryHint}
+        readOnly={readOnly}
+      />
+      <Fields readOnly={readOnly}>
+        <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
+        <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
+        <OperatorHelp operator={node.data.operator} />
+        {node.data.operator === "bash" || node.data.operator === "ssh" ? (
+          <Field label="Command">
             <Input.TextArea
-              value={config.sql ?? ""}
-              autoSize={{ minRows: 4, maxRows: 10 }}
-              onChange={(event) => patch({ sql: event.target.value })}
+              value={config.command ?? ""}
+              autoSize={{ minRows: 3, maxRows: 8 }}
+              onChange={(event) => patch({ command: event.target.value })}
             />
           </Field>
-        </>
-      ) : null}
-      {node.data.operator === "timedelta" ? (
-        <Field label="Seconds">
+        ) : null}
+        {node.data.operator === "python" ? (
+          <Field label="Code">
+            <Input.TextArea
+              value={config.code ?? ""}
+              autoSize={{ minRows: 5, maxRows: 12 }}
+              placeholder="print(1)"
+              onChange={(event) => patch({ code: event.target.value })}
+            />
+          </Field>
+        ) : null}
+        {node.data.operator === "ssh" ? (
+          <Field label="Host">
+            <Input
+              value={config.host ?? ""}
+              placeholder="Host name or id"
+              onChange={(event) => patch({ host: event.target.value })}
+            />
+          </Field>
+        ) : null}
+        {node.data.operator === "sql_execute" ? (
+          <>
+            <Field label="Data source">
+              <Input
+                value={config.data_source ?? ""}
+                placeholder="Data source name or id"
+                onChange={(event) => patch({ data_source: event.target.value })}
+              />
+            </Field>
+            <Field label="SQL">
+              <Input.TextArea
+                value={config.sql ?? ""}
+                autoSize={{ minRows: 4, maxRows: 10 }}
+                onChange={(event) => patch({ sql: event.target.value })}
+              />
+            </Field>
+          </>
+        ) : null}
+        {node.data.operator === "timedelta" ? (
+          <Field label="Seconds">
+            <InputNumber
+              min={0}
+              style={{ width: "100%" }}
+              value={config.seconds}
+              onChange={(value) => patch({ seconds: typeof value === "number" ? value : undefined })}
+            />
+          </Field>
+        ) : null}
+        {showEnv ? (
+          <Field label="Working directory">
+            <Input
+              value={config.cwd ?? ""}
+              placeholder="Optional"
+              onChange={(event) => patch({ cwd: event.target.value })}
+            />
+          </Field>
+        ) : null}
+        <Field label="Timeout (seconds)">
           <InputNumber
-            min={0}
+            min={0.1}
             style={{ width: "100%" }}
-            value={config.seconds}
-            onChange={(value) => patch({ seconds: typeof value === "number" ? value : undefined })}
-          />
-        </Field>
-      ) : null}
-      {showEnv ? (
-        <Field label="Working directory">
-          <Input
-            value={config.cwd ?? ""}
+            value={config.timeout_seconds}
             placeholder="Optional"
-            onChange={(event) => patch({ cwd: event.target.value })}
+            onChange={(value) =>
+              patch({ timeout_seconds: typeof value === "number" ? value : undefined })
+            }
           />
         </Field>
-      ) : null}
-      <Field label="Timeout (seconds)">
-        <InputNumber
-          min={0.1}
-          style={{ width: "100%" }}
-          value={config.timeout_seconds}
-          placeholder="Optional"
-          onChange={(value) =>
-            patch({ timeout_seconds: typeof value === "number" ? value : undefined })
-          }
-        />
-      </Field>
-      {showEnv ? (
-        <Field label="Environment">
-          <Input.TextArea
-            value={envText}
-            autoSize={{ minRows: 3, maxRows: 6 }}
-            placeholder={"KEY=value\nOptional"}
-            onChange={(event) => {
-              const text = event.target.value;
-              setEnvText(text);
-              const env = parseEnvText(text);
-              patch({ env: Object.keys(env).length > 0 ? env : undefined });
-            }}
-          />
-        </Field>
-      ) : null}
-      {passOutputText ? (
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <span id={`pass-output-${node.id}`}>Pass output to downstream</span>
-          <Switch
-            aria-labelledby={`pass-output-${node.id}`}
-            checked={node.data.passOutput}
-            onChange={(checked) => patch({}, checked)}
-          />
-        </div>
-      ) : null}
-      <PassOutputHelp operator={node.data.operator} />
+        {showEnv ? (
+          <Field label="Environment">
+            <Input.TextArea
+              value={envText}
+              autoSize={{ minRows: 3, maxRows: 6 }}
+              placeholder={"KEY=value\nOptional"}
+              onChange={(event) => {
+                const text = event.target.value;
+                setEnvText(text);
+                const env = parseEnvText(text);
+                patch({ env: Object.keys(env).length > 0 ? env : undefined });
+              }}
+            />
+          </Field>
+        ) : null}
+        {passOutputText ? (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <span id={`pass-output-${node.id}`}>Pass output to downstream</span>
+            <Switch
+              aria-labelledby={`pass-output-${node.id}`}
+              checked={node.data.passOutput}
+              onChange={(checked) => patch({}, checked)}
+            />
+          </div>
+        ) : null}
+        <PassOutputHelp operator={node.data.operator} />
+      </Fields>
     </div>
   );
 }
@@ -201,6 +215,7 @@ function BranchConfig({
   onTryRun,
   trying,
   tryHint,
+  readOnly,
 }: {
   node: OperatorFlowNode;
   nodes: OperatorFlowNode[];
@@ -212,6 +227,7 @@ function BranchConfig({
   onTryRun?: () => void;
   trying: boolean;
   tryHint?: string;
+  readOnly: boolean;
 }) {
   const config = node.data.config;
   const kind = rightKind(config);
@@ -230,47 +246,56 @@ function BranchConfig({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <NodeHeading id={node.id} operator={node.data.operator} />
-      <NodeActions onCopy={onCopy} onDelete={onDelete} onTryRun={onTryRun} trying={trying} tryHint={tryHint} />
-      <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
-      <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
-      <OperatorHelp operator={node.data.operator} />
-      <Field label="Left">
-        <Select
-          showSearch
-          style={{ width: "100%" }}
-          placeholder="Upstream node"
-          value={config.left_node || undefined}
-          options={upstream}
-          onChange={(value: string) => patch({ left_node: value })}
-        />
-        <Input
-          style={{ marginTop: 8 }}
-          value={config.left_field ?? ""}
-          placeholder="pass_output field, such as row_count"
-          onChange={(event) => patch({ left_field: event.target.value })}
-        />
-      </Field>
-      <Field label="Op">
-        <Select
-          style={{ width: "100%" }}
-          value={config.op ?? "=="}
-          options={BRANCH_OPS.map((op) => ({ value: op, label: op }))}
-          onChange={(value: (typeof BRANCH_OPS)[number]) => patch({ op: value })}
-        />
-      </Field>
-      <Field label="Right">
-        <Select
-          style={{ width: "100%" }}
-          value={kind}
-          options={[
-            { value: "number", label: "Number" },
-            { value: "string", label: "String" },
-            { value: "bool", label: "Bool" },
-          ]}
-          onChange={(value: RightKind) => patch(withRightKind(config, value))}
-        />
-        <div style={{ marginTop: 8 }}>{rightControl(kind, config, patch)}</div>
-      </Field>
+      <NodeActions
+        onCopy={onCopy}
+        onDelete={onDelete}
+        onTryRun={onTryRun}
+        trying={trying}
+        tryHint={tryHint}
+        readOnly={readOnly}
+      />
+      <Fields readOnly={readOnly}>
+        <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
+        <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
+        <OperatorHelp operator={node.data.operator} />
+        <Field label="Left">
+          <Select
+            showSearch
+            style={{ width: "100%" }}
+            placeholder="Upstream node"
+            value={config.left_node || undefined}
+            options={upstream}
+            onChange={(value: string) => patch({ left_node: value })}
+          />
+          <Input
+            style={{ marginTop: 8 }}
+            value={config.left_field ?? ""}
+            placeholder="pass_output field, such as row_count"
+            onChange={(event) => patch({ left_field: event.target.value })}
+          />
+        </Field>
+        <Field label="Op">
+          <Select
+            style={{ width: "100%" }}
+            value={config.op ?? "=="}
+            options={BRANCH_OPS.map((op) => ({ value: op, label: op }))}
+            onChange={(value: (typeof BRANCH_OPS)[number]) => patch({ op: value })}
+          />
+        </Field>
+        <Field label="Right">
+          <Select
+            style={{ width: "100%" }}
+            value={kind}
+            options={[
+              { value: "number", label: "Number" },
+              { value: "string", label: "String" },
+              { value: "bool", label: "Bool" },
+            ]}
+            onChange={(value: RightKind) => patch(withRightKind(config, value))}
+          />
+          <div style={{ marginTop: 8 }}>{rightControl(kind, config, patch)}</div>
+        </Field>
+      </Fields>
     </div>
   );
 }
@@ -281,12 +306,14 @@ function NodeActions({
   onTryRun,
   trying,
   tryHint,
+  readOnly,
 }: {
   onCopy?: () => void;
   onDelete: () => void;
   onTryRun?: () => void;
   trying: boolean;
   tryHint?: string;
+  readOnly: boolean;
 }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -296,8 +323,12 @@ function NodeActions({
             Try run
           </Button>
         ) : null}
-        {onCopy ? <Button onClick={onCopy}>Copy</Button> : null}
-        <Button danger onClick={onDelete}>
+        {onCopy ? (
+          <Button disabled={readOnly} onClick={onCopy}>
+            Copy
+          </Button>
+        ) : null}
+        <Button danger disabled={readOnly} onClick={onDelete}>
           Delete
         </Button>
       </div>
@@ -408,6 +439,14 @@ function NodeHeading({ id, operator }: { id: string; operator: OperatorFlowNode[
       <Typography.Text type="secondary" style={{ fontSize: 12, lineHeight: "20px" }}>
         {`ID ${id}`}
       </Typography.Text>
+    </div>
+  );
+}
+
+function Fields({ readOnly, children }: { readOnly: boolean; children: ReactNode }) {
+  return (
+    <div inert={readOnly ? true : undefined} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {children}
     </div>
   );
 }
