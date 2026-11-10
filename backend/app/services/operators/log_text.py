@@ -6,12 +6,17 @@ message, following ``docs/attempt-log-standard.md``.
 
 from __future__ import annotations
 
+from app.services.logs import redact
+
 _LIMIT = 120
 
 
 def truncate_log_text(text: str) -> str:
-    """Collapse whitespace, then keep at most 120 characters."""
-    collapsed = " ".join(text.split())
+    """Redact, collapse whitespace, then keep at most 120 characters.
+
+    Redacting before the cut keeps a long secret from leaving a prefix.
+    """
+    collapsed = " ".join(redact(text).split())
     if len(collapsed) <= _LIMIT:
         return collapsed
     return collapsed[: _LIMIT - 3] + "..."

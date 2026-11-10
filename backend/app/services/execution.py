@@ -63,6 +63,7 @@ from app.services.lifecycle import (
     transition_run,
 )
 from app.services.logs import append_log, attempt_log_file
+from app.services.run_inputs import open_scope
 from app.services.operators.bash import run_bash
 from app.services.operators.branch import run_branch
 from app.services.operators.log_text import (
@@ -77,7 +78,14 @@ from app.services.operators.sql_execute import run_sql_execute
 from app.services.operators.timedelta import run_timedelta
 from app.services.operators.types import OperatorOutcome
 from app.services.secrets import CredentialError
-from app.services.xcom import XcomError, parse_xcom_log, parse_xcom_typed, render_templates
+from app.services.xcom import (
+    TemplateError,
+    TemplateScope,
+    XcomError,
+    parse_xcom_log,
+    parse_xcom_typed,
+    render_templates,
+)
 
 logger = logging.getLogger("task_orchestrator.worker")
 
@@ -186,94 +194,109 @@ def _execute(run_id: int) -> str:
         noted=set(),
     )
     try:
-        while scan.pending:
-            pending = [later.id for later in scan.pending]
-            released = _unowned_status(
-                run_id, owner, pending, node_id=scan.pending[0].node_id, when="before"
+        try:
+            with open_scope(run_id, definition, dry_run=dry_run) as scope:
+                while scan.pending:
+                    pending = [later.id for later in scan.pending]
+                    released = _unowned_status(
+                        run_id, owner, pending, node_id=scan.pending[0].node_id, when="before"
+                    )
+                    if released is not None:
+                        return released
+                    item = _pick(
+                        scan,
+                        definition=definition,
+                        decisions=decisions,
+                        nodes=nodes,
+                        gate=gate,
+                        dry_run=dry_run,
+                        dag_id=dag_id,
+                        run_id=run_id,
+                    )
+                    if item is None:
+                        if scan.pending:
+                            watch.wait(GATE_POLL_SECONDS)
+                        continue
+                    pending = [later.id for later in scan.pending]
+                    if not _touch_heartbeat(run_id, owner):
+                        released = _unowned_status(
+                            run_id, owner, pending, node_id=item.node_id, when="before"
+                        )
+                        if released is not None:
+                            return released
+                    if not _move(item.id, RunStatus.RUNNING):
+                        released = _unowned_status(
+                            run_id, owner, pending, node_id=item.node_id, when="before"
+                        )
+                        if released is not None:
+                            return released
+                        _cancel_ids(pending)
+                        return RunStatus.CANCELLED.value
+                    node = nodes[item.node_id]
+                    try:
+                        outcome = _run_node(
+                            run_id=run_id,
+                            dag_id=dag_id,
+                            item=item,
+                            node=node,
+                            definition=definition,
+                            dag_pass=dag_pass,
+                            watch=watch,
+                            xcom=xcom,
+                            typed=typed,
+                            parents=_direct_parents(definition, item.node_id),
+                            dry_run=dry_run,
+                            scope=scope,
+                        )
+                    finally:
+                        gate.give_back(item.id)
+                    scan.pending.remove(item)
+                    scan.finished.add(item.node_id)
+                    later = [later_item.id for later_item in scan.pending]
+                    rest = [item.id, *later]
+                    released = _unowned_status(
+                        run_id, owner, rest, node_id=item.node_id, when="during"
+                    )
+                    if released is not None:
+                        return released
+                    if outcome.status == "cancelled" or watch.cancelled:
+                        _move(item.id, RunStatus.CANCELLED)
+                        _cancel_ids(later)
+                        logger.info("run %s cancelled during node %s", run_id, item.node_id)
+                        return RunStatus.CANCELLED.value
+                    if outcome.status == "failed":
+                        _move(item.id, RunStatus.FAILED)
+                        _cancel_ids(later)
+                        logger.info("run %s failed on node %s", run_id, item.node_id)
+                        failed: dict[str, object] = {
+                            "cause": "operator_failed",
+                            "node_id": item.node_id,
+                        }
+                        if dry_run and outcome.message:
+                            failed["reason"] = outcome.message
+                        return _finish(run_id, RunStatus.FAILED, failed)
+                    if not _move(item.id, RunStatus.SUCCESS):
+                        released = _unowned_status(
+                            run_id, owner, later, node_id=item.node_id, when="during"
+                        )
+                        if released is not None:
+                            return released
+                        _cancel_ids(later)
+                        return RunStatus.CANCELLED.value
+                    if outcome.selected_edge in {"true", "false"}:
+                        decisions[item.node_id] = outcome.selected_edge
+                logger.info("run %s operators succeeded", run_id)
+                return _finish(run_id, RunStatus.SUCCESS, {})
+        except CredentialError:
+            _cancel_ids([item.id for item in existing])
+            return _finish(run_id, RunStatus.FAILED, {"cause": "inputs_decrypt_failed"})
+        except TemplateError as exc:
+            _cancel_ids([item.id for item in existing])
+            return _finish(
+                run_id,
+                RunStatus.FAILED,
+                {"cause": "operator_failed", "reason": exc.reason},
             )
-            if released is not None:
-                return released
-            item = _pick(
-                scan,
-                definition=definition,
-                decisions=decisions,
-                nodes=nodes,
-                gate=gate,
-                dry_run=dry_run,
-                dag_id=dag_id,
-                run_id=run_id,
-            )
-            if item is None:
-                if scan.pending:
-                    watch.wait(GATE_POLL_SECONDS)
-                continue
-            pending = [later.id for later in scan.pending]
-            if not _touch_heartbeat(run_id, owner):
-                released = _unowned_status(
-                    run_id, owner, pending, node_id=item.node_id, when="before"
-                )
-                if released is not None:
-                    return released
-            if not _move(item.id, RunStatus.RUNNING):
-                released = _unowned_status(
-                    run_id, owner, pending, node_id=item.node_id, when="before"
-                )
-                if released is not None:
-                    return released
-                _cancel_ids(pending)
-                return RunStatus.CANCELLED.value
-            node = nodes[item.node_id]
-            try:
-                outcome = _run_node(
-                    run_id=run_id,
-                    dag_id=dag_id,
-                    item=item,
-                    node=node,
-                    definition=definition,
-                    dag_pass=dag_pass,
-                    watch=watch,
-                    xcom=xcom,
-                    typed=typed,
-                    parents=_direct_parents(definition, item.node_id),
-                    dry_run=dry_run,
-                )
-            finally:
-                gate.give_back(item.id)
-            scan.pending.remove(item)
-            scan.finished.add(item.node_id)
-            later = [later_item.id for later_item in scan.pending]
-            rest = [item.id, *later]
-            released = _unowned_status(run_id, owner, rest, node_id=item.node_id, when="during")
-            if released is not None:
-                return released
-            if outcome.status == "cancelled" or watch.cancelled:
-                _move(item.id, RunStatus.CANCELLED)
-                _cancel_ids(later)
-                logger.info("run %s cancelled during node %s", run_id, item.node_id)
-                return RunStatus.CANCELLED.value
-            if outcome.status == "failed":
-                _move(item.id, RunStatus.FAILED)
-                _cancel_ids(later)
-                logger.info("run %s failed on node %s", run_id, item.node_id)
-                failed: dict[str, object] = {
-                    "cause": "operator_failed",
-                    "node_id": item.node_id,
-                }
-                if dry_run and outcome.message:
-                    failed["reason"] = outcome.message
-                return _finish(run_id, RunStatus.FAILED, failed)
-            if not _move(item.id, RunStatus.SUCCESS):
-                released = _unowned_status(
-                    run_id, owner, later, node_id=item.node_id, when="during"
-                )
-                if released is not None:
-                    return released
-                _cancel_ids(later)
-                return RunStatus.CANCELLED.value
-            if outcome.selected_edge in {"true", "false"}:
-                decisions[item.node_id] = outcome.selected_edge
-        logger.info("run %s operators succeeded", run_id)
-        return _finish(run_id, RunStatus.SUCCESS, {})
     finally:
         gate.close()
         beat.close()
@@ -342,12 +365,19 @@ def _run_node(
     xcom: dict[str, dict[str, str]],
     typed: dict[str, dict[str, object]],
     parents: set[str],
+    scope: TemplateScope,
     dry_run: bool = False,
 ) -> OperatorOutcome:
     log_path = attempt_log_file(dag_id, run_id, item.id)
     outgoing = _outgoing_labels(definition, item.node_id)
     if dry_run:
-        return check_node(node, parents=parents, log_path=log_path, outgoing=outgoing)
+        return check_node(
+            node,
+            parents=parents,
+            log_path=log_path,
+            outgoing=outgoing,
+            scope=scope,
+        )
     operator = node.get("operator")
     if operator == START_OPERATOR:
         append_log(log_path, started_message("start"), level="INFO")
@@ -361,9 +391,11 @@ def _run_node(
         append_log(log_path, "pass_output_to_downstream is true", level="INFO")
     else:
         append_log(log_path, "pass_output_to_downstream is false", level="INFO")
+    raw = dict(config)
     try:
-        config = render_templates(config, parents=parents, xcom=xcom)
-    except XcomError as exc:
+        config = render_templates(raw, parents=parents, xcom=xcom, scope=scope)
+        visible = render_templates(raw, parents=parents, xcom=xcom, scope=scope.masked())
+    except TemplateError as exc:
         return _operator_failed(log_path, operator, exc.reason)
     append_log(log_path, f"operator {operator} node {item.node_id}", level="INFO")
     if operator not in EXECUTABLE:
@@ -379,6 +411,7 @@ def _run_node(
             timeout_seconds=timeout,
             cwd=cwd if isinstance(cwd, str) else None,
             extra_env=env,
+            shown=_text_field(visible, "command"),
         )
         return _publish(log_path, item.node_id, requested, xcom, typed, outcome)
     if operator == "python":
@@ -402,7 +435,7 @@ def _run_node(
             requested,
             xcom,
             typed,
-            _run_ssh(config, log_path, watch, timeout),
+            _run_ssh(config, log_path, watch, timeout, shown=_text_field(visible, "command")),
         )
     if operator == "timedelta":
         return _publish(
@@ -458,6 +491,7 @@ def _run_node(
                 log_path=log_path,
                 cancel=watch,
                 timeout_seconds=timeout,
+                shown=_text_field(visible, "sql"),
             ),
         )
     finally:
@@ -585,7 +619,19 @@ def _operator_failed(log_path, operator: object, reason: str) -> OperatorOutcome
     return OperatorOutcome("failed", reason)
 
 
-def _run_ssh(config: dict, log_path, watch: CancelWatch, timeout: float) -> OperatorOutcome:
+def _text_field(config: dict, key: str) -> str:
+    value = config.get(key)
+    return value if isinstance(value, str) else ""
+
+
+def _run_ssh(
+    config: dict,
+    log_path,
+    watch: CancelWatch,
+    timeout: float,
+    *,
+    shown: str,
+) -> OperatorOutcome:
     ref = config.get("host")
     if not isinstance(ref, (str, int)) or isinstance(ref, bool):
         return _operator_failed(log_path, "ssh", "host is required")
@@ -605,6 +651,7 @@ def _run_ssh(config: dict, log_path, watch: CancelWatch, timeout: float) -> Oper
             log_path=log_path,
             cancel=watch,
             timeout_seconds=timeout,
+            shown=shown,
         )
     finally:
         launch.close()
