@@ -9,16 +9,16 @@ feature, refactoring: grok-4.7-high
 bug-fix: grok-4.7-high
 perf-issue: grok-4.7-high
 hillclimb: grok-4.7-high
-judgment and prose: claude-opus-5-5-high
-hardest tasks: claude-opus-5-5-high
+judgment and prose: claude-opus-5-5-medium
+hardest tasks: claude-opus-5-5-medium
 how explorer: grok-4.7-high
-how explainer: claude-opus-5-5-high
+how explainer: claude-opus-5-5-medium
 why investigators: grok-4.7-high
-why synthesizer: claude-opus-5-5-high
+why synthesizer: claude-opus-5-5-medium
 reflect tooling: grok-4.7-high
-reflect judgment, divergent, synthesizer: claude-opus-5-5-high
+reflect judgment, divergent, synthesizer: claude-opus-5-5-medium
 arena runners: grok-4.7-high
-arena cross-judge pool: claude-opus-5-5-high
+arena cross-judge pool: claude-opus-5-5-medium
 swarm workers: grok-4.7-high
-architect runners: claude-opus-5-5-high
-interrogate reviewers: claude-opus-5-5-high
+architect runners: claude-opus-5-5-medium
+interrogate reviewers: claude-opus-5-5-medium
