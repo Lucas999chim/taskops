@@ -82,6 +82,7 @@ from app.services.connection_probe import ProbeTargetMissing, probe_data_source,
 from app.services.connection_refs import ConnectionKind, referencing_tasks
 from app.services.lifecycle import load_attempts, transition_run
 from app.services.logs import attempt_log_file, read_log_slice
+from app.services.xcom import read_xcom
 from app.services.secrets import encrypt_secret
 from app.services.sql_driver import UnsupportedSqlDriver, validate_saved_driver
 from app.services.serialization import (
@@ -717,6 +718,27 @@ def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -
     dag = session.get(Dag, run.dag_id)
     payload["dag_name"] = dag.name if dag is not None else ""
     return payload
+
+
+@router.get("/runs/{run_id}/xcom")
+def get_run_xcom(run_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+    actor = require(request, "read_runs")
+    run = session.get(Run, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    forbid_run_read(actor, run)
+    return {
+        "run_id": run.id,
+        "attempts": [
+            {
+                "attempt_id": attempt.id,
+                "node_id": attempt.node_id,
+                "attempt_number": attempt.attempt_number,
+                "xcom": read_xcom(attempt_log_file(run.dag_id, run.id, attempt.id)),
+            }
+            for attempt in load_attempts(session, run.id)
+        ],
+    }
 
 
 @router.post("/runs/{run_id}/cancel")
