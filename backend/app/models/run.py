@@ -36,7 +36,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from app.models.base import Base, enum_column
 
 # Locked: Clear confirmation text. It must match exactly.
-CLEAR_CONFIRM_TEXT = "我知晓无自动回滚，确认"
+CLEAR_CONFIRM_TEXT = "I understand there is no automatic rollback, and I confirm."
 # The dialog checks cascade by default. The caller can pass False to turn it off.
 CLEAR_CASCADE_DEFAULT = True
 

@@ -44,11 +44,11 @@ import {
 } from "antd";
 import Link from "next/link";
 
-const CLEAR_CONFIRM_TEXT = "我知晓无自动回滚，确认";
+const CLEAR_CONFIRM_TEXT = "I understand there is no automatic rollback, and I confirm.";
 
 const REASON_TEXT: Record<string, string> = {
   clear_refused_while_queued_or_running: "Clear was refused because the status is queued or running.",
-  confirm_text_mismatch: "Confirmation text must exactly equal “我知晓无自动回滚，确认”.",
+  confirm_text_mismatch: "Confirmation text must exactly equal \"I understand there is no automatic rollback, and I confirm.\"",
   downstream_traversal_failed: "Downstream traversal failed, so this Clear was refused entirely.",
   concurrency: "This task is already at its concurrency limit, so Clear was refused.",
   retry_nodes_empty: "Select at least one node to retry.",

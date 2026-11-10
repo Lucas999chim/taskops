@@ -216,7 +216,7 @@ On these list routes `offset` is a row skip. `GET /runs/{id}/attempts/{attempt_i
 
 `pass_output_to_downstream` defaults to false. Clear does not read it and does not run operators. XCom values exist only while that run is executing, so a Clear starts the next execution with an empty dict.
 
-Clear is refused while status is `queued` or `running`. The dialog defaults to cascading downstream, and that choice can be turned off. The confirm text must be exactly `我知晓无自动回滚，确认`.
+Clear is refused while status is `queued` or `running`. The dialog defaults to cascading downstream, and that choice can be turned off. The confirm text must be exactly `I understand there is no automatic rollback, and I confirm.`
 
 `POST /runs/{id}/clear` keeps the same `run_id`. It marks every current attempt read-only, appends new `queued` attempts, and reopens the run to `queued` so the worker claim lock can take it. `transition_run` still cannot move a terminal status back to `queued`. Old attempts keep the status they had; ORM events and a SQLite trigger reject later updates. The audit action is `clear`. A refused clear commits `clear_rejected` and leaves the run unchanged.
 
@@ -288,7 +288,7 @@ Clear that finished run, cascading downstream by default:
 curl -s -X POST http://127.0.0.1:8765/runs/1/clear \
   -H "authorization: Bearer $TOKEN" \
   -H 'content-type: application/json' \
-  -d '{"confirm_text":"我知晓无自动回滚，确认","cascade":true}'
+  -d '{"confirm_text":"I understand there is no automatic rollback, and I confirm.","cascade":true}'
 ```
 
 The response keeps run id 1 and moves it back to `queued`. A version that has nodes re-attempts those nodes in topological order; `{"cascade":false}` re-attempts only the roots. A version whose edges cycle responds `400` with `downstream_traversal_failed`, writes `clear_rejected`, and does not change the run.
