@@ -50,46 +50,37 @@ def attempt_payload(
 def run_payload(
     run: Run,
     attempts: list[Attempt],
-    definition: object | None = None,
+    version: DagVersion | None,
 ) -> dict:
     """Run detail, including the immutable graph snapshot for this run.
 
-    ``definition`` is the DagVersion this run was queued against. Later
+    ``version`` is the DagVersion this run was queued against. Later
     publishes do not replace it. List endpoints stay on the summary payload
     and do not include the graph.
     """
+    definition = version.definition if version is not None else None
     operators = _operators(definition)
-    return {
-        "id": run.id,
-        "dag_id": run.dag_id,
-        "dag_version_id": run.dag_version_id,
-        "status": status_value(run.status),
-        "triggered_by": run.triggered_by,
-        "debug": bool(run.debug),
-        "try_node_id": run.try_node_id,
-        "dry_run": bool(run.dry_run),
-        "scheduled": bool(run.scheduled),
-        "created_at": _iso(run.created_at),
-        "started_at": _iso(run.started_at),
-        "finished_at": _iso(run.finished_at),
-        "definition": definition if isinstance(definition, dict) else None,
-        "attempts": [
-            attempt_payload(
-                attempt,
-                operators.get(attempt.node_id) if attempt.node_id else None,
-                dag_id=run.dag_id,
-            )
-            for attempt in attempts
-        ],
-    }
+    payload = run_summary_payload(run, version=_version_number(version))
+    payload["definition"] = definition if isinstance(definition, dict) else None
+    payload["attempts"] = [
+        attempt_payload(
+            attempt,
+            operators.get(attempt.node_id) if attempt.node_id else None,
+            dag_id=run.dag_id,
+        )
+        for attempt in attempts
+    ]
+    return payload
 
 
-def run_summary_payload(run: Run) -> dict:
+def run_summary_payload(run: Run, *, version: int) -> dict:
     """Run fields for a history list. Attempt bodies stay on GET /runs/{id}."""
     return {
         "id": run.id,
         "dag_id": run.dag_id,
         "dag_version_id": run.dag_version_id,
+        "version": version,
+        "kind": run.kind,
         "status": status_value(run.status),
         "triggered_by": run.triggered_by,
         "debug": bool(run.debug),
@@ -102,14 +93,31 @@ def run_summary_payload(run: Run) -> dict:
     }
 
 
-def run_list_payload(run: Run, dag_name: str) -> dict:
+def _version_number(version: DagVersion | None) -> int:
+    if version is None:
+        return 0
+    return version.version
+
+
+def run_list_payload(run: Run, dag_name: str, *, version: int) -> dict:
     """Global run list. Same summary as task history, plus the task name."""
-    payload = run_summary_payload(run)
+    payload = run_summary_payload(run, version=version)
     payload["dag_name"] = dag_name
     return payload
 
 
-def dag_payload(dag: Dag, latest_run: Run | None = None, *, published: bool = False) -> dict:
+def dag_payload(
+    dag: Dag,
+    latest_run: Run | None = None,
+    *,
+    published: bool = False,
+    version: int | None = None,
+) -> dict:
+    latest = None
+    if latest_run is not None:
+        if version is None:
+            raise ValueError("latest run requires its dag version number")
+        latest = run_summary_payload(latest_run, version=version)
     return {
         "id": dag.id,
         "name": dag.name,
@@ -120,7 +128,7 @@ def dag_payload(dag: Dag, latest_run: Run | None = None, *, published: bool = Fa
         "schedule_enabled": bool(dag.schedule_enabled) and published,
         "created_at": _iso(dag.created_at),
         "updated_at": _iso(dag.updated_at),
-        "latest_run": run_summary_payload(latest_run) if latest_run is not None else None,
+        "latest_run": latest,
     }
 
 
