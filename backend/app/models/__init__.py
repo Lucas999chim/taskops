@@ -13,7 +13,6 @@ from app.models.host import Host
 from app.models.local_admin import LocalAdmin
 from app.models.login_whitelist import LoginWhitelistEntry
 from app.models.role_mapping import RoleMapping, RoleName
-from app.models.schedule_fire import ScheduleFire
 from app.models.run import (
     CLEAR_BLOCKED_STATUSES,
     CLEAR_CASCADE_DEFAULT,
@@ -21,6 +20,8 @@ from app.models.run import (
     Run,
     RunStatus,
 )
+from app.models.run_input_file import RunInputFile
+from app.models.schedule_fire import ScheduleFire
 
 __all__ = [
     "DEFAULT_CONCURRENCY",
@@ -47,6 +48,7 @@ __all__ = [
     "RoleMapping",
     "RoleName",
     "Run",
+    "RunInputFile",
     "RunStatus",
     "ScheduleFire",
 ]
