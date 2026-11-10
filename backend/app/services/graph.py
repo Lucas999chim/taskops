@@ -76,7 +76,10 @@ def isolate_operator_node(definition: object, node_id: str) -> dict:
             raise StartNodeTryRun(node_id)
         if operator not in OPERATORS:
             raise TryNodeNotOperator(node_id)
-        return {"nodes": [dict(node)], "edges": []}
+        snapshot = {"nodes": [dict(node)], "edges": []}
+        if isinstance(definition, dict) and isinstance(definition.get("variables"), list):
+            snapshot["variables"] = definition["variables"]
+        return snapshot
     raise TryNodeMissing(node_id)
 
 

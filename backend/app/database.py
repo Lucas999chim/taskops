@@ -52,6 +52,32 @@ BEGIN
 END
 """
 
+# Clear updates other run columns. This fires only when the pin itself changes.
+_RUN_INPUTS_GUARD_SQL = """
+CREATE TRIGGER runs_inputs_pinned
+BEFORE UPDATE ON runs
+WHEN OLD.inputs IS NOT NEW.inputs
+BEGIN
+    SELECT RAISE(ABORT, 'run inputs are pinned');
+END
+"""
+
+_RUN_INPUT_FILES_UPDATE_SQL = """
+CREATE TRIGGER run_input_files_no_update
+BEFORE UPDATE ON run_input_files
+BEGIN
+    SELECT RAISE(ABORT, 'run input files are pinned');
+END
+"""
+
+_RUN_INPUT_FILES_DELETE_SQL = """
+CREATE TRIGGER run_input_files_no_delete
+BEFORE DELETE ON run_input_files
+BEGIN
+    SELECT RAISE(ABORT, 'run input files are pinned');
+END
+"""
+
 
 def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
     cursor = dbapi_connection.cursor()
@@ -198,12 +224,14 @@ def init_db() -> None:
             _ensure_run_dry_run(connection)
             _ensure_run_worker_heartbeat(connection)
             _ensure_run_scheduled(connection)
+            _ensure_run_inputs(connection)
             _ensure_dag_concurrency(connection)
             _ensure_dag_schedule(connection)
             _ensure_dag_draft(connection)
             connection.execute(text(_AUDIT_UPDATE_TRIGGER))
             _ensure_audit_purge_guard(connection)
             connection.execute(text(_ATTEMPT_GUARD_SQL))
+            _ensure_run_input_guards(connection)
 
 
 def _ensure_audit_purge_guard(connection: Connection) -> None:
@@ -425,6 +453,30 @@ def _ensure_run_scheduled(connection: Connection) -> None:
             "ON runs (schedule_fire_key)"
         )
     )
+
+
+def _ensure_run_inputs(connection: Connection) -> None:
+    """Add ``runs.inputs`` on databases created before pinned run inputs."""
+    columns = _table_columns(connection, "runs")
+    if columns is None or "inputs" in columns:
+        return
+    connection.execute(
+        text("ALTER TABLE runs ADD COLUMN inputs JSON NOT NULL DEFAULT '{}'")
+    )
+
+
+def _ensure_run_input_guards(connection: Connection) -> None:
+    """Reject updates of the pin and any change to stored file bytes."""
+    if _table_columns(connection, "runs") is None:
+        return
+    connection.execute(text("DROP TRIGGER IF EXISTS runs_inputs_pinned"))
+    connection.execute(text(_RUN_INPUTS_GUARD_SQL))
+    if _table_columns(connection, "run_input_files") is None:
+        return
+    connection.execute(text("DROP TRIGGER IF EXISTS run_input_files_no_update"))
+    connection.execute(text("DROP TRIGGER IF EXISTS run_input_files_no_delete"))
+    connection.execute(text(_RUN_INPUT_FILES_UPDATE_SQL))
+    connection.execute(text(_RUN_INPUT_FILES_DELETE_SQL))
 
 
 def _ensure_run_worker_heartbeat(connection: Connection) -> None:

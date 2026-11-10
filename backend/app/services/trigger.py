@@ -30,6 +30,7 @@ from app.errors import (
     DagVersionNotPublished,
     DisplayNameRequired,
     EmptyGraph,
+    InputSchemaInvalid,
     Occupancy,
     RunNotFound,
 )
@@ -48,6 +49,7 @@ from app.services.graph import (
 )
 from app.services.job_claim import claim_queued_run
 from app.services.lifecycle import active_formal_runs, load_attempts, status_value, utcnow
+from app.services.run_inputs import PinnedInputs, accept_inputs, input_schema_error
 from app.services.serialization import run_payload
 
 logger = logging.getLogger("task_orchestrator.api")
@@ -63,12 +65,14 @@ def trigger_locked_run(
     scheduled: bool = False,
     schedule_fire_key: str | None = None,
     audit_conflict: bool = True,
+    inputs: object = None,
 ) -> dict:
     """Queue one formal run. The caller owns the immediate transaction.
 
     Scheduled fires pass ``schedule_fire_key``. A repeated key is rejected by
     the unique column. ``audit_conflict`` is false when that fire was already
     recorded as blocked, so a retry does not append another rejection.
+    ``inputs`` None is an empty object. Validation runs before the concurrency check.
     """
     return _trigger_locked(
         session,
@@ -78,6 +82,7 @@ def trigger_locked_run(
         scheduled=scheduled,
         schedule_fire_key=schedule_fire_key,
         audit_conflict=audit_conflict,
+        inputs=inputs,
     )
 
 
@@ -86,10 +91,17 @@ def trigger_dag(
     dag_id: int,
     triggered_by: str,
     dag_version_id: int | None = None,
+    inputs: object = None,
 ) -> dict:
     with immediate_transaction() as tx:
         try:
-            payload = _trigger_locked(tx.session, dag_id, triggered_by, dag_version_id)
+            payload = _trigger_locked(
+                tx.session,
+                dag_id,
+                triggered_by,
+                dag_version_id,
+                inputs=inputs,
+            )
         except ConcurrencyConflict:
             tx.commit()
             raise
@@ -103,6 +115,7 @@ def debug_dag(
     triggered_by: str,
     definition: dict | None = None,
     dag_version_id: int | None = None,
+    inputs: object = None,
 ) -> dict:
     """Create a debug run and execute it in this request.
 
@@ -116,17 +129,20 @@ def debug_dag(
     if definition is not None:
         _require_branch_edges(definition)
         _require_display_names(definition)
+        _require_input_schema(definition)
     with immediate_transaction() as tx:
         dag = tx.session.get(Dag, dag_id)
         if dag is None:
             raise DagNotFound(dag_id)
         version = _debug_version(tx.session, dag.id, definition, dag_version_id)
+        pinned = accept_inputs(version.definition, inputs, try_node_id=None)
         payload = _queue_run(
             tx.session,
             dag,
             version,
             triggered_by,
             debug=True,
+            inputs=pinned,
         )
         run_id = int(payload["id"])
         tx.commit()
@@ -139,6 +155,7 @@ def dry_run_dag(
     triggered_by: str,
     definition: dict | None = None,
     dag_version_id: int | None = None,
+    inputs: object = None,
 ) -> dict:
     """Create a dry-run and execute it in this request. Operators are not started.
 
@@ -152,11 +169,13 @@ def dry_run_dag(
     if definition is not None:
         _require_branch_edges(definition)
         _require_display_names(definition)
+        _require_input_schema(definition)
     with immediate_transaction() as tx:
         dag = tx.session.get(Dag, dag_id)
         if dag is None:
             raise DagNotFound(dag_id)
         version = _debug_version(tx.session, dag.id, definition, dag_version_id)
+        pinned = accept_inputs(version.definition, inputs, try_node_id=None)
         payload = _queue_run(
             tx.session,
             dag,
@@ -164,6 +183,7 @@ def dry_run_dag(
             triggered_by,
             debug=True,
             dry_run=True,
+            inputs=pinned,
         )
         run_id = int(payload["id"])
         tx.commit()
@@ -177,6 +197,7 @@ def try_run_node(
     node_id: str,
     definition: dict | None = None,
     dag_version_id: int | None = None,
+    inputs: object = None,
 ) -> dict:
     """Queue a debug run of one operator node.
 
@@ -191,8 +212,10 @@ def try_run_node(
             raise DagNotFound(dag_id)
         if definition is not None and dag_version_id is None:
             _require_display_names(definition)
+            _require_input_schema(definition)
         graph, source_id = _try_source(tx.session, dag.id, definition, dag_version_id)
         isolated = isolate_operator_node(graph, node_id)
+        pinned = accept_inputs(isolated, inputs, try_node_id=node_id)
         version = append_version(tx.session, dag.id, isolated, published=False)
         payload = _queue_run(
             tx.session,
@@ -202,6 +225,7 @@ def try_run_node(
             debug=True,
             try_node_id=node_id,
             source_version_id=source_id,
+            inputs=pinned,
         )
         tx.commit()
         return payload
@@ -217,6 +241,16 @@ def _require_display_names(definition: object) -> None:
     problem = display_name_error(definition)
     if problem:
         raise DisplayNameRequired(problem)
+
+
+def _require_input_schema(definition: object) -> None:
+    problem = input_schema_error(definition)
+    if not problem:
+        return
+    where, separator, reason = problem.partition(": ")
+    if not separator:
+        where, reason = "inputs", problem
+    raise InputSchemaInvalid(where, reason)
 
 
 def append_version(
@@ -276,11 +310,11 @@ def _debug_version(
     dag_version_id: int | None,
 ) -> DagVersion:
     if dag_version_id is not None:
-        version = _resolve_version(session, dag_id, dag_version_id, published_only=False)
+        version = resolve_run_version(session, dag_id, dag_version_id, published_only=False)
     elif definition is not None:
         return append_version(session, dag_id, definition, published=False)
     else:
-        version = _resolve_version(session, dag_id, None, published_only=True)
+        version = resolve_run_version(session, dag_id, None, published_only=True)
     if is_empty_graph(version.definition):
         raise EmptyGraph()
     return version
@@ -293,11 +327,11 @@ def _try_source(
     dag_version_id: int | None,
 ) -> tuple[object, int | None]:
     if dag_version_id is not None:
-        version = _resolve_version(session, dag_id, dag_version_id, published_only=False)
+        version = resolve_run_version(session, dag_id, dag_version_id, published_only=False)
         return version.definition, version.id
     if definition is not None:
         return definition, None
-    version = _resolve_version(session, dag_id, None, published_only=True)
+    version = resolve_run_version(session, dag_id, None, published_only=True)
     return version.definition, version.id
 
 
@@ -310,15 +344,17 @@ def _trigger_locked(
     scheduled: bool = False,
     schedule_fire_key: str | None = None,
     audit_conflict: bool = True,
+    inputs: object = None,
 ) -> dict:
     dag = session.get(Dag, dag_id)
     if dag is None:
         raise DagNotFound(dag_id)
-    version = _resolve_version(session, dag.id, dag_version_id, published_only=True)
+    version = resolve_run_version(session, dag.id, dag_version_id, published_only=True)
     if is_empty_graph(version.definition):
         if dag_version_id is None:
             raise DagVersionMissing(dag_id)
         raise EmptyGraph()
+    pinned = accept_inputs(version.definition, inputs, try_node_id=None)
     occupants = active_formal_runs(session, dag.id)
     if len(occupants) >= dag.concurrency:
         holder = occupants[0]
@@ -353,10 +389,11 @@ def _trigger_locked(
         debug=False,
         scheduled=scheduled,
         schedule_fire_key=schedule_fire_key,
+        inputs=pinned,
     )
 
 
-def _resolve_version(
+def resolve_run_version(
     session: Session,
     dag_id: int,
     dag_version_id: int | None,
@@ -442,6 +479,7 @@ def _queue_run(
     triggered_by: str,
     *,
     debug: bool,
+    inputs: PinnedInputs,
     try_node_id: str | None = None,
     source_version_id: int | None = None,
     dry_run: bool = False,
@@ -461,7 +499,7 @@ def _queue_run(
         schedule_fire_key=schedule_fire_key,
     )
     session.add(run)
-    session.flush()
+    inputs.attach(session, run)
     attempt = Attempt(
         run_id=run.id,
         node_id=None,
@@ -495,6 +533,8 @@ def _queue_run(
         detail["node_id"] = try_node_id
     if source_version_id is not None:
         detail["source_dag_version_id"] = source_version_id
+    if inputs.names:
+        detail["inputs"] = inputs.names
     append_audit(
         session,
         actor=triggered_by,

@@ -18,6 +18,7 @@ from app.services.connection_gate import ConnectionWait
 from app.services.design_lock import HEARTBEAT_SECONDS, LEASE_TTL_SECONDS, ClaimResult, Holding, Watching
 from app.services.lifecycle import status_value
 from app.services.logs import attempt_log_file, log_time_bounds
+from app.services.run_inputs import inputs_payload
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -71,6 +72,7 @@ def run_payload(
     operators = _operators(definition)
     payload = run_summary_payload(run, version=_version_number(version))
     payload["definition"] = definition if isinstance(definition, dict) else None
+    payload["inputs"] = inputs_payload(run.inputs)
     payload["attempts"] = [
         attempt_payload(
             attempt,

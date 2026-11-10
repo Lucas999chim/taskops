@@ -1,21 +1,30 @@
 """Run inputs and task variables.
 
-The only module that knows input schemas and input values. A schema is
-``node["inputs"]`` on any node. Start's list is the task schema. An operator
-node's list is that node's Try schema. Variables are ``definition["variables"]``.
+The only module that knows input schemas, input values, and their storage.
+A schema is ``node["inputs"]`` on any node. Start's list is the task schema.
+An operator node's list is that node's Try schema. Variables are
+``definition["variables"]``. ``Run.inputs`` is the pin, written once when the
+run is queued. Nothing outside this module decodes an entry.
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
 import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, Never
 
-from app.errors import ErrorCode, FieldError, InputSchemaInvalid
+from sqlalchemy.orm import Session
+
+from app.errors import ErrorCode, FieldError, InputSchemaInvalid, InputsRejected, StartNodeTryRun
+from app.models.run import Run
+from app.models.run_input_file import RunInputFile
 from app.services.graph import start_node_id
+from app.services.secrets import encrypt_bytes, encrypt_secret
 
 InputType = Literal["string", "number", "boolean", "file", "string[]", "number[]"]
 INPUT_TYPES: tuple[InputType, ...] = (
@@ -403,6 +412,259 @@ def _field_message(code: ErrorCode, field: str | None, type_: InputType | None) 
         case _ as unreachable:
             _never: Never = unreachable
             raise AssertionError(_never)
+
+
+_PIN = object()
+
+
+@dataclass(frozen=True)
+class PinnedInputs:
+    """Ready-to-store pin. ``accept_inputs`` is the only constructor."""
+
+    entries: Mapping[str, dict]
+    files: Mapping[str, bytes]
+    _token: object
+
+    def __post_init__(self) -> None:
+        if self._token is not _PIN:
+            raise TypeError("PinnedInputs comes from accept_inputs")
+
+    @property
+    def names(self) -> list[str]:
+        return list(self.entries)
+
+    def attach(self, session: Session, run: Run) -> None:
+        """Store the pin on insert. A later update of ``runs.inputs`` is aborted.
+
+        File rows need the run id, so this flushes the run when it is new.
+        The inputs column is set before that flush. The SQLite trigger rejects
+        an update of the column after the insert.
+        """
+        run.inputs = dict(self.entries)
+        if run.id is None:
+            session.add(run)
+            session.flush()
+        for field, data in self.files.items():
+            session.add(RunInputFile(run_id=run.id, field=field, data=data))
+
+
+def accept_inputs(
+    definition: object,
+    submitted: object,
+    *,
+    try_node_id: str | None,
+) -> PinnedInputs:
+    """Validate one run's whole schema and encrypt sensitive values. Nothing is written."""
+    fields = run_fields(definition, try_node_id=try_node_id)
+    result = validate_inputs(fields, submitted)
+    if isinstance(result, list):
+        raise InputsRejected(result)
+    return _encode(result)
+
+
+def schema_payload(
+    dag_id: int,
+    version_id: int,
+    definition: object,
+    *,
+    node_id: str | None,
+) -> dict:
+    """GET /dags/{id}/input-schema. Field definitions only. No submitted value."""
+    start = start_node_id(definition)
+    if node_id is not None:
+        if start is not None and node_id == start:
+            raise StartNodeTryRun(node_id)
+        fields = run_fields(definition, try_node_id=node_id)
+        reported: str | None = node_id
+    else:
+        fields = run_fields(definition, try_node_id=None)
+        reported = start
+    return {
+        "dag_id": dag_id,
+        "dag_version_id": version_id,
+        "node_id": reported,
+        "fields": [_field_payload(field) for field in fields],
+        "file_encoding": "base64",
+        "limits": {
+            "max_string_length": MAX_STRING,
+            "max_items": MAX_ITEMS,
+            "max_file_bytes": MAX_FILE_BYTES,
+            "max_total_file_bytes": MAX_TOTAL_FILE_BYTES,
+        },
+    }
+
+
+def inputs_payload(pin: object) -> list[dict]:
+    """Run detail inputs. A sensitive entry has no value and no ciphertext."""
+    if not isinstance(pin, dict):
+        return []
+    rows: list[dict] = []
+    for name, raw in pin.items():
+        if not isinstance(name, str):
+            continue
+        rows.append(_public_entry(name, _parse_entry(raw)))
+    return rows
+
+
+@dataclass(frozen=True)
+class PlainEntry:
+    type: InputType
+    value: object | None
+
+
+@dataclass(frozen=True)
+class SecretEntry:
+    type: InputType
+    ciphertext: str | None
+
+
+@dataclass(frozen=True)
+class FileEntry:
+    sensitive: bool
+    name: str | None
+    name_ciphertext: str | None
+    size: int | None
+    sha256: str | None
+    present: bool
+
+
+PinEntry = PlainEntry | SecretEntry | FileEntry
+
+
+def _encode(accepted: AcceptedValues) -> PinnedInputs:
+    entries: dict[str, dict] = {}
+    files: dict[str, bytes] = {}
+    for field in accepted.fields:
+        value = accepted.values[field.name]
+        if field.type == "file":
+            entries[field.name] = _file_entry(field, value, files)
+            continue
+        if field.sensitive:
+            ciphertext = None
+            if value is not None:
+                ciphertext = encrypt_secret(
+                    json.dumps(_jsonable(value), separators=(",", ":"))
+                )
+            entries[field.name] = {
+                "type": field.type,
+                "sensitive": True,
+                "ciphertext": ciphertext,
+            }
+            continue
+        entries[field.name] = {
+            "type": field.type,
+            "value": None if value is None else _jsonable(value),
+        }
+    return PinnedInputs(entries, files, _PIN)
+
+
+def _file_entry(
+    field: InputField,
+    value: InputValue | None,
+    files: dict[str, bytes],
+) -> dict:
+    if not isinstance(value, FileUpload):
+        if field.sensitive:
+            return {"type": "file", "sensitive": True, "file": None}
+        return {"type": "file", "file": None}
+    if field.sensitive:
+        files[field.name] = encrypt_bytes(value.data)
+        return {
+            "type": "file",
+            "sensitive": True,
+            "file": {
+                "size": len(value.data),
+                "name_ciphertext": encrypt_secret(value.name),
+            },
+        }
+    files[field.name] = value.data
+    return {
+        "type": "file",
+        "file": {
+            "name": value.name,
+            "size": len(value.data),
+            "sha256": hashlib.sha256(value.data).hexdigest(),
+        },
+    }
+
+
+def _parse_entry(raw: object) -> PinEntry:
+    if not isinstance(raw, dict):
+        return SecretEntry("string", None)
+    type_name = raw.get("type")
+    if not isinstance(type_name, str) or type_name not in INPUT_TYPES:
+        return SecretEntry("string", None)
+    field_type = _as_input_type(type_name)
+    if field_type == "file":
+        return _parse_file_entry(raw)
+    if raw.get("sensitive") is True:
+        ciphertext = raw.get("ciphertext")
+        return SecretEntry(field_type, ciphertext if isinstance(ciphertext, str) else None)
+    return PlainEntry(field_type, raw.get("value"))
+
+
+def _parse_file_entry(raw: dict) -> FileEntry:
+    sensitive = raw.get("sensitive") is True
+    file = raw.get("file")
+    if not isinstance(file, dict):
+        return FileEntry(sensitive, None, None, None, None, False)
+    size = file.get("size")
+    present = isinstance(size, int) and not isinstance(size, bool)
+    name = file.get("name") if isinstance(file.get("name"), str) else None
+    name_ciphertext = file.get("name_ciphertext") if isinstance(file.get("name_ciphertext"), str) else None
+    digest = file.get("sha256") if isinstance(file.get("sha256"), str) else None
+    if sensitive:
+        name = None
+    return FileEntry(
+        sensitive,
+        name,
+        name_ciphertext,
+        size if present else None,
+        None if sensitive else digest,
+        present,
+    )
+
+
+def _public_entry(name: str, entry: PinEntry) -> dict:
+    match entry:
+        case PlainEntry(type=type_, value=value):
+            return {
+                "name": name,
+                "type": type_,
+                "sensitive": False,
+                "value": _jsonable(value) if value is not None else None,
+            }
+        case SecretEntry(type=type_):
+            return {"name": name, "type": type_, "sensitive": True}
+        case FileEntry(sensitive=sensitive, name=filename, size=size, present=present):
+            if not present:
+                file = None
+            elif sensitive:
+                file = {"size": size}
+            else:
+                file = {"name": filename, "size": size}
+            return {"name": name, "type": "file", "sensitive": sensitive, "file": file}
+        case _ as unreachable:
+            _never: Never = unreachable
+            raise AssertionError(_never)
+
+
+def _field_payload(field: InputField) -> dict:
+    body: dict[str, object] = {
+        "name": field.name,
+        "type": field.type,
+        "required": field.required,
+        "sensitive": field.sensitive,
+    }
+    if field.default is not None:
+        body["default"] = _jsonable(field.default)
+    return body
+
+
+def _jsonable(value: object) -> object:
+    if isinstance(value, tuple):
+        return [_jsonable(item) for item in value]
+    return value
 
 
 def _type_message(name: str, type_: InputType | None) -> str:

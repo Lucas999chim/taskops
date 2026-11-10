@@ -44,6 +44,8 @@ from app.errors import (
     DisplayNameRequired,
     EmptyGraph,
     GuardedAction,
+    InputSchemaInvalid,
+    InputsRejected,
     InvalidLeaseKey,
     ScheduleRejected,
     InvalidTransition,
@@ -107,6 +109,7 @@ from app.services.serialization import (
     version_payload,
 )
 from app.services.graph import branch_edge_error, display_name_error, is_empty_graph
+from app.services.run_inputs import input_schema_error, schema_payload
 from app.services.rbac import sees_all_runs, sees_unpublished
 from app.services.schedule import (
     preview_schedule,
@@ -120,6 +123,7 @@ from app.services.trigger import (
     archive_version,
     debug_dag,
     dry_run_dag,
+    resolve_run_version,
     trigger_dag,
     try_run_node,
 )
@@ -389,6 +393,9 @@ def create_dag_version(dag_id: int, body: DagVersionCreate, request: Request) ->
         name_problem = display_name_error(body.definition)
         if name_problem:
             raise HTTPException(status_code=400, detail=name_problem)
+        schema_problem = input_schema_error(body.definition)
+        if schema_problem:
+            raise HTTPException(status_code=400, detail=schema_problem)
         problem = branch_edge_error(body.definition)
         if problem:
             raise HTTPException(status_code=400, detail=problem)
@@ -461,15 +468,62 @@ def _design_guard(
         ) from None
 
 
+@router.get("/dags/{dag_id}/input-schema")
+def get_input_schema(
+    dag_id: int,
+    request: Request,
+    dag_version_id: int | None = None,
+    node_id: str | None = None,
+    session: Session = Depends(get_db),
+) -> dict:
+    """Task schema, or one node's Try schema when ``node_id`` is set."""
+    require(request, "read_tasks")
+    try:
+        version = resolve_run_version(
+            session,
+            dag_id,
+            dag_version_id,
+            published_only=dag_version_id is None,
+        )
+        return schema_payload(dag_id, version.id, version.definition, node_id=node_id)
+    except DagNotFound:
+        raise HTTPException(status_code=404, detail="dag not found") from None
+    except DagVersionNotFound:
+        raise HTTPException(status_code=404, detail="version not found") from None
+    except DagVersionArchived:
+        raise HTTPException(status_code=400, detail="version is archived") from None
+    except DagVersionNotPublished:
+        raise HTTPException(
+            status_code=400,
+            detail="This version is not published and cannot be run formally. You can debug or dry-run it.",
+        ) from None
+    except DagVersionMissing:
+        raise HTTPException(
+            status_code=400,
+            detail="This task is unpublished. You can only edit, debug, and dry-run it.",
+        ) from None
+    except StartNodeTryRun:
+        raise HTTPException(
+            status_code=400,
+            detail="The task schema is the start node. Omit node_id.",
+        ) from None
+    except InputSchemaInvalid as exc:
+        if exc.reason == "node not found":
+            raise HTTPException(status_code=404, detail="node not found") from None
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
 @router.post("/dags/{dag_id}/debug", status_code=201)
-def debug_dag_route(dag_id: int, body: DebugCreate, request: Request) -> dict:
+def debug_dag_route(dag_id: int, request: Request, body: DebugCreate | None = None) -> dict:
     actor = require(request, "write_tasks")
+    payload = body or DebugCreate()
     try:
         return debug_dag(
             dag_id=dag_id,
             triggered_by=actor.username,
-            definition=body.definition,
-            dag_version_id=body.dag_version_id,
+            definition=payload.definition,
+            dag_version_id=payload.dag_version_id,
+            inputs=payload.inputs,
         )
     except Exception as exc:
         _raise_queue_error(exc)
@@ -477,14 +531,16 @@ def debug_dag_route(dag_id: int, body: DebugCreate, request: Request) -> dict:
 
 
 @router.post("/dags/{dag_id}/dry-run", status_code=201)
-def dry_run_route(dag_id: int, body: DryRunCreate, request: Request) -> dict:
+def dry_run_route(dag_id: int, request: Request, body: DryRunCreate | None = None) -> dict:
     actor = require(request, "write_tasks")
+    payload = body or DryRunCreate()
     try:
         return dry_run_dag(
             dag_id=dag_id,
             triggered_by=actor.username,
-            definition=body.definition,
-            dag_version_id=body.dag_version_id,
+            definition=payload.definition,
+            dag_version_id=payload.dag_version_id,
+            inputs=payload.inputs,
         )
     except Exception as exc:
         _raise_queue_error(exc)
@@ -501,6 +557,7 @@ def try_run_route(dag_id: int, body: TryRunCreate, request: Request) -> dict:
             node_id=body.node_id,
             definition=body.definition,
             dag_version_id=body.dag_version_id,
+            inputs=body.inputs,
         )
     except Exception as exc:
         _raise_queue_error(exc)
@@ -508,13 +565,15 @@ def try_run_route(dag_id: int, body: TryRunCreate, request: Request) -> dict:
 
 
 @router.post("/dags/{dag_id}/trigger", status_code=201)
-def trigger_dag_route(dag_id: int, body: TriggerCreate, request: Request) -> dict:
+def trigger_dag_route(dag_id: int, request: Request, body: TriggerCreate | None = None) -> dict:
     actor = require(request, "trigger")
+    payload = body or TriggerCreate()
     try:
         return trigger_dag(
             dag_id=dag_id,
             triggered_by=actor.username,
-            dag_version_id=body.dag_version_id,
+            dag_version_id=payload.dag_version_id,
+            inputs=payload.inputs,
         )
     except ConcurrencyConflict as exc:
         raise HTTPException(
@@ -831,6 +890,11 @@ def clear_run_route(run_id: int, body: ClearCreate, request: Request, session: S
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
     forbid_run_mutate(actor, run)
+    if "inputs" in body.model_fields_set:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "clear rejected", "reason": "inputs_not_editable"},
+        )
     try:
         return clear_run(
             run_id=run_id,
@@ -1075,6 +1139,19 @@ def _raise_queue_error(exc: Exception) -> None:
         raise HTTPException(status_code=400, detail=exc.detail) from None
     if isinstance(exc, DisplayNameRequired):
         raise HTTPException(status_code=400, detail=exc.detail) from None
+    if isinstance(exc, InputsRejected):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "inputs rejected",
+                "reason": "inputs_invalid",
+                "errors": [error.as_dict() for error in exc.errors],
+            },
+        ) from None
+    if isinstance(exc, InputSchemaInvalid):
+        if exc.reason == "node not found":
+            raise HTTPException(status_code=404, detail="node not found") from None
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     if isinstance(exc, StartNodeTryRun):
         raise HTTPException(status_code=400, detail="start node cannot be try-run") from None
     if isinstance(exc, TryNodeMissing):
