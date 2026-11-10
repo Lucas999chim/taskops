@@ -64,6 +64,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [nodes, setNodes, onNodesChange] = useNodesState<OperatorFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [savedSignature, setSavedSignature] = useState(() => canvasSignature([], []));
+  const [draftSignature, setDraftSignature] = useState(() => canvasSignature([], []));
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -125,9 +126,11 @@ export function DesignView({ dagId }: { dagId: string }) {
       setVersions(rows);
       setVersion(latest ? latest.version : null);
       if (draft) {
+        setDraftSignature(signatureOf(draft));
         setVersionChoice(CANVAS_VERSION);
         applyDefinition(draft);
       } else {
+        setDraftSignature(canvasSignature([], []));
         setVersionChoice(latest ? latest.id : CANVAS_VERSION);
         applyDefinition(latest?.definition);
       }
@@ -233,6 +236,32 @@ export function DesignView({ dagId }: { dagId: string }) {
     setSelectedId(null);
   }
 
+  function copySelected() {
+    if (viewingArchived() || !selectedId) return;
+    const source = nodes.find((node) => node.id === selectedId);
+    if (!source || source.data.operator === "start") return;
+    const id = nextNodeId(nodes);
+    const index = Number(id.slice(1));
+    const placed = freshNode(source.data.operator, Number.isFinite(index) ? index : nodes.length + 1);
+    const node: OperatorFlowNode = {
+      ...placed,
+      id,
+      data: {
+        operator: source.data.operator,
+        config: {
+          ...source.data.config,
+          env: source.data.config.env ? { ...source.data.config.env } : undefined,
+        },
+        passOutput: source.data.passOutput,
+        displayName: source.data.displayName,
+        description: source.data.description,
+      },
+    };
+    setNodes((current) => [...current, node]);
+    setSelectedId(id);
+    setNodeFocus((current) => ({ id, seq: (current?.seq ?? 0) + 1 }));
+  }
+
   async function debugRun() {
     const onCanvas = runsCurrentCanvas(dirty, versionChoice);
     const targetId = liveVersionId(versions, versionChoice);
@@ -321,7 +350,7 @@ export function DesignView({ dagId }: { dagId: string }) {
     if (!selectedId) return;
     const node = nodes.find((item) => item.id === selectedId);
     if (!node || node.data.operator === "start") {
-      message.warning("The start node cannot be try-run");
+      message.warning("The start node cannot be a Try run");
       return;
     }
     const onCanvas = runsCurrentCanvas(dirty, versionChoice);
@@ -418,7 +447,9 @@ export function DesignView({ dagId }: { dagId: string }) {
         message.error(explain(body, response.status));
         return;
       }
-      setSavedSignature(canvasSignature(nodes, edges));
+      const signature = canvasSignature(nodes, edges);
+      setSavedSignature(signature);
+      setDraftSignature(signature);
       setVersionChoice(CANVAS_VERSION);
       message.success("Draft saved");
     } catch (cause: unknown) {
@@ -530,6 +561,7 @@ export function DesignView({ dagId }: { dagId: string }) {
               onChange={(value) => {
                 if (dirty && value !== CANVAS_VERSION) return;
                 if (value === CANVAS_VERSION) {
+                  if (viewingArchived()) setSavedSignature(draftSignature);
                   setVersionChoice(CANVAS_VERSION);
                   return;
                 }
@@ -574,7 +606,7 @@ export function DesignView({ dagId }: { dagId: string }) {
             )}
             {archivedView ? null : (
               <Button loading={drying} onClick={() => void dryRun()}>
-                Dry-run
+                Dry run
               </Button>
             )}
             {archivedView ? null : (
@@ -691,6 +723,7 @@ export function DesignView({ dagId }: { dagId: string }) {
                 onDisplayName={updateDisplayName}
                 onDescription={updateDescription}
                 onDelete={deleteSelected}
+                onCopy={selected.data.operator === "start" ? undefined : copySelected}
                 onTryRun={
                   archivedView || selected.data.operator === "start"
                     ? undefined
@@ -733,12 +766,17 @@ function designDescription(
   if (loading) return "Loading the canvas.";
   if (failed && version === null) return "The canvas could not be loaded.";
   if (dirty) {
-    return "Unsaved edits. Debug, dry-run, and try run use the current canvas, not a published version.";
+    return "Unsaved edits. Debug, Dry run, and Try run use the current canvas, not a published version.";
   }
   if (version === null) {
-    return "Nothing published yet. Debug and dry-run use the canvas. Publish before a formal run.";
+    return "Nothing published yet. Debug and Dry run use the canvas. Publish before a formal run.";
   }
-  return `Latest v${version}. Debug and dry-run follow the version menu. Settings and formal runs are on the task page.`;
+  return `Latest v${version}. Debug and Dry run follow the version menu. Settings and formal runs are on the task page.`;
+}
+
+function signatureOf(definition: unknown): string {
+  const flow = flowFromDefinition(definition);
+  return canvasSignature(flow.nodes, flow.edges);
 }
 
 function runsCurrentCanvas(dirty: boolean, versionChoice: VersionChoice): boolean {
@@ -805,13 +843,13 @@ function announceRun(
 function explain(body: unknown, status: number): string {
   if (body && typeof body === "object" && "detail" in body && typeof body.detail === "string") {
     if (body.detail === "empty graph" || body.detail === "empty graph cannot be published") {
-      return "An empty graph cannot be published, debugged, or dry-run";
+      return "An empty graph cannot be published, debugged, or used for a Dry run";
     }
     if (body.detail === "version is archived") return "This version is archived and cannot be selected";
     if (body.detail === "version not found") return "Version not found";
-    if (body.detail === "start node cannot be try-run") return "The start node cannot be try-run";
+    if (body.detail === "start node cannot be try-run") return "The start node cannot be a Try run";
     if (body.detail === "node not found") return "This node is not in the selected version";
-    if (body.detail === "node is not an operator") return "This node is not an operator that can be try-run";
+    if (body.detail === "node is not an operator") return "This node is not an operator that can be a Try run";
     return body.detail;
   }
   return `Request failed (${status})`;

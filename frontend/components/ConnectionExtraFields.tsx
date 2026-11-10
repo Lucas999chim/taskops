@@ -39,6 +39,7 @@ export function ConnectionExtraFields({
   const extra = parsed.extra;
   const disabled = extra === null;
   const hints = fieldHints(kind, driver);
+  const hideSslProxy = kind === "jdbc" && classifySqlDriver(driver) === "sqlite";
 
   function commit(change: (current: Record<string, unknown>) => Record<string, unknown>) {
     const next = applyExtraChange(value, change);
@@ -48,9 +49,9 @@ export function ConnectionExtraFields({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12, lineHeight: "20px" }}>
-        Extra is optional JSON, in the same role as an Airflow connection extra. It adds timeout,
-        SSL, and proxy settings. It does not replace the fields above. Do not put a password or
-        private key here. This JSON is returned by the API.
+        {hideSslProxy
+          ? "Extra is optional JSON. It adds a connect timeout. SQLite does not use SSL or a proxy. It does not replace the fields above. Do not put a password here. This JSON is returned by the API."
+          : "Extra is optional JSON, in the same role as an Airflow connection extra. It adds timeout, SSL, and proxy settings. It does not replace the fields above. Do not put a password or private key here. This JSON is returned by the API."}
       </Typography.Paragraph>
       <Field label="Connect timeout (seconds)">
         <InputNumber
@@ -65,6 +66,8 @@ export function ConnectionExtraFields({
         />
         <Hint>{hints.timeout}</Hint>
       </Field>
+      {hideSslProxy ? null : (
+      <>
       <Field label="SSL">
         <Select<SslChoice>
           style={{ width: "100%" }}
@@ -97,6 +100,8 @@ export function ConnectionExtraFields({
           </Hint>
         ) : null}
       </Field>
+      </>
+      )}
       <Field label="Extra JSON">
         <Input.TextArea
           spellCheck={false}
