@@ -20,7 +20,7 @@ SPIN_SQL = (
     "SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 500000000"
     ") SELECT max(x) FROM c"
 )
-WAIT_MESSAGE = "连接「warehouse」繁忙（1/1），正在排队等待空闲槽位…"
+WAIT_MESSAGE = 'Connection "warehouse" is busy (1/1), waiting for a free slot…'
 
 
 def _until(check: Callable[[], object], *, timeout: float = 10, what: str = "condition") -> object:

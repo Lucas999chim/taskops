@@ -51,7 +51,7 @@ def cancelled_message(operator: str) -> str:
 
 
 def connection_wait_message(name: str, in_use: int, limit: int) -> str:
-    return f"连接「{name}」繁忙（{in_use}/{limit}），正在排队等待空闲槽位…"
+    return f'Connection "{name}" is busy ({in_use}/{limit}), waiting for a free slot…'
 
 
 def connection_waiting_line(name: str, in_use: int, limit: int) -> str:
