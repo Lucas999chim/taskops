@@ -8,6 +8,7 @@ import { StatusTag } from "@/components/StatusTag";
 import { TaskDescriptionText } from "@/components/TaskDescriptionText";
 import { useTriggerRun } from "@/components/TriggerRunModal";
 import { apiFetch } from "@/lib/api";
+import { kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import { useSession } from "@/components/SessionGate";
 import { canConfigure, canTrigger } from "@/lib/session";
@@ -25,8 +26,8 @@ type RunRow = {
   created_at: string | null;
   started_at: string | null;
   finished_at: string | null;
-  try_node_id?: string | null;
-  dry_run?: boolean;
+  kind: DisplayKind;
+  version: number;
   scheduled?: boolean;
 };
 
@@ -258,9 +259,9 @@ export function TaskHistoryView({
           <Link href={`/runs/${id}`} style={{ color: "#2563EB" }}>
             {`Run ${id}`}
           </Link>
-          {row.dry_run ? <Tag>Dry run</Tag> : null}
           {row.scheduled ? <Tag>Scheduled</Tag> : null}
-          {row.try_node_id ? <Tag>{`Try run ${row.try_node_id}`}</Tag> : null}
+          <Tag>{kindLabel(row.kind)}</Tag>
+          <Tag>{`v${row.version}`}</Tag>
         </Space>
       ),
     },
@@ -635,15 +636,17 @@ function readHistoryRun(item: unknown): RunRow | null {
   if (!item || typeof item !== "object") return null;
   const row = item as Record<string, unknown>;
   if (typeof row.id !== "number" || typeof row.status !== "string") return null;
+  const kind = readDisplayKind(row.kind);
+  if (kind === null || typeof row.version !== "number" || !Number.isInteger(row.version)) return null;
   return {
     id: row.id,
     status: row.status,
+    kind,
+    version: row.version,
     triggered_by: typeof row.triggered_by === "string" ? row.triggered_by : null,
     created_at: typeof row.created_at === "string" ? row.created_at : null,
     started_at: typeof row.started_at === "string" ? row.started_at : null,
     finished_at: typeof row.finished_at === "string" ? row.finished_at : null,
-    try_node_id: typeof row.try_node_id === "string" ? row.try_node_id : null,
-    dry_run: row.dry_run === true,
     scheduled: row.scheduled === true,
   };
 }

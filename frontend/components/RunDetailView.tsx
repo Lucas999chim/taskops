@@ -13,6 +13,7 @@ import { useSession } from "@/components/SessionGate";
 import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
 import { snapshotNodeLabel, type AttemptContext } from "@/lib/attemptStatus";
+import { formatRunTime, kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
 import { parseDefinition } from "@/lib/dagDefinition";
 import { downstreamInOrder } from "@/lib/retryPlan";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
@@ -71,6 +72,8 @@ type RunBody = {
   finished_at: string | null;
   attempts: AttemptRow[];
   dag_name?: string;
+  kind?: DisplayKind;
+  version?: number;
   debug?: boolean;
   try_node_id?: string | null;
   dry_run?: boolean;
@@ -136,7 +139,13 @@ export function RunDetailView({
           return;
         }
         setForbidden(false);
-        const next = body as RunBody;
+        const next = readRunBody(body);
+        if (!next) {
+          setRun(null);
+          setForbidden(false);
+          setLoadError("Run response has an unexpected format");
+          return;
+        }
         setRun(next);
         setLoadError(null);
         if (next.status === "queued" || next.status === "running") {
@@ -390,9 +399,6 @@ export function RunDetailView({
         style={{ marginBottom: 8 }}
         items={[
           { title: <Link href="/runs">Runs</Link> },
-          ...(taskLabel
-            ? [{ title: <Link href={taskHref}>{taskLabel}</Link> }]
-            : []),
           { title: `Run ${runId}` },
         ]}
       />
@@ -410,9 +416,8 @@ export function RunDetailView({
             <Space size={8}>
               <StatusTag status={run.status} />
               {run.scheduled ? <Tag>Scheduled</Tag> : null}
-              {run.dry_run ? <Tag>Dry run</Tag> : null}
-              {run.debug && !run.dry_run ? <Tag>Debug</Tag> : null}
-              {run.try_node_id ? <Tag>{`Try run ${run.try_node_id}`}</Tag> : null}
+              {run.kind ? <Tag>{kindLabel(run.kind)}</Tag> : null}
+              {typeof run.version === "number" ? <Tag>{`v${run.version}`}</Tag> : null}
             </Space>
           ) : null
         }
@@ -648,15 +653,18 @@ function logDrawerTitle(nodeId: string | null, attemptNumber: number | null): st
 
 function formatRange(start: string | null, end: string | null): string {
   if (!start && !end) return "—";
-  return `${formatTime(start)} – ${formatTime(end)}`;
+  return `${formatRunTime(start)} – ${formatRunTime(end)}`;
 }
 
-function formatTime(value: string | null): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+function readRunBody(body: unknown): RunBody | null {
+  if (!body || typeof body !== "object") return null;
+  const row = body as Record<string, unknown>;
+  if (typeof row.id !== "number" || typeof row.status !== "string" || !Array.isArray(row.attempts)) {
+    return null;
+  }
+  const kind = readDisplayKind(row.kind);
+  if (kind === null || typeof row.version !== "number" || !Number.isInteger(row.version)) return null;
+  return { ...(row as RunBody), kind, version: row.version };
 }
 
 function formatDuration(start: string | null, end: string | null): string {
