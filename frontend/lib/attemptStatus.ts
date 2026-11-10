@@ -4,6 +4,11 @@ export type AttemptStatus = "queued" | "running" | "success" | "failed" | "cance
 
 export type CanvasTone = AttemptStatus | "checking" | "checked" | "check-failed";
 
+export type AttemptContext = {
+  nodeId: string;
+  attemptId: number | null;
+};
+
 export type AttemptRef = {
   id: number;
   node_id: string | null;
