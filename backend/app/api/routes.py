@@ -9,6 +9,8 @@ queued run; that is the worker's job-claim lock.
 
 from __future__ import annotations
 
+from typing import Never
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import func, or_, select
@@ -52,7 +54,7 @@ from app.models.data_source import DataSource
 from app.models.host import Host
 from app.models.login_whitelist import LoginWhitelistEntry
 from app.models.role_mapping import RoleMapping, RoleName
-from app.models.run import Run, RunStatus
+from app.models.run import ListKind, Run, RunStatus
 from app.schemas import (
     ClearCreate,
     CompleteCreate,
@@ -80,6 +82,7 @@ from app.services.connection_probe import ProbeTargetMissing, probe_data_source,
 from app.services.connection_refs import ConnectionKind, referencing_tasks
 from app.services.lifecycle import load_attempts, transition_run
 from app.services.logs import attempt_log_file, read_log_slice
+from app.services.xcom import read_xcom
 from app.services.secrets import encrypt_secret
 from app.services.sql_driver import UnsupportedSqlDriver, validate_saved_driver
 from app.services.serialization import (
@@ -143,9 +146,16 @@ def list_dags(request: Request, session: Session = Depends(get_db)) -> list[dict
     if not sees_unpublished(actor.role):
         dags = [dag for dag in dags if dag.id in published_ids]
     owner = None if sees_all_runs(actor.role) else actor.username
+    pairs = _with_latest_runs(session, dags, owner)
+    versions = _version_numbers(session, [run for _, run in pairs if run is not None])
     return [
-        _dag_body(dag, latest, published=dag.id in published_ids)
-        for dag, latest in _with_latest_runs(session, dags, owner)
+        _dag_body(
+            dag,
+            latest,
+            published=dag.id in published_ids,
+            version=versions[latest.dag_version_id] if latest is not None else None,
+        )
+        for dag, latest in pairs
     ]
 
 
@@ -157,7 +167,8 @@ def get_dag(dag_id: int, request: Request, session: Session = Depends(get_db)) -
         raise HTTPException(status_code=404, detail="dag not found")
     forbid_unpublished(actor, _is_published(session, dag_id))
     owner = None if sees_all_runs(actor.role) else actor.username
-    return _dag_body(
+    return _one_dag_body(
+        session,
         dag,
         _latest_run(session, dag_id, owner),
         published=_is_published(session, dag_id),
@@ -247,7 +258,8 @@ def update_dag(
     except IntegrityError:
         raise HTTPException(status_code=409, detail="dag name already exists") from None
     owner = None if sees_all_runs(actor.role) else actor.username
-    return _dag_body(
+    return _one_dag_body(
+        session,
         dag,
         _latest_run(session, dag_id, owner),
         published=_is_published(session, dag_id),
@@ -676,20 +688,21 @@ def list_runs(
     request: Request,
     session: Session = Depends(get_db),
     page: PageParams = Depends(get_page_params),
+    kind: ListKind = "formal",
 ) -> dict:
-    """Formal runs across tasks, newest id first. Debug and dry runs are omitted."""
+    """Runs of one list kind across tasks, newest id first. Defaults to formal."""
     actor = require(request, "read_runs")
     query = (
-        select(Run, Dag.name)
+        select(Run, Dag.name, DagVersion.version)
         .join(Dag, Dag.id == Run.dag_id)
-        .where(Run.debug.is_(False), Run.dry_run.is_(False))
+        .join(DagVersion, DagVersion.id == Run.dag_version_id)
+        .where(Run.listed_as(kind))
     )
-    if not sees_all_runs(actor.role):
-        query = query.where(_formal_visible_to(actor.username))
+    query = _visible_runs(query, actor.role, actor.username, kind)
     ordered = query.order_by(Run.id.desc())
     total = count_rows(session, ordered)
     rows = session.execute(ordered.limit(page.limit).offset(page.offset)).all()
-    items = [run_list_payload(run, name) for run, name in rows]
+    items = [run_list_payload(run, name, version=number) for run, name, number in rows]
     return page_payload(items, total=total, limit=page.limit, offset=page.offset)
 
 
@@ -701,11 +714,31 @@ def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -
         raise HTTPException(status_code=404, detail="run not found")
     forbid_run_read(actor, run)
     version = session.get(DagVersion, run.dag_version_id)
-    definition = version.definition if version is not None else None
-    payload = run_payload(run, load_attempts(session, run.id), definition)
+    payload = run_payload(run, load_attempts(session, run.id), version)
     dag = session.get(Dag, run.dag_id)
     payload["dag_name"] = dag.name if dag is not None else ""
     return payload
+
+
+@router.get("/runs/{run_id}/xcom")
+def get_run_xcom(run_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+    actor = require(request, "read_runs")
+    run = session.get(Run, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    forbid_run_read(actor, run)
+    return {
+        "run_id": run.id,
+        "attempts": [
+            {
+                "attempt_id": attempt.id,
+                "node_id": attempt.node_id,
+                "attempt_number": attempt.attempt_number,
+                "xcom": read_xcom(attempt_log_file(run.dag_id, run.id, attempt.id)),
+            }
+            for attempt in load_attempts(session, run.id)
+        ],
+    }
 
 
 @router.post("/runs/{run_id}/cancel")
@@ -1005,29 +1038,70 @@ def _dag_runs(
         raise HTTPException(status_code=404, detail="dag not found")
     forbid_unpublished(actor, _is_published(session, dag_id))
     if dry_run:
-        query = select(Run).where(Run.dag_id == dag_id, Run.dry_run.is_(True))
+        kind: ListKind = "dry"
+    elif debug:
+        kind = "debug"
     else:
-        query = select(Run).where(
-            Run.dag_id == dag_id,
-            Run.debug.is_(debug),
-            Run.dry_run.is_(False),
-        )
-    if not sees_all_runs(actor.role):
-        if debug or dry_run:
-            query = query.where(Run.triggered_by == actor.username)
-        else:
-            query = query.where(_formal_visible_to(actor.username))
+        kind = "formal"
+    query = (
+        select(Run, DagVersion.version)
+        .join(DagVersion, DagVersion.id == Run.dag_version_id)
+        .where(Run.dag_id == dag_id, Run.listed_as(kind))
+    )
+    query = _visible_runs(query, actor.role, actor.username, kind)
     ordered = query.order_by(Run.id.desc())
     total = count_rows(session, ordered)
-    rows = session.scalars(ordered.limit(page.limit).offset(page.offset)).all()
-    items = [run_summary_payload(row) for row in rows]
+    rows = session.execute(ordered.limit(page.limit).offset(page.offset)).all()
+    items = [run_summary_payload(row, version=number) for row, number in rows]
     return page_payload(items, total=total, limit=page.limit, offset=page.offset)
 
 
-def _dag_body(dag: Dag, latest: Run | None, *, published: bool) -> dict:
-    payload = dag_payload(dag, latest, published=published)
+def _dag_body(
+    dag: Dag,
+    latest: Run | None,
+    *,
+    published: bool,
+    version: int | None = None,
+) -> dict:
+    payload = dag_payload(dag, latest, published=published, version=version)
     payload.update(summarize_schedule(dag, published=published))
     return payload
+
+
+def _one_dag_body(
+    session: Session,
+    dag: Dag,
+    latest: Run | None,
+    *,
+    published: bool,
+) -> dict:
+    version = None
+    if latest is not None:
+        version = _version_numbers(session, [latest]).get(latest.dag_version_id)
+    return _dag_body(dag, latest, published=published, version=version)
+
+
+def _version_numbers(session: Session, runs: list[Run]) -> dict[int, int]:
+    ids = {run.dag_version_id for run in runs}
+    if not ids:
+        return {}
+    rows = session.execute(
+        select(DagVersion.id, DagVersion.version).where(DagVersion.id.in_(ids))
+    ).all()
+    return {row.id: int(row.version) for row in rows}
+
+
+def _visible_runs(query, role: str, username: str, kind: ListKind):
+    if sees_all_runs(role):
+        return query
+    match kind:
+        case "formal":
+            return query.where(_formal_visible_to(username))
+        case "debug" | "dry":
+            return query.where(Run.triggered_by == username)
+        case _ as unreachable:
+            _never: Never = unreachable
+            raise AssertionError(_never)
 
 
 def _formal_visible_to(owner: str):
@@ -1057,11 +1131,7 @@ def _published_ids(session: Session) -> set[int]:
 
 
 def _latest_run(session: Session, dag_id: int, owner: str | None = None) -> Run | None:
-    query = select(Run).where(
-        Run.dag_id == dag_id,
-        Run.debug.is_(False),
-        Run.dry_run.is_(False),
-    )
+    query = select(Run).where(Run.dag_id == dag_id, Run.listed_as("formal"))
     if owner is not None:
         query = query.where(_formal_visible_to(owner))
     return session.scalar(query.order_by(Run.id.desc()).limit(1))
@@ -1075,7 +1145,7 @@ def _with_latest_runs(
     if not dags:
         return []
     ids = [dag.id for dag in dags]
-    filters = [Run.dag_id.in_(ids), Run.debug.is_(False), Run.dry_run.is_(False)]
+    filters = [Run.dag_id.in_(ids), Run.listed_as("formal")]
     if owner is not None:
         filters.append(_formal_visible_to(owner))
     latest_id = (
@@ -1107,5 +1177,4 @@ def _transition(session: Session, run_id: int, target: RunStatus) -> dict:
     except RunNotFound:
         raise HTTPException(status_code=404, detail="run not found") from None
     version = session.get(DagVersion, updated.dag_version_id)
-    definition = version.definition if version is not None else None
-    return run_payload(updated, load_attempts(session, updated.id), definition)
+    return run_payload(updated, load_attempts(session, updated.id), version)

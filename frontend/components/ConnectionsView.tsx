@@ -547,6 +547,7 @@ export function ConnectionsView() {
           },
         ]}
       />
+      {sourceOpen ? (
       <Modal
         title={sourceEditingId === null ? "New data source" : "Edit data source"}
         open={sourceOpen}
@@ -621,6 +622,8 @@ export function ConnectionsView() {
           />
         </div>
       </Modal>
+      ) : null}
+      {hostOpen ? (
       <Modal
         title={hostEditingId === null ? "New host" : "Edit host"}
         open={hostOpen}
@@ -708,6 +711,7 @@ export function ConnectionsView() {
           />
         </div>
       </Modal>
+      ) : null}
     </>
   );
 }

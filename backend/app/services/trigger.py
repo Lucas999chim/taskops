@@ -412,8 +412,7 @@ def _reload_run_payload(run_id: int) -> dict:
         if run is None:
             raise RunNotFound(run_id)
         version = session.get(DagVersion, run.dag_version_id)
-        definition = version.definition if version is not None else None
-        return run_payload(run, load_attempts(session, run.id), definition)
+        return run_payload(run, load_attempts(session, run.id), version)
 
 
 def _queue_run(
@@ -484,4 +483,4 @@ def _queue_run(
         resource_id=str(run.id),
         detail=detail,
     )
-    return run_payload(run, load_attempts(session, run.id), version.definition)
+    return run_payload(run, load_attempts(session, run.id), version)

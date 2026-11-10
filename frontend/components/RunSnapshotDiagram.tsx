@@ -8,6 +8,7 @@ import {
   type AttemptRef,
 } from "@/lib/attemptStatus";
 import { parseDefinition } from "@/lib/dagDefinition";
+import { formatRunTime } from "@/lib/runDisplay";
 import { edgeId, labeledEdgeProps } from "@/lib/dagFlow";
 import {
   Background,
@@ -164,8 +165,8 @@ function NodeHoverCard({
   onLogs: () => void;
 }) {
   const rows: Array<{ label: string; value: string }> = [
-    { label: "Start", value: formatTime(startedAt) },
-    { label: "End", value: formatTime(finishedAt) },
+    { label: "Start", value: formatRunTime(startedAt) },
+    { label: "End", value: formatRunTime(finishedAt) },
     { label: "Duration", value: formatDuration(startedAt, finishedAt) },
     { label: "Span", value: formatRange(startedAt, finishedAt) },
     { label: "Status", value: status ?? "no attempt" },
@@ -245,15 +246,7 @@ function formatAttempt(attemptNumber: number | null): string {
 
 function formatRange(start: string | null, end: string | null): string {
   if (!start && !end) return "—";
-  return `${formatTime(start)} – ${formatTime(end)}`;
-}
-
-function formatTime(value: string | null): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  return `${formatRunTime(start)} – ${formatRunTime(end)}`;
 }
 
 function formatDuration(start: string | null, end: string | null): string {

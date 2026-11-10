@@ -27,9 +27,11 @@ from __future__ import annotations
 
 import enum
 from datetime import datetime
+from typing import Literal, Never
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint, and_, func
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.models.base import Base, enum_column
 
@@ -49,6 +51,22 @@ class RunStatus(str, enum.Enum):
 
 # Clear is refused while queued or running, not only while running.
 CLEAR_BLOCKED_STATUSES = frozenset({RunStatus.QUEUED, RunStatus.RUNNING})
+
+DisplayKind = Literal["formal", "debug", "try", "dry"]
+ListKind = Literal["formal", "debug", "dry"]
+
+
+def list_kind_of(kind: DisplayKind) -> ListKind:
+    match kind:
+        case "try" | "debug":
+            return "debug"
+        case "formal":
+            return "formal"
+        case "dry":
+            return "dry"
+        case _ as unreachable:
+            _never: Never = unreachable
+            raise AssertionError(_never)
 
 
 class Run(Base):
@@ -118,3 +136,26 @@ class Run(Base):
         default=0,
         server_default="0",
     )
+
+    @property
+    def kind(self) -> DisplayKind:
+        if self.dry_run:
+            return "dry"
+        if not self.debug:
+            return "formal"
+        if self.try_node_id:
+            return "try"
+        return "debug"
+
+    @classmethod
+    def listed_as(cls, kind: ListKind) -> ColumnElement[bool]:
+        match kind:
+            case "formal":
+                return and_(cls.debug.is_(False), cls.dry_run.is_(False))
+            case "debug":
+                return and_(cls.debug.is_(True), cls.dry_run.is_(False))
+            case "dry":
+                return cls.dry_run.is_(True)
+            case _ as unreachable:
+                _never: Never = unreachable
+                raise AssertionError(_never)

@@ -136,7 +136,7 @@ export function DesignLeaveGuard({
 
   return (
     <Modal
-      title="Unpublished canvas changes"
+      title="Leave this page?"
       open={open}
       onCancel={stay}
       mask={{ closable: !publishing }}
@@ -144,19 +144,19 @@ export function DesignLeaveGuard({
       closable={!publishing}
       footer={
         <Space>
-          <Button onClick={stay} disabled={publishing}>
-            Stay
-          </Button>
           <Button onClick={discardAndLeave} disabled={publishing}>
-            Discard changes
+            Leave
           </Button>
-          <Button type="primary" loading={publishing} onClick={() => void publishAndLeave()}>
+          <Button loading={publishing} onClick={() => void publishAndLeave()}>
             Publish
+          </Button>
+          <Button type="primary" onClick={stay} disabled={publishing}>
+            Stay
           </Button>
         </Space>
       }
     >
-      This canvas has changes that are not published. Publish them, discard them, or stay on this page.
+      This canvas has unsaved changes.
     </Modal>
   );
 }

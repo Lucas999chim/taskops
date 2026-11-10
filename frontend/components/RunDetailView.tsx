@@ -1,6 +1,7 @@
 "use client";
 
 import { AttemptLog } from "@/components/AttemptLog";
+import { XcomPanel } from "@/components/XcomPanel";
 import { EmptyHint } from "@/components/EmptyHint";
 import { Forbidden } from "@/components/Forbidden";
 import { PageHeader } from "@/components/PageHeader";
@@ -12,12 +13,14 @@ import {
 import { useSession } from "@/components/SessionGate";
 import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
-import { snapshotNodeLabel } from "@/lib/attemptStatus";
+import { snapshotNodeLabel, type AttemptContext } from "@/lib/attemptStatus";
+import { formatRunTime, kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
 import { parseDefinition } from "@/lib/dagDefinition";
 import { downstreamInOrder } from "@/lib/retryPlan";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
 import { canMutateRun } from "@/lib/session";
 import { DownloadOutlined } from "@ant-design/icons";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -70,6 +73,8 @@ type RunBody = {
   finished_at: string | null;
   attempts: AttemptRow[];
   dag_name?: string;
+  kind?: DisplayKind;
+  version?: number;
   debug?: boolean;
   try_node_id?: string | null;
   dry_run?: boolean;
@@ -77,20 +82,29 @@ type RunBody = {
   definition?: unknown;
 };
 
-export function RunDetailView({ runId }: { runId: string }) {
+export function RunDetailView({
+  runId,
+  initialNode = null,
+  initialAttempt = null,
+}: {
+  runId: string;
+  initialNode?: string | null;
+  initialAttempt?: number | null;
+}) {
   const { message, modal } = App.useApp();
   const { me } = useSession();
+  const router = useRouter();
   const [run, setRun] = useState<RunBody | null>(null);
   const [forbidden, setForbidden] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [logAttemptId, setLogAttemptId] = useState<number | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(initialNode !== null);
+  const [logAttemptId, setLogAttemptId] = useState<number | null>(initialAttempt);
   const [logText, setLogText] = useState("");
   const [logOffset, setLogOffset] = useState(0);
   const [logEof, setLogEof] = useState(false);
-  const [logLoading, setLogLoading] = useState(false);
+  const [logLoading, setLogLoading] = useState(initialAttempt !== null);
   const [logError, setLogError] = useState<string | null>(null);
-  const [logNodeId, setLogNodeId] = useState<string | null>(null);
+  const [logNodeId, setLogNodeId] = useState<string | null>(initialNode);
   const [downloading, setDownloading] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
   const [retryNodeId, setRetryNodeId] = useState<string | null>(null);
@@ -98,7 +112,6 @@ export function RunDetailView({ runId }: { runId: string }) {
   const [retryChecked, setRetryChecked] = useState<string[]>([]);
   const [retrying, setRetrying] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  // In-flight Cancel request. The response status is cancelled.
   const [cancelling, setCancelling] = useState(false);
   const attemptsRef = useRef<AttemptRow[]>([]);
   const logBodyRef = useRef<HTMLDivElement>(null);
@@ -126,7 +139,13 @@ export function RunDetailView({ runId }: { runId: string }) {
           return;
         }
         setForbidden(false);
-        const next = body as RunBody;
+        const next = readRunBody(body);
+        if (!next) {
+          setRun(null);
+          setForbidden(false);
+          setLoadError("Run response has an unexpected format");
+          return;
+        }
         setRun(next);
         setLoadError(null);
         if (next.status === "queued" || next.status === "running") {
@@ -213,21 +232,39 @@ export function RunDetailView({ runId }: { runId: string }) {
     };
   }, [logAttemptId, runId]);
 
-  function openLog(attemptId: number | null, nodeId: string | null) {
+  function openLog(context: AttemptContext) {
     setDrawerOpen(true);
-    setLogNodeId(nodeId);
-    setLogAttemptId(attemptId);
+    setLogNodeId(context.nodeId);
+    setLogAttemptId(context.attemptId);
     setLogText("");
     setLogOffset(0);
     setLogEof(false);
     setLogError(null);
-    setLogLoading(attemptId !== null);
+    setLogLoading(context.attemptId !== null);
+    writeLogQuery(context);
   }
 
   function closeLog() {
     setDrawerOpen(false);
     setLogAttemptId(null);
     setLogNodeId(null);
+    writeLogQuery(null);
+  }
+
+  function writeLogQuery(context: AttemptContext | null) {
+    const params = new URLSearchParams(window.location.search);
+    if (context === null) {
+      params.delete("node");
+      params.delete("attempt");
+    } else {
+      params.set("node", context.nodeId);
+      if (context.attemptId === null) params.delete("attempt");
+      else params.set("attempt", String(context.attemptId));
+    }
+    const next = params.toString();
+    const current = window.location.search.replace(/^\?/, "");
+    if (next === current) return;
+    router.replace(next ? `/runs/${runId}?${next}` : `/runs/${runId}`, { scroll: false });
   }
 
   async function downloadLog() {
@@ -270,7 +307,8 @@ export function RunDetailView({ runId }: { runId: string }) {
   const attempts = run?.attempts ?? [];
   const logAttempts = logNodeId
     ? attempts.filter((row) => row.node_id === logNodeId)
-    : attempts;
+    : [];
+  const openAttempt = logAttempts.find((row) => row.id === logAttemptId) ?? null;
   const logEmpty = !logLoading && !logError && logText === "";
   const retrySelection = retryPlan.filter((id) => retryChecked.includes(id));
 
@@ -346,8 +384,7 @@ export function RunDetailView({ runId }: { runId: string }) {
   }
 
   function openNodeAttempts(nodeId: string) {
-    const attemptId = attemptIdForNode(attempts, nodeId);
-    openLog(attemptId, nodeId);
+    openLog({ nodeId, attemptId: attemptIdForNode(attempts, nodeId) });
   }
 
   function selectNode(nodeId: string) {
@@ -362,9 +399,6 @@ export function RunDetailView({ runId }: { runId: string }) {
         style={{ marginBottom: 8 }}
         items={[
           { title: <Link href="/runs">Runs</Link> },
-          ...(taskLabel
-            ? [{ title: <Link href={taskHref}>{taskLabel}</Link> }]
-            : []),
           { title: `Run ${runId}` },
         ]}
       />
@@ -382,27 +416,17 @@ export function RunDetailView({ runId }: { runId: string }) {
             <Space size={8}>
               <StatusTag status={run.status} />
               {run.scheduled ? <Tag>Scheduled</Tag> : null}
-              {run.dry_run ? <Tag>Dry run</Tag> : null}
-              {run.debug && !run.dry_run ? <Tag>Debug</Tag> : null}
-              {run.try_node_id ? <Tag>{`Try run ${run.try_node_id}`}</Tag> : null}
+              {run.kind ? <Tag>{kindLabel(run.kind)}</Tag> : null}
+              {typeof run.version === "number" ? <Tag>{`v${run.version}`}</Tag> : null}
             </Space>
           ) : null
         }
         extra={
-          <Space size={12}>
-            {allowCancel ? (
-              <Button danger loading={cancelling} onClick={confirmCancel}>
-                Cancel
-              </Button>
-            ) : null}
-            <Button
-              type="primary"
-              disabled={!run}
-              onClick={() => openLog(attempts.at(-1)?.id ?? null, null)}
-            >
-              View log
+          allowCancel ? (
+            <Button danger loading={cancelling} onClick={confirmCancel}>
+              Cancel
             </Button>
-          </Space>
+          ) : null
         }
       />
       {run?.dry_run ? (
@@ -517,7 +541,7 @@ export function RunDetailView({ runId }: { runId: string }) {
         </div>
       ) : null}
       <Drawer
-        title={logNodeId ? `Attempts · ${logNodeId}` : "Log"}
+        title={logDrawerTitle(logNodeId, openAttempt?.attempt_number ?? null)}
         size={800}
         open={drawerOpen}
         onClose={closeLog}
@@ -531,9 +555,12 @@ export function RunDetailView({ runId }: { runId: string }) {
             disabled={logAttempts.length === 0}
             options={logAttempts.map((row) => ({
               value: row.id,
-              label: logNodeId ? `#${row.attempt_number}` : attemptLabel(row),
+              label: logNodeId ? `${logNodeId} · #${row.attempt_number}` : `#${row.attempt_number}`,
             }))}
-            onChange={(value) => openLog(value, logNodeId)}
+            onChange={(value: number) => {
+              if (logNodeId === null) return;
+              openLog({ nodeId: logNodeId, attemptId: value });
+            }}
           />
           <Button
             icon={<DownloadOutlined />}
@@ -544,6 +571,13 @@ export function RunDetailView({ runId }: { runId: string }) {
             Download
           </Button>
         </div>
+        <XcomPanel
+          key={logAttemptId ?? "none"}
+          runId={runId}
+          attemptId={logAttemptId}
+          attemptStatus={openAttempt?.status ?? null}
+          open={drawerOpen}
+        />
         {logError ? (
           <Alert type="error" showIcon style={{ marginBottom: 12 }} title={logError} />
         ) : null}
@@ -618,23 +652,26 @@ function canvasLabel(definition: unknown, nodeId: string): string {
   return snapshotNodeLabel(node.operator, node.display_name);
 }
 
-function attemptLabel(row: AttemptRow): string {
-  const operator = row.operator ? ` · ${row.operator}` : "";
-  const node = row.node_id ? ` · ${row.node_id}` : "";
-  return `#${row.id}${operator}${node}`;
+function logDrawerTitle(nodeId: string | null, attemptNumber: number | null): string {
+  if (!nodeId) return "Log";
+  if (attemptNumber === null) return `Log · ${nodeId}`;
+  return `Log · ${nodeId} · #${attemptNumber}`;
 }
 
 function formatRange(start: string | null, end: string | null): string {
   if (!start && !end) return "—";
-  return `${formatTime(start)} – ${formatTime(end)}`;
+  return `${formatRunTime(start)} – ${formatRunTime(end)}`;
 }
 
-function formatTime(value: string | null): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+function readRunBody(body: unknown): RunBody | null {
+  if (!body || typeof body !== "object") return null;
+  const row = body as Record<string, unknown>;
+  if (typeof row.id !== "number" || typeof row.status !== "string" || !Array.isArray(row.attempts)) {
+    return null;
+  }
+  const kind = readDisplayKind(row.kind);
+  if (kind === null || typeof row.version !== "number" || !Number.isInteger(row.version)) return null;
+  return { ...(row as RunBody), kind, version: row.version };
 }
 
 function formatDuration(start: string | null, end: string | null): string {
