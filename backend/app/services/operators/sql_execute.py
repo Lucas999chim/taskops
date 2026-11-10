@@ -60,11 +60,10 @@ def run_sql_execute(
     )
 
 
-def _visible_statements(statements: list[str], shown: str | None) -> list[str]:
-    """Log lines. ``shown`` is the second render, so a secret is already ``***``."""
-    if shown is None:
+def _visible_statements(statements: list[str], masked_sql: str | None) -> list[str]:
+    if masked_sql is None:
         return statements
-    parts = [part.strip() for part in shown.split(";") if part.strip()]
+    parts = [part.strip() for part in masked_sql.split(";") if part.strip()]
     return [parts[index] if index < len(parts) else "***" for index, _statement in enumerate(statements)]
 
 

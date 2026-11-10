@@ -394,7 +394,7 @@ def _run_node(
     raw = dict(config)
     try:
         config = render_templates(raw, parents=parents, xcom=xcom, scope=scope)
-        visible = render_templates(raw, parents=parents, xcom=xcom, scope=scope.masked())
+        visible = render_templates(raw, parents=parents, xcom=xcom, scope=scope.for_log())
     except TemplateError as exc:
         return _operator_failed(log_path, operator, exc.reason)
     append_log(log_path, f"operator {operator} node {item.node_id}", level="INFO")

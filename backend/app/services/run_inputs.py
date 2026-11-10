@@ -1,12 +1,3 @@
-"""Run inputs and task variables.
-
-The only module that knows input schemas, input values, and their storage.
-A schema is ``node["inputs"]`` on any node. Start's list is the task schema.
-An operator node's list is that node's Try schema. Variables are
-``definition["variables"]``. ``Run.inputs`` is the pin, written once when the
-run is queued. Nothing outside this module decodes an entry.
-"""
-
 from __future__ import annotations
 
 import base64
@@ -65,8 +56,6 @@ _FILE_NAME_LIMIT = 255
 
 @dataclass(frozen=True)
 class FileUpload:
-    """A decoded file value. Exists only between validation and pinning."""
-
     name: str
     data: bytes
 
@@ -91,14 +80,11 @@ class TaskVariable:
 
 @dataclass(frozen=True)
 class AcceptedValues:
-    """One value per schema field, in schema order. None means left empty."""
-
     fields: tuple[InputField, ...]
     values: Mapping[str, InputValue | None]
 
 
 def parse_fields(raw: object, *, where: str) -> list[InputField]:
-    """Parse one node's ``inputs`` list. Missing or None is an empty list."""
     if raw is None:
         return []
     if not isinstance(raw, list):
@@ -113,7 +99,6 @@ def parse_fields(raw: object, *, where: str) -> list[InputField]:
 
 
 def parse_variables(raw: object) -> list[TaskVariable]:
-    """Parse ``definition["variables"]``. Missing or None is an empty list."""
     if raw is None:
         return []
     if not isinstance(raw, list):
@@ -128,7 +113,6 @@ def parse_variables(raw: object) -> list[TaskVariable]:
 
 
 def input_schema_error(definition: object) -> str | None:
-    """First schema problem, or None. Publish and debug snapshots call this."""
     if not isinstance(definition, dict):
         return None
     nodes = definition.get("nodes")
@@ -150,7 +134,6 @@ def input_schema_error(definition: object) -> str | None:
 
 
 def run_fields(definition: object, *, try_node_id: str | None) -> list[InputField]:
-    """The whole schema for one run. Try uses that node. Otherwise Start, or []."""
     nodes = definition.get("nodes") if isinstance(definition, dict) else None
     if not isinstance(nodes, list):
         nodes = []
@@ -172,11 +155,6 @@ def validate_inputs(
     fields: Sequence[InputField],
     submitted: object,
 ) -> AcceptedValues | list[FieldError]:
-    """Collect every field error. Any error means nothing is accepted.
-
-    ``submitted`` None is an empty object. A missing key or null takes the
-    default, otherwise empty. ``false`` is a value. ``""`` and ``[]`` are empty.
-    """
     if submitted is None:
         submitted = {}
     if not isinstance(submitted, dict):
@@ -435,8 +413,6 @@ _PIN = object()
 
 @dataclass(frozen=True)
 class PinnedInputs:
-    """Ready-to-store pin. ``accept_inputs`` is the only constructor."""
-
     entries: Mapping[str, dict]
     files: Mapping[str, bytes]
     _token: object
@@ -450,12 +426,6 @@ class PinnedInputs:
         return list(self.entries)
 
     def attach(self, session: Session, run: Run) -> None:
-        """Store the pin on insert. A later update of ``runs.inputs`` is aborted.
-
-        File rows need the run id, so this flushes the run when it is new.
-        The inputs column is set before that flush. The SQLite trigger rejects
-        an update of the column after the insert.
-        """
         run.inputs = dict(self.entries)
         if run.id is None:
             session.add(run)
@@ -470,7 +440,6 @@ def accept_inputs(
     *,
     try_node_id: str | None,
 ) -> PinnedInputs:
-    """Validate one run's whole schema and encrypt sensitive values. Nothing is written."""
     fields = run_fields(definition, try_node_id=try_node_id)
     result = validate_inputs(fields, submitted)
     if isinstance(result, list):
@@ -485,7 +454,6 @@ def schema_payload(
     *,
     node_id: str | None,
 ) -> dict:
-    """GET /dags/{id}/input-schema. Field definitions only. No submitted value."""
     start = start_node_id(definition)
     if node_id is not None:
         if start is not None and node_id == start:
@@ -511,7 +479,6 @@ def schema_payload(
 
 
 def inputs_payload(pin: object) -> list[dict]:
-    """Run detail inputs. A sensitive entry has no value and no ciphertext."""
     if not isinstance(pin, dict):
         return []
     rows: list[dict] = []
@@ -685,11 +652,6 @@ def _jsonable(value: object) -> object:
 
 @contextmanager
 def open_scope(run_id: int, definition: object, *, dry_run: bool) -> Iterator[TemplateScope]:
-    """Decrypt inputs and materialize files for one execution.
-
-    Dry-run keeps the names and does not decrypt, write files, or redact.
-    The temp directory is removed when the caller returns, including on failure.
-    """
     variables = {
         item.name: item.value
         for item in parse_variables(definition.get("variables") if isinstance(definition, dict) else None)
@@ -785,7 +747,6 @@ def _plain_bound(type_: InputType, value: object, *, sensitive: bool) -> BoundIn
 
 
 def _log_secrets(bound: BoundInput) -> list[str]:
-    """Sensitive strings only. Booleans, numbers, and file paths are not masks."""
     if not bound.sensitive or bound.empty:
         return []
     match bound.type:

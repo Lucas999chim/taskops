@@ -316,7 +316,7 @@ def _attempt(
                     session.flush()
                 return "blocked", None
             except InputsRejected as exc:
-                _reject_scheduled(
+                _consume_rejected_fire(
                     session,
                     dag,
                     fire_key,
@@ -326,7 +326,7 @@ def _attempt(
                 )
                 return "rejected", None
             except InputSchemaInvalid as exc:
-                _reject_scheduled(
+                _consume_rejected_fire(
                     session,
                     dag,
                     fire_key,
@@ -349,7 +349,7 @@ def _attempt(
         return "exists", None
 
 
-def _reject_scheduled(
+def _consume_rejected_fire(
     session: Session,
     dag: Dag,
     fire_key: str,
@@ -359,7 +359,6 @@ def _reject_scheduled(
     errors: list[FieldError] | None,
     message: str | None = None,
 ) -> None:
-    """Consume this fire. A schema problem does not fix itself before the next tick."""
     detail: dict[str, object] = {
         "reason": reason,
         "scheduled": True,

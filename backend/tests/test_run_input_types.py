@@ -1,5 +1,3 @@
-"""The sidebar offers the same six input types the API accepts."""
-
 from __future__ import annotations
 
 import re

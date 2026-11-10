@@ -1,5 +1,3 @@
-"""Quoting, log redaction, and temp files for pinned inputs."""
-
 from __future__ import annotations
 
 import base64

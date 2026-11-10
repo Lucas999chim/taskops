@@ -36,8 +36,8 @@ LOG_READ_LIMIT = 65536
 
 LogLevel = Literal["DEBUG", "INFO", "WARN", "ERROR"]
 _LEVELS: tuple[LogLevel, ...] = ("DEBUG", "INFO", "WARN", "ERROR")
-# Re-entrant: append_log holds this lock and then calls redact.
-_WRITE_LOCK = threading.RLock()
+_WRITE_LOCK = threading.Lock()
+_REDACT_LOCK = threading.Lock()
 _REDACT: dict[int, frozenset[str]] = {}
 _REDACT_MIN = 4
 # Flush a child line that never sees a newline so one huge write cannot grow
@@ -117,29 +117,20 @@ def log_message(line: str) -> str:
 
 @contextmanager
 def redacting(values: Iterable[str]) -> Iterator[None]:
-    """Mask registered secrets in every ``append_log`` in this process.
-
-    The child-stdout drain thread is another thread, so this is not thread-local.
-    """
     token = object()
     key = id(token)
     chosen = frozenset(value for value in values if value)
-    with _WRITE_LOCK:
+    with _REDACT_LOCK:
         _REDACT[key] = chosen
     try:
         yield
     finally:
-        with _WRITE_LOCK:
+        with _REDACT_LOCK:
             _REDACT.pop(key, None)
 
 
 def redact(text: str) -> str:
-    """Mask registered secrets.
-
-    A secret of at least 4 characters is replaced wherever it occurs, longest
-    first. A shorter secret is masked only when the stripped line equals it.
-    """
-    with _WRITE_LOCK:
+    with _REDACT_LOCK:
         secrets = {value for values in _REDACT.values() for value in values}
     if not secrets or text == "":
         return text

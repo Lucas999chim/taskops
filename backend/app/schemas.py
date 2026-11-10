@@ -28,6 +28,7 @@ DataSourceExtra = Annotated[
     BeforeValidator(_parse_extra("data_source")),
 ]
 HostExtra = Annotated[dict[str, Any] | None, BeforeValidator(_parse_extra("host"))]
+UnvalidatedInputs = Any
 
 
 class DagCreate(BaseModel):
@@ -66,8 +67,7 @@ class DraftWrite(BaseModel):
 class DebugCreate(BaseModel):
     definition: dict | None = None
     dag_version_id: int | None = Field(default=None, ge=1)
-    # Shape is checked by run_inputs so every input error has one body.
-    inputs: Any = None
+    inputs: UnvalidatedInputs = None
 
 
 class DryRunCreate(DebugCreate):
@@ -78,7 +78,7 @@ class TryRunCreate(BaseModel):
     node_id: str = Field(min_length=1, max_length=255)
     definition: dict | None = None
     dag_version_id: int | None = Field(default=None, ge=1)
-    inputs: Any = None
+    inputs: UnvalidatedInputs = None
 
 
 class ScheduleWrite(BaseModel):
@@ -92,7 +92,7 @@ class TriggerCreate(BaseModel):
     # Ignored. The stored actor is the logged-in user.
     triggered_by: str | None = Field(default=None, max_length=255)
     dag_version_id: int | None = Field(default=None, ge=1)
-    inputs: Any = None
+    inputs: UnvalidatedInputs = None
 
     @field_validator("triggered_by")
     @classmethod
@@ -206,8 +206,7 @@ class ClearCreate(BaseModel):
     # Confirmed retry set. Omitted means the cascade plan. An empty list is refused.
     node_ids: list[str] | None = None
     actor: str = Field(default="developer", min_length=1, max_length=255)
-    # Present so a sent value is refused. Clear reuses the pinned inputs.
-    inputs: Any = None
+    inputs: UnvalidatedInputs = None
 
     @field_validator("actor")
     @classmethod

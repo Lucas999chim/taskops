@@ -1,5 +1,3 @@
-"""Pure input schema parsing and whole-form validation."""
-
 from __future__ import annotations
 
 import base64
@@ -15,6 +13,8 @@ from app.services.run_inputs import (
     AcceptedValues,
     FileUpload,
     InputField,
+    InputType,
+    InputValue,
     input_schema_error,
     parse_fields,
     parse_variables,
@@ -25,13 +25,13 @@ from app.services.run_inputs import (
 
 def _field(
     name: str,
-    type_: str = "string",
+    type_: InputType = "string",
     *,
     required: bool = False,
     sensitive: bool = False,
-    default: object = None,
+    default: InputValue | None = None,
 ) -> InputField:
-    return InputField(name, type_, required, sensitive, default)  # type: ignore[arg-type]
+    return InputField(name, type_, required, sensitive, default)
 
 
 def _file(name: str, data: bytes) -> dict[str, str]:
@@ -129,7 +129,9 @@ def test_unknown_key_and_non_object_reject_the_whole_form():
     assert [(item.field, item.code, item.message) for item in blob] == [
         (None, "not_an_object", "Inputs must be an object"),
     ]
-    assert validate_inputs(fields, None).values["region"] == "eu"  # type: ignore[union-attr]
+    accepted_none = validate_inputs(fields, None)
+    assert isinstance(accepted_none, AcceptedValues)
+    assert accepted_none.values["region"] == "eu"
 
 
 def test_all_field_errors_are_collected_and_nothing_is_accepted():
