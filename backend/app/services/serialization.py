@@ -155,7 +155,6 @@ def version_payload(row: DagVersion) -> dict:
 
 
 def lease_payload(result: ClaimResult) -> dict:
-    """Claim reply. The tab takes its heartbeat interval and TTL from here."""
     timing = {"ttl_seconds": LEASE_TTL_SECONDS, "heartbeat_seconds": HEARTBEAT_SECONDS}
     match result:
         case Holding(holder=holder, expires_at=expires_at, fresh=fresh):
@@ -208,7 +207,6 @@ def data_source_payload(row: DataSource) -> dict:
 
 
 def _seat_payload(max_concurrency: int | None) -> dict:
-    """The stored limit, or null, plus the platform default that null means."""
     return {
         "max_concurrency": max_concurrency,
         "max_concurrency_default": get_settings().connection_max_concurrency_default,

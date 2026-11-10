@@ -1,25 +1,3 @@
-"""Soft edit lease on a Dag's Design draft.
-
-Every lease rule lives in ``_decide``, a pure transition over Free, Held, and
-Lapsed. Lapsed means ``expires_at <= now``. ``claim``, ``release``, and
-``holding`` each run one ``BEGIN IMMEDIATE`` transaction that observes the row,
-decides, and writes. ``holding`` yields that transaction's session to the
-guarded write, so the lease cannot change between the check and the write.
-
-- Claim on free, or on this key's own row (even lapsed), holds the lease.
-  ``fresh`` is true only when this key was not already the recorded holder.
-- Claim while another key is live changes nothing. There is no steal.
-- Release by the holder frees the lease. Release by anyone else is a no-op.
-- A keyed save needs this key's own row and renews it. Free, or another key's
-  lapsed row, is ``DesignLeaseLost`` so the tab claims and reloads first.
-- A keyless save needs no live holder and clears a lapsed row.
-- Publish and archive renew this key's own row, or borrow a lease no one
-  holds live without becoming the holder.
-- Another key's live lease refuses every guarded write with ``DesignLocked``.
-
-Debug, dry-run, and try-run do not call this module.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -46,8 +24,6 @@ _KEY_PATTERN = re.compile(r"[A-Za-z0-9_-]{16,128}")
 
 @dataclass(frozen=True)
 class LeaseKey:
-    """A tab's lease key, parsed at the HTTP boundary. Only its hash is kept."""
-
     digest: str
 
     @classmethod
@@ -63,7 +39,6 @@ class LeaseKey:
 class Holding:
     holder: str
     expires_at: datetime
-    # A new tenure. The tab reloads the draft before it becomes editable.
     fresh: bool
 
 
@@ -164,7 +139,6 @@ class _Decision:
 
 
 def claim(dag_id: int, key: LeaseKey, username: str) -> ClaimResult:
-    """Acquire, renew, or watch. Holder heartbeat and spectator poll are this call."""
     with immediate_transaction() as tx:
         now = utcnow()
         row = _load(tx.session, dag_id)
@@ -184,7 +158,6 @@ def claim(dag_id: int, key: LeaseKey, username: str) -> ClaimResult:
 
 
 def release(dag_id: int, key: LeaseKey) -> None:
-    """Free the lease when this key holds it. Otherwise a no-op."""
     with immediate_transaction() as tx:
         now = utcnow()
         row = _load(tx.session, dag_id)
@@ -200,11 +173,6 @@ def holding(
     username: str,
     action: GuardedAction,
 ) -> Iterator[Session]:
-    """Check the lease for ``action`` and yield the session for the guarded write.
-
-    Raises ``DesignLocked`` or ``DesignLeaseLost`` before yielding. Commits on
-    normal exit. An exception from the write rolls back the renew as well.
-    """
     with immediate_transaction() as tx:
         now = utcnow()
         row = _load(tx.session, dag_id)
@@ -226,7 +194,6 @@ def holding(
 
 
 def _decide(state: _State, intent: _Intent) -> _Decision:
-    """The lease rules. One case per rule in the module docstring."""
     match intent:
         case _Claim(key=key, username=username):
             match state:
@@ -269,7 +236,6 @@ def _no_live_holder(key: str | None, action: GuardedAction) -> _Decision:
         case "save" if key is not None:
             return _Decision(_Keep(), _Lost())
         case "save":
-            # Clears a lapsed holder so it cannot resume onto a stale canvas.
             return _Decision(_Clear(), _Granted(fresh=False))
         case "publish" | "archive":
             return _Decision(_Keep(), _Granted(fresh=False))

@@ -51,7 +51,6 @@ def cancelled_message(operator: str) -> str:
 
 
 def connection_wait_message(name: str, in_use: int, limit: int) -> str:
-    """The one producer of the wait sentence. The attempt log and run detail share it."""
     return f"连接「{name}」繁忙（{in_use}/{limit}），正在排队等待空闲槽位…"
 
 

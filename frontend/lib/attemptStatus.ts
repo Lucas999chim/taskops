@@ -9,7 +9,6 @@ export type AttemptContext = {
   attemptId: number | null;
 };
 
-/** A queued attempt waiting for a seat on its Data Source or Host. The server writes `message`. */
 export type ConnectionWaitRef = {
   kind: "data_source" | "host";
   connection: string;

@@ -1,5 +1,3 @@
-"""Design lease: one editor per task draft, with heartbeat expiry and no steal."""
-
 from __future__ import annotations
 
 from datetime import datetime, timedelta
@@ -68,7 +66,6 @@ def _claim(client, dag_id: int, key: str):
 
 
 def _recorded(dag_id: int, now: datetime) -> tuple[str | None, bool]:
-    """Which test key the row names, and whether that lease is still live."""
     with get_session_factory()() as session:
         row = session.get(DesignLock, dag_id)
         if row is None or row.holder_key_hash is None:

@@ -1,20 +1,3 @@
-"""Per-connection seat limit for operators that open a real Data Source or Host.
-
-``target_for`` is the one place that decides who counts: ``sql_execute`` with a
-resolvable Data Source, and ``ssh`` with a resolvable Host and a non-blank raw
-command. Dry-runs, connectivity probes, and queued runs never reach this
-module. Debug and try-run count like formal runs.
-
-``RunGate.try_take`` never blocks. It grants a seat when the live held count
-plus the live waiters ahead of this attempt is below the limit. A waiter is
-ahead only while it keeps polling, so a run busy on a sibling node does not
-idle a free seat. It keeps its row id and returns to its place when it polls
-again. Parking and polling belong to ``app.services.execution``.
-
-Every decision is one ``BEGIN IMMEDIATE``. This module never writes ``runs``
-or ``heartbeat_at``.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -82,7 +65,6 @@ class ConnectionWait:
 
 
 def target_for(node: dict, *, dry_run: bool) -> GateTarget | None:
-    """The seat this node needs, or None when it does not count."""
     if dry_run:
         return None
     config = node.get("config") if isinstance(node.get("config"), dict) else {}
@@ -108,14 +90,11 @@ def target_for(node: dict, *, dry_run: bool) -> GateTarget | None:
 
 
 class RunGate:
-    """Every seat row one executing run creates. Bound to (run_id, worker_id)."""
-
     def __init__(self, run_id: int, worker_id: str | None) -> None:
         self._run_id = run_id
         self._worker = worker_id or ""
 
     def try_take(self, attempt_id: int, target: GateTarget) -> Seat | Busy:
-        """Take a seat for this attempt, or record it as waiting. Idempotent per attempt."""
         with immediate_transaction() as tx:
             session = tx.session
             now = utcnow()
@@ -149,11 +128,9 @@ class RunGate:
         return Busy(in_use=in_use, limit=limit)
 
     def give_back(self, attempt_id: int) -> None:
-        """Free this attempt's row. Idempotent. Never touches another worker's row."""
         self._delete(ConnectionSlot.attempt_id == attempt_id)
 
     def close(self) -> None:
-        """Free every row this run created under this worker. Idempotent."""
         self._delete(ConnectionSlot.run_id == self._run_id)
 
     def _delete(self, condition: ColumnElement[bool]) -> None:
@@ -166,7 +143,6 @@ class RunGate:
             session.commit()
 
     def _sweep(self, session: Session, target: GateTarget) -> None:
-        """Drop non-live rows of this run and of this connection, such as a dead owner's rows."""
         session.execute(
             delete(ConnectionSlot)
             .where(
@@ -178,7 +154,6 @@ class RunGate:
 
 
 def connection_waits(session: Session, run_id: int) -> Mapping[int, ConnectionWait]:
-    """Live waiting rows of one run, keyed by attempt id, with occupancy read now."""
     rows = session.scalars(
         select(ConnectionSlot).where(
             ConnectionSlot.run_id == run_id,
