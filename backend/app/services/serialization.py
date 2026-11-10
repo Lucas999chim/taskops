@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Never
 
 from app.models.attempt import Attempt
 from app.models.audit import Audit
@@ -11,6 +12,7 @@ from app.models.dag_version import DagVersion
 from app.models.data_source import DataSource
 from app.models.host import Host
 from app.models.run import Run
+from app.services.design_lock import HEARTBEAT_SECONDS, LEASE_TTL_SECONDS, ClaimResult, Holding, Watching
 from app.services.lifecycle import status_value
 from app.services.logs import attempt_log_file, log_time_bounds
 
@@ -142,6 +144,30 @@ def version_payload(row: DagVersion) -> dict:
         "definition": row.definition,
         "created_at": _iso(row.created_at),
     }
+
+
+def lease_payload(result: ClaimResult) -> dict:
+    """Claim reply. The tab takes its heartbeat interval and TTL from here."""
+    timing = {"ttl_seconds": LEASE_TTL_SECONDS, "heartbeat_seconds": HEARTBEAT_SECONDS}
+    match result:
+        case Holding(holder=holder, expires_at=expires_at, fresh=fresh):
+            return {
+                "state": "holding",
+                "holder": holder,
+                "fresh": fresh,
+                "expires_at": _iso(expires_at),
+                **timing,
+            }
+        case Watching(holder=holder, expires_at=expires_at):
+            return {
+                "state": "watching",
+                "holder": holder,
+                "expires_at": _iso(expires_at),
+                **timing,
+            }
+        case _ as unreachable:
+            _never: Never = unreachable
+            raise AssertionError(_never)
 
 
 def host_payload(row: Host) -> dict:
