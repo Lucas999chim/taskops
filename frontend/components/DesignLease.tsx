@@ -158,7 +158,7 @@ export function DesignLeaseBanner({ lease, onExit }: { lease: DesignLease; onExi
       action={
         banner.tone === "self" ? (
           <Button size="small" onClick={onExit}>
-            退出编辑
+            Exit editing
           </Button>
         ) : undefined
       }

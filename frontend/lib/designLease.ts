@@ -61,9 +61,9 @@ export function leaseEditable(phase: LeasePhase): boolean {
 export function leaseBanner(phase: LeasePhase): { tone: "self" | "other"; text: string } | null {
   switch (phase.kind) {
     case "editing":
-      return { tone: "self", text: "你正在编辑" };
+      return { tone: "self", text: "You are editing" };
     case "watching":
-      return { tone: "other", text: `${phase.holder} 正在编辑` };
+      return { tone: "other", text: `${phase.holder} is editing` };
     case "loading":
     case "claiming":
     case "syncing":
@@ -112,8 +112,8 @@ export function designLockRejection(body: unknown): string | null {
   switch (rejection.reason) {
     case "design_locked":
       return rejection.action === "save"
-        ? `${rejection.holder} 正在编辑`
-        : `${rejection.holder} 正在编辑，无法发布/归档`;
+        ? `${rejection.holder} is editing`
+        : `${rejection.holder} is editing, so this cannot be published or archived.`;
     case "lease_lost":
       return null;
     default: {

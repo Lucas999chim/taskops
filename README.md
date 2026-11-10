@@ -216,7 +216,7 @@ On these list routes `offset` is a row skip. `GET /runs/{id}/attempts/{attempt_i
 
 `pass_output_to_downstream` defaults to false. Clear does not read it and does not run operators. XCom values exist only while that run is executing, so a Clear starts the next execution with an empty dict.
 
-Clear is refused while status is `queued` or `running`. The dialog defaults to cascading downstream, and that choice can be turned off. The confirm text must be exactly `我知晓无自动回滚，确认`.
+Clear is refused while status is `queued` or `running`. The dialog defaults to cascading downstream, and that choice can be turned off. The confirm text must be exactly `I understand there is no automatic rollback, and I confirm.`
 
 `POST /runs/{id}/clear` keeps the same `run_id`. It marks every current attempt read-only, appends new `queued` attempts, and reopens the run to `queued` so the worker claim lock can take it. `transition_run` still cannot move a terminal status back to `queued`. Old attempts keep the status they had; ORM events and a SQLite trigger reject later updates. The audit action is `clear`. A refused clear commits `clear_rejected` and leaves the run unchanged.
 
@@ -288,7 +288,7 @@ Clear that finished run, cascading downstream by default:
 curl -s -X POST http://127.0.0.1:8765/runs/1/clear \
   -H "authorization: Bearer $TOKEN" \
   -H 'content-type: application/json' \
-  -d '{"confirm_text":"我知晓无自动回滚，确认","cascade":true}'
+  -d '{"confirm_text":"I understand there is no automatic rollback, and I confirm.","cascade":true}'
 ```
 
 The response keeps run id 1 and moves it back to `queued`. A version that has nodes re-attempts those nodes in topological order; `{"cascade":false}` re-attempts only the roots. A version whose edges cycle responds `400` with `downstream_traversal_failed`, writes `clear_rejected`, and does not change the run.
@@ -326,9 +326,9 @@ Wired keys are read when a worker or connectivity test opens the connection. Oth
 | `proxy_jump` | Stored only. | Stored only. | Stored only. | Stored only. | OpenSSH jump host (`host`, `user@host`, or `host:port`) passed as `ssh -J`. Absent means a direct connection. |
 | `proxy` | Stored only. | Stored only. | Stored only. | Stored only. python-oracledb has `https_proxy`, and this free-form string is not passed through. | Used as the jump host only when it is a host string and `proxy_jump` is absent. Any other shape is stored and not applied. |
 
-Each Data Source and each Host has **最大并发** (`max_concurrency`), an integer of at least 1. Leave it empty to use the platform default (`CONNECTION_MAX_CONCURRENCY_DEFAULT`, 10). A `sql_execute` node takes one seat on its Data Source. An `ssh` node with a non-blank command takes one seat on its Host. Seats count across every run kind that really opens a connection: formal, debug, and try-run. Dry-runs, connectivity tests, and queued runs take no seat.
+Each Data Source and each Host has **Max concurrency** (`max_concurrency`), an integer of at least 1. Leave it empty to use the platform default (`CONNECTION_MAX_CONCURRENCY_DEFAULT`, 10). A `sql_execute` node takes one seat on its Data Source. An `ssh` node with a non-blank command takes one seat on its Host. Seats count across every run kind that really opens a connection: formal, debug, and try-run. Dry-runs, connectivity tests, and queued runs take no seat.
 
-When every seat is taken, the node waits with no timeout. Run detail and the Design canvas show **等待连接** on the node, plus `连接「warehouse」繁忙（10/10），正在排队等待空闲槽位…`. `GET /runs/{id}` carries the same sentence in `attempts[].connection_wait.message`, and the attempt log records it. Other nodes in the run whose upstream is finished keep running. Waiting nodes are served oldest first. A debug request whose node starts waiting replies with the run still `running`, and the canvas keeps polling.
+When every seat is taken, the node waits with no timeout. Run detail and the Design canvas show **Waiting for connection** on the node, plus `Connection "warehouse" is busy (10/10), waiting for a free slot…`. `GET /runs/{id}` carries the same sentence in `attempts[].connection_wait.message`, and the attempt log records it. Other nodes in the run whose upstream is finished keep running. Waiting nodes are served oldest first. A debug request whose node starts waiting replies with the run still `running`, and the canvas keeps polling.
 
 JDBC query parameters on the URL are stored as part of the URL and are not applied as driver options. A non-boolean `ssl` value is stored and not applied. Operator `timeout_seconds` still bounds sqlite with a progress handler. MySQL sets `max_execution_time`, PostgreSQL sets `statement_timeout`, and Oracle sets `call_timeout` when `sql_execute` runs. PyMySQL has no connection `cancel()`, so cancelling an in-flight MySQL statement depends on that session limit.
 
