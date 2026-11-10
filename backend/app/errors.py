@@ -1,10 +1,13 @@
-"""Errors for the run lifecycle and the concurrency trigger lock."""
+"""Errors for the run lifecycle, the concurrency trigger lock, and the Design lease."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from app.models.run import RunStatus
+
+GuardedAction = Literal["save", "publish", "archive"]
 
 
 @dataclass(frozen=True)
@@ -31,6 +34,27 @@ class ConcurrencyConflict(Exception):
         super().__init__(
             f"concurrency conflict: run {holder.run_id} is {holder.status}"
         )
+
+
+class DesignLocked(Exception):
+    """Another tab holds a live Design lease. Nothing was written."""
+
+    def __init__(self, holder: str, action: GuardedAction) -> None:
+        self.holder = holder
+        self.action = action
+        super().__init__(f"{holder} holds the design lease; {action} refused")
+
+
+class DesignLeaseLost(Exception):
+    """A keyed save whose key no longer holds the lease. Claim and reload first."""
+
+    def __init__(self, action: GuardedAction) -> None:
+        self.action = action
+        super().__init__(f"design lease lost; {action} refused")
+
+
+class InvalidLeaseKey(Exception):
+    """The lease header is not 16 to 128 characters of [A-Za-z0-9_-]."""
 
 
 class DagNotFound(Exception):

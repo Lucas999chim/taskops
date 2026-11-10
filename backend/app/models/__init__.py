@@ -7,6 +7,7 @@ from app.models.base import Base
 from app.models.dag import DEFAULT_CONCURRENCY, DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM, Dag
 from app.models.dag_version import OPERATORS, DagVersion
 from app.models.data_source import DataSource
+from app.models.design_lock import DesignLock
 from app.models.host import Host
 from app.models.local_admin import LocalAdmin
 from app.models.login_whitelist import LoginWhitelistEntry
@@ -36,6 +37,7 @@ __all__ = [
     "Dag",
     "DagVersion",
     "DataSource",
+    "DesignLock",
     "AuthSession",
     "Host",
     "LocalAdmin",
