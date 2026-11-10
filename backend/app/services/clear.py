@@ -32,6 +32,7 @@ from app.models.run import CLEAR_CASCADE_DEFAULT, Run, RunStatus
 from app.services.audit_log import CLEAR, CLEAR_REJECTED, append_audit
 from app.services.cascade import TraversalError, plan_clear_nodes
 from app.services.clear_policy import evaluate_clear
+from app.services.connection_gate import connection_waits
 from app.services.lifecycle import active_formal_runs, as_status, load_attempts, status_value, utcnow
 from app.services.serialization import run_payload
 
@@ -190,7 +191,9 @@ def _clear_locked(
     fresh = session.get(Run, run.id)
     if fresh is None:
         raise RunNotFound(run.id)
-    return run_payload(fresh, load_attempts(session, fresh.id), version)
+    return run_payload(
+        fresh, load_attempts(session, fresh.id), version, connection_waits(session, fresh.id)
+    )
 
 
 class _SelectionError(Exception):

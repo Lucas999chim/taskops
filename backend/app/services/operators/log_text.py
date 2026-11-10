@@ -50,5 +50,18 @@ def cancelled_message(operator: str) -> str:
     return f"cancelled {operator}"
 
 
+def connection_wait_message(name: str, in_use: int, limit: int) -> str:
+    """The one producer of the wait sentence. The attempt log and run detail share it."""
+    return f"连接「{name}」繁忙（{in_use}/{limit}），正在排队等待空闲槽位…"
+
+
+def connection_waiting_line(name: str, in_use: int, limit: int) -> str:
+    return f"waiting for connection slot: {connection_wait_message(name, in_use, limit)}"
+
+
+def connection_seat_line(name: str, in_use: int, limit: int) -> str:
+    return f"acquired connection slot: {name} ({in_use}/{limit})"
+
+
 def exited_message(operator: str, code: int, detail: str) -> str:
     return f"{operator} exited with code {code}: {truncate_log_text(detail)}"

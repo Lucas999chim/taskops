@@ -8,7 +8,7 @@ Connectivity tests go through app.services.connection_probe. Plaintext does not 
 
 from __future__ import annotations
 
-from sqlalchemy import JSON, String, Text
+from sqlalchemy import JSON, CheckConstraint, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
@@ -16,6 +16,12 @@ from app.models.base import Base, TimestampMixin
 
 class DataSource(Base, TimestampMixin):
     __tablename__ = "data_sources"
+    __table_args__ = (
+        CheckConstraint(
+            "max_concurrency IS NULL OR max_concurrency >= 1",
+            name="ck_data_sources_max_concurrency_min",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
@@ -28,3 +34,5 @@ class DataSource(Base, TimestampMixin):
     password_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Airflow-style JSON. NULL matches an empty object. See connection_extra.
     extra: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Seats for sql_execute across all runs. NULL uses the platform default.
+    max_concurrency: Mapped[int | None] = mapped_column(Integer, nullable=True)

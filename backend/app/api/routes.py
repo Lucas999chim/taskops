@@ -84,6 +84,7 @@ from app.schemas import (
 from app.services.audit_log import append_audit
 from app.services.audit_purge import delete_audit_rows
 from app.services.clear import clear_run
+from app.services.connection_gate import connection_waits
 from app.services.connection_probe import ProbeTargetMissing, probe_data_source, probe_host
 from app.services.connection_refs import ConnectionKind, referencing_tasks
 from app.services.design_lock import LeaseKey, holding
@@ -544,6 +545,7 @@ def create_data_source(
         password_ref=None,
         password_ciphertext=encrypt_secret(body.password) if body.password else None,
         extra=body.extra,
+        max_concurrency=body.max_concurrency,
     )
     _reject_driver_pair(row.driver, row.jdbc_url)
     session.add(row)
@@ -568,6 +570,7 @@ def create_host(body: HostCreate, request: Request, session: Session = Depends(g
         password_ciphertext=encrypt_secret(password) if password else None,
         private_key_ciphertext=encrypt_secret(private_key) if private_key else None,
         extra=body.extra,
+        max_concurrency=body.max_concurrency,
     )
     session.add(row)
     try:
@@ -619,6 +622,8 @@ def update_data_source(
         row.password_ciphertext = encrypt_secret(body.password) if body.password else None
     if "extra" in fields:
         row.extra = body.extra
+    if "max_concurrency" in fields:
+        row.max_concurrency = body.max_concurrency
     if "driver" in fields or "jdbc_url" in fields:
         _reject_driver_pair(row.driver, row.jdbc_url)
     try:
@@ -660,6 +665,8 @@ def update_host(
         row.private_key_ciphertext = encrypt_secret(body.private_key) if body.private_key else None
     if "extra" in fields:
         row.extra = body.extra
+    if "max_concurrency" in fields:
+        row.max_concurrency = body.max_concurrency
     try:
         session.flush()
     except IntegrityError:
@@ -774,7 +781,9 @@ def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -
         raise HTTPException(status_code=404, detail="run not found")
     forbid_run_read(actor, run)
     version = session.get(DagVersion, run.dag_version_id)
-    payload = run_payload(run, load_attempts(session, run.id), version)
+    payload = run_payload(
+        run, load_attempts(session, run.id), version, connection_waits(session, run.id)
+    )
     dag = session.get(Dag, run.dag_id)
     payload["dag_name"] = dag.name if dag is not None else ""
     return payload
@@ -1237,4 +1246,6 @@ def _transition(session: Session, run_id: int, target: RunStatus) -> dict:
     except RunNotFound:
         raise HTTPException(status_code=404, detail="run not found") from None
     version = session.get(DagVersion, updated.dag_version_id)
-    return run_payload(updated, load_attempts(session, updated.id), version)
+    return run_payload(
+        updated, load_attempts(session, updated.id), version, connection_waits(session, updated.id)
+    )
