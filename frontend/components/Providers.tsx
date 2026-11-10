@@ -57,7 +57,8 @@ export function Providers({ children }: { children: ReactNode }) {
         },
       }}
     >
-      <App>{children}</App>
+      {/* Message top is reduced by marginLG (24). 8 lands above the viewport. */}
+      <App message={{ top: 48 }}>{children}</App>
     </ConfigProvider>
   );
 }

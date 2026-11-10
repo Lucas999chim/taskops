@@ -1,12 +1,14 @@
 "use client";
 
 import { AttemptLog } from "@/components/AttemptLog";
+import { XcomPanel } from "@/components/XcomPanel";
 import { EmptyHint } from "@/components/EmptyHint";
 import { apiFetch } from "@/lib/api";
 import {
   attemptIdForNode,
   canvasTone,
   nodeAttemptStatus,
+  type AttemptContext,
   type AttemptRef,
   type CanvasTone,
 } from "@/lib/attemptStatus";
@@ -74,6 +76,7 @@ export function CanvasRunProvider({
   const [downloading, setDownloading] = useState(false);
   const attemptsRef = useRef<WatchedAttempt[]>([]);
   const logAttemptRef = useRef<number | null>(null);
+  const logNodeRef = useRef<string | null>(null);
   const logBodyRef = useRef<HTMLDivElement>(null);
   const onLogScroll = usePinnedLogScroll(logBodyRef, logText, logAttemptId);
 
@@ -187,31 +190,32 @@ export function CanvasRunProvider({
 
   const marks = useMemo(() => marksFor(run), [run]);
 
+  const openLog = useCallback((context: AttemptContext) => {
+    if (!run || context.nodeId === "") return;
+    const inRun = parseDefinition(run.definition).nodes.some((node) => node.id === context.nodeId);
+    if (!inRun) return;
+    if (logAttemptRef.current === context.attemptId && logNodeRef.current === context.nodeId) {
+      setDrawerOpen(true);
+      return;
+    }
+    logAttemptRef.current = context.attemptId;
+    logNodeRef.current = context.nodeId;
+    setLogNodeId(context.nodeId);
+    setLogText("");
+    setLogOffset(0);
+    setLogEof(false);
+    setLogError(null);
+    setLogLoading(context.attemptId !== null);
+    setLogAttemptId(context.attemptId);
+    setDrawerOpen(true);
+  }, [run]);
+
   const openNode = useCallback(
     (nodeId: string) => {
       if (!run || nodeId === "") return;
-      const inRun = parseDefinition(run.definition).nodes.some((node) => node.id === nodeId);
-      if (!inRun) return;
-      const attemptId = attemptIdForNode(run.attempts, nodeId);
-      if (attemptId === null) {
-        message.info("This node has no log yet");
-        return;
-      }
-      if (logAttemptRef.current === attemptId) {
-        setDrawerOpen(true);
-        return;
-      }
-      logAttemptRef.current = attemptId;
-      setLogNodeId(nodeId);
-      setLogText("");
-      setLogOffset(0);
-      setLogEof(false);
-      setLogError(null);
-      setLogLoading(true);
-      setLogAttemptId(attemptId);
-      setDrawerOpen(true);
+      openLog({ nodeId, attemptId: attemptIdForNode(run.attempts, nodeId) });
     },
-    [message, run],
+    [openLog, run],
   );
 
   const retry = useCallback(() => {
@@ -235,6 +239,7 @@ export function CanvasRunProvider({
         open={drawerOpen}
         onClose={() => {
           logAttemptRef.current = null;
+          logNodeRef.current = null;
           setDrawerOpen(false);
           setLogAttemptId(null);
         }}
@@ -262,6 +267,15 @@ export function CanvasRunProvider({
             Download
           </Button>
         </div>
+        {runId !== null ? (
+          <XcomPanel
+            key={logAttemptId ?? "none"}
+            runId={runId}
+            attemptId={logAttemptId}
+            attemptStatus={logAttempt?.status ?? null}
+            open={drawerOpen}
+          />
+        ) : null}
         {logError ? <Alert type="error" showIcon style={{ marginBottom: 12 }} title={logError} /> : null}
         {logText === "" && !logLoading ? (
           <Empty
@@ -478,7 +492,7 @@ function runAlertType(status: string): "success" | "info" | "warning" | "error" 
 }
 
 function logTitle(nodeId: string | null, attempt: WatchedAttempt | null): string {
-  if (nodeId && attempt?.operator) return `Log · ${nodeId} · ${attempt.operator}`;
+  if (nodeId && attempt) return `Log · ${nodeId} · #${attempt.attempt_number}`;
   if (nodeId) return `Log · ${nodeId}`;
   return "Log";
 }

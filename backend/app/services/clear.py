@@ -190,7 +190,7 @@ def _clear_locked(
     fresh = session.get(Run, run.id)
     if fresh is None:
         raise RunNotFound(run.id)
-    return run_payload(fresh, load_attempts(session, fresh.id), version.definition)
+    return run_payload(fresh, load_attempts(session, fresh.id), version)
 
 
 class _SelectionError(Exception):

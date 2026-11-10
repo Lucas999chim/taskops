@@ -8,6 +8,7 @@ import { StatusTag } from "@/components/StatusTag";
 import { TaskDescriptionText } from "@/components/TaskDescriptionText";
 import { useTriggerRun } from "@/components/TriggerRunModal";
 import { apiFetch } from "@/lib/api";
+import { kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import { useSession } from "@/components/SessionGate";
 import { canConfigure, canTrigger } from "@/lib/session";
@@ -25,8 +26,8 @@ type RunRow = {
   created_at: string | null;
   started_at: string | null;
   finished_at: string | null;
-  try_node_id?: string | null;
-  dry_run?: boolean;
+  kind: DisplayKind;
+  version: number;
   scheduled?: boolean;
 };
 
@@ -258,9 +259,9 @@ export function TaskHistoryView({
           <Link href={`/runs/${id}`} style={{ color: "#2563EB" }}>
             {`Run ${id}`}
           </Link>
-          {row.dry_run ? <Tag>Dry run</Tag> : null}
           {row.scheduled ? <Tag>Scheduled</Tag> : null}
-          {row.try_node_id ? <Tag>{`Try run ${row.try_node_id}`}</Tag> : null}
+          <Tag>{kindLabel(row.kind)}</Tag>
+          <Tag>{`v${row.version}`}</Tag>
         </Space>
       ),
     },
@@ -358,7 +359,7 @@ export function TaskHistoryView({
           title="Not published yet"
           description={
             allowConfigure
-              ? "Open Design to publish a version. You can still edit, debug, and dry-run. Formal runs and the schedule stay unavailable until then."
+              ? "Open Design to publish a version. You can still edit, Debug, and Dry run. Formal runs and the schedule stay unavailable until then."
               : "This task is not published, so formal runs and the schedule are unavailable."
           }
         />
@@ -420,18 +421,18 @@ export function TaskHistoryView({
                     {allowConfigure ? (
                       <Input.TextArea
                         value={description}
-                        autoSize={{ minRows: 2, maxRows: 6 }}
+                        autoSize={{ minRows: 2 }}
                         placeholder="Optional"
                         aria-label="Task description"
                         onChange={(event) => setDescription(event.target.value)}
                       />
                     ) : (
-                      <div style={{ whiteSpace: "pre-wrap", lineHeight: "22px", maxHeight: 160, overflow: "auto" }}>
+                      <div style={{ whiteSpace: "pre-wrap", lineHeight: "22px" }}>
                         {savedDescription || "—"}
                       </div>
                     )}
                     <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4, marginBottom: 16 }}>
-                      Optional. The task list and this page show one line. Hover that line for the full text.
+                      Optional.
                     </div>
                     <div style={{ marginBottom: 4, color: "#374151" }}>Concurrency</div>
                     {allowConfigure ? (
@@ -447,7 +448,7 @@ export function TaskHistoryView({
                       <div style={{ lineHeight: "22px" }}>{task.concurrency}</div>
                     )}
                     <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4 }}>
-                      Maximum simultaneous formal runs. Debug, try-run, and dry-run do not count.
+                      Maximum simultaneous formal runs. Debug, Try run, and Dry run do not count.
                     </div>
                     {allowConfigure ? (
                       <div style={{ marginTop: 16 }}>
@@ -635,15 +636,17 @@ function readHistoryRun(item: unknown): RunRow | null {
   if (!item || typeof item !== "object") return null;
   const row = item as Record<string, unknown>;
   if (typeof row.id !== "number" || typeof row.status !== "string") return null;
+  const kind = readDisplayKind(row.kind);
+  if (kind === null || typeof row.version !== "number" || !Number.isInteger(row.version)) return null;
   return {
     id: row.id,
     status: row.status,
+    kind,
+    version: row.version,
     triggered_by: typeof row.triggered_by === "string" ? row.triggered_by : null,
     created_at: typeof row.created_at === "string" ? row.created_at : null,
     started_at: typeof row.started_at === "string" ? row.started_at : null,
     finished_at: typeof row.finished_at === "string" ? row.finished_at : null,
-    try_node_id: typeof row.try_node_id === "string" ? row.try_node_id : null,
-    dry_run: row.dry_run === true,
     scheduled: row.scheduled === true,
   };
 }
@@ -720,7 +723,7 @@ function runCopy(
     case "debug":
       return {
         title: "No debug runs yet",
-        hint: "Debug and try-runs from Design show up here and do not become formal runs.",
+        hint: "Debug and Try run from Design show up here and do not become formal runs.",
       };
     case "dry":
       return {

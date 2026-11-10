@@ -23,6 +23,7 @@ export function OperatorConfigForm({
   onDisplayName,
   onDescription,
   onDelete,
+  onCopy,
   onTryRun,
   trying = false,
   tryHint,
@@ -33,6 +34,7 @@ export function OperatorConfigForm({
   onDisplayName: (displayName: string) => void;
   onDescription: (description: string) => void;
   onDelete: () => void;
+  onCopy?: () => void;
   onTryRun?: () => void;
   trying?: boolean;
   tryHint?: string;
@@ -52,6 +54,7 @@ export function OperatorConfigForm({
         onDisplayName={onDisplayName}
         onDescription={onDescription}
         onDelete={onDelete}
+        onCopy={onCopy}
         onTryRun={onTryRun}
         trying={trying}
         tryHint={tryHint}
@@ -77,11 +80,12 @@ export function OperatorConfigForm({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <NodeHeading id={node.id} operator={node.data.operator} />
+      <NodeActions onCopy={onCopy} onDelete={onDelete} onTryRun={onTryRun} trying={trying} tryHint={tryHint} />
       <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
       <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
       <OperatorHelp operator={node.data.operator} />
       {node.data.operator === "bash" || node.data.operator === "ssh" ? (
-        <Field label="command">
+        <Field label="Command">
           <Input.TextArea
             value={config.command ?? ""}
             autoSize={{ minRows: 3, maxRows: 8 }}
@@ -90,7 +94,7 @@ export function OperatorConfigForm({
         </Field>
       ) : null}
       {node.data.operator === "python" ? (
-        <Field label="code">
+        <Field label="Code">
           <Input.TextArea
             value={config.code ?? ""}
             autoSize={{ minRows: 5, maxRows: 12 }}
@@ -100,7 +104,7 @@ export function OperatorConfigForm({
         </Field>
       ) : null}
       {node.data.operator === "ssh" ? (
-        <Field label="host">
+        <Field label="Host">
           <Input
             value={config.host ?? ""}
             placeholder="Host name or id"
@@ -110,14 +114,14 @@ export function OperatorConfigForm({
       ) : null}
       {node.data.operator === "sql_execute" ? (
         <>
-          <Field label="data_source">
+          <Field label="Data source">
             <Input
               value={config.data_source ?? ""}
               placeholder="Data source name or id"
               onChange={(event) => patch({ data_source: event.target.value })}
             />
           </Field>
-          <Field label="sql">
+          <Field label="SQL">
             <Input.TextArea
               value={config.sql ?? ""}
               autoSize={{ minRows: 4, maxRows: 10 }}
@@ -127,7 +131,7 @@ export function OperatorConfigForm({
         </>
       ) : null}
       {node.data.operator === "timedelta" ? (
-        <Field label="seconds">
+        <Field label="Seconds">
           <InputNumber
             min={0}
             style={{ width: "100%" }}
@@ -137,7 +141,7 @@ export function OperatorConfigForm({
         </Field>
       ) : null}
       {showEnv ? (
-        <Field label="cwd">
+        <Field label="Working directory">
           <Input
             value={config.cwd ?? ""}
             placeholder="Optional"
@@ -145,7 +149,7 @@ export function OperatorConfigForm({
           />
         </Field>
       ) : null}
-      <Field label="timeout_seconds">
+      <Field label="Timeout (seconds)">
         <InputNumber
           min={0.1}
           style={{ width: "100%" }}
@@ -157,7 +161,7 @@ export function OperatorConfigForm({
         />
       </Field>
       {showEnv ? (
-        <Field label="env">
+        <Field label="Environment">
           <Input.TextArea
             value={envText}
             autoSize={{ minRows: 3, maxRows: 6 }}
@@ -173,7 +177,7 @@ export function OperatorConfigForm({
       ) : null}
       {passOutputText ? (
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <span id={`pass-output-${node.id}`}>pass_output_to_downstream</span>
+          <span id={`pass-output-${node.id}`}>Pass output to downstream</span>
           <Switch
             aria-labelledby={`pass-output-${node.id}`}
             checked={node.data.passOutput}
@@ -182,19 +186,6 @@ export function OperatorConfigForm({
         </div>
       ) : null}
       <PassOutputHelp operator={node.data.operator} />
-      {onTryRun ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <Button loading={trying} onClick={onTryRun}>
-            Try run
-          </Button>
-          <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
-            {tryHint ?? "Runs only this operator. The result is stored on a debug run. The start node cannot be try-run."}
-          </Typography.Paragraph>
-        </div>
-      ) : null}
-      <Button danger onClick={onDelete}>
-        Delete node
-      </Button>
     </div>
   );
 }
@@ -206,6 +197,7 @@ function BranchConfig({
   onDisplayName,
   onDescription,
   onDelete,
+  onCopy,
   onTryRun,
   trying,
   tryHint,
@@ -216,6 +208,7 @@ function BranchConfig({
   onDisplayName: (displayName: string) => void;
   onDescription: (description: string) => void;
   onDelete: () => void;
+  onCopy?: () => void;
   onTryRun?: () => void;
   trying: boolean;
   tryHint?: string;
@@ -237,6 +230,7 @@ function BranchConfig({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <NodeHeading id={node.id} operator={node.data.operator} />
+      <NodeActions onCopy={onCopy} onDelete={onDelete} onTryRun={onTryRun} trying={trying} tryHint={tryHint} />
       <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
       <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
       <OperatorHelp operator={node.data.operator} />
@@ -277,19 +271,41 @@ function BranchConfig({
         />
         <div style={{ marginTop: 8 }}>{rightControl(kind, config, patch)}</div>
       </Field>
-      {onTryRun ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+    </div>
+  );
+}
+
+function NodeActions({
+  onCopy,
+  onDelete,
+  onTryRun,
+  trying,
+  tryHint,
+}: {
+  onCopy?: () => void;
+  onDelete: () => void;
+  onTryRun?: () => void;
+  trying: boolean;
+  tryHint?: string;
+}) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {onTryRun ? (
           <Button loading={trying} onClick={onTryRun}>
             Try run
           </Button>
-          <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
-            {tryHint ?? "Runs only this operator. The result is stored on a debug run. The start node cannot be try-run."}
-          </Typography.Paragraph>
-        </div>
+        ) : null}
+        {onCopy ? <Button onClick={onCopy}>Copy</Button> : null}
+        <Button danger onClick={onDelete}>
+          Delete
+        </Button>
+      </div>
+      {onTryRun ? (
+        <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
+          {tryHint ?? "Runs only this operator. The result is stored on a debug run. The start node cannot be a Try run."}
+        </Typography.Paragraph>
       ) : null}
-      <Button danger onClick={onDelete}>
-        Delete node
-      </Button>
     </div>
   );
 }

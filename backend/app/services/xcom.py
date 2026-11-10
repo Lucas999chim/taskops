@@ -10,7 +10,9 @@ line with a timestamp and level; parsing uses the message after that prefix.
 from __future__ import annotations
 
 import json
+import math
 import re
+from pathlib import Path
 
 from app.services.logs import log_message
 
@@ -47,6 +49,21 @@ def parse_xcom_typed(text: str) -> dict[str, object]:
     this form so ``true`` stays a bool and ``1`` stays a number.
     """
     return _collect_xcom(text)
+
+
+def read_xcom(path: Path) -> dict[str, object]:
+    if path.is_file():
+        text = path.read_text(encoding="utf-8", errors="replace")
+    else:
+        text = ""
+    try:
+        values = parse_xcom_typed(text)
+    except XcomError as exc:
+        return {"status": "invalid", "reason": exc.reason}
+    for key, value in values.items():
+        if isinstance(value, float) and not math.isfinite(value):
+            return {"status": "invalid", "reason": f"xcom value is not finite: {key}"}
+    return {"status": "ok", "values": values}
 
 
 def _collect_xcom(text: str) -> dict[str, object]:

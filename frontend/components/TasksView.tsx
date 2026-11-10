@@ -1,7 +1,6 @@
 "use client";
 
 import { EmptyHint } from "@/components/EmptyHint";
-import { FollowUp } from "@/components/FollowUp";
 import { PageHeader } from "@/components/PageHeader";
 import { formatScheduleTime } from "@/components/ScheduleSettings";
 import { useSession } from "@/components/SessionGate";
@@ -47,6 +46,7 @@ export function TasksView() {
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState("");
+  const [createDescription, setCreateDescription] = useState("");
   const [createConcurrency, setCreateConcurrency] = useState(1);
   const [creating, setCreating] = useState(false);
 
@@ -100,7 +100,11 @@ export function TasksView() {
       const response = await apiFetch("/dags", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name, concurrency: createConcurrency }),
+        body: JSON.stringify({
+          name,
+          concurrency: createConcurrency,
+          description: createDescription.trim() || null,
+        }),
       });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
@@ -111,23 +115,16 @@ export function TasksView() {
         body && typeof body === "object" && "id" in body && typeof body.id === "number"
           ? body.id
           : null;
-      if (createdId === null) {
-        message.success("Task created");
-      } else {
-        message.success({
-          duration: 6,
-          content: (
-            <FollowUp
-              lead="Task created."
-              href={`/tasks/${createdId}/design`}
-              label="Open Design"
-            />
-          ),
-        });
-      }
       setCreateOpen(false);
       setCreateName("");
-      await load();
+      setCreateDescription("");
+      if (createdId === null) {
+        message.success("Task created");
+        await load();
+        return;
+      }
+      message.success("Task created");
+      router.push(`/tasks/${createdId}/design`);
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
@@ -330,6 +327,12 @@ export function TasksView() {
             value={createName}
             onChange={(event) => setCreateName(event.target.value)}
             onPressEnter={() => void createTask()}
+          />
+          <Input.TextArea
+            placeholder="Description (optional)"
+            autoSize={{ minRows: 2 }}
+            value={createDescription}
+            onChange={(event) => setCreateDescription(event.target.value)}
           />
           <div>
             <label

@@ -150,8 +150,7 @@ def active_formal_runs(session: Session, dag_id: int) -> list[Run]:
             select(Run)
             .where(
                 Run.dag_id == dag_id,
-                Run.debug.is_(False),
-                Run.dry_run.is_(False),
+                Run.listed_as("formal"),
                 Run.status.in_(tuple(ACTIVE_STATUSES)),
             )
             .order_by(Run.id.asc())
