@@ -1,6 +1,7 @@
 "use client";
 
 import { AttemptLog } from "@/components/AttemptLog";
+import { XcomPanel } from "@/components/XcomPanel";
 import { EmptyHint } from "@/components/EmptyHint";
 import { apiFetch } from "@/lib/api";
 import {
@@ -266,6 +267,15 @@ export function CanvasRunProvider({
             Download
           </Button>
         </div>
+        {runId !== null ? (
+          <XcomPanel
+            key={logAttemptId ?? "none"}
+            runId={runId}
+            attemptId={logAttemptId}
+            attemptStatus={logAttempt?.status ?? null}
+            open={drawerOpen}
+          />
+        ) : null}
         {logError ? <Alert type="error" showIcon style={{ marginBottom: 12 }} title={logError} /> : null}
         {logText === "" && !logLoading ? (
           <Empty
