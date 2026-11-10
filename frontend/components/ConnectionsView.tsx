@@ -261,7 +261,7 @@ export function ConnectionsView() {
       return;
     }
     if (!validSeatLimit(sourceDraft.maxConcurrency)) {
-      message.error("最大并发 must be an integer of at least 1");
+      message.error("Max concurrency must be an integer of at least 1");
       return;
     }
     const parsed = parseExtraText(sourceDraft.extraText);
@@ -327,7 +327,7 @@ export function ConnectionsView() {
       return;
     }
     if (!validSeatLimit(hostDraft.maxConcurrency)) {
-      message.error("最大并发 must be an integer of at least 1");
+      message.error("Max concurrency must be an integer of at least 1");
       return;
     }
     const parsed = parseExtraText(hostDraft.extraText);
@@ -764,7 +764,7 @@ const sourceColumns: TableColumnsType<DataSourceRow> = [
     ellipsis: true,
     render: (value: Record<string, unknown>) => extraSummary(value, "jdbc"),
   },
-  { title: "最大并发", key: "max_concurrency", width: 104, render: (_value, row) => seatLimitLabel(row) },
+  { title: "Max concurrency", key: "max_concurrency", width: 104, render: (_value, row) => seatLimitLabel(row) },
 ];
 
 const hostColumns: TableColumnsType<HostRow> = [
@@ -780,7 +780,7 @@ const hostColumns: TableColumnsType<HostRow> = [
     ellipsis: true,
     render: (value: Record<string, unknown>) => extraSummary(value, "ssh"),
   },
-  { title: "最大并发", key: "max_concurrency", width: 104, render: (_value, row) => seatLimitLabel(row) },
+  { title: "Max concurrency", key: "max_concurrency", width: 104, render: (_value, row) => seatLimitLabel(row) },
 ];
 
 function createLabel(tab: ConnectionTab): string {
@@ -974,7 +974,7 @@ function validSeatLimit(value: number | null): boolean {
 
 function seatLimitLabel(row: { max_concurrency: number | null; max_concurrency_default: number | null }) {
   if (row.max_concurrency !== null) return String(row.max_concurrency);
-  return row.max_concurrency_default !== null ? `默认 ${row.max_concurrency_default}` : "默认";
+  return row.max_concurrency_default !== null ? `Default ${row.max_concurrency_default}` : "Default";
 }
 
 function SeatLimitField({
@@ -987,12 +987,12 @@ function SeatLimitField({
   onChange: (value: number | null) => void;
 }) {
   return (
-    <Field label="最大并发">
+    <Field label="Max concurrency">
       <InputNumber<number>
         min={1}
         precision={0}
         style={{ width: "100%" }}
-        placeholder={platformDefault !== null ? `默认 ${platformDefault}` : "默认"}
+        placeholder={platformDefault !== null ? `Default ${platformDefault}` : "Default"}
         value={value}
         onChange={(next) => onChange(typeof next === "number" ? next : null)}
       />
