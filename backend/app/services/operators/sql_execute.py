@@ -32,6 +32,7 @@ def run_sql_execute(
     log_path: Path,
     cancel: CancelWatch,
     timeout_seconds: float,
+    shown: str | None = None,
 ) -> OperatorOutcome:
     append_log(log_path, started_message("sql_execute"), level="INFO")
     if not isinstance(sql, str) or sql.strip() == "":
@@ -39,10 +40,12 @@ def run_sql_execute(
     statements = [part.strip() for part in sql.split(";") if part.strip()]
     if not statements:
         return _fail(log_path, "sql is required", "sql is required")
+    visible = _visible_statements(statements, shown)
     if isinstance(connection, sqlite3.Connection):
         return _run_sqlite(
             connection,
             statements,
+            visible,
             log_path=log_path,
             cancel=cancel,
             timeout_seconds=timeout_seconds,
@@ -50,15 +53,25 @@ def run_sql_execute(
     return _run_dbapi(
         connection,
         statements,
+        visible,
         log_path=log_path,
         cancel=cancel,
         timeout_seconds=timeout_seconds,
     )
 
 
+def _visible_statements(statements: list[str], shown: str | None) -> list[str]:
+    """Log lines. ``shown`` is the second render, so a secret is already ``***``."""
+    if shown is None:
+        return statements
+    parts = [part.strip() for part in shown.split(";") if part.strip()]
+    return [parts[index] if index < len(parts) else "***" for index, _statement in enumerate(statements)]
+
+
 def _run_sqlite(
     connection: sqlite3.Connection,
     statements: list[str],
+    visible: list[str],
     *,
     log_path: Path,
     cancel: CancelWatch,
@@ -80,13 +93,13 @@ def _run_sqlite(
     connection.set_progress_handler(_progress, 10_000)
     cursor = connection.cursor()
     try:
-        for statement in statements:
+        for statement, logged in zip(statements, visible, strict=True):
             if cancel.cancelled:
                 connection.rollback()
                 return _cancel(log_path)
-            append_log(log_path, running_message("sql_execute", statement), level="INFO")
+            append_log(log_path, running_message("sql_execute", logged), level="INFO")
             cursor.execute(statement)
-            _log_result(log_path, cursor, statement)
+            _log_result(log_path, cursor, logged)
         connection.commit()
     except sqlite3.OperationalError as exc:
         connection.rollback()
@@ -108,6 +121,7 @@ def _run_sqlite(
 def _run_dbapi(
     connection: object,
     statements: list[str],
+    visible: list[str],
     *,
     log_path: Path,
     cancel: CancelWatch,
@@ -117,13 +131,13 @@ def _run_dbapi(
     cursor = connection.cursor()
     try:
         _apply_statement_timeout(connection, cursor, timeout_seconds, log_path)
-        for statement in statements:
+        for statement, logged in zip(statements, visible, strict=True):
             if cancel.cancelled:
                 _rollback(connection)
                 return _cancel(log_path)
-            append_log(log_path, running_message("sql_execute", statement), level="INFO")
+            append_log(log_path, running_message("sql_execute", logged), level="INFO")
             cursor.execute(statement)
-            _log_result(log_path, cursor, statement)
+            _log_result(log_path, cursor, logged)
         connection.commit()
     except Exception as exc:
         _rollback(connection)

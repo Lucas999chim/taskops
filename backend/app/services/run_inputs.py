@@ -13,18 +13,34 @@ import base64
 import hashlib
 import json
 import math
+import os
 import re
-from collections.abc import Mapping, Sequence
+import shutil
+import tempfile
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
+from secrets import token_hex
 from typing import Literal, Never
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.database import get_session_factory
 from app.errors import ErrorCode, FieldError, InputSchemaInvalid, InputsRejected, StartNodeTryRun
 from app.models.run import Run
 from app.models.run_input_file import RunInputFile
 from app.services.graph import start_node_id
-from app.services.secrets import encrypt_bytes, encrypt_secret
+from app.services.logs import redacting
+from app.services.secrets import (
+    CredentialError,
+    decrypt_bytes,
+    decrypt_secret,
+    encrypt_bytes,
+    encrypt_secret,
+)
+from app.services.xcom import BoundInput, TemplateError, TemplateScope
 
 InputType = Literal["string", "number", "boolean", "file", "string[]", "number[]"]
 INPUT_TYPES: tuple[InputType, ...] = (
@@ -665,6 +681,166 @@ def _jsonable(value: object) -> object:
     if isinstance(value, tuple):
         return [_jsonable(item) for item in value]
     return value
+
+
+@contextmanager
+def open_scope(run_id: int, definition: object, *, dry_run: bool) -> Iterator[TemplateScope]:
+    """Decrypt inputs and materialize files for one execution.
+
+    Dry-run keeps the names and does not decrypt, write files, or redact.
+    The temp directory is removed when the caller returns, including on failure.
+    """
+    variables = {
+        item.name: item.value
+        for item in parse_variables(definition.get("variables") if isinstance(definition, dict) else None)
+    }
+    root: Path | None = None
+    try:
+        inputs, secrets, root = _bind_inputs(run_id, dry_run=dry_run, root=root)
+        if dry_run:
+            yield TemplateScope(variables, inputs)
+            return
+        with redacting(secrets):
+            yield TemplateScope(variables, inputs)
+    finally:
+        if root is not None:
+            shutil.rmtree(root, ignore_errors=True)
+
+
+def _bind_inputs(
+    run_id: int,
+    *,
+    dry_run: bool,
+    root: Path | None,
+) -> tuple[dict[str, BoundInput], list[str], Path | None]:
+    pin, files = _read_pin(run_id, with_files=not dry_run)
+    inputs: dict[str, BoundInput] = {}
+    secrets: list[str] = []
+    for name, raw in pin.items():
+        if not isinstance(name, str):
+            continue
+        entry = _parse_entry(raw)
+        bound, root = _bind_entry(name, entry, files, dry_run=dry_run, run_id=run_id, root=root)
+        inputs[name] = bound
+        if not dry_run:
+            secrets.extend(_log_secrets(bound))
+    return inputs, secrets, root
+
+
+def _read_pin(run_id: int, *, with_files: bool) -> tuple[dict, dict[str, bytes]]:
+    with get_session_factory()() as session:
+        run = session.get(Run, run_id)
+        pin = dict(run.inputs) if run is not None and isinstance(run.inputs, dict) else {}
+        stored: dict[str, bytes] = {}
+        if with_files and run is not None:
+            rows = session.scalars(select(RunInputFile).where(RunInputFile.run_id == run_id)).all()
+            stored = {row.field: bytes(row.data) for row in rows}
+    return pin, stored
+
+
+def _bind_entry(
+    name: str,
+    entry: PinEntry,
+    files: Mapping[str, bytes],
+    *,
+    dry_run: bool,
+    run_id: int,
+    root: Path | None,
+) -> tuple[BoundInput, Path | None]:
+    match entry:
+        case PlainEntry(type=type_, value=value):
+            if dry_run:
+                return BoundInput(type_, None, False, True, False), root
+            return _plain_bound(type_, value, sensitive=False), root
+        case SecretEntry(type=type_, ciphertext=ciphertext):
+            if dry_run or ciphertext is None:
+                return BoundInput(type_, None, True, True, False), root
+            try:
+                decoded = json.loads(decrypt_secret(ciphertext))
+            except json.JSONDecodeError as exc:
+                raise CredentialError("credential decrypt failed") from exc
+            return _plain_bound(type_, decoded, sensitive=True), root
+        case FileEntry(sensitive=sensitive, name=filename, present=present):
+            if dry_run or not present:
+                return BoundInput("file", None, sensitive, True, False), root
+            data = files.get(name)
+            if data is None:
+                raise TemplateError(f"input missing: {name}")
+            if sensitive:
+                data = decrypt_bytes(data)
+                leaf = "input"
+            else:
+                leaf = _safe_leaf(filename or "input")
+            root = _input_root(run_id) if root is None else root
+            path = _write_input_file(root, name, leaf, data)
+            return BoundInput("file", str(path), sensitive, False, False), root
+        case _ as unreachable:
+            _never: Never = unreachable
+            raise AssertionError(_never)
+
+
+def _plain_bound(type_: InputType, value: object, *, sensitive: bool) -> BoundInput:
+    empty = value is None or value == "" or value == [] or value == ()
+    return BoundInput(type_, None if empty else value, sensitive, empty, False)
+
+
+def _log_secrets(bound: BoundInput) -> list[str]:
+    """Sensitive strings only. Booleans, numbers, and file paths are not masks."""
+    if not bound.sensitive or bound.empty:
+        return []
+    match bound.type:
+        case "string":
+            if isinstance(bound.value, str):
+                return _keep_secret(bound.value)
+            return []
+        case "string[]":
+            if not isinstance(bound.value, list | tuple):
+                return []
+            kept: list[str] = []
+            for item in bound.value:
+                if isinstance(item, str):
+                    kept.extend(_keep_secret(item))
+            return kept
+        case "number" | "boolean" | "file" | "number[]":
+            return []
+        case _ as unreachable:
+            _never: Never = unreachable
+            raise AssertionError(_never)
+
+
+def _keep_secret(value: str) -> list[str]:
+    if value == "" or value in {"true", "false"} or _NUMBER_TEXT.fullmatch(value):
+        return []
+    return [value]
+
+
+_NUMBER_TEXT = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?\Z")
+
+
+def _input_root(run_id: int) -> Path:
+    path = Path(tempfile.gettempdir()) / f"to-input-{run_id}-{token_hex(8)}"
+    path.mkdir(mode=0o700)
+    path.chmod(0o700)
+    return path
+
+
+def _write_input_file(root: Path, field: str, leaf: str, data: bytes) -> Path:
+    folder = root / field
+    folder.mkdir(mode=0o700)
+    folder.chmod(0o700)
+    path = folder / leaf
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+    path.chmod(0o600)
+    return path
+
+
+def _safe_leaf(name: str) -> str:
+    leaf = name.replace("\\", "/").rsplit("/", 1)[-1]
+    if leaf in {"", ".", ".."} or "\x00" in leaf or any(ord(char) < 32 for char in leaf):
+        return "input"
+    return leaf
 
 
 def _type_message(name: str, type_: InputType | None) -> str:

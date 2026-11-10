@@ -1,6 +1,14 @@
 """Per-run XCom parse and placeholder rules."""
 
-from app.services.xcom import XcomError, parse_xcom_log, parse_xcom_typed, render_templates
+from app.services.xcom import (
+    TemplateScope,
+    XcomError,
+    parse_xcom_log,
+    parse_xcom_typed,
+    render_templates,
+)
+
+_SCOPE = TemplateScope(variables={}, inputs={})
 
 
 def test_parse_merges_objects_and_coerces_scalars():
@@ -75,6 +83,7 @@ def test_render_replaces_command_code_and_sql_from_direct_parents():
         },
         parents={"up"},
         xcom={"up": {"token": "secret-token-zz", "n": "3"}},
+        scope=_SCOPE,
     )
     assert rendered["command"] == "echo secret-token-zz"
     assert rendered["code"] == "print('3')"
@@ -88,6 +97,7 @@ def test_render_rejects_a_missing_key_and_a_non_parent():
             {"command": "echo {{ xcom.up.missing }}"},
             parents={"up"},
             xcom={"up": {"token": "secret-token-zz"}},
+            scope=_SCOPE,
         )
     except XcomError as exc:
         assert exc.reason == "xcom missing: up.missing"
@@ -99,6 +109,7 @@ def test_render_rejects_a_missing_key_and_a_non_parent():
             {"command": "echo {{ xcom.up.token }}"},
             parents={"other"},
             xcom={"up": {"token": "secret-token-zz"}},
+            scope=_SCOPE,
         )
     except XcomError as exc:
         assert exc.reason == "xcom upstream is not a direct parent: up"

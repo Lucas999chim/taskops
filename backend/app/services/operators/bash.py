@@ -25,6 +25,7 @@ def run_bash(
     timeout_seconds: float,
     cwd: str | None = None,
     extra_env: dict[str, str] | None = None,
+    shown: str | None = None,
 ) -> OperatorOutcome:
     append_log(log_path, started_message("bash"), level="INFO")
     if not isinstance(command, str) or command.strip() == "":
@@ -34,7 +35,8 @@ def run_bash(
     if not os.path.isdir(workdir):
         append_log(log_path, failed_message("bash", f"cwd does not exist: {workdir}"), level="ERROR")
         return OperatorOutcome("failed", "cwd does not exist")
-    append_log(log_path, running_message("bash", command), level="INFO")
+    visible = command if shown is None else shown
+    append_log(log_path, running_message("bash", visible), level="INFO")
     with logged_stdout(log_path) as handle:
         process = subprocess.Popen(
             ["bash", "-lc", command],
@@ -46,4 +48,4 @@ def run_bash(
         )
         cancel.bind_process_group(process.pid)
         code = wait_process_group(process, cancel, timeout_seconds)
-    return outcome_from_exit(log_path, code, cancel, operator="bash", detail=command)
+    return outcome_from_exit(log_path, code, cancel, operator="bash", detail=visible)
