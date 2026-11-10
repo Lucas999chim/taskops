@@ -136,6 +136,7 @@ function valueControl(
         return (
           <Input.Password
             visibilityToggle={false}
+            autoComplete="off"
             placeholder={placeholder}
             value={typeof value === "string" ? value : ""}
             onChange={(event) => onChange(event.target.value)}

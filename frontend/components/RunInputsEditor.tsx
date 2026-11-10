@@ -29,7 +29,8 @@ export function InputFieldsTable({
     <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <div style={{ fontSize: 14, lineHeight: "22px", fontWeight: 600 }}>Inputs</div>
       <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
-        Fields filled in before a run. Use {"{{ input.name }}"} in a command, code, or SQL.
+        Fields filled in before a run. Use {"{{ input.name }}"} in a command, code, or SQL. Do not
+        add your own quotes.
       </Typography.Paragraph>
       {fields.length === 0 ? (
         <Typography.Text type="secondary">No inputs</Typography.Text>
@@ -149,13 +150,16 @@ export function VariablesTable({
                 onChange={(event) => update(index, { name: event.target.value })}
               />
             </label>
-            <Input
-              aria-label="Optional"
-              placeholder="Optional"
-              value={variable.value}
-              disabled={readOnly}
-              onChange={(event) => update(index, { value: event.target.value })}
-            />
+            <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>Optional</span>
+              <Input
+                aria-label="Optional"
+                placeholder="Optional"
+                value={variable.value}
+                disabled={readOnly}
+                onChange={(event) => update(index, { value: event.target.value })}
+              />
+            </label>
             {variableError(variables, index) ? (
               <Typography.Text type="danger">{variableError(variables, index)}</Typography.Text>
             ) : null}
