@@ -359,7 +359,7 @@ export function TaskHistoryView({
           title="Not published yet"
           description={
             allowConfigure
-              ? "Open Design to publish a version. You can still edit, debug, and dry-run. Formal runs and the schedule stay unavailable until then."
+              ? "Open Design to publish a version. You can still edit, Debug, and Dry run. Formal runs and the schedule stay unavailable until then."
               : "This task is not published, so formal runs and the schedule are unavailable."
           }
         />
@@ -448,7 +448,7 @@ export function TaskHistoryView({
                       <div style={{ lineHeight: "22px" }}>{task.concurrency}</div>
                     )}
                     <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4 }}>
-                      Maximum simultaneous formal runs. Debug, try-run, and dry-run do not count.
+                      Maximum simultaneous formal runs. Debug, Try run, and Dry run do not count.
                     </div>
                     {allowConfigure ? (
                       <div style={{ marginTop: 16 }}>
@@ -723,7 +723,7 @@ function runCopy(
     case "debug":
       return {
         title: "No debug runs yet",
-        hint: "Debug and try-runs from Design show up here and do not become formal runs.",
+        hint: "Debug and Try run from Design show up here and do not become formal runs.",
       };
     case "dry":
       return {

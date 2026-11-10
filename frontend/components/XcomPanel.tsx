@@ -235,8 +235,10 @@ function noticeFor(selected: XcomView | null, attempts: XcomAttempt[]): Notice {
     (row) => row.xcom.status === "ok" && Object.keys(row.xcom.values).length === 0,
   );
   if (runEmpty) return "run-empty";
-  if (selected?.status === "ok" && Object.keys(selected.values).length === 0) return "node-empty";
-  if (selected?.status === "ok") return "values";
+  if (selected === null || (selected.status === "ok" && Object.keys(selected.values).length === 0)) {
+    return "node-empty";
+  }
+  if (selected.status === "ok") return "values";
   return "none";
 }
 
