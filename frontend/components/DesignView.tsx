@@ -7,6 +7,7 @@ import { Alert, App, Breadcrumb, Button, Popconfirm, Select, Tag, Typography } f
 import Link from "next/link";
 import { CanvasRunBanner, CanvasRunProvider, useCanvasRun } from "@/components/CanvasRunWatch";
 import { DesignCanvas, type CanvasHint, type NodeFocus } from "@/components/DesignCanvas";
+import { DesignLeaseBanner, useDesignLease } from "@/components/DesignLease";
 import { DesignLeaveGuard } from "@/components/DesignLeaveGuard";
 import { Forbidden } from "@/components/Forbidden";
 import { OperatorConfigForm } from "@/components/OperatorConfigForm";
@@ -14,6 +15,7 @@ import { FollowUp } from "@/components/FollowUp";
 import { useLeaveGuard } from "@/components/LeaveGuard";
 import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionGate";
+import { designLockRejection } from "@/lib/designLease";
 import { canConfigure } from "@/lib/session";
 import { OPERATORS, operatorLabel, type OperatorConfig, type OperatorName } from "@/lib/dagDefinition";
 import {
@@ -67,6 +69,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [draftSignature, setDraftSignature] = useState(() => canvasSignature([], []));
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
@@ -89,7 +92,7 @@ export function DesignView({ dagId }: { dagId: string }) {
     setFitToken((value) => value + 1);
   }, [setEdges, setNodes]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<boolean> => {
     setLoading(true);
     setError(null);
     try {
@@ -103,15 +106,15 @@ export function DesignView({ dagId }: { dagId: string }) {
       const draftBody: unknown = await draftResponse.json().catch(() => null);
       if (!taskResponse.ok) {
         setError(explain(taskBody, taskResponse.status));
-        return;
+        return false;
       }
       if (!versionResponse.ok) {
         setError(explain(versionBody, versionResponse.status));
-        return;
+        return false;
       }
       if (!draftResponse.ok) {
         setError(explain(draftBody, draftResponse.status));
-        return;
+        return false;
       }
       if (taskBody && typeof taskBody === "object" && "name" in taskBody && typeof taskBody.name === "string") {
         setTaskName(taskBody.name);
@@ -119,7 +122,7 @@ export function DesignView({ dagId }: { dagId: string }) {
       const rows = parseVersionRows(versionBody);
       if (!rows) {
         setError(explain(versionBody, versionResponse.status));
-        return;
+        return false;
       }
       const latest = latestLiveVersion(rows);
       const draft = parseDraftDefinition(draftBody);
@@ -134,8 +137,11 @@ export function DesignView({ dagId }: { dagId: string }) {
         setVersionChoice(latest ? latest.id : CANVAS_VERSION);
         applyDefinition(latest?.definition);
       }
+      setHasLoaded(true);
+      return true;
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : "Request failed");
+      return false;
     } finally {
       setLoading(false);
     }
@@ -167,8 +173,12 @@ export function DesignView({ dagId }: { dagId: string }) {
     return versions.some((row) => row.id === versionChoice && row.archived === true);
   }
 
+  function editingBlocked(): boolean {
+    return viewingArchived() || !lease.editable;
+  }
+
   function addOperator(operator: OperatorName) {
-    if (viewingArchived()) return;
+    if (editingBlocked()) return;
     const id = nextNodeId(nodes);
     const index = Number(id.slice(1));
     const node = freshNode(operator, Number.isFinite(index) ? index : nodes.length + 1);
@@ -179,7 +189,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   function onConnect(connection: Connection) {
-    if (viewingArchived()) return;
+    if (editingBlocked()) return;
     if (!connection.source || !connection.target) return;
     const sourceNode = nodes.find((node) => node.id === connection.source);
     const handle = connection.sourceHandle;
@@ -201,7 +211,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   function updateSelected(config: OperatorConfig, passOutput: boolean) {
-    if (viewingArchived() || !selectedId) return;
+    if (editingBlocked() || !selectedId) return;
     setNodes((current) =>
       current.map((node) =>
         node.id === selectedId ? { ...node, data: { ...node.data, config, passOutput } } : node,
@@ -210,7 +220,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   function updateDisplayName(displayName: string) {
-    if (viewingArchived() || !selectedId) return;
+    if (editingBlocked() || !selectedId) return;
     setNodes((current) =>
       current.map((node) =>
         node.id === selectedId ? { ...node, data: { ...node.data, displayName } } : node,
@@ -219,7 +229,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   function updateDescription(description: string) {
-    if (viewingArchived() || !selectedId) return;
+    if (editingBlocked() || !selectedId) return;
     setNodes((current) =>
       current.map((node) =>
         node.id === selectedId ? { ...node, data: { ...node.data, description } } : node,
@@ -228,7 +238,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   function deleteSelected() {
-    if (viewingArchived() || !selectedId) return;
+    if (editingBlocked() || !selectedId) return;
     if (nodes.some((node) => node.id === selectedId && node.data.operator === "start")) return;
     const id = selectedId;
     setNodes((current) => current.filter((node) => node.id !== id));
@@ -237,7 +247,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   function copySelected() {
-    if (viewingArchived() || !selectedId) return;
+    if (editingBlocked() || !selectedId) return;
     const source = nodes.find((node) => node.id === selectedId);
     if (!source || source.data.operator === "start") return;
     const id = nextNodeId(nodes);
@@ -397,7 +407,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   async function archiveVersion(row: VersionRow) {
     setArchivingId(row.id);
     try {
-      const response = await apiFetch(`/dags/${dagId}/versions/${row.id}/archive`, {
+      const response = await lease.fetch(`/dags/${dagId}/versions/${row.id}/archive`, {
         method: "POST",
       });
       const body: unknown = await response.json().catch(() => null);
@@ -433,11 +443,11 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   async function saveDraft() {
-    if (viewingArchived()) return;
+    if (editingBlocked()) return;
     setSavingDraft(true);
     try {
       const definition = definitionFromFlow(nodes, edges);
-      const response = await apiFetch(`/dags/${dagId}/draft`, {
+      const response = await lease.fetch(`/dags/${dagId}/draft`, {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ definition }),
@@ -469,7 +479,7 @@ export function DesignView({ dagId }: { dagId: string }) {
     setPublishing(true);
     try {
       const definition = definitionFromFlow(nodes, edges);
-      const response = await apiFetch(`/dags/${dagId}/versions`, {
+      const response = await lease.fetch(`/dags/${dagId}/versions`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ definition }),
@@ -514,6 +524,13 @@ export function DesignView({ dagId }: { dagId: string }) {
   );
   const archivedView =
     !runsCanvas && versions.some((row) => row.id === versionChoice && row.archived === true);
+  const lease = useDesignLease({
+    dagId,
+    inScope: allowed && hasLoaded,
+    archived: archivedView,
+    onTenureStart: load,
+  });
+  const readOnly = archivedView || !lease.editable;
   const latestLive = latestLiveVersion(versions);
   const archiveTarget =
     chosenVersion && latestLive && chosenVersion.id !== latestLive.id ? chosenVersion : null;
@@ -580,7 +597,7 @@ export function DesignView({ dagId }: { dagId: string }) {
               ]}
             />
             {dirty ? <Tag>Unsaved</Tag> : null}
-            {dirty && !archivedView ? (
+            {dirty && !readOnly ? (
               <Button loading={savingDraft} onClick={() => void saveDraft()}>
                 Save draft
               </Button>
@@ -617,6 +634,7 @@ export function DesignView({ dagId }: { dagId: string }) {
           </div>
         }
       />
+      <DesignLeaseBanner lease={lease} onExit={() => requestNavigate(`/tasks/${dagId}`)} />
       {publishNotice !== false && !dirty ? (
         <Alert
           type="success"
@@ -656,7 +674,7 @@ export function DesignView({ dagId }: { dagId: string }) {
               <Button
                 key={operator}
                 size="small"
-                disabled={archivedView}
+                disabled={readOnly}
                 onClick={() => addOperator(operator)}
               >
                 {operatorLabel(operator)}
@@ -690,7 +708,7 @@ export function DesignView({ dagId }: { dagId: string }) {
                   fitToken={fitToken}
                   nodeFocus={nodeFocus}
                   hint={canvasHint}
-                  readOnly={archivedView}
+                  readOnly={readOnly}
                 />
               </div>
             </div>
@@ -714,25 +732,24 @@ export function DesignView({ dagId }: { dagId: string }) {
             </Typography.Paragraph>
           ) : null}
           {selected ? (
-            <div inert={archivedView ? true : undefined}>
-              <OperatorConfigForm
-                key={selected.id}
-                node={selected}
-                nodes={nodes}
-                onChange={updateSelected}
-                onDisplayName={updateDisplayName}
-                onDescription={updateDescription}
-                onDelete={deleteSelected}
-                onCopy={selected.data.operator === "start" ? undefined : copySelected}
-                onTryRun={
-                  archivedView || selected.data.operator === "start"
-                    ? undefined
-                    : () => void tryRunNode()
-                }
-                trying={trying}
-                tryHint={tryHint}
-              />
-            </div>
+            <OperatorConfigForm
+              key={selected.id}
+              node={selected}
+              nodes={nodes}
+              onChange={updateSelected}
+              onDisplayName={updateDisplayName}
+              onDescription={updateDescription}
+              onDelete={deleteSelected}
+              onCopy={selected.data.operator === "start" ? undefined : copySelected}
+              onTryRun={
+                archivedView || selected.data.operator === "start"
+                  ? undefined
+                  : () => void tryRunNode()
+              }
+              trying={trying}
+              tryHint={tryHint}
+              readOnly={readOnly}
+            />
           ) : (
             <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
               {archivedView
@@ -841,6 +858,8 @@ function announceRun(
 }
 
 function explain(body: unknown, status: number): string {
+  const locked = designLockRejection(body);
+  if (locked) return locked;
   if (body && typeof body === "object" && "detail" in body && typeof body.detail === "string") {
     if (body.detail === "empty graph" || body.detail === "empty graph cannot be published") {
       return "An empty graph cannot be published, debugged, or used for a Dry run";

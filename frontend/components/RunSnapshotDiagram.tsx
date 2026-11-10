@@ -3,6 +3,7 @@
 import {
   attemptForNode,
   attemptIdForNode,
+  connectionWaitTag,
   snapshotNodeBorder,
   snapshotNodeLabel,
   type AttemptRef,
@@ -21,7 +22,7 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Button, Popover } from "antd";
+import { Button, Popover, Tag } from "antd";
 import { createContext, useContext, useMemo } from "react";
 
 type SnapshotNodeData = {
@@ -34,6 +35,8 @@ type SnapshotNodeData = {
   startedAt: string | null;
   finishedAt: string | null;
   attemptNumber: number | null;
+  waitTag: string | null;
+  waitMessage: string | null;
 };
 
 type SnapshotNode = Node<SnapshotNodeData, "snapshot">;
@@ -114,6 +117,7 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
           startedAt={data.startedAt}
           finishedAt={data.finishedAt}
           attemptNumber={data.attemptNumber}
+          waitMessage={data.waitMessage}
           onLogs={() => openAttempts(id)}
         />
       }
@@ -134,6 +138,11 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
         <div style={{ fontSize: 14, lineHeight: "22px", fontWeight: 600, color: "#111827" }}>
           {data.label}
         </div>
+        {data.waitTag ? (
+          <Tag color="gold" style={{ marginTop: 4, marginInlineEnd: 0 }}>
+            {data.waitTag}
+          </Tag>
+        ) : null}
         {data.operator === "branch" ? (
           <>
             <Handle type="source" id="true" position={Position.Right} style={{ top: "35%" }} isConnectable={false} />
@@ -154,6 +163,7 @@ function NodeHoverCard({
   startedAt,
   finishedAt,
   attemptNumber,
+  waitMessage,
   onLogs,
 }: {
   operatorName: string;
@@ -162,6 +172,7 @@ function NodeHoverCard({
   startedAt: string | null;
   finishedAt: string | null;
   attemptNumber: number | null;
+  waitMessage: string | null;
   onLogs: () => void;
 }) {
   const rows: Array<{ label: string; value: string }> = [
@@ -174,8 +185,9 @@ function NodeHoverCard({
     { label: "Operator", value: operatorName },
   ];
   if (description) rows.push({ label: "Description", value: description });
+  if (waitMessage) rows.push({ label: "Waiting", value: waitMessage });
   return (
-    <div style={{ minWidth: 220 }}>
+    <div style={{ minWidth: 220, maxWidth: 360 }}>
       {rows.map((row) => (
         <div key={row.label} style={{ display: "flex", gap: 8, fontSize: 12, lineHeight: "20px" }}>
           <span style={{ width: 72, color: "#4B5563" }}>{row.label}</span>
@@ -221,6 +233,8 @@ function snapshotFlow(definition: unknown, attempts: AttemptRef[], selectedNodeI
         startedAt: attempt?.started_at ?? null,
         finishedAt: attempt?.finished_at ?? null,
         attemptNumber: attempt?.attempt_number ?? null,
+        waitTag: connectionWaitTag(attempt),
+        waitMessage: attempt?.connection_wait?.message ?? null,
       },
     };
   });

@@ -9,6 +9,8 @@ queued run; that is the worker's job-claim lock.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Never
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -37,8 +39,12 @@ from app.errors import (
     DagVersionNotFound,
     DagVersionNotPublished,
     BranchGraphError,
+    DesignLeaseLost,
+    DesignLocked,
     DisplayNameRequired,
     EmptyGraph,
+    GuardedAction,
+    InvalidLeaseKey,
     ScheduleRejected,
     InvalidTransition,
     RunNotFound,
@@ -78,8 +84,12 @@ from app.schemas import (
 from app.services.audit_log import append_audit
 from app.services.audit_purge import delete_audit_rows
 from app.services.clear import clear_run
+from app.services.connection_gate import connection_waits
 from app.services.connection_probe import ProbeTargetMissing, probe_data_source, probe_host
 from app.services.connection_refs import ConnectionKind, referencing_tasks
+from app.services.design_lock import LeaseKey, holding
+from app.services.design_lock import claim as claim_lease
+from app.services.design_lock import release as release_lease
 from app.services.lifecycle import load_attempts, transition_run
 from app.services.logs import attempt_log_file, read_log_slice
 from app.services.xcom import read_xcom
@@ -90,6 +100,7 @@ from app.services.serialization import (
     dag_payload,
     data_source_payload,
     host_payload,
+    lease_payload,
     run_list_payload,
     run_payload,
     run_summary_payload,
@@ -114,6 +125,8 @@ from app.services.trigger import (
 )
 
 router = APIRouter(dependencies=[Depends(require_session)])
+
+LEASE_HEADER = "X-Design-Lease"
 
 
 @router.post("/dags", status_code=201)
@@ -334,58 +347,62 @@ def get_dag_draft(dag_id: int, request: Request, session: Session = Depends(get_
     return {"definition": dag.draft_definition}
 
 
-@router.put("/dags/{dag_id}/draft")
-def put_dag_draft(
-    dag_id: int,
-    body: DraftWrite,
-    request: Request,
-    session: Session = Depends(get_db),
-) -> dict:
-    """Store the canvas without publishing a version."""
+@router.post("/dags/{dag_id}/design-lock")
+def claim_design_lock(dag_id: int, request: Request) -> dict:
+    """Acquire, renew, or watch the Design lease. Holder heartbeat and spectator poll."""
+    actor = require(request, "write_tasks")
+    try:
+        result = claim_lease(dag_id, _required_lease_key(request), actor.username)
+    except DagNotFound:
+        raise HTTPException(status_code=404, detail="dag not found") from None
+    return lease_payload(result)
+
+
+@router.delete("/dags/{dag_id}/design-lock", status_code=204)
+def release_design_lock(dag_id: int, request: Request) -> None:
+    """Free the lease when this tab holds it. Otherwise a no-op."""
     require(request, "write_tasks")
-    dag = session.get(Dag, dag_id)
-    if dag is None:
-        raise HTTPException(status_code=404, detail="dag not found")
-    dag.draft_definition = body.definition
-    session.flush()
-    return {"definition": dag.draft_definition}
+    try:
+        release_lease(dag_id, _required_lease_key(request))
+    except DagNotFound:
+        raise HTTPException(status_code=404, detail="dag not found") from None
+
+
+@router.put("/dags/{dag_id}/draft")
+def put_dag_draft(dag_id: int, body: DraftWrite, request: Request) -> dict:
+    """Store the canvas without publishing a version."""
+    actor = require(request, "write_tasks")
+    with _design_guard(dag_id, request, actor.username, "save") as session:
+        dag = session.get(Dag, dag_id)
+        assert dag is not None
+        dag.draft_definition = body.definition
+        session.flush()
+        return {"definition": dag.draft_definition}
 
 
 @router.post("/dags/{dag_id}/versions", status_code=201)
-def create_dag_version(
-    dag_id: int,
-    body: DagVersionCreate,
-    request: Request,
-    session: Session = Depends(get_db),
-) -> dict:
-    require(request, "write_tasks")
-    dag = session.get(Dag, dag_id)
-    if dag is None:
-        raise HTTPException(status_code=404, detail="dag not found")
-    if is_empty_graph(body.definition):
-        raise HTTPException(status_code=400, detail="empty graph cannot be published")
-    name_problem = display_name_error(body.definition)
-    if name_problem:
-        raise HTTPException(status_code=400, detail=name_problem)
-    problem = branch_edge_error(body.definition)
-    if problem:
-        raise HTTPException(status_code=400, detail=problem)
-    version = append_version(session, dag_id, body.definition, published=True)
-    return {"id": version.id, "dag_id": dag_id, "version": version.version}
+def create_dag_version(dag_id: int, body: DagVersionCreate, request: Request) -> dict:
+    actor = require(request, "write_tasks")
+    with _design_guard(dag_id, request, actor.username, "publish") as session:
+        if is_empty_graph(body.definition):
+            raise HTTPException(status_code=400, detail="empty graph cannot be published")
+        name_problem = display_name_error(body.definition)
+        if name_problem:
+            raise HTTPException(status_code=400, detail=name_problem)
+        problem = branch_edge_error(body.definition)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
+        version = append_version(session, dag_id, body.definition, published=True)
+        return {"id": version.id, "dag_id": dag_id, "version": version.version}
 
 
 @router.post("/dags/{dag_id}/versions/{version_id}/archive")
-def archive_dag_version(
-    dag_id: int,
-    version_id: int,
-    request: Request,
-    session: Session = Depends(get_db),
-) -> dict:
-    require(request, "write_tasks")
+def archive_dag_version(dag_id: int, version_id: int, request: Request) -> dict:
+    actor = require(request, "write_tasks")
     try:
-        version = archive_version(session, dag_id, version_id)
-    except DagNotFound:
-        raise HTTPException(status_code=404, detail="dag not found") from None
+        with _design_guard(dag_id, request, actor.username, "archive") as session:
+            version = archive_version(session, dag_id, version_id)
+            return version_payload(version)
     except DagVersionNotFound:
         raise HTTPException(status_code=404, detail="version not found") from None
     except DagVersionNotPublished:
@@ -398,7 +415,50 @@ def archive_dag_version(
             status_code=400,
             detail="The latest version cannot be archived.",
         ) from None
-    return version_payload(version)
+
+
+def _lease_key(request: Request) -> LeaseKey | None:
+    try:
+        return LeaseKey.parse(request.headers.get(LEASE_HEADER))
+    except InvalidLeaseKey:
+        raise HTTPException(status_code=400, detail="invalid design lease key") from None
+
+
+def _required_lease_key(request: Request) -> LeaseKey:
+    key = _lease_key(request)
+    if key is None:
+        raise HTTPException(status_code=400, detail=f"{LEASE_HEADER} header is required")
+    return key
+
+
+@contextmanager
+def _design_guard(
+    dag_id: int,
+    request: Request,
+    username: str,
+    action: GuardedAction,
+) -> Iterator[Session]:
+    key = _lease_key(request)
+    try:
+        with holding(dag_id, key, username, action) as session:
+            yield session
+    except DagNotFound:
+        raise HTTPException(status_code=404, detail="dag not found") from None
+    except DesignLocked as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "design locked",
+                "reason": "design_locked",
+                "holder": exc.holder,
+                "action": exc.action,
+            },
+        ) from None
+    except DesignLeaseLost as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "design lease lost", "reason": "lease_lost", "action": exc.action},
+        ) from None
 
 
 @router.post("/dags/{dag_id}/debug", status_code=201)
@@ -484,6 +544,7 @@ def create_data_source(
         password_ref=None,
         password_ciphertext=encrypt_secret(body.password) if body.password else None,
         extra=body.extra,
+        max_concurrency=body.max_concurrency,
     )
     _reject_driver_pair(row.driver, row.jdbc_url)
     session.add(row)
@@ -508,6 +569,7 @@ def create_host(body: HostCreate, request: Request, session: Session = Depends(g
         password_ciphertext=encrypt_secret(password) if password else None,
         private_key_ciphertext=encrypt_secret(private_key) if private_key else None,
         extra=body.extra,
+        max_concurrency=body.max_concurrency,
     )
     session.add(row)
     try:
@@ -559,6 +621,8 @@ def update_data_source(
         row.password_ciphertext = encrypt_secret(body.password) if body.password else None
     if "extra" in fields:
         row.extra = body.extra
+    if "max_concurrency" in fields:
+        row.max_concurrency = body.max_concurrency
     if "driver" in fields or "jdbc_url" in fields:
         _reject_driver_pair(row.driver, row.jdbc_url)
     try:
@@ -600,6 +664,8 @@ def update_host(
         row.private_key_ciphertext = encrypt_secret(body.private_key) if body.private_key else None
     if "extra" in fields:
         row.extra = body.extra
+    if "max_concurrency" in fields:
+        row.max_concurrency = body.max_concurrency
     try:
         session.flush()
     except IntegrityError:
@@ -714,7 +780,9 @@ def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -
         raise HTTPException(status_code=404, detail="run not found")
     forbid_run_read(actor, run)
     version = session.get(DagVersion, run.dag_version_id)
-    payload = run_payload(run, load_attempts(session, run.id), version)
+    payload = run_payload(
+        run, load_attempts(session, run.id), version, connection_waits(session, run.id)
+    )
     dag = session.get(Dag, run.dag_id)
     payload["dag_name"] = dag.name if dag is not None else ""
     return payload
@@ -1177,4 +1245,6 @@ def _transition(session: Session, run_id: int, target: RunStatus) -> dict:
     except RunNotFound:
         raise HTTPException(status_code=404, detail="run not found") from None
     version = session.get(DagVersion, updated.dag_version_id)
-    return run_payload(updated, load_attempts(session, updated.id), version)
+    return run_payload(
+        updated, load_attempts(session, updated.id), version, connection_waits(session, updated.id)
+    )

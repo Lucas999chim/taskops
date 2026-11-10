@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import Never
 
 from sqlalchemy.orm import Session
 
@@ -43,6 +44,7 @@ from app.services.audit_log import EXECUTE, append_audit
 from app.services.cancel_watch import CancelWatch
 from app.services.heartbeat import Heartbeat, record_heartbeat
 from app.services.cascade import TraversalError, plan_clear_nodes
+from app.services.connection_gate import GATE_POLL_SECONDS, Busy, RunGate, Seat, target_for
 from app.services.credentials import (
     DataSourceNotFound,
     HostCredentialMissing,
@@ -63,7 +65,12 @@ from app.services.lifecycle import (
 from app.services.logs import append_log, attempt_log_file
 from app.services.operators.bash import run_bash
 from app.services.operators.branch import run_branch
-from app.services.operators.log_text import failed_message, started_message
+from app.services.operators.log_text import (
+    connection_seat_line,
+    connection_waiting_line,
+    failed_message,
+    started_message,
+)
 from app.services.operators.python import run_python
 from app.services.operators.ssh import run_ssh
 from app.services.operators.sql_execute import run_sql_execute
@@ -164,28 +171,43 @@ def _execute(run_id: int) -> str:
 
     beat = Heartbeat(run_id, owner)
     watch = CancelWatch(run_id)
+    gate = RunGate(run_id, owner)
     xcom: dict[str, dict[str, str]] = {}
     typed: dict[str, dict[str, object]] = {}
     decisions: dict[str, str] = {}
+    in_run = {item.node_id for item in existing}
+    scan = _Scan(
+        pending=list(existing),
+        finished=set(),
+        parents={
+            item.node_id: _direct_parents(definition, item.node_id) & in_run
+            for item in existing
+        },
+        noted=set(),
+    )
     try:
-        for index, item in enumerate(existing):
-            live = reachable_node_ids(definition, decisions)
-            if live is not None and item.node_id not in live:
-                _move(item.id, RunStatus.CANCELLED)
-                released = _unowned_status(
-                    run_id,
-                    owner,
-                    [later.id for later in existing[index:]],
-                    node_id=item.node_id,
-                    when="before",
-                )
-                if released is not None:
-                    return released
-                continue
-            pending = [later.id for later in existing[index:]]
-            released = _unowned_status(run_id, owner, pending, node_id=item.node_id, when="before")
+        while scan.pending:
+            pending = [later.id for later in scan.pending]
+            released = _unowned_status(
+                run_id, owner, pending, node_id=scan.pending[0].node_id, when="before"
+            )
             if released is not None:
                 return released
+            item = _pick(
+                scan,
+                definition=definition,
+                decisions=decisions,
+                nodes=nodes,
+                gate=gate,
+                dry_run=dry_run,
+                dag_id=dag_id,
+                run_id=run_id,
+            )
+            if item is None:
+                if scan.pending:
+                    watch.wait(GATE_POLL_SECONDS)
+                continue
+            pending = [later.id for later in scan.pending]
             if not _touch_heartbeat(run_id, owner):
                 released = _unowned_status(
                     run_id, owner, pending, node_id=item.node_id, when="before"
@@ -201,31 +223,37 @@ def _execute(run_id: int) -> str:
                 _cancel_ids(pending)
                 return RunStatus.CANCELLED.value
             node = nodes[item.node_id]
-            outcome = _run_node(
-                run_id=run_id,
-                dag_id=dag_id,
-                item=item,
-                node=node,
-                definition=definition,
-                dag_pass=dag_pass,
-                watch=watch,
-                xcom=xcom,
-                typed=typed,
-                parents=_direct_parents(definition, item.node_id),
-                dry_run=dry_run,
-            )
-            rest = [item.id, *[later.id for later in existing[index + 1 :]]]
+            try:
+                outcome = _run_node(
+                    run_id=run_id,
+                    dag_id=dag_id,
+                    item=item,
+                    node=node,
+                    definition=definition,
+                    dag_pass=dag_pass,
+                    watch=watch,
+                    xcom=xcom,
+                    typed=typed,
+                    parents=_direct_parents(definition, item.node_id),
+                    dry_run=dry_run,
+                )
+            finally:
+                gate.give_back(item.id)
+            scan.pending.remove(item)
+            scan.finished.add(item.node_id)
+            later = [later_item.id for later_item in scan.pending]
+            rest = [item.id, *later]
             released = _unowned_status(run_id, owner, rest, node_id=item.node_id, when="during")
             if released is not None:
                 return released
             if outcome.status == "cancelled" or watch.cancelled:
                 _move(item.id, RunStatus.CANCELLED)
-                _cancel_ids([later.id for later in existing[index + 1 :]])
+                _cancel_ids(later)
                 logger.info("run %s cancelled during node %s", run_id, item.node_id)
                 return RunStatus.CANCELLED.value
             if outcome.status == "failed":
                 _move(item.id, RunStatus.FAILED)
-                _cancel_ids([later.id for later in existing[index + 1 :]])
+                _cancel_ids(later)
                 logger.info("run %s failed on node %s", run_id, item.node_id)
                 failed: dict[str, object] = {
                     "cause": "operator_failed",
@@ -234,7 +262,6 @@ def _execute(run_id: int) -> str:
                 if dry_run and outcome.message:
                     failed["reason"] = outcome.message
                 return _finish(run_id, RunStatus.FAILED, failed)
-            later = [later_item.id for later_item in existing[index + 1 :]]
             if not _move(item.id, RunStatus.SUCCESS):
                 released = _unowned_status(
                     run_id, owner, later, node_id=item.node_id, when="during"
@@ -248,8 +275,59 @@ def _execute(run_id: int) -> str:
         logger.info("run %s operators succeeded", run_id)
         return _finish(run_id, RunStatus.SUCCESS, {})
     finally:
+        gate.close()
         beat.close()
         watch.close()
+
+
+@dataclass
+class _Scan:
+    pending: list[_NodeAttempt]
+    finished: set[str]
+    parents: dict[str, set[str]]
+    noted: set[int]
+
+
+def _pick(
+    scan: _Scan,
+    *,
+    definition: object,
+    decisions: dict[str, str],
+    nodes: dict[str, dict],
+    gate: RunGate,
+    dry_run: bool,
+    dag_id: int,
+    run_id: int,
+) -> _NodeAttempt | None:
+    live = reachable_node_ids(definition, decisions)
+    for item in list(scan.pending):
+        if not scan.parents[item.node_id] <= scan.finished:
+            continue
+        if live is not None and item.node_id not in live:
+            _move(item.id, RunStatus.CANCELLED)
+            scan.pending.remove(item)
+            scan.finished.add(item.node_id)
+            continue
+        target = target_for(nodes[item.node_id], dry_run=dry_run)
+        if target is None:
+            return item
+        log_path = attempt_log_file(dag_id, run_id, item.id)
+        match gate.try_take(item.id, target):
+            case Seat(in_use=in_use, limit=limit):
+                append_log(log_path, connection_seat_line(target.name, in_use, limit), level="INFO")
+                return item
+            case Busy(in_use=in_use, limit=limit):
+                if item.id not in scan.noted:
+                    scan.noted.add(item.id)
+                    append_log(
+                        log_path,
+                        connection_waiting_line(target.name, in_use, limit),
+                        level="INFO",
+                    )
+            case _ as unreachable:
+                _never: Never = unreachable
+                raise AssertionError(_never)
+    return None
 
 
 def _run_node(

@@ -7,7 +7,9 @@ import { apiFetch } from "@/lib/api";
 import {
   attemptIdForNode,
   canvasTone,
+  connectionWaitTag,
   nodeAttemptStatus,
+  readConnectionWait,
   type AttemptContext,
   type AttemptRef,
   type CanvasTone,
@@ -15,7 +17,7 @@ import {
 import { parseDefinition } from "@/lib/dagDefinition";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
 import { DownloadOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Drawer, Empty, Space, Typography } from "antd";
+import { Alert, App, Button, Drawer, Empty, Space, Tag, Typography } from "antd";
 import Link from "next/link";
 import {
   createContext,
@@ -370,6 +372,7 @@ export function CanvasRunBanner({
   const canvasIds = new Set(nodeIds);
   const model = bannerModel(run, canvasIds);
   const offCanvas = run.attempts.filter((row) => row.node_id !== null && !canvasIds.has(row.node_id));
+  const waiting = run.attempts.filter((row) => row.node_id !== null && connectionWaitTag(row) !== null);
   return (
     <Alert
       type={model.type}
@@ -379,6 +382,12 @@ export function CanvasRunBanner({
       description={
         <div>
           <div>{model.description}</div>
+          {waiting.map((row) => (
+            <div key={row.id} style={{ marginTop: 8 }}>
+              <Tag color="gold">{connectionWaitTag(row)}</Tag>
+              {`${row.node_id} · ${row.connection_wait?.message ?? ""}`}
+            </div>
+          ))}
           {offCanvas.length > 0 ? (
             <Space wrap size={8} style={{ marginTop: 8 }}>
               {offCanvas.map((row) => (
@@ -531,6 +540,7 @@ function readAttempt(body: unknown): WatchedAttempt | null {
     status: row.status,
     read_only: row.read_only,
     operator: typeof row.operator === "string" ? row.operator : null,
+    connection_wait: readConnectionWait(row.connection_wait),
   };
 }
 

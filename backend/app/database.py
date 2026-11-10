@@ -190,6 +190,7 @@ def init_db() -> None:
             _ensure_password_ciphertext(connection)
             _ensure_host_secrets(connection)
             _ensure_connection_extra(connection)
+            _ensure_connection_max_concurrency(connection)
             _ensure_version_published(connection)
             _ensure_version_archived(connection)
             _ensure_run_debug(connection)
@@ -265,6 +266,20 @@ def _ensure_connection_extra(connection: Connection) -> None:
         if columns is None or "extra" in columns:
             continue
         connection.execute(text(f"ALTER TABLE {table} ADD COLUMN extra JSON"))
+
+
+def _ensure_connection_max_concurrency(connection: Connection) -> None:
+    """Add nullable ``max_concurrency`` on connections created before connection seats."""
+    for table in ("data_sources", "hosts"):
+        columns = _table_columns(connection, table)
+        if columns is None or "max_concurrency" in columns:
+            continue
+        connection.execute(
+            text(
+                f"ALTER TABLE {table} ADD COLUMN max_concurrency INTEGER "
+                "CHECK (max_concurrency IS NULL OR max_concurrency >= 1)"
+            )
+        )
 
 
 def _ensure_host_secrets(connection: Connection) -> None:
