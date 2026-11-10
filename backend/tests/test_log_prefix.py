@@ -1,5 +1,3 @@
-"""The frontend log prefix stays the same pattern as the backend writer."""
-
 from __future__ import annotations
 
 import re

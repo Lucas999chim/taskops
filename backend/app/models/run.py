@@ -52,9 +52,7 @@ class RunStatus(str, enum.Enum):
 # Clear is refused while queued or running, not only while running.
 CLEAR_BLOCKED_STATUSES = frozenset({RunStatus.QUEUED, RunStatus.RUNNING})
 
-# What the UI prints. Try is a display kind, not a list filter.
 DisplayKind = Literal["formal", "debug", "try", "dry"]
-# What GET /runs?kind= accepts. Try rows are listed as debug.
 ListKind = Literal["formal", "debug", "dry"]
 
 
