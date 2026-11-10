@@ -1,5 +1,3 @@
-"""Per-connection seat limit: who counts, parking, the wait payload, and release."""
-
 from __future__ import annotations
 
 import sqlite3
@@ -74,7 +72,6 @@ def _bash(node_id: str) -> dict:
 
 
 def _hold(client) -> tuple[int, threading.Thread]:
-    """A formal run whose SQL node holds the warehouse seat until it is cancelled."""
     dag_id = _dag(client, "holder", [_sql("spin", SPIN_SQL)])
     triggered = client.post(f"/dags/{dag_id}/trigger", json={})
     assert triggered.status_code == 201, triggered.text

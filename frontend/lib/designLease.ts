@@ -27,7 +27,6 @@ export type LeaseEffect = "claim" | "release" | "sync" | "none";
 
 export type LeaseStep = { phase: LeasePhase; effect: LeaseEffect };
 
-/** Seconds before the server TTL at which a quiet holder stops trusting its lease. */
 const LOCAL_MARGIN_SECONDS = 5;
 
 export function leaseStep(phase: LeasePhase, event: LeaseEvent): LeaseStep {
@@ -107,7 +106,6 @@ export function parseLeaseRejection(body: unknown): LeaseRejection | null {
   return null;
 }
 
-/** User-facing text for a 409 from save, publish, or archive. Null lets the caller keep its own message. */
 export function designLockRejection(body: unknown): string | null {
   const rejection = parseLeaseRejection(body);
   if (!rejection) return null;
@@ -163,7 +161,6 @@ function onClaimReply(phase: LeasePhase, reply: ClaimReply, sentAt: number): Lea
       return reply.fresh ? sync : { phase: { kind: "editing", lastOkAt: sentAt }, effect: "none" };
     case "syncing":
     case "watching":
-      // Leaving watching always reloads: another tab may have saved in between.
       return reply.state === "watching" ? watching(reply.holder) : sync;
     default: {
       const unreachable: never = phase;

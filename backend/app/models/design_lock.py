@@ -1,11 +1,3 @@
-"""Soft edit lease on one Dag's Design draft.
-
-One row per Dag, created on the first claim. A missing row is free. Lapsed is
-derived (``expires_at <= now``) and never stored. A lapsed row still names its
-last holder so that tab can resume without a reload when nobody came between.
-Only the sha256 of the tab's lease key is stored.
-"""
-
 from __future__ import annotations
 
 from datetime import datetime
@@ -30,7 +22,6 @@ class DesignLock(Base):
 
     dag_id: Mapped[int] = mapped_column(ForeignKey("dags.id"), primary_key=True)
     holder_key_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    # The shown name. There is no separate display-name field.
     holder_username: Mapped[str | None] = mapped_column(String(255), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     acquired_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

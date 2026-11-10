@@ -400,11 +400,7 @@ def _latest_selectable(
 
 
 def _execute_on_demand(run_id: int) -> dict:
-    """Claim this debug or dry-run and execute it before the response returns.
-
-    A debug run that parks on a busy connection seat keeps executing in the
-    background. The reply then carries status running so the canvas can poll.
-    """
+    """Claim this debug or dry-run and execute it before the response returns."""
     claimed = claim_queued_run(run_id)
     if claimed is None:
         return _reload_run_payload(run_id)

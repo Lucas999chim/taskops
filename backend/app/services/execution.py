@@ -23,12 +23,6 @@ of staying running.
 
 A dry-run uses the same order and only checks config and connection
 resolution. It does not start bash, python, ssh, sql, or timedelta.
-
-Nodes still run one at a time. A ``sql_execute`` or ``ssh`` node whose
-connection has no free seat (``app.services.connection_gate``) stays queued and
-is parked. The next ready node runs instead. When every ready node is parked,
-the run waits on its cancel watch and polls again. The heartbeat thread keeps
-running and the wait itself does not write ``heartbeat_at``.
 """
 
 from __future__ import annotations
@@ -288,13 +282,9 @@ def _execute(run_id: int) -> str:
 
 @dataclass
 class _Scan:
-    """Attempts still to run, in plan order, and the nodes already done."""
-
     pending: list[_NodeAttempt]
     finished: set[str]
-    # Direct parents that are also in this run. Others are already settled.
     parents: dict[str, set[str]]
-    # Attempts whose wait line is already in their log.
     noted: set[int]
 
 
@@ -309,12 +299,6 @@ def _pick(
     dag_id: int,
     run_id: int,
 ) -> _NodeAttempt | None:
-    """The first ready attempt that can start now, or None when every ready one waits.
-
-    A node off the chosen branch is cancelled and counts as finished. A node
-    whose connection is full is parked and the scan moves on. With nothing
-    parked this is always the first pending attempt in plan order.
-    """
     live = reachable_node_ids(definition, decisions)
     for item in list(scan.pending):
         if not scan.parents[item.node_id] <= scan.finished:

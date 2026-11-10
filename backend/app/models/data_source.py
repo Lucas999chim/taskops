@@ -34,5 +34,4 @@ class DataSource(Base, TimestampMixin):
     password_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Airflow-style JSON. NULL matches an empty object. See connection_extra.
     extra: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    # Seats for sql_execute across all runs. NULL uses the platform default.
     max_concurrency: Mapped[int | None] = mapped_column(Integer, nullable=True)

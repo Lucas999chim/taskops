@@ -1,4 +1,4 @@
-"""Errors for the run lifecycle, the concurrency trigger lock, and the Design lease."""
+"""Errors for the run lifecycle and the concurrency trigger lock."""
 
 from __future__ import annotations
 
@@ -37,8 +37,6 @@ class ConcurrencyConflict(Exception):
 
 
 class DesignLocked(Exception):
-    """Another tab holds a live Design lease. Nothing was written."""
-
     def __init__(self, holder: str, action: GuardedAction) -> None:
         self.holder = holder
         self.action = action
@@ -46,15 +44,13 @@ class DesignLocked(Exception):
 
 
 class DesignLeaseLost(Exception):
-    """A keyed save whose key no longer holds the lease. Claim and reload first."""
-
     def __init__(self, action: GuardedAction) -> None:
         self.action = action
         super().__init__(f"design lease lost; {action} refused")
 
 
 class InvalidLeaseKey(Exception):
-    """The lease header is not 16 to 128 characters of [A-Za-z0-9_-]."""
+    pass
 
 
 class DagNotFound(Exception):

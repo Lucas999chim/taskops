@@ -438,7 +438,6 @@ def _design_guard(
     username: str,
     action: GuardedAction,
 ) -> Iterator[Session]:
-    """Run a Design write inside ``design_lock.holding`` and map its refusals to 409."""
     key = _lease_key(request)
     try:
         with holding(dag_id, key, username, action) as session:

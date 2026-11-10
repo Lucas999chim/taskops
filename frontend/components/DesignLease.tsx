@@ -18,7 +18,6 @@ const LEASE_HEADER = "X-Design-Lease";
 export type DesignLease = {
   phase: LeasePhase;
   editable: boolean;
-  /** apiFetch with this tab's lease key. A 409 lease refusal also moves the lease phase. */
   fetch: (path: string, init?: RequestInit) => Promise<Response>;
 };
 
@@ -31,7 +30,6 @@ export function useDesignLease({
   dagId: string;
   inScope: boolean;
   archived: boolean;
-  /** Reloads the saved draft. Resolves true when the canvas holds the server's draft. */
   onTenureStart: () => Promise<boolean>;
 }): DesignLease {
   const [key] = useState(() => crypto.randomUUID());
@@ -64,7 +62,7 @@ export function useDesignLease({
         setHeartbeatSeconds(reply.heartbeatSeconds);
         dispatch({ type: "claimReply", reply, sentAt });
       } catch {
-        // The next heartbeat tick claims again.
+        return;
       } finally {
         claimInFlight = false;
       }
