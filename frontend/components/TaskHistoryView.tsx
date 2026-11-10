@@ -421,18 +421,18 @@ export function TaskHistoryView({
                     {allowConfigure ? (
                       <Input.TextArea
                         value={description}
-                        autoSize={{ minRows: 2, maxRows: 6 }}
+                        autoSize={{ minRows: 2 }}
                         placeholder="Optional"
                         aria-label="Task description"
                         onChange={(event) => setDescription(event.target.value)}
                       />
                     ) : (
-                      <div style={{ whiteSpace: "pre-wrap", lineHeight: "22px", maxHeight: 160, overflow: "auto" }}>
+                      <div style={{ whiteSpace: "pre-wrap", lineHeight: "22px" }}>
                         {savedDescription || "—"}
                       </div>
                     )}
                     <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4, marginBottom: 16 }}>
-                      Optional. The task list and this page show one line. Hover that line for the full text.
+                      Optional.
                     </div>
                     <div style={{ marginBottom: 4, color: "#374151" }}>Concurrency</div>
                     {allowConfigure ? (
