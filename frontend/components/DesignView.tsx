@@ -74,6 +74,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [nodes, setNodes, onNodesChange] = useNodesState<OperatorFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [variables, setVariables] = useState<TaskVariable[]>([]);
+  const [workdirRoot, setWorkdirRoot] = useState<string | null>(null);
   const [savedSignature, setSavedSignature] = useState(() => canvasSignature([], [], []));
   const [draftSignature, setDraftSignature] = useState(() => canvasSignature([], [], []));
   const { runWithInputs, modal: inputsModal } = useRunInputsModal();
@@ -137,6 +138,7 @@ export function DesignView({ dagId }: { dagId: string }) {
       }
       const latest = latestLiveVersion(rows);
       const draft = parseDraftDefinition(draftBody);
+      setWorkdirRoot(parseWorkdirRoot(draftBody));
       setVersions(rows);
       setVersion(latest ? latest.version : null);
       if (draft) {
@@ -761,6 +763,7 @@ export function DesignView({ dagId }: { dagId: string }) {
               onDisplayName={updateDisplayName}
               variables={variables}
               onVariables={updateVariables}
+              workdirRoot={workdirRoot}
               onDescription={updateDescription}
               onDelete={deleteSelected}
               onCopy={selected.data.operator === "start" ? undefined : copySelected}
@@ -828,6 +831,12 @@ function parseDraftDefinition(body: unknown): unknown | null {
   const definition = (body as { definition: unknown }).definition;
   if (!definition || typeof definition !== "object") return null;
   return definition;
+}
+
+function parseWorkdirRoot(body: unknown): string | null {
+  if (!body || typeof body !== "object" || !("workdir_root" in body)) return null;
+  const root = (body as { workdir_root: unknown }).workdir_root;
+  return typeof root === "string" && root !== "" ? root : null;
 }
 
 function parseVersionRows(body: unknown): VersionRow[] | null {

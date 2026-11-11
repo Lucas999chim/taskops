@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Input, InputNumber, Select, Switch, Typography } from "antd";
+import { Button, Checkbox, Input, InputNumber, Select, Switch, Typography } from "antd";
 import { useState, type ReactNode } from "react";
 import { OperatorHelp, PassOutputHelp } from "@/components/OperatorHelp";
 import { InputFieldsTable, VariablesTable } from "@/components/RunInputsEditor";
@@ -15,7 +15,7 @@ import {
   type RightKind,
 } from "@/lib/dagDefinition";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
-import { passOutputHelp } from "@/lib/operatorHelp";
+import { passOutputHelp, workdirHint } from "@/lib/operatorHelp";
 import type { InputField, TaskVariable } from "@/lib/runInputs";
 
 export function OperatorConfigForm({
@@ -33,6 +33,7 @@ export function OperatorConfigForm({
   readOnly = false,
   variables,
   onVariables,
+  workdirRoot,
 }: {
   node: OperatorFlowNode;
   nodes: OperatorFlowNode[];
@@ -48,6 +49,7 @@ export function OperatorConfigForm({
   readOnly?: boolean;
   variables?: TaskVariable[];
   onVariables?: (variables: TaskVariable[]) => void;
+  workdirRoot: string | null;
 }) {
   const [envText, setEnvText] = useState(() => formatEnv(node.data.config.env));
 
@@ -167,13 +169,25 @@ export function OperatorConfigForm({
           </Field>
         ) : null}
         {showEnv ? (
-          <Field label="Working directory">
-            <Input
-              value={config.cwd ?? ""}
-              placeholder="Optional"
-              onChange={(event) => patch({ cwd: event.target.value })}
-            />
-          </Field>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <Checkbox
+              checked={config.keep_working_directory === true}
+              onChange={(event) => patch({ keep_working_directory: event.target.checked ? true : undefined })}
+            >
+              Keep working directory
+            </Checkbox>
+            {workdirRoot ? (
+              <>
+                <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>Allowed workdir root</span>
+                <Typography.Text code style={{ wordBreak: "break-all" }}>
+                  {workdirRoot}
+                </Typography.Text>
+                <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
+                  {workdirHint(workdirRoot)}
+                </Typography.Paragraph>
+              </>
+            ) : null}
+          </div>
         ) : null}
         <Field label="Timeout (seconds)">
           <InputNumber
