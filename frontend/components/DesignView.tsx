@@ -36,6 +36,7 @@ import {
   publishError,
   type OperatorFlowNode,
 } from "@/lib/dagFlow";
+import { buildPlaceholderCatalog } from "@/lib/placeholderCatalog";
 
 
 const CANVAS_VERSION = "canvas";
@@ -758,6 +759,12 @@ export function DesignView({ dagId }: { dagId: string }) {
               key={selected.id}
               node={selected}
               nodes={nodes}
+              catalog={buildPlaceholderCatalog({
+                nodeId: selected.id,
+                nodes,
+                edges,
+                variables,
+              })}
               onChange={updateSelected}
               onInputs={updateInputs}
               onDisplayName={updateDisplayName}

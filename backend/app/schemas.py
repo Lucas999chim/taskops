@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 
 from app.models.dag import DEFAULT_CONCURRENCY, DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM
 from app.models.run import CLEAR_CASCADE_DEFAULT
@@ -215,3 +215,22 @@ class ClearCreate(BaseModel):
         if not stripped:
             raise ValueError("actor is required")
         return stripped
+
+
+class PythonSyntaxHint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    line: int = Field(ge=1)
+    message: str
+
+
+class PythonSyntaxIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: str
+
+
+class PythonSyntaxOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    hint: PythonSyntaxHint | None

@@ -4,6 +4,7 @@ import { Button, Checkbox, Input, InputNumber, Select, Switch, Typography } from
 import { useState, type ReactNode } from "react";
 import { OperatorHelp, PassOutputHelp } from "@/components/OperatorHelp";
 import { InputFieldsTable, VariablesTable } from "@/components/RunInputsEditor";
+import { SourceEditor } from "@/components/SourceEditor";
 import {
   BRANCH_OPS,
   formatEnv,
@@ -11,9 +12,11 @@ import {
   parseEnvText,
   rightKind,
   withRightKind,
+  type NodeOperator,
   type OperatorConfig,
   type RightKind,
 } from "@/lib/dagDefinition";
+import type { PlaceholderCatalog, SourceField } from "@/lib/placeholderCatalog";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
 import { passOutputHelp, workdirHint } from "@/lib/operatorHelp";
 import type { InputField, TaskVariable } from "@/lib/runInputs";
@@ -21,6 +24,7 @@ import type { InputField, TaskVariable } from "@/lib/runInputs";
 export function OperatorConfigForm({
   node,
   nodes,
+  catalog,
   onChange,
   onInputs,
   onDisplayName,
@@ -37,6 +41,7 @@ export function OperatorConfigForm({
 }: {
   node: OperatorFlowNode;
   nodes: OperatorFlowNode[];
+  catalog: PlaceholderCatalog;
   onChange: (config: OperatorConfig, passOutput: boolean) => void;
   onInputs: (inputs: InputField[]) => void;
   onDisplayName: (displayName: string) => void;
@@ -112,25 +117,6 @@ export function OperatorConfigForm({
         <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
         <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
         <OperatorHelp operator={node.data.operator} />
-        {node.data.operator === "bash" || node.data.operator === "ssh" ? (
-          <Field label="Command">
-            <Input.TextArea
-              value={config.command ?? ""}
-              autoSize={{ minRows: 3, maxRows: 8 }}
-              onChange={(event) => patch({ command: event.target.value })}
-            />
-          </Field>
-        ) : null}
-        {node.data.operator === "python" ? (
-          <Field label="Code">
-            <Input.TextArea
-              value={config.code ?? ""}
-              autoSize={{ minRows: 5, maxRows: 12 }}
-              placeholder="print(1)"
-              onChange={(event) => patch({ code: event.target.value })}
-            />
-          </Field>
-        ) : null}
         {node.data.operator === "ssh" ? (
           <Field label="Host">
             <Input
@@ -141,22 +127,13 @@ export function OperatorConfigForm({
           </Field>
         ) : null}
         {node.data.operator === "sql_execute" ? (
-          <>
-            <Field label="Data source">
-              <Input
-                value={config.data_source ?? ""}
-                placeholder="Data source name or id"
-                onChange={(event) => patch({ data_source: event.target.value })}
-              />
-            </Field>
-            <Field label="SQL">
-              <Input.TextArea
-                value={config.sql ?? ""}
-                autoSize={{ minRows: 4, maxRows: 10 }}
-                onChange={(event) => patch({ sql: event.target.value })}
-              />
-            </Field>
-          </>
+          <Field label="Data source">
+            <Input
+              value={config.data_source ?? ""}
+              placeholder="Data source name or id"
+              onChange={(event) => patch({ data_source: event.target.value })}
+            />
+          </Field>
         ) : null}
         {node.data.operator === "timedelta" ? (
           <Field label="Seconds">
@@ -168,6 +145,17 @@ export function OperatorConfigForm({
             />
           </Field>
         ) : null}
+      </Fields>
+      {sourceEditor(sourceField(node.data.operator), {
+        nodeId: node.id,
+        catalog,
+        readOnly,
+        command: config.command ?? "",
+        code: config.code ?? "",
+        sql: config.sql ?? "",
+        patch,
+      })}
+      <Fields readOnly={readOnly}>
         {showEnv ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <Checkbox
@@ -472,6 +460,81 @@ function NodeHeading({ id, operator }: { id: string; operator: OperatorFlowNode[
       </Typography.Text>
     </div>
   );
+}
+
+function sourceField(operator: NodeOperator): SourceField | null {
+  switch (operator) {
+    case "bash":
+    case "ssh":
+      return "command";
+    case "python":
+      return "code";
+    case "sql_execute":
+      return "sql";
+    case "start":
+    case "branch":
+    case "timedelta":
+      return null;
+    default: {
+      const unexpected: never = operator;
+      return unexpected;
+    }
+  }
+}
+
+function sourceEditor(
+  field: SourceField | null,
+  props: {
+    nodeId: string;
+    catalog: PlaceholderCatalog;
+    readOnly: boolean;
+    command: string;
+    code: string;
+    sql: string;
+    patch: (partial: OperatorConfig) => void;
+  },
+): ReactNode {
+  switch (field) {
+    case "command":
+      return (
+        <SourceEditor
+          key={`${props.nodeId}:command`}
+          field="command"
+          initialSource={props.command}
+          catalog={props.catalog}
+          readOnly={props.readOnly}
+          onSource={(source) => props.patch({ command: source })}
+        />
+      );
+    case "code":
+      return (
+        <SourceEditor
+          key={`${props.nodeId}:code`}
+          field="code"
+          initialSource={props.code}
+          catalog={props.catalog}
+          readOnly={props.readOnly}
+          onSource={(source) => props.patch({ code: source })}
+        />
+      );
+    case "sql":
+      return (
+        <SourceEditor
+          key={`${props.nodeId}:sql`}
+          field="sql"
+          initialSource={props.sql}
+          catalog={props.catalog}
+          readOnly={props.readOnly}
+          onSource={(source) => props.patch({ sql: source })}
+        />
+      );
+    case null:
+      return null;
+    default: {
+      const unexpected: never = field;
+      return unexpected;
+    }
+  }
 }
 
 function Fields({ readOnly, children }: { readOnly: boolean; children: ReactNode }) {
