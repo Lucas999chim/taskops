@@ -799,14 +799,15 @@ def _touch_heartbeat(run_id: int, owner: str | None) -> bool:
 
 
 def _timeout(config: dict) -> float:
-    raw = config.get("timeout_seconds", get_settings().operator_timeout_seconds)
+    settings = get_settings()
+    raw = config.get("timeout_seconds", settings.operator_timeout_seconds)
     try:
         value = float(raw)
     except (TypeError, ValueError):
-        return get_settings().operator_timeout_seconds
-    if value <= 0:
-        return get_settings().operator_timeout_seconds
-    return value
+        value = settings.operator_timeout_seconds
+    if not value > 0:
+        value = settings.operator_timeout_seconds
+    return min(value, settings.operator_timeout_max_seconds)
 
 
 def _string_env(raw: object) -> dict[str, str] | None:
