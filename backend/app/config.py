@@ -6,9 +6,11 @@ the single local emergency admin and is not a fifth role.
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -42,6 +44,13 @@ class Settings(BaseSettings):
     # Operators never read this value.
     credential_key: str = ""
     operator_timeout_seconds: float = 60
+    operator_timeout_max_seconds: float = Field(default=3600, gt=0)
+    operator_rlimit_as_bytes: int = Field(default=1073741824, gt=0)
+    operator_rlimit_nproc: int = Field(default=64, gt=0)
+    operator_rlimit_nofile: int = Field(default=256, gt=0)
+    operator_rlimit_fsize_bytes: int = Field(default=33554432, gt=0)
+    operator_log_max_bytes: int = Field(default=10485760, gt=0)
+    operator_workdir_root: str = Field(default="data/work", min_length=1)
     # Seats per Data Source or Host when its max_concurrency is unset.
     connection_max_concurrency_default: int = 10
     # Signs session token hashes. Change this outside local development.
@@ -68,6 +77,12 @@ class Settings(BaseSettings):
             absolute = (BACKEND_ROOT / relative).resolve()
             return "sqlite:///" + absolute.as_posix()
         return self.database_url
+
+    def operator_workdir_path(self) -> Path:
+        root = Path(self.operator_workdir_root)
+        if not root.is_absolute():
+            root = BACKEND_ROOT / root
+        return Path(os.path.realpath(root))
 
 
 @lru_cache

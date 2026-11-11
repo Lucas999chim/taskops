@@ -28,6 +28,7 @@ from app.api.deps import (
     require_session,
 )
 from app.api.pagination import PageParams, count_rows, get_page_params, page_payload
+from app.config import get_settings
 from app.database import get_db
 from app.errors import (
     ClearRejected,
@@ -343,12 +344,14 @@ def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(
 
 @router.get("/dags/{dag_id}/draft")
 def get_dag_draft(dag_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
-    """The saved canvas draft, or null when none has been saved."""
     require(request, "write_tasks")
     dag = session.get(Dag, dag_id)
     if dag is None:
         raise HTTPException(status_code=404, detail="dag not found")
-    return {"definition": dag.draft_definition}
+    return {
+        "definition": dag.draft_definition,
+        "workdir_root": str(get_settings().operator_workdir_path()),
+    }
 
 
 @router.post("/dags/{dag_id}/design-lock")

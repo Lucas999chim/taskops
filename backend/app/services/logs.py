@@ -25,6 +25,7 @@ import re
 import threading
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import BinaryIO, Literal
@@ -43,6 +44,8 @@ _REDACT_MIN = 4
 # Flush a child line that never sees a newline so one huge write cannot grow
 # without bound. The cut is on a UTF-8 boundary.
 _MAX_PENDING = 1_048_576
+
+_LOG_TRUNCATED = "Log truncated; further output dropped."
 
 # Keep this in sync with frontend/lib/logLines.ts.
 LOG_PREFIX = re.compile(
@@ -166,25 +169,50 @@ def append_log(path: Path, text: str, *, level: LogLevel = "INFO") -> None:
     """
     if level not in _LEVELS:
         raise ValueError(f"log level must be one of {', '.join(_LEVELS)}")
+    if text == "":
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with _WRITE_LOCK:
+            path.open("a", encoding="utf-8").close()
+        return
+    _write_payload(path, _prefixed(text, level))
+
+
+def _prefixed(text: str, level: LogLevel) -> str:
+    stamp = log_timestamp()
+    return "".join(f"[{stamp}] {level} - {line}\n" for line in redact(text).splitlines())
+
+
+def _write_payload(path: Path, payload: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with _WRITE_LOCK:
-        if text == "":
-            path.open("a", encoding="utf-8").close()
-            return
-        text = redact(text)
-        stamp = log_timestamp()
-        payload = "".join(f"[{stamp}] {level} - {line}\n" for line in text.splitlines())
         with path.open("a", encoding="utf-8") as handle:
             handle.write(payload)
+
+
+@dataclass
+class _Quota:
+    left: int
+    truncated: bool = False
+
+    def write(self, path: Path, payload: str) -> None:
+        if self.truncated:
+            return
+        size = len(payload.encode("utf-8"))
+        if size > self.left:
+            self.truncated = True
+            append_log(path, _LOG_TRUNCATED, level="WARN")
+            return
+        self.left -= size
+        _write_payload(path, payload)
 
 
 @contextmanager
 def logged_stdout(path: Path, *, level: LogLevel = "INFO") -> Iterator[BinaryIO]:
     """Yield a binary pipe for a child process.
 
-    Each line the child writes is appended to ``path`` with ``level``. The
-    caller must let this context exit after the child has exited so the pipe
-    closes and the remaining bytes are written.
+    Each line the child writes is appended to ``path`` with ``level``. The caller
+    must let this context exit after the child has exited so the pipe closes and
+    the remaining bytes are written.
     """
     if level not in _LEVELS:
         raise ValueError(f"log level must be one of {', '.join(_LEVELS)}")
@@ -192,6 +220,8 @@ def logged_stdout(path: Path, *, level: LogLevel = "INFO") -> Iterator[BinaryIO]
     os.set_inheritable(read_fd, False)
     writer = os.fdopen(write_fd, "wb", buffering=0)
     errors: list[BaseException] = []
+    written = path.stat().st_size if path.is_file() else 0
+    quota = _Quota(left=get_settings().operator_log_max_bytes - written)
 
     def drain() -> None:
         try:
@@ -202,9 +232,9 @@ def logged_stdout(path: Path, *, level: LogLevel = "INFO") -> Iterator[BinaryIO]
                     if not chunk:
                         break
                     pending.extend(chunk)
-                    pending = _emit_pending(path, pending, level, flush=False)
+                    pending = _emit_pending(path, pending, level, quota, flush=False)
                 if pending:
-                    _emit_pending(path, pending, level, flush=True)
+                    _emit_pending(path, pending, level, quota, flush=True)
         except BaseException as exc:
             errors.append(exc)
 
@@ -221,17 +251,24 @@ def logged_stdout(path: Path, *, level: LogLevel = "INFO") -> Iterator[BinaryIO]
                 raise errors[0]
 
 
-def _emit_pending(path: Path, pending: bytearray, level: LogLevel, *, flush: bool) -> bytearray:
+def _emit_pending(
+    path: Path,
+    pending: bytearray,
+    level: LogLevel,
+    quota: _Quota,
+    *,
+    flush: bool,
+) -> bytearray:
     while True:
         newline = pending.find(b"\n")
         if newline < 0:
             break
         raw = bytes(pending[:newline])
         del pending[: newline + 1]
-        _write_raw_line(path, raw, level)
+        _write_raw_line(path, raw, level, quota)
     if flush:
         if pending:
-            _write_raw_line(path, bytes(pending), level)
+            _write_raw_line(path, bytes(pending), level, quota)
         return bytearray()
     if len(pending) < _MAX_PENDING:
         return pending
@@ -239,13 +276,13 @@ def _emit_pending(path: Path, pending: bytearray, level: LogLevel, *, flush: boo
     if not chunk:
         chunk = bytes(pending)
     del pending[: len(chunk)]
-    _write_raw_line(path, chunk, level)
+    _write_raw_line(path, chunk, level, quota)
     return pending
 
 
-def _write_raw_line(path: Path, raw: bytes, level: LogLevel) -> None:
+def _write_raw_line(path: Path, raw: bytes, level: LogLevel, quota: _Quota) -> None:
     text = raw.decode("utf-8", errors="replace").rstrip("\r")
-    append_log(path, text if text else "\n", level=level)
+    quota.write(path, _prefixed(text if text else "\n", level))
 
 
 def read_log_slice(

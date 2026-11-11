@@ -4,7 +4,20 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
+from app.config import get_settings
+
 _TEST_CREDENTIAL_KEY = Fernet.generate_key().decode()
+
+
+@pytest.fixture(autouse=True)
+def operator_limits(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPERATOR_WORKDIR_ROOT", str(tmp_path / "work"))
+    # RLIMIT_NPROC counts every thread of this uid, and a developer machine
+    # already runs more than the default 64, so bash could not fork at all.
+    monkeypatch.setenv("OPERATOR_RLIMIT_NPROC", "4096")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 @pytest.fixture()

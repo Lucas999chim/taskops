@@ -8,6 +8,10 @@ export type OperatorHelpCopy = {
 export const PASS_OUTPUT_HELP =
   "Off by default. When on, print XCOM {json} lines. At most 32 keys, and each value is at most 4096 characters. Over the limit or invalid XCOM fails the node, and the run fails. A direct downstream node reads a value with {{ xcom.<node_id>.<key> }} in command, code, or sql.";
 
+export function workdirHint(root: string): string {
+  return `When off, this attempt uses a temporary folder under the allowed root and deletes it when the attempt ends. When on, files are written to ${root}/<task-id>/<node-id> and are kept after the attempt.`;
+}
+
 export function passOutputHelp(operator: NodeOperator): string | null {
   switch (operator) {
     case "bash":
@@ -32,11 +36,11 @@ export const OPERATOR_HELP: Record<NodeOperator, OperatorHelpCopy> = {
     usage: "Connect Start to the first operator; it does not run a command and cannot be deleted.",
   },
   bash: {
-    fields: "Fill command. cwd, env, and timeout_seconds are optional.",
+    fields: "Fill command. env and timeout_seconds are optional.",
     usage: "Runs the command in a shell on the worker.",
   },
   python: {
-    fields: "Fill code with the whole program. cwd, env, and timeout_seconds are optional.",
+    fields: "Fill code with the whole program. env and timeout_seconds are optional.",
     usage: "Runs that source in a separate Python interpreter.",
   },
   ssh: {

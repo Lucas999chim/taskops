@@ -18,6 +18,7 @@ from app.models.data_source import DataSource
 from app.models.host import Host
 from app.services.connection_extra import probe_command_timeout, ssh_connect_timeout
 from app.services.credentials import HostCredentialMissing, open_sql_connection, open_ssh_launch
+from app.services.operators.process_group import Budget
 from app.services.sql_driver import SqlDriverError
 
 
@@ -69,13 +70,14 @@ def probe_host(session: Session, host_id: int) -> dict:
     except Exception as exc:
         return {"ok": False, "error": public_error(exc)}
     stdout = tempfile.TemporaryFile()
+    command_timeout = probe_command_timeout(connect_timeout)
     try:
         try:
-            process = launch.start("true", stdout)
+            process = launch.start("true", stdout, Budget.start(command_timeout))
         except FileNotFoundError:
             return {"ok": False, "error": "ssh is not available"}
         try:
-            code = process.wait(timeout=probe_command_timeout(connect_timeout))
+            code = process.wait(timeout=command_timeout)
         except subprocess.TimeoutExpired:
             _stop(process)
             return {"ok": False, "error": "connection timed out"}

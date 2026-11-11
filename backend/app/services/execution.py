@@ -28,7 +28,13 @@ resolution. It does not start bash, python, ssh, sql, or timedelta.
 from __future__ import annotations
 
 import logging
+import os
+import shutil
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Never
 
 from sqlalchemy.orm import Session
@@ -401,32 +407,37 @@ def _run_node(
     if operator not in EXECUTABLE:
         return _operator_failed(log_path, operator, "operator is not executed in this slice")
     timeout = _timeout(config)
+    keep = config.get("keep_working_directory") is True
     if operator == "bash":
-        env = _string_env(config.get("env"))
-        cwd = config.get("cwd")
-        outcome = run_bash(
-            command=config.get("command", ""),
-            log_path=log_path,
-            cancel=watch,
-            timeout_seconds=timeout,
-            cwd=cwd if isinstance(cwd, str) else None,
-            extra_env=env,
-            shown=_text_field(visible, "command"),
-        )
+        try:
+            with _in_workdir(dag_id, item, keep=keep) as cwd:
+                outcome = run_bash(
+                    command=config.get("command", ""),
+                    log_path=log_path,
+                    cancel=watch,
+                    timeout_seconds=timeout,
+                    cwd=cwd,
+                    extra_env=_string_env(config.get("env")),
+                    shown=_text_field(visible, "command"),
+                )
+        except _OutsideWorkdir:
+            return _outside_workdir(log_path)
         return _publish(log_path, item.node_id, requested, xcom, typed, outcome)
     if operator == "python":
         if any(key in config for key in _PYTHON_FILE_KEYS):
             return _operator_failed(log_path, "python", "inline source only")
-        env = _string_env(config.get("env"))
-        cwd = config.get("cwd")
-        outcome = run_python(
-            source=config.get("code", ""),
-            log_path=log_path,
-            cancel=watch,
-            timeout_seconds=timeout,
-            cwd=cwd if isinstance(cwd, str) else None,
-            extra_env=env,
-        )
+        try:
+            with _in_workdir(dag_id, item, keep=keep) as cwd:
+                outcome = run_python(
+                    source=config.get("code", ""),
+                    log_path=log_path,
+                    cancel=watch,
+                    timeout_seconds=timeout,
+                    cwd=cwd,
+                    extra_env=_string_env(config.get("env")),
+                )
+        except _OutsideWorkdir:
+            return _outside_workdir(log_path)
         return _publish(log_path, item.node_id, requested, xcom, typed, outcome)
     if operator == "ssh":
         return _publish(
@@ -496,6 +507,49 @@ def _run_node(
         )
     finally:
         connection.close()
+
+
+class _OutsideWorkdir(Exception):
+    pass
+
+
+_OUTSIDE_WORKDIR = "Working directory is outside the allowed workdir tree."
+_NOT_IN_NODE_ID = ("/", "\\", "\x00")
+
+
+@contextmanager
+def _in_workdir(dag_id: int, item: _NodeAttempt, *, keep: bool) -> Iterator[str]:
+    root = get_settings().operator_workdir_path()
+    root.mkdir(parents=True, exist_ok=True)
+    if keep:
+        yield _kept_workdir(root, dag_id, item.node_id)
+        return
+    path = tempfile.mkdtemp(prefix=f"to-work-{item.id}-", dir=root)
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _kept_workdir(root: Path, dag_id: int, node_id: str) -> str:
+    if node_id in {"", ".", ".."} or any(part in node_id for part in _NOT_IN_NODE_ID):
+        raise _OutsideWorkdir
+    candidate = root / str(dag_id) / node_id
+    if not _within(root, candidate):
+        raise _OutsideWorkdir
+    candidate.mkdir(parents=True, exist_ok=True)
+    if not _within(root, candidate):
+        raise _OutsideWorkdir
+    return os.path.realpath(candidate)
+
+
+def _within(root: Path, path: Path) -> bool:
+    return Path(os.path.realpath(path)).is_relative_to(root)
+
+
+def _outside_workdir(log_path: Path) -> OperatorOutcome:
+    append_log(log_path, _OUTSIDE_WORKDIR, level="ERROR")
+    return OperatorOutcome("failed", _OUTSIDE_WORKDIR)
 
 
 def _publish(
@@ -799,14 +853,15 @@ def _touch_heartbeat(run_id: int, owner: str | None) -> bool:
 
 
 def _timeout(config: dict) -> float:
-    raw = config.get("timeout_seconds", get_settings().operator_timeout_seconds)
+    settings = get_settings()
+    raw = config.get("timeout_seconds", settings.operator_timeout_seconds)
     try:
         value = float(raw)
     except (TypeError, ValueError):
-        return get_settings().operator_timeout_seconds
-    if value <= 0:
-        return get_settings().operator_timeout_seconds
-    return value
+        value = settings.operator_timeout_seconds
+    if not value > 0:
+        value = settings.operator_timeout_seconds
+    return min(value, settings.operator_timeout_max_seconds)
 
 
 def _string_env(raw: object) -> dict[str, str] | None:

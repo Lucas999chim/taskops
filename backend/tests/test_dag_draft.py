@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.config import get_settings
 from app.services.ldap_auth import set_directory
 from app.worker import poll_once
 
@@ -15,6 +16,10 @@ class FakeDirectory:
         if row is None or row[0] != password:
             return None
         return list(row[1])
+
+
+def _root() -> str:
+    return str(get_settings().operator_workdir_path())
 
 
 def _dag(client, name: str) -> int:
@@ -62,12 +67,12 @@ def test_save_draft_reloads_apart_from_the_published_version(client, tmp_path):
     ]
     created = client.post(f"/dags/{dag_id}/versions", json={"definition": published})
     assert created.status_code == 201, created.text
-    assert client.get(f"/dags/{dag_id}/draft").json() == {"definition": None}
+    assert client.get(f"/dags/{dag_id}/draft").json() == {"definition": None, "workdir_root": _root()}
 
     saved = client.put(f"/dags/{dag_id}/draft", json={"definition": DRAFT})
     assert saved.status_code == 200, saved.text
     assert saved.json() == {"definition": DRAFT}
-    assert client.get(f"/dags/{dag_id}/draft").json() == {"definition": DRAFT}
+    assert client.get(f"/dags/{dag_id}/draft").json() == {"definition": DRAFT, "workdir_root": _root()}
 
     versions = client.get(f"/dags/{dag_id}/versions").json()
     assert [row["version"] for row in versions] == [1]
@@ -107,10 +112,20 @@ def test_operator_cannot_save_a_draft(client):
         json={"definition": DRAFT},
     )
     assert denied.status_code == 403
-    assert client.get(f"/dags/{dag_id}/draft").json() == {"definition": None}
+    assert client.get(f"/dags/{dag_id}/draft").json() == {"definition": None, "workdir_root": _root()}
 
 
 def test_missing_dag_has_no_draft(client):
     assert client.get("/dags/999/draft").status_code == 404
     missing = client.put("/dags/999/draft", json={"definition": DRAFT})
     assert missing.status_code == 404
+
+
+def test_draft_names_the_real_workdir_root(client, tmp_path, monkeypatch):
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "linked").symlink_to(real, target_is_directory=True)
+    monkeypatch.setenv("OPERATOR_WORKDIR_ROOT", str(tmp_path / "linked" / "work"))
+    get_settings.cache_clear()
+    dag_id = _dag(client, "draft-root")
+    assert client.get(f"/dags/{dag_id}/draft").json()["workdir_root"] == str(real / "work")

@@ -381,19 +381,6 @@ def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch):
                 "nodes": [
                     {
                         "id": "work", "display_name": "work",
-                        "operator": "bash",
-                        "config": {"command": "true", "cwd": "/no/such/dry-run-dir"},
-                    }
-                ],
-                "edges": [],
-            },
-            "bash: cwd does not exist: /no/such/dry-run-dir",
-        ),
-        (
-            {
-                "nodes": [
-                    {
-                        "id": "work", "display_name": "work",
                         "operator": "python",
                         "config": {"code": "print(1)\n", "path": "script.py"},
                     }
@@ -506,3 +493,16 @@ def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch):
         assert detail["reason"] == reason
         assert detail["dry_run"] is True
     assert not database.exists()
+
+
+def test_a_saved_cwd_does_not_fail_a_dry_run(client):
+    dag_id = _dag(client, "saved-cwd")
+    for operator, key, body in (("bash", "command", "true"), ("python", "code", "print(1)\n")):
+        node = {
+            "id": "work",
+            "display_name": "work",
+            "operator": operator,
+            "config": {key: body, "cwd": "/no/such/dry-run-dir"},
+        }
+        queued = _dry(client, dag_id, {"definition": {"nodes": [node], "edges": []}})
+        assert client.get(f"/runs/{queued['id']}").json()["status"] == "success", operator

@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import base64
 import shlex
-import tempfile
-from pathlib import Path
 
+from app.config import get_settings
 from app.services.logs import log_message, redact, redacting
 from app.services.operators.log_text import truncate_log_text
 from app.services.xcom import (
@@ -310,6 +309,8 @@ def test_file_temp_path_is_removed_and_a_sensitive_name_is_not_logged(client):
     assert b"secret-bytes".decode() not in log
     assert FILE_NAME not in log
     assert FILE_NAME not in str(ran)
+    root = get_settings().operator_workdir_path()
+    assert f"{root}/to-input-{ran['id']}-" in log
     assert "/report/input" in log
-    left = list(Path(tempfile.gettempdir()).glob(f"to-input-{ran['id']}-*"))
+    left = list(root.glob(f"to-input-{ran['id']}-*"))
     assert left == []

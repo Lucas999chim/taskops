@@ -7,7 +7,6 @@ open a database, or wait.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from app.database import get_session_factory
@@ -83,14 +82,14 @@ def _problem(
         command = config.get("command")
         if not isinstance(command, str) or command.strip() == "":
             return "bash: command is required"
-        return _cwd_problem("bash", config)
+        return None
     if operator == "python":
         if any(key in config for key in _PYTHON_FILE_KEYS):
             return "python: inline source only"
         source = config.get("code")
         if not isinstance(source, str) or source.strip() == "":
             return "python: inline source is required"
-        return _cwd_problem("python", config)
+        return None
     if operator == "ssh":
         problem = _ssh_connection(config)
         if problem:
@@ -117,15 +116,6 @@ def _problem(
             return "sql_execute: sql is required"
         return None
     return f"operator {operator!r} is not executed in this slice"
-
-
-def _cwd_problem(operator: str, config: dict) -> str | None:
-    cwd = config.get("cwd")
-    if not isinstance(cwd, str):
-        return None
-    if os.path.isdir(cwd):
-        return None
-    return f"{operator}: cwd does not exist: {cwd}"
 
 
 def _seconds(raw: object) -> float | None:

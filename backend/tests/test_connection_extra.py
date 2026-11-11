@@ -21,6 +21,7 @@ from app.services.connection_extra import (
 )
 from app.services.credentials import open_sql_connection, open_ssh_launch
 from app.services.ldap_auth import set_directory
+from app.services.operators.process_group import Budget
 from app.worker import poll_once
 
 
@@ -265,7 +266,7 @@ def test_host_extra_round_trip_and_ssh_options(client, monkeypatch):
     monkeypatch.setattr("app.services.credentials.subprocess.Popen", fake_popen)
     with get_session_factory()() as session:
         launch = open_ssh_launch(session, "edge")
-        launch.start("true", io.BytesIO())
+        launch.start("true", io.BytesIO(), Budget.start(5))
         note = launch.extra_note
         launch.close()
     argv = captured[-1]
@@ -287,7 +288,7 @@ def test_host_extra_round_trip_and_ssh_options(client, monkeypatch):
     assert bare.json()["extra"] == {}
     with get_session_factory()() as session:
         launch = open_ssh_launch(session, "direct", probe=True)
-        launch.start("true", io.BytesIO())
+        launch.start("true", io.BytesIO(), Budget.start(5))
         assert launch.extra_note is None
         launch.close()
     direct = captured[-1]

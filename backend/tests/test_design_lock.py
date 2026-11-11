@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from app.config import get_settings
 from app.database import get_session_factory
 from app.models.design_lock import DesignLock
 from app.services import design_lock
@@ -184,7 +185,10 @@ def test_refused_write_changes_nothing(client, dag, clock):
     assert _perform(client, dag, "save", KEY_B).status_code == 409
     assert _perform(client, dag, "publish", KEY_B).status_code == 409
     assert _perform(client, dag, "archive", KEY_B).status_code == 409
-    assert client.get(f"/dags/{dag['id']}/draft").json() == {"definition": None}
+    assert client.get(f"/dags/{dag['id']}/draft").json() == {
+        "definition": None,
+        "workdir_root": str(get_settings().operator_workdir_path()),
+    }
     rows = client.get(f"/dags/{dag['id']}/versions").json()
     assert len(rows) == versions
     assert not any(row["archived"] for row in rows)
