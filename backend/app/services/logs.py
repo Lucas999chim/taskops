@@ -210,11 +210,9 @@ class _Quota:
 def logged_stdout(path: Path, *, level: LogLevel = "INFO") -> Iterator[BinaryIO]:
     """Yield a binary pipe for a child process.
 
-    Each line the child writes is appended to ``path`` with ``level``. Once the
-    file would pass ``operator_log_max_bytes``, one WARN line is written and
-    later child lines are read and dropped. The caller must let this context
-    exit after the child has exited so the pipe closes and the remaining bytes
-    are written.
+    Each line the child writes is appended to ``path`` with ``level``. The caller
+    must let this context exit after the child has exited so the pipe closes and
+    the remaining bytes are written.
     """
     if level not in _LEVELS:
         raise ValueError(f"log level must be one of {', '.join(_LEVELS)}")

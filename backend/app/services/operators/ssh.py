@@ -25,7 +25,7 @@ class SshLaunch(Protocol):
     extra_note: str | None
 
     def start(self, command: str, stdout: BinaryIO, budget: Budget) -> subprocess.Popen[bytes]:
-        """Start ssh in its own session under the budget's rlimits. No secret on the process."""
+        """Start ssh in its own session. No secret on the process."""
 
 
 def run_ssh(
