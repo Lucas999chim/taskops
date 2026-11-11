@@ -9,7 +9,7 @@ from pathlib import Path
 from app.services.logs import LOG_PREFIX, log_message
 from app.services.operators.bash import run_bash
 from app.services.operators.log_text import truncate_log_text
-from app.services.operators.process_group import outcome_from_exit
+from app.services.operators.process_group import Budget, outcome_from_exit, wait_process_group
 from app.services.operators.sql_execute import _log_result, run_sql_execute
 from app.services.operators.ssh import run_ssh
 
@@ -32,7 +32,7 @@ class _Launch:
         self.username = "ops"
         self.extra_note = extra_note
 
-    def start(self, command: str, stdout: object) -> subprocess.Popen[bytes]:
+    def start(self, command: str, stdout: object, budget: Budget) -> subprocess.Popen[bytes]:
         return subprocess.Popen(
             ["bash", "-lc", command],
             stdout=stdout,  # type: ignore[arg-type]
@@ -293,25 +293,26 @@ def test_ssh_missing_command_names_the_reason(tmp_path):
 
 def test_cancel_does_not_replace_a_success_exit(tmp_path):
     path = tmp_path / "cancel-zero.log"
-    outcome = outcome_from_exit(
-        path,
-        0,
+    process = subprocess.Popen(["true"], start_new_session=True)
+    process.wait()
+    end = wait_process_group(
+        process,
         _Cancel(cancelled=True),  # type: ignore[arg-type]
-        operator="bash",
-        detail="echo hello",
+        Budget.start(5),
     )
+    outcome = outcome_from_exit(path, end, operator="bash", detail="echo hello")
     assert outcome.status == "success"
     assert _rows(path) == [("INFO", "bash exited with code 0: echo hello")]
 
 
 def test_cancel_warns_without_an_exit_result(tmp_path):
     path = tmp_path / "cancel-killed.log"
-    outcome = outcome_from_exit(
-        path,
-        143,
+    process = subprocess.Popen(["sleep", "30"], start_new_session=True)
+    end = wait_process_group(
+        process,
         _Cancel(cancelled=True),  # type: ignore[arg-type]
-        operator="bash",
-        detail="sleep 30",
+        Budget.start(5),
     )
+    outcome = outcome_from_exit(path, end, operator="bash", detail="sleep 30")
     assert outcome.status == "cancelled"
     assert _rows(path) == [("WARN", "cancelled bash")]
