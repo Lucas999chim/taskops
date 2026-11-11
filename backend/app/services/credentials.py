@@ -28,7 +28,7 @@ from app.services.connection_extra import (
     sql_connect_timeout,
     ssh_extra_note,
 )
-from app.services.operators.process_group import kept_env
+from app.services.operators.process_group import Budget, kept_env, rlimit_preexec
 from app.services.secrets import decrypt_secret
 from app.services.sql_driver import (
     UnsupportedSqlDriver,
@@ -136,8 +136,8 @@ class SshLaunch:
         self._cleanup = cleanup
         self._closed = False
 
-    def start(self, command: str, stdout: BinaryIO) -> subprocess.Popen[bytes]:
-        return self._starter(command, stdout)
+    def start(self, command: str, stdout: BinaryIO, budget: Budget) -> subprocess.Popen[bytes]:
+        return self._starter(command, stdout, budget)
 
     def close(self) -> None:
         if self._closed:
@@ -224,7 +224,7 @@ def open_ssh_launch(
     def cleanup() -> None:
         shutil.rmtree(directory, ignore_errors=True)
 
-    def starter(command: str, stdout: BinaryIO) -> subprocess.Popen[bytes]:
+    def starter(command: str, stdout: BinaryIO, budget: Budget) -> subprocess.Popen[bytes]:
         argv = [
             "ssh",
             "-F",
@@ -290,6 +290,7 @@ def open_ssh_launch(
             env=env,
             cwd=directory,
             start_new_session=True,
+            preexec_fn=rlimit_preexec(budget),
         )
 
     return SshLaunch(

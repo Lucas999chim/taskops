@@ -13,7 +13,12 @@ from pathlib import Path
 from app.services.cancel_watch import CancelWatch
 from app.services.logs import append_log, logged_stdout
 from app.services.operators.log_text import failed_message, running_message, started_message
-from app.services.operators.process_group import kept_env, outcome_from_exit, wait_process_group
+from app.services.operators.process_group import (
+    Budget,
+    kept_env,
+    outcome_from_exit,
+    wait_process_group,
+)
 from app.services.operators.types import OperatorOutcome
 
 
@@ -37,6 +42,7 @@ def run_timedelta(
     detail = f"wait {label}s"
     append_log(log_path, running_message("timedelta", detail), level="INFO")
     with logged_stdout(log_path) as handle:
+        budget = Budget.start(timeout_seconds)
         try:
             process = subprocess.Popen(
                 ["sleep", label],
@@ -49,8 +55,8 @@ def run_timedelta(
             append_log(log_path, failed_message("timedelta", "failed to start"), level="ERROR")
             return OperatorOutcome("failed", "failed to start")
         cancel.bind_process_group(process.pid)
-        code = wait_process_group(process, cancel, timeout_seconds)
-    return outcome_from_exit(log_path, code, cancel, operator="timedelta", detail=detail)
+        end = wait_process_group(process, cancel, budget)
+    return outcome_from_exit(log_path, end, operator="timedelta", detail=detail)
 
 
 def _seconds(raw: object) -> float | None:
