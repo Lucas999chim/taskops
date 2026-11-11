@@ -35,6 +35,7 @@ def run_ssh(
     log_path: Path,
     cancel: CancelWatch,
     timeout_seconds: float,
+    shown: str | None = None,
 ) -> OperatorOutcome:
     append_log(log_path, started_message("ssh"), level="INFO")
     if not isinstance(command, str) or command.strip() == "":
@@ -45,7 +46,8 @@ def run_ssh(
     append_log(log_path, f"connecting ssh: {target}:{launch.port}", level="INFO")
     if launch.extra_note:
         append_log(log_path, launch.extra_note, level="INFO")
-    append_log(log_path, running_message("ssh", command), level="INFO")
+    visible = command if shown is None else shown
+    append_log(log_path, running_message("ssh", visible), level="INFO")
     with logged_stdout(log_path) as handle:
         try:
             process = launch.start(command, handle)
@@ -54,4 +56,4 @@ def run_ssh(
             return OperatorOutcome("failed", "failed to start")
         cancel.bind_process_group(process.pid)
         code = wait_process_group(process, cancel, timeout_seconds)
-    return outcome_from_exit(log_path, code, cancel, operator="ssh", detail=command)
+    return outcome_from_exit(log_path, code, cancel, operator="ssh", detail=visible)

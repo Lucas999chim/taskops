@@ -29,7 +29,7 @@ import enum
 from datetime import datetime
 from typing import Literal, Never
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint, and_, func
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint, and_, func
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -135,6 +135,12 @@ class Run(Base):
         nullable=False,
         default=0,
         server_default="0",
+    )
+    inputs: Mapped[dict] = mapped_column(
+        JSON,
+        nullable=False,
+        default=dict,
+        server_default="'{}'",
     )
 
     @property

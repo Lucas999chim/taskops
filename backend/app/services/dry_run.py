@@ -24,7 +24,7 @@ from app.services.logs import append_log
 from app.services.operators.branch import branch_static_problem
 from app.services.operators.types import OperatorOutcome
 from app.services.secrets import CredentialError
-from app.services.xcom import XcomError, check_template_parents
+from app.services.xcom import TemplateError, TemplateScope, check_templates
 
 _PYTHON_FILE_KEYS = ("path", "file", "script", "script_path", "filename")
 _GRAPH_REASONS = {
@@ -47,6 +47,7 @@ def check_node(
     *,
     parents: set[str],
     log_path: Path,
+    scope: TemplateScope,
     outgoing: list[object] | None = None,
 ) -> OperatorOutcome:
     """Check one node. Success means it could run; nothing was executed."""
@@ -56,8 +57,8 @@ def check_node(
         return OperatorOutcome("success", "")
     config = node.get("config") if isinstance(node.get("config"), dict) else {}
     try:
-        check_template_parents(config, parents=parents)
-    except XcomError as exc:
+        check_templates(config, parents=parents, scope=scope)
+    except TemplateError as exc:
         return _fail(log_path, exc.reason)
     reason = _problem(operator, config, parents=parents, outgoing=outgoing or [])
     if reason:

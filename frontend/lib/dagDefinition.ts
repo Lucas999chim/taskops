@@ -1,3 +1,12 @@
+import {
+  readInputFields,
+  readVariables,
+  writeInputFields,
+  writeVariables,
+  type InputField,
+  type TaskVariable,
+} from "@/lib/runInputs";
+
 export const OPERATORS = ["bash", "python", "ssh", "sql_execute", "timedelta", "branch"] as const;
 
 export const BRANCH_OPS = ["==", "!=", ">", ">=", "<", "<="] as const;
@@ -38,6 +47,7 @@ export type DagNode = {
   description?: string;
   pass_output_to_downstream: boolean;
   config: OperatorConfig;
+  inputs: InputField[];
   position: { x: number; y: number };
 };
 
@@ -46,6 +56,7 @@ export type DagEdge = { source: string; target: string; label?: "true" | "false"
 export type DagDefinition = {
   nodes: DagNode[];
   edges: DagEdge[];
+  variables: TaskVariable[];
 };
 
 export function isOperator(value: string): value is OperatorName {
@@ -87,8 +98,8 @@ export function defaultConfig(operator: OperatorName): OperatorConfig {
 }
 
 export function parseDefinition(raw: unknown): DagDefinition {
-  if (!raw || typeof raw !== "object") return { nodes: [], edges: [] };
-  const record = raw as { nodes?: unknown; edges?: unknown };
+  if (!raw || typeof raw !== "object") return { nodes: [], edges: [], variables: [] };
+  const record = raw as { nodes?: unknown; edges?: unknown; variables?: unknown };
   const nodes: DagNode[] = [];
   const seen = new Set<string>();
   if (Array.isArray(record.nodes)) {
@@ -107,6 +118,7 @@ export function parseDefinition(raw: unknown): DagDefinition {
           ...descriptionField(node.description),
           pass_output_to_downstream: false,
           config: {},
+          inputs: readInputFields(node.inputs),
           position: readPosition(node.position, index),
         });
         return;
@@ -121,6 +133,7 @@ export function parseDefinition(raw: unknown): DagDefinition {
         ...descriptionField(node.description),
         pass_output_to_downstream: node.pass_output_to_downstream === true,
         config: readConfig(operator, node.config),
+        inputs: readInputFields(node.inputs),
         position,
       });
     });
@@ -139,29 +152,35 @@ export function parseDefinition(raw: unknown): DagDefinition {
       edges.push(label ? { source, target, label } : { source, target });
     }
   }
-  return { nodes, edges };
+  return { nodes, edges, variables: readVariables(record.variables) };
 }
 
 export function serializeDefinition(definition: DagDefinition): DagDefinition {
+  const storedVariables = writeVariables(definition.variables);
   return {
-    nodes: definition.nodes.map((node) => ({
-      id: node.id,
-      operator: node.operator,
-      ...displayNameField(node.display_name),
-      ...descriptionField(node.description),
-      pass_output_to_downstream: node.pass_output_to_downstream,
-      config: compactConfig(node.operator, node.config),
-      position: {
-        x: Math.round(node.position.x),
-        y: Math.round(node.position.y),
-      },
-    })),
+    nodes: definition.nodes.map((node) => {
+      const inputs = writeInputFields(node.inputs);
+      return {
+        id: node.id,
+        operator: node.operator,
+        ...displayNameField(node.display_name),
+        ...descriptionField(node.description),
+        pass_output_to_downstream: node.pass_output_to_downstream,
+        config: compactConfig(node.operator, node.config),
+        ...(inputs ? { inputs } : {}),
+        position: {
+          x: Math.round(node.position.x),
+          y: Math.round(node.position.y),
+        },
+      };
+    }),
     edges: definition.edges.map((edge) => {
       const next: DagEdge = { source: edge.source, target: edge.target };
       if (edge.label === "true" || edge.label === "false") next.label = edge.label;
       return next;
     }),
-  };
+    ...(storedVariables ? { variables: storedVariables } : {}),
+  } as DagDefinition;
 }
 
 export function definitionError(definition: DagDefinition): string | null {
@@ -188,6 +207,7 @@ export function wouldCycle(edges: DagEdge[], next: DagEdge): boolean {
   return hasCycle({
     nodes: [],
     edges: [...edges, next],
+    variables: [],
   });
 }
 

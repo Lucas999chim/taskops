@@ -12,6 +12,7 @@ import {
   serializeDefinition,
   wouldCycle,
 } from "@/lib/dagDefinition";
+import type { InputField, TaskVariable } from "@/lib/runInputs";
 
 export type OperatorNodeData = {
   operator: OperatorName | typeof START_OPERATOR;
@@ -21,11 +22,16 @@ export type OperatorNodeData = {
   displayName?: string;
   /** Optional note. Blank is omitted when the canvas is saved. */
   description?: string;
+  inputs: InputField[];
 };
 
 export type OperatorFlowNode = Node<OperatorNodeData, "operator">;
 
-export function flowFromDefinition(raw: unknown): { nodes: OperatorFlowNode[]; edges: Edge[] } {
+export function flowFromDefinition(raw: unknown): {
+  nodes: OperatorFlowNode[];
+  edges: Edge[];
+  variables: TaskVariable[];
+} {
   const definition = parseDefinition(raw);
   const nodes = definition.nodes.map((node) => ({
     id: node.id,
@@ -38,10 +44,12 @@ export function flowFromDefinition(raw: unknown): { nodes: OperatorFlowNode[]; e
       passOutput: node.pass_output_to_downstream,
       displayName: node.display_name,
       description: node.description,
+      inputs: node.inputs,
     },
   }));
   return {
     nodes: ensureStartNode(nodes),
+    variables: definition.variables,
     edges: definition.edges.map((edge) => ({
       id: edgeId(edge.source, edge.target),
       source: edge.source,
@@ -62,18 +70,32 @@ export function ensureStartNode(nodes: OperatorFlowNode[]): OperatorFlowNode[] {
       type: "operator" as const,
       position: { x: 40, y: 120 },
       deletable: false,
-      data: { operator: START_OPERATOR, config: {}, passOutput: false, displayName: "Start" },
+      data: {
+        operator: START_OPERATOR,
+        config: {},
+        passOutput: false,
+        displayName: "Start",
+        inputs: [],
+      },
     },
     ...nodes,
   ];
 }
 
-export function canvasSignature(nodes: OperatorFlowNode[], edges: Edge[]): string {
-  return JSON.stringify(definitionFromFlow(nodes, edges));
+export function canvasSignature(
+  nodes: OperatorFlowNode[],
+  edges: Edge[],
+  variables: TaskVariable[],
+): string {
+  return JSON.stringify(serializeDefinition(definitionFromFlow(nodes, edges, variables)));
 }
 
-export function definitionFromFlow(nodes: OperatorFlowNode[], edges: Edge[]): DagDefinition {
-  return serializeDefinition({
+export function definitionFromFlow(
+  nodes: OperatorFlowNode[],
+  edges: Edge[],
+  variables: TaskVariable[],
+): DagDefinition {
+  return {
     nodes: nodes.map((node) => ({
       id: node.id,
       operator: node.data.operator,
@@ -81,6 +103,7 @@ export function definitionFromFlow(nodes: OperatorFlowNode[], edges: Edge[]): Da
       description: node.data.description,
       pass_output_to_downstream: node.data.passOutput,
       config: node.data.config,
+      inputs: node.data.inputs ?? [],
       position: node.position,
     })),
     edges: edges
@@ -91,11 +114,16 @@ export function definitionFromFlow(nodes: OperatorFlowNode[], edges: Edge[]): Da
           ? { source: edge.source, target: edge.target, label }
           : { source: edge.source, target: edge.target };
       }),
-  });
+    variables,
+  };
 }
 
-export function publishError(nodes: OperatorFlowNode[], edges: Edge[]): string | null {
-  return definitionError(definitionFromFlow(nodes, edges));
+export function publishError(
+  nodes: OperatorFlowNode[],
+  edges: Edge[],
+  variables: TaskVariable[],
+): string | null {
+  return definitionError(definitionFromFlow(nodes, edges, variables));
 }
 
 export function nextNodeId(nodes: OperatorFlowNode[]): string {
@@ -166,6 +194,7 @@ export function freshNode(operator: OperatorName, index: number): OperatorFlowNo
       config: defaultConfig(operator),
       passOutput: false,
       displayName: operatorLabel(operator),
+      inputs: [],
     },
   };
 }

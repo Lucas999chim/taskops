@@ -28,7 +28,7 @@ export function passOutputHelp(operator: NodeOperator): string | null {
 
 export const OPERATOR_HELP: Record<NodeOperator, OperatorHelpCopy> = {
   start: {
-    fields: "Nothing to configure.",
+    fields: "",
     usage: "Connect Start to the first operator; it does not run a command and cannot be deleted.",
   },
   bash: {

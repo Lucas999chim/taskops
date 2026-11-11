@@ -86,6 +86,7 @@ type RunBody = {
   dry_run?: boolean;
   scheduled?: boolean;
   definition?: unknown;
+  inputs?: RunInputRow[];
 };
 
 export function RunDetailView({
@@ -493,6 +494,33 @@ export function RunDetailView({
           ]}
         />
       </div>
+      {run && Array.isArray(run.inputs) && run.inputs.length > 0 ? (
+        <div
+          style={{
+            background: "#FFFFFF",
+            border: "1px solid #E5E7EB",
+            borderRadius: 8,
+            padding: 20,
+            marginBottom: 16,
+          }}
+        >
+          <Typography.Title level={5} style={{ margin: 0, fontSize: 16, lineHeight: "24px" }}>
+            Inputs
+          </Typography.Title>
+          <Descriptions
+            size="small"
+            column={1}
+            style={{ marginTop: 12 }}
+            items={run.inputs
+              .filter((row) => row && typeof row.name === "string" && row.name !== "")
+              .map((row) => ({
+                key: row.name,
+                label: row.name,
+                children: inputText(row),
+              }))}
+          />
+        </div>
+      ) : null}
       {run ? (
         <div
           style={{
@@ -668,6 +696,30 @@ export function RunDetailView({
       </Modal>
     </>
   );
+}
+
+type RunInputRow = {
+  name: string;
+  type: string;
+  sensitive?: boolean;
+  value?: unknown;
+  file?: { name?: string; size?: number } | null;
+};
+
+function inputText(row: RunInputRow): string {
+  if (row.type === "file") {
+    const size = row.file && typeof row.file.size === "number" ? row.file.size : null;
+    if (size === null) return "—";
+    if (row.sensitive || typeof row.file?.name !== "string" || row.file.name === "") {
+      return `${size} bytes`;
+    }
+    return `${row.file.name} (${size} bytes)`;
+  }
+  if (row.sensitive) return "Hidden";
+  if (row.value === undefined || row.value === null || row.value === "") return "—";
+  if (typeof row.value === "boolean") return row.value ? "true" : "false";
+  if (Array.isArray(row.value)) return row.value.map((item) => String(item)).join(", ");
+  return String(row.value);
 }
 
 function canvasLabel(definition: unknown, nodeId: string): string {

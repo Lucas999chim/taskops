@@ -1,7 +1,16 @@
 "use client";
 
 import { FollowUp } from "@/components/FollowUp";
+import { RunInputsForm } from "@/components/RunInputsForm";
 import { apiFetch } from "@/lib/api";
+import {
+  fieldErrorsFrom,
+  readSchemaFields,
+  toSubmission,
+  type InputField,
+  type InputFieldErrors,
+  type InputFormValues,
+} from "@/lib/runInputs";
 import { App, Modal, Select, Typography } from "antd";
 import { useEffect, useRef, useState } from "react";
 
@@ -22,6 +31,15 @@ export function useTriggerRun(onTriggered: () => void | Promise<void>) {
   const [versionOptions, setVersionOptions] = useState<VersionOption[]>([]);
   const [chosenVersionId, setChosenVersionId] = useState<number | null>(null);
   const [versionsLoading, setVersionsLoading] = useState(false);
+  const [draft, setDraft] = useState<{
+    key: string;
+    values: InputFormValues;
+    errors: InputFieldErrors;
+  }>({ key: "", values: {}, errors: {} });
+  const schema = useInputSchema(runTaskId, chosenVersionId);
+  const formKey = runTaskId !== null && chosenVersionId !== null ? `${runTaskId}:${chosenVersionId}` : "";
+  const values = draft.key === formKey ? draft.values : {};
+  const inputErrors = draft.key === formKey ? draft.errors : {};
 
   async function openRun(taskId: number) {
     if (!Number.isInteger(taskId) || taskId < 1) return;
@@ -55,12 +73,19 @@ export function useTriggerRun(onTriggered: () => void | Promise<void>) {
     const taskId = runTaskId;
     setTriggeringId(taskId);
     try {
+      const inputs = await toSubmission(schema.fields, values);
       const response = await apiFetch(`/dags/${taskId}/trigger`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ dag_version_id: chosenVersionId }),
+        body: JSON.stringify({ dag_version_id: chosenVersionId, inputs }),
       });
       const body: unknown = await response.json().catch(() => null);
+      const rejected = response.status === 422 ? fieldErrorsFrom(body) : null;
+      if (rejected) {
+        setDraft({ key: formKey, values, errors: rejected });
+        message.error("Inputs were rejected. Fix the fields and run again.");
+        return;
+      }
       if (!response.ok) {
         message.error(explain(body, response.status));
         return;
@@ -93,7 +118,9 @@ export function useTriggerRun(onTriggered: () => void | Promise<void>) {
       okText="Run"
       cancelText="Cancel"
       confirmLoading={triggeringId !== null}
-      okButtonProps={{ disabled: versionsLoading || chosenVersionId === null }}
+      okButtonProps={{
+        disabled: versionsLoading || schema.loading || schema.error !== null || chosenVersionId === null,
+      }}
       onCancel={() => {
         if (triggeringId === null) setRunTaskId(null);
       }}
@@ -123,10 +150,66 @@ export function useTriggerRun(onTriggered: () => void | Promise<void>) {
           }))}
         />
       )}
+      {schema.error ? (
+        <Typography.Paragraph type="danger" style={{ marginBottom: 0 }}>
+          {schema.error}
+        </Typography.Paragraph>
+      ) : null}
+      {schema.fields.length > 0 ? (
+        <RunInputsForm
+          fields={schema.fields}
+          values={values}
+          errors={inputErrors}
+          onChange={(next) => setDraft({ key: formKey, values: next, errors: inputErrors })}
+        />
+      ) : null}
     </Modal>
   );
 
   return { openRun, triggeringId, modal };
+}
+
+function useInputSchema(taskId: number | null, versionId: number | null): {
+  fields: InputField[];
+  loading: boolean;
+  error: string | null;
+} {
+  const key = taskId !== null && versionId !== null ? `${taskId}:${versionId}` : "";
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    fields: InputField[];
+    error: string | null;
+  }>({ key: "", fields: [], error: null });
+  useEffect(() => {
+    if (taskId === null || versionId === null) return;
+    const requestKey = `${taskId}:${versionId}`;
+    let cancelled = false;
+    void apiFetch(`/dags/${taskId}/input-schema?dag_version_id=${versionId}`)
+      .then(async (response) => {
+        const body: unknown = await response.json().catch(() => null);
+        if (cancelled) return;
+        if (!response.ok) {
+          setLoaded({ key: requestKey, fields: [], error: explain(body, response.status) });
+          return;
+        }
+        setLoaded({ key: requestKey, fields: readSchemaFields(body), error: null });
+      })
+      .catch((cause: unknown) => {
+        if (cancelled) return;
+        setLoaded({
+          key: requestKey,
+          fields: [],
+          error: cause instanceof Error ? cause.message : "Request failed",
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [taskId, versionId]);
+  if (loaded.key !== key) {
+    return { fields: [], loading: key !== "", error: null };
+  }
+  return { fields: loaded.fields, loading: false, error: loaded.error };
 }
 
 function explain(body: unknown, status: number): string {

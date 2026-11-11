@@ -20,11 +20,18 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import immediate_transaction
-from app.errors import ConcurrencyConflict, DagNotFound, ScheduleRejected
+from app.errors import (
+    ConcurrencyConflict,
+    DagNotFound,
+    FieldError,
+    InputSchemaInvalid,
+    InputsRejected,
+    ScheduleRejected,
+)
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.schedule_fire import ScheduleFire
-from app.services.audit_log import SCHEDULE_UPDATED, append_audit
+from app.services.audit_log import SCHEDULE_UPDATED, TRIGGER_REJECTED, append_audit
 from app.services.cronexpr import CronError, CompiledCron, compile_cron, date_matches, normalize_cron
 from app.services.graph import is_empty_graph
 from app.services.lifecycle import utcnow
@@ -290,7 +297,7 @@ def _attempt(
     *,
     fire: Fire | None,
     audit_conflict: bool,
-) -> tuple[str, int | None]:
+) -> tuple[Literal["created", "blocked", "exists", "rejected"], int | None]:
     try:
         with session.begin_nested():
             try:
@@ -301,12 +308,34 @@ def _attempt(
                     scheduled=True,
                     schedule_fire_key=fire_key,
                     audit_conflict=audit_conflict,
+                    inputs=None,
                 )
             except ConcurrencyConflict:
                 if existing is None and fire is not None:
                     session.add(_fire_row(dag.id, fire, run_id=None))
                     session.flush()
                 return "blocked", None
+            except InputsRejected as exc:
+                _consume_rejected_fire(
+                    session,
+                    dag,
+                    fire_key,
+                    existing,
+                    reason="inputs_invalid",
+                    errors=exc.errors,
+                )
+                return "rejected", None
+            except InputSchemaInvalid as exc:
+                _consume_rejected_fire(
+                    session,
+                    dag,
+                    fire_key,
+                    existing,
+                    reason="input_schema_invalid",
+                    errors=None,
+                    message=str(exc),
+                )
+                return "rejected", None
             run_id = int(payload["id"])
             if existing is None:
                 if fire is None:
@@ -318,6 +347,38 @@ def _attempt(
             return "created", run_id
     except IntegrityError:
         return "exists", None
+
+
+def _consume_rejected_fire(
+    session: Session,
+    dag: Dag,
+    fire_key: str,
+    existing: ScheduleFire | None,
+    *,
+    reason: str,
+    errors: list[FieldError] | None,
+    message: str | None = None,
+) -> None:
+    detail: dict[str, object] = {
+        "reason": reason,
+        "scheduled": True,
+        "fire_key": fire_key,
+    }
+    if errors is not None:
+        detail["errors"] = [{"field": error.field, "code": error.code} for error in errors]
+    if message is not None:
+        detail["message"] = message
+    append_audit(
+        session,
+        actor=SCHEDULER_ACTOR,
+        action=TRIGGER_REJECTED,
+        resource_type="dag",
+        resource_id=str(dag.id),
+        detail=detail,
+    )
+    if existing is not None:
+        session.delete(existing)
+        session.flush()
 
 
 def _fire_row(dag_id: int, fire: Fire, *, run_id: int | None) -> ScheduleFire:

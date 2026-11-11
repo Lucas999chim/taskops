@@ -1,8 +1,6 @@
-"""Encrypt DataSource and Host secrets before they touch the database.
+"""Encrypt secrets before they touch the database.
 
-Decryption stays in this module. ``app.services.credentials`` is the only
-caller that turns ciphertext into a connection or an ssh launch. Operators
-do not import here.
+Decryption stays in this module. Operators do not import here.
 """
 
 from __future__ import annotations
@@ -26,6 +24,17 @@ def encrypt_secret(plaintext: str) -> str:
 def decrypt_secret(ciphertext: str) -> str:
     try:
         return _fernet().decrypt(ciphertext.encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError) as exc:
+        raise CredentialError("credential decrypt failed") from exc
+
+
+def encrypt_bytes(plaintext: bytes) -> bytes:
+    return _fernet().encrypt(plaintext)
+
+
+def decrypt_bytes(ciphertext: bytes) -> bytes:
+    try:
+        return _fernet().decrypt(ciphertext)
     except (InvalidToken, ValueError) as exc:
         raise CredentialError("credential decrypt failed") from exc
 
