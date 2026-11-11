@@ -24,7 +24,7 @@ export type NodeOperator = OperatorName | typeof START_OPERATOR;
 export type OperatorConfig = {
   command?: string;
   code?: string;
-  cwd?: string;
+  keep_working_directory?: boolean;
   sql?: string;
   data_source?: string;
   host?: string;
@@ -307,7 +307,7 @@ function readConfig(operator: OperatorName, raw: unknown): OperatorConfig {
   const config: OperatorConfig = {};
   if (typeof source.command === "string") config.command = source.command;
   if (typeof source.code === "string") config.code = source.code;
-  if (typeof source.cwd === "string") config.cwd = source.cwd;
+  if (source.keep_working_directory === true) config.keep_working_directory = true;
   if (typeof source.sql === "string") config.sql = source.sql;
   if (typeof source.data_source === "string" || typeof source.data_source === "number") {
     config.data_source = String(source.data_source);
@@ -362,7 +362,9 @@ function compactConfig(operator: NodeOperator, config: OperatorConfig): Operator
       next.right = typeof config.right === "string" ? config.right : "";
     }
   }
-  if ((operator === "bash" || operator === "python") && config.cwd?.trim()) next.cwd = config.cwd.trim();
+  if ((operator === "bash" || operator === "python") && config.keep_working_directory === true) {
+    next.keep_working_directory = true;
+  }
   if (config.timeout_seconds !== undefined && Number.isFinite(config.timeout_seconds)) {
     next.timeout_seconds = config.timeout_seconds;
   }

@@ -1,9 +1,9 @@
 """Run inline Python in a separate interpreter process.
 
 Phase 1 accepts source text only. A path, file, or script name is refused
-before this module runs. The interpreter is a new process (`python -`), not
-an in-process call. Cancel kills that process group. This module does not
-read host or data-source credentials.
+before this module runs. The interpreter is a new isolated process, not an
+in-process call. Cancel kills that process group. This module does not read host
+or data-source credentials.
 """
 
 from __future__ import annotations
@@ -17,8 +17,40 @@ from pathlib import Path
 from app.services.cancel_watch import CancelWatch
 from app.services.logs import append_log, logged_stdout
 from app.services.operators.log_text import failed_message, running_message, started_message
-from app.services.operators.process_group import kept_env, outcome_from_exit, wait_process_group
+from app.services.operators.process_group import (
+    Budget,
+    Exited,
+    Stopped,
+    kept_env,
+    outcome_from_exit,
+    rlimit_preexec,
+    wait_process_group,
+)
 from app.services.operators.types import OperatorOutcome
+
+# CPython exits 1 on MemoryError, EMFILE, and EFBIG rather than dying from a
+# signal, so the child reports those through a private pipe.
+_BOOTSTRAP = """\
+def _bootstrap():
+    import errno, os, sys
+    flag = int(sys.argv[1])
+    sys.argv = ["-"]
+    shown = sys.excepthook
+    def hook(kind, value, traceback):
+        if issubclass(kind, MemoryError) or (
+            issubclass(kind, OSError)
+            and value.errno in (errno.ENOMEM, errno.EMFILE, errno.EFBIG)
+        ):
+            try:
+                os.write(flag, b"1")
+            except OSError:
+                pass
+        shown(kind, value, traceback)
+    sys.excepthook = hook
+    del globals()["_bootstrap"]
+    return compile(sys.stdin.buffer.read(), "<stdin>", "exec")
+exec(_bootstrap())
+"""
 
 
 def run_python(
@@ -27,36 +59,51 @@ def run_python(
     log_path: Path,
     cancel: CancelWatch,
     timeout_seconds: float,
-    cwd: str | None = None,
+    cwd: str,
     extra_env: dict[str, str] | None = None,
 ) -> OperatorOutcome:
     append_log(log_path, started_message("python"), level="INFO")
     if not isinstance(source, str) or source.strip() == "":
         append_log(log_path, failed_message("python", "inline source is required"), level="ERROR")
         return OperatorOutcome("failed", "inline source is required")
-    workdir = cwd or os.getcwd()
-    if not os.path.isdir(workdir):
-        append_log(log_path, failed_message("python", f"cwd does not exist: {workdir}"), level="ERROR")
-        return OperatorOutcome("failed", "cwd does not exist")
     append_log(log_path, running_message("python", "inline interpreter"), level="INFO")
-    with logged_stdout(log_path) as handle:
-        try:
-            process = subprocess.Popen(
-                [sys.executable, "-I", "-"],
-                stdin=subprocess.PIPE,
-                stdout=handle,
-                stderr=subprocess.STDOUT,
-                cwd=workdir,
-                env=kept_env(extra_env),
-                start_new_session=True,
-            )
-        except OSError:
-            append_log(log_path, failed_message("python", "failed to start"), level="ERROR")
-            return OperatorOutcome("failed", "failed to start")
-        cancel.bind_process_group(process.pid)
-        _feed(process, source.encode("utf-8"))
-        code = wait_process_group(process, cancel, timeout_seconds)
-    return outcome_from_exit(log_path, code, cancel, operator="python", detail="inline interpreter")
+    flag_read, flag_write = os.pipe()
+    try:
+        with logged_stdout(log_path) as handle:
+            budget = Budget.start(timeout_seconds)
+            try:
+                process = subprocess.Popen(
+                    [sys.executable, "-I", "-c", _BOOTSTRAP, str(flag_write)],
+                    stdin=subprocess.PIPE,
+                    stdout=handle,
+                    stderr=subprocess.STDOUT,
+                    cwd=cwd,
+                    env=kept_env(extra_env),
+                    start_new_session=True,
+                    pass_fds=(flag_write,),
+                    preexec_fn=rlimit_preexec(budget),
+                )
+            except OSError:
+                append_log(log_path, failed_message("python", "failed to start"), level="ERROR")
+                return OperatorOutcome("failed", "failed to start")
+            finally:
+                os.close(flag_write)
+            cancel.bind_process_group(process.pid)
+            _feed(process, source.encode("utf-8"))
+            end = wait_process_group(process, cancel, budget)
+        if isinstance(end, Exited) and end.code != 0 and _flagged(flag_read):
+            end = Stopped.LIMIT
+    finally:
+        os.close(flag_read)
+    return outcome_from_exit(log_path, end, operator="python", detail="inline interpreter")
+
+
+def _flagged(flag_read: int) -> bool:
+    os.set_blocking(flag_read, False)
+    try:
+        return os.read(flag_read, 1) != b""
+    except BlockingIOError:
+        return False
 
 
 def _feed(process: subprocess.Popen[bytes], payload: bytes) -> None:
