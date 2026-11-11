@@ -58,7 +58,7 @@ def _graph(work_command: str, other_command: str) -> dict:
 
 
 def test_try_run_executes_one_operator_on_the_debug_path(client, tmp_path):
-    work = tmp_path / "work"
+    work = tmp_path / "work.txt"
     other = tmp_path / "other"
     dag_id = _dag(client, "try-one")
     definition = _graph(f"echo ran > {work}", f"echo side > {other}")

@@ -6,6 +6,7 @@ the single local emergency admin and is not a fifth role.
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -76,6 +77,13 @@ class Settings(BaseSettings):
             absolute = (BACKEND_ROOT / relative).resolve()
             return "sqlite:///" + absolute.as_posix()
         return self.database_url
+
+    def operator_workdir_path(self) -> Path:
+        """The real path of the workdir root. Callers create it."""
+        root = Path(self.operator_workdir_root)
+        if not root.is_absolute():
+            root = BACKEND_ROOT / root
+        return Path(os.path.realpath(root))
 
 
 @lru_cache

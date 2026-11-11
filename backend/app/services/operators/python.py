@@ -60,17 +60,13 @@ def run_python(
     log_path: Path,
     cancel: CancelWatch,
     timeout_seconds: float,
-    cwd: str | None = None,
+    cwd: str,
     extra_env: dict[str, str] | None = None,
 ) -> OperatorOutcome:
     append_log(log_path, started_message("python"), level="INFO")
     if not isinstance(source, str) or source.strip() == "":
         append_log(log_path, failed_message("python", "inline source is required"), level="ERROR")
         return OperatorOutcome("failed", "inline source is required")
-    workdir = cwd or os.getcwd()
-    if not os.path.isdir(workdir):
-        append_log(log_path, failed_message("python", f"cwd does not exist: {workdir}"), level="ERROR")
-        return OperatorOutcome("failed", "cwd does not exist")
     append_log(log_path, running_message("python", "inline interpreter"), level="INFO")
     flag_read, flag_write = os.pipe()
     try:
@@ -82,7 +78,7 @@ def run_python(
                     stdin=subprocess.PIPE,
                     stdout=handle,
                     stderr=subprocess.STDOUT,
-                    cwd=workdir,
+                    cwd=cwd,
                     env=kept_env(extra_env),
                     start_new_session=True,
                     pass_fds=(flag_write,),

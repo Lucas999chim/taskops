@@ -5,6 +5,7 @@ from __future__ import annotations
 import resource
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -15,18 +16,26 @@ from app.worker import poll_once
 _LIMITS = (resource.RLIMIT_AS, resource.RLIMIT_CPU, resource.RLIMIT_FSIZE, resource.RLIMIT_NOFILE)
 
 
-def _trigger(client, name: str, node: dict) -> int:
+def _dag(client, name: str, nodes: list[dict]) -> int:
     created = client.post("/dags", json={"name": name})
     assert created.status_code == 201, created.text
     dag_id = created.json()["id"]
     version = client.post(
         f"/dags/{dag_id}/versions",
-        json={"definition": {"nodes": [node], "edges": []}},
+        json={"definition": {"nodes": nodes, "edges": []}},
     )
     assert version.status_code == 201, version.text
+    return dag_id
+
+
+def _queue(client, dag_id: int) -> int:
     triggered = client.post(f"/dags/{dag_id}/trigger", json={"triggered_by": "ada"})
     assert triggered.status_code == 201, triggered.text
     return triggered.json()["id"]
+
+
+def _trigger(client, name: str, node: dict) -> int:
+    return _queue(client, _dag(client, name, [node]))
 
 
 def _result(client, run_id: int, node_id: str) -> tuple[dict, str]:
@@ -42,14 +51,27 @@ def _run_one(client, name: str, node: dict) -> tuple[dict, str]:
     return _result(client, run_id, node["id"])
 
 
-def _node(operator: str, body: str, **config: object) -> dict:
+def _node(operator: str, body: str, *, node_id: str = "only", **config: object) -> dict:
     key = "code" if operator == "python" else "command"
     return {
-        "id": "only",
+        "id": node_id,
         "display_name": "only",
         "operator": operator,
         "config": {key: body, **config},
     }
+
+
+def _messages(log: str) -> list[str]:
+    return [log_message(line) for line in log.splitlines()]
+
+
+def _cwd(log: str) -> Path:
+    found = [message[len("cwd=") :] for message in _messages(log) if message.startswith("cwd=")]
+    assert len(found) == 1, log
+    return Path(found[0])
+
+
+_PRINT_CWD = {"python": "import os; print('cwd=' + os.getcwd())", "bash": "echo cwd=$(pwd -P)"}
 
 
 def _limit(monkeypatch, name: str, value: str) -> None:
@@ -190,4 +212,84 @@ def test_python_sees_only_the_allowlisted_environment(client, tmp_path):
     assert "CREDENTIAL_KEY" not in log
     assert key not in log
     assert "ModuleNotFoundError: No module named 'planted_module'" in log
-    assert "planted" not in [log_message(line) for line in log.splitlines()]
+    assert "planted" not in _messages(log)
+
+
+@pytest.mark.parametrize("operator", ["python", "bash"])
+def test_keep_off_runs_in_a_temp_folder_under_the_root_and_removes_it(client, operator):
+    root = get_settings().operator_workdir_path()
+    attempt, log = _run_one(
+        client,
+        f"temp-{operator}",
+        _node(operator, _PRINT_CWD[operator], cwd="/"),
+    )
+    assert attempt["status"] == "success", log
+    cwd = _cwd(log)
+    assert cwd.parent == root
+    assert cwd.name.startswith(f"to-work-{attempt['id']}-")
+    assert not cwd.exists()
+
+
+def test_keep_off_removes_the_temp_folder_after_a_failure(client):
+    root = get_settings().operator_workdir_path()
+    attempt, log = _run_one(
+        client,
+        "temp-fail",
+        _node("bash", "echo cwd=$(pwd -P); touch left-behind; exit 4"),
+    )
+    assert attempt["status"] == "failed"
+    cwd = _cwd(log)
+    assert cwd.parent == root
+    assert not cwd.exists()
+
+
+def test_keep_on_uses_task_and_node_ids_and_keeps_the_folder(client):
+    root = get_settings().operator_workdir_path()
+    nodes = [
+        _node("python", _PRINT_CWD["python"], node_id=node_id, keep_working_directory=True)
+        for node_id in ("first-id", "second-id")
+    ]
+    dag_id = _dag(client, "kept", nodes)
+    run_id = _queue(client, dag_id)
+    assert poll_once() == run_id
+    first, first_log = _result(client, run_id, "first-id")
+    second, second_log = _result(client, run_id, "second-id")
+    assert first["status"] == "success", first_log
+    assert second["status"] == "success", second_log
+    assert _cwd(first_log) == root / str(dag_id) / "first-id"
+    assert _cwd(second_log) == root / str(dag_id) / "second-id"
+    assert _cwd(first_log).is_dir()
+    assert _cwd(second_log).is_dir()
+
+
+def test_a_symlink_out_of_the_root_fails_before_the_child_starts(client, tmp_path):
+    root = get_settings().operator_workdir_path()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    dag_id = _dag(
+        client,
+        "escape",
+        [_node("bash", "touch escaped", keep_working_directory=True)],
+    )
+    root.mkdir(parents=True, exist_ok=True)
+    (root / str(dag_id)).symlink_to(outside, target_is_directory=True)
+    run_id = _queue(client, dag_id)
+    assert poll_once() == run_id
+    attempt, log = _result(client, run_id, "only")
+    assert attempt["status"] == "failed"
+    assert "Working directory is outside the allowed workdir tree." in _messages(log)
+    assert "started bash" not in _messages(log)
+    assert list(outside.iterdir()) == []
+
+
+def test_a_node_id_that_is_not_one_path_segment_fails_before_the_child_starts(client):
+    root = get_settings().operator_workdir_path()
+    attempt, log = _run_one(
+        client,
+        "dotdot",
+        _node("bash", "touch escaped", node_id="../x", keep_working_directory=True),
+    )
+    assert attempt["status"] == "failed"
+    assert "Working directory is outside the allowed workdir tree." in _messages(log)
+    assert "started bash" not in _messages(log)
+    assert not (root / "x").exists()

@@ -7,7 +7,6 @@ import math
 import os
 import re
 import shutil
-import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -18,6 +17,7 @@ from typing import Literal, Never
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.database import get_session_factory
 from app.errors import ErrorCode, FieldError, InputSchemaInvalid, InputsRejected, StartNodeTryRun
 from app.models.run import Run
@@ -779,7 +779,9 @@ _NUMBER_TEXT = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?\Z")
 
 
 def _input_root(run_id: int) -> Path:
-    path = Path(tempfile.gettempdir()) / f"to-input-{run_id}-{token_hex(8)}"
+    parent = get_settings().operator_workdir_path()
+    parent.mkdir(parents=True, exist_ok=True)
+    path = parent / f"to-input-{run_id}-{token_hex(8)}"
     path.mkdir(mode=0o700)
     path.chmod(0o700)
     return path
