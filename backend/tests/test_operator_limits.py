@@ -1,5 +1,3 @@
-"""Per-process limits on bash, python, and the local ssh client."""
-
 from __future__ import annotations
 
 import resource

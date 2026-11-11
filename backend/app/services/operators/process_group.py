@@ -1,8 +1,7 @@
 """Wait on a command started in its own session and kill that process group.
 
 bash, python, ssh, and timedelta share this wait. Cancel and timeout both signal the
-group, not only the direct child. bash, python, and the ssh client also start
-under the rlimits from ``rlimit_preexec``.
+group, not only the direct child.
 """
 
 from __future__ import annotations
@@ -31,8 +30,6 @@ _LIMIT_SIGNALS = frozenset({signal.SIGXCPU, signal.SIGXFSZ, signal.SIGKILL})
 
 @dataclass(frozen=True)
 class Budget:
-    """One clock for the wall deadline and the CPU limit of a process."""
-
     seconds: float
     started: float
 
@@ -69,7 +66,6 @@ def kept_env(extra: dict[str, str] | None = None) -> dict[str, str]:
 
 
 def rlimit_preexec(budget: Budget) -> Callable[[], None]:
-    """Return a ``preexec_fn`` that applies the operator rlimits in the child."""
     settings = get_settings()
     wanted = (
         (resource.RLIMIT_CPU, budget.cpu_seconds()),

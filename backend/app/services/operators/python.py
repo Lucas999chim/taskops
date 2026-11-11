@@ -2,8 +2,7 @@
 
 Phase 1 accepts source text only. A path, file, or script name is refused
 before this module runs. The interpreter is a new isolated process, not an
-in-process call. A fixed bootstrap reads the source from stdin and runs it as
-``__main__``. Cancel kills that process group. This module does not read host
+in-process call. Cancel kills that process group. This module does not read host
 or data-source credentials.
 """
 

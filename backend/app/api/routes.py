@@ -344,7 +344,6 @@ def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(
 
 @router.get("/dags/{dag_id}/draft")
 def get_dag_draft(dag_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
-    """The saved canvas draft, or null, and the absolute workdir root for bash and python."""
     require(request, "write_tasks")
     dag = session.get(Dag, dag_id)
     if dag is None:

@@ -79,7 +79,6 @@ class Settings(BaseSettings):
         return self.database_url
 
     def operator_workdir_path(self) -> Path:
-        """The real path of the workdir root. Callers create it."""
         root = Path(self.operator_workdir_root)
         if not root.is_absolute():
             root = BACKEND_ROOT / root
