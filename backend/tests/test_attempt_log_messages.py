@@ -173,6 +173,7 @@ def test_sql_result_singular_select(tmp_path):
 def test_bash_success_and_nonzero_use_the_skeleton(tmp_path):
     success = tmp_path / "bash-ok.log"
     outcome = run_bash(
+        cwd=str(tmp_path),
         command="echo hello",
         log_path=success,
         cancel=_Cancel(),  # type: ignore[arg-type]
@@ -187,6 +188,7 @@ def test_bash_success_and_nonzero_use_the_skeleton(tmp_path):
 
     failed = tmp_path / "bash-fail.log"
     outcome = run_bash(
+        cwd=str(tmp_path),
         command="echo nope >&2; exit 3",
         log_path=failed,
         cancel=_Cancel(),  # type: ignore[arg-type]
@@ -205,6 +207,7 @@ def test_bash_truncates_the_command_and_rejects_a_missing_command(tmp_path):
     shown = truncate_log_text(long_command)
     path = tmp_path / "bash-long.log"
     outcome = run_bash(
+        cwd=str(tmp_path),
         command=long_command,
         log_path=path,
         cancel=_Cancel(),  # type: ignore[arg-type]
@@ -218,6 +221,7 @@ def test_bash_truncates_the_command_and_rejects_a_missing_command(tmp_path):
 
     spaced = tmp_path / "bash-space.log"
     outcome = run_bash(
+        cwd=str(tmp_path),
         command="echo\thello\ntrue",
         log_path=spaced,
         cancel=_Cancel(),  # type: ignore[arg-type]
@@ -229,6 +233,7 @@ def test_bash_truncates_the_command_and_rejects_a_missing_command(tmp_path):
 
     missing = tmp_path / "bash-missing.log"
     outcome = run_bash(
+        cwd=str(tmp_path),
         command="   ",
         log_path=missing,
         cancel=_Cancel(),  # type: ignore[arg-type]
