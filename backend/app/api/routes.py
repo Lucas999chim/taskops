@@ -83,6 +83,9 @@ from app.schemas import (
     RoleMappingCreate,
     ScheduleWrite,
     TriggerCreate,
+    PythonSyntaxHint,
+    PythonSyntaxIn,
+    PythonSyntaxOut,
 )
 from app.services.audit_log import append_audit
 from app.services.audit_purge import delete_audit_rows
@@ -95,6 +98,7 @@ from app.services.design_lock import claim as claim_lease
 from app.services.design_lock import release as release_lease
 from app.services.lifecycle import load_attempts, transition_run
 from app.services.logs import attempt_log_file, read_log_slice
+from app.services.operators.python import check_python_syntax
 from app.services.xcom import read_xcom
 from app.services.secrets import encrypt_secret
 from app.services.sql_driver import UnsupportedSqlDriver, validate_saved_driver
@@ -251,6 +255,15 @@ def scheduler_tick(request: Request) -> dict:
     """Queue formal runs that are due. A repeated call does not duplicate a fire."""
     require(request, "write_tasks")
     return tick_schedules()
+
+
+@router.post("/python-syntax")
+def python_syntax(body: PythonSyntaxIn, request: Request) -> PythonSyntaxOut:
+    require(request, "read_tasks")
+    found = check_python_syntax(body.source)
+    if found is None:
+        return PythonSyntaxOut(hint=None)
+    return PythonSyntaxOut(hint=PythonSyntaxHint(line=found.line, message=found.message))
 
 
 @router.patch("/dags/{dag_id}")
