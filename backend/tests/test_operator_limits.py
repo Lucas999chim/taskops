@@ -215,6 +215,35 @@ def test_python_sees_only_the_allowlisted_environment(client, tmp_path):
     assert "planted" not in _messages(log)
 
 
+def test_output_past_the_log_cap_is_dropped_and_the_attempt_still_succeeds(client, monkeypatch):
+    cap = 4096
+    _limit(monkeypatch, "OPERATOR_LOG_MAX_BYTES", str(cap))
+    attempt, log = _run_one(
+        client,
+        "flood",
+        _node("python", "for n in range(5000):\n    print(f'line-{n}', 'x' * 80)\n"),
+    )
+    messages = _messages(log)
+    assert attempt["status"] == "success"
+    assert messages.count("Log truncated; further output dropped.") == 1
+    assert "python exited with code 0: inline interpreter" in messages
+    assert not any(message.startswith("line-4999") for message in messages)
+    assert len(log.encode("utf-8")) < cap + 1024
+
+
+def test_a_timeout_after_a_flood_still_writes_its_result_line(client, monkeypatch):
+    _limit(monkeypatch, "OPERATOR_LOG_MAX_BYTES", "4096")
+    attempt, log = _run_one(
+        client,
+        "flood-then-spin",
+        _node("bash", "yes flood | head -n 20000; sleep 30", timeout_seconds=1),
+    )
+    messages = _messages(log)
+    assert attempt["status"] == "failed"
+    assert messages.count("Log truncated; further output dropped.") == 1
+    assert messages[-1] == "bash failed: timeout; process group killed"
+
+
 @pytest.mark.parametrize("operator", ["python", "bash"])
 def test_keep_off_runs_in_a_temp_folder_under_the_root_and_removes_it(client, operator):
     root = get_settings().operator_workdir_path()
