@@ -4,8 +4,6 @@ Phase 1 accepts source text only. A path, file, or script name is refused
 before this module runs. The interpreter is a new isolated process, not an
 in-process call. Cancel kills that process group. This module does not read host
 or data-source credentials.
-
-`check_python_syntax` compiles a copy in this process and does not execute it.
 """
 
 from __future__ import annotations
@@ -151,7 +149,6 @@ def _mask_copy(source: str) -> str:
 
 
 def check_python_syntax(source: str) -> PythonSyntax | None:
-    """None means show no hint. The masked copy is local and is not returned."""
     if source == "":
         return None
     masked = _mask_copy(source)

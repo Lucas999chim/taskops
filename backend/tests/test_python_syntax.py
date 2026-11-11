@@ -1,5 +1,3 @@
-"""Python syntax hints and the placeholder pattern shared with the editor."""
-
 from __future__ import annotations
 
 import re

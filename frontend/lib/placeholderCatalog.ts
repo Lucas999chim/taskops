@@ -12,7 +12,6 @@ export type PlaceholderCatalog = {
   readonly entries: readonly PlaceholderEntry[];
 };
 
-// `value` is omitted so this function cannot copy a variable, a default, or a secret.
 export type PlaceholderGraph = {
   nodeId: string;
   nodes: readonly {
