@@ -141,7 +141,6 @@ class PlaceholderSpan(NamedTuple):
 
 
 def placeholder_spans(source: str) -> tuple[PlaceholderSpan, ...]:
-    """Ranges ``_PLACEHOLDER`` matches, in order, without overlap."""
     return tuple(PlaceholderSpan(match.start(), match.end()) for match in _PLACEHOLDER.finditer(source))
 
 
