@@ -23,7 +23,7 @@ from __future__ import annotations
 import os
 import re
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,6 +37,9 @@ LOG_READ_LIMIT = 65536
 LogLevel = Literal["DEBUG", "INFO", "WARN", "ERROR"]
 _LEVELS: tuple[LogLevel, ...] = ("DEBUG", "INFO", "WARN", "ERROR")
 _WRITE_LOCK = threading.Lock()
+_REDACT_LOCK = threading.Lock()
+_REDACT: dict[int, frozenset[str]] = {}
+_REDACT_MIN = 4
 # Flush a child line that never sees a newline so one huge write cannot grow
 # without bound. The cut is on a UTF-8 boundary.
 _MAX_PENDING = 1_048_576
@@ -112,6 +115,48 @@ def log_message(line: str) -> str:
     return match.group("message")
 
 
+@contextmanager
+def redacting(values: Iterable[str]) -> Iterator[None]:
+    token = object()
+    key = id(token)
+    chosen = frozenset(value for value in values if value)
+    with _REDACT_LOCK:
+        _REDACT[key] = chosen
+    try:
+        yield
+    finally:
+        with _REDACT_LOCK:
+            _REDACT.pop(key, None)
+
+
+def redact(text: str) -> str:
+    with _REDACT_LOCK:
+        secrets = {value for values in _REDACT.values() for value in values}
+    if not secrets or text == "":
+        return text
+    ordered = sorted((value for value in secrets if len(value) >= _REDACT_MIN), key=len, reverse=True)
+    for secret in ordered:
+        text = text.replace(secret, "***")
+    short = {value for value in secrets if len(value) < _REDACT_MIN}
+    if not short:
+        return text
+    lines: list[str] = []
+    for line in text.splitlines(keepends=True):
+        body = line
+        ending = ""
+        if body.endswith("\r\n"):
+            ending = "\r\n"
+            body = body[:-2]
+        elif body.endswith("\n") or body.endswith("\r"):
+            ending = body[-1]
+            body = body[:-1]
+        if body.strip() in short:
+            lines.append("***" + ending)
+        else:
+            lines.append(line)
+    return "".join(lines)
+
+
 def append_log(path: Path, text: str, *, level: LogLevel = "INFO") -> None:
     """Append ``text`` as prefixed lines.
 
@@ -126,6 +171,7 @@ def append_log(path: Path, text: str, *, level: LogLevel = "INFO") -> None:
         if text == "":
             path.open("a", encoding="utf-8").close()
             return
+        text = redact(text)
         stamp = log_timestamp()
         payload = "".join(f"[{stamp}] {level} - {line}\n" for line in text.splitlines())
         with path.open("a", encoding="utf-8") as handle:

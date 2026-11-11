@@ -3,6 +3,7 @@
 import { Button, Input, InputNumber, Select, Switch, Typography } from "antd";
 import { useState, type ReactNode } from "react";
 import { OperatorHelp, PassOutputHelp } from "@/components/OperatorHelp";
+import { InputFieldsTable, VariablesTable } from "@/components/RunInputsEditor";
 import {
   BRANCH_OPS,
   formatEnv,
@@ -15,11 +16,13 @@ import {
 } from "@/lib/dagDefinition";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
 import { passOutputHelp } from "@/lib/operatorHelp";
+import type { InputField, TaskVariable } from "@/lib/runInputs";
 
 export function OperatorConfigForm({
   node,
   nodes,
   onChange,
+  onInputs,
   onDisplayName,
   onDescription,
   onDelete,
@@ -28,10 +31,13 @@ export function OperatorConfigForm({
   trying = false,
   tryHint,
   readOnly = false,
+  variables,
+  onVariables,
 }: {
   node: OperatorFlowNode;
   nodes: OperatorFlowNode[];
   onChange: (config: OperatorConfig, passOutput: boolean) => void;
+  onInputs: (inputs: InputField[]) => void;
   onDisplayName: (displayName: string) => void;
   onDescription: (description: string) => void;
   onDelete: () => void;
@@ -40,6 +46,8 @@ export function OperatorConfigForm({
   trying?: boolean;
   tryHint?: string;
   readOnly?: boolean;
+  variables?: TaskVariable[];
+  onVariables?: (variables: TaskVariable[]) => void;
 }) {
   const [envText, setEnvText] = useState(() => formatEnv(node.data.config.env));
 
@@ -53,6 +61,7 @@ export function OperatorConfigForm({
         node={node}
         nodes={nodes}
         onChange={onChange}
+        onInputs={onInputs}
         onDisplayName={onDisplayName}
         onDescription={onDescription}
         onDelete={onDelete}
@@ -72,8 +81,12 @@ export function OperatorConfigForm({
         <Fields readOnly={readOnly}>
           <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
           <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
+          <OperatorHelp operator={node.data.operator} />
+          <InputFieldsTable fields={node.data.inputs ?? []} onChange={onInputs} readOnly={readOnly} />
+          {onVariables ? (
+            <VariablesTable variables={variables ?? []} onChange={onVariables} readOnly={readOnly} />
+          ) : null}
         </Fields>
-        <OperatorHelp operator={node.data.operator} />
       </div>
     );
   }
@@ -199,6 +212,7 @@ export function OperatorConfigForm({
           </div>
         ) : null}
         <PassOutputHelp operator={node.data.operator} />
+        <InputFieldsTable fields={node.data.inputs ?? []} onChange={onInputs} readOnly={readOnly} />
       </Fields>
     </div>
   );
@@ -208,6 +222,7 @@ function BranchConfig({
   node,
   nodes,
   onChange,
+  onInputs,
   onDisplayName,
   onDescription,
   onDelete,
@@ -220,6 +235,7 @@ function BranchConfig({
   node: OperatorFlowNode;
   nodes: OperatorFlowNode[];
   onChange: (config: OperatorConfig, passOutput: boolean) => void;
+  onInputs: (inputs: InputField[]) => void;
   onDisplayName: (displayName: string) => void;
   onDescription: (description: string) => void;
   onDelete: () => void;
@@ -295,6 +311,7 @@ function BranchConfig({
           />
           <div style={{ marginTop: 8 }}>{rightControl(kind, config, patch)}</div>
         </Field>
+        <InputFieldsTable fields={node.data.inputs ?? []} onChange={onInputs} readOnly={readOnly} />
       </Fields>
     </div>
   );

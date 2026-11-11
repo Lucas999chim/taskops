@@ -11,13 +11,21 @@ import { DesignLeaseBanner, useDesignLease } from "@/components/DesignLease";
 import { DesignLeaveGuard } from "@/components/DesignLeaveGuard";
 import { Forbidden } from "@/components/Forbidden";
 import { OperatorConfigForm } from "@/components/OperatorConfigForm";
+import { useRunInputsModal } from "@/components/RunInputsForm";
 import { FollowUp } from "@/components/FollowUp";
 import { useLeaveGuard } from "@/components/LeaveGuard";
 import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionGate";
 import { designLockRejection } from "@/lib/designLease";
 import { canConfigure } from "@/lib/session";
-import { OPERATORS, operatorLabel, type OperatorConfig, type OperatorName } from "@/lib/dagDefinition";
+import {
+  OPERATORS,
+  operatorLabel,
+  serializeDefinition,
+  type OperatorConfig,
+  type OperatorName,
+} from "@/lib/dagDefinition";
+import { startFields, type InputField, type TaskVariable } from "@/lib/runInputs";
 import {
   canvasSignature,
   definitionFromFlow,
@@ -65,8 +73,10 @@ export function DesignView({ dagId }: { dagId: string }) {
   }, [versionChoice]);
   const [nodes, setNodes, onNodesChange] = useNodesState<OperatorFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-  const [savedSignature, setSavedSignature] = useState(() => canvasSignature([], []));
-  const [draftSignature, setDraftSignature] = useState(() => canvasSignature([], []));
+  const [variables, setVariables] = useState<TaskVariable[]>([]);
+  const [savedSignature, setSavedSignature] = useState(() => canvasSignature([], [], []));
+  const [draftSignature, setDraftSignature] = useState(() => canvasSignature([], [], []));
+  const { runWithInputs, modal: inputsModal } = useRunInputsModal();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
@@ -85,9 +95,10 @@ export function DesignView({ dagId }: { dagId: string }) {
 
   const applyDefinition = useCallback((definition: unknown) => {
     const flow = flowFromDefinition(definition);
-    setSavedSignature(canvasSignature(flow.nodes, flow.edges));
+    setSavedSignature(canvasSignature(flow.nodes, flow.edges, flow.variables));
     setNodes(flow.nodes);
     setEdges(flow.edges);
+    setVariables(flow.variables);
     setSelectedId(null);
     setFitToken((value) => value + 1);
   }, [setEdges, setNodes]);
@@ -133,7 +144,7 @@ export function DesignView({ dagId }: { dagId: string }) {
         setVersionChoice(CANVAS_VERSION);
         applyDefinition(draft);
       } else {
-        setDraftSignature(canvasSignature([], []));
+        setDraftSignature(canvasSignature([], [], []));
         setVersionChoice(latest ? latest.id : CANVAS_VERSION);
         applyDefinition(latest?.definition);
       }
@@ -228,6 +239,20 @@ export function DesignView({ dagId }: { dagId: string }) {
     );
   }
 
+  function updateInputs(inputs: InputField[]) {
+    if (editingBlocked() || !selectedId) return;
+    setNodes((current) =>
+      current.map((node) =>
+        node.id === selectedId ? { ...node, data: { ...node.data, inputs } } : node,
+      ),
+    );
+  }
+
+  function updateVariables(next: TaskVariable[]) {
+    if (editingBlocked()) return;
+    setVariables(next);
+  }
+
   function updateDescription(description: string) {
     if (editingBlocked() || !selectedId) return;
     setNodes((current) =>
@@ -265,6 +290,7 @@ export function DesignView({ dagId }: { dagId: string }) {
         passOutput: source.data.passOutput,
         displayName: source.data.displayName,
         description: source.data.description,
+        inputs: (source.data.inputs ?? []).map((field) => structuredClone(field)),
       },
     };
     setNodes((current) => [...current, node]);
@@ -280,37 +306,34 @@ export function DesignView({ dagId }: { dagId: string }) {
       return;
     }
     if (onCanvas) {
-      const problem = publishError(nodes, edges);
+      const problem = publishError(nodes, edges, variables);
       if (problem) {
         message.error(problem);
         return;
       }
     }
-    setDebugging(true);
+    const definition = serializeDefinition(definitionFromFlow(nodes, edges, variables));
     try {
-      const payload = onCanvas
-        ? { definition: definitionFromFlow(nodes, edges) }
-        : { dag_version_id: targetId };
-      const response = await apiFetch(`/dags/${dagId}/debug`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
+      await runWithInputs({
+        fields: startFields(definitionFromFlow(nodes, edges, variables)),
+        okText: "Debug",
+        submit: (inputs) => {
+          setDebugging(true);
+          const payload = onCanvas ? { definition, inputs } : { dag_version_id: targetId, inputs };
+          return apiFetch(`/dags/${dagId}/debug`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(payload),
+          }).finally(() => setDebugging(false));
+        },
+        onAccepted: (run) => {
+          if (run.id !== null) setWatched({ dagId, runId: run.id });
+          announceRun(message, "Debug run", run.id);
+        },
+        onError: (body, status) => message.error(explain(body, status)),
       });
-      const body: unknown = await response.json().catch(() => null);
-      if (!response.ok) {
-        message.error(explain(body, response.status));
-        return;
-      }
-      const runId =
-        body && typeof body === "object" && "id" in body && typeof body.id === "number"
-          ? body.id
-          : null;
-      if (runId !== null) setWatched({ dagId, runId });
-      announceRun(message, "Debug run", runId);
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
-    } finally {
-      setDebugging(false);
     }
   }
 
@@ -322,37 +345,34 @@ export function DesignView({ dagId }: { dagId: string }) {
       return;
     }
     if (onCanvas) {
-      const problem = publishError(nodes, edges);
+      const problem = publishError(nodes, edges, variables);
       if (problem) {
         message.error(problem);
         return;
       }
     }
-    setDrying(true);
+    const definition = serializeDefinition(definitionFromFlow(nodes, edges, variables));
     try {
-      const payload = onCanvas
-        ? { definition: definitionFromFlow(nodes, edges) }
-        : { dag_version_id: targetId };
-      const response = await apiFetch(`/dags/${dagId}/dry-run`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
+      await runWithInputs({
+        fields: startFields(definitionFromFlow(nodes, edges, variables)),
+        okText: "Dry run",
+        submit: (inputs) => {
+          setDrying(true);
+          const payload = onCanvas ? { definition, inputs } : { dag_version_id: targetId, inputs };
+          return apiFetch(`/dags/${dagId}/dry-run`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(payload),
+          }).finally(() => setDrying(false));
+        },
+        onAccepted: (run) => {
+          if (run.id !== null) setWatched({ dagId, runId: run.id });
+          announceRun(message, "Dry run", run.id, "Operators were not executed.");
+        },
+        onError: (body, status) => message.error(explain(body, status)),
       });
-      const body: unknown = await response.json().catch(() => null);
-      if (!response.ok) {
-        message.error(explain(body, response.status));
-        return;
-      }
-      const runId =
-        body && typeof body === "object" && "id" in body && typeof body.id === "number"
-          ? body.id
-          : null;
-      if (runId !== null) setWatched({ dagId, runId });
-      announceRun(message, "Dry run", runId, "Operators were not executed.");
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
-    } finally {
-      setDrying(false);
     }
   }
 
@@ -370,37 +390,36 @@ export function DesignView({ dagId }: { dagId: string }) {
       return;
     }
     if (onCanvas) {
-      const problem = publishError([node], []);
+      const problem = publishError([node], [], variables);
       if (problem) {
         message.error(problem);
         return;
       }
     }
-    setTrying(true);
+    const definition = serializeDefinition(definitionFromFlow(nodes, edges, variables));
     try {
-      const payload = onCanvas
-        ? { node_id: node.id, definition: definitionFromFlow(nodes, edges) }
-        : { node_id: node.id, dag_version_id: targetId };
-      const response = await apiFetch(`/dags/${dagId}/try-run`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
+      await runWithInputs({
+        fields: node.data.inputs ?? [],
+        okText: "Try run",
+        submit: (inputs) => {
+          setTrying(true);
+          const payload = onCanvas
+            ? { node_id: node.id, definition, inputs }
+            : { node_id: node.id, dag_version_id: targetId, inputs };
+          return apiFetch(`/dags/${dagId}/try-run`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(payload),
+          }).finally(() => setTrying(false));
+        },
+        onAccepted: (run) => {
+          if (run.id !== null) setWatched({ dagId, runId: run.id });
+          announceRun(message, "Try run", run.id);
+        },
+        onError: (body, status) => message.error(explain(body, status)),
       });
-      const body: unknown = await response.json().catch(() => null);
-      if (!response.ok) {
-        message.error(explain(body, response.status));
-        return;
-      }
-      const runId =
-        body && typeof body === "object" && "id" in body && typeof body.id === "number"
-          ? body.id
-          : null;
-      if (runId !== null) setWatched({ dagId, runId });
-      announceRun(message, "Try run", runId);
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
-    } finally {
-      setTrying(false);
     }
   }
 
@@ -446,7 +465,7 @@ export function DesignView({ dagId }: { dagId: string }) {
     if (editingBlocked()) return;
     setSavingDraft(true);
     try {
-      const definition = definitionFromFlow(nodes, edges);
+      const definition = serializeDefinition(definitionFromFlow(nodes, edges, variables));
       const response = await lease.fetch(`/dags/${dagId}/draft`, {
         method: "PUT",
         headers: { "content-type": "application/json" },
@@ -457,7 +476,7 @@ export function DesignView({ dagId }: { dagId: string }) {
         message.error(explain(body, response.status));
         return;
       }
-      const signature = canvasSignature(nodes, edges);
+      const signature = canvasSignature(nodes, edges, variables);
       setSavedSignature(signature);
       setDraftSignature(signature);
       setVersionChoice(CANVAS_VERSION);
@@ -471,14 +490,14 @@ export function DesignView({ dagId }: { dagId: string }) {
 
   async function publish(): Promise<boolean> {
     if (viewingArchived()) return false;
-    const problem = publishError(nodes, edges);
+    const problem = publishError(nodes, edges, variables);
     if (problem) {
       message.error(problem);
       return false;
     }
     setPublishing(true);
     try {
-      const definition = definitionFromFlow(nodes, edges);
+      const definition = serializeDefinition(definitionFromFlow(nodes, edges, variables));
       const response = await lease.fetch(`/dags/${dagId}/versions`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -505,7 +524,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   const selected = nodes.find((node) => node.id === selectedId) ?? null;
-  const dirty = canvasSignature(nodes, edges) !== savedSignature;
+  const dirty = canvasSignature(nodes, edges, variables) !== savedSignature;
   if (dirty && versionChoice !== CANVAS_VERSION) {
     setVersionChoice(CANVAS_VERSION);
   }
@@ -547,6 +566,7 @@ export function DesignView({ dagId }: { dagId: string }) {
         minHeight: 560,
       }}
     >
+      {inputsModal}
       <DesignLeaveGuard
         dagId={dagId}
         dirty={dirty}
@@ -737,7 +757,10 @@ export function DesignView({ dagId }: { dagId: string }) {
               node={selected}
               nodes={nodes}
               onChange={updateSelected}
+              onInputs={updateInputs}
               onDisplayName={updateDisplayName}
+              variables={variables}
+              onVariables={updateVariables}
               onDescription={updateDescription}
               onDelete={deleteSelected}
               onCopy={selected.data.operator === "start" ? undefined : copySelected}
@@ -793,7 +816,7 @@ function designDescription(
 
 function signatureOf(definition: unknown): string {
   const flow = flowFromDefinition(definition);
-  return canvasSignature(flow.nodes, flow.edges);
+  return canvasSignature(flow.nodes, flow.edges, flow.variables);
 }
 
 function runsCurrentCanvas(dirty: boolean, versionChoice: VersionChoice): boolean {

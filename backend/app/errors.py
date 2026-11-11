@@ -174,3 +174,40 @@ class InvalidTransition(Exception):
         self.target = target
         self.lost_update = lost_update
         super().__init__(f"cannot transition {current.value} -> {target.value}")
+
+
+ErrorCode = Literal[
+    "not_an_object",
+    "unknown",
+    "required",
+    "type",
+    "too_long",
+    "too_many_items",
+    "too_large",
+    "bad_file",
+]
+
+
+@dataclass(frozen=True)
+class FieldError:
+    field: str | None
+    code: ErrorCode
+    message: str
+
+    def as_dict(self) -> dict[str, str | None]:
+        return {"field": self.field, "code": self.code, "message": self.message}
+
+
+class InputsRejected(Exception):
+    def __init__(self, errors: list[FieldError]) -> None:
+        if not errors:
+            raise ValueError("inputs rejected needs a field error")
+        self.errors = errors
+        super().__init__("inputs rejected")
+
+
+class InputSchemaInvalid(Exception):
+    def __init__(self, where: str, reason: str) -> None:
+        self.where = where
+        self.reason = reason
+        super().__init__(f"{where}: {reason}")
