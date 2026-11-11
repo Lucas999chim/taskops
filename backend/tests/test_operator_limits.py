@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import resource
+import socket
 import threading
 import time
 from pathlib import Path
@@ -190,6 +191,34 @@ def test_cancel_of_a_python_sleep_stays_cancelled(client):
     assert "cancelled python" in log
     assert "timeout; process group killed" not in log
     assert "resource limit exceeded" not in log
+
+
+def test_python_can_connect_to_a_local_socket(client):
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+    try:
+        attempt, log = _run_one(
+            client,
+            "socket",
+            _node(
+                "python",
+                "import socket\n"
+                f"s = socket.create_connection(('127.0.0.1', {port}), timeout=5)\n"
+                "s.sendall(b'ok')\n"
+                "s.close()\n",
+            ),
+        )
+        conn, _addr = server.accept()
+        try:
+            data = conn.recv(8)
+        finally:
+            conn.close()
+    finally:
+        server.close()
+    assert data == b"ok"
+    assert attempt["status"] == "success", log
 
 
 def test_python_sees_only_the_allowlisted_environment(client, tmp_path):
