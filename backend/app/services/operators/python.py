@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 
 from app.services.cancel_watch import CancelWatch
@@ -27,6 +28,7 @@ from app.services.operators.process_group import (
     wait_process_group,
 )
 from app.services.operators.types import OperatorOutcome
+from app.services.xcom import placeholder_spans
 
 # CPython exits 1 on MemoryError, EMFILE, and EFBIG rather than dying from a
 # signal, so the child reports those through a private pipe.
@@ -119,3 +121,40 @@ def _feed(process: subprocess.Popen[bytes], payload: bytes) -> None:
             pass
 
     threading.Thread(target=_write, name="python-stdin", daemon=True).start()
+
+
+_COMPILE_ATOM = "None"
+
+
+@dataclass(frozen=True)
+class PythonSyntax:
+    line: int
+    message: str
+
+
+def _mask_expression(match_text: str) -> str:
+    breaks = "\n" * match_text.count("\n")
+    return f"({breaks}{_COMPILE_ATOM})"
+
+
+def _mask_copy(source: str) -> str:
+    parts: list[str] = []
+    cursor = 0
+    for span in placeholder_spans(source):
+        parts.append(source[cursor : span.start])
+        parts.append(_mask_expression(source[span.start : span.end]))
+        cursor = span.end
+    parts.append(source[cursor:])
+    return "".join(parts)
+
+
+def check_python_syntax(source: str) -> PythonSyntax | None:
+    if source == "":
+        return None
+    masked = _mask_copy(source)
+    try:
+        compile(masked, "<stdin>", "exec")
+    except SyntaxError as err:
+        detail = err.msg or "invalid syntax"
+        return PythonSyntax(line=err.lineno or 1, message=f"{type(err).__name__}: {detail}")
+    return None

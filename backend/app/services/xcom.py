@@ -15,7 +15,7 @@ import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Never
+from typing import Literal, NamedTuple, Never
 
 from app.services.logs import log_message
 
@@ -133,6 +133,15 @@ def _collect_xcom(text: str) -> dict[str, object]:
             if len(pushed) > _MAX_KEYS:
                 raise XcomError("xcom has too many keys")
     return pushed
+
+
+class PlaceholderSpan(NamedTuple):
+    start: int
+    end: int
+
+
+def placeholder_spans(source: str) -> tuple[PlaceholderSpan, ...]:
+    return tuple(PlaceholderSpan(match.start(), match.end()) for match in _PLACEHOLDER.finditer(source))
 
 
 def check_templates(config: dict, *, parents: set[str], scope: TemplateScope) -> None:
