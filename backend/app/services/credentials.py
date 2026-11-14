@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from app.models.data_source import DataSource
 from app.models.host import Host
 from app.models.http_connection import HttpConnection
-from app.services.http_call import HttpCall, build_call, require_base_url
+from app.services.http_call import HttpBaseInvalid, HttpCall, HttpCallError, build_call, require_base_url
 from app.services.connection_extra import (
     SshOptions,
     resolve_ssh_options,

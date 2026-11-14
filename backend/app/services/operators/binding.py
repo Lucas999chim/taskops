@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from app.database import get_session_factory
 from app.services.connection_refs import GateTarget
-from app.services.credentials import find_data_source, find_host
+from app.services.credentials import find_data_source, find_host, find_http_connection
 from app.services.operators.types import OperatorOutcome
 from app.services.xcom import ExpandSite, TemplateScope
 
@@ -88,6 +88,19 @@ class HostSeat(Seat):
             if row is None:
                 return None
             return GateTarget(kind="host", connection_id=row.id, name=row.name)
+
+
+@dataclass(frozen=True)
+class HttpSeat(Seat):
+    def resolve(self, config: Mapping[str, object]) -> GateTarget | None:
+        ref = _connection_ref(config, "http_connection")
+        if ref is None:
+            return None
+        with get_session_factory()() as session:
+            row = find_http_connection(session, ref)
+            if row is None:
+                return None
+            return GateTarget(kind="http_connection", connection_id=row.id, name=row.name)
 
 
 @dataclass(frozen=True)
