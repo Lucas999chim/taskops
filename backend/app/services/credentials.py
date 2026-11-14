@@ -1,4 +1,4 @@
-"""Open a SQL connection or an ssh launch from a stored credential.
+"""Open a SQL connection, an ssh launch, or an HTTP call from a stored credential.
 
 The plaintext password or private key exists only inside this module, long
 enough to open the connection or write a temp file. Callers receive a DB-API
@@ -22,6 +22,8 @@ from sqlalchemy.orm import Session
 
 from app.models.data_source import DataSource
 from app.models.host import Host
+from app.models.http_connection import HttpConnection
+from app.services.http_call import HttpCall, build_call, require_base_url
 from app.services.connection_extra import (
     SshOptions,
     resolve_ssh_options,
@@ -343,3 +345,66 @@ def _load_host(session: Session, ref: str | int) -> Host | None:
 
 def _shell_quote(path: Path) -> str:
     return "'" + str(path).replace("'", "'\\''") + "'"
+
+
+class HttpConnectionNotFound(Exception):
+    def __init__(self, ref: str) -> None:
+        self.ref = ref
+        super().__init__("http connection not found")
+
+
+class HttpAuthIncomplete(Exception):
+    """A username is stored and the password is not."""
+
+
+def open_http(session: Session, ref: str | int) -> HttpCall:
+    """Decrypt the HTTP password, if one is stored, and return a call.
+
+    Username and password: Basic. Password only: Bearer. Neither: no
+    Authorization header. The plaintext is not returned.
+    """
+    row = _load_http(session, ref)
+    if row is None or not row.base_url:
+        raise HttpConnectionNotFound(str(ref))
+    require_base_url(row.base_url)
+    username = _blank_as_none(row.username)
+    password = decrypt_secret(row.password_ciphertext) if row.password_ciphertext else None
+    if password == "":
+        password = None
+    try:
+        if username is not None and password is None:
+            raise HttpAuthIncomplete
+        return build_call(base_url=row.base_url, username=username, password=password)
+    finally:
+        password = None
+
+
+def find_http_connection(session: Session, ref: str | int) -> HttpConnection | None:
+    """Name or id, same order as ``find_host``. Does not decrypt."""
+    return _load_http(session, ref)
+
+
+def resolve_http_connection(session: Session, ref: str | int) -> None:
+    """Prove the row exists, the base URL is http(s), and a password decrypts.
+
+    Does not open a socket. The call is closed immediately, which discards the
+    plaintext. Decryption stays in ``open_http``.
+    """
+    call = open_http(session, ref)
+    call.close()
+
+
+def _load_http(session: Session, ref: str | int) -> HttpConnection | None:
+    if isinstance(ref, int) or (isinstance(ref, str) and ref.isdigit()):
+        by_id = session.get(HttpConnection, int(ref))
+        if by_id is not None:
+            return by_id
+    name = str(ref)
+    return session.scalar(select(HttpConnection).where(HttpConnection.name == name).limit(1))
+
+
+def _blank_as_none(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
