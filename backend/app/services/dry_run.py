@@ -12,7 +12,7 @@ from pathlib import Path
 from app.services.graph import START_OPERATOR
 from app.services.logs import append_log
 from app.services.operators.binding import CheckEnv
-from app.services.operators.catalog import check_operator
+from app.services.operators.catalog import check_operator, expand_sites
 from app.services.operators.types import OperatorOutcome
 from app.services.xcom import TemplateError, TemplateScope, check_templates
 
@@ -46,7 +46,7 @@ def check_node(
         return OperatorOutcome("success", "")
     config = node.get("config") if isinstance(node.get("config"), dict) else {}
     try:
-        check_templates(config, parents=parents, scope=scope)
+        check_templates(config, sites=expand_sites(operator), parents=parents, scope=scope)
     except TemplateError as exc:
         return _fail(log_path, exc.reason)
     reason = check_operator(

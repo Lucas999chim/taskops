@@ -56,7 +56,7 @@ from app.services.lifecycle import (
 from app.services.logs import append_log, attempt_log_file
 from app.services.run_inputs import open_scope
 from app.services.operators.binding import AttemptCtx
-from app.services.operators.catalog import run_operator
+from app.services.operators.catalog import expand_sites, run_operator
 from app.services.operators.log_text import (
     connection_seat_line,
     connection_waiting_line,
@@ -377,8 +377,9 @@ def _run_node(
         append_log(log_path, "pass_output_to_downstream is false", level="INFO")
     raw = dict(config)
     try:
-        config = render_templates(raw, parents=parents, xcom=xcom, scope=scope)
-        visible = render_templates(raw, parents=parents, xcom=xcom, scope=scope.for_log())
+        sites = expand_sites(operator)
+        config = render_templates(raw, sites=sites, parents=parents, xcom=xcom, scope=scope)
+        visible = render_templates(raw, sites=sites, parents=parents, xcom=xcom, scope=scope.for_log())
     except TemplateError as exc:
         return refused(log_path, operator, exc.reason)
     append_log(log_path, f"operator {operator} node {item.node_id}", level="INFO")

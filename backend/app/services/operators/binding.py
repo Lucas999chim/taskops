@@ -5,26 +5,16 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from app.database import get_session_factory
 from app.services.connection_refs import GateTarget
 from app.services.credentials import find_data_source, find_host
 from app.services.operators.types import OperatorOutcome
+from app.services.xcom import ExpandSite, TemplateScope
 
 if TYPE_CHECKING:
     from app.services.cancel_watch import CancelWatch
-    from app.services.xcom import TemplateScope
-
-Quote = Literal["command", "code", "sql", "plain"]
-
-
-@dataclass(frozen=True)
-class ExpandSite:
-    """One allow-listed string. A path step of ``*`` means each list element."""
-
-    path: tuple[str, ...]
-    quote: Quote
 
 
 @dataclass(frozen=True)
