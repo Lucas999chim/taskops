@@ -15,20 +15,13 @@ from app.models.connection_slot import SLOT_HELD, SLOT_WAITING, ConnectionSlot
 from app.models.data_source import DataSource
 from app.models.host import Host
 from app.models.run import Run, RunStatus
-from app.services.connection_refs import ConnectionKind
-from app.services.credentials import find_data_source, find_host
+from app.services.connection_refs import ConnectionKind, GateTarget
 from app.services.lifecycle import utcnow
+from app.services.operators.catalog import BINDINGS
 from app.services.operators.log_text import connection_wait_message
 
 GATE_POLL_SECONDS = 1.0
 _ACTIVE_WINDOW = timedelta(seconds=3 * GATE_POLL_SECONDS)
-
-
-@dataclass(frozen=True)
-class GateTarget:
-    kind: ConnectionKind
-    connection_id: int
-    name: str
 
 
 @dataclass(frozen=True)
@@ -67,26 +60,14 @@ class ConnectionWait:
 def target_for(node: dict, *, dry_run: bool) -> GateTarget | None:
     if dry_run:
         return None
-    config = node.get("config") if isinstance(node.get("config"), dict) else {}
-    match node.get("operator"):
-        case "sql_execute":
-            kind: ConnectionKind = "data_source"
-            ref = config.get("data_source")
-        case "ssh":
-            command = config.get("command")
-            if not isinstance(command, str) or command.strip() == "":
-                return None
-            kind = "host"
-            ref = config.get("host")
-        case _:
-            return None
-    if isinstance(ref, bool) or not isinstance(ref, (str, int)):
+    operator = node.get("operator")
+    if not isinstance(operator, str):
         return None
-    with get_session_factory()() as session:
-        row = find_data_source(session, ref) if kind == "data_source" else find_host(session, ref)
-        if row is None:
-            return None
-        return GateTarget(kind=kind, connection_id=row.id, name=row.name)
+    binding = BINDINGS.get(operator)
+    if binding is None or binding.seat is None:
+        return None
+    config = node.get("config") if isinstance(node.get("config"), dict) else {}
+    return binding.seat.resolve(config)
 
 
 class RunGate:

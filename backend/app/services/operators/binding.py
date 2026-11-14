@@ -1,0 +1,121 @@
+"""Types shared by the operator catalog. No secrets."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal
+
+from app.database import get_session_factory
+from app.services.connection_refs import GateTarget
+from app.services.credentials import find_data_source, find_host
+from app.services.operators.types import OperatorOutcome
+
+if TYPE_CHECKING:
+    from app.services.cancel_watch import CancelWatch
+    from app.services.xcom import TemplateScope
+
+Quote = Literal["command", "code", "sql", "plain"]
+
+
+@dataclass(frozen=True)
+class ExpandSite:
+    """One allow-listed string. A path step of ``*`` means each list element."""
+
+    path: tuple[str, ...]
+    quote: Quote
+
+
+@dataclass(frozen=True)
+class AttemptCtx:
+    """One non-dry attempt after templates have been rendered.
+
+    ``parents``, ``typed``, and ``outgoing`` exist so branch can compare one
+    upstream value and keep one edge. Other operators leave them unread.
+    """
+
+    operator: str
+    run_id: int
+    dag_id: int
+    attempt_id: int
+    node_id: str
+    config: dict
+    visible: dict
+    log_path: Path
+    cancel: CancelWatch
+    timeout_seconds: float
+    run_dir: Path
+    parents: set[str]
+    typed: dict[str, dict[str, object]]
+    outgoing: tuple[object, ...]
+
+
+@dataclass(frozen=True)
+class CheckEnv:
+    parents: set[str]
+    scope: TemplateScope
+    # Branch dry-run reads outgoing edge labels. Other checks ignore them.
+    outgoing: tuple[object, ...] = ()
+
+
+class Seat:
+    """Resolve a config to a connection seat, or None when this attempt should not wait."""
+
+    def resolve(self, config: Mapping[str, object]) -> GateTarget | None:
+        raise NotImplementedError
+
+
+@dataclass(frozen=True)
+class DataSourceSeat(Seat):
+    def resolve(self, config: Mapping[str, object]) -> GateTarget | None:
+        ref = _connection_ref(config, "data_source")
+        if ref is None:
+            return None
+        with get_session_factory()() as session:
+            row = find_data_source(session, ref)
+            if row is None:
+                return None
+            return GateTarget(kind="data_source", connection_id=row.id, name=row.name)
+
+
+@dataclass(frozen=True)
+class HostSeat(Seat):
+    """``skip_without_command`` keeps ssh from taking a seat when the command is empty."""
+
+    skip_without_command: bool = False
+
+    def resolve(self, config: Mapping[str, object]) -> GateTarget | None:
+        if self.skip_without_command:
+            command = config.get("command")
+            if not isinstance(command, str) or command.strip() == "":
+                return None
+        ref = _connection_ref(config, "host")
+        if ref is None:
+            return None
+        with get_session_factory()() as session:
+            row = find_host(session, ref)
+            if row is None:
+                return None
+            return GateTarget(kind="host", connection_id=row.id, name=row.name)
+
+
+@dataclass(frozen=True)
+class Operator:
+    id: str
+    expand: tuple[ExpandSite, ...]
+    seat: Seat | None
+    check: Callable[[dict, CheckEnv], str | None]
+    run: Callable[[AttemptCtx], OperatorOutcome]
+
+
+def text_field(config: Mapping[str, object], key: str) -> str:
+    value = config.get(key)
+    return value if isinstance(value, str) else ""
+
+
+def _connection_ref(config: Mapping[str, object], key: str) -> str | int | None:
+    ref = config.get(key)
+    if isinstance(ref, bool) or not isinstance(ref, (str, int)):
+        return None
+    return ref

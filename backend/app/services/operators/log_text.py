@@ -6,7 +6,10 @@ message, following ``docs/attempt-log-standard.md``.
 
 from __future__ import annotations
 
-from app.services.logs import redact
+from pathlib import Path
+
+from app.services.logs import append_log, redact
+from app.services.operators.types import OperatorOutcome
 
 _LIMIT = 120
 
@@ -45,6 +48,14 @@ def running_message(operator: str, detail: str) -> str:
 def failed_message(operator: str, reason: str) -> str:
     detail = " ".join(reason.split())
     return f"{operator} failed: {detail}"
+
+
+def refused(log_path: Path, operator: object, reason: str) -> OperatorOutcome:
+    """Start line plus one ERROR sentence. The attempt did not start work."""
+    name = operator if isinstance(operator, str) and operator.strip() else "operator"
+    append_log(log_path, started_message(name), level="INFO")
+    append_log(log_path, failed_message(name, reason), level="ERROR")
+    return OperatorOutcome("failed", reason)
 
 
 def cancelled_message(operator: str) -> str:
