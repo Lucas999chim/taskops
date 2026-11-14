@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 from app.models.dag_version import OPERATORS
@@ -62,6 +63,16 @@ def test_bindings_match_the_model_operators():
     assert set(_EXPAND) == set(BINDINGS)
     for operator, sites in _EXPAND.items():
         assert tuple((site.path, site.quote) for site in BINDINGS[operator].expand) == sites
+
+
+def test_frontend_operators_match_the_backend_set():
+    text = (Path(__file__).resolve().parents[2] / "frontend" / "lib" / "dagDefinition.ts").read_text(
+        encoding="utf-8"
+    )
+    match = re.search(r"export const OPERATORS = \[([^\]]+)\]", text)
+    assert match is not None
+    found = re.findall(r'"([A-Za-z0-9_]+)"', match.group(1))
+    assert set(found) == set(OPERATORS)
 
 
 def test_unknown_operator_fails_without_opening_sql(client, tmp_path):

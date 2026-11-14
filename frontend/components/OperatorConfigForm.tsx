@@ -12,9 +12,14 @@ import {
   parseEnvText,
   rightKind,
   withRightKind,
+  type BodySource,
+  type ExportFormat,
+  type HeaderPair,
+  type HttpMethod,
   type NodeOperator,
   type OperatorConfig,
   type RightKind,
+  type SftpDirection,
 } from "@/lib/dagDefinition";
 import type { PlaceholderCatalog, SourceField } from "@/lib/placeholderCatalog";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
@@ -117,36 +122,9 @@ export function OperatorConfigForm({
         <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
         <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
         <OperatorHelp operator={node.data.operator} />
-        {node.data.operator === "ssh" ? (
-          <Field label="Host">
-            <Input
-              value={config.host ?? ""}
-              placeholder="Host name or id"
-              onChange={(event) => patch({ host: event.target.value })}
-            />
-          </Field>
-        ) : null}
-        {node.data.operator === "sql_execute" ? (
-          <Field label="Data source">
-            <Input
-              value={config.data_source ?? ""}
-              placeholder="Data source name or id"
-              onChange={(event) => patch({ data_source: event.target.value })}
-            />
-          </Field>
-        ) : null}
-        {node.data.operator === "timedelta" ? (
-          <Field label="Seconds">
-            <InputNumber
-              min={0}
-              style={{ width: "100%" }}
-              value={config.seconds}
-              onChange={(value) => patch({ seconds: typeof value === "number" ? value : undefined })}
-            />
-          </Field>
-        ) : null}
+        {operatorFields(node.data.operator, config, patch)}
       </Fields>
-      {sourceEditor(sourceField(node.data.operator), {
+      {sourceEditor(editorField(node.data.operator, config), {
         nodeId: node.id,
         catalog,
         readOnly,
@@ -155,6 +133,15 @@ export function OperatorConfigForm({
         sql: config.sql ?? "",
         patch,
       })}
+      {node.data.operator === "sql_export" && config.format === "xlsx"
+        ? sheetEditors({
+            nodeId: node.id,
+            catalog,
+            readOnly,
+            sheets: config.sheets ?? [],
+            patch,
+          })
+        : null}
       <Fields readOnly={readOnly}>
         {showEnv ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -462,6 +449,11 @@ function NodeHeading({ id, operator }: { id: string; operator: OperatorFlowNode[
   );
 }
 
+function editorField(operator: NodeOperator, config: OperatorConfig): SourceField | null {
+  if (operator === "sql_export" && config.format === "xlsx") return null;
+  return sourceField(operator);
+}
+
 function sourceField(operator: NodeOperator): SourceField | null {
   switch (operator) {
     case "bash":
@@ -470,10 +462,14 @@ function sourceField(operator: NodeOperator): SourceField | null {
     case "python":
       return "code";
     case "sql_execute":
+    case "sql_export":
       return "sql";
     case "start":
     case "branch":
     case "timedelta":
+    case "http":
+    case "sftp":
+    case "sftp_sensor":
       return null;
     default: {
       const unexpected: never = operator;
@@ -535,6 +531,354 @@ function sourceEditor(
       return unexpected;
     }
   }
+}
+
+function operatorFields(
+  operator: NodeOperator,
+  config: OperatorConfig,
+  patch: (partial: OperatorConfig) => void,
+): ReactNode {
+  switch (operator) {
+    case "ssh":
+      return (
+        <Field label="Host">
+          <Input
+            value={config.host ?? ""}
+            placeholder="Host name or id"
+            onChange={(event) => patch({ host: event.target.value })}
+          />
+        </Field>
+      );
+    case "sql_execute":
+      return (
+        <Field label="Data source">
+          <Input
+            value={config.data_source ?? ""}
+            placeholder="Data source name or id"
+            onChange={(event) => patch({ data_source: event.target.value })}
+          />
+        </Field>
+      );
+    case "timedelta":
+      return (
+        <Field label="Seconds">
+          <InputNumber
+            min={0}
+            style={{ width: "100%" }}
+            value={config.seconds}
+            onChange={(value) => patch({ seconds: typeof value === "number" ? value : undefined })}
+          />
+        </Field>
+      );
+    case "sql_export":
+      return <ExportFields config={config} patch={patch} />;
+    case "http":
+      return <HttpFields config={config} patch={patch} />;
+    case "sftp":
+      return <SftpFields config={config} patch={patch} />;
+    case "sftp_sensor":
+      return <SensorFields config={config} patch={patch} />;
+    case "bash":
+    case "python":
+    case "start":
+    case "branch":
+      return null;
+    default: {
+      const unexpected: never = operator;
+      return unexpected;
+    }
+  }
+}
+
+function ExportFields({
+  config,
+  patch,
+}: {
+  config: OperatorConfig;
+  patch: (partial: OperatorConfig) => void;
+}) {
+  const format: ExportFormat = config.format === "xlsx" ? "xlsx" : "csv";
+  return (
+    <>
+      <Field label="Data source">
+        <Input
+          value={config.data_source ?? ""}
+          placeholder="Data source name or id"
+          onChange={(event) => patch({ data_source: event.target.value })}
+        />
+      </Field>
+      <Field label="Format">
+        <Select<ExportFormat>
+          style={{ width: "100%" }}
+          value={format}
+          options={[
+            { value: "csv", label: "csv" },
+            { value: "xlsx", label: "xlsx" },
+          ]}
+          onChange={(value) => {
+            if (value === "xlsx" && (config.sheets ?? []).length === 0) {
+              patch({ format: value, sheets: [{ name: "", sql: "" }] });
+              return;
+            }
+            patch({ format: value });
+          }}
+        />
+      </Field>
+      {format === "csv" ? (
+        <Field label="Encoding">
+          <Select
+            style={{ width: "100%" }}
+            value={config.encoding === "utf-8" ? "utf-8" : "utf-8-sig"}
+            options={[
+              { value: "utf-8-sig", label: "UTF-8 with BOM" },
+              { value: "utf-8", label: "UTF-8" },
+            ]}
+            onChange={(value: "utf-8-sig" | "utf-8") => patch({ encoding: value })}
+          />
+        </Field>
+      ) : (
+        <Field label="Sheets">
+          <Button
+            onClick={() => patch({ sheets: [...(config.sheets ?? []), { name: "", sql: "" }] })}
+          >
+            Add sheet
+          </Button>
+        </Field>
+      )}
+      <Field label="Filename prefix">
+        <Input
+          value={config.filename_prefix ?? ""}
+          placeholder="Optional"
+          onChange={(event) => patch({ filename_prefix: event.target.value })}
+        />
+      </Field>
+    </>
+  );
+}
+
+function HttpFields({
+  config,
+  patch,
+}: {
+  config: OperatorConfig;
+  patch: (partial: OperatorConfig) => void;
+}) {
+  const headers = config.headers ?? [];
+  const source: BodySource = config.body_source === "file" ? "file" : "text";
+  return (
+    <>
+      <Field label="HTTP connection">
+        <Input
+          value={config.http_connection ?? ""}
+          placeholder="HTTP connection name or id"
+          onChange={(event) => patch({ http_connection: event.target.value })}
+        />
+      </Field>
+      <Field label="Method">
+        <Select<HttpMethod>
+          style={{ width: "100%" }}
+          value={config.method ?? "GET"}
+          options={["GET", "POST", "PUT", "PATCH", "DELETE"].map((method) => ({
+            value: method as HttpMethod,
+            label: method,
+          }))}
+          onChange={(value) => patch({ method: value })}
+        />
+      </Field>
+      <Field label="Path">
+        <Input value={config.path ?? ""} onChange={(event) => patch({ path: event.target.value })} />
+      </Field>
+      <Field label="Headers">
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {headers.map((header, index) => (
+            <div key={index} style={{ display: "flex", gap: 8 }}>
+              <Input
+                value={header.name}
+                placeholder="Name"
+                onChange={(event) => patch({ headers: replaceHeader(headers, index, { name: event.target.value }) })}
+              />
+              <Input
+                value={header.value}
+                placeholder="Value"
+                onChange={(event) => patch({ headers: replaceHeader(headers, index, { value: event.target.value }) })}
+              />
+              <Button onClick={() => patch({ headers: headers.filter((_, item) => item !== index) })}>Remove</Button>
+            </div>
+          ))}
+          <Button onClick={() => patch({ headers: [...headers, { name: "", value: "" }] })}>Add header</Button>
+        </div>
+      </Field>
+      <Field label="Body source">
+        <Select<BodySource>
+          style={{ width: "100%" }}
+          value={source}
+          options={[
+            { value: "text", label: "Text" },
+            { value: "file", label: "File" },
+          ]}
+          onChange={(value) => patch({ body_source: value })}
+        />
+      </Field>
+      {source === "file" ? (
+        <Field label="Body file">
+          <Input
+            value={config.body_file ?? ""}
+            placeholder="Run file name"
+            onChange={(event) => patch({ body_file: event.target.value })}
+          />
+        </Field>
+      ) : (
+        <Field label="Body">
+          <Input.TextArea
+            value={config.body ?? ""}
+            autoSize={{ minRows: 3, maxRows: 8 }}
+            onChange={(event) => patch({ body: event.target.value })}
+          />
+        </Field>
+      )}
+      <Field label="Expected status codes">
+        <Input
+          value={config.expected_status ?? "2xx"}
+          placeholder="2xx"
+          onChange={(event) => patch({ expected_status: event.target.value })}
+        />
+      </Field>
+    </>
+  );
+}
+
+function SftpFields({
+  config,
+  patch,
+}: {
+  config: OperatorConfig;
+  patch: (partial: OperatorConfig) => void;
+}) {
+  return (
+    <>
+      <Field label="Host">
+        <Input
+          value={config.host ?? ""}
+          placeholder="Host name or id"
+          onChange={(event) => patch({ host: event.target.value })}
+        />
+      </Field>
+      <Field label="Direction">
+        <Select<SftpDirection>
+          style={{ width: "100%" }}
+          value={config.direction === "get" ? "get" : "put"}
+          options={[
+            { value: "put", label: "put" },
+            { value: "get", label: "get" },
+          ]}
+          onChange={(value) => patch({ direction: value })}
+        />
+      </Field>
+      <Field label="Local path">
+        <Input
+          value={config.local_path ?? ""}
+          onChange={(event) => patch({ local_path: event.target.value })}
+        />
+      </Field>
+      <Field label="Remote path">
+        <Input
+          value={config.remote_path ?? ""}
+          onChange={(event) => patch({ remote_path: event.target.value })}
+        />
+      </Field>
+    </>
+  );
+}
+
+function SensorFields({
+  config,
+  patch,
+}: {
+  config: OperatorConfig;
+  patch: (partial: OperatorConfig) => void;
+}) {
+  return (
+    <>
+      <Field label="Host">
+        <Input
+          value={config.host ?? ""}
+          placeholder="Host name or id"
+          onChange={(event) => patch({ host: event.target.value })}
+        />
+      </Field>
+      <Field label="Remote path">
+        <Input
+          value={config.remote_path ?? ""}
+          onChange={(event) => patch({ remote_path: event.target.value })}
+        />
+      </Field>
+      <Field label="Match pattern">
+        <Input
+          value={config.match_pattern ?? ""}
+          placeholder="orders-*.csv"
+          onChange={(event) => patch({ match_pattern: event.target.value })}
+        />
+      </Field>
+    </>
+  );
+}
+
+function replaceHeader(headers: HeaderPair[], index: number, partial: Partial<HeaderPair>): HeaderPair[] {
+  return headers.map((header, item) => (item === index ? { ...header, ...partial } : header));
+}
+
+function sheetEditors({
+  nodeId,
+  catalog,
+  readOnly,
+  sheets,
+  patch,
+}: {
+  nodeId: string;
+  catalog: PlaceholderCatalog;
+  readOnly: boolean;
+  sheets: { name: string; sql: string }[];
+  patch: (partial: OperatorConfig) => void;
+}): ReactNode {
+  return sheets.map((sheet, index) => (
+    <div key={`${nodeId}:sheet:${index}`} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <Fields readOnly={readOnly}>
+        <Field label="Sheet name">
+          <Input
+            value={sheet.name}
+            onChange={(event) =>
+              patch({
+                sheets: sheets.map((item, itemIndex) =>
+                  itemIndex === index ? { ...item, name: event.target.value } : item,
+                ),
+              })
+            }
+          />
+          {sheets.length > 1 ? (
+            <Button
+              type="link"
+              style={{ paddingInline: 0, alignSelf: "flex-start" }}
+              onClick={() => patch({ sheets: sheets.filter((_, itemIndex) => itemIndex !== index) })}
+            >
+              Remove
+            </Button>
+          ) : null}
+        </Field>
+      </Fields>
+      <SourceEditor
+        key={`${nodeId}:sheet:${index}`}
+        field="sql"
+        initialSource={sheet.sql}
+        catalog={catalog}
+        readOnly={readOnly}
+        onSource={(source) =>
+          patch({
+            sheets: sheets.map((item, itemIndex) => (itemIndex === index ? { ...item, sql: source } : item)),
+          })
+        }
+      />
+    </div>
+  ));
 }
 
 function Fields({ readOnly, children }: { readOnly: boolean; children: ReactNode }) {

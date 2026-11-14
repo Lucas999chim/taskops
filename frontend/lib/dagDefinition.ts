@@ -7,13 +7,32 @@ import {
   type TaskVariable,
 } from "@/lib/runInputs";
 
-export const OPERATORS = ["bash", "python", "ssh", "sql_execute", "timedelta", "branch"] as const;
+export const OPERATORS = [
+  "bash",
+  "python",
+  "ssh",
+  "sql_execute",
+  "timedelta",
+  "branch",
+  "sql_export",
+  "http",
+  "sftp",
+  "sftp_sensor",
+] as const;
 
 export const BRANCH_OPS = ["==", "!=", ">", ">=", "<", "<="] as const;
 
 export type BranchOp = (typeof BRANCH_OPS)[number];
 
 export type RightKind = "number" | "string" | "bool";
+
+export type ExportFormat = "csv" | "xlsx";
+export type CsvEncoding = "utf-8-sig" | "utf-8";
+export type BodySource = "text" | "file";
+export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+export type SftpDirection = "put" | "get";
+export type HeaderPair = { name: string; value: string };
+export type SheetDraft = { name: string; sql: string };
 
 export const START_OPERATOR = "start";
 
@@ -36,6 +55,22 @@ export type OperatorConfig = {
   op?: BranchOp;
   right?: string | number | boolean;
   right_kind?: RightKind;
+  format?: ExportFormat;
+  encoding?: CsvEncoding;
+  filename_prefix?: string;
+  sheets?: SheetDraft[];
+  http_connection?: string;
+  method?: HttpMethod;
+  path?: string;
+  headers?: HeaderPair[];
+  body_source?: BodySource;
+  body?: string;
+  body_file?: string;
+  expected_status?: string;
+  direction?: SftpDirection;
+  local_path?: string;
+  remote_path?: string;
+  match_pattern?: string;
 };
 
 export type DagNode = {
@@ -79,6 +114,14 @@ export function operatorLabel(operator: NodeOperator): string {
       return "Timedelta";
     case "branch":
       return "Branch";
+    case "sql_export":
+      return "SQL export";
+    case "http":
+      return "HTTP";
+    case "sftp":
+      return "SFTP";
+    case "sftp_sensor":
+      return "SFTP sensor";
     default: {
       const unknown: never = operator;
       return unknown;
@@ -87,14 +130,40 @@ export function operatorLabel(operator: NodeOperator): string {
 }
 
 export function defaultConfig(operator: OperatorName): OperatorConfig {
-  if (operator === "python") return { code: "" };
-  if (operator === "sql_execute") return { data_source: "", sql: "" };
-  if (operator === "ssh") return { host: "", command: "" };
-  if (operator === "timedelta") return { seconds: 1 };
-  if (operator === "branch") {
-    return { left_node: "", left_field: "", op: "==", right: "", right_kind: "string" };
+  switch (operator) {
+    case "bash":
+      return { command: "" };
+    case "python":
+      return { code: "" };
+    case "ssh":
+      return { host: "", command: "" };
+    case "sql_execute":
+      return { data_source: "", sql: "" };
+    case "timedelta":
+      return { seconds: 1 };
+    case "branch":
+      return { left_node: "", left_field: "", op: "==", right: "", right_kind: "string" };
+    case "sql_export":
+      return { data_source: "", format: "csv", sql: "", encoding: "utf-8-sig" };
+    case "http":
+      return {
+        http_connection: "",
+        method: "GET",
+        path: "",
+        headers: [],
+        body_source: "text",
+        body: "",
+        expected_status: "2xx",
+      };
+    case "sftp":
+      return { host: "", direction: "put", local_path: "", remote_path: "" };
+    case "sftp_sensor":
+      return { host: "", remote_path: "", match_pattern: "" };
+    default: {
+      const unknown: never = operator;
+      return unknown;
+    }
   }
-  return { command: "" };
 }
 
 export function parseDefinition(raw: unknown): DagDefinition {
@@ -259,6 +328,33 @@ function configError(node: DagNode): string | null {
       return "timedelta seconds must be a number greater than or equal to 0";
     }
   }
+  if (node.operator === "sql_export") {
+    if (!config.data_source?.trim()) return "sql_export requires data_source";
+    if (config.format === "xlsx") {
+      if (!config.sheets || config.sheets.length === 0) return "sql_export requires sheets";
+      if (config.sheets.some((sheet) => !sheet.sql.trim())) return "sql_export requires sheet sql";
+    } else if (!config.sql?.trim()) {
+      return "sql_export requires sql";
+    }
+  }
+  if (node.operator === "http") {
+    if (!config.http_connection?.trim()) return "http requires http_connection";
+    if (config.body_source === "file" && !config.body_file?.trim()) return "http requires body_file";
+  }
+  if (node.operator === "sftp") {
+    if (!config.host?.trim()) return "sftp requires host";
+    if (config.direction !== "put" && config.direction !== "get") return "sftp requires direction";
+    if (!config.local_path?.trim()) return "sftp requires local_path";
+    if (!config.remote_path?.trim()) return "sftp requires remote_path";
+  }
+  if (node.operator === "sftp_sensor") {
+    if (!config.host?.trim()) return "sftp_sensor requires host";
+    if (!config.remote_path?.trim()) return "sftp_sensor requires remote_path";
+    if (!config.match_pattern?.trim()) return "sftp_sensor requires match_pattern";
+    if (config.match_pattern.includes("/") || config.match_pattern.includes("\\")) {
+      return "sftp_sensor match_pattern is invalid";
+    }
+  }
   if (node.operator === "branch") {
     if (!config.left_node?.trim()) return "branch requires an upstream node";
     if (!config.left_field?.trim() || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(config.left_field.trim())) {
@@ -266,6 +362,23 @@ function configError(node: DagNode): string | null {
     }
     if (!isBranchOp(config.op)) return "branch op must be ==, !=, >, >=, <, or <=";
     if (!rightIsLiteral(config)) return "branch right must be a number, string, or bool";
+  }
+  switch (node.operator) {
+    case "bash":
+    case "python":
+    case "ssh":
+    case "sql_execute":
+    case "timedelta":
+    case "branch":
+    case "sql_export":
+    case "http":
+    case "sftp":
+    case "sftp_sensor":
+      break;
+    default: {
+      const unknown: never = node.operator;
+      return unknown;
+    }
   }
   if (
     config.timeout_seconds !== undefined &&
@@ -302,6 +415,44 @@ function readPosition(raw: unknown, index: number): { x: number; y: number } {
   return { x: 80 + (index % 4) * 220, y: 80 + Math.floor(index / 4) * 120 };
 }
 
+function readSheets(raw: unknown): SheetDraft[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw.map((item) => {
+    if (!item || typeof item !== "object") return { name: "", sql: "" };
+    const row = item as Record<string, unknown>;
+    return {
+      name: typeof row.name === "string" ? row.name : "",
+      sql: typeof row.sql === "string" ? row.sql : "",
+    };
+  });
+}
+
+function readHeaders(raw: unknown): HeaderPair[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw.map((item) => {
+    if (!item || typeof item !== "object") return { name: "", value: "" };
+    const row = item as Record<string, unknown>;
+    return {
+      name: typeof row.name === "string" ? row.name : "",
+      value: typeof row.value === "string" ? row.value : "",
+    };
+  });
+}
+
+function readMethod(value: unknown): HttpMethod | undefined {
+  if (typeof value !== "string") return undefined;
+  switch (value.toUpperCase()) {
+    case "GET":
+    case "POST":
+    case "PUT":
+    case "PATCH":
+    case "DELETE":
+      return value.toUpperCase() as HttpMethod;
+    default:
+      return undefined;
+  }
+}
+
 function readConfig(operator: OperatorName, raw: unknown): OperatorConfig {
   const source = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const config: OperatorConfig = {};
@@ -327,6 +478,27 @@ function readConfig(operator: OperatorName, raw: unknown): OperatorConfig {
   if (typeof source.timeout_seconds === "number" && Number.isFinite(source.timeout_seconds)) {
     config.timeout_seconds = source.timeout_seconds;
   }
+  if (source.format === "csv" || source.format === "xlsx") config.format = source.format;
+  if (source.encoding === "utf-8-sig" || source.encoding === "utf-8") config.encoding = source.encoding;
+  if (typeof source.filename_prefix === "string") config.filename_prefix = source.filename_prefix;
+  const sheets = readSheets(source.sheets);
+  if (sheets) config.sheets = sheets;
+  if (typeof source.http_connection === "string" || typeof source.http_connection === "number") {
+    config.http_connection = String(source.http_connection);
+  }
+  const method = readMethod(source.method);
+  if (method) config.method = method;
+  if (typeof source.path === "string") config.path = source.path;
+  const headers = readHeaders(source.headers);
+  if (headers) config.headers = headers;
+  if (source.body_source === "text" || source.body_source === "file") config.body_source = source.body_source;
+  if (typeof source.body === "string") config.body = source.body;
+  if (typeof source.body_file === "string") config.body_file = source.body_file;
+  if (typeof source.expected_status === "string") config.expected_status = source.expected_status;
+  if (source.direction === "put" || source.direction === "get") config.direction = source.direction;
+  if (typeof source.local_path === "string") config.local_path = source.local_path;
+  if (typeof source.remote_path === "string") config.remote_path = source.remote_path;
+  if (typeof source.match_pattern === "string") config.match_pattern = source.match_pattern;
   if (source.env && typeof source.env === "object" && !Array.isArray(source.env)) {
     const env: Record<string, string> = {};
     for (const [key, value] of Object.entries(source.env as Record<string, unknown>)) {
@@ -339,6 +511,23 @@ function readConfig(operator: OperatorName, raw: unknown): OperatorConfig {
 
 function compactConfig(operator: NodeOperator, config: OperatorConfig): OperatorConfig {
   if (operator === START_OPERATOR) return {};
+  switch (operator) {
+    case "bash":
+    case "python":
+    case "ssh":
+    case "sql_execute":
+    case "timedelta":
+    case "branch":
+    case "sql_export":
+    case "http":
+    case "sftp":
+    case "sftp_sensor":
+      break;
+    default: {
+      const unknown: never = operator;
+      return unknown;
+    }
+  }
   const next: OperatorConfig = {};
   if (operator === "bash" || operator === "ssh") next.command = config.command ?? "";
   if (operator === "python") next.code = config.code ?? "";
@@ -348,6 +537,39 @@ function compactConfig(operator: NodeOperator, config: OperatorConfig): Operator
     next.sql = config.sql ?? "";
   }
   if (operator === "timedelta") next.seconds = config.seconds ?? 0;
+  if (operator === "sql_export") {
+    next.data_source = config.data_source ?? "";
+    next.format = config.format === "xlsx" ? "xlsx" : "csv";
+    if (next.format === "xlsx") {
+      next.sheets = (config.sheets ?? []).map((sheet) => ({ name: sheet.name, sql: sheet.sql }));
+    } else {
+      next.sql = config.sql ?? "";
+      next.encoding = config.encoding === "utf-8" ? "utf-8" : "utf-8-sig";
+    }
+    if (config.filename_prefix) next.filename_prefix = config.filename_prefix;
+  }
+  if (operator === "http") {
+    next.http_connection = config.http_connection ?? "";
+    next.method = readMethod(config.method) ?? "GET";
+    next.path = config.path ?? "";
+    next.body_source = config.body_source === "file" ? "file" : "text";
+    next.expected_status = config.expected_status?.trim() ? config.expected_status : "2xx";
+    const headers = (config.headers ?? []).filter((header) => header.name !== "" || header.value !== "");
+    if (headers.length > 0) next.headers = headers;
+    if (next.body_source === "file") next.body_file = config.body_file ?? "";
+    else if (config.body) next.body = config.body;
+  }
+  if (operator === "sftp") {
+    next.host = config.host ?? "";
+    next.direction = config.direction === "get" ? "get" : "put";
+    next.local_path = config.local_path ?? "";
+    next.remote_path = config.remote_path ?? "";
+  }
+  if (operator === "sftp_sensor") {
+    next.host = config.host ?? "";
+    next.remote_path = config.remote_path ?? "";
+    next.match_pattern = config.match_pattern ?? "";
+  }
   if (operator === "branch") {
     const kind = rightKind(config);
     next.left_node = config.left_node ?? "";
