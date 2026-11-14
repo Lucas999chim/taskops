@@ -5,7 +5,7 @@ Clear does not execute operators and does not read pass_output_to_downstream.
 
 Locked constraints:
 - A node operator can only be sql_execute, ssh, bash, timedelta, python, branch,
-  sql_export, or http. The worker executes those ids.
+  sql_export, http, sftp, or sftp_sensor. The worker executes those ids.
 - pass_output_to_downstream on a node defaults to false.
   When the DAG-level or node-level switch is true and the node succeeds, JSON objects
   in the log that start with XCOM become key/value pairs for this run. Direct downstream
@@ -26,7 +26,18 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base
 
 # Locked: only these operators are allowed.
-OPERATORS = ("sql_execute", "ssh", "bash", "timedelta", "python", "branch", "sql_export", "http")
+OPERATORS = (
+    "sql_execute",
+    "ssh",
+    "bash",
+    "timedelta",
+    "python",
+    "branch",
+    "sql_export",
+    "http",
+    "sftp",
+    "sftp_sensor",
+)
 
 
 class DagVersion(Base):
@@ -42,7 +53,7 @@ class DagVersion(Base):
     #     "id": "n1",
     #     "display_name": "required canvas label; not an id",
     #     "description": "optional note",
-    #     "operator": "sql_execute | ssh | bash | timedelta | python | branch",
+    #     "operator": "sql_execute | ssh | bash | timedelta | python | branch | sql_export | http | sftp | sftp_sensor",
     #     "pass_output_to_downstream": false,
     #     "config": {}
     #   }],

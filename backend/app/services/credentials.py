@@ -20,10 +20,12 @@ from typing import BinaryIO
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.models.data_source import DataSource
 from app.models.host import Host
 from app.models.http_connection import HttpConnection
 from app.services.http_call import HttpBaseInvalid, HttpCall, HttpCallError, build_call, require_base_url
+from app.services.sftp_session import SftpError, SftpSession
 from app.services.connection_extra import (
     SshOptions,
     resolve_ssh_options,
@@ -127,6 +129,7 @@ class SshLaunch:
         port: int,
         username: str | None,
         starter,
+        sftp_starter,
         cleanup,
         extra_note: str | None = None,
     ) -> None:
@@ -135,11 +138,16 @@ class SshLaunch:
         self.username = username
         self.extra_note = extra_note
         self._starter = starter
+        self._sftp_starter = sftp_starter
         self._cleanup = cleanup
         self._closed = False
 
     def start(self, command: str, stdout: BinaryIO, budget: Budget) -> subprocess.Popen[bytes]:
         return self._starter(command, stdout, budget)
+
+    def start_sftp(self, budget: Budget) -> subprocess.Popen[bytes]:
+        """Start ``ssh -s sftp``. stderr is discarded so a banner cannot enter the packet stream."""
+        return self._sftp_starter(budget)
 
     def close(self) -> None:
         if self._closed:
@@ -226,7 +234,7 @@ def open_ssh_launch(
     def cleanup() -> None:
         shutil.rmtree(directory, ignore_errors=True)
 
-    def starter(command: str, stdout: BinaryIO, budget: Budget) -> subprocess.Popen[bytes]:
+    def argv_for(command: str, *, subsystem: bool) -> list[str]:
         argv = [
             "ssh",
             "-F",
@@ -250,7 +258,6 @@ def open_ssh_launch(
         )
         if timeout is not None:
             argv.extend(["-o", f"ConnectTimeout={timeout}"])
-        env = kept_env()
         if key_path is not None:
             argv.extend(
                 [
@@ -263,10 +270,6 @@ def open_ssh_launch(
                 ]
             )
         else:
-            assert askpass is not None
-            env["SSH_ASKPASS"] = str(askpass)
-            env["SSH_ASKPASS_REQUIRE"] = "force"
-            env["DISPLAY"] = "none"
             argv.extend(
                 [
                     "-o",
@@ -281,16 +284,43 @@ def open_ssh_launch(
                     "KbdInteractiveAuthentication=no",
                 ]
             )
+        if subsystem:
+            argv.append("-s")
         target = f"{username}@{hostname}" if username else hostname
         argv.append(target)
         argv.append(command)
+        return argv
+
+    def child_env() -> dict[str, str]:
+        env = kept_env()
+        if key_path is None:
+            assert askpass is not None
+            env["SSH_ASKPASS"] = str(askpass)
+            env["SSH_ASKPASS_REQUIRE"] = "force"
+            env["DISPLAY"] = "none"
+        return env
+
+    def starter(command: str, stdout: BinaryIO, budget: Budget) -> subprocess.Popen[bytes]:
         return subprocess.Popen(
-            argv,
+            argv_for(command, subsystem=False),
             stdout=stdout,
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,
-            env=env,
+            env=child_env(),
             cwd=directory,
+            start_new_session=True,
+            preexec_fn=rlimit_preexec(budget),
+        )
+
+    def sftp_starter(budget: Budget) -> subprocess.Popen[bytes]:
+        return subprocess.Popen(
+            argv_for("sftp", subsystem=True),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=child_env(),
+            cwd=directory,
+            bufsize=0,
             start_new_session=True,
             preexec_fn=rlimit_preexec(budget),
         )
@@ -300,6 +330,7 @@ def open_ssh_launch(
         port=port,
         username=username,
         starter=starter,
+        sftp_starter=sftp_starter,
         cleanup=cleanup,
         extra_note=note,
     )
@@ -327,6 +358,44 @@ def resolve_host(session: Session, ref: str | int) -> None:
     if private_key is None and password is None:
         raise HostCredentialMissing
     del private_key, password
+
+
+def open_sftp_session(
+    session: Session,
+    ref: str | int,
+    *,
+    cancel: object | None = None,
+    timeout_seconds: float | None = None,
+) -> SftpSession:
+    """Start ``ssh -s sftp`` with the same key, askpass, jump, and host-key policy.
+
+    The session names the Host row. The secret stays in the temp files the
+    launch removes on close.
+    """
+    row = find_host(session, ref)
+    if row is None or not row.hostname:
+        raise HostNotFound(str(ref))
+    launch = open_ssh_launch(session, ref)
+    seconds = timeout_seconds if timeout_seconds is not None else get_settings().operator_timeout_seconds
+    try:
+        process = launch.start_sftp(Budget.start(seconds))
+    except Exception:
+        launch.close()
+        raise
+    stdin = process.stdin
+    stdout = process.stdout
+    if stdin is None or stdout is None:
+        launch.close()
+        raise OSError("sftp pipes are missing")
+    return SftpSession(
+        stdin,
+        stdout,
+        host_name=row.name,
+        process=process,
+        cleanup=launch.close,
+        cancel=cancel,
+        timeout_seconds=seconds,
+    )
 
 
 def find_host(session: Session, ref: str | int) -> Host | None:

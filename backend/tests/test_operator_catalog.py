@@ -37,6 +37,14 @@ _EXPAND = {
         (("body",), "plain"),
         (("body_file",), "plain"),
     ),
+    "sftp": (
+        (("local_path",), "plain"),
+        (("remote_path",), "plain"),
+    ),
+    "sftp_sensor": (
+        (("remote_path",), "plain"),
+        (("match_pattern",), "plain"),
+    ),
 }
 
 
