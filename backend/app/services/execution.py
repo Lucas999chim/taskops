@@ -54,6 +54,7 @@ from app.services.lifecycle import (
     transition_run,
 )
 from app.services.logs import append_log, attempt_log_file
+from app.services.run_files import remove_run_directory, run_dir_path
 from app.services.run_inputs import open_scope
 from app.services.operators.binding import AttemptCtx
 from app.services.operators.catalog import expand_sites, run_operator
@@ -282,6 +283,8 @@ def _execute(run_id: int) -> str:
                 {"cause": "operator_failed", "reason": exc.reason},
             )
     finally:
+        # The directory outlives the attempt that wrote it and ends with the claim.
+        remove_run_directory(dag_id, run_id)
         gate.close()
         beat.close()
         watch.close()
@@ -396,7 +399,7 @@ def _run_node(
             log_path=log_path,
             cancel=watch,
             timeout_seconds=_timeout(config),
-            run_dir=get_settings().operator_workdir_path() / "files" / str(dag_id) / str(run_id),
+            run_dir=run_dir_path(dag_id, run_id),
             parents=parents,
             typed=typed,
             outgoing=tuple(outgoing),
