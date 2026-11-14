@@ -29,7 +29,7 @@ from app.services.connection_extra import (
     ssh_extra_note,
 )
 from app.services.operators.process_group import Budget, kept_env, rlimit_preexec
-from app.services.secrets import decrypt_secret
+from app.services.secrets import CredentialError, decrypt_secret
 from app.services.sql_driver import (
     UnsupportedSqlDriver,
     open_network_connection,

@@ -1,0 +1,124 @@
+"""One binding per operator id.
+
+Importing this module raises when the binding ids differ from
+``DagVersion.OPERATORS``. ``run_operator`` fails an unknown id and does not
+open a SQL connection.
+"""
+
+from __future__ import annotations
+
+from app.models.dag_version import OPERATORS
+from app.services.operators.bash import check as check_bash
+from app.services.operators.bash import execute as execute_bash
+from app.services.operators.binding import (
+    AttemptCtx,
+    CheckEnv,
+    DataSourceSeat,
+    ExpandSite,
+    HostSeat,
+    Operator,
+)
+from app.services.operators.branch import check as check_branch
+from app.services.operators.branch import execute as execute_branch
+from app.services.operators.log_text import refused
+from app.services.operators.python import check as check_python
+from app.services.operators.python import execute as execute_python
+from app.services.operators.sql_execute import check as check_sql_execute
+from app.services.operators.sql_execute import execute as execute_sql_execute
+from app.services.operators.ssh import check as check_ssh
+from app.services.operators.ssh import execute as execute_ssh
+from app.services.operators.timedelta import check as check_timedelta
+from app.services.operators.timedelta import execute as execute_timedelta
+from app.services.operators.types import OperatorOutcome
+
+_NOT_EXECUTED = "operator is not executed in this slice"
+
+_COMMAND = (ExpandSite(("command",), "command"),)
+_CODE = (ExpandSite(("code",), "code"),)
+_SQL = (ExpandSite(("sql",), "sql"),)
+
+BINDINGS: dict[str, Operator] = {
+    "bash": Operator(
+        id="bash",
+        expand=_COMMAND,
+        seat=None,
+        check=check_bash,
+        run=execute_bash,
+    ),
+    "python": Operator(
+        id="python",
+        expand=_CODE,
+        seat=None,
+        check=check_python,
+        run=execute_python,
+    ),
+    "ssh": Operator(
+        id="ssh",
+        expand=_COMMAND,
+        seat=HostSeat(skip_without_command=True),
+        check=check_ssh,
+        run=execute_ssh,
+    ),
+    "sql_execute": Operator(
+        id="sql_execute",
+        expand=_SQL,
+        seat=DataSourceSeat(),
+        check=check_sql_execute,
+        run=execute_sql_execute,
+    ),
+    "timedelta": Operator(
+        id="timedelta",
+        expand=(),
+        seat=None,
+        check=check_timedelta,
+        run=execute_timedelta,
+    ),
+    "branch": Operator(
+        id="branch",
+        expand=(),
+        seat=None,
+        check=check_branch,
+        run=execute_branch,
+    ),
+}
+
+_bound = set(BINDINGS)
+_known = set(OPERATORS)
+if _bound != _known:
+    raise RuntimeError(
+        "operator bindings do not match DagVersion.OPERATORS: "
+        f"only in bindings {sorted(_bound - _known)}; "
+        f"only in OPERATORS {sorted(_known - _bound)}"
+    )
+
+
+def run_operator(ctx: AttemptCtx) -> OperatorOutcome:
+    """Run the binding for ``ctx.operator``.
+
+    An id that is not registered fails with ``operator is not executed in this
+    slice``. It is not sent to sql_execute.
+    """
+    binding = BINDINGS.get(ctx.operator)
+    if binding is None:
+        return refused(ctx.log_path, ctx.operator, _NOT_EXECUTED)
+    return binding.run(ctx)
+
+
+def check_operator(operator: object, config: dict, env: CheckEnv) -> str | None:
+    """Dry-run reason, or None when the node could run."""
+    if not isinstance(operator, str):
+        return f"operator {operator!r} is not executed in this slice"
+    binding = BINDINGS.get(operator)
+    if binding is None:
+        return f"operator {operator!r} is not executed in this slice"
+    return binding.check(config, env)
+
+
+def expand_sites(operator: object) -> tuple[ExpandSite, ...]:
+    """Allow-list for this id. Unknown and non-string operators expand nothing."""
+    if not isinstance(operator, str):
+        return ()
+    binding = BINDINGS.get(operator)
+    if binding is None:
+        return ()
+    return binding.expand

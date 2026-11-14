@@ -11,6 +11,7 @@ nested inside config. Name and id resolution matches ``app.services.credentials`
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Literal
 
 from sqlalchemy import select
@@ -21,6 +22,13 @@ from app.models.dag_version import DagVersion
 from app.services.credentials import find_data_source, find_host
 
 ConnectionKind = Literal["data_source", "host"]
+
+
+@dataclass(frozen=True)
+class GateTarget:
+    kind: ConnectionKind
+    connection_id: int
+    name: str
 
 
 def referencing_tasks(

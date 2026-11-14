@@ -12,14 +12,15 @@ attempt log as a key/value dict for this run only. A direct child reads one
 key with ``{{ xcom.<node_id>.<key> }}`` in ``command``, ``code``, or ``sql``.
 Stdout is not copied into env or stdin. Clear does not read the flag.
 
-bash, sql_execute, ssh, python, timedelta, and branch run. Python is
-inline source only. ssh uses a host launch from ``app.services.credentials``
-and does not read the plaintext secret. timedelta waits for
-``config.seconds`` in its own process group. branch compares one upstream
-pass_output field with a literal and then runs only the matching ``true`` or
-``false`` edge. A ``start`` node succeeds immediately and, when it has no
-upstream, runs before the other roots. A graph with no nodes fails instead
-of staying running.
+bash, sql_execute, ssh, python, timedelta, and branch run. The catalog
+dispatches each id. An id with no binding fails and does not open a SQL
+connection. Python is inline source only. ssh uses a host launch from
+``app.services.credentials`` and does not read the plaintext secret.
+timedelta waits for ``config.seconds`` in its own process group. branch
+compares one upstream pass_output field with a literal and then runs only
+the matching ``true`` or ``false`` edge. A ``start`` node succeeds immediately
+and, when it has no upstream, runs before the other roots. A graph with no
+nodes fails instead of staying running.
 
 A dry-run uses the same order and only checks config and connection
 resolution. It does not start bash, python, ssh, sql, or timedelta.
@@ -28,16 +29,8 @@ resolution. It does not start bash, python, ssh, sql, or timedelta.
 from __future__ import annotations
 
 import logging
-import os
-import shutil
-import tempfile
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Never
-
-from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_session_factory, immediate_transaction
@@ -51,14 +44,6 @@ from app.services.cancel_watch import CancelWatch
 from app.services.heartbeat import Heartbeat, record_heartbeat
 from app.services.cascade import TraversalError, plan_clear_nodes
 from app.services.connection_gate import GATE_POLL_SECONDS, Busy, RunGate, Seat, target_for
-from app.services.credentials import (
-    DataSourceNotFound,
-    HostCredentialMissing,
-    HostNotFound,
-    open_sql_connection,
-    open_ssh_launch,
-)
-from app.services.sql_driver import SqlDriverError
 from app.services.dry_run import check_node, graph_reason
 from app.services.graph import START_OPERATOR, reachable_node_ids, start_node_id
 from app.services.lifecycle import (
@@ -70,18 +55,14 @@ from app.services.lifecycle import (
 )
 from app.services.logs import append_log, attempt_log_file
 from app.services.run_inputs import open_scope
-from app.services.operators.bash import run_bash
-from app.services.operators.branch import run_branch
+from app.services.operators.binding import AttemptCtx
+from app.services.operators.catalog import run_operator
 from app.services.operators.log_text import (
     connection_seat_line,
     connection_waiting_line,
-    failed_message,
+    refused,
     started_message,
 )
-from app.services.operators.python import run_python
-from app.services.operators.ssh import run_ssh
-from app.services.operators.sql_execute import run_sql_execute
-from app.services.operators.timedelta import run_timedelta
 from app.services.operators.types import OperatorOutcome
 from app.services.secrets import CredentialError
 from app.services.xcom import (
@@ -94,9 +75,6 @@ from app.services.xcom import (
 )
 
 logger = logging.getLogger("task_orchestrator.worker")
-
-EXECUTABLE = frozenset({"bash", "sql_execute", "ssh", "python", "timedelta", "branch"})
-_PYTHON_FILE_KEYS = ("path", "file", "script", "script_path", "filename")
 
 
 @dataclass(frozen=True)
@@ -402,154 +380,28 @@ def _run_node(
         config = render_templates(raw, parents=parents, xcom=xcom, scope=scope)
         visible = render_templates(raw, parents=parents, xcom=xcom, scope=scope.for_log())
     except TemplateError as exc:
-        return _operator_failed(log_path, operator, exc.reason)
+        return refused(log_path, operator, exc.reason)
     append_log(log_path, f"operator {operator} node {item.node_id}", level="INFO")
-    if operator not in EXECUTABLE:
-        return _operator_failed(log_path, operator, "operator is not executed in this slice")
-    timeout = _timeout(config)
-    keep = config.get("keep_working_directory") is True
-    if operator == "bash":
-        try:
-            with _in_workdir(dag_id, item, keep=keep) as cwd:
-                outcome = run_bash(
-                    command=config.get("command", ""),
-                    log_path=log_path,
-                    cancel=watch,
-                    timeout_seconds=timeout,
-                    cwd=cwd,
-                    extra_env=_string_env(config.get("env")),
-                    shown=_text_field(visible, "command"),
-                )
-        except _OutsideWorkdir:
-            return _outside_workdir(log_path)
-        return _publish(log_path, item.node_id, requested, xcom, typed, outcome)
-    if operator == "python":
-        if any(key in config for key in _PYTHON_FILE_KEYS):
-            return _operator_failed(log_path, "python", "inline source only")
-        try:
-            with _in_workdir(dag_id, item, keep=keep) as cwd:
-                outcome = run_python(
-                    source=config.get("code", ""),
-                    log_path=log_path,
-                    cancel=watch,
-                    timeout_seconds=timeout,
-                    cwd=cwd,
-                    extra_env=_string_env(config.get("env")),
-                )
-        except _OutsideWorkdir:
-            return _outside_workdir(log_path)
-        return _publish(log_path, item.node_id, requested, xcom, typed, outcome)
-    if operator == "ssh":
-        return _publish(
-            log_path,
-            item.node_id,
-            requested,
-            xcom,
-            typed,
-            _run_ssh(config, log_path, watch, timeout, shown=_text_field(visible, "command")),
+    operator_id = operator if isinstance(operator, str) else ""
+    outcome = run_operator(
+        AttemptCtx(
+            operator=operator_id,
+            run_id=run_id,
+            dag_id=dag_id,
+            attempt_id=item.id,
+            node_id=item.node_id,
+            config=config,
+            visible=visible,
+            log_path=log_path,
+            cancel=watch,
+            timeout_seconds=_timeout(config),
+            run_dir=get_settings().operator_workdir_path() / "files" / str(dag_id) / str(run_id),
+            parents=parents,
+            typed=typed,
+            outgoing=tuple(outgoing),
         )
-    if operator == "timedelta":
-        return _publish(
-            log_path,
-            item.node_id,
-            requested,
-            xcom,
-            typed,
-            run_timedelta(
-                seconds=config.get("seconds"),
-                log_path=log_path,
-                cancel=watch,
-                timeout_seconds=timeout,
-            ),
-        )
-    if operator == "branch":
-        return _publish(
-            log_path,
-            item.node_id,
-            requested,
-            xcom,
-            typed,
-            run_branch(
-                config=config,
-                parents=parents,
-                values=typed,
-                outgoing=outgoing,
-                log_path=log_path,
-            ),
-        )
-    ref = config.get("data_source")
-    if not isinstance(ref, (str, int)) or isinstance(ref, bool):
-        return _operator_failed(log_path, "sql_execute", "data_source is required")
-    try:
-        with get_session_factory()() as session:
-            connection = open_sql_connection(session, ref)
-    except DataSourceNotFound:
-        return _operator_failed(log_path, "sql_execute", "data source not found")
-    except SqlDriverError as exc:
-        return _operator_failed(log_path, "sql_execute", str(exc))
-    except CredentialError:
-        return _operator_failed(log_path, "sql_execute", "credential decrypt failed")
-    try:
-        return _publish(
-            log_path,
-            item.node_id,
-            requested,
-            xcom,
-            typed,
-            run_sql_execute(
-                connection=connection,
-                sql=config.get("sql", ""),
-                log_path=log_path,
-                cancel=watch,
-                timeout_seconds=timeout,
-                shown=_text_field(visible, "sql"),
-            ),
-        )
-    finally:
-        connection.close()
-
-
-class _OutsideWorkdir(Exception):
-    pass
-
-
-_OUTSIDE_WORKDIR = "Working directory is outside the allowed workdir tree."
-_NOT_IN_NODE_ID = ("/", "\\", "\x00")
-
-
-@contextmanager
-def _in_workdir(dag_id: int, item: _NodeAttempt, *, keep: bool) -> Iterator[str]:
-    root = get_settings().operator_workdir_path()
-    root.mkdir(parents=True, exist_ok=True)
-    if keep:
-        yield _kept_workdir(root, dag_id, item.node_id)
-        return
-    path = tempfile.mkdtemp(prefix=f"to-work-{item.id}-", dir=root)
-    try:
-        yield path
-    finally:
-        shutil.rmtree(path, ignore_errors=True)
-
-
-def _kept_workdir(root: Path, dag_id: int, node_id: str) -> str:
-    if node_id in {"", ".", ".."} or any(part in node_id for part in _NOT_IN_NODE_ID):
-        raise _OutsideWorkdir
-    candidate = root / str(dag_id) / node_id
-    if not _within(root, candidate):
-        raise _OutsideWorkdir
-    candidate.mkdir(parents=True, exist_ok=True)
-    if not _within(root, candidate):
-        raise _OutsideWorkdir
-    return os.path.realpath(candidate)
-
-
-def _within(root: Path, path: Path) -> bool:
-    return Path(os.path.realpath(path)).is_relative_to(root)
-
-
-def _outside_workdir(log_path: Path) -> OperatorOutcome:
-    append_log(log_path, _OUTSIDE_WORKDIR, level="ERROR")
-    return OperatorOutcome("failed", _OUTSIDE_WORKDIR)
+    )
+    return _publish(log_path, item.node_id, requested, xcom, typed, outcome)
 
 
 def _publish(
@@ -657,58 +509,6 @@ def _direct_parents(definition: object, node_id: str) -> set[str]:
         ):
             parents.add(edge["source"])
     return parents
-
-
-def _operator_name(operator: object) -> str:
-    if isinstance(operator, str) and operator.strip():
-        return operator
-    return "operator"
-
-
-def _operator_failed(log_path, operator: object, reason: str) -> OperatorOutcome:
-    """Start line plus one ERROR sentence for an attempt that never ran."""
-    name = _operator_name(operator)
-    append_log(log_path, started_message(name), level="INFO")
-    append_log(log_path, failed_message(name, reason), level="ERROR")
-    return OperatorOutcome("failed", reason)
-
-
-def _text_field(config: dict, key: str) -> str:
-    value = config.get(key)
-    return value if isinstance(value, str) else ""
-
-
-def _run_ssh(
-    config: dict,
-    log_path,
-    watch: CancelWatch,
-    timeout: float,
-    *,
-    shown: str,
-) -> OperatorOutcome:
-    ref = config.get("host")
-    if not isinstance(ref, (str, int)) or isinstance(ref, bool):
-        return _operator_failed(log_path, "ssh", "host is required")
-    try:
-        with get_session_factory()() as session:
-            launch = open_ssh_launch(session, ref)
-    except HostNotFound:
-        return _operator_failed(log_path, "ssh", "host not found")
-    except HostCredentialMissing:
-        return _operator_failed(log_path, "ssh", "host credential is required")
-    except CredentialError:
-        return _operator_failed(log_path, "ssh", "credential decrypt failed")
-    try:
-        return run_ssh(
-            launch=launch,
-            command=config.get("command", ""),
-            log_path=log_path,
-            cancel=watch,
-            timeout_seconds=timeout,
-            shown=shown,
-        )
-    finally:
-        launch.close()
 
 
 def _materialize(run_id: int, dag_id: int, order: list[str]) -> list[_NodeAttempt]:
@@ -862,16 +662,6 @@ def _timeout(config: dict) -> float:
     if not value > 0:
         value = settings.operator_timeout_seconds
     return min(value, settings.operator_timeout_max_seconds)
-
-
-def _string_env(raw: object) -> dict[str, str] | None:
-    if not isinstance(raw, dict):
-        return None
-    env: dict[str, str] = {}
-    for key, value in raw.items():
-        if isinstance(key, str) and isinstance(value, str):
-            env[key] = value
-    return env
 
 
 def _node_map(definition: object) -> dict[str, dict]:

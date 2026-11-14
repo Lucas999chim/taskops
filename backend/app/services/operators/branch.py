@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from app.services.logs import append_log
+from app.services.operators.binding import AttemptCtx, CheckEnv
 from app.services.operators.log_text import failed_message, started_message, truncate_log_text
 from app.services.operators.types import OperatorOutcome
 
@@ -67,6 +68,23 @@ def run_branch(
     )
     append_log(log_path, f"branch selected {taken}", level="INFO")
     return OperatorOutcome("success", f"selected {taken}", selected_edge=taken)
+
+
+def execute(ctx: AttemptCtx) -> OperatorOutcome:
+    return run_branch(
+        config=ctx.config,
+        parents=ctx.parents,
+        values=ctx.typed,
+        outgoing=list(ctx.outgoing),
+        log_path=ctx.log_path,
+    )
+
+
+def check(config: dict, env: CheckEnv) -> str | None:
+    reason = branch_static_problem(config, parents=env.parents, outgoing=list(env.outgoing))
+    if reason:
+        return f"branch: {reason}"
+    return None
 
 
 def _ready(
