@@ -30,6 +30,10 @@ from app.services.operators.sql_execute import check as check_sql_execute
 from app.services.operators.sql_execute import execute as execute_sql_execute
 from app.services.operators.sql_export import check as check_sql_export
 from app.services.operators.sql_export import execute as execute_sql_export
+from app.services.operators.sftp import check as check_sftp
+from app.services.operators.sftp import execute as execute_sftp
+from app.services.operators.sftp_sensor import check as check_sftp_sensor
+from app.services.operators.sftp_sensor import execute as execute_sftp_sensor
 from app.services.operators.ssh import check as check_ssh
 from app.services.operators.ssh import execute as execute_ssh
 from app.services.operators.timedelta import check as check_timedelta
@@ -53,6 +57,14 @@ _HTTP = (
     ExpandSite(("headers", "*", "value"), "plain"),
     ExpandSite(("body",), "plain"),
     ExpandSite(("body_file",), "plain"),
+)
+_SFTP = (
+    ExpandSite(("local_path",), "plain"),
+    ExpandSite(("remote_path",), "plain"),
+)
+_SENSOR = (
+    ExpandSite(("remote_path",), "plain"),
+    ExpandSite(("match_pattern",), "plain"),
 )
 
 BINDINGS: dict[str, Operator] = {
@@ -97,6 +109,20 @@ BINDINGS: dict[str, Operator] = {
         seat=HttpSeat(),
         check=check_http,
         run=execute_http,
+    ),
+    "sftp": Operator(
+        id="sftp",
+        expand=_SFTP,
+        seat=HostSeat(skip_without_command=False),
+        check=check_sftp,
+        run=execute_sftp,
+    ),
+    "sftp_sensor": Operator(
+        id="sftp_sensor",
+        expand=_SENSOR,
+        seat=HostSeat(skip_without_command=False),
+        check=check_sftp_sensor,
+        run=execute_sftp_sensor,
     ),
     "timedelta": Operator(
         id="timedelta",
