@@ -30,6 +30,7 @@ from app.database import init_db
 from app.services.execution import execute_claimed_run
 from app.services.heartbeat import recover_stale_runs
 from app.services.job_claim import claim_next_job
+from app.services.run_files import sweep_idle_run_directories
 from app.services.schedule import tick_schedules
 
 logger = logging.getLogger("task_orchestrator.worker")
@@ -42,6 +43,7 @@ def poll_once() -> int | None:
     except Exception:
         logger.exception("schedule tick failed")
     recover_stale_runs()
+    sweep_idle_run_directories()
     claimed = claim_next_job()
     if claimed is None:
         return None
