@@ -124,6 +124,9 @@ export function OperatorConfigForm({
         <OperatorHelp operator={node.data.operator} />
         {operatorFields(node.data.operator, config, patch)}
       </Fields>
+      {node.data.operator === "sql_export" && editorField(node.data.operator, config) === "sql" ? (
+        <EditorCaption>SQL</EditorCaption>
+      ) : null}
       {sourceEditor(editorField(node.data.operator, config), {
         nodeId: node.id,
         catalog,
@@ -865,6 +868,7 @@ function sheetEditors({
           ) : null}
         </Field>
       </Fields>
+      <EditorCaption>SQL</EditorCaption>
       <SourceEditor
         key={`${nodeId}:sheet:${index}`}
         field="sql"
@@ -892,8 +896,12 @@ function Fields({ readOnly, children }: { readOnly: boolean; children: ReactNode
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>{label}</span>
+      <EditorCaption>{label}</EditorCaption>
       {children}
     </label>
   );
+}
+
+function EditorCaption({ children }: { children: string }) {
+  return <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>{children}</span>;
 }
