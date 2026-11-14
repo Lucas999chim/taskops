@@ -381,6 +381,37 @@ def _open_oracle(
     return oracledb.connect(**kwargs)
 
 
+def apply_statement_timeout(connection: object, cursor: object, timeout_seconds: float) -> bool:
+    """Set a driver statement timeout.
+
+    True when the driver accepted one. False for sqlite, which keeps the
+    caller's progress handler, and when a known driver's setter raises.
+    An unknown driver returns True and sets nothing: sql_execute used to
+    stay silent in that case.
+    """
+    milliseconds = int(timeout_seconds * 1000)
+    if milliseconds < 1:
+        milliseconds = 1
+    if milliseconds > 2_147_483_647:
+        milliseconds = 2_147_483_647
+    module = type(connection).__module__
+    if module.startswith("sqlite3"):
+        return False
+    try:
+        if module.startswith("pymysql"):
+            cursor.execute(f"SET SESSION max_execution_time = {milliseconds}")
+            return True
+        if module.startswith("psycopg"):
+            cursor.execute("SELECT set_config('statement_timeout', %s, false)", (str(milliseconds),))
+            return True
+        if module.startswith("oracledb"):
+            connection.call_timeout = milliseconds
+            return True
+    except Exception:
+        return False
+    return True
+
+
 def _safe_connect_message(exc: BaseException, secret: str | None) -> str:
     text = str(exc).strip() or exc.__class__.__name__
     if secret:

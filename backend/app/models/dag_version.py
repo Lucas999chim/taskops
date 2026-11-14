@@ -4,8 +4,8 @@ Clear reads only nodes[].id and edges source/target to walk downstream topology.
 Clear does not execute operators and does not read pass_output_to_downstream.
 
 Locked constraints:
-- A node operator can only be sql_execute, ssh, bash, timedelta, python, or branch.
-  The worker executes bash, sql_execute, ssh, python, timedelta, and branch.
+- A node operator can only be sql_execute, ssh, bash, timedelta, python, branch,
+  or sql_export. The worker executes those ids.
 - pass_output_to_downstream on a node defaults to false.
   When the DAG-level or node-level switch is true and the node succeeds, JSON objects
   in the log that start with XCOM become key/value pairs for this run. Direct downstream
@@ -26,7 +26,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base
 
 # Locked: only these operators are allowed.
-OPERATORS = ("sql_execute", "ssh", "bash", "timedelta", "python", "branch")
+OPERATORS = ("sql_execute", "ssh", "bash", "timedelta", "python", "branch", "sql_export")
 
 
 class DagVersion(Base):

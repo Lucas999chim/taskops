@@ -108,6 +108,29 @@ def parse_xcom_typed(text: str) -> dict[str, object]:
     return _collect_xcom(text)
 
 
+def xcom_line(payload: dict[str, object]) -> str:
+    """Return one ``XCOM {...}`` line, or raise before a file is renamed.
+
+    Values are scalars. Nested objects and arrays are rejected so the
+    existing parser can read the line.
+    """
+    if len(payload) > _MAX_KEYS:
+        raise XcomError("xcom has too many keys")
+    for key, value in payload.items():
+        if not isinstance(key, str) or _KEY.fullmatch(key) is None:
+            raise XcomError("xcom key is invalid")
+        if isinstance(value, (dict, list, tuple)):
+            raise XcomError(f"xcom value must be a string: {key}")
+        if isinstance(value, float) and not math.isfinite(value):
+            raise XcomError(f"xcom value is not finite: {key}")
+        rendered = _value(value)
+        if rendered is None:
+            raise XcomError(f"xcom value must be a string: {key}")
+        if len(rendered) > _MAX_VALUE:
+            raise XcomError(f"xcom value is too large: {key}")
+    return "XCOM " + json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+
+
 def read_xcom(path: Path) -> dict[str, object]:
     if path.is_file():
         text = path.read_text(encoding="utf-8", errors="replace")

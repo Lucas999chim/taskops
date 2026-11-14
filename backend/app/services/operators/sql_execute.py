@@ -28,7 +28,7 @@ from app.services.operators.log_text import (
     statement_verb,
 )
 from app.services.operators.types import OperatorOutcome
-from app.services.sql_driver import SqlDriverError
+from app.services.sql_driver import SqlDriverError, apply_statement_timeout
 
 
 def run_sql_execute(
@@ -135,7 +135,8 @@ def _run_dbapi(
     cancel.bind_sql(connection)
     cursor = connection.cursor()
     try:
-        _apply_statement_timeout(connection, cursor, timeout_seconds, log_path)
+        if not apply_statement_timeout(connection, cursor, timeout_seconds):
+            append_log(log_path, "sql_execute continued without a statement timeout", level="WARN")
         for statement, logged in zip(statements, visible, strict=True):
             if cancel.cancelled:
                 _rollback(connection)
@@ -154,27 +155,6 @@ def _run_dbapi(
     if cancel.cancelled:
         return _cancel(log_path)
     return OperatorOutcome("success", "completed")
-
-
-def _apply_statement_timeout(connection: object, cursor: object, timeout_seconds: float, log_path: Path) -> None:
-    """Best-effort query timeout. sqlite uses its progress handler instead."""
-    milliseconds = int(timeout_seconds * 1000)
-    if milliseconds < 1:
-        milliseconds = 1
-    if milliseconds > 2_147_483_647:
-        milliseconds = 2_147_483_647
-    module = type(connection).__module__
-    try:
-        if module.startswith("pymysql"):
-            cursor.execute(f"SET SESSION max_execution_time = {milliseconds}")
-            return
-        if module.startswith("psycopg"):
-            cursor.execute("SELECT set_config('statement_timeout', %s, false)", (str(milliseconds),))
-            return
-        if module.startswith("oracledb"):
-            connection.call_timeout = milliseconds
-    except Exception:
-        append_log(log_path, "sql_execute continued without a statement timeout", level="WARN")
 
 
 def _rollback(connection: object) -> None:
