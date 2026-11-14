@@ -1,5 +1,3 @@
-"""SFTP put, get, and the sensor speak version 3 to an in-process server."""
-
 from __future__ import annotations
 
 import socket

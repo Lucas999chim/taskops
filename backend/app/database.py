@@ -311,10 +311,7 @@ def _ensure_connection_max_concurrency(connection: Connection) -> None:
 
 
 def _ensure_slot_kind_http(connection: Connection) -> None:
-    """Rebuild ``connection_slots`` when its check predates HTTP connections.
-
-    SQLite will not rewrite a check constraint in place.
-    """
+    """SQLite will not rewrite a check constraint in place."""
     row = connection.execute(
         text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'connection_slots'")
     ).one_or_none()

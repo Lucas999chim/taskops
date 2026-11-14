@@ -1,9 +1,3 @@
-"""One HTTP call. The password stays in the client auth closure.
-
-``repr`` and ``str`` do not include the secret. Redirects stay off so
-Authorization is not sent to a second host.
-"""
-
 from __future__ import annotations
 
 import base64
@@ -134,7 +128,6 @@ class HttpCall:
             raise HttpCallError(self._public(exc)) from None
 
     def probe(self) -> None:
-        """GET the base URL. The body is discarded. Any completed status returns."""
         self.perform(
             method="GET",
             url=self.base_url,

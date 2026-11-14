@@ -1,9 +1,3 @@
-"""Wait until matching remote files keep the same size.
-
-The Host seat stays held until this attempt returns. The session stays open
-across the polls.
-"""
-
 from __future__ import annotations
 
 import fnmatch
@@ -55,10 +49,10 @@ class Watch:
 class _Cancel(Protocol):
     @property
     def cancelled(self) -> bool:
-        """True after the run is no longer running."""
+        ...
 
     def wait(self, timeout: float) -> bool:
-        """Sleep until cancel or ``timeout`` seconds. True when cancelled."""
+        ...
 
 
 class _Entry(Protocol):
@@ -70,11 +64,10 @@ class _Lister(Protocol):
     host_name: str
 
     def list_dir(self, remote_dir: str) -> Iterable[_Entry]:
-        """Names and sizes in one directory."""
+        ...
 
 
 def parse_watch(config: Mapping[str, object]) -> Watch:
-    """``match_pattern`` is one path segment. ``fnmatchcase`` rejects a slash."""
     pattern = config.get("match_pattern")
     if not isinstance(pattern, str) or pattern.strip() == "":
         raise WatchRejected("match pattern is required")
@@ -94,7 +87,6 @@ def poll_until_stable(
     timeout_seconds: float,
     cancel: _Cancel,
 ) -> tuple[str, ...]:
-    """Remote paths whose names and sizes matched on two consecutive polls."""
     deadline = time.monotonic() + timeout_seconds
     previous: dict[str, int] | None = None
     while True:

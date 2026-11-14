@@ -367,11 +367,6 @@ def open_sftp_session(
     cancel: object | None = None,
     timeout_seconds: float | None = None,
 ) -> SftpSession:
-    """Start ``ssh -s sftp`` with the same key, askpass, jump, and host-key policy.
-
-    The session names the Host row. The secret stays in the temp files the
-    launch removes on close.
-    """
     row = find_host(session, ref)
     if row is None or not row.hostname:
         raise HostNotFound(str(ref))
@@ -423,15 +418,10 @@ class HttpConnectionNotFound(Exception):
 
 
 class HttpAuthIncomplete(Exception):
-    """A username is stored and the password is not."""
+    pass
 
 
 def open_http(session: Session, ref: str | int) -> HttpCall:
-    """Decrypt the HTTP password, if one is stored, and return a call.
-
-    Username and password: Basic. Password only: Bearer. Neither: no
-    Authorization header. The plaintext is not returned.
-    """
     row = _load_http(session, ref)
     if row is None or not row.base_url:
         raise HttpConnectionNotFound(str(ref))
@@ -449,16 +439,10 @@ def open_http(session: Session, ref: str | int) -> HttpCall:
 
 
 def find_http_connection(session: Session, ref: str | int) -> HttpConnection | None:
-    """Name or id, same order as ``find_host``. Does not decrypt."""
     return _load_http(session, ref)
 
 
 def resolve_http_connection(session: Session, ref: str | int) -> None:
-    """Prove the row exists, the base URL is http(s), and a password decrypts.
-
-    Does not open a socket. The call is closed immediately, which discards the
-    plaintext. Decryption stays in ``open_http``.
-    """
     call = open_http(session, ref)
     call.close()
 

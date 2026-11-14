@@ -283,7 +283,6 @@ def _execute(run_id: int) -> str:
                 {"cause": "operator_failed", "reason": exc.reason},
             )
     finally:
-        # The directory outlives the attempt that wrote it and ends with the claim.
         remove_run_directory(dag_id, run_id)
         gate.close()
         beat.close()

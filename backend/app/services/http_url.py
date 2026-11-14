@@ -1,8 +1,3 @@
-"""Join an HTTP path to a base URL, and expand expected status tokens.
-
-This module does not open a socket and does not see a password.
-"""
-
 from __future__ import annotations
 
 import re
@@ -20,16 +15,10 @@ class HttpUrlError(Exception):
 
 @dataclass(frozen=True)
 class StatusMatch:
-    """Expanded status codes. ``2xx`` is 200 through 299."""
-
     codes: frozenset[int]
 
 
 def parse_status_match(text: str) -> StatusMatch:
-    """Comma-separated ``NNN`` or ``Nxx`` tokens. Empty means 2xx.
-
-    ``200-299`` is rejected so the field has one syntax.
-    """
     stripped = text.strip()
     if stripped == "":
         return StatusMatch(frozenset(range(200, 300)))
@@ -50,12 +39,6 @@ def parse_status_match(text: str) -> StatusMatch:
 
 
 def join_base(base: str, path: str) -> str:
-    """Absolute http(s) URL, or a path joined to ``base``.
-
-    An absolute http(s) path is returned unchanged. Any other scheme, or a
-    path that starts with ``//``, is rejected. A rooted path replaces the
-    base path. A relative path is joined under the base.
-    """
     parsed = urlsplit(path)
     if parsed.scheme in {"http", "https"}:
         return path

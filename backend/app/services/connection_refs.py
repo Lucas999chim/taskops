@@ -3,11 +3,6 @@
 Any non-archived version can still be selected for a formal, debug, try, or
 dry run, so it blocks delete. An unpublished debug snapshot is not archived
 and still blocks. Archived versions cannot be selected and do not block.
-
-A data source is named by ``data_source``. A host is named by ``host``.
-An HTTP connection is named by ``http_connection``. The operator does not
-matter, and the field may be nested inside config. Name and id resolution
-matches ``app.services.credentials``.
 """
 
 from __future__ import annotations

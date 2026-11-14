@@ -4,9 +4,6 @@ XCom lives only while that run is executing. A node pushes by printing
 ``XCOM {"key": "value"}``. A direct downstream node reads one key with
 ``{{ xcom.<node_id>.<key> }}``. ``{{ var.name }}`` and ``{{ input.name }}``
 use the same pass. Stdout is not copied into env or stdin.
-
-``sites`` chooses which strings expand. ``command``, ``code``, and ``sql``
-keep their quoting. ``plain`` inserts the text with no added quotes.
 """
 
 from __future__ import annotations
@@ -38,7 +35,6 @@ _MAX_KEYS = 32
 _MAX_VALUE = 4096
 
 Quote = Literal["command", "code", "sql", "plain"]
-# Source editor languages. plain is a quote class, not an editor field.
 _FIELDS = ("command", "code", "sql")
 
 
@@ -58,8 +54,6 @@ _MASK = "***"
 
 @dataclass(frozen=True)
 class ExpandSite:
-    """One allow-listed string. A path step of ``*`` means each list element."""
-
     path: tuple[str, ...]
     quote: Quote
 
@@ -109,11 +103,6 @@ def parse_xcom_typed(text: str) -> dict[str, object]:
 
 
 def xcom_line(payload: dict[str, object]) -> str:
-    """Return one ``XCOM {...}`` line, or raise before a file is renamed.
-
-    Values are scalars. Nested objects and arrays are rejected so the
-    existing parser can read the line.
-    """
     if len(payload) > _MAX_KEYS:
         raise XcomError("xcom has too many keys")
     for key, value in payload.items():
@@ -201,11 +190,6 @@ def render_templates(
     xcom: dict[str, dict[str, str]],
     scope: TemplateScope,
 ) -> dict:
-    """Return a deep copy with the listed strings rendered once.
-
-    Inserted text is not scanned again. A site whose path is absent is skipped.
-    The input dict and its nested lists are not mutated.
-    """
     rendered = copy.deepcopy(config)
     for site in sites:
         _walk(

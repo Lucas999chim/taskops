@@ -1,9 +1,3 @@
-"""Call one HTTP connection and store the response body as a run file.
-
-The password stays inside ``credentials.open_http``. This module does not
-read ciphertext and does not import the HTTP client.
-"""
-
 from __future__ import annotations
 
 import io
@@ -60,7 +54,6 @@ class HttpRequest:
 
 
 def parse_http(config: Mapping[str, object]) -> HttpRequest:
-    """Shape check after templates have been rendered."""
     connection = _connection(config.get("http_connection"))
     method = _method(config.get("method", "GET"), "method" in config)
     path = config.get("path")

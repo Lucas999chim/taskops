@@ -1,5 +1,3 @@
-"""sql_export writes a csv or xlsx file and publishes its path on the attempt."""
-
 from __future__ import annotations
 
 import csv
