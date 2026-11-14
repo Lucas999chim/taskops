@@ -126,6 +126,11 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
         return refused(ctx.log_path, _OPERATOR, "host credential is required")
     except credentials.CredentialError:
         return refused(ctx.log_path, _OPERATOR, "credential decrypt failed")
+    except credentials.SftpError as exc:
+        if exc.reason == "cancelled" or ctx.cancel.cancelled:
+            append_log(ctx.log_path, cancelled_message(_OPERATOR), level="WARN")
+            return OperatorOutcome("cancelled", "cancelled")
+        return refused(ctx.log_path, _OPERATOR, exc.reason)
     except OSError:
         return refused(ctx.log_path, _OPERATOR, "failed to start")
     detail = _detail(ctx.visible, watch)

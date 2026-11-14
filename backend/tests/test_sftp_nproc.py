@@ -1,9 +1,3 @@
-"""SFTP must transfer when this uid is already past the default nproc cap.
-
-The cap stays 64. OpenSSH with SSH_ASKPASS cannot fork its helper in that
-state. The in-process session can.
-"""
-
 from __future__ import annotations
 
 import os
@@ -155,6 +149,8 @@ class _Server:
                 conn, _addr = self._sock.accept()
             except socket.timeout:
                 continue
+            except OSError:
+                return
             threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
 
     def _handle(self, conn: socket.socket) -> None:
@@ -260,7 +256,13 @@ def _askpass(directory: Path) -> Path:
     return script
 
 
-def test_askpass_fork_fails_and_the_in_process_session_overwrites(client, tmp_path: Path, crowded: None):
+def test_askpass_fork_fails_and_the_in_process_session_overwrites(
+    client,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    crowded: None,
+):
+    monkeypatch.setattr("app.services.sftp_client._open_jump", _no_ssh)
     root = tmp_path / "remote"
     incoming = root / "incoming"
     incoming.mkdir(parents=True)
@@ -442,6 +444,48 @@ def _log(client, run_id: int, attempt_id: int) -> tuple[str, list[str]]:
     assert response.status_code == 200, response.text
     content = response.json()["content"]
     return content, [log_message(line) for line in content.splitlines()]
+
+
+def test_jump_keeps_the_password_off_the_command(client, monkeypatch: pytest.MonkeyPatch):
+    _use_default_nproc(monkeypatch)
+    captured: list[tuple[list[str], dict[str, str], object]] = []
+
+    def fake_popen(argv, **kwargs):
+        env = kwargs.get("env") or {}
+        captured.append((list(argv), dict(env), kwargs.get("preexec_fn")))
+        raise OSError("boom")
+
+    monkeypatch.setattr("app.services.sftp_client.subprocess.Popen", fake_popen)
+    created = client.post(
+        "/hosts",
+        json={
+            "name": "qa-jump",
+            "hostname": "127.0.0.1",
+            "port": 1,
+            "username": _USER,
+            "password": _PASSWORD,
+            "extra": {"ssl": False, "proxy_jump": "jump.example", "connect_timeout": 5},
+        },
+    )
+    assert created.status_code == 201, created.text
+    host_id = int(created.json()["id"])
+    with get_session_factory()() as session:
+        with pytest.raises(OSError, match="failed to start") as raised:
+            open_sftp_session(session, host_id, cancel=_Cancel(), timeout_seconds=3)
+    assert _PASSWORD not in str(raised.value)
+    argv, env, preexec = captured[0]
+    text = " ".join(argv)
+    assert "jump.example" in text
+    assert "-W" in argv
+    assert "127.0.0.1:1" in text
+    assert _PASSWORD not in text
+    assert all(_PASSWORD not in value for value in env.values())
+    assert "SSH_ASKPASS" in env
+    assert preexec is None
+
+
+def _no_ssh(*_args, **_kwargs):
+    raise AssertionError("ssh started")
 
 
 def _assert_old_sftp_cannot_fork(port: int, askpass: Path) -> None:

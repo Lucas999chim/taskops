@@ -11,6 +11,7 @@ from sqlalchemy import select
 from app.database import get_session_factory
 from app.models.dag_version import DagVersion
 from app.models.host import Host
+from app.services import credentials
 from app.services.logs import log_message
 from app.services.run_files import run_dir_path
 from app.services.sftp_session import SftpError, SftpSession
@@ -402,24 +403,30 @@ def test_list_dir_returns_sizes_and_skips_dot_entries():
     assert server.errors == []
 
 
-def _patch(monkeypatch, server: FakeSftp) -> list[list[str]]:
-    recorded: list[list[str]] = []
-
-    def fake_popen(argv, **_kwargs):
-        recorded.append(list(argv))
+def _patch(monkeypatch, server: FakeSftp) -> None:
+    def fake_open(session, ref, *, cancel=None, timeout_seconds=None):
+        row = credentials.find_host(session, ref)
+        if row is None or not row.hostname:
+            raise credentials.HostNotFound(str(ref))
         client, remote = socket.socketpair()
         threading.Thread(target=server.serve, args=(remote,), daemon=True).start()
-        return _Proc(client)
+        return SftpSession(
+            client.makefile("wb", buffering=0),
+            client.makefile("rb", buffering=0),
+            host_name=row.name,
+            process=_Proc(client),
+            cancel=cancel,
+            timeout_seconds=timeout_seconds,
+        )
 
-    monkeypatch.setattr("app.services.credentials.subprocess.Popen", fake_popen)
-    return recorded
+    monkeypatch.setattr("app.services.credentials.open_sftp_session", fake_open)
 
 
 def _forbid(monkeypatch) -> None:
     def fail(*_args, **_kwargs):
         raise AssertionError("ssh started")
 
-    monkeypatch.setattr("app.services.credentials.subprocess.Popen", fail)
+    monkeypatch.setattr("app.services.sftp_client.open_host_sftp", fail)
 
 
 class _Proc:
@@ -543,7 +550,7 @@ def test_sftp_put_overwrites_and_hides_the_secret(client, tmp_path, monkeypatch)
     _keep(monkeypatch)
     server = FakeSftp()
     server.files["/incoming/orders.csv"] = _OLD
-    recorded = _patch(monkeypatch, server)
+    _patch(monkeypatch, server)
     _source(client, tmp_path / "warehouse.db", "warehouse")
     host_name = "box-{{ input.region }}"
     _host(client, host_name)
@@ -593,13 +600,6 @@ def test_sftp_put_overwrites_and_hides_the_secret(client, tmp_path, monkeypatch)
     assert set(stored) == {"host", "direction", "local_path", "remote_path"}
     assert _HOSTNAME not in stored.values()
     assert "private_key" not in stored
-    argv = " ".join(recorded[0])
-    assert "-s" in recorded[0]
-    assert recorded[0][-1] == "sftp"
-    assert _HOSTNAME in argv
-    assert "-J" in recorded[0] and "jump.example" in argv
-    assert "StrictHostKeyChecking=no" in argv
-    assert _PASSWORD not in argv
     assert _PASSWORD not in content
     assert _HOSTNAME not in content
     assert "box-west" not in content

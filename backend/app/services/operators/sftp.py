@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Never
+from typing import Literal, Never, Protocol
 
 from app.database import get_session_factory
 from app.services import credentials
@@ -27,6 +27,14 @@ class TransferRejected(Exception):
     def __init__(self, reason: str) -> None:
         self.reason = reason
         super().__init__(reason)
+
+
+class _Files(Protocol):
+    def put(self, local: Path, remote: str) -> int:
+        ...
+
+    def get(self, remote: str, local: Path) -> int:
+        ...
 
 
 @dataclass(frozen=True)
@@ -82,6 +90,11 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
         return refused(ctx.log_path, _OPERATOR, "host credential is required")
     except credentials.CredentialError:
         return refused(ctx.log_path, _OPERATOR, "credential decrypt failed")
+    except credentials.SftpError as exc:
+        if exc.reason == "cancelled" or ctx.cancel.cancelled:
+            append_log(ctx.log_path, cancelled_message(_OPERATOR), level="WARN")
+            return OperatorOutcome("cancelled", "cancelled")
+        return refused(ctx.log_path, _OPERATOR, exc.reason)
     except OSError:
         return refused(ctx.log_path, _OPERATOR, "failed to start")
     detail = _detail(ctx.visible, transfer)
@@ -118,7 +131,7 @@ def check(config: dict, _env: CheckEnv) -> str | None:
     return _host_ready(transfer.host)
 
 
-def _move(sftp: credentials.SftpSession, transfer: Transfer, local: Path) -> int:
+def _move(sftp: _Files, transfer: Transfer, local: Path) -> int:
     match transfer.direction:
         case "put":
             return sftp.put(local, transfer.remote_path)
