@@ -24,6 +24,12 @@ _EXPAND = {
     "sql_execute": ((("sql",), "sql"),),
     "timedelta": (),
     "branch": (),
+    "sql_export": (
+        (("sql",), "sql"),
+        (("filename_prefix",), "plain"),
+        (("sheets", "*", "sql"), "sql"),
+        (("sheets", "*", "name"), "plain"),
+    ),
 }
 
 

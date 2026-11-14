@@ -25,6 +25,8 @@ from app.services.operators.python import check as check_python
 from app.services.operators.python import execute as execute_python
 from app.services.operators.sql_execute import check as check_sql_execute
 from app.services.operators.sql_execute import execute as execute_sql_execute
+from app.services.operators.sql_export import check as check_sql_export
+from app.services.operators.sql_export import execute as execute_sql_export
 from app.services.operators.ssh import check as check_ssh
 from app.services.operators.ssh import execute as execute_ssh
 from app.services.operators.timedelta import check as check_timedelta
@@ -36,6 +38,12 @@ _NOT_EXECUTED = "operator is not executed in this slice"
 _COMMAND = (ExpandSite(("command",), "command"),)
 _CODE = (ExpandSite(("code",), "code"),)
 _SQL = (ExpandSite(("sql",), "sql"),)
+_EXPORT = (
+    ExpandSite(("sql",), "sql"),
+    ExpandSite(("filename_prefix",), "plain"),
+    ExpandSite(("sheets", "*", "sql"), "sql"),
+    ExpandSite(("sheets", "*", "name"), "plain"),
+)
 
 BINDINGS: dict[str, Operator] = {
     "bash": Operator(
@@ -65,6 +73,13 @@ BINDINGS: dict[str, Operator] = {
         seat=DataSourceSeat(),
         check=check_sql_execute,
         run=execute_sql_execute,
+    ),
+    "sql_export": Operator(
+        id="sql_export",
+        expand=_EXPORT,
+        seat=DataSourceSeat(),
+        check=check_sql_export,
+        run=execute_sql_export,
     ),
     "timedelta": Operator(
         id="timedelta",
