@@ -30,6 +30,13 @@ _EXPAND = {
         (("sheets", "*", "sql"), "sql"),
         (("sheets", "*", "name"), "plain"),
     ),
+    "http": (
+        (("path",), "plain"),
+        (("headers", "*", "name"), "plain"),
+        (("headers", "*", "value"), "plain"),
+        (("body",), "plain"),
+        (("body_file",), "plain"),
+    ),
 }
 
 

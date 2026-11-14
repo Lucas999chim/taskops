@@ -16,10 +16,13 @@ from app.services.operators.binding import (
     DataSourceSeat,
     ExpandSite,
     HostSeat,
+    HttpSeat,
     Operator,
 )
 from app.services.operators.branch import check as check_branch
 from app.services.operators.branch import execute as execute_branch
+from app.services.operators.http_request import check as check_http
+from app.services.operators.http_request import execute as execute_http
 from app.services.operators.log_text import refused
 from app.services.operators.python import check as check_python
 from app.services.operators.python import execute as execute_python
@@ -43,6 +46,13 @@ _EXPORT = (
     ExpandSite(("filename_prefix",), "plain"),
     ExpandSite(("sheets", "*", "sql"), "sql"),
     ExpandSite(("sheets", "*", "name"), "plain"),
+)
+_HTTP = (
+    ExpandSite(("path",), "plain"),
+    ExpandSite(("headers", "*", "name"), "plain"),
+    ExpandSite(("headers", "*", "value"), "plain"),
+    ExpandSite(("body",), "plain"),
+    ExpandSite(("body_file",), "plain"),
 )
 
 BINDINGS: dict[str, Operator] = {
@@ -80,6 +90,13 @@ BINDINGS: dict[str, Operator] = {
         seat=DataSourceSeat(),
         check=check_sql_export,
         run=execute_sql_export,
+    ),
+    "http": Operator(
+        id="http",
+        expand=_HTTP,
+        seat=HttpSeat(),
+        check=check_http,
+        run=execute_http,
     ),
     "timedelta": Operator(
         id="timedelta",
