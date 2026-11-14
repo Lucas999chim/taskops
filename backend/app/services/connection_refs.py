@@ -1,27 +1,28 @@
-"""Tasks that still name a data source or host.
+"""Tasks that still name a data source, host, or HTTP connection.
 
 Any non-archived version can still be selected for a formal, debug, try, or
 dry run, so it blocks delete. An unpublished debug snapshot is not archived
 and still blocks. Archived versions cannot be selected and do not block.
 
-A data source is named by a ``data_source`` config field. A host is named by
-a ``host`` config field. The operator does not matter, and the field may be
-nested inside config. Name and id resolution matches ``app.services.credentials``.
+A data source is named by ``data_source``. A host is named by ``host``.
+An HTTP connection is named by ``http_connection``. The operator does not
+matter, and the field may be nested inside config. Name and id resolution
+matches ``app.services.credentials``.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Never
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
-from app.services.credentials import find_data_source, find_host
+from app.services.credentials import find_data_source, find_host, find_http_connection
 
-ConnectionKind = Literal["data_source", "host"]
+ConnectionKind = Literal["data_source", "host", "http_connection"]
 
 
 @dataclass(frozen=True)
@@ -99,8 +100,11 @@ def _reference_keys(kind: ConnectionKind) -> frozenset[str]:
             return frozenset({"data_source"})
         case "host":
             return frozenset({"host"})
+        case "http_connection":
+            return frozenset({"http_connection"})
         case _ as unexpected:
-            raise AssertionError(unexpected)
+            _never: Never = unexpected
+            raise AssertionError(_never)
 
 
 def _points_at(session: Session, kind: ConnectionKind, row_id: int, ref: object) -> bool:
@@ -111,6 +115,9 @@ def _points_at(session: Session, kind: ConnectionKind, row_id: int, ref: object)
             found = find_data_source(session, ref)
         case "host":
             found = find_host(session, ref)
+        case "http_connection":
+            found = find_http_connection(session, ref)
         case _ as unexpected:
-            raise AssertionError(unexpected)
+            _never: Never = unexpected
+            raise AssertionError(_never)
     return found is not None and found.id == row_id

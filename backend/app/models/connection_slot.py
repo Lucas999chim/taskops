@@ -16,7 +16,7 @@ class ConnectionSlot(Base):
     __table_args__ = (
         CheckConstraint("state IN ('waiting', 'held')", name="ck_connection_slots_state"),
         CheckConstraint(
-            "connection_kind IN ('data_source', 'host')",
+            "connection_kind IN ('data_source', 'host', 'http_connection')",
             name="ck_connection_slots_kind",
         ),
         Index(
