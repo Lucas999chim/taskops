@@ -64,6 +64,16 @@ type SourceDraft = {
   maxConcurrency: number | null;
 };
 
+type HttpConnectionRow = {
+  id: number;
+  name: string;
+  base_url: string;
+  username: string | null;
+  has_password: boolean;
+  max_concurrency: number | null;
+  max_concurrency_default: number | null;
+};
+
 type HostDraft = {
   name: string;
   hostname: string;
@@ -85,7 +95,25 @@ const emptySource = (): SourceDraft => ({
   maxConcurrency: null,
 });
 
-type ConnectionTab = "sources" | "hosts";
+type HttpDraft = {
+  name: string;
+  base_url: string;
+  username: string;
+  password: string;
+  maxConcurrency: number | null;
+};
+
+type ConnectionKind = "source" | "host" | "http";
+
+type ConnectionTab = "sources" | "hosts" | "http";
+
+const emptyHttp = (): HttpDraft => ({
+  name: "",
+  base_url: "",
+  username: "",
+  password: "",
+  maxConcurrency: null,
+});
 
 const emptyHost = (): HostDraft => ({
   name: "",
@@ -104,23 +132,31 @@ export function ConnectionsView() {
   const allowed = Boolean(me && canConfigure(me.role));
   const [sources, setSources] = useState<DataSourceRow[]>([]);
   const [hosts, setHosts] = useState<HostRow[]>([]);
+  const [httpConnections, setHttpConnections] = useState<HttpConnectionRow[]>([]);
   const [sourceError, setSourceError] = useState<string | null>(null);
   const [hostError, setHostError] = useState<string | null>(null);
+  const [httpError, setHttpError] = useState<string | null>(null);
   const [sourceLoading, setSourceLoading] = useState(true);
   const [hostLoading, setHostLoading] = useState(true);
+  const [httpLoading, setHttpLoading] = useState(true);
   const [sourceOpen, setSourceOpen] = useState(false);
   const [hostOpen, setHostOpen] = useState(false);
+  const [httpOpen, setHttpOpen] = useState(false);
   const [sourceDraft, setSourceDraft] = useState<SourceDraft>(emptySource);
   const [hostDraft, setHostDraft] = useState<HostDraft>(emptyHost);
+  const [httpDraft, setHttpDraft] = useState<HttpDraft>(emptyHttp);
   const [savingSource, setSavingSource] = useState(false);
   const [savingHost, setSavingHost] = useState(false);
+  const [savingHttp, setSavingHttp] = useState(false);
   const [sourceEditingId, setSourceEditingId] = useState<number | null>(null);
   const [hostEditingId, setHostEditingId] = useState<number | null>(null);
+  const [httpEditingId, setHttpEditingId] = useState<number | null>(null);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [tab, setTab] = useState<ConnectionTab>("sources");
   const seatDefault =
     sources.find((row) => row.max_concurrency_default !== null)?.max_concurrency_default ??
     hosts.find((row) => row.max_concurrency_default !== null)?.max_concurrency_default ??
+    httpConnections.find((row) => row.max_concurrency_default !== null)?.max_concurrency_default ??
     null;
 
   const loadSources = useCallback(async () => {
@@ -175,14 +211,41 @@ export function ConnectionsView() {
     }
   }, []);
 
+  const loadHttp = useCallback(async () => {
+    setHttpLoading(true);
+    setHttpError(null);
+    try {
+      const response = await apiFetch("/http-connections");
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        setHttpConnections([]);
+        setHttpError(explain(body, response.status));
+        return;
+      }
+      const rows = parseHttpConnections(body);
+      if (!rows) {
+        setHttpConnections([]);
+        setHttpError("HTTP connection list has an unexpected format");
+        return;
+      }
+      setHttpConnections(rows);
+    } catch (cause: unknown) {
+      setHttpConnections([]);
+      setHttpError(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setHttpLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!allowed) return;
     const timer = window.setTimeout(() => {
       void loadSources();
       void loadHosts();
+      void loadHttp();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [allowed, loadHosts, loadSources]);
+  }, [allowed, loadHosts, loadHttp, loadSources]);
 
   function openSource() {
     setSourceEditingId(null);
@@ -237,6 +300,31 @@ export function ConnectionsView() {
     setHostDraft(emptyHost());
     setHostEditingId(null);
     setHostOpen(false);
+  }
+
+  function openHttp() {
+    setHttpEditingId(null);
+    setHttpDraft(emptyHttp());
+    setHttpOpen(true);
+  }
+
+  function openHttpEdit(row: HttpConnectionRow) {
+    setHttpEditingId(row.id);
+    setHttpDraft({
+      name: row.name,
+      base_url: row.base_url,
+      username: row.username ?? "",
+      password: "",
+      maxConcurrency: row.max_concurrency,
+    });
+    setHttpOpen(true);
+  }
+
+  function closeHttp() {
+    if (savingHttp) return;
+    setHttpDraft(emptyHttp());
+    setHttpEditingId(null);
+    setHttpOpen(false);
   }
 
   async function saveSource() {
@@ -374,8 +462,60 @@ export function ConnectionsView() {
     }
   }
 
-  function confirmDelete(kind: "source" | "host", id: number, name: string) {
-    const label = kind === "source" ? "data source" : "host";
+  async function saveHttp() {
+    if (savingHttp) return;
+    const name = httpDraft.name.trim();
+    const baseUrl = httpDraft.base_url.trim();
+    if (!name) {
+      message.error("Enter a name");
+      return;
+    }
+    if (!baseUrl) {
+      message.error("Enter a base URL");
+      return;
+    }
+    if (!validSeatLimit(httpDraft.maxConcurrency)) {
+      message.error("Max concurrency must be an integer of at least 1");
+      return;
+    }
+    const editing = httpEditingId !== null;
+    const username = httpDraft.username.trim();
+    const payload: Record<string, unknown> = { name, base_url: baseUrl };
+    if (editing) {
+      payload.username = username || null;
+      payload.max_concurrency = httpDraft.maxConcurrency;
+    } else {
+      if (httpDraft.maxConcurrency !== null) payload.max_concurrency = httpDraft.maxConcurrency;
+      if (username) payload.username = username;
+    }
+    if (httpDraft.password !== "") payload.password = httpDraft.password;
+
+    setSavingHttp(true);
+    try {
+      const response = await apiFetch(editing ? `/http-connections/${httpEditingId}` : "/http-connections", {
+        method: editing ? "PATCH" : "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      setHttpDraft(emptyHttp());
+      setHttpEditingId(null);
+      setHttpOpen(false);
+      message.success(editing ? "HTTP connection updated" : "HTTP connection created");
+      await loadHttp();
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setSavingHttp(false);
+    }
+  }
+
+  function confirmDelete(kind: ConnectionKind, id: number, name: string) {
+    const label = connectionLabel(kind);
     modal.confirm({
       title: `Delete ${label} “${name}”?`,
       content: "If tasks still reference it, deletion is refused and those tasks are listed.",
@@ -386,14 +526,31 @@ export function ConnectionsView() {
     });
   }
 
-  async function deleteConnection(kind: "source" | "host", id: number) {
-    const path = kind === "source" ? `/data-sources/${id}` : `/hosts/${id}`;
+  async function reloadConnection(kind: ConnectionKind) {
+    switch (kind) {
+      case "source":
+        await loadSources();
+        return;
+      case "host":
+        await loadHosts();
+        return;
+      case "http":
+        await loadHttp();
+        return;
+      default: {
+        const unexpected: never = kind;
+        return unexpected;
+      }
+    }
+  }
+
+  async function deleteConnection(kind: ConnectionKind, id: number) {
+    const path = connectionPath(kind, id);
     try {
       const response = await apiFetch(path, { method: "DELETE" });
       if (response.status === 204) {
-        message.success(kind === "source" ? "Data source deleted" : "Host deleted");
-        if (kind === "source") await loadSources();
-        else await loadHosts();
+        message.success(`${connectionTitle(kind)} deleted`);
+        await reloadConnection(kind);
         return;
       }
       const body: unknown = await response.json().catch(() => null);
@@ -403,11 +560,11 @@ export function ConnectionsView() {
     }
   }
 
-  async function testConnection(kind: "source" | "host", id: number) {
+  async function testConnection(kind: ConnectionKind, id: number) {
     const key = `${kind}:${id}`;
     if (testingKey) return;
     setTestingKey(key);
-    const path = kind === "source" ? `/data-sources/${id}/test` : `/hosts/${id}/test`;
+    const path = `${connectionPath(kind, id)}/test`;
     try {
       const response = await apiFetch(path, { method: "POST" });
       const body: unknown = await response.json().catch(() => null);
@@ -439,6 +596,9 @@ export function ConnectionsView() {
       case "hosts":
         void loadHosts();
         return;
+      case "http":
+        void loadHttp();
+        return;
       default: {
         const unexpected: never = active;
         return unexpected;
@@ -454,6 +614,9 @@ export function ConnectionsView() {
       case "hosts":
         openHost();
         return;
+      case "http":
+        openHttp();
+        return;
       default: {
         const unexpected: never = active;
         return unexpected;
@@ -467,7 +630,7 @@ export function ConnectionsView() {
     <>
       <PageHeader
         title="Connections"
-        description="JDBC data sources and SSH hosts. Passwords and private keys are stored when you save a connection and are not shown again. Use Extra for timeout, SSL, and proxy."
+        description="JDBC data sources, SSH hosts, and HTTP connections. Passwords and private keys are stored when you save a connection and are not shown again. Use Extra for timeout, SSL, and proxy on data sources and hosts."
         extra={
           <Space size={12}>
             <Button icon={<ReloadOutlined />} onClick={() => refreshActive(tab)}>
@@ -481,7 +644,9 @@ export function ConnectionsView() {
       />
       <Tabs
         activeKey={tab}
-        onChange={(key) => setTab(key === "hosts" ? "hosts" : "sources")}
+        onChange={(key) => {
+          if (key === "sources" || key === "hosts" || key === "http") setTab(key);
+        }}
         items={[
           {
             key: "sources",
@@ -561,6 +726,50 @@ export function ConnectionsView() {
                               hostError
                                 ? "Use Retry above to load them again."
                                 : "After you create one, reference it by name or id in ssh."
+                            }
+                          />
+                        }
+                      />
+                    ),
+                  }}
+                />
+              </Panel>
+            ),
+          },
+          {
+            key: "http",
+            label: "HTTP connections",
+            children: (
+              <Panel
+                errorTitle="Could not load HTTP connections"
+                error={httpError}
+                onRetry={() => void loadHttp()}
+              >
+                <Table<HttpConnectionRow>
+                  size="middle"
+                  rowKey="id"
+                  columns={withActions(
+                    httpColumns,
+                    (row) => openHttpEdit(row),
+                    (row) => testConnection("http", row.id),
+                    (row) => confirmDelete("http", row.id, row.name),
+                    testingKey,
+                    "http",
+                  )}
+                  dataSource={httpConnections}
+                  loading={httpLoading}
+                  pagination={false}
+                  locale={{
+                    emptyText: (
+                      <Empty
+                        image={Empty.PRESENTED_IMAGE_SIMPLE}
+                        description={
+                          <EmptyHint
+                            title={httpError ? "HTTP connections could not be loaded" : "No HTTP connections yet"}
+                            hint={
+                              httpError
+                                ? "Use Retry above to load them again."
+                                : "After you create one, reference it by name or id in http."
                             }
                           />
                         }
@@ -748,6 +957,66 @@ export function ConnectionsView() {
         </div>
       </Modal>
       ) : null}
+      {httpOpen ? (
+      <Modal
+        title={httpEditingId === null ? "New HTTP connection" : "Edit HTTP connection"}
+        open={httpOpen}
+        okText={httpEditingId === null ? "Create" : "Save"}
+        cancelText="Cancel"
+        confirmLoading={savingHttp}
+        destroyOnHidden
+        width={720}
+        onCancel={closeHttp}
+        onOk={() => void saveHttp()}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 12, maxHeight: "70vh", overflowY: "auto" }}>
+          <Field label="Name">
+            <Input
+              autoFocus
+              maxLength={255}
+              value={httpDraft.name}
+              onChange={(event) => setHttpDraft((current) => ({ ...current, name: event.target.value }))}
+            />
+          </Field>
+          <Field label="Base URL">
+            <Input
+              maxLength={1024}
+              placeholder="https://example.test"
+              value={httpDraft.base_url}
+              onChange={(event) => setHttpDraft((current) => ({ ...current, base_url: event.target.value }))}
+            />
+          </Field>
+          <Field label="Username">
+            <Input
+              maxLength={255}
+              value={httpDraft.username}
+              onChange={(event) => setHttpDraft((current) => ({ ...current, username: event.target.value }))}
+            />
+          </Field>
+          <Field label="Password">
+            <Input.Password
+              autoComplete="new-password"
+              maxLength={8192}
+              placeholder={
+                httpEditingId === null
+                  ? "Optional. Not shown again after submit"
+                  : "Leave blank to keep the stored password"
+              }
+              value={httpDraft.password}
+              onChange={(event) => setHttpDraft((current) => ({ ...current, password: event.target.value }))}
+            />
+            <FieldHint>
+              Username and password send Basic auth. Password alone sends Bearer. Leave both empty for a presigned URL.
+            </FieldHint>
+          </Field>
+          <SeatLimitField
+            value={httpDraft.maxConcurrency}
+            platformDefault={seatDefault}
+            onChange={(maxConcurrency) => setHttpDraft((current) => ({ ...current, maxConcurrency }))}
+          />
+        </div>
+      </Modal>
+      ) : null}
     </>
   );
 }
@@ -783,12 +1052,22 @@ const hostColumns: TableColumnsType<HostRow> = [
   { title: "Max concurrency", key: "max_concurrency", width: 104, render: (_value, row) => seatLimitLabel(row) },
 ];
 
+const httpColumns: TableColumnsType<HttpConnectionRow> = [
+  { title: "Name", dataIndex: "name" },
+  { title: "Base URL", dataIndex: "base_url", ellipsis: true },
+  { title: "Username", dataIndex: "username", render: textOrDash },
+  { title: "Password", dataIndex: "has_password", render: secretLabel },
+  { title: "Max concurrency", key: "max_concurrency", width: 104, render: (_value, row) => seatLimitLabel(row) },
+];
+
 function createLabel(tab: ConnectionTab): string {
   switch (tab) {
     case "sources":
       return "New data source";
     case "hosts":
       return "New host";
+    case "http":
+      return "New HTTP connection";
     default: {
       const unexpected: never = tab;
       return unexpected;
@@ -867,6 +1146,84 @@ function parseSources(body: unknown): DataSourceRow[] | null {
     rows.push(row);
   }
   return rows;
+}
+
+function parseHttpConnections(body: unknown): HttpConnectionRow[] | null {
+  if (!Array.isArray(body)) return null;
+  const rows: HttpConnectionRow[] = [];
+  for (const item of body) {
+    const row = readHttpConnection(item);
+    if (!row) return null;
+    rows.push(row);
+  }
+  return rows;
+}
+
+function readHttpConnection(item: unknown): HttpConnectionRow | null {
+  if (!item || typeof item !== "object") return null;
+  const row = item as Record<string, unknown>;
+  if (
+    typeof row.id !== "number" ||
+    typeof row.name !== "string" ||
+    typeof row.base_url !== "string" ||
+    typeof row.has_password !== "boolean"
+  ) {
+    return null;
+  }
+  return {
+    id: row.id,
+    name: row.name,
+    base_url: row.base_url,
+    username: optionalString(row.username),
+    has_password: row.has_password,
+    max_concurrency: optionalCount(row.max_concurrency),
+    max_concurrency_default: optionalCount(row.max_concurrency_default),
+  };
+}
+
+function connectionPath(kind: ConnectionKind, id: number): string {
+  switch (kind) {
+    case "source":
+      return `/data-sources/${id}`;
+    case "host":
+      return `/hosts/${id}`;
+    case "http":
+      return `/http-connections/${id}`;
+    default: {
+      const unexpected: never = kind;
+      return unexpected;
+    }
+  }
+}
+
+function connectionLabel(kind: ConnectionKind): string {
+  switch (kind) {
+    case "source":
+      return "data source";
+    case "host":
+      return "host";
+    case "http":
+      return "HTTP connection";
+    default: {
+      const unexpected: never = kind;
+      return unexpected;
+    }
+  }
+}
+
+function connectionTitle(kind: ConnectionKind): string {
+  switch (kind) {
+    case "source":
+      return "Data source";
+    case "host":
+      return "Host";
+    case "http":
+      return "HTTP connection";
+    default: {
+      const unexpected: never = kind;
+      return unexpected;
+    }
+  }
 }
 
 function parseHosts(body: unknown): HostRow[] | null {
@@ -1014,7 +1371,7 @@ function withActions<Row extends { id: number }>(
   onTest: (row: Row) => void,
   onDelete: (row: Row) => void,
   testingKey: string | null,
-  kind: "source" | "host",
+  kind: ConnectionKind,
 ): TableColumnsType<Row> {
   return [
     ...columns,

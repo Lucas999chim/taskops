@@ -23,6 +23,11 @@ export function passOutputHelp(operator: NodeOperator): string | null {
     case "start":
     case "branch":
       return null;
+    case "sql_export":
+    case "http":
+    case "sftp":
+    case "sftp_sensor":
+      return PASS_OUTPUT_HELP;
     default: {
       const unknown: never = operator;
       return unknown;
@@ -60,5 +65,21 @@ export const OPERATOR_HELP: Record<NodeOperator, OperatorHelpCopy> = {
       "Fill Left (a direct upstream node and one pass_output field), Op (==, !=, >, >=, <, or <=), and Right (a number, string, or bool).",
     usage:
       "Connect edges labeled true and false; the node follows the matching edge and fails if the field is missing, null, or a different type.",
+  },
+  sql_export: {
+    fields: "Fill data_source and sql for csv, or sheets for xlsx. filename_prefix and timeout_seconds are optional.",
+    usage: "Runs the query and writes a csv or xlsx file on the run.",
+  },
+  http: {
+    fields: "Fill http_connection and path. method, headers, body, expected_status, and timeout_seconds are optional.",
+    usage: "Calls that HTTP connection and stores the response body as a run file.",
+  },
+  sftp: {
+    fields: "Fill host, direction, local_path, and remote_path. timeout_seconds is optional.",
+    usage: "Copies one file to or from that host over SFTP.",
+  },
+  sftp_sensor: {
+    fields: "Fill host, remote_path, and match_pattern. timeout_seconds is optional.",
+    usage: "Waits until the matching names and sizes stay the same for two polls.",
   },
 };
