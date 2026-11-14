@@ -17,8 +17,8 @@ why investigators: grok-4.7-high
 why synthesizer: grok-4.7-high
 reflect tooling: grok-4.7-high
 reflect judgment, divergent, synthesizer: grok-4.7-high
-arena runners: grok-4.7-high
-arena cross-judge pool: grok-4.7-high
+arena runners: grok-4.7-high, composer-2.5
+arena cross-judge pool: composer-2.5, grok-4.7-high
 swarm workers: grok-4.7-high
-architect runners: grok-4.7-high
-interrogate reviewers: grok-4.7-high
+architect runners: grok-4.7-high, composer-2.5
+interrogate reviewers: grok-4.7-high, composer-2.5
