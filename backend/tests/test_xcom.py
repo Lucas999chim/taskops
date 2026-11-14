@@ -1,6 +1,8 @@
 """Per-run XCom parse and placeholder rules."""
 
 from app.services.xcom import (
+    BoundInput,
+    ExpandSite,
     TemplateScope,
     XcomError,
     parse_xcom_log,
@@ -9,6 +11,11 @@ from app.services.xcom import (
 )
 
 _SCOPE = TemplateScope(variables={}, inputs={})
+_LEGACY_SITES = (
+    ExpandSite(("command",), "command"),
+    ExpandSite(("code",), "code"),
+    ExpandSite(("sql",), "sql"),
+)
 
 
 def test_parse_merges_objects_and_coerces_scalars():
@@ -81,6 +88,7 @@ def test_render_replaces_command_code_and_sql_from_direct_parents():
             "sql": "SELECT '{{ xcom.up.token }}'",
             "env": {"TOKEN": "stay"},
         },
+        sites=_LEGACY_SITES,
         parents={"up"},
         xcom={"up": {"token": "secret-token-zz", "n": "3"}},
         scope=_SCOPE,
@@ -95,6 +103,7 @@ def test_render_rejects_a_missing_key_and_a_non_parent():
     try:
         render_templates(
             {"command": "echo {{ xcom.up.missing }}"},
+            sites=_LEGACY_SITES,
             parents={"up"},
             xcom={"up": {"token": "secret-token-zz"}},
             scope=_SCOPE,
@@ -107,6 +116,7 @@ def test_render_rejects_a_missing_key_and_a_non_parent():
     try:
         render_templates(
             {"command": "echo {{ xcom.up.token }}"},
+            sites=_LEGACY_SITES,
             parents={"other"},
             xcom={"up": {"token": "secret-token-zz"}},
             scope=_SCOPE,
@@ -115,3 +125,49 @@ def test_render_rejects_a_missing_key_and_a_non_parent():
         assert exc.reason == "xcom upstream is not a direct parent: up"
     else:
         raise AssertionError("non-parent should fail")
+
+
+def test_plain_and_nested_sites_expand_once_without_mutating_the_input():
+    scope = TemplateScope(
+        variables={},
+        inputs={
+            "region": BoundInput("string", "eu; west", False, False),
+            "label": BoundInput("string", "O'Brien", False, False),
+            "names": BoundInput("string[]", ("a", "b c"), False, False),
+            "token": BoundInput("string", "secret", True, False, masked=True),
+        },
+    )
+    original = {
+        "data_source": "wh-{{ input.region }}",
+        "filename_prefix": "orders-{{ input.region }}-",
+        "path": "{{ input.names }}",
+        "body": "token {{ input.token }}",
+        "sheets": [{"name": "{{ input.region }}", "sql": "select {{ input.label }}"}],
+        "headers": [{"name": "X-{{ input.region }}", "value": "{{ input.names }}"}],
+    }
+    sheets = original["sheets"]
+    rendered = render_templates(
+        original,
+        sites=(
+            ExpandSite(("filename_prefix",), "plain"),
+            ExpandSite(("path",), "plain"),
+            ExpandSite(("body",), "plain"),
+            ExpandSite(("sheets", "*", "name"), "plain"),
+            ExpandSite(("sheets", "*", "sql"), "sql"),
+            ExpandSite(("headers", "*", "name"), "plain"),
+            ExpandSite(("headers", "*", "value"), "plain"),
+        ),
+        parents=set(),
+        xcom={},
+        scope=scope,
+    )
+    assert original["data_source"] == "wh-{{ input.region }}"
+    assert original["sheets"][0]["sql"] == "select {{ input.label }}"
+    assert rendered["data_source"] == "wh-{{ input.region }}"
+    assert rendered["filename_prefix"] == "orders-eu; west-"
+    assert rendered["path"] == "a, b c"
+    assert rendered["body"] == "token ***"
+    assert rendered["sheets"][0]["name"] == "eu; west"
+    assert rendered["sheets"][0]["sql"] == "select 'O''Brien'"
+    assert rendered["headers"][0] == {"name": "X-eu; west", "value": "a, b c"}
+    assert rendered["sheets"] is not sheets

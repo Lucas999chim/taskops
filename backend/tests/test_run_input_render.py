@@ -8,7 +8,9 @@ from app.services.logs import log_message, redact, redacting
 from app.services.operators.log_text import truncate_log_text
 from app.services.xcom import (
     BoundInput,
+    ExpandSite,
     InputType,
+    Quote,
     TemplateError,
     TemplateScope,
     check_templates,
@@ -32,9 +34,10 @@ def _bound(
     return BoundInput(type_, value, sensitive, empty, masked)
 
 
-def _render(field: str, template: str, **inputs: BoundInput) -> str:
+def _render(field: Quote, template: str, **inputs: BoundInput) -> str:
     rendered = render_templates(
         {field: template},
+        sites=(ExpandSite((field,), field),),
         parents=set(),
         xcom={},
         scope=TemplateScope(variables={"env": "pro d", "raw": "{{ input.token }}"}, inputs=inputs),
@@ -108,6 +111,7 @@ def test_missing_input_is_not_an_empty_literal_and_sql_refuses_a_semicolon():
     try:
         check_templates(
             {"command": "echo {{ var.missing }} {{ input.region }}"},
+            sites=(ExpandSite(("command",), "command"),),
             parents=set(),
             scope=TemplateScope(variables={}, inputs={}),
         )
