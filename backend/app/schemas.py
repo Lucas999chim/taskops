@@ -182,7 +182,6 @@ class HttpConnectionCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     base_url: str = Field(min_length=1, max_length=1024)
     username: str | None = Field(default=None, max_length=255)
-    # Accepted on write, encrypted before insert, never returned.
     password: str | None = Field(default=None, max_length=8192)
     max_concurrency: int | None = Field(default=None, ge=1)
 
@@ -193,8 +192,6 @@ class HttpConnectionCreate(BaseModel):
 
 
 class HttpConnectionUpdate(BaseModel):
-    """Partial update. Omitted fields stay as they are."""
-
     name: str | None = Field(default=None, min_length=1, max_length=255)
     base_url: str | None = Field(default=None, min_length=1, max_length=1024)
     username: str | None = Field(default=None, max_length=255)

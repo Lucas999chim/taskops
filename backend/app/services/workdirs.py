@@ -1,9 +1,3 @@
-"""Directories for bash and python.
-
-``keep`` false removes a temporary directory when the attempt ends.
-``keep`` true uses ``{root}/{dag_id}/{node_id}`` and leaves it.
-"""
-
 from __future__ import annotations
 
 import os

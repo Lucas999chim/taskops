@@ -47,18 +47,6 @@ class DagVersion(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     dag_id: Mapped[int] = mapped_column(ForeignKey("dags.id"), nullable=False, index=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False)
-    # Expected shape (not validated here):
-    # {
-    #   "nodes": [{
-    #     "id": "n1",
-    #     "display_name": "required canvas label; not an id",
-    #     "description": "optional note",
-    #     "operator": "sql_execute | ssh | bash | timedelta | python | branch | sql_export | http | sftp | sftp_sensor",
-    #     "pass_output_to_downstream": false,
-    #     "config": {}
-    #   }],
-    #   "edges": [{"source": "n1", "target": "n2"}]
-    # }
     definition: Mapped[dict] = mapped_column(JSON, nullable=False)
     # False marks a debug snapshot. Formal trigger reads published rows only.
     published: Mapped[bool] = mapped_column(

@@ -382,13 +382,6 @@ def _open_oracle(
 
 
 def apply_statement_timeout(connection: object, cursor: object, timeout_seconds: float) -> bool:
-    """Set a driver statement timeout.
-
-    True when the driver accepted one. False for sqlite, which keeps the
-    caller's progress handler, and when a known driver's setter raises.
-    An unknown driver returns True and sets nothing: sql_execute used to
-    stay silent in that case.
-    """
     milliseconds = int(timeout_seconds * 1000)
     if milliseconds < 1:
         milliseconds = 1

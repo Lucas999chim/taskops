@@ -1,10 +1,3 @@
-"""One binding per operator id.
-
-Importing this module raises when the binding ids differ from
-``DagVersion.OPERATORS``. ``run_operator`` fails an unknown id and does not
-open a SQL connection.
-"""
-
 from __future__ import annotations
 
 from app.models.dag_version import OPERATORS
@@ -151,11 +144,6 @@ if _bound != _known:
 
 
 def run_operator(ctx: AttemptCtx) -> OperatorOutcome:
-    """Run the binding for ``ctx.operator``.
-
-    An id that is not registered fails with ``operator is not executed in this
-    slice``. It is not sent to sql_execute.
-    """
     binding = BINDINGS.get(ctx.operator)
     if binding is None:
         return refused(ctx.log_path, ctx.operator, _NOT_EXECUTED)
@@ -163,7 +151,6 @@ def run_operator(ctx: AttemptCtx) -> OperatorOutcome:
 
 
 def check_operator(operator: object, config: dict, env: CheckEnv) -> str | None:
-    """Dry-run reason, or None when the node could run."""
     if not isinstance(operator, str):
         return f"operator {operator!r} is not executed in this slice"
     binding = BINDINGS.get(operator)
@@ -173,7 +160,6 @@ def check_operator(operator: object, config: dict, env: CheckEnv) -> str | None:
 
 
 def expand_sites(operator: object) -> tuple[ExpandSite, ...]:
-    """Allow-list for this id. Unknown and non-string operators expand nothing."""
     if not isinstance(operator, str):
         return ()
     binding = BINDINGS.get(operator)

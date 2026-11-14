@@ -51,7 +51,6 @@ def failed_message(operator: str, reason: str) -> str:
 
 
 def refused(log_path: Path, operator: object, reason: str) -> OperatorOutcome:
-    """Start line plus one ERROR sentence. The attempt did not start work."""
     name = operator if isinstance(operator, str) and operator.strip() else "operator"
     append_log(log_path, started_message(name), level="INFO")
     append_log(log_path, failed_message(name, reason), level="ERROR")

@@ -1,10 +1,3 @@
-"""Files shared by one run.
-
-The directory is ``{operator_workdir_root}/files/{dag_id}/{run_id}``.
-It outlives the attempt that wrote it and is removed when the claim ends.
-bash and python keep ``workdirs.attempt_dir``.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -32,7 +25,6 @@ def run_dir_path(dag_id: int, run_id: int) -> Path:
 
 
 def run_directory(dag_id: int, run_id: int) -> Path:
-    """Create the run directory and return its real path."""
     root = Path(os.path.realpath(_files_root()))
     root.mkdir(parents=True, exist_ok=True)
     dag_dir = root / str(dag_id)
@@ -50,10 +42,6 @@ def run_directory(dag_id: int, run_id: int) -> Path:
 
 
 def resolve_run_file(run_dir: Path, relative: str, *, must_exist: bool) -> Path:
-    """Resolve one relative name inside ``run_dir``.
-
-    This is the confinement check for a run file. The path is not created.
-    """
     root = Path(os.path.realpath(run_dir))
     if not root.is_dir():
         raise RunFileError("path escapes the run directory")
@@ -87,10 +75,6 @@ def resolve_run_file(run_dir: Path, relative: str, *, must_exist: bool) -> Path:
 
 
 def publish_file(partial: Path, final: Path) -> int:
-    """fsync ``partial``, rename it onto ``final``, and return the byte size.
-
-    The rename is the success point. A crash before it leaves ``partial``.
-    """
     size = partial.stat().st_size
     with partial.open("rb") as handle:
         os.fsync(handle.fileno())
@@ -99,7 +83,6 @@ def publish_file(partial: Path, final: Path) -> int:
 
 
 def remove_run_directory(dag_id: int, run_id: int) -> None:
-    """Delete the run directory. A symlink is unlinked and its target is kept."""
     path = run_dir_path(dag_id, run_id)
     try:
         if path.is_symlink():
@@ -117,11 +100,6 @@ def remove_run_directory(dag_id: int, run_id: int) -> None:
 
 
 def sweep_idle_run_directories() -> None:
-    """Delete run directories whose run is not ``running``.
-
-    A worker calls this after stale recovery, so a crashed claim does not
-    keep its files once the run has left ``running``.
-    """
     root = _files_root()
     if not root.is_dir():
         return

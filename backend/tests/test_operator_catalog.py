@@ -1,5 +1,3 @@
-"""Operator catalog: unknown ids fail closed, and the binding set matches the model."""
-
 from __future__ import annotations
 
 import ast

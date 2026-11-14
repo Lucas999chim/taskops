@@ -1,5 +1,3 @@
-"""The http operator calls one connection and stores the response as a run file."""
-
 from __future__ import annotations
 
 import base64

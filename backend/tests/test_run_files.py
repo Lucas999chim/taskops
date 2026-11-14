@@ -1,5 +1,3 @@
-"""Run-file confinement, atomic publish, and directory lifetime."""
-
 from __future__ import annotations
 
 import os

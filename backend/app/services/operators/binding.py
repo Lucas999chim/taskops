@@ -1,5 +1,3 @@
-"""Types shared by the operator catalog. No secrets."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
@@ -19,12 +17,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class AttemptCtx:
-    """One non-dry attempt after templates have been rendered.
-
-    ``parents``, ``typed``, and ``outgoing`` exist so branch can compare one
-    upstream value and keep one edge. Other operators leave them unread.
-    """
-
     operator: str
     run_id: int
     dag_id: int
@@ -45,13 +37,10 @@ class AttemptCtx:
 class CheckEnv:
     parents: set[str]
     scope: TemplateScope
-    # Branch dry-run reads outgoing edge labels. Other checks ignore them.
     outgoing: tuple[object, ...] = ()
 
 
 class Seat:
-    """Resolve a config to a connection seat, or None when this attempt should not wait."""
-
     def resolve(self, config: Mapping[str, object]) -> GateTarget | None:
         raise NotImplementedError
 
@@ -71,8 +60,6 @@ class DataSourceSeat(Seat):
 
 @dataclass(frozen=True)
 class HostSeat(Seat):
-    """``skip_without_command`` keeps ssh from taking a seat when the command is empty."""
-
     skip_without_command: bool = False
 
     def resolve(self, config: Mapping[str, object]) -> GateTarget | None:

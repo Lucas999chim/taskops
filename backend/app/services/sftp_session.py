@@ -1,9 +1,3 @@
-"""SFTP version 3 on an ssh subsystem process.
-
-put and get replace the destination only after the bytes are complete.
-The session holds no secret.
-"""
-
 from __future__ import annotations
 
 import os
@@ -30,10 +24,10 @@ class RemoteEntry:
 
 class _Child(Protocol):
     def kill(self) -> None:
-        """Stop the ssh process."""
+        ...
 
     def wait(self, timeout: float | None = None) -> int:
-        """Reap the ssh process."""
+        ...
 
 
 _CHUNK = 32 * 1024
@@ -62,8 +56,6 @@ _ATTR_SIZE = 0x1
 
 
 class SftpSession:
-    """One version-3 session. ``host_name`` is the Host row's name."""
-
     __slots__ = (
         "host_name",
         "_stdin",
@@ -100,7 +92,6 @@ class SftpSession:
         self._closed = False
 
     def put(self, local: Path, remote: str) -> int:
-        """Write ``local`` to ``remote + '.partial'``, then rename onto ``remote``."""
         partial = remote + ".partial"
         handle: bytes | None = None
         try:
@@ -126,7 +117,6 @@ class SftpSession:
             raise
 
     def get(self, remote: str, local: Path) -> int:
-        """Stream ``remote`` into a sibling partial and replace ``local`` after EOF."""
         partial = local.with_name(local.name + ".partial")
         handle: bytes | None = None
         try:
@@ -155,7 +145,6 @@ class SftpSession:
             raise
 
     def list_dir(self, remote_dir: str) -> tuple[RemoteEntry, ...]:
-        """Names and sizes. ``.`` and ``..`` are omitted. ``remote_dir`` must be a directory."""
         handle = self._opendir(remote_dir)
         found: list[RemoteEntry] = []
         try:

@@ -1,10 +1,3 @@
-"""HTTP connection available to the http operator.
-
-The password is stored only as ciphertext. Decryption happens only in
-``app.services.credentials``. The API returns ``has_password`` and never the
-secret. There is no extra column.
-"""
-
 from __future__ import annotations
 
 from sqlalchemy import CheckConstraint, Integer, String, Text

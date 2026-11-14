@@ -1,5 +1,3 @@
-"""HTTP connections: the API never returns a password, and a dry-run decrypts it."""
-
 from __future__ import annotations
 
 import base64

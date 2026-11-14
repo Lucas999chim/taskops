@@ -1,9 +1,3 @@
-"""Move one file over SFTP.
-
-The session comes from credentials. This module does not speak packets
-and does not read host secrets.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -44,7 +38,6 @@ class Transfer:
 
 
 def parse_transfer(config: Mapping[str, object]) -> Transfer:
-    """Shape check after templates have been rendered."""
     return Transfer(
         host=_host(config.get("host")),
         direction=_direction(config.get("direction")),

@@ -196,7 +196,6 @@ def host_payload(row: Host) -> dict:
 
 
 def http_connection_payload(row: HttpConnection) -> dict:
-    """Public fields only. Ciphertext and plaintext passwords stay out."""
     return {
         "id": row.id,
         "name": row.name,

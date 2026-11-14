@@ -1,9 +1,3 @@
-"""Stream a SQL result to csv or xlsx.
-
-The connection is opened by ``credentials``. This module does not read
-ciphertext. It does not commit. A mutation is refused before execute.
-"""
-
 from __future__ import annotations
 
 import csv
@@ -126,7 +120,6 @@ class Written:
 
 
 def parse_export(config: Mapping[str, object], shown: Mapping[str, object] | None = None) -> ExportRequest:
-    """Shape check after templates have been rendered."""
     source = _source_ref(config.get("data_source"))
     prefix = _prefix(config.get("filename_prefix"), "filename_prefix" in config)
     kind = config.get("format")
@@ -150,7 +143,6 @@ def parse_export(config: Mapping[str, object], shown: Mapping[str, object] | Non
 
 
 def single_result_statement(sql: str) -> str:
-    """One statement that is not a mutation."""
     parts = [part.strip() for part in sql.split(";") if part.strip()]
     if len(parts) != 1:
         raise ExportRejected("sql must be one statement")
