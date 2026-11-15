@@ -65,6 +65,16 @@ def kept_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
+def string_env(raw: object) -> dict[str, str] | None:
+    if not isinstance(raw, dict):
+        return None
+    env: dict[str, str] = {}
+    for key, value in raw.items():
+        if isinstance(key, str) and isinstance(value, str):
+            env[key] = value
+    return env
+
+
 def rlimit_preexec(budget: Budget) -> Callable[[], None]:
     settings = get_settings()
     wanted = (

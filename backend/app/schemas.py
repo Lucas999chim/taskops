@@ -10,6 +10,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_valida
 from app.models.dag import DEFAULT_CONCURRENCY, DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM
 from app.models.run import CLEAR_CASCADE_DEFAULT
 from app.services.connection_extra import validate_connection_extra
+from app.services.http_call import HttpBaseInvalid, require_base_url
 from app.services.jdbc_url import require_jdbc_url
 from app.services.sql_driver import normalize_driver_name
 
@@ -175,6 +176,41 @@ class HostUpdate(BaseModel):
     private_key: str | None = Field(default=None, max_length=65536)
     extra: HostExtra = None
     max_concurrency: int | None = Field(default=None, ge=1)
+
+
+class HttpConnectionCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    base_url: str = Field(min_length=1, max_length=1024)
+    username: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, max_length=8192)
+    max_concurrency: int | None = Field(default=None, ge=1)
+
+    @field_validator("base_url")
+    @classmethod
+    def check_base_url(cls, value: str) -> str:
+        return _http_base(value)
+
+
+class HttpConnectionUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    base_url: str | None = Field(default=None, min_length=1, max_length=1024)
+    username: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, max_length=8192)
+    max_concurrency: int | None = Field(default=None, ge=1)
+
+    @field_validator("base_url")
+    @classmethod
+    def check_base_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _http_base(value)
+
+
+def _http_base(value: str) -> str:
+    try:
+        return require_base_url(value)
+    except HttpBaseInvalid as exc:
+        raise ValueError(exc.reason) from None
 
 
 Username = Annotated[str, Field(min_length=1, max_length=255)]

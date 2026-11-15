@@ -1,7 +1,7 @@
 """Run inline Python in a separate interpreter process.
 
-Phase 1 accepts source text only. A path, file, or script name is refused
-before this module runs. The interpreter is a new isolated process, not an
+Phase 1 accepts source text only. ``execute`` refuses a path, file, or script
+name before the interpreter starts. The interpreter is a new isolated process, not an
 in-process call. Cancel kills that process group. This module does not read host
 or data-source credentials.
 """
@@ -17,7 +17,8 @@ from pathlib import Path
 
 from app.services.cancel_watch import CancelWatch
 from app.services.logs import append_log, logged_stdout
-from app.services.operators.log_text import failed_message, running_message, started_message
+from app.services.operators.binding import AttemptCtx, CheckEnv
+from app.services.operators.log_text import failed_message, refused, running_message, started_message
 from app.services.operators.process_group import (
     Budget,
     Exited,
@@ -25,10 +26,14 @@ from app.services.operators.process_group import (
     kept_env,
     outcome_from_exit,
     rlimit_preexec,
+    string_env,
     wait_process_group,
 )
 from app.services.operators.types import OperatorOutcome
+from app.services.workdirs import OUTSIDE_WORKDIR, OutsideWorkdir, attempt_dir
 from app.services.xcom import placeholder_spans
+
+FILE_KEYS = ("path", "file", "script", "script_path", "filename")
 
 # CPython exits 1 on MemoryError, EMFILE, and EFBIG rather than dying from a
 # signal, so the child reports those through a private pipe.
@@ -157,4 +162,32 @@ def check_python_syntax(source: str) -> PythonSyntax | None:
     except SyntaxError as err:
         detail = err.msg or "invalid syntax"
         return PythonSyntax(line=err.lineno or 1, message=f"{type(err).__name__}: {detail}")
+    return None
+
+
+def execute(ctx: AttemptCtx) -> OperatorOutcome:
+    if any(key in ctx.config for key in FILE_KEYS):
+        return refused(ctx.log_path, "python", "inline source only")
+    keep = ctx.config.get("keep_working_directory") is True
+    try:
+        with attempt_dir(ctx.dag_id, ctx.attempt_id, ctx.node_id, keep=keep) as cwd:
+            return run_python(
+                source=ctx.config.get("code", ""),
+                log_path=ctx.log_path,
+                cancel=ctx.cancel,
+                timeout_seconds=ctx.timeout_seconds,
+                cwd=cwd,
+                extra_env=string_env(ctx.config.get("env")),
+            )
+    except OutsideWorkdir:
+        append_log(ctx.log_path, OUTSIDE_WORKDIR, level="ERROR")
+        return OperatorOutcome("failed", OUTSIDE_WORKDIR)
+
+
+def check(config: dict, _env: CheckEnv) -> str | None:
+    if any(key in config for key in FILE_KEYS):
+        return "python: inline source only"
+    source = config.get("code")
+    if not isinstance(source, str) or source.strip() == "":
+        return "python: inline source is required"
     return None

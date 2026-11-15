@@ -26,6 +26,20 @@ def _forbid(*_args, **_kwargs):
     raise AssertionError("dry-run executed an operator")
 
 
+def _forbid_execution(monkeypatch) -> None:
+    for target in (
+        "app.services.operators.bash.run_bash",
+        "app.services.operators.python.run_python",
+        "app.services.operators.ssh.run_ssh",
+        "app.services.operators.sql_execute.run_sql_execute",
+        "app.services.operators.timedelta.run_timedelta",
+        "app.services.credentials.open_sql_connection",
+        "app.services.credentials.open_ssh_launch",
+        "app.services.credentials.sqlite3.connect",
+    ):
+        monkeypatch.setattr(target, _forbid)
+
+
 def _dag(client, name: str, *, concurrency: int = 1) -> int:
     created = client.post("/dags", json={"name": name, "concurrency": concurrency})
     assert created.status_code == 201, created.text
@@ -81,19 +95,7 @@ def _execute_detail(client, run_id: int) -> dict:
 
 
 def test_dry_run_checks_graph_and_connections_without_side_effects(client, tmp_path, monkeypatch):
-    for name in (
-        "run_bash",
-        "run_python",
-        "run_ssh",
-        "run_sql_execute",
-        "run_timedelta",
-        "open_sql_connection",
-        "open_ssh_launch",
-    ):
-        monkeypatch.setattr(f"app.services.execution.{name}", _forbid)
-    monkeypatch.setattr("app.services.credentials.open_sql_connection", _forbid)
-    monkeypatch.setattr("app.services.credentials.open_ssh_launch", _forbid)
-    monkeypatch.setattr("app.services.credentials.sqlite3.connect", _forbid)
+    _forbid_execution(monkeypatch)
 
     bash_marker = tmp_path / "bash-side"
     python_marker = tmp_path / "python-side"
@@ -223,7 +225,7 @@ def test_dry_run_checks_graph_and_connections_without_side_effects(client, tmp_p
 
 
 def test_dry_run_version_choice_matches_debug(client, tmp_path, monkeypatch):
-    monkeypatch.setattr("app.services.execution.run_bash", _forbid)
+    monkeypatch.setattr("app.services.operators.bash.run_bash", _forbid)
     older = tmp_path / "older"
     newer = tmp_path / "newer"
     canvas = tmp_path / "canvas"
@@ -341,18 +343,7 @@ def test_operator_cannot_dry_run(client):
 
 
 def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch):
-    for name in (
-        "run_bash",
-        "run_python",
-        "run_ssh",
-        "run_sql_execute",
-        "run_timedelta",
-        "open_sql_connection",
-        "open_ssh_launch",
-    ):
-        monkeypatch.setattr(f"app.services.execution.{name}", _forbid)
-    monkeypatch.setattr("app.services.credentials.open_ssh_launch", _forbid)
-    monkeypatch.setattr("app.services.credentials.sqlite3.connect", _forbid)
+    _forbid_execution(monkeypatch)
 
     database = tmp_path / "broken.db"
     created = client.post(

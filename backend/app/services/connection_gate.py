@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Never
 
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
@@ -14,21 +15,15 @@ from app.models.attempt import Attempt
 from app.models.connection_slot import SLOT_HELD, SLOT_WAITING, ConnectionSlot
 from app.models.data_source import DataSource
 from app.models.host import Host
+from app.models.http_connection import HttpConnection
 from app.models.run import Run, RunStatus
-from app.services.connection_refs import ConnectionKind
-from app.services.credentials import find_data_source, find_host
+from app.services.connection_refs import ConnectionKind, GateTarget
 from app.services.lifecycle import utcnow
+from app.services.operators.catalog import BINDINGS
 from app.services.operators.log_text import connection_wait_message
 
 GATE_POLL_SECONDS = 1.0
 _ACTIVE_WINDOW = timedelta(seconds=3 * GATE_POLL_SECONDS)
-
-
-@dataclass(frozen=True)
-class GateTarget:
-    kind: ConnectionKind
-    connection_id: int
-    name: str
 
 
 @dataclass(frozen=True)
@@ -67,26 +62,14 @@ class ConnectionWait:
 def target_for(node: dict, *, dry_run: bool) -> GateTarget | None:
     if dry_run:
         return None
-    config = node.get("config") if isinstance(node.get("config"), dict) else {}
-    match node.get("operator"):
-        case "sql_execute":
-            kind: ConnectionKind = "data_source"
-            ref = config.get("data_source")
-        case "ssh":
-            command = config.get("command")
-            if not isinstance(command, str) or command.strip() == "":
-                return None
-            kind = "host"
-            ref = config.get("host")
-        case _:
-            return None
-    if isinstance(ref, bool) or not isinstance(ref, (str, int)):
+    operator = node.get("operator")
+    if not isinstance(operator, str):
         return None
-    with get_session_factory()() as session:
-        row = find_data_source(session, ref) if kind == "data_source" else find_host(session, ref)
-        if row is None:
-            return None
-        return GateTarget(kind=kind, connection_id=row.id, name=row.name)
+    binding = BINDINGS.get(operator)
+    if binding is None or binding.seat is None:
+        return None
+    config = node.get("config") if isinstance(node.get("config"), dict) else {}
+    return binding.seat.resolve(config)
 
 
 class RunGate:
@@ -224,14 +207,23 @@ def _ahead(session: Session, target: GateTarget, *, before: int | None, since: d
 
 
 def _limit(session: Session, target: GateTarget) -> int:
-    row = session.get(DataSource if target.kind == "data_source" else Host, target.connection_id)
+    match target.kind:
+        case "data_source":
+            row = session.get(DataSource, target.connection_id)
+        case "host":
+            row = session.get(Host, target.connection_id)
+        case "http_connection":
+            row = session.get(HttpConnection, target.connection_id)
+        case _ as unexpected:
+            _never: Never = unexpected
+            raise AssertionError(_never)
     if row is not None and row.max_concurrency is not None:
         return row.max_concurrency
     return get_settings().connection_max_concurrency_default
 
 
 def _target_of(session: Session, row: ConnectionSlot) -> GateTarget | None:
-    match row.connection_kind:
+    match _kind(row.connection_kind):
         case "data_source":
             source = session.get(DataSource, row.connection_id)
             if source is None:
@@ -242,5 +234,25 @@ def _target_of(session: Session, row: ConnectionSlot) -> GateTarget | None:
             if host is None:
                 return None
             return GateTarget(kind="host", connection_id=host.id, name=host.name)
-        case _:
-            return None
+        case "http_connection":
+            connection = session.get(HttpConnection, row.connection_id)
+            if connection is None:
+                return None
+            return GateTarget(
+                kind="http_connection",
+                connection_id=connection.id,
+                name=connection.name,
+            )
+        case _ as unexpected:
+            _never: Never = unexpected
+            raise AssertionError(_never)
+
+
+def _kind(value: str) -> ConnectionKind:
+    if value == "data_source":
+        return "data_source"
+    if value == "host":
+        return "host"
+    if value == "http_connection":
+        return "http_connection"
+    raise AssertionError(value)

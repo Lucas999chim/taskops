@@ -1,0 +1,168 @@
+from __future__ import annotations
+
+from app.models.dag_version import OPERATORS
+from app.services.operators.bash import check as check_bash
+from app.services.operators.bash import execute as execute_bash
+from app.services.operators.binding import (
+    AttemptCtx,
+    CheckEnv,
+    DataSourceSeat,
+    ExpandSite,
+    HostSeat,
+    HttpSeat,
+    Operator,
+)
+from app.services.operators.branch import check as check_branch
+from app.services.operators.branch import execute as execute_branch
+from app.services.operators.http_request import check as check_http
+from app.services.operators.http_request import execute as execute_http
+from app.services.operators.log_text import refused
+from app.services.operators.python import check as check_python
+from app.services.operators.python import execute as execute_python
+from app.services.operators.sql_execute import check as check_sql_execute
+from app.services.operators.sql_execute import execute as execute_sql_execute
+from app.services.operators.sql_export import check as check_sql_export
+from app.services.operators.sql_export import execute as execute_sql_export
+from app.services.operators.sftp import check as check_sftp
+from app.services.operators.sftp import execute as execute_sftp
+from app.services.operators.sftp_sensor import check as check_sftp_sensor
+from app.services.operators.sftp_sensor import execute as execute_sftp_sensor
+from app.services.operators.ssh import check as check_ssh
+from app.services.operators.ssh import execute as execute_ssh
+from app.services.operators.timedelta import check as check_timedelta
+from app.services.operators.timedelta import execute as execute_timedelta
+from app.services.operators.types import OperatorOutcome
+
+_NOT_EXECUTED = "operator is not executed in this slice"
+
+_COMMAND = (ExpandSite(("command",), "command"),)
+_CODE = (ExpandSite(("code",), "code"),)
+_SQL = (ExpandSite(("sql",), "sql"),)
+_EXPORT = (
+    ExpandSite(("sql",), "sql"),
+    ExpandSite(("filename_prefix",), "plain"),
+    ExpandSite(("sheets", "*", "sql"), "sql"),
+    ExpandSite(("sheets", "*", "name"), "plain"),
+)
+_HTTP = (
+    ExpandSite(("path",), "plain"),
+    ExpandSite(("headers", "*", "name"), "plain"),
+    ExpandSite(("headers", "*", "value"), "plain"),
+    ExpandSite(("body",), "plain"),
+    ExpandSite(("body_file",), "plain"),
+)
+_SFTP = (
+    ExpandSite(("local_path",), "plain"),
+    ExpandSite(("remote_path",), "plain"),
+)
+_SENSOR = (
+    ExpandSite(("remote_path",), "plain"),
+    ExpandSite(("match_pattern",), "plain"),
+)
+
+BINDINGS: dict[str, Operator] = {
+    "bash": Operator(
+        id="bash",
+        expand=_COMMAND,
+        seat=None,
+        check=check_bash,
+        run=execute_bash,
+    ),
+    "python": Operator(
+        id="python",
+        expand=_CODE,
+        seat=None,
+        check=check_python,
+        run=execute_python,
+    ),
+    "ssh": Operator(
+        id="ssh",
+        expand=_COMMAND,
+        seat=HostSeat(skip_without_command=True),
+        check=check_ssh,
+        run=execute_ssh,
+    ),
+    "sql_execute": Operator(
+        id="sql_execute",
+        expand=_SQL,
+        seat=DataSourceSeat(),
+        check=check_sql_execute,
+        run=execute_sql_execute,
+    ),
+    "sql_export": Operator(
+        id="sql_export",
+        expand=_EXPORT,
+        seat=DataSourceSeat(),
+        check=check_sql_export,
+        run=execute_sql_export,
+    ),
+    "http": Operator(
+        id="http",
+        expand=_HTTP,
+        seat=HttpSeat(),
+        check=check_http,
+        run=execute_http,
+    ),
+    "sftp": Operator(
+        id="sftp",
+        expand=_SFTP,
+        seat=HostSeat(skip_without_command=False),
+        check=check_sftp,
+        run=execute_sftp,
+    ),
+    "sftp_sensor": Operator(
+        id="sftp_sensor",
+        expand=_SENSOR,
+        seat=HostSeat(skip_without_command=False),
+        check=check_sftp_sensor,
+        run=execute_sftp_sensor,
+    ),
+    "timedelta": Operator(
+        id="timedelta",
+        expand=(),
+        seat=None,
+        check=check_timedelta,
+        run=execute_timedelta,
+    ),
+    "branch": Operator(
+        id="branch",
+        expand=(),
+        seat=None,
+        check=check_branch,
+        run=execute_branch,
+    ),
+}
+
+_bound = set(BINDINGS)
+_known = set(OPERATORS)
+if _bound != _known:
+    raise RuntimeError(
+        "operator bindings do not match DagVersion.OPERATORS: "
+        f"only in bindings {sorted(_bound - _known)}; "
+        f"only in OPERATORS {sorted(_known - _bound)}"
+    )
+
+
+def run_operator(ctx: AttemptCtx) -> OperatorOutcome:
+    binding = BINDINGS.get(ctx.operator)
+    if binding is None:
+        return refused(ctx.log_path, ctx.operator, _NOT_EXECUTED)
+    return binding.run(ctx)
+
+
+def check_operator(operator: object, config: dict, env: CheckEnv) -> str | None:
+    if not isinstance(operator, str):
+        return f"operator {operator!r} is not executed in this slice"
+    binding = BINDINGS.get(operator)
+    if binding is None:
+        return f"operator {operator!r} is not executed in this slice"
+    return binding.check(config, env)
+
+
+def expand_sites(operator: object) -> tuple[ExpandSite, ...]:
+    if not isinstance(operator, str):
+        return ()
+    binding = BINDINGS.get(operator)
+    if binding is None:
+        return ()
+    return binding.expand

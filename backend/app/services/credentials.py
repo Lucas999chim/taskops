@@ -1,4 +1,4 @@
-"""Open a SQL connection or an ssh launch from a stored credential.
+"""Open a SQL connection, an ssh launch, or an HTTP call from a stored credential.
 
 The plaintext password or private key exists only inside this module, long
 enough to open the connection or write a temp file. Callers receive a DB-API
@@ -20,8 +20,13 @@ from typing import BinaryIO
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.models.data_source import DataSource
 from app.models.host import Host
+from app.models.http_connection import HttpConnection
+from app.services.http_call import HttpBaseInvalid, HttpCall, HttpCallError, build_call, require_base_url
+from app.services.sftp_client import HostSftp, open_host_sftp
+from app.services.sftp_session import SftpError
 from app.services.connection_extra import (
     SshOptions,
     resolve_ssh_options,
@@ -29,7 +34,7 @@ from app.services.connection_extra import (
     ssh_extra_note,
 )
 from app.services.operators.process_group import Budget, kept_env, rlimit_preexec
-from app.services.secrets import decrypt_secret
+from app.services.secrets import CredentialError, decrypt_secret
 from app.services.sql_driver import (
     UnsupportedSqlDriver,
     open_network_connection,
@@ -167,19 +172,7 @@ def open_ssh_launch(
     row = _load_host(session, ref)
     if row is None or not row.hostname:
         raise HostNotFound(str(ref))
-    private_key = (
-        decrypt_secret(row.private_key_ciphertext) if row.private_key_ciphertext else None
-    )
-    if private_key is not None and private_key.strip() == "":
-        private_key = None
-    # A key wins, so a stored password is not decrypted in that case.
-    password = None
-    if private_key is None and row.password_ciphertext:
-        password = decrypt_secret(row.password_ciphertext)
-        if password == "":
-            password = None
-    if private_key is None and password is None:
-        raise HostCredentialMissing
+    private_key, password = _plaintext_credentials(row)
 
     options = resolve_ssh_options(row.extra, probe=probe)
     if connect_timeout is not None:
@@ -224,7 +217,7 @@ def open_ssh_launch(
     def cleanup() -> None:
         shutil.rmtree(directory, ignore_errors=True)
 
-    def starter(command: str, stdout: BinaryIO, budget: Budget) -> subprocess.Popen[bytes]:
+    def argv_for(command: str) -> list[str]:
         argv = [
             "ssh",
             "-F",
@@ -248,7 +241,6 @@ def open_ssh_launch(
         )
         if timeout is not None:
             argv.extend(["-o", f"ConnectTimeout={timeout}"])
-        env = kept_env()
         if key_path is not None:
             argv.extend(
                 [
@@ -261,10 +253,6 @@ def open_ssh_launch(
                 ]
             )
         else:
-            assert askpass is not None
-            env["SSH_ASKPASS"] = str(askpass)
-            env["SSH_ASKPASS_REQUIRE"] = "force"
-            env["DISPLAY"] = "none"
             argv.extend(
                 [
                     "-o",
@@ -282,12 +270,24 @@ def open_ssh_launch(
         target = f"{username}@{hostname}" if username else hostname
         argv.append(target)
         argv.append(command)
+        return argv
+
+    def child_env() -> dict[str, str]:
+        env = kept_env()
+        if key_path is None:
+            assert askpass is not None
+            env["SSH_ASKPASS"] = str(askpass)
+            env["SSH_ASKPASS_REQUIRE"] = "force"
+            env["DISPLAY"] = "none"
+        return env
+
+    def starter(command: str, stdout: BinaryIO, budget: Budget) -> subprocess.Popen[bytes]:
         return subprocess.Popen(
-            argv,
+            argv_for(command),
             stdout=stdout,
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,
-            env=env,
+            env=child_env(),
             cwd=directory,
             start_new_session=True,
             preexec_fn=rlimit_preexec(budget),
@@ -312,9 +312,49 @@ def resolve_host(session: Session, ref: str | int) -> None:
     row = _load_host(session, ref)
     if row is None or not row.hostname:
         raise HostNotFound(str(ref))
-    private_key = (
-        decrypt_secret(row.private_key_ciphertext) if row.private_key_ciphertext else None
-    )
+    private_key, password = _plaintext_credentials(row)
+    del private_key, password
+
+
+def open_sftp_session(
+    session: Session,
+    ref: str | int,
+    *,
+    cancel: object | None = None,
+    timeout_seconds: float | None = None,
+) -> HostSftp:
+    row = find_host(session, ref)
+    if row is None or not row.hostname:
+        raise HostNotFound(str(ref))
+    private_key: str | None = None
+    password: str | None = None
+    try:
+        private_key, password = _plaintext_credentials(row)
+        if cancel is not None and bool(getattr(cancel, "cancelled", False)):
+            raise SftpError("cancelled")
+        seconds = timeout_seconds if timeout_seconds is not None else get_settings().operator_timeout_seconds
+        return open_host_sftp(
+            host_name=row.name,
+            hostname=row.hostname,
+            port=int(row.port),
+            username=row.username,
+            private_key=private_key,
+            password=password,
+            options=resolve_ssh_options(row.extra, probe=False),
+            cancel=cancel,
+            timeout_seconds=seconds,
+        )
+    except SftpError:
+        raise
+    except OSError:
+        raise OSError("failed to start") from None
+    finally:
+        private_key = None
+        password = None
+
+
+def _plaintext_credentials(row: Host) -> tuple[str | None, str | None]:
+    private_key = decrypt_secret(row.private_key_ciphertext) if row.private_key_ciphertext else None
     if private_key is not None and private_key.strip() == "":
         private_key = None
     password = None
@@ -324,7 +364,7 @@ def resolve_host(session: Session, ref: str | int) -> None:
             password = None
     if private_key is None and password is None:
         raise HostCredentialMissing
-    del private_key, password
+    return private_key, password
 
 
 def find_host(session: Session, ref: str | int) -> Host | None:
@@ -343,3 +383,55 @@ def _load_host(session: Session, ref: str | int) -> Host | None:
 
 def _shell_quote(path: Path) -> str:
     return "'" + str(path).replace("'", "'\\''") + "'"
+
+
+class HttpConnectionNotFound(Exception):
+    def __init__(self, ref: str) -> None:
+        self.ref = ref
+        super().__init__("http connection not found")
+
+
+class HttpAuthIncomplete(Exception):
+    pass
+
+
+def open_http(session: Session, ref: str | int) -> HttpCall:
+    row = _load_http(session, ref)
+    if row is None or not row.base_url:
+        raise HttpConnectionNotFound(str(ref))
+    require_base_url(row.base_url)
+    username = _blank_as_none(row.username)
+    password = decrypt_secret(row.password_ciphertext) if row.password_ciphertext else None
+    if password == "":
+        password = None
+    try:
+        if username is not None and password is None:
+            raise HttpAuthIncomplete
+        return build_call(base_url=row.base_url, username=username, password=password)
+    finally:
+        password = None
+
+
+def find_http_connection(session: Session, ref: str | int) -> HttpConnection | None:
+    return _load_http(session, ref)
+
+
+def resolve_http_connection(session: Session, ref: str | int) -> None:
+    call = open_http(session, ref)
+    call.close()
+
+
+def _load_http(session: Session, ref: str | int) -> HttpConnection | None:
+    if isinstance(ref, int) or (isinstance(ref, str) and ref.isdigit()):
+        by_id = session.get(HttpConnection, int(ref))
+        if by_id is not None:
+            return by_id
+    name = str(ref)
+    return session.scalar(select(HttpConnection).where(HttpConnection.name == name).limit(1))
+
+
+def _blank_as_none(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None

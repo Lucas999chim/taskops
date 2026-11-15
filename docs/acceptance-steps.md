@@ -81,7 +81,7 @@ from app.models import (
 from app.config import get_settings
 s = get_settings()
 assert CLEAR_CONFIRM_TEXT == "I understand there is no automatic rollback, and I confirm."
-assert OPERATORS == ("sql_execute", "ssh", "bash", "timedelta", "python", "branch")
+assert OPERATORS == ("sql_execute", "ssh", "bash", "timedelta", "python", "branch", "sql_export", "http", "sftp", "sftp_sensor")
 assert DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM is False
 assert LOG_PATH_TEMPLATE == "logs/{dag_id}/{run_id}/{attempt_id}.log"
 assert {r.value for r in RoleName} == {"admin", "developer", "operator", "viewer"}
