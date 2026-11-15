@@ -12,6 +12,7 @@ from pathlib import Path
 
 from app.services.cancel_watch import CancelWatch
 from app.services.logs import append_log, logged_stdout
+from app.services.operators.binding import AttemptCtx, CheckEnv
 from app.services.operators.log_text import failed_message, running_message, started_message
 from app.services.operators.process_group import (
     Budget,
@@ -71,3 +72,18 @@ def _seconds(raw: object) -> float | None:
 def _format_seconds(value: float) -> str:
     text = f"{value:.6f}".rstrip("0").rstrip(".")
     return text or "0"
+
+
+def execute(ctx: AttemptCtx) -> OperatorOutcome:
+    return run_timedelta(
+        seconds=ctx.config.get("seconds"),
+        log_path=ctx.log_path,
+        cancel=ctx.cancel,
+        timeout_seconds=ctx.timeout_seconds,
+    )
+
+
+def check(config: dict, _env: CheckEnv) -> str | None:
+    if _seconds(config.get("seconds")) is None:
+        return "timedelta: seconds must be a number >= 0"
+    return None

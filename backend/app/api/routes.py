@@ -61,6 +61,7 @@ from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.data_source import DataSource
 from app.models.host import Host
+from app.models.http_connection import HttpConnection
 from app.models.login_whitelist import LoginWhitelistEntry
 from app.models.role_mapping import RoleMapping, RoleName
 from app.models.run import ListKind, Run, RunStatus
@@ -78,6 +79,8 @@ from app.schemas import (
     DataSourceUpdate,
     HostCreate,
     HostUpdate,
+    HttpConnectionCreate,
+    HttpConnectionUpdate,
     AuditPurgeCreate,
     LoginWhitelistCreate,
     RoleMappingCreate,
@@ -91,7 +94,7 @@ from app.services.audit_log import append_audit
 from app.services.audit_purge import delete_audit_rows
 from app.services.clear import clear_run
 from app.services.connection_gate import connection_waits
-from app.services.connection_probe import ProbeTargetMissing, probe_data_source, probe_host
+from app.services.connection_probe import ProbeTargetMissing, probe_data_source, probe_host, probe_http
 from app.services.connection_refs import ConnectionKind, referencing_tasks
 from app.services.design_lock import LeaseKey, holding
 from app.services.design_lock import claim as claim_lease
@@ -107,6 +110,7 @@ from app.services.serialization import (
     dag_payload,
     data_source_payload,
     host_payload,
+    http_connection_payload,
     lease_payload,
     run_list_payload,
     run_payload,
@@ -787,6 +791,94 @@ def delete_data_source(
     _delete_connection(session, row, kind="data_source")
 
 
+@router.post("/http-connections", status_code=201)
+def create_http_connection(
+    body: HttpConnectionCreate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    require(request, "write_connections")
+    row = HttpConnection(
+        name=body.name,
+        base_url=body.base_url,
+        username=_empty_as_none(body.username),
+        password_ciphertext=encrypt_secret(body.password) if body.password else None,
+        max_concurrency=body.max_concurrency,
+    )
+    session.add(row)
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="http connection name already exists") from None
+    return http_connection_payload(row)
+
+
+@router.get("/http-connections")
+def list_http_connections(request: Request, session: Session = Depends(get_db)) -> list[dict]:
+    require(request, "read_connections")
+    rows = session.scalars(select(HttpConnection).order_by(HttpConnection.id.asc())).all()
+    return [http_connection_payload(row) for row in rows]
+
+
+@router.patch("/http-connections/{connection_id}")
+def update_http_connection(
+    connection_id: int,
+    body: HttpConnectionUpdate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    require(request, "write_connections")
+    row = session.get(HttpConnection, connection_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="http connection not found")
+    fields = body.model_fields_set
+    if "name" in fields:
+        if body.name is None:
+            raise HTTPException(status_code=422, detail="name is required")
+        row.name = body.name
+    if "base_url" in fields:
+        if body.base_url is None:
+            raise HTTPException(status_code=422, detail="base_url is required")
+        row.base_url = body.base_url
+    if "username" in fields:
+        row.username = _empty_as_none(body.username)
+    if "password" in fields:
+        row.password_ciphertext = encrypt_secret(body.password) if body.password else None
+    if "max_concurrency" in fields:
+        row.max_concurrency = body.max_concurrency
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="http connection name already exists") from None
+    return http_connection_payload(row)
+
+
+@router.post("/http-connections/{connection_id}/test")
+def test_http_connection(
+    connection_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    require(request, "write_connections")
+    try:
+        return probe_http(session, connection_id)
+    except ProbeTargetMissing as exc:
+        raise HTTPException(status_code=404, detail=exc.detail) from None
+
+
+@router.delete("/http-connections/{connection_id}", status_code=204)
+def delete_http_connection(
+    connection_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> None:
+    require(request, "write_connections")
+    row = session.get(HttpConnection, connection_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="http connection not found")
+    _delete_connection(session, row, kind="http_connection")
+
+
 @router.delete("/hosts/{host_id}", status_code=204)
 def delete_host(
     host_id: int,
@@ -813,7 +905,12 @@ def _empty_as_none(value: str | None) -> str | None:
     return value
 
 
-def _delete_connection(session: Session, row: DataSource | Host, *, kind: ConnectionKind) -> None:
+def _delete_connection(
+    session: Session,
+    row: DataSource | Host | HttpConnection,
+    *,
+    kind: ConnectionKind,
+) -> None:
     tasks = referencing_tasks(session, kind=kind, row_id=row.id)
     if tasks:
         raise HTTPException(

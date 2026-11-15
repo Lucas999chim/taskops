@@ -11,15 +11,18 @@ from pathlib import Path
 
 from app.services.cancel_watch import CancelWatch
 from app.services.logs import append_log, logged_stdout
+from app.services.operators.binding import AttemptCtx, CheckEnv, text_field
 from app.services.operators.log_text import failed_message, running_message, started_message
 from app.services.operators.process_group import (
     Budget,
     kept_env,
     outcome_from_exit,
     rlimit_preexec,
+    string_env,
     wait_process_group,
 )
 from app.services.operators.types import OperatorOutcome
+from app.services.workdirs import OUTSIDE_WORKDIR, OutsideWorkdir, attempt_dir
 
 
 def run_bash(
@@ -52,3 +55,28 @@ def run_bash(
         cancel.bind_process_group(process.pid)
         end = wait_process_group(process, cancel, budget)
     return outcome_from_exit(log_path, end, operator="bash", detail=visible)
+
+
+def execute(ctx: AttemptCtx) -> OperatorOutcome:
+    keep = ctx.config.get("keep_working_directory") is True
+    try:
+        with attempt_dir(ctx.dag_id, ctx.attempt_id, ctx.node_id, keep=keep) as cwd:
+            return run_bash(
+                command=ctx.config.get("command", ""),
+                log_path=ctx.log_path,
+                cancel=ctx.cancel,
+                timeout_seconds=ctx.timeout_seconds,
+                cwd=cwd,
+                extra_env=string_env(ctx.config.get("env")),
+                shown=text_field(ctx.visible, "command"),
+            )
+    except OutsideWorkdir:
+        append_log(ctx.log_path, OUTSIDE_WORKDIR, level="ERROR")
+        return OperatorOutcome("failed", OUTSIDE_WORKDIR)
+
+
+def check(config: dict, _env: CheckEnv) -> str | None:
+    command = config.get("command")
+    if not isinstance(command, str) or command.strip() == "":
+        return "bash: command is required"
+    return None

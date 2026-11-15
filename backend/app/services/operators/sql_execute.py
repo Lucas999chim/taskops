@@ -1,6 +1,7 @@
 """Execute SQL on a connection opened by ``app.services.credentials``.
 
-This module does not read DataSource rows, ciphertext, or plaintext passwords.
+``execute`` asks credentials to open the connection. This module does not
+read DataSource rows, ciphertext, or plaintext passwords.
 Cancel interrupts a sqlite connection. MySQL, PostgreSQL, and Oracle use a
 driver statement timeout and, when the connection has ``cancel()``, that call.
 Both are best effort.
@@ -13,16 +14,21 @@ import time
 from pathlib import Path
 from typing import Any
 
+from app.database import get_session_factory
+from app.services import credentials
 from app.services.cancel_watch import CancelWatch
 from app.services.logs import append_log
+from app.services.operators.binding import AttemptCtx, CheckEnv, text_field
 from app.services.operators.log_text import (
     cancelled_message,
     failed_message,
+    refused,
     running_message,
     started_message,
     statement_verb,
 )
 from app.services.operators.types import OperatorOutcome
+from app.services.sql_driver import SqlDriverError, apply_statement_timeout
 
 
 def run_sql_execute(
@@ -129,7 +135,8 @@ def _run_dbapi(
     cancel.bind_sql(connection)
     cursor = connection.cursor()
     try:
-        _apply_statement_timeout(connection, cursor, timeout_seconds, log_path)
+        if not apply_statement_timeout(connection, cursor, timeout_seconds):
+            append_log(log_path, "sql_execute continued without a statement timeout", level="WARN")
         for statement, logged in zip(statements, visible, strict=True):
             if cancel.cancelled:
                 _rollback(connection)
@@ -148,27 +155,6 @@ def _run_dbapi(
     if cancel.cancelled:
         return _cancel(log_path)
     return OperatorOutcome("success", "completed")
-
-
-def _apply_statement_timeout(connection: object, cursor: object, timeout_seconds: float, log_path: Path) -> None:
-    """Best-effort query timeout. sqlite uses its progress handler instead."""
-    milliseconds = int(timeout_seconds * 1000)
-    if milliseconds < 1:
-        milliseconds = 1
-    if milliseconds > 2_147_483_647:
-        milliseconds = 2_147_483_647
-    module = type(connection).__module__
-    try:
-        if module.startswith("pymysql"):
-            cursor.execute(f"SET SESSION max_execution_time = {milliseconds}")
-            return
-        if module.startswith("psycopg"):
-            cursor.execute("SELECT set_config('statement_timeout', %s, false)", (str(milliseconds),))
-            return
-        if module.startswith("oracledb"):
-            connection.call_timeout = milliseconds
-    except Exception:
-        append_log(log_path, "sql_execute continued without a statement timeout", level="WARN")
 
 
 def _rollback(connection: object) -> None:
@@ -221,3 +207,55 @@ def _count_rows(cursor: Any) -> int:
 def _rows_noun(count: int) -> str:
     noun = "row" if count == 1 else "rows"
     return f"{count} {noun}"
+
+
+def execute(ctx: AttemptCtx) -> OperatorOutcome:
+    ref = ctx.config.get("data_source")
+    if isinstance(ref, bool) or not isinstance(ref, (str, int)):
+        return refused(ctx.log_path, "sql_execute", "data_source is required")
+    try:
+        with get_session_factory()() as session:
+            connection = credentials.open_sql_connection(session, ref)
+    except credentials.DataSourceNotFound:
+        return refused(ctx.log_path, "sql_execute", "data source not found")
+    except SqlDriverError as exc:
+        return refused(ctx.log_path, "sql_execute", str(exc))
+    except credentials.CredentialError:
+        return refused(ctx.log_path, "sql_execute", "credential decrypt failed")
+    try:
+        return run_sql_execute(
+            connection=connection,
+            sql=ctx.config.get("sql", ""),
+            log_path=ctx.log_path,
+            cancel=ctx.cancel,
+            timeout_seconds=ctx.timeout_seconds,
+            shown=text_field(ctx.visible, "sql"),
+        )
+    finally:
+        connection.close()
+
+
+def check(config: dict, _env: CheckEnv) -> str | None:
+    problem = _sql_connection(config)
+    if problem:
+        return problem
+    sql = config.get("sql")
+    if not isinstance(sql, str) or not any(part.strip() for part in sql.split(";")):
+        return "sql_execute: sql is required"
+    return None
+
+
+def _sql_connection(config: dict) -> str | None:
+    ref = config.get("data_source")
+    if isinstance(ref, bool) or not isinstance(ref, (str, int)):
+        return "sql_execute: data_source is required"
+    try:
+        with get_session_factory()() as session:
+            credentials.resolve_data_source(session, ref)
+    except credentials.DataSourceNotFound:
+        return "sql_execute: data source not found"
+    except SqlDriverError as exc:
+        return f"sql_execute: {exc}"
+    except credentials.CredentialError:
+        return "sql_execute: credential decrypt failed"
+    return None

@@ -381,6 +381,30 @@ def _open_oracle(
     return oracledb.connect(**kwargs)
 
 
+def apply_statement_timeout(connection: object, cursor: object, timeout_seconds: float) -> bool:
+    milliseconds = int(timeout_seconds * 1000)
+    if milliseconds < 1:
+        milliseconds = 1
+    if milliseconds > 2_147_483_647:
+        milliseconds = 2_147_483_647
+    module = type(connection).__module__
+    if module.startswith("sqlite3"):
+        return False
+    try:
+        if module.startswith("pymysql"):
+            cursor.execute(f"SET SESSION max_execution_time = {milliseconds}")
+            return True
+        if module.startswith("psycopg"):
+            cursor.execute("SELECT set_config('statement_timeout', %s, false)", (str(milliseconds),))
+            return True
+        if module.startswith("oracledb"):
+            connection.call_timeout = milliseconds
+            return True
+    except Exception:
+        return False
+    return True
+
+
 def _safe_connect_message(exc: BaseException, secret: str | None) -> str:
     text = str(exc).strip() or exc.__class__.__name__
     if secret:

@@ -1,4 +1,4 @@
-"""Connectivity checks for a stored data source or host.
+"""Connectivity checks for a stored data source, host, or HTTP connection.
 
 The response is ok plus a short error. Passwords and private keys are not
 included. sqlite, MySQL, PostgreSQL, and Oracle are opened. Any other driver
@@ -16,8 +16,17 @@ from sqlalchemy.orm import Session
 
 from app.models.data_source import DataSource
 from app.models.host import Host
+from app.models.http_connection import HttpConnection
 from app.services.connection_extra import probe_command_timeout, ssh_connect_timeout
-from app.services.credentials import HostCredentialMissing, open_sql_connection, open_ssh_launch
+from app.services.credentials import (
+    CredentialError,
+    HostCredentialMissing,
+    HttpAuthIncomplete,
+    open_http,
+    open_sql_connection,
+    open_ssh_launch,
+)
+from app.services.http_call import HttpBaseInvalid, HttpCallError
 from app.services.operators.process_group import Budget
 from app.services.sql_driver import SqlDriverError
 
@@ -88,6 +97,31 @@ def probe_host(session: Session, host_id: int) -> dict:
         launch.close()
     if code != 0:
         return {"ok": False, "error": public_text(output) or "ssh connection failed"}
+    return {"ok": True}
+
+
+def probe_http(session: Session, connection_id: int) -> dict:
+    row = session.get(HttpConnection, connection_id)
+    if row is None:
+        raise ProbeTargetMissing("http connection not found")
+    try:
+        call = open_http(session, connection_id)
+    except HttpAuthIncomplete:
+        return {"ok": False, "error": "username requires a password"}
+    except CredentialError:
+        return {"ok": False, "error": "credential decrypt failed"}
+    except HttpBaseInvalid as exc:
+        return {"ok": False, "error": exc.reason}
+    except Exception as exc:
+        return {"ok": False, "error": public_error(exc)}
+    try:
+        call.probe()
+    except HttpCallError as exc:
+        return {"ok": False, "error": exc.reason}
+    except Exception as exc:
+        return {"ok": False, "error": public_error(exc)}
+    finally:
+        call.close()
     return {"ok": True}
 
 

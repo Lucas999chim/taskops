@@ -10,7 +10,7 @@ encrypted and is returned by the API, so it must not hold secrets.
 Wired keys are read when a worker or connectivity test opens the connection.
 Every other key is only persisted.
 
-SSH host (``open_ssh_launch`` and ``probe_host``)
+SSH host (``open_ssh_launch``, ``open_sftp_session``, and ``probe_host``)
     ``connect_timeout``  Integer seconds, 1–3600. ``ssh -o ConnectTimeout``.
                          When it is absent, ``timeout`` is used the same way.
                          When both are absent, a connectivity test uses 5

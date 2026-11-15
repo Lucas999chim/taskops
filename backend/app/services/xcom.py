@@ -1,4 +1,4 @@
-"""Per-run values substituted into command, code, and sql.
+"""Per-run values substituted into the strings a caller lists.
 
 XCom lives only while that run is executing. A node pushes by printing
 ``XCOM {"key": "value"}``. A direct downstream node reads one key with
@@ -8,12 +8,14 @@ use the same pass. Stdout is not copied into env or stdin.
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import re
 import shlex
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Literal, NamedTuple, Never
 
@@ -31,6 +33,8 @@ _PLACEHOLDER = re.compile(
 _SQL_UNSAFE = re.compile(r"[\\;\x00]")
 _MAX_KEYS = 32
 _MAX_VALUE = 4096
+
+Quote = Literal["command", "code", "sql", "plain"]
 _FIELDS = ("command", "code", "sql")
 
 
@@ -45,8 +49,13 @@ class XcomError(TemplateError):
 
 
 InputType = Literal["string", "number", "boolean", "file", "string[]", "number[]"]
-_TemplateField = Literal["command", "code", "sql"]
 _MASK = "***"
+
+
+@dataclass(frozen=True)
+class ExpandSite:
+    path: tuple[str, ...]
+    quote: Quote
 
 
 @dataclass(frozen=True)
@@ -91,6 +100,24 @@ def parse_xcom_typed(text: str) -> dict[str, object]:
     this form so ``true`` stays a bool and ``1`` stays a number.
     """
     return _collect_xcom(text)
+
+
+def xcom_line(payload: dict[str, object]) -> str:
+    if len(payload) > _MAX_KEYS:
+        raise XcomError("xcom has too many keys")
+    for key, value in payload.items():
+        if not isinstance(key, str) or _KEY.fullmatch(key) is None:
+            raise XcomError("xcom key is invalid")
+        if isinstance(value, (dict, list, tuple)):
+            raise XcomError(f"xcom value must be a string: {key}")
+        if isinstance(value, float) and not math.isfinite(value):
+            raise XcomError(f"xcom value is not finite: {key}")
+        rendered = _value(value)
+        if rendered is None:
+            raise XcomError(f"xcom value must be a string: {key}")
+        if len(rendered) > _MAX_VALUE:
+            raise XcomError(f"xcom value is too large: {key}")
+    return "XCOM " + json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
 
 
 def read_xcom(path: Path) -> dict[str, object]:
@@ -144,33 +171,83 @@ def placeholder_spans(source: str) -> tuple[PlaceholderSpan, ...]:
     return tuple(PlaceholderSpan(match.start(), match.end()) for match in _PLACEHOLDER.finditer(source))
 
 
-def check_templates(config: dict, *, parents: set[str], scope: TemplateScope) -> None:
-    for field in _FIELDS:
-        value = config.get(field)
-        if not isinstance(value, str):
-            continue
-        for match in _PLACEHOLDER.finditer(value):
-            _check_match(match, parents=parents, scope=scope)
+def check_templates(
+    config: dict,
+    *,
+    sites: tuple[ExpandSite, ...],
+    parents: set[str],
+    scope: TemplateScope,
+) -> None:
+    for site in sites:
+        _walk(config, site.path, lambda value: _check_value(value, parents=parents, scope=scope))
 
 
 def render_templates(
     config: dict,
     *,
+    sites: tuple[ExpandSite, ...],
     parents: set[str],
     xcom: dict[str, dict[str, str]],
     scope: TemplateScope,
 ) -> dict:
-    rendered = dict(config)
-    for field in _FIELDS:
-        value = rendered.get(field)
-        if not isinstance(value, str) or "{{" not in value:
-            continue
-        rendered[field] = _render_field(field, value, parents=parents, xcom=xcom, scope=scope)
+    rendered = copy.deepcopy(config)
+    for site in sites:
+        _walk(
+            rendered,
+            site.path,
+            partial(
+                _render_site_value,
+                site.quote,
+                parents=parents,
+                xcom=xcom,
+                scope=scope,
+            ),
+        )
     return rendered
 
 
+def _walk(node: object, path: tuple[str, ...], visit: Callable[[str], str | None]) -> None:
+    if not path:
+        return
+    step, rest = path[0], path[1:]
+    if step == "*":
+        if isinstance(node, list):
+            for item in node:
+                _walk(item, rest, visit)
+        return
+    if not isinstance(node, dict) or step not in node:
+        return
+    if rest:
+        _walk(node[step], rest, visit)
+        return
+    value = node[step]
+    if not isinstance(value, str):
+        return
+    replacement = visit(value)
+    if replacement is not None:
+        node[step] = replacement
+
+
+def _render_site_value(
+    quote: Quote,
+    value: str,
+    *,
+    parents: set[str],
+    xcom: dict[str, dict[str, str]],
+    scope: TemplateScope,
+) -> str | None:
+    if "{{" not in value:
+        return None
+    return _render_field(quote, value, parents=parents, xcom=xcom, scope=scope)
+
+
+def _check_value(value: str, *, parents: set[str], scope: TemplateScope) -> None:
+    for match in _PLACEHOLDER.finditer(value):
+        _check_match(match, parents=parents, scope=scope)
+
+
 def _render_field(
-    field: _TemplateField,
+    field: Quote,
     value: str,
     *,
     parents: set[str],
@@ -217,7 +294,7 @@ def _check_match(match: re.Match[str], *, parents: set[str], scope: TemplateScop
         raise TemplateError(f"input missing: {input_name}")
 
 
-def _quote_input(field: _TemplateField, name: str, bound: BoundInput) -> str:
+def _quote_input(field: Quote, name: str, bound: BoundInput) -> str:
     match field:
         case "command":
             return _quote_command(bound)
@@ -225,6 +302,31 @@ def _quote_input(field: _TemplateField, name: str, bound: BoundInput) -> str:
             return _quote_code(bound)
         case "sql":
             return _quote_sql(name, bound)
+        case "plain":
+            return _quote_plain(bound)
+        case _ as unreachable:
+            _never: Never = unreachable
+            raise AssertionError(_never)
+
+
+def _quote_plain(bound: BoundInput) -> str:
+    if bound.masked:
+        return _MASK
+    match bound.type:
+        case "string" | "file":
+            return _text(bound)
+        case "number":
+            if bound.empty:
+                return ""
+            return _number_text(bound.value)
+        case "boolean":
+            if bound.empty:
+                return ""
+            return "true" if bound.value is True else "false"
+        case "string[]":
+            return ", ".join(_string_items(bound))
+        case "number[]":
+            return ", ".join(_number_text(item) for item in _number_items(bound))
         case _ as unreachable:
             _never: Never = unreachable
             raise AssertionError(_never)

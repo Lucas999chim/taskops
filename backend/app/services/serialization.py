@@ -13,6 +13,7 @@ from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.data_source import DataSource
 from app.models.host import Host
+from app.models.http_connection import HttpConnection
 from app.models.run import Run
 from app.services.connection_gate import ConnectionWait
 from app.services.design_lock import HEARTBEAT_SECONDS, LEASE_TTL_SECONDS, ClaimResult, Holding, Watching
@@ -190,6 +191,17 @@ def host_payload(row: Host) -> dict:
         "has_password": bool(row.password_ciphertext),
         "has_private_key": bool(row.private_key_ciphertext),
         "extra": _extra_payload(row.extra),
+        **_seat_payload(row.max_concurrency),
+    }
+
+
+def http_connection_payload(row: HttpConnection) -> dict:
+    return {
+        "id": row.id,
+        "name": row.name,
+        "base_url": row.base_url,
+        "username": row.username,
+        "has_password": bool(row.password_ciphertext),
         **_seat_payload(row.max_concurrency),
     }
 
