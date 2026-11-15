@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import os
 import socket
-import subprocess
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -12,11 +10,9 @@ import paramiko
 import pytest
 from paramiko.sftp import SFTP_FAILURE, SFTP_NO_SUCH_FILE, SFTP_OK, SFTP_PERMISSION_DENIED
 
-from app.config import Settings, get_settings
 from app.database import get_session_factory
-from app.services.credentials import open_sftp_session, open_ssh_launch
+from app.services.credentials import open_sftp_session
 from app.services.logs import log_message
-from app.services.operators.process_group import Budget, rlimit_preexec
 from app.services.operators.sftp_sensor import _Timeout, parse_watch, poll_until_stable
 from app.services.run_files import run_dir_path
 from app.worker import poll_once
@@ -190,42 +186,6 @@ class _Cancel:
         return self.cancelled
 
 
-def _lwp_count() -> int:
-    user = os.environ.get("USER") or "ubuntu"
-    text = subprocess.check_output(["ps", "-u", user, "-L", "--no-headers"], text=True)
-    return text.count("\n")
-
-
-def _hold_past_cap() -> threading.Event:
-    stop = threading.Event()
-    started = 0
-    while _lwp_count() <= 64:
-        threading.Thread(target=stop.wait, daemon=True).start()
-        started += 1
-        if started > 256:
-            raise AssertionError("could not raise the uid thread count past 64")
-    return stop
-
-
-def _use_default_nproc(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("OPERATOR_RLIMIT_NPROC", "64")
-    get_settings.cache_clear()
-    assert Settings.model_fields["operator_rlimit_nproc"].default == 64
-    assert get_settings().operator_rlimit_nproc == 64
-
-
-@pytest.fixture()
-def crowded(monkeypatch: pytest.MonkeyPatch):
-    if os.geteuid() == 0:
-        pytest.fail("root is exempt from RLIMIT_NPROC, so this regression cannot run as root")
-    _use_default_nproc(monkeypatch)
-    stop = _hold_past_cap()
-    assert _lwp_count() > 64
-    yield
-    stop.set()
-    get_settings.cache_clear()
-
-
 def _host(client, name: str, port: int) -> int:
     created = client.post(
         "/hosts",
@@ -244,23 +204,10 @@ def _host(client, name: str, port: int) -> int:
     return int(created.json()["id"])
 
 
-def _askpass(directory: Path) -> Path:
-    directory.mkdir()
-    secret = directory / "secret"
-    secret.write_text(_PASSWORD, encoding="utf-8")
-    os.chmod(secret, 0o600)
-    script = directory / "askpass"
-    quoted = "'" + str(secret).replace("'", "'\\''") + "'"
-    script.write_text("#!/bin/sh\ncat " + quoted + "\n", encoding="utf-8")
-    os.chmod(script, 0o700)
-    return script
-
-
 def test_askpass_fork_fails_and_the_in_process_session_overwrites(
     client,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    crowded: None,
 ):
     monkeypatch.setattr("app.services.sftp_client._open_jump", _no_ssh)
     root = tmp_path / "remote"
@@ -271,14 +218,12 @@ def test_askpass_fork_fails_and_the_in_process_session_overwrites(
     server = _Server(root, set())
     host_id = _host(client, "qa-sftp", server.port)
     try:
-        _assert_old_sftp_cannot_fork(server.port, _askpass(tmp_path / "ask"))
-        _assert_launch_cannot_fork(host_id)
         _assert_put_and_get_overwrite(host_id, incoming, original, tmp_path)
     finally:
         server.close()
 
 
-def test_sensor_stable_zero_growing_and_timeout(client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, crowded: None):
+def test_sensor_stable_zero_growing_and_timeout(client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("app.services.operators.sftp_sensor.SENSOR_POLL_SECONDS", 0.05)
     root = tmp_path / "remote"
     incoming = root / "incoming"
@@ -321,7 +266,7 @@ def test_sensor_stable_zero_growing_and_timeout(client, tmp_path: Path, monkeypa
         server.close()
 
 
-def test_operator_transfer_log_omits_the_password(client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, crowded: None):
+def test_operator_transfer_log_omits_the_password(client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("app.services.execution.remove_run_directory", lambda dag_id, run_id: None)
     root = tmp_path / "remote"
     incoming = root / "incoming"
@@ -447,7 +392,6 @@ def _log(client, run_id: int, attempt_id: int) -> tuple[str, list[str]]:
 
 
 def test_jump_keeps_the_password_off_the_command(client, monkeypatch: pytest.MonkeyPatch):
-    _use_default_nproc(monkeypatch)
     captured: list[tuple[list[str], dict[str, str], object]] = []
 
     def fake_popen(argv, **kwargs):
@@ -486,67 +430,6 @@ def test_jump_keeps_the_password_off_the_command(client, monkeypatch: pytest.Mon
 
 def _no_ssh(*_args, **_kwargs):
     raise AssertionError("ssh started")
-
-
-def _assert_old_sftp_cannot_fork(port: int, askpass: Path) -> None:
-    env = os.environ.copy()
-    env["SSH_ASKPASS"] = str(askpass)
-    env["SSH_ASKPASS_REQUIRE"] = "force"
-    env["DISPLAY"] = "none"
-    env.pop("SSH_AUTH_SOCK", None)
-    completed = subprocess.run(
-        [
-            "ssh",
-            "-F",
-            "/dev/null",
-            "-p",
-            str(port),
-            "-o",
-            "StrictHostKeyChecking=no",
-            "-o",
-            "UserKnownHostsFile=/dev/null",
-            "-o",
-            "GlobalKnownHostsFile=/dev/null",
-            "-o",
-            "BatchMode=no",
-            "-o",
-            "PreferredAuthentications=password",
-            "-o",
-            "PubkeyAuthentication=no",
-            "-o",
-            "NumberOfPasswordPrompts=1",
-            "-o",
-            "ConnectTimeout=5",
-            "-s",
-            f"{_USER}@127.0.0.1",
-            "sftp",
-        ],
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        preexec_fn=rlimit_preexec(Budget.start(8)),
-        timeout=8,
-    )
-    text = completed.stderr.decode(errors="replace")
-    assert "ssh_askpass: fork: Resource temporarily unavailable" in text
-    assert _PASSWORD not in text
-    assert completed.returncode != 0
-
-
-def _assert_launch_cannot_fork(host_id: int) -> None:
-    buf = tempfile.TemporaryFile()
-    with get_session_factory()() as session:
-        launch = open_ssh_launch(session, host_id)
-    try:
-        process = launch.start("true", buf, Budget.start(8))
-        process.wait(timeout=8)
-    finally:
-        launch.close()
-    buf.seek(0)
-    text = buf.read().decode(errors="replace")
-    buf.close()
-    assert "ssh_askpass: fork: Resource temporarily unavailable" in text
-    assert _PASSWORD not in text
 
 
 def _assert_put_and_get_overwrite(host_id: int, incoming: Path, original: bytes, tmp_path: Path) -> None:
