@@ -198,11 +198,6 @@ def _first_fire_of_kind(
 
 
 def _macau_preview(spec: ScheduleSpec, after: datetime) -> MacauPreview:
-    """Display lines for an active schedule.
-
-    The scan uses a full local day. A render cap of eight would treat a late
-    daily slot as missing and clear ``more``.
-    """
     try:
         horizon = after + timedelta(days=366)
         both = spec.cron is not None and spec.daily_time is not None
