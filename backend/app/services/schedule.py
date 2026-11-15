@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Literal
+from typing import Literal, NewType
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import delete, select
@@ -57,6 +57,9 @@ UNPUBLISHED = (
 )
 
 FireKind = Literal["cron", "daily"]
+DISPLAY_ZONE = "Asia/Macau"
+PREVIEW_CAP = 8
+MacauLabel = NewType("MacauLabel", str)
 
 
 @dataclass(frozen=True)
@@ -73,6 +76,12 @@ class Fire:
     key: str
     kind: FireKind
     scheduled_for: datetime
+
+
+@dataclass(frozen=True)
+class MacauPreview:
+    runs: tuple[MacauLabel, ...]
+    more: bool
 
 
 def normalize_schedule(
@@ -140,7 +149,111 @@ def preview_schedule(
 
 def read_schedule(session: Session, dag: Dag, *, published: bool, now: datetime | None = None) -> dict:
     moment = _naive_utc(now) if now is not None else utcnow()
-    return _payload(dag, published=published, now=moment)
+    document = _payload(dag, published=published, now=moment)
+    if not (bool(dag.schedule_enabled) and published):
+        return document
+    preview = _macau_preview(_spec(dag), _cursor(dag, moment))
+    return {
+        **document,
+        "macau_preview": {
+            "runs": [str(label) for label in preview.runs],
+            "more": preview.more,
+        },
+    }
+
+
+def _macau_label(moment: datetime) -> MacauLabel:
+    local = moment.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(DISPLAY_ZONE))
+    return MacauLabel(f"{local:%Y-%m-%d %H:%M} {DISPLAY_ZONE}")
+
+
+def _first_fire_of_kind(
+    spec: ScheduleSpec,
+    after: datetime,
+    horizon: datetime,
+    kind: FireKind,
+) -> Fire | None:
+    if kind == "cron":
+        narrowed = ScheduleSpec(
+            enabled=spec.enabled,
+            cron=spec.cron,
+            daily_time=None,
+            timezone=spec.timezone,
+            catch_up=spec.catch_up,
+        )
+    elif kind == "daily":
+        narrowed = ScheduleSpec(
+            enabled=spec.enabled,
+            cron=None,
+            daily_time=spec.daily_time,
+            timezone=spec.timezone,
+            catch_up=spec.catch_up,
+        )
+    else:
+        raise AssertionError(kind)
+    found = due_fires(narrowed, 0, after, horizon, 1)
+    if not found:
+        return None
+    return found[0]
+
+
+def _macau_preview(spec: ScheduleSpec, after: datetime) -> MacauPreview:
+    """Display lines for an active schedule.
+
+    The scan uses a full local day. A render cap of eight would treat a late
+    daily slot as missing and clear ``more``.
+    """
+    try:
+        horizon = after + timedelta(days=366)
+        both = spec.cron is not None and spec.daily_time is not None
+        if not both:
+            found = due_fires(spec, 0, after, horizon, 1)
+            return MacauPreview(tuple(_macau_label(fire.scheduled_for) for fire in found), False)
+        scanned = due_fires(spec, 0, after, horizon, MAX_FIRES_PER_LOCAL_DAY)
+        if not scanned:
+            return MacauPreview((), False)
+        zone = ZoneInfo(spec.timezone or "")
+        day = _schedule_date(scanned[0].scheduled_for, zone)
+        on_day = [fire for fire in scanned if _schedule_date(fire.scheduled_for, zone) == day]
+        ordered = list(on_day)
+        present = {fire.kind for fire in on_day}
+        kinds: tuple[FireKind, ...] = ("cron", "daily")
+        for kind in kinds:
+            if kind in present:
+                continue
+            missing = _first_fire_of_kind(spec, after, horizon, kind)
+            if missing is not None:
+                ordered.append(missing)
+        chosen, more = _cap_preview(ordered)
+        return MacauPreview(tuple(_macau_label(fire.scheduled_for) for fire in chosen), more)
+    except (CronError, ZoneInfoNotFoundError):
+        return MacauPreview((), False)
+
+
+def _cap_preview(ordered: list[Fire]) -> tuple[list[Fire], bool]:
+    anchors: list[Fire] = []
+    seen: set[FireKind] = set()
+    for fire in ordered:
+        if fire.kind in seen:
+            continue
+        seen.add(fire.kind)
+        anchors.append(fire)
+    anchor_keys = {fire.key for fire in anchors}
+    room = max(PREVIEW_CAP - len(anchors), 0)
+    chosen: list[Fire] = []
+    extras = 0
+    for fire in ordered:
+        if fire.key in anchor_keys:
+            chosen.append(fire)
+            continue
+        if extras < room:
+            chosen.append(fire)
+            extras += 1
+    return chosen, len(chosen) < len(ordered)
+
+
+def _schedule_date(moment: datetime, zone: ZoneInfo) -> date:
+    return moment.replace(tzinfo=timezone.utc).astimezone(zone).date()
 
 
 def summarize_schedule(dag: Dag, *, published: bool, now: datetime | None = None) -> dict:
