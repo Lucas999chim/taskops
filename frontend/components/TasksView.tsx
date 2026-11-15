@@ -329,7 +329,7 @@ export function TasksView() {
             onPressEnter={() => void createTask()}
           />
           <Input.TextArea
-            placeholder="Description (optional)"
+            placeholder="Description"
             autoSize={{ minRows: 2 }}
             value={createDescription}
             onChange={(event) => setCreateDescription(event.target.value)}
