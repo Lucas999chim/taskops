@@ -28,10 +28,6 @@ export function InputFieldsTable({
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <div style={{ fontSize: 14, lineHeight: "22px", fontWeight: 600 }}>Inputs</div>
-      <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
-        Fields filled in before a run. Use {"{{ input.name }}"} in a command, code, or SQL. Do not
-        add your own quotes.
-      </Typography.Paragraph>
       {fields.length === 0 ? (
         <Typography.Text type="secondary">No inputs</Typography.Text>
       ) : (
@@ -132,9 +128,6 @@ export function VariablesTable({
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <div style={{ fontSize: 14, lineHeight: "22px", fontWeight: 600 }}>Variables</div>
-      <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
-        Task-wide values saved with the graph. Use {"{{ var.name }}"}. Do not put secrets here.
-      </Typography.Paragraph>
       {variables.length === 0 ? (
         <Typography.Text type="secondary">No variables</Typography.Text>
       ) : (
@@ -151,10 +144,10 @@ export function VariablesTable({
               />
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>Optional</span>
+              <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>Value</span>
               <Input
-                aria-label="Optional"
-                placeholder="Optional"
+                aria-label="Value"
+                placeholder="May be empty"
                 value={variable.value}
                 disabled={readOnly}
                 onChange={(event) => update(index, { value: event.target.value })}
@@ -192,7 +185,6 @@ function defaultControl(
     case "string":
       return (
         <Input
-          placeholder="Optional"
           disabled={readOnly}
           value={typeof field.default === "string" ? field.default : ""}
           onChange={(event) => onChange(event.target.value === "" ? undefined : event.target.value)}
@@ -202,7 +194,6 @@ function defaultControl(
       return (
         <InputNumber
           style={{ width: "100%" }}
-          placeholder="Optional"
           disabled={readOnly}
           value={typeof field.default === "number" ? field.default : undefined}
           onChange={(value) => onChange(typeof value === "number" ? value : undefined)}
@@ -213,7 +204,6 @@ function defaultControl(
         <Select
           allowClear
           style={{ width: "100%" }}
-          placeholder="Optional"
           disabled={readOnly}
           value={field.default === true ? "true" : field.default === false ? "false" : undefined}
           options={[
@@ -232,7 +222,6 @@ function defaultControl(
         <Select
           mode="tags"
           style={{ width: "100%" }}
-          placeholder="Optional"
           disabled={readOnly}
           value={Array.isArray(field.default) ? field.default.filter((item) => typeof item === "string") : []}
           onChange={(value: string[]) => onChange(value.length > 0 ? value : undefined)}
@@ -243,7 +232,6 @@ function defaultControl(
         <Select
           mode="tags"
           style={{ width: "100%" }}
-          placeholder="Optional"
           disabled={readOnly}
           value={
             Array.isArray(field.default)

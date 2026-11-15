@@ -11,11 +11,13 @@ import { DesignLeaseBanner, useDesignLease } from "@/components/DesignLease";
 import { DesignLeaveGuard } from "@/components/DesignLeaveGuard";
 import { Forbidden } from "@/components/Forbidden";
 import { OperatorConfigForm } from "@/components/OperatorConfigForm";
+import { InputFieldsTable, VariablesTable } from "@/components/RunInputsEditor";
 import { useRunInputsModal } from "@/components/RunInputsForm";
 import { FollowUp } from "@/components/FollowUp";
 import { useLeaveGuard } from "@/components/LeaveGuard";
 import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionGate";
+import { useConnectionLists } from "@/lib/connectionCatalog";
 import { designLockRejection } from "@/lib/designLease";
 import { canConfigure } from "@/lib/session";
 import {
@@ -79,6 +81,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [savedSignature, setSavedSignature] = useState(() => canvasSignature([], [], []));
   const [draftSignature, setDraftSignature] = useState(() => canvasSignature([], [], []));
   const { runWithInputs, modal: inputsModal } = useRunInputsModal();
+  const connections = useConnectionLists();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
@@ -243,10 +246,10 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   function updateInputs(inputs: InputField[]) {
-    if (editingBlocked() || !selectedId) return;
+    if (editingBlocked()) return;
     setNodes((current) =>
       current.map((node) =>
-        node.id === selectedId ? { ...node, data: { ...node.data, inputs } } : node,
+        node.data.operator === "start" ? { ...node, data: { ...node.data, inputs } } : node,
       ),
     );
   }
@@ -293,7 +296,7 @@ export function DesignView({ dagId }: { dagId: string }) {
         passOutput: source.data.passOutput,
         displayName: source.data.displayName,
         description: source.data.description,
-        inputs: (source.data.inputs ?? []).map((field) => structuredClone(field)),
+        inputs: [],
       },
     };
     setNodes((current) => [...current, node]);
@@ -781,11 +784,9 @@ export function DesignView({ dagId }: { dagId: string }) {
                 edges,
                 variables,
               })}
+              connections={connections}
               onChange={updateSelected}
-              onInputs={updateInputs}
               onDisplayName={updateDisplayName}
-              variables={variables}
-              onVariables={updateVariables}
               workdirRoot={workdirRoot}
               onDescription={updateDescription}
               onDelete={deleteSelected}
@@ -806,6 +807,14 @@ export function DesignView({ dagId }: { dagId: string }) {
                 : "Select a node to edit its configuration. Add an operator from the row above the canvas."}
             </Typography.Paragraph>
           )}
+          <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 16 }}>
+            <InputFieldsTable
+              fields={nodes.find((node) => node.data.operator === "start")?.data.inputs ?? []}
+              onChange={updateInputs}
+              readOnly={readOnly}
+            />
+            <VariablesTable variables={variables} onChange={updateVariables} readOnly={readOnly} />
+          </div>
         </aside>
       </div>
     </div>

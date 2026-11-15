@@ -422,7 +422,6 @@ export function TaskHistoryView({
                       <Input.TextArea
                         value={description}
                         autoSize={{ minRows: 2 }}
-                        placeholder="Optional"
                         aria-label="Task description"
                         onChange={(event) => setDescription(event.target.value)}
                       />
@@ -431,9 +430,7 @@ export function TaskHistoryView({
                         {savedDescription || "—"}
                       </div>
                     )}
-                    <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4, marginBottom: 16 }}>
-                      Optional.
-                    </div>
+                    <div style={{ height: 16 }} />
                     <div style={{ marginBottom: 4, color: "#374151" }}>Concurrency</div>
                     {allowConfigure ? (
                       <InputNumber

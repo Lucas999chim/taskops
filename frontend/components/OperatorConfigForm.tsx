@@ -2,9 +2,12 @@
 
 import { Button, Checkbox, Input, InputNumber, Select, Switch, Typography } from "antd";
 import { useState, type ReactNode } from "react";
-import { OperatorHelp, PassOutputHelp } from "@/components/OperatorHelp";
-import { InputFieldsTable, VariablesTable } from "@/components/RunInputsEditor";
 import { SourceEditor } from "@/components/SourceEditor";
+import {
+  matchingConnection,
+  type ConnectionLists,
+  type NamedConnection,
+} from "@/lib/connectionCatalog";
 import {
   BRANCH_OPS,
   formatEnv,
@@ -23,15 +26,14 @@ import {
 } from "@/lib/dagDefinition";
 import type { PlaceholderCatalog, SourceField } from "@/lib/placeholderCatalog";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
-import { passOutputHelp, workdirHint } from "@/lib/operatorHelp";
-import type { InputField, TaskVariable } from "@/lib/runInputs";
+import { supportsPassOutput } from "@/lib/operatorHelp";
 
 export function OperatorConfigForm({
   node,
   nodes,
   catalog,
+  connections,
   onChange,
-  onInputs,
   onDisplayName,
   onDescription,
   onDelete,
@@ -40,15 +42,13 @@ export function OperatorConfigForm({
   trying = false,
   tryHint,
   readOnly = false,
-  variables,
-  onVariables,
   workdirRoot,
 }: {
   node: OperatorFlowNode;
   nodes: OperatorFlowNode[];
   catalog: PlaceholderCatalog;
+  connections: ConnectionLists;
   onChange: (config: OperatorConfig, passOutput: boolean) => void;
-  onInputs: (inputs: InputField[]) => void;
   onDisplayName: (displayName: string) => void;
   onDescription: (description: string) => void;
   onDelete: () => void;
@@ -57,8 +57,6 @@ export function OperatorConfigForm({
   trying?: boolean;
   tryHint?: string;
   readOnly?: boolean;
-  variables?: TaskVariable[];
-  onVariables?: (variables: TaskVariable[]) => void;
   workdirRoot: string | null;
 }) {
   const [envText, setEnvText] = useState(() => formatEnv(node.data.config.env));
@@ -73,7 +71,6 @@ export function OperatorConfigForm({
         node={node}
         nodes={nodes}
         onChange={onChange}
-        onInputs={onInputs}
         onDisplayName={onDisplayName}
         onDescription={onDescription}
         onDelete={onDelete}
@@ -88,27 +85,24 @@ export function OperatorConfigForm({
 
   if (node.data.operator === "start") {
     return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         <NodeHeading id={node.id} operator={node.data.operator} />
-        <Fields readOnly={readOnly}>
-          <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
-          <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
-          <OperatorHelp operator={node.data.operator} />
-          <InputFieldsTable fields={node.data.inputs ?? []} onChange={onInputs} readOnly={readOnly} />
-          {onVariables ? (
-            <VariablesTable variables={variables ?? []} onChange={onVariables} readOnly={readOnly} />
-          ) : null}
-        </Fields>
+        <Block title="Node">
+          <Fields readOnly={readOnly}>
+            <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
+            <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
+          </Fields>
+        </Block>
       </div>
     );
   }
 
   const config = node.data.config;
   const showEnv = node.data.operator === "bash" || node.data.operator === "python";
-  const passOutputText = passOutputHelp(node.data.operator);
+  const showPass = supportsPassOutput(node.data.operator);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <NodeHeading id={node.id} operator={node.data.operator} />
       <NodeActions
         onCopy={onCopy}
@@ -118,94 +112,93 @@ export function OperatorConfigForm({
         tryHint={tryHint}
         readOnly={readOnly}
       />
-      <Fields readOnly={readOnly}>
-        <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
-        <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
-        <OperatorHelp operator={node.data.operator} />
-        {operatorFields(node.data.operator, config, patch)}
-      </Fields>
-      {node.data.operator === "sql_export" && editorField(node.data.operator, config) === "sql" ? (
-        <EditorCaption>SQL</EditorCaption>
-      ) : null}
-      {sourceEditor(editorField(node.data.operator, config), {
-        nodeId: node.id,
-        catalog,
-        readOnly,
-        command: config.command ?? "",
-        code: config.code ?? "",
-        sql: config.sql ?? "",
-        patch,
-      })}
-      {node.data.operator === "sql_export" && config.format === "xlsx"
-        ? sheetEditors({
-            nodeId: node.id,
-            catalog,
-            readOnly,
-            sheets: config.sheets ?? [],
-            patch,
-          })
-        : null}
-      <Fields readOnly={readOnly}>
-        {showEnv ? (
-          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <Checkbox
-              checked={config.keep_working_directory === true}
-              onChange={(event) => patch({ keep_working_directory: event.target.checked ? true : undefined })}
-            >
-              Keep working directory
-            </Checkbox>
-            {workdirRoot ? (
-              <>
-                <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>Allowed workdir root</span>
-                <Typography.Text code style={{ wordBreak: "break-all" }}>
-                  {workdirRoot}
-                </Typography.Text>
-                <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
-                  {workdirHint(workdirRoot)}
-                </Typography.Paragraph>
-              </>
-            ) : null}
-          </div>
+      <Block title="Node">
+        <Fields readOnly={readOnly}>
+          <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
+          <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
+        </Fields>
+      </Block>
+      <Block title="Operator">
+        <Fields readOnly={readOnly}>{operatorFields(node.data.operator, config, patch, connections)}</Fields>
+        {node.data.operator === "sql_export" && editorField(node.data.operator, config) === "sql" ? (
+          <EditorCaption>SQL</EditorCaption>
         ) : null}
-        <Field label="Timeout (seconds)">
-          <InputNumber
-            min={0.1}
-            style={{ width: "100%" }}
-            value={config.timeout_seconds}
-            placeholder="Optional"
-            onChange={(value) =>
-              patch({ timeout_seconds: typeof value === "number" ? value : undefined })
-            }
-          />
-        </Field>
-        {showEnv ? (
-          <Field label="Environment">
-            <Input.TextArea
-              value={envText}
-              autoSize={{ minRows: 3, maxRows: 6 }}
-              placeholder={"KEY=value\nOptional"}
-              onChange={(event) => {
-                const text = event.target.value;
-                setEnvText(text);
-                const env = parseEnvText(text);
-                patch({ env: Object.keys(env).length > 0 ? env : undefined });
-              }}
+        {sourceEditor(editorField(node.data.operator, config), {
+          nodeId: node.id,
+          catalog,
+          readOnly,
+          command: config.command ?? "",
+          code: config.code ?? "",
+          sql: config.sql ?? "",
+          patch,
+        })}
+        {node.data.operator === "sql_export" && config.format === "xlsx"
+          ? sheetEditors({
+              nodeId: node.id,
+              catalog,
+              readOnly,
+              sheets: config.sheets ?? [],
+              patch,
+            })
+          : null}
+      </Block>
+      <Block title="Run options">
+        <Fields readOnly={readOnly}>
+          {showEnv ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <Checkbox
+                checked={config.keep_working_directory === true}
+                onChange={(event) => patch({ keep_working_directory: event.target.checked ? true : undefined })}
+              >
+                Keep working directory
+              </Checkbox>
+              {workdirRoot ? (
+                <>
+                  <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>Allowed workdir root</span>
+                  <Typography.Text code style={{ wordBreak: "break-all" }}>
+                    {workdirRoot}
+                  </Typography.Text>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+          <Field label="Timeout (seconds)">
+            <InputNumber
+              min={0.1}
+              style={{ width: "100%" }}
+              value={config.timeout_seconds}
+              onChange={(value) =>
+                patch({ timeout_seconds: typeof value === "number" ? value : undefined })
+              }
             />
           </Field>
-        ) : null}
-        {passOutputText ? (
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-            <span id={`pass-output-${node.id}`}>Pass output to downstream</span>
-            <Switch
-              aria-labelledby={`pass-output-${node.id}`}
-              checked={node.data.passOutput}
-              onChange={(checked) => patch({}, checked)}
-            />
-          </div>
-        ) : null}
-        <PassOutputHelp operator={node.data.operator} />
-        <InputFieldsTable fields={node.data.inputs ?? []} onChange={onInputs} readOnly={readOnly} />
-      </Fields>
+          {showEnv ? (
+            <Field label="Environment">
+              <Input.TextArea
+                value={envText}
+                autoSize={{ minRows: 3, maxRows: 6 }}
+                placeholder="KEY=value"
+                onChange={(event) => {
+                  const text = event.target.value;
+                  setEnvText(text);
+                  const env = parseEnvText(text);
+                  patch({ env: Object.keys(env).length > 0 ? env : undefined });
+                }}
+              />
+            </Field>
+          ) : null}
+          {showPass ? (
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <span id={`pass-output-${node.id}`}>Pass output to downstream</span>
+              <Switch
+                aria-labelledby={`pass-output-${node.id}`}
+                checked={node.data.passOutput}
+                onChange={(checked) => patch({}, checked)}
+              />
+            </div>
+          ) : null}
+        </Fields>
+      </Block>
     </div>
   );
 }
@@ -214,7 +207,6 @@ function BranchConfig({
   node,
   nodes,
   onChange,
-  onInputs,
   onDisplayName,
   onDescription,
   onDelete,
@@ -227,7 +219,6 @@ function BranchConfig({
   node: OperatorFlowNode;
   nodes: OperatorFlowNode[];
   onChange: (config: OperatorConfig, passOutput: boolean) => void;
-  onInputs: (inputs: InputField[]) => void;
   onDisplayName: (displayName: string) => void;
   onDescription: (description: string) => void;
   onDelete: () => void;
@@ -252,7 +243,7 @@ function BranchConfig({
     }));
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <NodeHeading id={node.id} operator={node.data.operator} />
       <NodeActions
         onCopy={onCopy}
@@ -262,50 +253,63 @@ function BranchConfig({
         tryHint={tryHint}
         readOnly={readOnly}
       />
-      <Fields readOnly={readOnly}>
-        <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
-        <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
-        <OperatorHelp operator={node.data.operator} />
-        <Field label="Left">
-          <Select
-            showSearch
-            style={{ width: "100%" }}
-            placeholder="Upstream node"
-            value={config.left_node || undefined}
-            options={upstream}
-            onChange={(value: string) => patch({ left_node: value })}
-          />
-          <Input
-            style={{ marginTop: 8 }}
-            value={config.left_field ?? ""}
-            placeholder="pass_output field, such as row_count"
-            onChange={(event) => patch({ left_field: event.target.value })}
-          />
-        </Field>
-        <Field label="Op">
-          <Select
-            style={{ width: "100%" }}
-            value={config.op ?? "=="}
-            options={BRANCH_OPS.map((op) => ({ value: op, label: op }))}
-            onChange={(value: (typeof BRANCH_OPS)[number]) => patch({ op: value })}
-          />
-        </Field>
-        <Field label="Right">
-          <Select
-            style={{ width: "100%" }}
-            value={kind}
-            options={[
-              { value: "number", label: "Number" },
-              { value: "string", label: "String" },
-              { value: "bool", label: "Bool" },
-            ]}
-            onChange={(value: RightKind) => patch(withRightKind(config, value))}
-          />
-          <div style={{ marginTop: 8 }}>{rightControl(kind, config, patch)}</div>
-        </Field>
-        <InputFieldsTable fields={node.data.inputs ?? []} onChange={onInputs} readOnly={readOnly} />
-      </Fields>
+      <Block title="Node">
+        <Fields readOnly={readOnly}>
+          <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
+          <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
+        </Fields>
+      </Block>
+      <Block title="Operator">
+        <Fields readOnly={readOnly}>
+          <Field label="Left">
+            <Select
+              showSearch
+              style={{ width: "100%" }}
+              placeholder="Upstream node"
+              value={config.left_node || undefined}
+              options={upstream}
+              onChange={(value: string) => patch({ left_node: value })}
+            />
+            <Input
+              style={{ marginTop: 8 }}
+              value={config.left_field ?? ""}
+              placeholder="pass_output field, such as row_count"
+              onChange={(event) => patch({ left_field: event.target.value })}
+            />
+          </Field>
+          <Field label="Op">
+            <Select
+              style={{ width: "100%" }}
+              value={config.op ?? "=="}
+              options={BRANCH_OPS.map((op) => ({ value: op, label: op }))}
+              onChange={(value: (typeof BRANCH_OPS)[number]) => patch({ op: value })}
+            />
+          </Field>
+          <Field label="Right">
+            <Select
+              style={{ width: "100%" }}
+              value={kind}
+              options={[
+                { value: "number", label: "Number" },
+                { value: "string", label: "String" },
+                { value: "bool", label: "Bool" },
+              ]}
+              onChange={(value: RightKind) => patch(withRightKind(config, value))}
+            />
+            <div style={{ marginTop: 8 }}>{rightControl(kind, config, patch)}</div>
+          </Field>
+        </Fields>
+      </Block>
     </div>
+  );
+}
+
+function Block({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ fontSize: 13, lineHeight: "20px", fontWeight: 600, color: "#111827" }}>{title}</div>
+      {children}
+    </section>
   );
 }
 
@@ -411,11 +415,7 @@ function DisplayNameField({
         <Typography.Paragraph type="danger" style={{ margin: "4px 0 0", fontSize: 12 }}>
           Display name is required.
         </Typography.Paragraph>
-      ) : (
-        <Typography.Paragraph type="secondary" style={{ margin: "4px 0 0", fontSize: 12 }}>
-          Shown on the canvas. The node id does not change.
-        </Typography.Paragraph>
-      )}
+      ) : null}
     </Field>
   );
 }
@@ -432,7 +432,6 @@ function DescriptionField({
       <Input.TextArea
         value={value}
         autoSize={{ minRows: 2, maxRows: 4 }}
-        placeholder="Optional"
         onChange={(event) => onChange(event.target.value)}
       />
     </Field>
@@ -540,27 +539,28 @@ function operatorFields(
   operator: NodeOperator,
   config: OperatorConfig,
   patch: (partial: OperatorConfig) => void,
+  connections: ConnectionLists,
 ): ReactNode {
   switch (operator) {
     case "ssh":
       return (
-        <Field label="Host">
-          <Input
-            value={config.host ?? ""}
-            placeholder="Host name or id"
-            onChange={(event) => patch({ host: event.target.value })}
-          />
-        </Field>
+        <ResourceSelect
+          label="Host"
+          saved={config.host ?? ""}
+          rows={connections.hosts}
+          failed={connections.hostsFailed}
+          onPick={(id) => patch({ host: id })}
+        />
       );
     case "sql_execute":
       return (
-        <Field label="Data source">
-          <Input
-            value={config.data_source ?? ""}
-            placeholder="Data source name or id"
-            onChange={(event) => patch({ data_source: event.target.value })}
-          />
-        </Field>
+        <ResourceSelect
+          label="Data source"
+          saved={config.data_source ?? ""}
+          rows={connections.sources}
+          failed={connections.sourcesFailed}
+          onPick={(id) => patch({ data_source: id })}
+        />
       );
     case "timedelta":
       return (
@@ -574,13 +574,13 @@ function operatorFields(
         </Field>
       );
     case "sql_export":
-      return <ExportFields config={config} patch={patch} />;
+      return <ExportFields config={config} patch={patch} connections={connections} />;
     case "http":
-      return <HttpFields config={config} patch={patch} />;
+      return <HttpFields config={config} patch={patch} connections={connections} />;
     case "sftp":
-      return <SftpFields config={config} patch={patch} />;
+      return <SftpFields config={config} patch={patch} connections={connections} />;
     case "sftp_sensor":
-      return <SensorFields config={config} patch={patch} />;
+      return <SensorFields config={config} patch={patch} connections={connections} />;
     case "bash":
     case "python":
     case "start":
@@ -596,20 +596,22 @@ function operatorFields(
 function ExportFields({
   config,
   patch,
+  connections,
 }: {
   config: OperatorConfig;
   patch: (partial: OperatorConfig) => void;
+  connections: ConnectionLists;
 }) {
   const format: ExportFormat = config.format === "xlsx" ? "xlsx" : "csv";
   return (
     <>
-      <Field label="Data source">
-        <Input
-          value={config.data_source ?? ""}
-          placeholder="Data source name or id"
-          onChange={(event) => patch({ data_source: event.target.value })}
-        />
-      </Field>
+      <ResourceSelect
+        label="Data source"
+        saved={config.data_source ?? ""}
+        rows={connections.sources}
+        failed={connections.sourcesFailed}
+        onPick={(id) => patch({ data_source: id })}
+      />
       <Field label="Format">
         <Select<ExportFormat>
           style={{ width: "100%" }}
@@ -651,7 +653,6 @@ function ExportFields({
       <Field label="Filename prefix">
         <Input
           value={config.filename_prefix ?? ""}
-          placeholder="Optional"
           onChange={(event) => patch({ filename_prefix: event.target.value })}
         />
       </Field>
@@ -662,21 +663,23 @@ function ExportFields({
 function HttpFields({
   config,
   patch,
+  connections,
 }: {
   config: OperatorConfig;
   patch: (partial: OperatorConfig) => void;
+  connections: ConnectionLists;
 }) {
   const headers = config.headers ?? [];
   const source: BodySource = config.body_source === "file" ? "file" : "text";
   return (
     <>
-      <Field label="HTTP connection">
-        <Input
-          value={config.http_connection ?? ""}
-          placeholder="HTTP connection name or id"
-          onChange={(event) => patch({ http_connection: event.target.value })}
-        />
-      </Field>
+      <ResourceSelect
+        label="HTTP connection"
+        saved={config.http_connection ?? ""}
+        rows={connections.http}
+        failed={connections.httpFailed}
+        onPick={(id) => patch({ http_connection: id })}
+      />
       <Field label="Method">
         <Select<HttpMethod>
           style={{ width: "100%" }}
@@ -753,19 +756,21 @@ function HttpFields({
 function SftpFields({
   config,
   patch,
+  connections,
 }: {
   config: OperatorConfig;
   patch: (partial: OperatorConfig) => void;
+  connections: ConnectionLists;
 }) {
   return (
     <>
-      <Field label="Host">
-        <Input
-          value={config.host ?? ""}
-          placeholder="Host name or id"
-          onChange={(event) => patch({ host: event.target.value })}
-        />
-      </Field>
+      <ResourceSelect
+        label="Host"
+        saved={config.host ?? ""}
+        rows={connections.hosts}
+        failed={connections.hostsFailed}
+        onPick={(id) => patch({ host: id })}
+      />
       <Field label="Direction">
         <Select<SftpDirection>
           style={{ width: "100%" }}
@@ -796,19 +801,21 @@ function SftpFields({
 function SensorFields({
   config,
   patch,
+  connections,
 }: {
   config: OperatorConfig;
   patch: (partial: OperatorConfig) => void;
+  connections: ConnectionLists;
 }) {
   return (
     <>
-      <Field label="Host">
-        <Input
-          value={config.host ?? ""}
-          placeholder="Host name or id"
-          onChange={(event) => patch({ host: event.target.value })}
-        />
-      </Field>
+      <ResourceSelect
+        label="Host"
+        saved={config.host ?? ""}
+        rows={connections.hosts}
+        failed={connections.hostsFailed}
+        onPick={(id) => patch({ host: id })}
+      />
       <Field label="Remote path">
         <Input
           value={config.remote_path ?? ""}
@@ -890,6 +897,44 @@ function Fields({ readOnly, children }: { readOnly: boolean; children: ReactNode
     <div inert={readOnly ? true : undefined} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {children}
     </div>
+  );
+}
+
+function ResourceSelect({
+  label,
+  saved,
+  rows,
+  failed,
+  onPick,
+}: {
+  label: string;
+  saved: string;
+  rows: readonly NamedConnection[];
+  failed: boolean;
+  onPick: (id: string) => void;
+}) {
+  const current = saved.trim();
+  const matched = failed ? null : matchingConnection(current, rows);
+  const options = failed
+    ? current
+      ? [{ value: current, label: current }]
+      : []
+    : rows.map((row) => ({ value: row.id, label: row.name }));
+  if (!failed && current && matched === null && !options.some((option) => option.value === current)) {
+    options.unshift({ value: current, label: current });
+  }
+  return (
+    <Field label={label}>
+      <Select
+        showSearch
+        optionFilterProp="label"
+        allowClear
+        style={{ width: "100%" }}
+        value={matched ? matched.id : current || undefined}
+        options={options}
+        onChange={(next) => onPick(typeof next === "string" ? next : "")}
+      />
+    </Field>
   );
 }
 
