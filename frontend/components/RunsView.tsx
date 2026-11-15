@@ -7,7 +7,7 @@ import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import {
-  formatRunTime,
+  formatInMacau,
   kindLabel,
   readDisplayKind,
   readListKind,
@@ -119,7 +119,7 @@ export function RunsView() {
       render: (_value: unknown, row: RunRow) => (
         <div>
           <Link href={`/runs/${row.id}`} style={{ color: "#2563EB" }}>
-            {formatRunTime(row.created_at)}
+            {formatInMacau(row.created_at)}
           </Link>
           <div style={{ marginTop: 4 }}>
             <Space size={8}>
@@ -149,12 +149,12 @@ export function RunsView() {
     {
       title: "Started",
       dataIndex: "started_at",
-      render: (value: string | null) => formatRunTime(value),
+      render: (value: string | null) => formatInMacau(value),
     },
     {
       title: "Finished",
       dataIndex: "finished_at",
-      render: (value: string | null) => formatRunTime(value),
+      render: (value: string | null) => formatInMacau(value),
     },
     {
       title: "Actions",

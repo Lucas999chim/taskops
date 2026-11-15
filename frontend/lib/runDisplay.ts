@@ -42,18 +42,35 @@ export function kindLabel(kind: DisplayKind): string {
   }
 }
 
-export function formatRunTime(value: string | null): string {
+export const MACAU_ZONE = "Asia/Macau";
+
+export function formatInMacau(value: string | null | undefined): string {
   if (!value) return "—";
   const date = parseUtc(value);
-  if (date === null) return value;
-  const pad = (part: number) => String(part).padStart(2, "0");
-  const year = date.getUTCFullYear();
-  const month = pad(date.getUTCMonth() + 1);
-  const day = pad(date.getUTCDate());
-  const hour = pad(date.getUTCHours());
-  const minute = pad(date.getUTCMinutes());
-  const second = pad(date.getUTCSeconds());
-  return `${year}-${month}-${day} ${hour}:${minute}:${second} UTC`;
+  if (date === null) return "—";
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: MACAU_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const pick = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
+  const hour = pick("hour") === "24" ? "00" : pick("hour");
+  return `${pick("year")}-${pick("month")}-${pick("day")} ${hour}:${pick("minute")}:${pick("second")} ${MACAU_ZONE}`;
+}
+
+export function macauWallToIso(text: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(text.trim());
+  if (!match) return null;
+  const [, year, month, day, hour, minute] = match;
+  const iso = `${year}-${month}-${day}T${hour}:${minute}:00+08:00`;
+  const expected = `${year}-${month}-${day} ${hour}:${minute}:00 ${MACAU_ZONE}`;
+  if (formatInMacau(iso) !== expected) return null;
+  return iso;
 }
 
 function parseUtc(value: string): Date | null {
