@@ -25,16 +25,16 @@ export function readListKind(value: unknown): ListKind | null {
   }
 }
 
-export function kindLabel(kind: DisplayKind): string {
+export function kindLabel(kind: DisplayKind): string | null {
   switch (kind) {
     case "formal":
-      return "Formal";
+      return null;
     case "debug":
       return "Debug";
     case "try":
       return "Try";
     case "dry":
-      return "Dry";
+      return "Dry run";
     default: {
       const unexpected: never = kind;
       return unexpected;

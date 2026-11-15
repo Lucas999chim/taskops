@@ -119,6 +119,7 @@ export function RunDetailView({
   const [retryChecked, setRetryChecked] = useState<string[]>([]);
   const [retrying, setRetrying] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [formalTotal, setFormalTotal] = useState<number | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const attemptsRef = useRef<AttemptRow[]>([]);
   const logBodyRef = useRef<HTMLDivElement>(null);
@@ -178,6 +179,29 @@ export function RunDetailView({
   useEffect(() => {
     attemptsRef.current = run?.attempts ?? [];
   }, [run]);
+
+  useEffect(() => {
+    const dagId = run?.dag_id;
+    if (dagId === undefined) return;
+    let stopped = false;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await apiFetch(`/dags/${dagId}/runs?limit=1`, { signal: controller.signal });
+        const body: unknown = await response.json().catch(() => null);
+        if (stopped) return;
+        const total = readTotal(body);
+        setFormalTotal(response.ok && total !== null ? total : null);
+      } catch (error: unknown) {
+        if (stopped || (error instanceof DOMException && error.name === "AbortError")) return;
+        setFormalTotal(null);
+      }
+    })();
+    return () => {
+      stopped = true;
+      controller.abort();
+    };
+  }, [run?.dag_id]);
 
   useEffect(() => {
     if (logAttemptId === null) return;
@@ -310,7 +334,7 @@ export function RunDetailView({
   const allowReopen = allowMutate && !inProgress;
   const loading = run === null && !loadError;
   const taskLabel = run?.dag_name?.trim() ? run.dag_name : "";
-  const taskHref = run ? `/tasks/${run.dag_id}` : "/tasks";
+  const taskHref = run ? `/tasks/${run.dag_id}?tab=runs` : "/tasks";
   const attempts = run?.attempts ?? [];
   const logAttempts = logNodeId
     ? attempts.filter((row) => row.node_id === logNodeId)
@@ -424,7 +448,7 @@ export function RunDetailView({
             <Space size={8}>
               <StatusTag status={run.status} />
               {run.scheduled ? <Tag>Scheduled</Tag> : null}
-              {run.kind ? <Tag>{kindLabel(run.kind)}</Tag> : null}
+              {run.kind ? <KindBadge kind={run.kind} /> : null}
               {typeof run.version === "number" ? <Tag>{`v${run.version}`}</Tag> : null}
             </Space>
           ) : null
@@ -490,7 +514,7 @@ export function RunDetailView({
               label: "Duration",
               children: formatDuration(run?.started_at ?? null, run?.finished_at ?? null),
             },
-            { key: "attempts", label: "Attempt", children: run ? String(attempts.length) : "—" },
+            { key: "runs", label: "Runs", children: formalTotal === null ? "—" : String(formalTotal) },
           ]}
         />
       </div>
@@ -720,6 +744,19 @@ function inputText(row: RunInputRow): string {
   if (typeof row.value === "boolean") return row.value ? "true" : "false";
   if (Array.isArray(row.value)) return row.value.map((item) => String(item)).join(", ");
   return String(row.value);
+}
+
+function KindBadge({ kind }: { kind: DisplayKind }) {
+  const label = kindLabel(kind);
+  if (!label) return null;
+  return <Tag>{label}</Tag>;
+}
+
+function readTotal(body: unknown): number | null {
+  if (!body || typeof body !== "object") return null;
+  const total = (body as { total?: unknown }).total;
+  if (typeof total !== "number" || !Number.isInteger(total) || total < 0) return null;
+  return total;
 }
 
 function canvasLabel(definition: unknown, nodeId: string): string {
