@@ -171,6 +171,35 @@ def test_validate_does_not_persist_and_reports_next_run(client, monkeypatch):
     assert invalid.status_code == 400
 
 
+def test_put_omits_macau_preview_and_get_lists_macau_times(client, monkeypatch):
+    _clock(monkeypatch, datetime(2026, 10, 15, 8, 0, 0))
+    dag_id = _publish(client, "macau-preview")
+    saved = _save(
+        client,
+        dag_id,
+        {
+            "enabled": True,
+            "cron": "30 9 * * *",
+            "daily_time": "09:00",
+            "timezone": "UTC",
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    body = saved.json()
+    assert body["next_run_at"] == "2026-10-15T09:00:00+00:00"
+    assert "macau_preview" not in body
+    seen = client.get(f"/dags/{dag_id}/schedule")
+    assert seen.status_code == 200, seen.text
+    assert seen.json()["macau_preview"] == {
+        "runs": [
+            "2026-10-15 17:00 Asia/Macau",
+            "2026-10-15 17:30 Asia/Macau",
+        ],
+        "more": False,
+    }
+    assert seen.json()["next_run_at"] == "2026-10-15T09:00:00+00:00"
+
+
 def test_daily_tick_creates_one_formal_scheduled_run(client, monkeypatch):
     clock = _clock(monkeypatch, datetime(2026, 10, 15, 8, 0, 0))
     dag_id = _publish(client, "daily")
