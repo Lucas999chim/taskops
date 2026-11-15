@@ -41,6 +41,8 @@ logger = logging.getLogger("task_orchestrator.schedule")
 
 SCHEDULER_ACTOR = "scheduler"
 MAX_FIRES_PER_TICK = 32
+MAX_FIRES_PER_LOCAL_DAY = 24 * 60 + 1
+LATEST_FIRE_DAY_PAD = 2
 CRON_INVALID = (
     "Cron expression is invalid. Use 5 fields: minute hour day-of-month month day-of-week."
 )
@@ -63,6 +65,7 @@ class ScheduleSpec:
     cron: str | None
     daily_time: str | None
     timezone: str | None
+    catch_up: bool
 
 
 @dataclass(frozen=True)
@@ -78,6 +81,7 @@ def normalize_schedule(
     cron: str | None,
     daily_time: str | None,
     timezone_name: str | None,
+    catch_up: bool,
 ) -> ScheduleSpec:
     """Reject invalid cron, clock time, or timezone. Blank fields are cleared."""
     cron_text = _blank(cron)
@@ -101,6 +105,7 @@ def normalize_schedule(
         cron=cron_text,
         daily_time=daily_text,
         timezone=zone_text,
+        catch_up=catch_up,
     )
 
 
@@ -110,6 +115,7 @@ def preview_schedule(
     cron: str | None,
     daily_time: str | None,
     timezone_name: str | None,
+    catch_up: bool,
     now: datetime | None = None,
 ) -> dict:
     """Validate without writing. ``next_run_at`` is set only when enabled."""
@@ -118,6 +124,7 @@ def preview_schedule(
         cron=cron,
         daily_time=daily_time,
         timezone_name=timezone_name,
+        catch_up=catch_up,
     )
     moment = _naive_utc(now) if now is not None else utcnow()
     return {
@@ -126,6 +133,7 @@ def preview_schedule(
         "cron": spec.cron,
         "daily_time": spec.daily_time,
         "timezone": spec.timezone,
+        "catch_up": spec.catch_up,
         "next_run_at": _next_iso(spec, moment) if spec.enabled else None,
     }
 
@@ -147,6 +155,16 @@ def summarize_schedule(dag: Dag, *, published: bool, now: datetime | None = None
     }
 
 
+def _keeps_cursor(stored: ScheduleSpec, incoming: ScheduleSpec) -> bool:
+    timetable_same = (
+        stored.enabled == incoming.enabled
+        and stored.cron == incoming.cron
+        and stored.daily_time == incoming.daily_time
+        and stored.timezone == incoming.timezone
+    )
+    return timetable_same and stored.catch_up != incoming.catch_up
+
+
 def save_schedule(
     *,
     dag_id: int,
@@ -155,12 +173,14 @@ def save_schedule(
     cron: str | None,
     daily_time: str | None,
     timezone_name: str | None,
+    catch_up: bool,
 ) -> dict:
     spec = normalize_schedule(
         enabled=enabled,
         cron=cron,
         daily_time=daily_time,
         timezone_name=timezone_name,
+        catch_up=catch_up,
     )
     with immediate_transaction() as tx:
         session = tx.session
@@ -170,19 +190,22 @@ def save_schedule(
         published = is_published_dag(session, dag_id)
         if not published:
             raise ScheduleRejected(UNPUBLISHED)
+        stored = _spec(dag)
         moment = utcnow()
         dag.schedule_enabled = spec.enabled
         dag.schedule_cron = spec.cron
         dag.schedule_daily_time = spec.daily_time
         dag.schedule_timezone = spec.timezone
+        dag.schedule_catch_up = spec.catch_up
         dag.schedule_updated_at = moment
-        dag.schedule_cursor = moment
-        session.execute(
-            delete(ScheduleFire).where(
-                ScheduleFire.dag_id == dag.id,
-                ScheduleFire.run_id.is_(None),
+        if not _keeps_cursor(stored, spec):
+            dag.schedule_cursor = moment
+            session.execute(
+                delete(ScheduleFire).where(
+                    ScheduleFire.dag_id == dag.id,
+                    ScheduleFire.run_id.is_(None),
+                )
             )
-        )
         session.flush()
         append_audit(
             session,
@@ -195,6 +218,7 @@ def save_schedule(
                 "cron": spec.cron,
                 "daily_time": spec.daily_time,
                 "timezone": spec.timezone,
+                "catch_up": spec.catch_up,
             },
         )
         payload = _payload(dag, published=True, now=moment)
@@ -260,7 +284,10 @@ def _tick_dag(session: Session, dag: Dag, moment: datetime) -> list[int]:
             return created
         if outcome == "created" and run_id is not None:
             created.append(run_id)
-    fires = due_fires(spec, dag.id, start, moment, MAX_FIRES_PER_TICK)
+    if spec.catch_up:
+        fires = due_fires(spec, dag.id, start, moment, MAX_FIRES_PER_TICK)
+    else:
+        fires = _latest_due_fires(spec, dag.id, start, moment)
     last_handled: datetime | None = None
     for fire in fires:
         existing = session.scalar(select(ScheduleFire).where(ScheduleFire.fire_key == fire.key))
@@ -276,13 +303,18 @@ def _tick_dag(session: Session, dag: Dag, moment: datetime) -> list[int]:
             audit_conflict=existing is None,
         )
         if outcome == "blocked":
-            # Leave the cursor behind this fire so a twin at the same minute
-            # is still due after the blocked row succeeds.
-            return created
+            if spec.catch_up:
+                # Leave the cursor behind this fire so a twin at the same minute
+                # is still due after the blocked row succeeds.
+                return created
+            continue
         if outcome == "created" and run_id is not None:
             created.append(run_id)
         last_handled = fire.scheduled_for
-    if len(fires) >= MAX_FIRES_PER_TICK and last_handled is not None:
+    if not spec.catch_up:
+        # The null run_id row still retries, and skipped times must not revive.
+        dag.schedule_cursor = moment
+    elif len(fires) >= MAX_FIRES_PER_TICK and last_handled is not None:
         dag.schedule_cursor = last_handled
     else:
         dag.schedule_cursor = moment
@@ -392,6 +424,16 @@ def _fire_row(dag_id: int, fire: Fire, *, run_id: int | None) -> ScheduleFire:
     )
 
 
+def _local_day_span(
+    start_exclusive: datetime,
+    end_inclusive: datetime,
+    tz: ZoneInfo,
+) -> tuple[date, date]:
+    start_day = start_exclusive.replace(tzinfo=timezone.utc).astimezone(tz).date() - timedelta(days=1)
+    end_day = end_inclusive.replace(tzinfo=timezone.utc).astimezone(tz).date() + timedelta(days=1)
+    return start_day, end_day
+
+
 def due_fires(
     spec: ScheduleSpec,
     dag_id: int,
@@ -403,8 +445,7 @@ def due_fires(
         return []
     tz = ZoneInfo(spec.timezone)
     compiled = compile_cron(spec.cron) if spec.cron else None
-    start_day = start_exclusive.replace(tzinfo=timezone.utc).astimezone(tz).date() - timedelta(days=1)
-    end_day = end_inclusive.replace(tzinfo=timezone.utc).astimezone(tz).date() + timedelta(days=1)
+    start_day, end_day = _local_day_span(start_exclusive, end_inclusive, tz)
     fires: list[Fire] = []
     day = start_day
     while day <= end_day and len(fires) < limit:
@@ -422,6 +463,47 @@ def due_fires(
         )
         day += timedelta(days=1)
     return fires[:limit]
+
+
+def _latest_due_fires(
+    spec: ScheduleSpec,
+    dag_id: int,
+    start_exclusive: datetime,
+    end_inclusive: datetime,
+) -> list[Fire]:
+    if not spec.timezone or not (spec.cron or spec.daily_time):
+        return []
+    if end_inclusive <= start_exclusive:
+        return []
+    tz = ZoneInfo(spec.timezone)
+    compiled = compile_cron(spec.cron) if spec.cron else None
+    start_day, end_day = _local_day_span(start_exclusive, end_inclusive, tz)
+    winners: list[Fire] = []
+    day = end_day
+    while day >= start_day:
+        found = _fires_on_day(
+            day,
+            compiled,
+            spec.daily_time,
+            tz,
+            dag_id,
+            start_exclusive,
+            end_inclusive,
+            MAX_FIRES_PER_LOCAL_DAY,
+        )
+        if found:
+            latest = max(fire.scheduled_for for fire in found)
+            matched = [fire for fire in found if fire.scheduled_for == latest]
+            if not winners or latest > winners[0].scheduled_for:
+                winners = matched
+            elif latest == winners[0].scheduled_for:
+                winners.extend(matched)
+        if winners:
+            winner_day = winners[0].scheduled_for.replace(tzinfo=timezone.utc).astimezone(tz).date()
+            if day <= winner_day - timedelta(days=LATEST_FIRE_DAY_PAD):
+                break
+        day -= timedelta(days=1)
+    return winners
 
 
 def next_fire_after(spec: ScheduleSpec, after: datetime) -> datetime | None:
@@ -499,6 +581,7 @@ def _payload(dag: Dag, *, published: bool, now: datetime) -> dict:
         "cron": dag.schedule_cron,
         "daily_time": dag.schedule_daily_time,
         "timezone": dag.schedule_timezone,
+        "catch_up": spec.catch_up,
         "next_run_at": _next_iso(spec, _cursor(dag, now)) if active else None,
         "updated_at": _iso(dag.schedule_updated_at),
     }
@@ -527,6 +610,7 @@ def _spec(dag: Dag) -> ScheduleSpec:
         cron=dag.schedule_cron,
         daily_time=dag.schedule_daily_time,
         timezone=dag.schedule_timezone,
+        catch_up=bool(dag.schedule_catch_up),
     )
 
 

@@ -87,6 +87,7 @@ class ScheduleWrite(BaseModel):
     cron: str | None = Field(default=None, max_length=128)
     daily_time: str | None = Field(default=None, max_length=8)
     timezone: str | None = Field(default=None, max_length=64)
+    catch_up: bool = True
 
 
 class TriggerCreate(BaseModel):
