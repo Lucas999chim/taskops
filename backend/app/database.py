@@ -500,6 +500,12 @@ def _ensure_dag_schedule(connection: Connection) -> None:
         connection.execute(text("ALTER TABLE dags ADD COLUMN schedule_cursor DATETIME"))
     if "schedule_updated_at" not in columns:
         connection.execute(text("ALTER TABLE dags ADD COLUMN schedule_updated_at DATETIME"))
+    if "schedule_catch_up" not in columns:
+        connection.execute(
+            text(
+                "ALTER TABLE dags ADD COLUMN schedule_catch_up BOOLEAN NOT NULL DEFAULT 1"
+            )
+        )
 
 
 def _ensure_run_scheduled(connection: Connection) -> None:

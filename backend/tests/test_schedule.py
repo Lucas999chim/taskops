@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import text
 
@@ -50,6 +50,56 @@ def _publish(client, name: str, *, concurrency: int = 1) -> int:
 
 def _save(client, dag_id: int, body: dict):
     return client.put(f"/dags/{dag_id}/schedule", json=body)
+
+
+def _sql_datetime(value: object) -> datetime:
+    if isinstance(value, datetime):
+        return value.replace(microsecond=0)
+    return datetime.fromisoformat(str(value)).replace(microsecond=0)
+
+
+def _cursor_at(dag_id: int) -> datetime | None:
+    with get_engine().connect() as connection:
+        value = connection.execute(
+            text("SELECT schedule_cursor FROM dags WHERE id = :dag_id"),
+            {"dag_id": dag_id},
+        ).scalar_one()
+    if value is None:
+        return None
+    return _sql_datetime(value)
+
+
+def _fire_rows(dag_id: int) -> list[dict]:
+    with get_engine().connect() as connection:
+        rows = connection.execute(
+            text(
+                "SELECT fire_key, kind, scheduled_for, run_id "
+                "FROM schedule_fires WHERE dag_id = :dag_id "
+                "ORDER BY scheduled_for, id"
+            ),
+            {"dag_id": dag_id},
+        ).mappings().all()
+    return [
+        {
+            "fire_key": row["fire_key"],
+            "kind": row["kind"],
+            "scheduled_for": _sql_datetime(row["scheduled_for"]),
+            "run_id": row["run_id"],
+        }
+        for row in rows
+    ]
+
+
+def _rewind(dag_id: int, cursor: datetime) -> None:
+    with get_engine().begin() as connection:
+        connection.execute(
+            text("UPDATE dags SET schedule_cursor = :cursor WHERE id = :dag_id"),
+            {"cursor": cursor.strftime("%Y-%m-%d %H:%M:%S"), "dag_id": dag_id},
+        )
+
+
+def _hours(start: datetime, count: int) -> list[datetime]:
+    return [start + timedelta(hours=offset) for offset in range(count)]
 
 
 def test_cron_matches_weekday_names_and_rejects_ranges():
@@ -407,7 +457,12 @@ def test_legacy_tables_gain_schedule_columns(tmp_path, monkeypatch):
                     text("SELECT name FROM sqlite_master WHERE type = 'table'")
                 )
             }
+            caught_up = connection.execute(
+                text("SELECT schedule_catch_up FROM dags WHERE name = 'old'")
+            ).scalar_one()
         assert "schedule_enabled" in dag_columns
+        assert "schedule_catch_up" in dag_columns
+        assert caught_up == 1
         assert "schedule_cron" in dag_columns
         assert "schedule_timezone" in dag_columns
         assert "scheduled" in run_columns
@@ -417,3 +472,429 @@ def test_legacy_tables_gain_schedule_columns(tmp_path, monkeypatch):
     finally:
         reset_engine()
         get_settings.cache_clear()
+
+
+def test_omitted_catch_up_reads_back_on(client, monkeypatch):
+    _clock(monkeypatch, datetime(2026, 10, 15, 8, 0, 0))
+    dag_id = _publish(client, "default-catch-up")
+    preview = client.post(
+        f"/dags/{dag_id}/schedule/validate",
+        json={"enabled": True, "daily_time": "09:00", "timezone": "UTC"},
+    )
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["catch_up"] is True
+    saved = _save(
+        client,
+        dag_id,
+        {"enabled": True, "daily_time": "09:00", "timezone": "UTC"},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["catch_up"] is True
+    seen = client.get(f"/dags/{dag_id}/schedule")
+    assert seen.status_code == 200, seen.text
+    assert seen.json()["catch_up"] is True
+    audits = client.get("/audits?limit=200").json()["items"]
+    updated = next(row for row in audits if row["action"] == "schedule_updated")
+    assert updated["detail"] == {
+        "enabled": True,
+        "cron": None,
+        "daily_time": "09:00",
+        "timezone": "UTC",
+        "catch_up": True,
+    }
+    rejected = _save(
+        client,
+        dag_id,
+        {"enabled": True, "daily_time": "09:00", "timezone": "UTC", "catch_up": None},
+    )
+    assert rejected.status_code == 422
+
+
+def test_enabling_at_1130_does_not_queue_the_morning_fire(client, monkeypatch):
+    _clock(monkeypatch, datetime(2026, 10, 15, 11, 30, 0))
+    for catch_up, name in ((True, "late-on"), (False, "late-off")):
+        dag_id = _publish(client, name)
+        saved = _save(
+            client,
+            dag_id,
+            {
+                "enabled": True,
+                "daily_time": "09:00",
+                "timezone": "UTC",
+                "catch_up": catch_up,
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        fired = client.post("/scheduler/tick")
+        assert fired.status_code == 200, fired.text
+        assert fired.json()["created_run_ids"] == []
+        history = client.get(f"/dags/{dag_id}/runs")
+        assert history.status_code == 200, history.text
+        assert history.json()["total"] == 0
+        assert _fire_rows(dag_id) == []
+
+
+def test_catch_up_on_queues_thirty_two_then_continues(client, monkeypatch):
+    moment = datetime(2026, 10, 15, 12, 0, 5)
+    _clock(monkeypatch, moment)
+    dag_id = _publish(client, "hourly-on", concurrency=64)
+    saved = _save(
+        client,
+        dag_id,
+        {"enabled": True, "cron": "0 * * * *", "timezone": "UTC", "catch_up": True},
+    )
+    assert saved.status_code == 200, saved.text
+    _rewind(dag_id, datetime(2026, 10, 13, 12, 0, 0))
+    first = client.post("/scheduler/tick")
+    assert first.status_code == 200, first.text
+    assert len(first.json()["created_run_ids"]) == 32
+    earliest = _hours(datetime(2026, 10, 13, 13, 0, 0), 32)
+    assert [row["scheduled_for"] for row in _fire_rows(dag_id)] == earliest
+    assert _cursor_at(dag_id) == earliest[-1]
+    second = client.post("/scheduler/tick")
+    assert second.status_code == 200, second.text
+    assert len(second.json()["created_run_ids"]) == 16
+    assert set(first.json()["created_run_ids"]).isdisjoint(second.json()["created_run_ids"])
+    later = _hours(datetime(2026, 10, 14, 21, 0, 0), 16)
+    assert [row["scheduled_for"] for row in _fire_rows(dag_id)] == earliest + later
+    assert _cursor_at(dag_id) == moment
+    history = client.get(f"/dags/{dag_id}/runs")
+    assert history.json()["total"] == 48
+
+
+def test_catch_up_off_queues_only_the_latest_hour(client, monkeypatch):
+    moment = datetime(2026, 10, 15, 12, 0, 5)
+    _clock(monkeypatch, moment)
+    dag_id = _publish(client, "hourly-off", concurrency=64)
+    saved = _save(
+        client,
+        dag_id,
+        {"enabled": True, "cron": "0 * * * *", "timezone": "UTC", "catch_up": False},
+    )
+    assert saved.status_code == 200, saved.text
+    _rewind(dag_id, datetime(2026, 10, 13, 12, 0, 0))
+    fired = client.post("/scheduler/tick")
+    assert fired.status_code == 200, fired.text
+    assert len(fired.json()["created_run_ids"]) == 1
+    assert _cursor_at(dag_id) == moment
+    fires = _fire_rows(dag_id)
+    assert [row["scheduled_for"] for row in fires] == [datetime(2026, 10, 15, 12, 0, 0)]
+    assert fires[0]["run_id"] == fired.json()["created_run_ids"][0]
+    history = client.get(f"/dags/{dag_id}/runs")
+    assert history.json()["total"] == 1
+    assert history.json()["items"][0]["scheduled"] is True
+
+
+def test_catch_up_off_queues_cron_and_daily_at_the_latest_minute(client, monkeypatch):
+    clock = _clock(monkeypatch, datetime(2026, 10, 15, 6, 0, 0))
+    dag_id = _publish(client, "same-minute", concurrency=4)
+    saved = _save(
+        client,
+        dag_id,
+        {
+            "enabled": True,
+            "cron": "0 * * * *",
+            "daily_time": "09:00",
+            "timezone": "UTC",
+            "catch_up": False,
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    clock["now"] = datetime(2026, 10, 15, 9, 0, 5)
+    fired = client.post("/scheduler/tick")
+    assert fired.status_code == 200, fired.text
+    assert len(fired.json()["created_run_ids"]) == 2
+    fires = _fire_rows(dag_id)
+    assert [row["scheduled_for"] for row in fires] == [
+        datetime(2026, 10, 15, 9, 0, 0),
+        datetime(2026, 10, 15, 9, 0, 0),
+    ]
+    assert [row["kind"] for row in fires] == ["cron", "daily"]
+    assert client.get(f"/dags/{dag_id}/runs").json()["total"] == 2
+
+
+def test_catch_up_toggle_keeps_a_blocked_fire(client, monkeypatch):
+    clock = _clock(monkeypatch, datetime(2026, 10, 15, 8, 0, 0))
+    dag_id = _publish(client, "keep-fire", concurrency=1)
+    held = client.post(f"/dags/{dag_id}/trigger", json={})
+    assert held.status_code == 201, held.text
+    saved = _save(
+        client,
+        dag_id,
+        {"enabled": True, "daily_time": "09:00", "timezone": "UTC", "catch_up": True},
+    )
+    assert saved.status_code == 200, saved.text
+    clock["now"] = datetime(2026, 10, 15, 9, 5, 0)
+    blocked = client.post("/scheduler/tick")
+    assert blocked.status_code == 200, blocked.text
+    assert blocked.json()["created_run_ids"] == []
+    cursor = _cursor_at(dag_id)
+    fires = _fire_rows(dag_id)
+    assert cursor == datetime(2026, 10, 15, 8, 0, 0)
+    assert len(fires) == 1
+    assert fires[0]["run_id"] is None
+    clock["now"] = datetime(2026, 10, 15, 9, 30, 0)
+    toggled = _save(
+        client,
+        dag_id,
+        {"enabled": True, "daily_time": "09:00", "timezone": "UTC", "catch_up": False},
+    )
+    assert toggled.status_code == 200, toggled.text
+    assert toggled.json()["catch_up"] is False
+    assert _cursor_at(dag_id) == cursor
+    assert _fire_rows(dag_id) == fires
+    cancelled = client.post(f"/runs/{held.json()['id']}/cancel")
+    assert cancelled.status_code == 200, cancelled.text
+    opened = client.post("/scheduler/tick")
+    assert opened.status_code == 200, opened.text
+    assert len(opened.json()["created_run_ids"]) == 1
+    run_id = opened.json()["created_run_ids"][0]
+    assert _fire_rows(dag_id)[0]["run_id"] == run_id
+    detail = client.get(f"/runs/{run_id}")
+    assert detail.json()["scheduled"] is True
+    assert detail.json()["status"] == "queued"
+
+
+def test_timetable_changes_reset_the_cursor_and_drop_blocked_fires(client, monkeypatch):
+    clock = _clock(monkeypatch, datetime(2026, 10, 15, 8, 0, 0))
+    cases = (
+        ("noop", {"enabled": True, "daily_time": "09:00", "timezone": "UTC"}, False),
+        (
+            "cron",
+            {
+                "enabled": True,
+                "cron": "0 10 * * *",
+                "daily_time": "09:00",
+                "timezone": "UTC",
+            },
+            False,
+        ),
+        (
+            "daily",
+            {"enabled": True, "daily_time": "10:00", "timezone": "UTC"},
+            False,
+        ),
+        (
+            "zone",
+            {"enabled": True, "daily_time": "09:00", "timezone": "America/New_York"},
+            False,
+        ),
+        (
+            "enable",
+            {"enabled": True, "daily_time": "09:00", "timezone": "UTC"},
+            True,
+        ),
+    )
+    for name, body, disable_first in cases:
+        dag_id, held_id = _plant_blocked_fire(client, clock, name)
+        later = datetime(2026, 10, 15, 9, 30, 0)
+        clock["now"] = later
+        if disable_first:
+            _set_enabled(dag_id, 0)
+            seen = client.get(f"/dags/{dag_id}/schedule")
+            assert seen.status_code == 200, seen.text
+            assert seen.json()["enabled"] is False
+        saved = _save(client, dag_id, body)
+        assert saved.status_code == 200, saved.text
+        assert _cursor_at(dag_id) == later
+        assert _fire_rows(dag_id) == []
+        holder = client.get(f"/runs/{held_id}")
+        assert holder.status_code == 200, holder.text
+        assert holder.json()["status"] == "queued"
+        _set_enabled(dag_id, 0)
+
+
+def test_turning_catch_up_off_leaves_a_queued_run(client, monkeypatch):
+    clock = _clock(monkeypatch, datetime(2026, 10, 15, 8, 0, 0))
+    dag_id = _publish(client, "stay-queued", concurrency=2)
+    saved = _save(
+        client,
+        dag_id,
+        {"enabled": True, "daily_time": "09:00", "timezone": "UTC", "catch_up": True},
+    )
+    assert saved.status_code == 200, saved.text
+    clock["now"] = datetime(2026, 10, 15, 9, 5, 0)
+    fired = client.post("/scheduler/tick")
+    assert len(fired.json()["created_run_ids"]) == 1
+    run_id = fired.json()["created_run_ids"][0]
+    toggled = _save(
+        client,
+        dag_id,
+        {"enabled": True, "daily_time": "09:00", "timezone": "UTC", "catch_up": False},
+    )
+    assert toggled.status_code == 200, toggled.text
+    detail = client.get(f"/runs/{run_id}")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["status"] == "queued"
+    assert detail.json()["scheduled"] is True
+    assert _fire_rows(dag_id)[0]["run_id"] == run_id
+
+
+def test_turning_catch_up_back_on_does_not_revive_skipped_times(client, monkeypatch):
+    clock = _clock(monkeypatch, datetime(2026, 10, 15, 6, 0, 0))
+    dag_id = _publish(client, "no-revive", concurrency=8)
+    saved = _save(
+        client,
+        dag_id,
+        {"enabled": True, "cron": "0 * * * *", "timezone": "UTC", "catch_up": False},
+    )
+    assert saved.status_code == 200, saved.text
+    clock["now"] = datetime(2026, 10, 15, 9, 0, 5)
+    fired = client.post("/scheduler/tick")
+    assert fired.status_code == 200, fired.text
+    assert len(fired.json()["created_run_ids"]) == 1
+    assert _cursor_at(dag_id) == datetime(2026, 10, 15, 9, 0, 5)
+    latest = datetime(2026, 10, 15, 9, 0, 0)
+    assert [row["scheduled_for"] for row in _fire_rows(dag_id)] == [latest]
+    turned_on = _save(
+        client,
+        dag_id,
+        {"enabled": True, "cron": "0 * * * *", "timezone": "UTC", "catch_up": True},
+    )
+    assert turned_on.status_code == 200, turned_on.text
+    assert _cursor_at(dag_id) == datetime(2026, 10, 15, 9, 0, 5)
+    again = client.post("/scheduler/tick")
+    assert again.status_code == 200, again.text
+    assert again.json()["created_run_ids"] == []
+    assert client.get(f"/dags/{dag_id}/runs").json()["total"] == 1
+    assert [row["scheduled_for"] for row in _fire_rows(dag_id)] == [latest]
+
+
+def test_catch_up_off_moves_the_cursor_when_the_latest_fire_is_blocked(client, monkeypatch):
+    clock = _clock(monkeypatch, datetime(2026, 10, 15, 6, 0, 0))
+    dag_id = _publish(client, "blocked-off", concurrency=1)
+    held = client.post(f"/dags/{dag_id}/trigger", json={})
+    assert held.status_code == 201, held.text
+    saved = _save(
+        client,
+        dag_id,
+        {"enabled": True, "cron": "0 * * * *", "timezone": "UTC", "catch_up": False},
+    )
+    assert saved.status_code == 200, saved.text
+    tick_at = datetime(2026, 10, 15, 9, 0, 5)
+    clock["now"] = tick_at
+    blocked = client.post("/scheduler/tick")
+    assert blocked.status_code == 200, blocked.text
+    assert blocked.json()["created_run_ids"] == []
+    latest = datetime(2026, 10, 15, 9, 0, 0)
+    assert _cursor_at(dag_id) == tick_at
+    assert [row["scheduled_for"] for row in _fire_rows(dag_id)] == [latest]
+    assert _fire_rows(dag_id)[0]["run_id"] is None
+    clock["now"] = datetime(2026, 10, 15, 9, 30, 0)
+    turned_on = _save(
+        client,
+        dag_id,
+        {"enabled": True, "cron": "0 * * * *", "timezone": "UTC", "catch_up": True},
+    )
+    assert turned_on.status_code == 200, turned_on.text
+    assert _cursor_at(dag_id) == tick_at
+    stalled = client.post("/scheduler/tick")
+    assert stalled.status_code == 200, stalled.text
+    assert stalled.json()["created_run_ids"] == []
+    assert [row["scheduled_for"] for row in _fire_rows(dag_id)] == [latest]
+    assert _fire_rows(dag_id)[0]["run_id"] is None
+    cancelled = client.post(f"/runs/{held.json()['id']}/cancel")
+    assert cancelled.status_code == 200, cancelled.text
+    opened = client.post("/scheduler/tick")
+    assert opened.status_code == 200, opened.text
+    assert len(opened.json()["created_run_ids"]) == 1
+    rows = _fire_rows(dag_id)
+    assert len(rows) == 1
+    assert rows[0]["scheduled_for"] == latest
+    assert rows[0]["run_id"] == opened.json()["created_run_ids"][0]
+    scheduled = [
+        item
+        for item in client.get(f"/dags/{dag_id}/runs").json()["items"]
+        if item["scheduled"] is True
+    ]
+    assert len(scheduled) == 1
+    audits = client.get("/audits?limit=200").json()["items"]
+    rejected = [
+        row
+        for row in audits
+        if row["action"] == "trigger_rejected"
+        and isinstance(row["detail"], dict)
+        and row["detail"].get("scheduled") is True
+    ]
+    assert len(rejected) == 1
+
+
+def test_catch_up_off_skips_the_dst_gap(client, monkeypatch):
+    clock = _clock(monkeypatch, datetime(2026, 3, 8, 6, 0, 0))
+    dag_id = _publish(client, "spring-off")
+    saved = _save(
+        client,
+        dag_id,
+        {
+            "enabled": True,
+            "daily_time": "02:30",
+            "timezone": "America/New_York",
+            "catch_up": False,
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    clock["now"] = datetime(2026, 3, 8, 8, 0, 0)
+    skipped = client.post("/scheduler/tick")
+    assert skipped.status_code == 200, skipped.text
+    assert skipped.json()["created_run_ids"] == []
+    assert client.get(f"/dags/{dag_id}/runs").json()["total"] == 0
+    assert _fire_rows(dag_id) == []
+    current = client.get(f"/dags/{dag_id}/schedule")
+    assert current.json()["next_run_at"] == "2026-03-09T02:30:00-04:00"
+    clock["now"] = datetime(2026, 3, 9, 6, 30, 0)
+    fired = client.post("/scheduler/tick")
+    assert len(fired.json()["created_run_ids"]) == 1
+
+
+def test_catch_up_on_opens_one_run_per_missed_hour_up_to_concurrency(client, monkeypatch):
+    clock = _clock(monkeypatch, datetime(2026, 10, 15, 8, 0, 0))
+    dag_id = _publish(client, "three-hours", concurrency=3)
+    assert client.get(f"/dags/{dag_id}").json()["concurrency"] == 3
+    saved = _save(
+        client,
+        dag_id,
+        {"enabled": True, "cron": "0 * * * *", "timezone": "UTC", "catch_up": True},
+    )
+    assert saved.status_code == 200, saved.text
+    clock["now"] = datetime(2026, 10, 15, 11, 0, 5)
+    fired = client.post("/scheduler/tick")
+    assert fired.status_code == 200, fired.text
+    assert len(fired.json()["created_run_ids"]) == 3
+    assert client.get(f"/dags/{dag_id}").json()["concurrency"] == 3
+    history = client.get(f"/dags/{dag_id}/runs")
+    assert history.json()["total"] == 3
+    assert all(item["scheduled"] is True for item in history.json()["items"])
+    assert [row["scheduled_for"] for row in _fire_rows(dag_id)] == [
+        datetime(2026, 10, 15, 9, 0, 0),
+        datetime(2026, 10, 15, 10, 0, 0),
+        datetime(2026, 10, 15, 11, 0, 0),
+    ]
+
+
+def _plant_blocked_fire(client, clock, name: str) -> tuple[int, int]:
+    clock["now"] = datetime(2026, 10, 15, 8, 0, 0)
+    dag_id = _publish(client, name, concurrency=1)
+    held = client.post(f"/dags/{dag_id}/trigger", json={})
+    assert held.status_code == 201, held.text
+    saved = _save(
+        client,
+        dag_id,
+        {"enabled": True, "daily_time": "09:00", "timezone": "UTC"},
+    )
+    assert saved.status_code == 200, saved.text
+    clock["now"] = datetime(2026, 10, 15, 9, 5, 0)
+    blocked = client.post("/scheduler/tick")
+    assert blocked.status_code == 200, blocked.text
+    assert blocked.json()["created_run_ids"] == []
+    fires = _fire_rows(dag_id)
+    assert len(fires) == 1
+    assert fires[0]["run_id"] is None
+    return dag_id, held.json()["id"]
+
+
+def _set_enabled(dag_id: int, enabled: int) -> None:
+    with get_engine().begin() as connection:
+        connection.execute(
+            text("UPDATE dags SET schedule_enabled = :enabled WHERE id = :dag_id"),
+            {"enabled": enabled, "dag_id": dag_id},
+        )

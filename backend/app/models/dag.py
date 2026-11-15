@@ -59,6 +59,12 @@ class Dag(Base, TimestampMixin):
     schedule_cron: Mapped[str | None] = mapped_column(String(128), nullable=True)
     schedule_daily_time: Mapped[str | None] = mapped_column(String(5), nullable=True)
     schedule_timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    schedule_catch_up: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default="1",
+    )
     # Last minute the tick has already considered. Fires at or before this stay put.
     schedule_cursor: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     schedule_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
