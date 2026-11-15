@@ -71,9 +71,29 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [version, setVersion] = useState<number | null>(null);
   const [versionChoice, setVersionChoice] = useState<VersionChoice>(CANVAS_VERSION);
   const versionChoiceRef = useRef<VersionChoice>(versionChoice);
+  const canvasRowRef = useRef<HTMLDivElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
   useEffect(() => {
     versionChoiceRef.current = versionChoice;
   }, [versionChoice]);
+  useEffect(() => {
+    const row = canvasRowRef.current;
+    const sidebar = sidebarRef.current;
+    if (!row || !sidebar) return;
+    // React Flow's wheel zoom listens on the canvas, the other child of this
+    // row. A sidebar listener never sees that event. Capture here does.
+    const onWheel = (event: WheelEvent) => {
+      if (!pointerIsOver(sidebar, event)) return;
+      const target = event.target;
+      if (target instanceof Node && sidebar.contains(target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      sidebar.scrollTop += event.deltaY;
+      sidebar.scrollLeft += event.deltaX;
+    };
+    row.addEventListener("wheel", onWheel, { capture: true, passive: false });
+    return () => row.removeEventListener("wheel", onWheel, { capture: true });
+  }, []);
   const [nodes, setNodes, onNodesChange] = useNodesState<OperatorFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [variables, setVariables] = useState<TaskVariable[]>([]);
@@ -690,7 +710,10 @@ export function DesignView({ dagId }: { dagId: string }) {
           }
         />
       ) : null}
-      <div style={{ display: "flex", gap: 16, alignItems: "stretch", flex: 1, minHeight: 0 }}>
+      <div
+        ref={canvasRowRef}
+        style={{ display: "flex", gap: 16, alignItems: "stretch", flex: 1, minHeight: 0 }}
+      >
         <div
           style={{
             flex: 1,
@@ -752,9 +775,7 @@ export function DesignView({ dagId }: { dagId: string }) {
           </CanvasRunProvider>
         </div>
         <aside
-          onWheelCapture={(event) => {
-            event.stopPropagation();
-          }}
+          ref={sidebarRef}
           style={{
             width: 320,
             flex: "0 0 320px",
@@ -765,6 +786,7 @@ export function DesignView({ dagId }: { dagId: string }) {
             borderRadius: 8,
             padding: 16,
             overflow: "auto",
+            overscrollBehavior: "contain",
             minHeight: 0,
           }}
         >
@@ -818,6 +840,16 @@ export function DesignView({ dagId }: { dagId: string }) {
         </aside>
       </div>
     </div>
+  );
+}
+
+function pointerIsOver(element: HTMLElement, event: WheelEvent): boolean {
+  const box = element.getBoundingClientRect();
+  return (
+    event.clientX >= box.left &&
+    event.clientX < box.right &&
+    event.clientY >= box.top &&
+    event.clientY < box.bottom
   );
 }
 
