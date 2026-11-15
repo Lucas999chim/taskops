@@ -2,14 +2,17 @@ from __future__ import annotations
 
 import resource
 import socket
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
 
 import pytest
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.services.logs import log_message
+from app.services.operators.process_group import Budget, rlimit_preexec
 from app.worker import poll_once
 
 _LIMITS = (resource.RLIMIT_AS, resource.RLIMIT_CPU, resource.RLIMIT_FSIZE, resource.RLIMIT_NOFILE)
@@ -349,3 +352,68 @@ def test_a_node_id_that_is_not_one_path_segment_fails_before_the_child_starts(cl
     assert "Working directory is outside the allowed workdir tree." in _messages(log)
     assert "started bash" not in _messages(log)
     assert not (root / "x").exists()
+
+
+_LIMIT_NAMES = ("nproc", "nofile", "fsize", "as", "cpu")
+
+_FORK_HELPER = """\
+import resource
+import subprocess
+import sys
+
+for name, kind in (
+    ("nproc", resource.RLIMIT_NPROC),
+    ("nofile", resource.RLIMIT_NOFILE),
+    ("fsize", resource.RLIMIT_FSIZE),
+    ("as", resource.RLIMIT_AS),
+    ("cpu", resource.RLIMIT_CPU),
+):
+    soft, hard = resource.getrlimit(kind)
+    print(f"{name} {soft} {hard}")
+try:
+    subprocess.run(["/bin/true"], check=True)
+except OSError as err:
+    print(f"fork failed {err.errno}")
+    sys.exit(1)
+print("fork ok")
+"""
+
+
+def _clamped(kind: int, wanted: int) -> int:
+    _soft, hard = resource.getrlimit(kind)
+    if hard == resource.RLIM_INFINITY:
+        return wanted
+    return min(wanted, hard)
+
+
+def _printed_limits(stdout: str) -> dict[str, tuple[int, int]]:
+    printed: dict[str, tuple[int, int]] = {}
+    for line in stdout.splitlines():
+        parts = line.split()
+        if len(parts) != 3 or parts[0] not in _LIMIT_NAMES:
+            continue
+        printed[parts[0]] = (int(parts[1]), int(parts[2]))
+    return printed
+
+
+def test_a_child_forks_a_helper_when_nproc_env_is_set(monkeypatch):
+    monkeypatch.setenv("OPERATOR_RLIMIT_NPROC", "1")
+    get_settings.cache_clear()
+    parent_nproc = resource.getrlimit(resource.RLIMIT_NPROC)
+    completed = subprocess.run(
+        [sys.executable, "-c", _FORK_HELPER],
+        capture_output=True,
+        text=True,
+        preexec_fn=rlimit_preexec(Budget.start(8)),
+    )
+    assert resource.getrlimit(resource.RLIMIT_NPROC) == parent_nproc
+    printed = _printed_limits(completed.stdout)
+    assert printed["nproc"] == parent_nproc
+    assert "fork ok" in completed.stdout.splitlines()
+    assert completed.returncode == 0
+    settings = get_settings()
+    assert printed["nofile"][0] == _clamped(resource.RLIMIT_NOFILE, settings.operator_rlimit_nofile)
+    assert printed["fsize"][0] == _clamped(resource.RLIMIT_FSIZE, settings.operator_rlimit_fsize_bytes)
+    assert printed["as"][0] == _clamped(resource.RLIMIT_AS, settings.operator_rlimit_as_bytes)
+    assert printed["cpu"][0] == _clamped(resource.RLIMIT_CPU, 8)
+    assert "operator_rlimit_nproc" not in Settings.model_fields
