@@ -19,7 +19,7 @@ import {
   type AttemptContext,
   type ConnectionWaitRef,
 } from "@/lib/attemptStatus";
-import { formatRunTime, kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
+import { formatInMacau, kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
 import { parseDefinition } from "@/lib/dagDefinition";
 import { downstreamInOrder } from "@/lib/retryPlan";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
@@ -736,7 +736,7 @@ function logDrawerTitle(nodeId: string | null, attemptNumber: number | null): st
 
 function formatRange(start: string | null, end: string | null): string {
   if (!start && !end) return "—";
-  return `${formatRunTime(start)} – ${formatRunTime(end)}`;
+  return `${formatInMacau(start)} – ${formatInMacau(end)}`;
 }
 
 function readRunBody(body: unknown): RunBody | null {

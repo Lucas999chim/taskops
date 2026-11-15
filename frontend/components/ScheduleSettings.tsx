@@ -18,26 +18,6 @@ const CATCH_UP_REMINDER =
   "Catch-up may queue several runs, and those runs count against this task's concurrency.";
 const STORED_ZONE_FALLBACK = "Asia/Macau";
 
-export function formatScheduleTime(value: string | null, timeZone: string | null): string {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  try {
-    return new Intl.DateTimeFormat("en-US", {
-      timeZone: timeZone || "UTC",
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-      timeZoneName: "short",
-    }).format(date);
-  } catch {
-    return value;
-  }
-}
-
 export function ScheduleSettings({
   taskId,
   published,

@@ -8,7 +8,7 @@ import { StatusTag } from "@/components/StatusTag";
 import { TaskDescriptionText } from "@/components/TaskDescriptionText";
 import { useTriggerRun } from "@/components/TriggerRunModal";
 import { apiFetch } from "@/lib/api";
-import { kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
+import { formatInMacau, kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import { useSession } from "@/components/SessionGate";
 import { canConfigure, canTrigger } from "@/lib/session";
@@ -278,12 +278,12 @@ export function TaskHistoryView({
     {
       title: "Started",
       dataIndex: "started_at",
-      render: (value: string | null) => formatTime(value),
+      render: (value: string | null) => formatInMacau(value),
     },
     {
       title: "Finished",
       dataIndex: "finished_at",
-      render: (value: string | null) => formatTime(value),
+      render: (value: string | null) => formatInMacau(value),
     },
   ];
 
@@ -649,14 +649,6 @@ function readHistoryRun(item: unknown): RunRow | null {
     finished_at: typeof row.finished_at === "string" ? row.finished_at : null,
     scheduled: row.scheduled === true,
   };
-}
-
-function formatTime(value: string | null): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
 function explain(body: unknown, status: number): string {
