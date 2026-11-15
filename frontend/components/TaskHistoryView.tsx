@@ -260,7 +260,7 @@ export function TaskHistoryView({
             {`Run ${id}`}
           </Link>
           {row.scheduled ? <Tag>Scheduled</Tag> : null}
-          <Tag>{kindLabel(row.kind)}</Tag>
+          <KindBadge kind={row.kind} />
           <Tag>{`v${row.version}`}</Tag>
         </Space>
       ),
@@ -315,8 +315,8 @@ export function TaskHistoryView({
             : loading && !task
               ? "Loading run history and settings."
               : allowTrigger
-                ? "Run queues a published version. Settings holds the name, concurrency, and schedule. Runs lists formal, debug, and dry history."
-                : "Settings holds the name, concurrency, and schedule. Runs lists formal, debug, and dry history."
+                ? "Run queues a published version. Settings holds the name, concurrency, and schedule. Runs lists queued runs, debug, and dry runs."
+                : "Settings holds the name, concurrency, and schedule. Runs lists queued runs, debug, and dry runs."
         }
         extra={
           <Space size={12}>
@@ -359,8 +359,8 @@ export function TaskHistoryView({
           title="Not published yet"
           description={
             allowConfigure
-              ? "Open Design to publish a version. You can still edit, Debug, and Dry run. Formal runs and the schedule stay unavailable until then."
-              : "This task is not published, so formal runs and the schedule are unavailable."
+              ? "Open Design to publish a version. You can still edit, Debug, and Dry run. Runs and the schedule stay unavailable until then."
+              : "This task is not published, so runs and the schedule are unavailable."
           }
         />
       ) : null}
@@ -553,9 +553,9 @@ function RunHistory({
           if (isRunKind(value)) onKind(value);
         }}
         options={[
-          { label: "Formal", value: "formal" },
+          { label: "Runs", value: "formal" },
           { label: "Debug", value: "debug" },
-          { label: "Dry", value: "dry" },
+          { label: "Dry run", value: "dry" },
         ]}
       />
       <div style={{ height: 12 }} />
@@ -651,6 +651,12 @@ function readHistoryRun(item: unknown): RunRow | null {
   };
 }
 
+function KindBadge({ kind }: { kind: DisplayKind }) {
+  const label = kindLabel(kind);
+  if (!label) return null;
+  return <Tag>{label}</Tag>;
+}
+
 function explain(body: unknown, status: number): string {
   if (body && typeof body === "object" && "detail" in body && typeof body.detail === "string") {
     if (body.detail === "dag name already exists") return "A task with this name already exists";
@@ -692,7 +698,7 @@ function runCopy(
   if (failed) {
     switch (kind) {
       case "formal":
-        return { title: "Formal runs could not be loaded", hint: "Use Retry above to load them again." };
+        return { title: "Runs could not be loaded", hint: "Use Retry above to load them again." };
       case "debug":
         return { title: "Debug runs could not be loaded", hint: "Use Retry above to load them again." };
       case "dry":
@@ -706,7 +712,7 @@ function runCopy(
   switch (kind) {
     case "formal":
       return {
-        title: "No formal runs yet",
+        title: "No runs yet",
         hint:
           published && allowTrigger
             ? "Use Run above to queue a published version."
