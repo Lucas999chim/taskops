@@ -46,7 +46,6 @@ class Settings(BaseSettings):
     operator_timeout_seconds: float = 60
     operator_timeout_max_seconds: float = Field(default=3600, gt=0)
     operator_rlimit_as_bytes: int = Field(default=1073741824, gt=0)
-    operator_rlimit_nproc: int = Field(default=64, gt=0)
     operator_rlimit_nofile: int = Field(default=256, gt=0)
     operator_rlimit_fsize_bytes: int = Field(default=33554432, gt=0)
     operator_log_max_bytes: int = Field(default=10485760, gt=0)
