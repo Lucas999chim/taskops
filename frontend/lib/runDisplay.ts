@@ -64,7 +64,6 @@ export function formatInMacau(value: string | null | undefined): string {
 }
 
 export function macauWallToIso(text: string): string | null {
-  // Asia/Macau stays at +08:00. A wall time that zone does not contain fails the round trip.
   const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(text.trim());
   if (!match) return null;
   const [, year, month, day, hour, minute] = match;
