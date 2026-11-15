@@ -204,7 +204,7 @@ def _host(client, name: str, port: int) -> int:
     return int(created.json()["id"])
 
 
-def test_askpass_fork_fails_and_the_in_process_session_overwrites(
+def test_in_process_put_and_get_overwrite(
     client,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
