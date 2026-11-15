@@ -9,8 +9,14 @@ type ScheduleBody = {
   cron: string | null;
   daily_time: string | null;
   timezone: string | null;
+  catch_up: boolean;
   next_run_at: string | null;
 };
+
+const CATCH_UP_ON_HELP = "Queue a run for each missed schedule time";
+const CATCH_UP_OFF_HELP = "Skip missed times and run only the latest due time";
+const CATCH_UP_REMINDER =
+  "Catch-up may queue several runs, and those runs count against this task's concurrency.";
 
 const TIME_ZONES = timeZoneNames();
 
@@ -45,6 +51,7 @@ export function ScheduleSettings({
 }) {
   const [schedule, setSchedule] = useState<ScheduleBody | null>(null);
   const [enabled, setEnabled] = useState(false);
+  const [catchUp, setCatchUp] = useState(true);
   const [cron, setCron] = useState("");
   const [dailyTime, setDailyTime] = useState("");
   const [timeZone, setTimeZone] = useState("UTC");
@@ -57,6 +64,7 @@ export function ScheduleSettings({
   const apply = useCallback((body: ScheduleBody) => {
     setSchedule(body);
     setEnabled(body.enabled);
+    setCatchUp(body.catch_up);
     setCron(body.cron ?? "");
     setDailyTime(body.daily_time ?? "");
     setTimeZone(body.timezone ?? "UTC");
@@ -118,6 +126,7 @@ export function ScheduleSettings({
           cron: cron.trim() || null,
           daily_time: dailyTime.trim() || null,
           timezone: timeZone.trim() || null,
+          catch_up: catchUp,
         }),
       });
       const body: unknown = await response.json().catch(() => null);
@@ -193,6 +202,13 @@ export function ScheduleSettings({
               <span>Enabled</span>
             </label>
             <div>
+              <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Switch aria-label="Catch-up" checked={catchUp} onChange={setCatchUp} />
+                <span>Catch-up</span>
+              </label>
+              {catchUpNotes(catchUp)}
+            </div>
+            <div>
               <label htmlFor="schedule-cron" style={{ display: "block", marginBottom: 4 }}>
                 Cron expression
               </label>
@@ -244,13 +260,23 @@ export function ScheduleSettings({
             </div>
           </div>
         ) : (
-          <Typography.Paragraph style={{ marginBottom: 0 }}>
-            {readOnlyLine("Cron", schedule?.cron ?? null)}
-            <br />
-            {readOnlyLine("Daily time", schedule?.daily_time ?? null)}
-            <br />
-            {readOnlyLine("Timezone", schedule?.timezone ?? null)}
-          </Typography.Paragraph>
+          <>
+            {schedule ? (
+              <>
+                <Typography.Paragraph style={{ marginBottom: 0 }}>
+                  {schedule.catch_up ? "Catch-up: On" : "Catch-up: Off"}
+                </Typography.Paragraph>
+                {catchUpNotes(schedule.catch_up)}
+              </>
+            ) : null}
+            <Typography.Paragraph style={{ marginBottom: 0 }}>
+              {readOnlyLine("Cron", schedule?.cron ?? null)}
+              <br />
+              {readOnlyLine("Daily time", schedule?.daily_time ?? null)}
+              <br />
+              {readOnlyLine("Timezone", schedule?.timezone ?? null)}
+            </Typography.Paragraph>
+          </>
         )}
       </div>
     </section>
@@ -261,15 +287,30 @@ function readOnlyLine(label: string, value: string | null): string {
   return `${label}: ${value && value.trim() ? value : "Not set"}`;
 }
 
+function catchUpNotes(on: boolean) {
+  return (
+    <>
+      <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4 }}>
+        {on ? CATCH_UP_ON_HELP : CATCH_UP_OFF_HELP}
+      </div>
+      {on ? (
+        <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4 }}>{CATCH_UP_REMINDER}</div>
+      ) : null}
+    </>
+  );
+}
+
 function readSchedule(body: unknown): ScheduleBody | null {
   if (!body || typeof body !== "object") return null;
   const row = body as Record<string, unknown>;
   if (typeof row.enabled !== "boolean") return null;
+  if (typeof row.catch_up !== "boolean") return null;
   return {
     enabled: row.enabled,
     cron: typeof row.cron === "string" ? row.cron : null,
     daily_time: typeof row.daily_time === "string" ? row.daily_time : null,
     timezone: typeof row.timezone === "string" ? row.timezone : null,
+    catch_up: row.catch_up,
     next_run_at: typeof row.next_run_at === "string" ? row.next_run_at : null,
   };
 }
