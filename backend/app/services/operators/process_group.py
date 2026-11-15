@@ -79,7 +79,6 @@ def rlimit_preexec(budget: Budget) -> Callable[[], None]:
     settings = get_settings()
     wanted = (
         (resource.RLIMIT_CPU, budget.cpu_seconds()),
-        (resource.RLIMIT_NPROC, settings.operator_rlimit_nproc),
         (resource.RLIMIT_NOFILE, settings.operator_rlimit_nofile),
         (resource.RLIMIT_FSIZE, settings.operator_rlimit_fsize_bytes),
         # Last, so a tight address space cannot stop the calls before it.
