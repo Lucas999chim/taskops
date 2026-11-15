@@ -437,11 +437,7 @@ export function RunDetailView({
       <PageHeader
         title={`Run ${runId}`}
         description={
-          loadError
-            ? "This run could not be loaded."
-            : loading
-              ? "Loading this run."
-              : "Click a node to select it. Retry selected confirms that node and its downstream."
+          loadError ? "This run could not be loaded." : loading ? "Loading this run." : undefined
         }
         tags={
           run ? (
@@ -560,16 +556,12 @@ export function RunDetailView({
               <Typography.Title level={5} style={{ margin: 0, fontSize: 16, lineHeight: "24px" }}>
                 Snapshot
               </Typography.Title>
-              <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
-                Click a node to select it. Retry selected confirms that node and its downstream on this same run.
-              </Typography.Paragraph>
             </div>
             <Space>
               <Button disabled={selectedNodeId === null} onClick={() => selectedNodeId && openNodeAttempts(selectedNodeId)}>
                 Logs
               </Button>
               <Button
-                type="primary"
                 disabled={selectedNodeId === null || !allowReopen}
                 onClick={() => selectedNodeId && openRetry(selectedNodeId)}
               >
@@ -617,7 +609,7 @@ export function RunDetailView({
         </div>
       ) : null}
       <Drawer
-        title={logDrawerTitle(logNodeId, openAttempt?.attempt_number ?? null)}
+        title={logDrawerTitle(run?.definition, logNodeId, openAttempt?.attempt_number ?? null)}
         size={800}
         open={drawerOpen}
         onClose={closeLog}
@@ -631,7 +623,9 @@ export function RunDetailView({
             disabled={logAttempts.length === 0}
             options={logAttempts.map((row) => ({
               value: row.id,
-              label: logNodeId ? `${logNodeId} · #${row.attempt_number}` : `#${row.attempt_number}`,
+              label: logNodeId
+                ? `${canvasLabel(run?.definition, logNodeId)} · #${row.attempt_number}`
+                : `#${row.attempt_number}`,
             }))}
             onChange={(value: number) => {
               if (logNodeId === null) return;
@@ -765,10 +759,15 @@ function canvasLabel(definition: unknown, nodeId: string): string {
   return snapshotNodeLabel(node.operator, node.display_name);
 }
 
-function logDrawerTitle(nodeId: string | null, attemptNumber: number | null): string {
+function logDrawerTitle(
+  definition: unknown,
+  nodeId: string | null,
+  attemptNumber: number | null,
+): string {
   if (!nodeId) return "Log";
-  if (attemptNumber === null) return `Log · ${nodeId}`;
-  return `Log · ${nodeId} · #${attemptNumber}`;
+  const label = canvasLabel(definition, nodeId);
+  if (attemptNumber === null) return `Log · ${label}`;
+  return `Log · ${label} · #${attemptNumber}`;
 }
 
 function formatRange(start: string | null, end: string | null): string {

@@ -688,7 +688,18 @@ export function DesignView({ dagId }: { dagId: string }) {
         />
       ) : null}
       <div style={{ display: "flex", gap: 16, alignItems: "stretch", flex: 1, minHeight: 0 }}>
-        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 8, minHeight: 0 }}>
+        <div
+          style={{
+            flex: 1,
+            minWidth: 0,
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+            minHeight: 0,
+            position: "relative",
+            overflow: "hidden",
+          }}
+        >
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <Typography.Text type="secondary" style={{ fontSize: 13, lineHeight: "20px" }}>
               Add
@@ -738,9 +749,14 @@ export function DesignView({ dagId }: { dagId: string }) {
           </CanvasRunProvider>
         </div>
         <aside
+          onWheelCapture={(event) => {
+            event.stopPropagation();
+          }}
           style={{
             width: 320,
             flex: "0 0 320px",
+            position: "relative",
+            zIndex: 1,
             background: "#FFFFFF",
             border: "1px solid #E5E7EB",
             borderRadius: 8,

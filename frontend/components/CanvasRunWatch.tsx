@@ -7,6 +7,7 @@ import { apiFetch } from "@/lib/api";
 import {
   attemptIdForNode,
   canvasTone,
+  snapshotNodeLabel,
   connectionWaitTag,
   nodeAttemptStatus,
   readConnectionWait,
@@ -236,7 +237,7 @@ export function CanvasRunProvider({
     <CanvasRunContext.Provider value={value}>
       {children}
       <Drawer
-        title={logTitle(logNodeId, logAttempt)}
+        title={logTitle(run?.definition, logNodeId, logAttempt)}
         size={480}
         open={drawerOpen}
         onClose={() => {
@@ -500,10 +501,12 @@ function runAlertType(status: string): "success" | "info" | "warning" | "error" 
   }
 }
 
-function logTitle(nodeId: string | null, attempt: WatchedAttempt | null): string {
-  if (nodeId && attempt) return `Log · ${nodeId} · #${attempt.attempt_number}`;
-  if (nodeId) return `Log · ${nodeId}`;
-  return "Log";
+function logTitle(definition: unknown, nodeId: string | null, attempt: WatchedAttempt | null): string {
+  if (!nodeId) return "Log";
+  const node = parseDefinition(definition).nodes.find((item) => item.id === nodeId);
+  const label = node ? snapshotNodeLabel(node.operator, node.display_name) : snapshotNodeLabel("", undefined);
+  if (attempt) return `Log · ${label} · #${attempt.attempt_number}`;
+  return `Log · ${label}`;
 }
 
 function readRun(body: unknown): WatchedRun | null {
