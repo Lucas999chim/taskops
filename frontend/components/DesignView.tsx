@@ -71,28 +71,27 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [version, setVersion] = useState<number | null>(null);
   const [versionChoice, setVersionChoice] = useState<VersionChoice>(CANVAS_VERSION);
   const versionChoiceRef = useRef<VersionChoice>(versionChoice);
-  const canvasRowRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
   useEffect(() => {
     versionChoiceRef.current = versionChoice;
   }, [versionChoice]);
   useEffect(() => {
-    const row = canvasRowRef.current;
     const sidebar = sidebarRef.current;
-    if (!row || !sidebar) return;
-    // React Flow's wheel zoom listens on the canvas, the other child of this
-    // row. A sidebar listener never sees that event. Capture here does.
+    if (!sidebar) return;
+    // Capture on window runs before the canvas wheel listener. A wheel whose
+    // pointer is over the sidebar must not reach that zoom, including when the
+    // hit target is an editable field.
     const onWheel = (event: WheelEvent) => {
       if (!pointerIsOver(sidebar, event)) return;
-      const target = event.target;
-      if (target instanceof Node && sidebar.contains(target)) return;
-      event.preventDefault();
+      const field = scrollableField(event.target, sidebar, event);
       event.stopPropagation();
+      if (field) return;
+      event.preventDefault();
       sidebar.scrollTop += event.deltaY;
       sidebar.scrollLeft += event.deltaX;
     };
-    row.addEventListener("wheel", onWheel, { capture: true, passive: false });
-    return () => row.removeEventListener("wheel", onWheel, { capture: true });
+    window.addEventListener("wheel", onWheel, { capture: true, passive: false });
+    return () => window.removeEventListener("wheel", onWheel, { capture: true });
   }, []);
   const [nodes, setNodes, onNodesChange] = useNodesState<OperatorFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
@@ -710,10 +709,7 @@ export function DesignView({ dagId }: { dagId: string }) {
           }
         />
       ) : null}
-      <div
-        ref={canvasRowRef}
-        style={{ display: "flex", gap: 16, alignItems: "stretch", flex: 1, minHeight: 0 }}
-      >
+      <div style={{ display: "flex", gap: 16, alignItems: "stretch", flex: 1, minHeight: 0 }}>
         <div
           style={{
             flex: 1,
@@ -851,6 +847,27 @@ function pointerIsOver(element: HTMLElement, event: WheelEvent): boolean {
     event.clientY >= box.top &&
     event.clientY < box.bottom
   );
+}
+
+function scrollableField(target: EventTarget | null, sidebar: HTMLElement, event: WheelEvent): Element | null {
+  let node: Node | null = target instanceof Node ? target : null;
+  if (node instanceof Text) node = node.parentElement;
+  while (node instanceof Element && node !== sidebar) {
+    if (sidebar.contains(node) && elementCanScroll(node, event.deltaX, event.deltaY)) return node;
+    node = node.parentElement;
+  }
+  return null;
+}
+
+function elementCanScroll(element: Element, deltaX: number, deltaY: number): boolean {
+  const style = getComputedStyle(element);
+  const scrollsY = style.overflowY === "auto" || style.overflowY === "scroll" || style.overflowY === "overlay";
+  const scrollsX = style.overflowX === "auto" || style.overflowX === "scroll" || style.overflowX === "overlay";
+  if (scrollsY && deltaY > 0 && element.scrollTop + element.clientHeight < element.scrollHeight - 1) return true;
+  if (scrollsY && deltaY < 0 && element.scrollTop > 0) return true;
+  if (scrollsX && deltaX > 0 && element.scrollLeft + element.clientWidth < element.scrollWidth - 1) return true;
+  if (scrollsX && deltaX < 0 && element.scrollLeft > 0) return true;
+  return false;
 }
 
 function WatchedCanvas(props: Omit<Parameters<typeof DesignCanvas>[0], "onInspect">) {
