@@ -2,7 +2,7 @@
 
 import { EmptyHint } from "@/components/EmptyHint";
 import { PageHeader } from "@/components/PageHeader";
-import { formatScheduleTime } from "@/components/ScheduleSettings";
+import { formatInMacau } from "@/lib/runDisplay";
 import { useSession } from "@/components/SessionGate";
 import { TaskDescriptionText } from "@/components/TaskDescriptionText";
 import { useTriggerRun } from "@/components/TriggerRunModal";
@@ -159,7 +159,7 @@ export function TasksView() {
             <Tooltip
               title={
                 row.schedule_next_run_at
-                  ? `Next run ${formatScheduleTime(row.schedule_next_run_at, row.schedule_timezone ?? null)}`
+                  ? `Next run ${formatInMacau(row.schedule_next_run_at)}`
                   : "Schedule is on"
               }
             >
@@ -190,7 +190,7 @@ export function TasksView() {
     {
       title: "Updated",
       dataIndex: "updated_at",
-      render: (value: string | null) => formatTime(value),
+      render: (value: string | null) => formatInMacau(value),
     },
     {
       title: "Actions",
@@ -329,7 +329,7 @@ export function TasksView() {
             onPressEnter={() => void createTask()}
           />
           <Input.TextArea
-            placeholder="Description (optional)"
+            placeholder="Description"
             autoSize={{ minRows: 2 }}
             value={createDescription}
             onChange={(event) => setCreateDescription(event.target.value)}
@@ -358,14 +358,6 @@ export function TasksView() {
       </Modal>
     </>
   );
-}
-
-function formatTime(value: string | null): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 function explain(body: unknown, status: number): string {

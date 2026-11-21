@@ -8,7 +8,7 @@ import { StatusTag } from "@/components/StatusTag";
 import { TaskDescriptionText } from "@/components/TaskDescriptionText";
 import { useTriggerRun } from "@/components/TriggerRunModal";
 import { apiFetch } from "@/lib/api";
-import { kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
+import { formatInMacau, kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import { useSession } from "@/components/SessionGate";
 import { canConfigure, canTrigger } from "@/lib/session";
@@ -260,7 +260,7 @@ export function TaskHistoryView({
             {`Run ${id}`}
           </Link>
           {row.scheduled ? <Tag>Scheduled</Tag> : null}
-          <Tag>{kindLabel(row.kind)}</Tag>
+          <KindBadge kind={row.kind} />
           <Tag>{`v${row.version}`}</Tag>
         </Space>
       ),
@@ -278,12 +278,12 @@ export function TaskHistoryView({
     {
       title: "Started",
       dataIndex: "started_at",
-      render: (value: string | null) => formatTime(value),
+      render: (value: string | null) => formatInMacau(value),
     },
     {
       title: "Finished",
       dataIndex: "finished_at",
-      render: (value: string | null) => formatTime(value),
+      render: (value: string | null) => formatInMacau(value),
     },
   ];
 
@@ -315,8 +315,8 @@ export function TaskHistoryView({
             : loading && !task
               ? "Loading run history and settings."
               : allowTrigger
-                ? "Run queues a published version. Settings holds the name, concurrency, and schedule. Runs lists formal, debug, and dry history."
-                : "Settings holds the name, concurrency, and schedule. Runs lists formal, debug, and dry history."
+                ? "Run queues a published version. Settings holds the name, concurrency, and schedule. Runs lists queued runs, debug, and dry runs."
+                : "Settings holds the name, concurrency, and schedule. Runs lists queued runs, debug, and dry runs."
         }
         extra={
           <Space size={12}>
@@ -359,8 +359,8 @@ export function TaskHistoryView({
           title="Not published yet"
           description={
             allowConfigure
-              ? "Open Design to publish a version. You can still edit, Debug, and Dry run. Formal runs and the schedule stay unavailable until then."
-              : "This task is not published, so formal runs and the schedule are unavailable."
+              ? "Open Design to publish a version. You can still edit, Debug, and Dry run. Runs and the schedule stay unavailable until then."
+              : "This task is not published, so runs and the schedule are unavailable."
           }
         />
       ) : null}
@@ -422,7 +422,6 @@ export function TaskHistoryView({
                       <Input.TextArea
                         value={description}
                         autoSize={{ minRows: 2 }}
-                        placeholder="Optional"
                         aria-label="Task description"
                         onChange={(event) => setDescription(event.target.value)}
                       />
@@ -431,9 +430,7 @@ export function TaskHistoryView({
                         {savedDescription || "—"}
                       </div>
                     )}
-                    <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4, marginBottom: 16 }}>
-                      Optional.
-                    </div>
+                    <div style={{ height: 16 }} />
                     <div style={{ marginBottom: 4, color: "#374151" }}>Concurrency</div>
                     {allowConfigure ? (
                       <InputNumber
@@ -553,9 +550,9 @@ function RunHistory({
           if (isRunKind(value)) onKind(value);
         }}
         options={[
-          { label: "Formal", value: "formal" },
+          { label: "Runs", value: "formal" },
           { label: "Debug", value: "debug" },
-          { label: "Dry", value: "dry" },
+          { label: "Dry run", value: "dry" },
         ]}
       />
       <div style={{ height: 12 }} />
@@ -651,12 +648,10 @@ function readHistoryRun(item: unknown): RunRow | null {
   };
 }
 
-function formatTime(value: string | null): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+function KindBadge({ kind }: { kind: DisplayKind }) {
+  const label = kindLabel(kind);
+  if (!label) return null;
+  return <Tag>{label}</Tag>;
 }
 
 function explain(body: unknown, status: number): string {
@@ -700,7 +695,7 @@ function runCopy(
   if (failed) {
     switch (kind) {
       case "formal":
-        return { title: "Formal runs could not be loaded", hint: "Use Retry above to load them again." };
+        return { title: "Runs could not be loaded", hint: "Use Retry above to load them again." };
       case "debug":
         return { title: "Debug runs could not be loaded", hint: "Use Retry above to load them again." };
       case "dry":
@@ -714,7 +709,7 @@ function runCopy(
   switch (kind) {
     case "formal":
       return {
-        title: "No formal runs yet",
+        title: "No runs yet",
         hint:
           published && allowTrigger
             ? "Use Run above to queue a published version."

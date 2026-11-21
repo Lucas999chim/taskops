@@ -133,13 +133,13 @@ function noticeBody(
     case "run-empty":
       return (
         <Typography.Paragraph type="secondary" style={{ margin: "8px 0 0" }}>
-          本 Run 尚無 XCom
+          This run has no XCom yet.
         </Typography.Paragraph>
       );
     case "node-empty":
       return (
         <Typography.Paragraph type="secondary" style={{ margin: "8px 0 0" }}>
-          此節點無 XCom
+          This node has no XCom.
         </Typography.Paragraph>
       );
     case "values":

@@ -7,7 +7,7 @@ import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import {
-  formatRunTime,
+  formatInMacau,
   kindLabel,
   readDisplayKind,
   readListKind,
@@ -36,14 +36,14 @@ type RunRow = {
 };
 
 const KIND_OPTIONS: { label: string; value: ListKind }[] = [
-  { label: "Formal", value: "formal" },
+  { label: "Runs", value: "formal" },
   { label: "Debug", value: "debug" },
-  { label: "Dry", value: "dry" },
+  { label: "Dry run", value: "dry" },
 ];
 
 const EMPTY_COPY: Record<ListKind, { title: string; hint: string }> = {
   formal: {
-    title: "No formal runs yet",
+    title: "No runs yet",
     hint: "Publish a task, then use Run on the task list. Scheduled runs are listed here too.",
   },
   debug: {
@@ -119,16 +119,17 @@ export function RunsView() {
       render: (_value: unknown, row: RunRow) => (
         <div>
           <Link href={`/runs/${row.id}`} style={{ color: "#2563EB" }}>
-            {formatRunTime(row.created_at)}
+            {`Run ${row.id}`}
           </Link>
           <div style={{ marginTop: 4 }}>
             <Space size={8}>
               <StatusTag status={row.status} />
               {row.scheduled ? <Tag>Scheduled</Tag> : null}
-              <Tag>{kindLabel(row.kind)}</Tag>
+              <KindBadge kind={row.kind} />
               <Tag>{`v${row.version}`}</Tag>
             </Space>
           </div>
+          <div style={{ marginTop: 4, color: "#4B5563" }}>{formatInMacau(row.created_at)}</div>
         </div>
       ),
     },
@@ -136,7 +137,7 @@ export function RunsView() {
       title: "Task",
       dataIndex: "dag_name",
       render: (name: string, row) => (
-        <Link href={`/tasks/${row.dag_id}`} style={{ color: "#2563EB" }}>
+        <Link href={`/tasks/${row.dag_id}?tab=runs`} style={{ color: "#2563EB" }}>
           {name}
         </Link>
       ),
@@ -149,12 +150,12 @@ export function RunsView() {
     {
       title: "Started",
       dataIndex: "started_at",
-      render: (value: string | null) => formatRunTime(value),
+      render: (value: string | null) => formatInMacau(value),
     },
     {
       title: "Finished",
       dataIndex: "finished_at",
-      render: (value: string | null) => formatRunTime(value),
+      render: (value: string | null) => formatInMacau(value),
     },
     {
       title: "Actions",
@@ -246,6 +247,12 @@ export function RunsView() {
       </div>
     </>
   );
+}
+
+function KindBadge({ kind }: { kind: DisplayKind }) {
+  const label = kindLabel(kind);
+  if (!label) return null;
+  return <Tag>{label}</Tag>;
 }
 
 function readRun(item: unknown): RunRow | null {

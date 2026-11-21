@@ -5,6 +5,7 @@ import { ListPager } from "@/components/ListPager";
 import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionGate";
 import { apiFetch } from "@/lib/api";
+import { MACAU_ZONE, formatInMacau, macauWallToIso } from "@/lib/runDisplay";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import { ReloadOutlined } from "@ant-design/icons";
 import { Alert, App, Button, Empty, Input, Table } from "antd";
@@ -94,9 +95,9 @@ export function AuditView() {
   }
 
   async function purgeBefore() {
-    const cutoff = before.length === 16 ? `${before}:00` : before;
+    const cutoff = macauWallToIso(before);
     if (!cutoff) {
-      message.error("Choose a cutoff time");
+      message.error(before.trim() ? "Use YYYY-MM-DD HH:mm" : "Choose a cutoff time");
       return;
     }
     setPurging(true);
@@ -125,8 +126,8 @@ export function AuditView() {
   }
 
   function confirmPurge() {
-    if (!before) {
-      message.error("Choose a cutoff time");
+    if (!macauWallToIso(before)) {
+      message.error(before.trim() ? "Use YYYY-MM-DD HH:mm" : "Choose a cutoff time");
       return;
     }
     modal.confirm({
@@ -143,8 +144,8 @@ export function AuditView() {
     {
       title: "Time",
       dataIndex: "created_at",
-      width: 180,
-      render: (value: string | null) => formatTime(value),
+      width: 260,
+      render: (value: string | null) => formatInMacau(value),
     },
     { title: "Actor", dataIndex: "actor", width: 120 },
     {
@@ -215,12 +216,14 @@ export function AuditView() {
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16 }}>
           <span style={{ color: "#374151" }}>Purge entries before</span>
           <Input
-            type="datetime-local"
             value={before}
+            placeholder="YYYY-MM-DD HH:mm"
+            maxLength={16}
             onChange={(event) => setBefore(event.target.value)}
-            style={{ width: 220 }}
+            style={{ width: 180 }}
             aria-label="Cutoff time"
           />
+          <span style={{ color: "#374151" }}>{MACAU_ZONE}</span>
           <Button danger loading={purging} onClick={confirmPurge}>
             Purge
           </Button>
@@ -365,14 +368,6 @@ function formatDetail(detail: unknown): string {
   } catch {
     return "—";
   }
-}
-
-function formatTime(value: string | null): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
 function explain(body: unknown, status: number): string {

@@ -11,11 +11,13 @@ import { DesignLeaseBanner, useDesignLease } from "@/components/DesignLease";
 import { DesignLeaveGuard } from "@/components/DesignLeaveGuard";
 import { Forbidden } from "@/components/Forbidden";
 import { OperatorConfigForm } from "@/components/OperatorConfigForm";
+import { InputFieldsTable, VariablesTable } from "@/components/RunInputsEditor";
 import { useRunInputsModal } from "@/components/RunInputsForm";
 import { FollowUp } from "@/components/FollowUp";
 import { useLeaveGuard } from "@/components/LeaveGuard";
 import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionGate";
+import { useConnectionLists } from "@/lib/connectionCatalog";
 import { designLockRejection } from "@/lib/designLease";
 import { canConfigure } from "@/lib/session";
 import {
@@ -69,9 +71,28 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [version, setVersion] = useState<number | null>(null);
   const [versionChoice, setVersionChoice] = useState<VersionChoice>(CANVAS_VERSION);
   const versionChoiceRef = useRef<VersionChoice>(versionChoice);
+  const sidebarRef = useRef<HTMLElement>(null);
   useEffect(() => {
     versionChoiceRef.current = versionChoice;
   }, [versionChoice]);
+  useEffect(() => {
+    const sidebar = sidebarRef.current;
+    if (!sidebar) return;
+    // Capture on window runs before the canvas wheel listener. A wheel whose
+    // pointer is over the sidebar must not reach that zoom, including when the
+    // hit target is an editable field.
+    const onWheel = (event: WheelEvent) => {
+      if (!pointerIsOver(sidebar, event)) return;
+      const field = scrollableField(event.target, sidebar, event);
+      event.stopPropagation();
+      if (field) return;
+      event.preventDefault();
+      sidebar.scrollTop += event.deltaY;
+      sidebar.scrollLeft += event.deltaX;
+    };
+    window.addEventListener("wheel", onWheel, { capture: true, passive: false });
+    return () => window.removeEventListener("wheel", onWheel, { capture: true });
+  }, []);
   const [nodes, setNodes, onNodesChange] = useNodesState<OperatorFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [variables, setVariables] = useState<TaskVariable[]>([]);
@@ -79,6 +100,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [savedSignature, setSavedSignature] = useState(() => canvasSignature([], [], []));
   const [draftSignature, setDraftSignature] = useState(() => canvasSignature([], [], []));
   const { runWithInputs, modal: inputsModal } = useRunInputsModal();
+  const connections = useConnectionLists();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
@@ -243,10 +265,10 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   function updateInputs(inputs: InputField[]) {
-    if (editingBlocked() || !selectedId) return;
+    if (editingBlocked()) return;
     setNodes((current) =>
       current.map((node) =>
-        node.id === selectedId ? { ...node, data: { ...node.data, inputs } } : node,
+        node.data.operator === "start" ? { ...node, data: { ...node.data, inputs } } : node,
       ),
     );
   }
@@ -293,7 +315,7 @@ export function DesignView({ dagId }: { dagId: string }) {
         passOutput: source.data.passOutput,
         displayName: source.data.displayName,
         description: source.data.description,
-        inputs: (source.data.inputs ?? []).map((field) => structuredClone(field)),
+        inputs: [],
       },
     };
     setNodes((current) => [...current, node]);
@@ -688,7 +710,18 @@ export function DesignView({ dagId }: { dagId: string }) {
         />
       ) : null}
       <div style={{ display: "flex", gap: 16, alignItems: "stretch", flex: 1, minHeight: 0 }}>
-        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 8, minHeight: 0 }}>
+        <div
+          style={{
+            flex: 1,
+            minWidth: 0,
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+            minHeight: 0,
+            position: "relative",
+            overflow: "hidden",
+          }}
+        >
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <Typography.Text type="secondary" style={{ fontSize: 13, lineHeight: "20px" }}>
               Add
@@ -738,14 +771,18 @@ export function DesignView({ dagId }: { dagId: string }) {
           </CanvasRunProvider>
         </div>
         <aside
+          ref={sidebarRef}
           style={{
             width: 320,
             flex: "0 0 320px",
+            position: "relative",
+            zIndex: 1,
             background: "#FFFFFF",
             border: "1px solid #E5E7EB",
             borderRadius: 8,
             padding: 16,
             overflow: "auto",
+            overscrollBehavior: "contain",
             minHeight: 0,
           }}
         >
@@ -765,11 +802,9 @@ export function DesignView({ dagId }: { dagId: string }) {
                 edges,
                 variables,
               })}
+              connections={connections}
               onChange={updateSelected}
-              onInputs={updateInputs}
               onDisplayName={updateDisplayName}
-              variables={variables}
-              onVariables={updateVariables}
               workdirRoot={workdirRoot}
               onDescription={updateDescription}
               onDelete={deleteSelected}
@@ -790,10 +825,49 @@ export function DesignView({ dagId }: { dagId: string }) {
                 : "Select a node to edit its configuration. Add an operator from the row above the canvas."}
             </Typography.Paragraph>
           )}
+          <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 16 }}>
+            <InputFieldsTable
+              fields={nodes.find((node) => node.data.operator === "start")?.data.inputs ?? []}
+              onChange={updateInputs}
+              readOnly={readOnly}
+            />
+            <VariablesTable variables={variables} onChange={updateVariables} readOnly={readOnly} />
+          </div>
         </aside>
       </div>
     </div>
   );
+}
+
+function pointerIsOver(element: HTMLElement, event: WheelEvent): boolean {
+  const box = element.getBoundingClientRect();
+  return (
+    event.clientX >= box.left &&
+    event.clientX < box.right &&
+    event.clientY >= box.top &&
+    event.clientY < box.bottom
+  );
+}
+
+function scrollableField(target: EventTarget | null, sidebar: HTMLElement, event: WheelEvent): Element | null {
+  let node: Node | null = target instanceof Node ? target : null;
+  if (node instanceof Text) node = node.parentElement;
+  while (node instanceof Element && node !== sidebar) {
+    if (sidebar.contains(node) && elementCanScroll(node, event.deltaX, event.deltaY)) return node;
+    node = node.parentElement;
+  }
+  return null;
+}
+
+function elementCanScroll(element: Element, deltaX: number, deltaY: number): boolean {
+  const style = getComputedStyle(element);
+  const scrollsY = style.overflowY === "auto" || style.overflowY === "scroll" || style.overflowY === "overlay";
+  const scrollsX = style.overflowX === "auto" || style.overflowX === "scroll" || style.overflowX === "overlay";
+  if (scrollsY && deltaY > 0 && element.scrollTop + element.clientHeight < element.scrollHeight - 1) return true;
+  if (scrollsY && deltaY < 0 && element.scrollTop > 0) return true;
+  if (scrollsX && deltaX > 0 && element.scrollLeft + element.clientWidth < element.scrollWidth - 1) return true;
+  if (scrollsX && deltaX < 0 && element.scrollLeft > 0) return true;
+  return false;
 }
 
 function WatchedCanvas(props: Omit<Parameters<typeof DesignCanvas>[0], "onInspect">) {

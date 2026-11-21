@@ -19,7 +19,7 @@ import {
   type AttemptContext,
   type ConnectionWaitRef,
 } from "@/lib/attemptStatus";
-import { formatRunTime, kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
+import { formatInMacau, kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
 import { parseDefinition } from "@/lib/dagDefinition";
 import { downstreamInOrder } from "@/lib/retryPlan";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
@@ -119,6 +119,7 @@ export function RunDetailView({
   const [retryChecked, setRetryChecked] = useState<string[]>([]);
   const [retrying, setRetrying] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [formalTotal, setFormalTotal] = useState<number | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const attemptsRef = useRef<AttemptRow[]>([]);
   const logBodyRef = useRef<HTMLDivElement>(null);
@@ -178,6 +179,29 @@ export function RunDetailView({
   useEffect(() => {
     attemptsRef.current = run?.attempts ?? [];
   }, [run]);
+
+  useEffect(() => {
+    const dagId = run?.dag_id;
+    if (dagId === undefined) return;
+    let stopped = false;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await apiFetch(`/dags/${dagId}/runs?limit=1`, { signal: controller.signal });
+        const body: unknown = await response.json().catch(() => null);
+        if (stopped) return;
+        const total = readTotal(body);
+        setFormalTotal(response.ok && total !== null ? total : null);
+      } catch (error: unknown) {
+        if (stopped || (error instanceof DOMException && error.name === "AbortError")) return;
+        setFormalTotal(null);
+      }
+    })();
+    return () => {
+      stopped = true;
+      controller.abort();
+    };
+  }, [run?.dag_id]);
 
   useEffect(() => {
     if (logAttemptId === null) return;
@@ -310,7 +334,7 @@ export function RunDetailView({
   const allowReopen = allowMutate && !inProgress;
   const loading = run === null && !loadError;
   const taskLabel = run?.dag_name?.trim() ? run.dag_name : "";
-  const taskHref = run ? `/tasks/${run.dag_id}` : "/tasks";
+  const taskHref = run ? `/tasks/${run.dag_id}?tab=runs` : "/tasks";
   const attempts = run?.attempts ?? [];
   const logAttempts = logNodeId
     ? attempts.filter((row) => row.node_id === logNodeId)
@@ -413,18 +437,14 @@ export function RunDetailView({
       <PageHeader
         title={`Run ${runId}`}
         description={
-          loadError
-            ? "This run could not be loaded."
-            : loading
-              ? "Loading this run."
-              : "Click a node to select it. Retry selected confirms that node and its downstream."
+          loadError ? "This run could not be loaded." : loading ? "Loading this run." : undefined
         }
         tags={
           run ? (
             <Space size={8}>
               <StatusTag status={run.status} />
               {run.scheduled ? <Tag>Scheduled</Tag> : null}
-              {run.kind ? <Tag>{kindLabel(run.kind)}</Tag> : null}
+              {run.kind ? <KindBadge kind={run.kind} /> : null}
               {typeof run.version === "number" ? <Tag>{`v${run.version}`}</Tag> : null}
             </Space>
           ) : null
@@ -490,7 +510,7 @@ export function RunDetailView({
               label: "Duration",
               children: formatDuration(run?.started_at ?? null, run?.finished_at ?? null),
             },
-            { key: "attempts", label: "Attempt", children: run ? String(attempts.length) : "—" },
+            { key: "runs", label: "Runs", children: formalTotal === null ? "—" : String(formalTotal) },
           ]}
         />
       </div>
@@ -536,16 +556,12 @@ export function RunDetailView({
               <Typography.Title level={5} style={{ margin: 0, fontSize: 16, lineHeight: "24px" }}>
                 Snapshot
               </Typography.Title>
-              <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
-                Click a node to select it. Retry selected confirms that node and its downstream on this same run.
-              </Typography.Paragraph>
             </div>
             <Space>
               <Button disabled={selectedNodeId === null} onClick={() => selectedNodeId && openNodeAttempts(selectedNodeId)}>
                 Logs
               </Button>
               <Button
-                type="primary"
                 disabled={selectedNodeId === null || !allowReopen}
                 onClick={() => selectedNodeId && openRetry(selectedNodeId)}
               >
@@ -593,7 +609,7 @@ export function RunDetailView({
         </div>
       ) : null}
       <Drawer
-        title={logDrawerTitle(logNodeId, openAttempt?.attempt_number ?? null)}
+        title={logDrawerTitle(run?.definition, logNodeId, openAttempt?.attempt_number ?? null)}
         size={800}
         open={drawerOpen}
         onClose={closeLog}
@@ -607,7 +623,9 @@ export function RunDetailView({
             disabled={logAttempts.length === 0}
             options={logAttempts.map((row) => ({
               value: row.id,
-              label: logNodeId ? `${logNodeId} · #${row.attempt_number}` : `#${row.attempt_number}`,
+              label: logNodeId
+                ? `${canvasLabel(run?.definition, logNodeId)} · #${row.attempt_number}`
+                : `#${row.attempt_number}`,
             }))}
             onChange={(value: number) => {
               if (logNodeId === null) return;
@@ -722,21 +740,39 @@ function inputText(row: RunInputRow): string {
   return String(row.value);
 }
 
+function KindBadge({ kind }: { kind: DisplayKind }) {
+  const label = kindLabel(kind);
+  if (!label) return null;
+  return <Tag>{label}</Tag>;
+}
+
+function readTotal(body: unknown): number | null {
+  if (!body || typeof body !== "object") return null;
+  const total = (body as { total?: unknown }).total;
+  if (typeof total !== "number" || !Number.isInteger(total) || total < 0) return null;
+  return total;
+}
+
 function canvasLabel(definition: unknown, nodeId: string): string {
   const node = parseDefinition(definition).nodes.find((item) => item.id === nodeId);
   if (!node) return snapshotNodeLabel("", undefined);
   return snapshotNodeLabel(node.operator, node.display_name);
 }
 
-function logDrawerTitle(nodeId: string | null, attemptNumber: number | null): string {
+function logDrawerTitle(
+  definition: unknown,
+  nodeId: string | null,
+  attemptNumber: number | null,
+): string {
   if (!nodeId) return "Log";
-  if (attemptNumber === null) return `Log · ${nodeId}`;
-  return `Log · ${nodeId} · #${attemptNumber}`;
+  const label = canvasLabel(definition, nodeId);
+  if (attemptNumber === null) return `Log · ${label}`;
+  return `Log · ${label} · #${attemptNumber}`;
 }
 
 function formatRange(start: string | null, end: string | null): string {
   if (!start && !end) return "—";
-  return `${formatRunTime(start)} – ${formatRunTime(end)}`;
+  return `${formatInMacau(start)} – ${formatInMacau(end)}`;
 }
 
 function readRunBody(body: unknown): RunBody | null {
