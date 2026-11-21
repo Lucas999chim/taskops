@@ -9,7 +9,7 @@ import {
   type AttemptRef,
 } from "@/lib/attemptStatus";
 import { parseDefinition } from "@/lib/dagDefinition";
-import { formatRunTime } from "@/lib/runDisplay";
+import { formatInMacau } from "@/lib/runDisplay";
 import { edgeId, labeledEdgeProps } from "@/lib/dagFlow";
 import {
   Background,
@@ -176,8 +176,8 @@ function NodeHoverCard({
   onLogs: () => void;
 }) {
   const rows: Array<{ label: string; value: string }> = [
-    { label: "Start", value: formatRunTime(startedAt) },
-    { label: "End", value: formatRunTime(finishedAt) },
+    { label: "Start", value: formatInMacau(startedAt) },
+    { label: "End", value: formatInMacau(finishedAt) },
     { label: "Duration", value: formatDuration(startedAt, finishedAt) },
     { label: "Span", value: formatRange(startedAt, finishedAt) },
     { label: "Status", value: status ?? "no attempt" },
@@ -260,7 +260,7 @@ function formatAttempt(attemptNumber: number | null): string {
 
 function formatRange(start: string | null, end: string | null): string {
   if (!start && !end) return "—";
-  return `${formatRunTime(start)} – ${formatRunTime(end)}`;
+  return `${formatInMacau(start)} – ${formatInMacau(end)}`;
 }
 
 function formatDuration(start: string | null, end: string | null): string {

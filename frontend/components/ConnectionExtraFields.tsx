@@ -68,7 +68,7 @@ export function ConnectionExtraFields({
       </Field>
       {hideSslProxy ? null : (
       <>
-      <Field label="SSL">
+      <Field label={securityLabel(kind)}>
         <Select<SslChoice>
           style={{ width: "100%" }}
           disabled={disabled}
@@ -199,6 +199,19 @@ function jdbcHints(driver: SqlDriverId | "other"): { timeout: string; ssl: strin
       };
     default: {
       const unexpected: never = driver;
+      return unexpected;
+    }
+  }
+}
+
+function securityLabel(kind: ConnectionExtraKind): string {
+  switch (kind) {
+    case "ssh":
+      return "Host key check";
+    case "jdbc":
+      return "SSL";
+    default: {
+      const unexpected: never = kind;
       return unexpected;
     }
   }
