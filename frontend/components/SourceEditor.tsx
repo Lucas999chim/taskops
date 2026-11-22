@@ -31,6 +31,7 @@ import {
   useState,
   useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
@@ -228,6 +229,7 @@ export function SourceEditor({
   const [frame, setFrame] = useState<DialogFrame | null>(null);
   const portalRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; frame: DialogFrame } | null>(null);
+  const resizeClickRef = useRef(false);
   const clientReady = useClientReady();
 
   useLayoutEffect(() => {
@@ -389,6 +391,15 @@ export function SourceEditor({
     dragRef.current = null;
   }
 
+  function onScrimClick(event: ReactMouseEvent<HTMLDivElement>) {
+    if (resizeClickRef.current) {
+      resizeClickRef.current = false;
+      return;
+    }
+    if (event.target !== event.currentTarget) return;
+    closeDialog();
+  }
+
   function onOverlayKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (event.key !== "Escape" || !expanded) return;
     const view = viewRef.current;
@@ -402,6 +413,7 @@ export function SourceEditor({
     event.preventDefault();
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
+    resizeClickRef.current = true;
     dragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -423,6 +435,11 @@ export function SourceEditor({
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
+    // Click is dispatched after pointerup. Drop the flag on the next turn so a
+    // resize that ends on the overlay does not close the dialog.
+    window.setTimeout(() => {
+      resizeClickRef.current = false;
+    }, 0);
   }
 
   const hintButton = hint ? (
@@ -464,6 +481,7 @@ export function SourceEditor({
               ref={portalRef}
               data-source-editor-layer=""
               hidden={!expanded}
+              onClick={onScrimClick}
               onKeyDown={onOverlayKeyDown}
               style={expanded ? scrimStyle : undefined}
             >
