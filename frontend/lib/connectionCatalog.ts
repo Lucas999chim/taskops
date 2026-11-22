@@ -15,6 +15,8 @@ export type ConnectionLists = {
   sourcesFailed: boolean;
   http: readonly NamedConnection[];
   httpFailed: boolean;
+  smtp: readonly NamedConnection[];
+  smtpFailed: boolean;
 };
 
 export function readNamedConnections(body: unknown): NamedConnection[] | null {
@@ -51,6 +53,7 @@ export function useConnectionLists(): ConnectionLists {
   const hosts = useNamedConnections("/hosts");
   const sources = useNamedConnections("/data-sources");
   const http = useNamedConnections("/http-connections");
+  const smtp = useNamedConnections("/smtp-connections");
   return {
     hosts: hosts.rows,
     hostsFailed: hosts.failed,
@@ -58,6 +61,8 @@ export function useConnectionLists(): ConnectionLists {
     sourcesFailed: sources.failed,
     http: http.rows,
     httpFailed: http.failed,
+    smtp: smtp.rows,
+    smtpFailed: smtp.failed,
   };
 }
 

@@ -14,6 +14,7 @@ export function supportsPassOutput(operator: NodeOperator): boolean {
     case "sql_execute":
     case "start":
     case "branch":
+    case "send_email":
       return false;
     default: {
       const unknown: never = operator;
