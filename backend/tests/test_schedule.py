@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
@@ -122,6 +125,18 @@ def test_unpublished_task_cannot_save_a_schedule(client):
     assert refused.json()["detail"] == (
         "This task is unpublished. A schedule can be set only after a version is published."
     )
+
+
+def test_timezone_menu_names_match_the_api():
+    path = Path(__file__).resolve().parents[2] / "frontend" / "lib" / "ianaTimeZones.json"
+    names = json.loads(path.read_text())
+    assert "Asia/Macau" in names
+    assert "UTC" in names
+    assert "localtime" not in {name.casefold() for name in names}
+    assert "Asia/Calcutta" not in names
+    assert "Europe/Kiev" not in names
+    for name in names:
+        ZoneInfo(name)
 
 
 def test_schedule_rejects_invalid_cron_timezone_and_time(client):
