@@ -80,9 +80,13 @@ export function DesignView({ dagId }: { dagId: string }) {
     if (!sidebar) return;
     // Capture on window runs before the canvas wheel listener. A wheel whose
     // pointer is over the sidebar must not reach that zoom, including when the
-    // hit target is an editable field.
+    // hit target is an editable field. The expanded editor layer is portaled
+    // above the sidebar and keeps its own wheel.
     const onWheel = (event: WheelEvent) => {
       if (!pointerIsOver(sidebar, event)) return;
+      const target = event.target instanceof Node ? event.target : null;
+      const element = target instanceof Element ? target : target instanceof Text ? target.parentElement : null;
+      if (element && !sidebar.contains(element) && element.closest("[data-source-editor-layer]")) return;
       const field = scrollableField(event.target, sidebar, event);
       event.stopPropagation();
       if (field) return;
