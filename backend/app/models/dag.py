@@ -59,6 +59,8 @@ class Dag(Base, TimestampMixin):
     schedule_cron: Mapped[str | None] = mapped_column(String(128), nullable=True)
     schedule_daily_time: Mapped[str | None] = mapped_column(String(5), nullable=True)
     schedule_timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    schedule_start: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    schedule_end: Mapped[str | None] = mapped_column(String(16), nullable=True)
     schedule_catch_up: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

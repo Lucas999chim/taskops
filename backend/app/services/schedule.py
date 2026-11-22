@@ -10,6 +10,7 @@ The worker calls ``tick_schedules`` from its poll. There is no Celery job.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal, NewType
@@ -55,9 +56,15 @@ TIMEZONE_REQUIRED = "A cron expression or daily time needs a timezone."
 UNPUBLISHED = (
     "This task is unpublished. A schedule can be set only after a version is published."
 )
+START_FORMAT = "Start must be YYYY-MM-DDTHH:mm."
+END_FORMAT = "End must be YYYY-MM-DDTHH:mm."
+START_UNREAL = "Start is not a real local time in this timezone."
+END_UNREAL = "End is not a real local time in this timezone."
+END_BEFORE_START = "End is earlier than Start."
+BOUNDS_NEED_ZONE = "Start and End need a timezone."
+_BOUND_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$")
 
 FireKind = Literal["cron", "daily"]
-DISPLAY_ZONE = "Asia/Macau"
 PREVIEW_CAP = 8
 MacauLabel = NewType("MacauLabel", str)
 
@@ -69,6 +76,8 @@ class ScheduleSpec:
     daily_time: str | None
     timezone: str | None
     catch_up: bool
+    start: str | None
+    end: str | None
 
 
 @dataclass(frozen=True)
@@ -91,11 +100,15 @@ def normalize_schedule(
     daily_time: str | None,
     timezone_name: str | None,
     catch_up: bool,
+    start: str | None,
+    end: str | None,
 ) -> ScheduleSpec:
-    """Reject invalid cron, clock time, or timezone. Blank fields are cleared."""
+    """Reject invalid cron, clock time, timezone, or bounds. Blank fields are cleared."""
     cron_text = _blank(cron)
     daily_text = _blank(daily_time)
     zone_text = _blank(timezone_name)
+    start_text = _parse_bound(start, START_FORMAT)
+    end_text = _parse_bound(end, END_FORMAT)
     if cron_text is not None:
         try:
             cron_text = normalize_cron(cron_text)
@@ -105,16 +118,27 @@ def normalize_schedule(
         daily_text = _require_daily(daily_text)
     if zone_text is not None:
         zone_text = _require_timezone(zone_text)
+    if start_text is not None and end_text is not None and end_text < start_text:
+        raise ScheduleRejected(END_BEFORE_START)
+    if (start_text or end_text) and not zone_text and not (cron_text or daily_text):
+        raise ScheduleRejected(BOUNDS_NEED_ZONE)
     if enabled and (not zone_text or not (cron_text or daily_text)):
         raise ScheduleRejected(ENABLED_INCOMPLETE)
     if (cron_text or daily_text) and not zone_text:
         raise ScheduleRejected(TIMEZONE_REQUIRED)
+    if zone_text is not None:
+        if start_text is not None:
+            _require_real_local(start_text, zone_text, START_UNREAL)
+        if end_text is not None:
+            _require_real_local(end_text, zone_text, END_UNREAL)
     return ScheduleSpec(
         enabled=enabled,
         cron=cron_text,
         daily_time=daily_text,
         timezone=zone_text,
         catch_up=catch_up,
+        start=start_text,
+        end=end_text,
     )
 
 
@@ -125,6 +149,8 @@ def preview_schedule(
     daily_time: str | None,
     timezone_name: str | None,
     catch_up: bool,
+    start: str | None,
+    end: str | None,
     now: datetime | None = None,
 ) -> dict:
     """Validate without writing. ``next_run_at`` is set only when enabled."""
@@ -134,6 +160,8 @@ def preview_schedule(
         daily_time=daily_time,
         timezone_name=timezone_name,
         catch_up=catch_up,
+        start=start,
+        end=end,
     )
     moment = _naive_utc(now) if now is not None else utcnow()
     return {
@@ -143,6 +171,8 @@ def preview_schedule(
         "daily_time": spec.daily_time,
         "timezone": spec.timezone,
         "catch_up": spec.catch_up,
+        "start": spec.start,
+        "end": spec.end,
         "next_run_at": _next_iso(spec, moment) if spec.enabled else None,
     }
 
@@ -162,9 +192,9 @@ def read_schedule(session: Session, dag: Dag, *, published: bool, now: datetime 
     }
 
 
-def _macau_label(moment: datetime) -> MacauLabel:
-    local = moment.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(DISPLAY_ZONE))
-    return MacauLabel(f"{local:%Y-%m-%d %H:%M} {DISPLAY_ZONE}")
+def _macau_label(moment: datetime, zone_name: str) -> MacauLabel:
+    local = moment.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(zone_name))
+    return MacauLabel(f"{local:%Y-%m-%d %H:%M} {zone_name}")
 
 
 def _first_fire_of_kind(
@@ -180,6 +210,8 @@ def _first_fire_of_kind(
             daily_time=None,
             timezone=spec.timezone,
             catch_up=spec.catch_up,
+            start=spec.start,
+            end=spec.end,
         )
     elif kind == "daily":
         narrowed = ScheduleSpec(
@@ -188,6 +220,8 @@ def _first_fire_of_kind(
             daily_time=spec.daily_time,
             timezone=spec.timezone,
             catch_up=spec.catch_up,
+            start=spec.start,
+            end=spec.end,
         )
     else:
         raise AssertionError(kind)
@@ -203,7 +237,10 @@ def _macau_preview(spec: ScheduleSpec, after: datetime) -> MacauPreview:
         both = spec.cron is not None and spec.daily_time is not None
         if not both:
             found = due_fires(spec, 0, after, horizon, 1)
-            return MacauPreview(tuple(_macau_label(fire.scheduled_for) for fire in found), False)
+            return MacauPreview(
+                tuple(_macau_label(fire.scheduled_for, spec.timezone or "") for fire in found),
+                False,
+            )
         scanned = due_fires(spec, 0, after, horizon, MAX_FIRES_PER_LOCAL_DAY)
         if not scanned:
             return MacauPreview((), False)
@@ -220,7 +257,10 @@ def _macau_preview(spec: ScheduleSpec, after: datetime) -> MacauPreview:
             if missing is not None:
                 ordered.append(missing)
         chosen, more = _cap_preview(ordered)
-        return MacauPreview(tuple(_macau_label(fire.scheduled_for) for fire in chosen), more)
+        return MacauPreview(
+            tuple(_macau_label(fire.scheduled_for, spec.timezone or "") for fire in chosen),
+            more,
+        )
     except (CronError, ZoneInfoNotFoundError):
         return MacauPreview((), False)
 
@@ -269,6 +309,8 @@ def _keeps_cursor(stored: ScheduleSpec, incoming: ScheduleSpec) -> bool:
         and stored.cron == incoming.cron
         and stored.daily_time == incoming.daily_time
         and stored.timezone == incoming.timezone
+        and stored.start == incoming.start
+        and stored.end == incoming.end
     )
     return timetable_same and stored.catch_up != incoming.catch_up
 
@@ -282,6 +324,8 @@ def save_schedule(
     daily_time: str | None,
     timezone_name: str | None,
     catch_up: bool,
+    start: str | None,
+    end: str | None,
 ) -> dict:
     spec = normalize_schedule(
         enabled=enabled,
@@ -289,6 +333,8 @@ def save_schedule(
         daily_time=daily_time,
         timezone_name=timezone_name,
         catch_up=catch_up,
+        start=start,
+        end=end,
     )
     with immediate_transaction() as tx:
         session = tx.session
@@ -305,6 +351,8 @@ def save_schedule(
         dag.schedule_daily_time = spec.daily_time
         dag.schedule_timezone = spec.timezone
         dag.schedule_catch_up = spec.catch_up
+        dag.schedule_start = spec.start
+        dag.schedule_end = spec.end
         dag.schedule_updated_at = moment
         if not _keeps_cursor(stored, spec):
             dag.schedule_cursor = moment
@@ -327,6 +375,8 @@ def save_schedule(
                 "daily_time": spec.daily_time,
                 "timezone": spec.timezone,
                 "catch_up": spec.catch_up,
+                "start": spec.start,
+                "end": spec.end,
             },
         )
         payload = _payload(dag, published=True, now=moment)
@@ -552,6 +602,10 @@ def due_fires(
     if limit <= 0 or not spec.timezone or not (spec.cron or spec.daily_time):
         return []
     tz = ZoneInfo(spec.timezone)
+    bounds = _resolved_bounds(spec, tz)
+    if bounds is None:
+        return []
+    bound_start, bound_end = bounds
     compiled = compile_cron(spec.cron) if spec.cron else None
     start_day, end_day = _local_day_span(start_exclusive, end_inclusive, tz)
     fires: list[Fire] = []
@@ -567,6 +621,8 @@ def due_fires(
                 start_exclusive,
                 end_inclusive,
                 limit - len(fires),
+                bound_start,
+                bound_end,
             )
         )
         day += timedelta(days=1)
@@ -584,6 +640,10 @@ def _latest_due_fires(
     if end_inclusive <= start_exclusive:
         return []
     tz = ZoneInfo(spec.timezone)
+    bounds = _resolved_bounds(spec, tz)
+    if bounds is None:
+        return []
+    bound_start, bound_end = bounds
     compiled = compile_cron(spec.cron) if spec.cron else None
     start_day, end_day = _local_day_span(start_exclusive, end_inclusive, tz)
     winners: list[Fire] = []
@@ -598,6 +658,8 @@ def _latest_due_fires(
             start_exclusive,
             end_inclusive,
             MAX_FIRES_PER_LOCAL_DAY,
+            bound_start,
+            bound_end,
         )
         if found:
             latest = max(fire.scheduled_for for fire in found)
@@ -633,6 +695,8 @@ def _fires_on_day(
     start_exclusive: datetime,
     end_inclusive: datetime,
     limit: int,
+    bound_start: datetime | None,
+    bound_end: datetime | None,
 ) -> list[Fire]:
     slots: list[tuple[FireKind, int, int]] = []
     if (
@@ -651,6 +715,10 @@ def _fires_on_day(
     for kind, hour, minute in slots:
         utc = _wall_to_utc(day, hour, minute, tz)
         if utc is None or not (start_exclusive < utc <= end_inclusive):
+            continue
+        if bound_start is not None and utc < bound_start:
+            continue
+        if bound_end is not None and utc > bound_end:
             continue
         found.append(
             Fire(key=_fire_key(dag_id, kind, utc), kind=kind, scheduled_for=utc)
@@ -690,6 +758,8 @@ def _payload(dag: Dag, *, published: bool, now: datetime) -> dict:
         "daily_time": dag.schedule_daily_time,
         "timezone": dag.schedule_timezone,
         "catch_up": spec.catch_up,
+        "start": spec.start,
+        "end": spec.end,
         "next_run_at": _next_iso(spec, _cursor(dag, now)) if active else None,
         "updated_at": _iso(dag.schedule_updated_at),
     }
@@ -719,7 +789,59 @@ def _spec(dag: Dag) -> ScheduleSpec:
         daily_time=dag.schedule_daily_time,
         timezone=dag.schedule_timezone,
         catch_up=bool(dag.schedule_catch_up),
+        start=dag.schedule_start,
+        end=dag.schedule_end,
     )
+
+
+def _parse_bound(value: str | None, invalid: str) -> str | None:
+    text = _blank(value)
+    if text is None:
+        return None
+    match = _BOUND_RE.fullmatch(text)
+    if match is None:
+        raise ScheduleRejected(invalid)
+    year_text, month_text, day_text, hour_text, minute_text, _second = match.groups()
+    try:
+        parsed = datetime(
+            int(year_text),
+            int(month_text),
+            int(day_text),
+            int(hour_text),
+            int(minute_text),
+        )
+    except ValueError:
+        raise ScheduleRejected(invalid) from None
+    return f"{parsed:%Y-%m-%dT%H:%M}"
+
+
+def _require_real_local(value: str, zone_name: str, invalid: str) -> None:
+    if _bound_utc(value, ZoneInfo(zone_name)) is None:
+        raise ScheduleRejected(invalid)
+
+
+def _resolved_bounds(
+    spec: ScheduleSpec, tz: ZoneInfo
+) -> tuple[datetime | None, datetime | None] | None:
+    start_utc = _bound_utc(spec.start, tz)
+    end_utc = _bound_utc(spec.end, tz)
+    if spec.start is not None and start_utc is None:
+        return None
+    if spec.end is not None and end_utc is None:
+        return None
+    return start_utc, end_utc
+
+
+def _bound_utc(value: str | None, tz: ZoneInfo) -> datetime | None:
+    if value is None or len(value) != 16 or value[10] != "T" or value[13] != ":":
+        return None
+    try:
+        day = date(int(value[0:4]), int(value[5:7]), int(value[8:10]))
+        hour = int(value[11:13])
+        minute = int(value[14:16])
+        return _wall_to_utc(day, hour, minute, tz)
+    except ValueError:
+        return None
 
 
 def _require_daily(value: str) -> str:
