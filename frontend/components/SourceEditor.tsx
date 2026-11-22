@@ -25,7 +25,14 @@ import {
   ViewPlugin,
 } from "@codemirror/view";
 import type { DecorationSet, ViewUpdate } from "@codemirror/view";
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import { apiFetch } from "@/lib/api";
 import type { PlaceholderCatalog, PlaceholderEntry, SourceField } from "@/lib/placeholderCatalog";
@@ -83,6 +90,100 @@ const sidebarHostStyle = {
 
 const overlayHostStyle = { flex: 1, minHeight: 0, overflow: "hidden" } as const;
 
+const DEFAULT_DIALOG_WIDTH = 720;
+const DEFAULT_DIALOG_HEIGHT = 480;
+const MIN_DIALOG_WIDTH = 480;
+const MIN_DIALOG_HEIGHT = 320;
+
+type DialogFrame = {
+  width: number;
+  height: number;
+  top: number;
+  left: number;
+};
+
+type ViewportSize = { width: number; height: number };
+
+const scrimStyle = {
+  position: "fixed",
+  inset: 0,
+  zIndex: 2000,
+  background: "rgba(17, 24, 39, 0.45)",
+} as const;
+
+const resizeHandleStyle = {
+  position: "absolute",
+  right: 0,
+  bottom: 0,
+  zIndex: 1,
+  width: 18,
+  height: 18,
+  cursor: "nwse-resize",
+  touchAction: "none",
+  background:
+    "linear-gradient(135deg, transparent 0 42%, #4B5563 42% 54%, transparent 54% 64%, #4B5563 64% 76%, transparent 76%)",
+} as const;
+
+function viewportSize(): ViewportSize {
+  return { width: window.innerWidth, height: window.innerHeight };
+}
+
+function clampFrame(frame: DialogFrame, viewport: ViewportSize): DialogFrame {
+  const boundsW = Math.max(viewport.width, 0);
+  const boundsH = Math.max(viewport.height, 0);
+  const width = Math.min(Math.max(frame.width, Math.min(MIN_DIALOG_WIDTH, boundsW)), boundsW);
+  const height = Math.min(Math.max(frame.height, Math.min(MIN_DIALOG_HEIGHT, boundsH)), boundsH);
+  return {
+    width,
+    height,
+    left: Math.min(Math.max(frame.left, 0), boundsW - width),
+    top: Math.min(Math.max(frame.top, 0), boundsH - height),
+  };
+}
+
+function defaultFrame(viewport: ViewportSize): DialogFrame {
+  const width = Math.min(DEFAULT_DIALOG_WIDTH, Math.max(viewport.width, 0));
+  const height = Math.min(DEFAULT_DIALOG_HEIGHT, Math.max(viewport.height, 0));
+  return clampFrame(
+    {
+      width,
+      height,
+      top: (viewport.height - height) / 2,
+      left: (viewport.width - width) / 2,
+    },
+    viewport,
+  );
+}
+
+function resizeFrame(start: DialogFrame, deltaX: number, deltaY: number, viewport: ViewportSize): DialogFrame {
+  const boundsW = Math.max(viewport.width - start.left, 0);
+  const boundsH = Math.max(viewport.height - start.top, 0);
+  return {
+    top: start.top,
+    left: start.left,
+    width: Math.min(Math.max(start.width + deltaX, Math.min(MIN_DIALOG_WIDTH, boundsW)), boundsW),
+    height: Math.min(Math.max(start.height + deltaY, Math.min(MIN_DIALOG_HEIGHT, boundsH)), boundsH),
+  };
+}
+
+function dialogStyle(frame: DialogFrame) {
+  return {
+    position: "absolute" as const,
+    top: frame.top,
+    left: frame.left,
+    width: frame.width,
+    height: frame.height,
+    boxSizing: "border-box" as const,
+    background: "#FFFFFF",
+    border: "1px solid #E5E7EB",
+    borderRadius: 6,
+    padding: 16,
+    display: "flex" as const,
+    flexDirection: "column" as const,
+    gap: 12,
+  };
+}
+
 const controlButtonStyle = {
   border: "1px solid #E5E7EB",
   background: "#FFFFFF",
@@ -121,18 +222,19 @@ export function SourceEditor({
   const catalogRef = useRef(catalog);
   const onSourceRef = useRef(onSource);
   const readOnlyRef = useRef(readOnly);
-  const expandedRef = useRef(false);
   const [readOnlyCompartment] = useState(() => new Compartment());
   const [hint, setHint] = useState<SyntaxHint | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [frame, setFrame] = useState<DialogFrame | null>(null);
+  const portalRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ pointerId: number; startX: number; startY: number; frame: DialogFrame } | null>(null);
   const clientReady = useClientReady();
 
   useLayoutEffect(() => {
     catalogRef.current = catalog;
     onSourceRef.current = onSource;
     readOnlyRef.current = readOnly;
-    expandedRef.current = expanded;
-  }, [catalog, onSource, readOnly, expanded]);
+  }, [catalog, onSource, readOnly]);
 
   useLayoutEffect(() => {
     const sidebar = sidebarHostRef.current;
@@ -200,12 +302,7 @@ export function SourceEditor({
     }
 
     function onEscape(view: EditorView): boolean {
-      if (closeCompletion(view)) return true;
-      if (expandedRef.current) {
-        setExpanded(false);
-        return true;
-      }
-      return false;
+      return closeCompletion(view);
     }
 
     const view = new EditorView({
@@ -252,9 +349,44 @@ export function SourceEditor({
     if (expanded) view.focus();
   }, [expanded, clientReady]);
 
+  useLayoutEffect(() => {
+    if (!expanded) return;
+    const portal = portalRef.current;
+    if (!portal) return;
+    const changed: HTMLElement[] = [];
+    for (const child of document.body.children) {
+      if (!(child instanceof HTMLElement) || child === portal || child.hasAttribute("inert")) continue;
+      child.setAttribute("inert", "");
+      changed.push(child);
+    }
+    return () => {
+      for (const child of changed) child.removeAttribute("inert");
+    };
+  }, [expanded, clientReady]);
+
+  useLayoutEffect(() => {
+    if (!expanded) return;
+    function onResize() {
+      setFrame((current) => (current ? clampFrame(current, viewportSize()) : current));
+    }
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [expanded]);
+
   function reveal(line: number) {
     const view = viewRef.current;
     if (view) revealLine(view, line);
+  }
+
+  function openDialog() {
+    setFrame(defaultFrame(viewportSize()));
+    setExpanded(true);
+  }
+
+  function closeDialog() {
+    setExpanded(false);
+    setFrame(null);
+    dragRef.current = null;
   }
 
   function onOverlayKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
@@ -262,7 +394,35 @@ export function SourceEditor({
     const view = viewRef.current;
     if (view && event.target instanceof Node && view.dom.contains(event.target)) return;
     event.preventDefault();
-    setExpanded(false);
+    closeDialog();
+  }
+
+  function onResizePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || !frame) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      frame,
+    };
+  }
+
+  function onResizePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = dragRef.current;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    setFrame(resizeFrame(drag.frame, event.clientX - drag.startX, event.clientY - drag.startY, viewportSize()));
+  }
+
+  function endResize(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = dragRef.current;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    dragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
   }
 
   const hintButton = hint ? (
@@ -289,7 +449,7 @@ export function SourceEditor({
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
         <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>{fieldLabel(field)}</span>
-        <button type="button" aria-label="Expand" onClick={() => setExpanded(true)} style={controlButtonStyle}>
+        <button type="button" aria-label="Expand" onClick={openDialog} style={controlButtonStyle}>
           Expand
         </button>
       </div>
@@ -301,35 +461,34 @@ export function SourceEditor({
       {clientReady
         ? createPortal(
             <div
+              ref={portalRef}
+              data-source-editor-layer=""
               hidden={!expanded}
               onKeyDown={onOverlayKeyDown}
-              style={
-                expanded
-                  ? {
-                      position: "fixed",
-                      inset: 0,
-                      zIndex: 2000,
-                      background: "#FFFFFF",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 12,
-                      padding: 16,
-                    }
-                  : undefined
-              }
+              style={expanded ? scrimStyle : undefined}
             >
-              <div>
-                <button
-                  type="button"
-                  aria-label="Exit full screen"
-                  onClick={() => setExpanded(false)}
-                  style={controlButtonStyle}
-                >
-                  Exit full screen
-                </button>
+              <div
+                role="dialog"
+                aria-modal={expanded}
+                aria-label={fieldLabel(field)}
+                style={frame ? dialogStyle(frame) : { display: "none" }}
+              >
+                <div>
+                  <button type="button" aria-label="Close" onClick={closeDialog} style={controlButtonStyle}>
+                    Close
+                  </button>
+                </div>
+                <div ref={overlayHostRef} style={overlayHostStyle} />
+                {expanded ? hintButton : null}
+                <div
+                  aria-hidden="true"
+                  style={resizeHandleStyle}
+                  onPointerDown={onResizePointerDown}
+                  onPointerMove={onResizePointerMove}
+                  onPointerUp={endResize}
+                  onPointerCancel={endResize}
+                />
               </div>
-              <div ref={overlayHostRef} style={overlayHostStyle} />
-              {expanded ? hintButton : null}
             </div>,
             document.body,
           )
