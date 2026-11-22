@@ -2,7 +2,7 @@
 
 import { EmptyHint } from "@/components/EmptyHint";
 import { PageHeader } from "@/components/PageHeader";
-import { formatInMacau } from "@/lib/runDisplay";
+import { formatInMacau, formatInZone } from "@/lib/runDisplay";
 import { useSession } from "@/components/SessionGate";
 import { TaskDescriptionText } from "@/components/TaskDescriptionText";
 import { useTriggerRun } from "@/components/TriggerRunModal";
@@ -33,6 +33,14 @@ type TaskRow = {
   description: string | null;
   latest_run: RunSummary | null;
 };
+
+function nextRunTitle(row: TaskRow): string {
+  const when = row.schedule_next_run_at;
+  if (!when) return "Schedule is on";
+  const zone = row.schedule_timezone?.trim() ?? "";
+  if (!zone) return `Next run ${when}`;
+  return `Next run ${formatInZone(when, zone)}`;
+}
 
 export function TasksView() {
   const { message } = App.useApp();
@@ -157,11 +165,7 @@ export function TasksView() {
           )}
           {row.published && row.schedule_enabled ? (
             <Tooltip
-              title={
-                row.schedule_next_run_at
-                  ? `Next run ${formatInMacau(row.schedule_next_run_at)}`
-                  : "Schedule is on"
-              }
+              title={nextRunTitle(row)}
             >
               <Tag style={{ marginLeft: 8 }}>Schedule on</Tag>
             </Tooltip>

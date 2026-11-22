@@ -1,9 +1,10 @@
 "use client";
 
 import { apiFetch } from "@/lib/api";
+import timeZones from "@/lib/ianaTimeZones.json";
 import { readMacauPreview, type MacauPreview } from "@/lib/macauPreview";
-import { Alert, Button, Input, Switch, Tag, Typography } from "antd";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Alert, Button, Input, Select, Switch, Tag, Typography } from "antd";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 type ScheduleBody = {
   enabled: boolean;
@@ -11,6 +12,8 @@ type ScheduleBody = {
   daily_time: string | null;
   timezone: string | null;
   catch_up: boolean;
+  start: string | null;
+  end: string | null;
   next_run_at: string | null;
 };
 
@@ -34,6 +37,8 @@ export function ScheduleSettings({
   const [cron, setCron] = useState("");
   const [dailyTime, setDailyTime] = useState("");
   const [timeZone, setTimeZone] = useState(STORED_ZONE_FALLBACK);
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,6 +52,8 @@ export function ScheduleSettings({
     setCron(body.cron ?? "");
     setDailyTime(body.daily_time ?? "");
     setTimeZone(body.timezone?.trim() ? body.timezone : STORED_ZONE_FALLBACK);
+    setStart(body.start ?? "");
+    setEnd(body.end ?? "");
   }, []);
 
   const load = useCallback(async () => {
@@ -89,18 +96,38 @@ export function ScheduleSettings({
     return () => window.clearTimeout(timer);
   }, [load, published]);
 
+  const zones = useMemo(() => zoneOptions(timeZone), [timeZone]);
+
   useEffect(() => {
     if (!published || loading) return;
     if (window.location.hash !== "#schedule") return;
     document.getElementById("schedule")?.scrollIntoView();
   }, [loading, published]);
 
+  function onEnabled(next: boolean) {
+    if (!next) {
+      setCatchUp(schedule?.catch_up ?? true);
+      setCron(schedule?.cron ?? "");
+      setDailyTime(schedule?.daily_time ?? "");
+      setTimeZone(schedule?.timezone?.trim() ? schedule.timezone : STORED_ZONE_FALLBACK);
+      setStart(schedule?.start ?? "");
+      setEnd(schedule?.end ?? "");
+    }
+    setEnabled(next);
+  }
+
   async function save() {
     if (saving || loading) return;
-    setSaving(true);
     setNotice(null);
     setError(null);
     setErrorTitle("Could not save the schedule");
+    const startMinute = start.trim().slice(0, 16);
+    const endMinute = end.trim().slice(0, 16);
+    if (startMinute && endMinute && endMinute < startMinute) {
+      setError("End is earlier than Start.");
+      return;
+    }
+    setSaving(true);
     try {
       const response = await apiFetch(`/dags/${taskId}/schedule`, {
         method: "PUT",
@@ -111,6 +138,8 @@ export function ScheduleSettings({
           daily_time: dailyTime.trim() || null,
           timezone: timeZone.trim() || STORED_ZONE_FALLBACK,
           catch_up: catchUp,
+          start: start.trim() || null,
+          end: end.trim() || null,
         }),
       });
       const body: unknown = await response.json().catch(() => null);
@@ -180,12 +209,17 @@ export function ScheduleSettings({
         {allowConfigure ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <Switch aria-label="Schedule enabled" checked={enabled} onChange={setEnabled} />
+              <Switch aria-label="Schedule enabled" checked={enabled} onChange={onEnabled} />
               <span>Enabled</span>
             </label>
             <div>
               <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <Switch aria-label="Catch-up" checked={catchUp} onChange={setCatchUp} />
+                <Switch
+                  aria-label="Catch-up"
+                  checked={catchUp}
+                  disabled={!enabled}
+                  onChange={setCatchUp}
+                />
                 <span>Catch-up</span>
               </label>
               {catchUpNotes(catchUp)}
@@ -199,6 +233,7 @@ export function ScheduleSettings({
                 aria-label="Cron expression"
                 value={cron}
                 placeholder="0 9 * * 1-5"
+                disabled={!enabled}
                 onChange={(event) => setCron(event.target.value)}
               />
             </div>
@@ -212,7 +247,52 @@ export function ScheduleSettings({
                 value={dailyTime}
                 placeholder="09:00"
                 maxLength={5}
+                disabled={!enabled}
                 onChange={(event) => setDailyTime(event.target.value)}
+              />
+            </div>
+            <div>
+              <label htmlFor="schedule-timezone" style={{ display: "block", marginBottom: 4 }}>
+                Timezone
+              </label>
+              <Select<string>
+                id="schedule-timezone"
+                aria-label="Timezone"
+                style={{ width: "100%" }}
+                value={timeZone}
+                disabled={!enabled}
+                showSearch
+                optionFilterProp="label"
+                options={zones}
+                onChange={setTimeZone}
+              />
+            </div>
+            <div>
+              <label htmlFor="schedule-start" style={{ display: "block", marginBottom: 4 }}>
+                Start
+              </label>
+              <Input
+                id="schedule-start"
+                aria-label="Start"
+                type="datetime-local"
+                step={60}
+                value={start}
+                disabled={!enabled}
+                onChange={(event) => setStart(event.target.value)}
+              />
+            </div>
+            <div>
+              <label htmlFor="schedule-end" style={{ display: "block", marginBottom: 4 }}>
+                End
+              </label>
+              <Input
+                id="schedule-end"
+                aria-label="End"
+                type="datetime-local"
+                step={60}
+                value={end}
+                disabled={!enabled}
+                onChange={(event) => setEnd(event.target.value)}
               />
             </div>
             <div>
@@ -237,6 +317,10 @@ export function ScheduleSettings({
               {readOnlyLine("Daily time", schedule?.daily_time ?? null)}
               <br />
               {readOnlyLine("Timezone", schedule?.timezone ?? null)}
+              <br />
+              {readOnlyLine("Start", schedule?.start ?? null)}
+              <br />
+              {readOnlyLine("End", schedule?.end ?? null)}
             </Typography.Paragraph>
           </>
         )}
@@ -305,8 +389,17 @@ function readSchedule(body: unknown): ScheduleBody | null {
     daily_time: typeof row.daily_time === "string" ? row.daily_time : null,
     timezone: typeof row.timezone === "string" ? row.timezone : null,
     catch_up: row.catch_up,
+    start: typeof row.start === "string" ? row.start : null,
+    end: typeof row.end === "string" ? row.end : null,
     next_run_at: typeof row.next_run_at === "string" ? row.next_run_at : null,
   };
+}
+
+function zoneOptions(current: string): { value: string; label: string }[] {
+  const names = [...timeZones];
+  if (current && !names.includes(current)) names.push(current);
+  names.sort((left, right) => left.localeCompare(right));
+  return names.map((zone) => ({ value: zone, label: zone }));
 }
 
 function explain(body: unknown, status: number): string {
