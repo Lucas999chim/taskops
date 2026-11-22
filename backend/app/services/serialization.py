@@ -14,6 +14,7 @@ from app.models.dag_version import DagVersion
 from app.models.data_source import DataSource
 from app.models.host import Host
 from app.models.http_connection import HttpConnection
+from app.models.smtp_connection import SmtpConnection
 from app.models.run import Run
 from app.services.connection_gate import ConnectionWait
 from app.services.design_lock import HEARTBEAT_SECONDS, LEASE_TTL_SECONDS, ClaimResult, Holding, Watching
@@ -202,6 +203,20 @@ def http_connection_payload(row: HttpConnection) -> dict:
         "base_url": row.base_url,
         "username": row.username,
         "has_password": bool(row.password_ciphertext),
+        **_seat_payload(row.max_concurrency),
+    }
+
+
+def smtp_connection_payload(row: SmtpConnection) -> dict:
+    return {
+        "id": row.id,
+        "name": row.name,
+        "host": row.host,
+        "port": row.port,
+        "security": row.security,
+        "username": row.username,
+        "has_password": bool(row.password_ciphertext),
+        "from_address": row.from_address,
         **_seat_payload(row.max_concurrency),
     }
 

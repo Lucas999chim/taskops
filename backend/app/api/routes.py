@@ -62,6 +62,7 @@ from app.models.dag_version import DagVersion
 from app.models.data_source import DataSource
 from app.models.host import Host
 from app.models.http_connection import HttpConnection
+from app.models.smtp_connection import SmtpConnection
 from app.models.login_whitelist import LoginWhitelistEntry
 from app.models.role_mapping import RoleMapping, RoleName
 from app.models.run import ListKind, Run, RunStatus
@@ -81,6 +82,8 @@ from app.schemas import (
     HostUpdate,
     HttpConnectionCreate,
     HttpConnectionUpdate,
+    SmtpConnectionCreate,
+    SmtpConnectionUpdate,
     AuditPurgeCreate,
     LoginWhitelistCreate,
     RoleMappingCreate,
@@ -94,7 +97,13 @@ from app.services.audit_log import append_audit
 from app.services.audit_purge import delete_audit_rows
 from app.services.clear import clear_run
 from app.services.connection_gate import connection_waits
-from app.services.connection_probe import ProbeTargetMissing, probe_data_source, probe_host, probe_http
+from app.services.connection_probe import (
+    ProbeTargetMissing,
+    probe_data_source,
+    probe_host,
+    probe_http,
+    probe_smtp,
+)
 from app.services.connection_refs import ConnectionKind, referencing_tasks
 from app.services.design_lock import LeaseKey, holding
 from app.services.design_lock import claim as claim_lease
@@ -111,6 +120,7 @@ from app.services.serialization import (
     data_source_payload,
     host_payload,
     http_connection_payload,
+    smtp_connection_payload,
     lease_payload,
     run_list_payload,
     run_payload,
@@ -907,9 +917,112 @@ def _empty_as_none(value: str | None) -> str | None:
     return value
 
 
+@router.post("/smtp-connections", status_code=201)
+def create_smtp_connection(
+    body: SmtpConnectionCreate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    require(request, "write_connections")
+    row = SmtpConnection(
+        name=body.name,
+        host=body.host,
+        port=body.port,
+        security=body.security,
+        username=_empty_as_none(body.username),
+        password_ciphertext=encrypt_secret(body.password) if body.password else None,
+        from_address=body.from_address,
+        max_concurrency=body.max_concurrency,
+    )
+    session.add(row)
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="smtp connection name already exists") from None
+    return smtp_connection_payload(row)
+
+
+@router.get("/smtp-connections")
+def list_smtp_connections(request: Request, session: Session = Depends(get_db)) -> list[dict]:
+    require(request, "read_connections")
+    rows = session.scalars(select(SmtpConnection).order_by(SmtpConnection.id.asc())).all()
+    return [smtp_connection_payload(row) for row in rows]
+
+
+@router.patch("/smtp-connections/{connection_id}")
+def update_smtp_connection(
+    connection_id: int,
+    body: SmtpConnectionUpdate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    require(request, "write_connections")
+    row = session.get(SmtpConnection, connection_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="smtp connection not found")
+    fields = body.model_fields_set
+    if "name" in fields:
+        if body.name is None:
+            raise HTTPException(status_code=422, detail="name is required")
+        row.name = body.name
+    if "host" in fields:
+        if body.host is None:
+            raise HTTPException(status_code=422, detail="host is required")
+        row.host = body.host
+    if "port" in fields:
+        if body.port is None:
+            raise HTTPException(status_code=422, detail="port is required")
+        row.port = body.port
+    if "security" in fields:
+        if body.security is None:
+            raise HTTPException(status_code=422, detail="security is required")
+        row.security = body.security
+    if "username" in fields:
+        row.username = _empty_as_none(body.username)
+    if "password" in fields:
+        row.password_ciphertext = encrypt_secret(body.password) if body.password else None
+    if "from_address" in fields:
+        if body.from_address is None:
+            raise HTTPException(status_code=422, detail="from_address is required")
+        row.from_address = body.from_address
+    if "max_concurrency" in fields:
+        row.max_concurrency = body.max_concurrency
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="smtp connection name already exists") from None
+    return smtp_connection_payload(row)
+
+
+@router.post("/smtp-connections/{connection_id}/test")
+def test_smtp_connection(
+    connection_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    require(request, "write_connections")
+    try:
+        return probe_smtp(session, connection_id)
+    except ProbeTargetMissing as exc:
+        raise HTTPException(status_code=404, detail=exc.detail) from None
+
+
+@router.delete("/smtp-connections/{connection_id}", status_code=204)
+def delete_smtp_connection(
+    connection_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> None:
+    require(request, "write_connections")
+    row = session.get(SmtpConnection, connection_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="smtp connection not found")
+    _delete_connection(session, row, kind="smtp_connection")
+
+
 def _delete_connection(
     session: Session,
-    row: DataSource | Host | HttpConnection,
+    row: DataSource | Host | HttpConnection | SmtpConnection,
     *,
     kind: ConnectionKind,
 ) -> None:

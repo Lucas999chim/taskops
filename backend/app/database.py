@@ -217,6 +217,7 @@ def init_db() -> None:
             _ensure_connection_extra(connection)
             _ensure_connection_max_concurrency(connection)
             _ensure_slot_kind_http(connection)
+            _ensure_slot_kind_smtp(connection)
             _ensure_version_published(connection)
             _ensure_version_archived(connection)
             _ensure_run_debug(connection)
@@ -334,6 +335,72 @@ def _ensure_slot_kind_http(connection: Connection) -> None:
                 CONSTRAINT ck_connection_slots_state CHECK (state IN ('waiting', 'held')),
                 CONSTRAINT ck_connection_slots_kind CHECK (
                     connection_kind IN ('data_source', 'host', 'http_connection')
+                ),
+                UNIQUE (attempt_id),
+                FOREIGN KEY(attempt_id) REFERENCES attempts (id),
+                FOREIGN KEY(run_id) REFERENCES runs (id)
+            )
+            """
+        )
+    )
+    connection.execute(
+        text(
+            """
+            INSERT INTO connection_slots_new (
+                id, attempt_id, run_id, worker_id, connection_kind,
+                connection_id, state, polled_at, created_at
+            )
+            SELECT
+                id, attempt_id, run_id, worker_id, connection_kind,
+                connection_id, state, polled_at, created_at
+            FROM connection_slots
+            """
+        )
+    )
+    connection.execute(text("DROP TABLE connection_slots"))
+    connection.execute(text("ALTER TABLE connection_slots_new RENAME TO connection_slots"))
+    connection.execute(
+        text(
+            "CREATE UNIQUE INDEX uq_connection_slots_one_held_per_run "
+            "ON connection_slots (run_id) WHERE state = 'held'"
+        )
+    )
+    connection.execute(
+        text(
+            "CREATE INDEX ix_connection_slots_target "
+            "ON connection_slots (connection_kind, connection_id, state)"
+        )
+    )
+    connection.execute(
+        text("CREATE INDEX ix_connection_slots_run_id ON connection_slots (run_id)")
+    )
+    connection.execute(text("PRAGMA foreign_keys=ON"))
+
+
+def _ensure_slot_kind_smtp(connection: Connection) -> None:
+    """SQLite will not rewrite a check constraint in place."""
+    row = connection.execute(
+        text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'connection_slots'")
+    ).one_or_none()
+    if row is None or "smtp_connection" in (row[0] or ""):
+        return
+    connection.execute(text("PRAGMA foreign_keys=OFF"))
+    connection.execute(
+        text(
+            """
+            CREATE TABLE connection_slots_new (
+                id INTEGER NOT NULL PRIMARY KEY,
+                attempt_id INTEGER NOT NULL,
+                run_id INTEGER NOT NULL,
+                worker_id VARCHAR(255) NOT NULL,
+                connection_kind VARCHAR(16) NOT NULL,
+                connection_id INTEGER NOT NULL,
+                state VARCHAR(8) NOT NULL,
+                polled_at DATETIME NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
+                CONSTRAINT ck_connection_slots_state CHECK (state IN ('waiting', 'held')),
+                CONSTRAINT ck_connection_slots_kind CHECK (
+                    connection_kind IN ('data_source', 'host', 'http_connection', 'smtp_connection')
                 ),
                 UNIQUE (attempt_id),
                 FOREIGN KEY(attempt_id) REFERENCES attempts (id),

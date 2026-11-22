@@ -1,10 +1,9 @@
-"""Open a SQL connection, an ssh launch, or an HTTP call from a stored credential.
+"""Open a SQL connection, an ssh launch, an HTTP call, or an SMTP session.
 
 The plaintext password or private key exists only inside this module, long
 enough to open the connection or write a temp file. Callers receive a DB-API
-connection or an ``SshLaunch`` and never see the secret. Operators must not
-read ``DataSource`` or ``Host`` credential columns, and must not read
-plaintext off the launch. SQL drivers are sqlite, MySQL, PostgreSQL, and Oracle.
+connection, an ``SshLaunch``, an ``HttpCall``, or an ``SmtpSession`` and never
+see the secret. Operators must not read credential columns.
 """
 
 from __future__ import annotations
@@ -24,6 +23,7 @@ from app.config import get_settings
 from app.models.data_source import DataSource
 from app.models.host import Host
 from app.models.http_connection import HttpConnection
+from app.models.smtp_connection import SmtpConnection
 from app.services.http_call import HttpBaseInvalid, HttpCall, HttpCallError, build_call, require_base_url
 from app.services.sftp_client import HostSftp, open_host_sftp
 from app.services.sftp_session import SftpError
@@ -34,7 +34,15 @@ from app.services.connection_extra import (
     ssh_extra_note,
 )
 from app.services.operators.process_group import Budget, kept_env, rlimit_preexec
+from app.services.mail_address import MailboxInvalid, require_mailbox
 from app.services.secrets import CredentialError, decrypt_secret
+from app.services.smtp_session import (
+    SmtpDeliveryError,
+    SmtpHostInvalid,
+    SmtpSession,
+    open_session,
+    require_smtp_host,
+)
 from app.services.sql_driver import (
     UnsupportedSqlDriver,
     open_network_connection,
@@ -428,6 +436,69 @@ def _load_http(session: Session, ref: str | int) -> HttpConnection | None:
             return by_id
     name = str(ref)
     return session.scalar(select(HttpConnection).where(HttpConnection.name == name).limit(1))
+
+
+class SmtpConnectionNotFound(Exception):
+    def __init__(self, ref: str) -> None:
+        self.ref = ref
+        super().__init__("smtp connection not found")
+
+
+class SmtpAuthIncomplete(Exception):
+    pass
+
+
+def open_smtp(session: Session, ref: str | int) -> SmtpSession:
+    row, username, password, sender = _smtp_material(session, ref)
+    try:
+        return open_session(
+            host=row.host,
+            port=row.port,
+            security=row.security,
+            username=username,
+            password=password,
+            sender=sender,
+        )
+    finally:
+        password = None
+
+
+def find_smtp_connection(session: Session, ref: str | int) -> SmtpConnection | None:
+    return _load_smtp(session, ref)
+
+
+def resolve_smtp_connection(session: Session, ref: str | int) -> str:
+    """Return the from address. Does not open SMTP."""
+    _row, _username, password, sender = _smtp_material(session, ref)
+    password = None
+    return sender
+
+
+def _smtp_material(
+    session: Session,
+    ref: str | int,
+) -> tuple[SmtpConnection, str | None, str | None, str]:
+    row = _load_smtp(session, ref)
+    if row is None:
+        raise SmtpConnectionNotFound(str(ref))
+    require_smtp_host(row.host)
+    sender = require_mailbox(row.from_address)
+    username = _blank_as_none(row.username)
+    password = decrypt_secret(row.password_ciphertext) if row.password_ciphertext else None
+    if password == "":
+        password = None
+    if username is not None and password is None:
+        raise SmtpAuthIncomplete
+    return row, username, password, sender
+
+
+def _load_smtp(session: Session, ref: str | int) -> SmtpConnection | None:
+    if isinstance(ref, int) or (isinstance(ref, str) and ref.isdigit()):
+        by_id = session.get(SmtpConnection, int(ref))
+        if by_id is not None:
+            return by_id
+    name = str(ref)
+    return session.scalar(select(SmtpConnection).where(SmtpConnection.name == name).limit(1))
 
 
 def _blank_as_none(value: str | None) -> str | None:
