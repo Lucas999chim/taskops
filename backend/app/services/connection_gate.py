@@ -16,6 +16,7 @@ from app.models.connection_slot import SLOT_HELD, SLOT_WAITING, ConnectionSlot
 from app.models.data_source import DataSource
 from app.models.host import Host
 from app.models.http_connection import HttpConnection
+from app.models.smtp_connection import SmtpConnection
 from app.models.run import Run, RunStatus
 from app.services.connection_refs import ConnectionKind, GateTarget
 from app.services.lifecycle import utcnow
@@ -214,6 +215,8 @@ def _limit(session: Session, target: GateTarget) -> int:
             row = session.get(Host, target.connection_id)
         case "http_connection":
             row = session.get(HttpConnection, target.connection_id)
+        case "smtp_connection":
+            row = session.get(SmtpConnection, target.connection_id)
         case _ as unexpected:
             _never: Never = unexpected
             raise AssertionError(_never)
@@ -243,6 +246,11 @@ def _target_of(session: Session, row: ConnectionSlot) -> GateTarget | None:
                 connection_id=connection.id,
                 name=connection.name,
             )
+        case "smtp_connection":
+            smtp = session.get(SmtpConnection, row.connection_id)
+            if smtp is None:
+                return None
+            return GateTarget(kind="smtp_connection", connection_id=smtp.id, name=smtp.name)
         case _ as unexpected:
             _never: Never = unexpected
             raise AssertionError(_never)
@@ -255,4 +263,6 @@ def _kind(value: str) -> ConnectionKind:
         return "host"
     if value == "http_connection":
         return "http_connection"
+    if value == "smtp_connection":
+        return "smtp_connection"
     raise AssertionError(value)

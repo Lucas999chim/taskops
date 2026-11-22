@@ -1,4 +1,4 @@
-"""Connectivity checks for a stored data source, host, or HTTP connection.
+"""Connectivity checks for a stored data source, host, HTTP connection, or SMTP connection.
 
 The response is ok plus a short error. Passwords and private keys are not
 included. sqlite, MySQL, PostgreSQL, and Oracle are opened. Any other driver
@@ -17,15 +17,21 @@ from sqlalchemy.orm import Session
 from app.models.data_source import DataSource
 from app.models.host import Host
 from app.models.http_connection import HttpConnection
+from app.models.smtp_connection import SmtpConnection
 from app.services.connection_extra import probe_command_timeout, ssh_connect_timeout
 from app.services.credentials import (
     CredentialError,
     HostCredentialMissing,
     HttpAuthIncomplete,
+    SmtpAuthIncomplete,
+    SmtpConnectionNotFound,
     open_http,
+    open_smtp,
     open_sql_connection,
     open_ssh_launch,
 )
+from app.services.mail_address import MailboxInvalid
+from app.services.smtp_session import SmtpDeliveryError, SmtpHostInvalid
 from app.services.http_call import HttpBaseInvalid, HttpCallError
 from app.services.operators.process_group import Budget
 from app.services.sql_driver import SqlDriverError
@@ -122,6 +128,35 @@ def probe_http(session: Session, connection_id: int) -> dict:
         return {"ok": False, "error": public_error(exc)}
     finally:
         call.close()
+    return {"ok": True}
+
+
+def probe_smtp(session: Session, connection_id: int) -> dict:
+    row = session.get(SmtpConnection, connection_id)
+    if row is None:
+        raise ProbeTargetMissing("smtp connection not found")
+    try:
+        client = open_smtp(session, connection_id)
+    except SmtpAuthIncomplete:
+        return {"ok": False, "error": "username requires a password"}
+    except SmtpConnectionNotFound:
+        return {"ok": False, "error": "smtp connection not found"}
+    except SmtpHostInvalid as exc:
+        return {"ok": False, "error": exc.reason}
+    except MailboxInvalid as exc:
+        return {"ok": False, "error": exc.reason}
+    except CredentialError:
+        return {"ok": False, "error": "credential decrypt failed"}
+    except SmtpDeliveryError as exc:
+        return {"ok": False, "error": exc.reason}
+    except Exception as exc:
+        return {"ok": False, "error": public_error(exc)}
+    try:
+        client.quit()
+    except SmtpDeliveryError as exc:
+        return {"ok": False, "error": exc.reason}
+    except Exception as exc:
+        return {"ok": False, "error": public_error(exc)}
     return {"ok": True}
 
 

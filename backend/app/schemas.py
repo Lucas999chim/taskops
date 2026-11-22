@@ -12,6 +12,8 @@ from app.models.run import CLEAR_CASCADE_DEFAULT
 from app.services.connection_extra import validate_connection_extra
 from app.services.http_call import HttpBaseInvalid, require_base_url
 from app.services.jdbc_url import require_jdbc_url
+from app.services.mail_address import MailboxInvalid, require_mailbox
+from app.services.smtp_session import SmtpHostInvalid, require_smtp_host
 from app.services.sql_driver import normalize_driver_name
 
 
@@ -211,6 +213,66 @@ def _http_base(value: str) -> str:
     try:
         return require_base_url(value)
     except HttpBaseInvalid as exc:
+        raise ValueError(exc.reason) from None
+
+
+class SmtpConnectionCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    host: str = Field(min_length=1, max_length=255)
+    port: int = Field(default=587, ge=1, le=65535)
+    security: Literal["starttls", "ssl", "none"] = "starttls"
+    username: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, max_length=8192)
+    from_address: str = Field(min_length=1, max_length=320)
+    max_concurrency: int | None = Field(default=None, ge=1)
+
+    @field_validator("host")
+    @classmethod
+    def check_host(cls, value: str) -> str:
+        return _smtp_host(value)
+
+    @field_validator("from_address")
+    @classmethod
+    def check_from_address(cls, value: str) -> str:
+        return _smtp_mailbox(value)
+
+
+class SmtpConnectionUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    host: str | None = Field(default=None, min_length=1, max_length=255)
+    port: int | None = Field(default=None, ge=1, le=65535)
+    security: Literal["starttls", "ssl", "none"] | None = None
+    username: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, max_length=8192)
+    from_address: str | None = Field(default=None, min_length=1, max_length=320)
+    max_concurrency: int | None = Field(default=None, ge=1)
+
+    @field_validator("host")
+    @classmethod
+    def check_host(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _smtp_host(value)
+
+    @field_validator("from_address")
+    @classmethod
+    def check_from_address(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _smtp_mailbox(value)
+
+
+def _smtp_host(value: str) -> str:
+    try:
+        return require_smtp_host(value)
+    except SmtpHostInvalid as exc:
+        raise ValueError(exc.reason) from None
+
+
+def _smtp_mailbox(value: str) -> str:
+    try:
+        return require_mailbox(value)
+    except MailboxInvalid as exc:
         raise ValueError(exc.reason) from None
 
 
