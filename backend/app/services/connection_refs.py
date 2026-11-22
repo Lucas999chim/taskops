@@ -1,4 +1,4 @@
-"""Tasks that still name a data source, host, or HTTP connection.
+"""Tasks that still name a data source, host, HTTP connection, or SMTP connection.
 
 Any non-archived version can still be selected for a formal, debug, try, or
 dry run, so it blocks delete. An unpublished debug snapshot is not archived
@@ -15,9 +15,14 @@ from sqlalchemy.orm import Session
 
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
-from app.services.credentials import find_data_source, find_host, find_http_connection
+from app.services.credentials import (
+    find_data_source,
+    find_host,
+    find_http_connection,
+    find_smtp_connection,
+)
 
-ConnectionKind = Literal["data_source", "host", "http_connection"]
+ConnectionKind = Literal["data_source", "host", "http_connection", "smtp_connection"]
 
 
 @dataclass(frozen=True)
@@ -97,6 +102,8 @@ def _reference_keys(kind: ConnectionKind) -> frozenset[str]:
             return frozenset({"host"})
         case "http_connection":
             return frozenset({"http_connection"})
+        case "smtp_connection":
+            return frozenset({"smtp_connection"})
         case _ as unexpected:
             _never: Never = unexpected
             raise AssertionError(_never)
@@ -112,6 +119,8 @@ def _points_at(session: Session, kind: ConnectionKind, row_id: int, ref: object)
             found = find_host(session, ref)
         case "http_connection":
             found = find_http_connection(session, ref)
+        case "smtp_connection":
+            found = find_smtp_connection(session, ref)
         case _ as unexpected:
             _never: Never = unexpected
             raise AssertionError(_never)

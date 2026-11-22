@@ -2,6 +2,7 @@
 
 import { Button, Checkbox, Input, InputNumber, Select, Switch, Typography } from "antd";
 import { useState, type ReactNode } from "react";
+import { HtmlMessageEditor } from "@/components/HtmlMessageEditor";
 import { SourceEditor } from "@/components/SourceEditor";
 import {
   matchingConnection,
@@ -472,6 +473,7 @@ function sourceField(operator: NodeOperator): SourceField | null {
     case "http":
     case "sftp":
     case "sftp_sensor":
+    case "send_email":
       return null;
     default: {
       const unexpected: never = operator;
@@ -581,6 +583,8 @@ function operatorFields(
       return <SftpFields config={config} patch={patch} connections={connections} />;
     case "sftp_sensor":
       return <SensorFields config={config} patch={patch} connections={connections} />;
+    case "send_email":
+      return <EmailFields config={config} patch={patch} connections={connections} />;
     case "bash":
     case "python":
     case "start":
@@ -751,6 +755,73 @@ function HttpFields({
       </Field>
     </>
   );
+}
+
+function EmailFields({
+  config,
+  patch,
+  connections,
+}: {
+  config: OperatorConfig;
+  patch: (partial: OperatorConfig) => void;
+  connections: ConnectionLists;
+}) {
+  return (
+    <>
+      <ResourceSelect
+        label="SMTP connection"
+        saved={config.smtp_connection ?? ""}
+        rows={connections.smtp}
+        failed={connections.smtpFailed}
+        onPick={(id) => patch({ smtp_connection: id })}
+      />
+      <Field label="To">
+        <Input.TextArea
+          value={config.to ?? ""}
+          autoSize={{ minRows: 2, maxRows: 6 }}
+          onChange={(event) => patch({ to: event.target.value })}
+        />
+        <FieldHint>Required. Separate addresses with commas or new lines.</FieldHint>
+      </Field>
+      <Field label="Cc">
+        <Input.TextArea
+          value={config.cc ?? ""}
+          autoSize={{ minRows: 2, maxRows: 4 }}
+          onChange={(event) => patch({ cc: event.target.value })}
+        />
+        <FieldHint>Optional. Separate addresses with commas or new lines.</FieldHint>
+      </Field>
+      <Field label="Bcc">
+        <Input.TextArea
+          value={config.bcc ?? ""}
+          autoSize={{ minRows: 2, maxRows: 4 }}
+          onChange={(event) => patch({ bcc: event.target.value })}
+        />
+        <FieldHint>Optional. Separate addresses with commas or new lines.</FieldHint>
+      </Field>
+      <Field label="Subject">
+        <Input value={config.subject ?? ""} onChange={(event) => patch({ subject: event.target.value })} />
+      </Field>
+      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>Body</span>
+        <HtmlMessageEditor value={config.body_html ?? ""} onChange={(body_html) => patch({ body_html })} />
+      </div>
+      <Field label="Attachments">
+        <Input.TextArea
+          value={config.attachments ?? ""}
+          autoSize={{ minRows: 2, maxRows: 6 }}
+          onChange={(event) => patch({ attachments: event.target.value })}
+        />
+        <FieldHint>
+          One path per line, from the task run directory or an upstream output. This node does not upload files.
+        </FieldHint>
+      </Field>
+    </>
+  );
+}
+
+function FieldHint({ children }: { children: ReactNode }) {
+  return <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>{children}</span>;
 }
 
 function SftpFields({

@@ -18,6 +18,7 @@ export const OPERATORS = [
   "http",
   "sftp",
   "sftp_sensor",
+  "send_email",
 ] as const;
 
 export const BRANCH_OPS = ["==", "!=", ">", ">=", "<", "<="] as const;
@@ -71,6 +72,13 @@ export type OperatorConfig = {
   local_path?: string;
   remote_path?: string;
   match_pattern?: string;
+  smtp_connection?: string;
+  to?: string;
+  cc?: string;
+  bcc?: string;
+  subject?: string;
+  body_html?: string;
+  attachments?: string;
 };
 
 export type DagNode = {
@@ -122,6 +130,8 @@ export function operatorLabel(operator: NodeOperator): string {
       return "SFTP";
     case "sftp_sensor":
       return "SFTP sensor";
+    case "send_email":
+      return "Send email";
     default: {
       const unknown: never = operator;
       return unknown;
@@ -159,6 +169,16 @@ export function defaultConfig(operator: OperatorName): OperatorConfig {
       return { host: "", direction: "put", local_path: "", remote_path: "" };
     case "sftp_sensor":
       return { host: "", remote_path: "", match_pattern: "" };
+    case "send_email":
+      return {
+        smtp_connection: "",
+        to: "",
+        cc: "",
+        bcc: "",
+        subject: "",
+        body_html: "",
+        attachments: "",
+      };
     default: {
       const unknown: never = operator;
       return unknown;
@@ -310,6 +330,26 @@ function hasCycle(definition: DagDefinition): boolean {
   return seen !== nodes.size;
 }
 
+const MAILBOX = /^[^@\s]+@[^@\s]+$/;
+
+export function parseAddressList(value: string): string[] | null {
+  const found: string[] = [];
+  for (const token of value.split(/[,;\n]/)) {
+    const text = token.trim();
+    if (text === "") continue;
+    let mailbox = text;
+    if (text.includes("<") || text.includes(">")) {
+      const start = text.indexOf("<");
+      const end = text.indexOf(">", start + 1);
+      if (start < 0 || end < 0) return null;
+      mailbox = text.slice(start + 1, end).trim();
+    }
+    if (!MAILBOX.test(mailbox)) return null;
+    found.push(mailbox);
+  }
+  return found;
+}
+
 function configError(node: DagNode): string | null {
   if (node.operator === START_OPERATOR) return null;
   const config = node.config;
@@ -347,6 +387,17 @@ function configError(node: DagNode): string | null {
     if (!config.local_path?.trim()) return "sftp requires local_path";
     if (!config.remote_path?.trim()) return "sftp requires remote_path";
   }
+  if (node.operator === "send_email") {
+    if (!config.smtp_connection?.trim()) return "send_email requires smtp_connection";
+    const to = parseAddressList(config.to ?? "");
+    const cc = parseAddressList(config.cc ?? "");
+    const bcc = parseAddressList(config.bcc ?? "");
+    if (to === null || cc === null || bcc === null) return "send_email address is invalid";
+    if (to.length === 0) return "send_email requires to";
+    if ((config.subject ?? "").includes("\n") || (config.subject ?? "").includes("\r")) {
+      return "send_email subject is invalid";
+    }
+  }
   if (node.operator === "sftp_sensor") {
     if (!config.host?.trim()) return "sftp_sensor requires host";
     if (!config.remote_path?.trim()) return "sftp_sensor requires remote_path";
@@ -374,6 +425,7 @@ function configError(node: DagNode): string | null {
     case "http":
     case "sftp":
     case "sftp_sensor":
+    case "send_email":
       break;
     default: {
       const unknown: never = node.operator;
@@ -499,6 +551,15 @@ function readConfig(operator: OperatorName, raw: unknown): OperatorConfig {
   if (typeof source.local_path === "string") config.local_path = source.local_path;
   if (typeof source.remote_path === "string") config.remote_path = source.remote_path;
   if (typeof source.match_pattern === "string") config.match_pattern = source.match_pattern;
+  if (typeof source.smtp_connection === "string" || typeof source.smtp_connection === "number") {
+    config.smtp_connection = String(source.smtp_connection);
+  }
+  if (typeof source.to === "string") config.to = source.to;
+  if (typeof source.cc === "string") config.cc = source.cc;
+  if (typeof source.bcc === "string") config.bcc = source.bcc;
+  if (typeof source.subject === "string") config.subject = source.subject;
+  if (typeof source.body_html === "string") config.body_html = source.body_html;
+  if (typeof source.attachments === "string") config.attachments = source.attachments;
   if (source.env && typeof source.env === "object" && !Array.isArray(source.env)) {
     const env: Record<string, string> = {};
     for (const [key, value] of Object.entries(source.env as Record<string, unknown>)) {
@@ -522,6 +583,7 @@ function compactConfig(operator: NodeOperator, config: OperatorConfig): Operator
     case "http":
     case "sftp":
     case "sftp_sensor":
+    case "send_email":
       break;
     default: {
       const unknown: never = operator;
@@ -569,6 +631,15 @@ function compactConfig(operator: NodeOperator, config: OperatorConfig): Operator
     next.host = config.host ?? "";
     next.remote_path = config.remote_path ?? "";
     next.match_pattern = config.match_pattern ?? "";
+  }
+  if (operator === "send_email") {
+    next.smtp_connection = config.smtp_connection ?? "";
+    next.to = config.to ?? "";
+    next.cc = config.cc ?? "";
+    next.bcc = config.bcc ?? "";
+    next.subject = config.subject ?? "";
+    next.body_html = config.body_html ?? "";
+    next.attachments = config.attachments ?? "";
   }
   if (operator === "branch") {
     const kind = rightKind(config);

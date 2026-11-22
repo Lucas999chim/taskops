@@ -103,15 +103,52 @@ type HttpDraft = {
   maxConcurrency: number | null;
 };
 
-type ConnectionKind = "source" | "host" | "http";
+type SmtpSecurity = "starttls" | "ssl" | "none";
 
-type ConnectionTab = "sources" | "hosts" | "http";
+type SmtpConnectionRow = {
+  id: number;
+  name: string;
+  host: string;
+  port: number;
+  security: SmtpSecurity;
+  username: string | null;
+  has_password: boolean;
+  from_address: string;
+  max_concurrency: number | null;
+  max_concurrency_default: number | null;
+};
+
+type SmtpDraft = {
+  name: string;
+  host: string;
+  port: number | null;
+  security: SmtpSecurity;
+  username: string;
+  password: string;
+  fromAddress: string;
+  maxConcurrency: number | null;
+};
+
+type ConnectionKind = "source" | "host" | "http" | "smtp";
+
+type ConnectionTab = "sources" | "hosts" | "http" | "smtp";
 
 const emptyHttp = (): HttpDraft => ({
   name: "",
   base_url: "",
   username: "",
   password: "",
+  maxConcurrency: null,
+});
+
+const emptySmtp = (): SmtpDraft => ({
+  name: "",
+  host: "",
+  port: 587,
+  security: "starttls",
+  username: "",
+  password: "",
+  fromAddress: "",
   maxConcurrency: null,
 });
 
@@ -133,30 +170,38 @@ export function ConnectionsView() {
   const [sources, setSources] = useState<DataSourceRow[]>([]);
   const [hosts, setHosts] = useState<HostRow[]>([]);
   const [httpConnections, setHttpConnections] = useState<HttpConnectionRow[]>([]);
+  const [smtpConnections, setSmtpConnections] = useState<SmtpConnectionRow[]>([]);
   const [sourceError, setSourceError] = useState<string | null>(null);
   const [hostError, setHostError] = useState<string | null>(null);
   const [httpError, setHttpError] = useState<string | null>(null);
+  const [smtpError, setSmtpError] = useState<string | null>(null);
   const [sourceLoading, setSourceLoading] = useState(true);
   const [hostLoading, setHostLoading] = useState(true);
   const [httpLoading, setHttpLoading] = useState(true);
+  const [smtpLoading, setSmtpLoading] = useState(true);
   const [sourceOpen, setSourceOpen] = useState(false);
   const [hostOpen, setHostOpen] = useState(false);
   const [httpOpen, setHttpOpen] = useState(false);
+  const [smtpOpen, setSmtpOpen] = useState(false);
   const [sourceDraft, setSourceDraft] = useState<SourceDraft>(emptySource);
   const [hostDraft, setHostDraft] = useState<HostDraft>(emptyHost);
   const [httpDraft, setHttpDraft] = useState<HttpDraft>(emptyHttp);
+  const [smtpDraft, setSmtpDraft] = useState<SmtpDraft>(emptySmtp);
   const [savingSource, setSavingSource] = useState(false);
   const [savingHost, setSavingHost] = useState(false);
   const [savingHttp, setSavingHttp] = useState(false);
+  const [savingSmtp, setSavingSmtp] = useState(false);
   const [sourceEditingId, setSourceEditingId] = useState<number | null>(null);
   const [hostEditingId, setHostEditingId] = useState<number | null>(null);
   const [httpEditingId, setHttpEditingId] = useState<number | null>(null);
+  const [smtpEditingId, setSmtpEditingId] = useState<number | null>(null);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [tab, setTab] = useState<ConnectionTab>("sources");
   const seatDefault =
     sources.find((row) => row.max_concurrency_default !== null)?.max_concurrency_default ??
     hosts.find((row) => row.max_concurrency_default !== null)?.max_concurrency_default ??
     httpConnections.find((row) => row.max_concurrency_default !== null)?.max_concurrency_default ??
+    smtpConnections.find((row) => row.max_concurrency_default !== null)?.max_concurrency_default ??
     null;
 
   const loadSources = useCallback(async () => {
@@ -237,15 +282,42 @@ export function ConnectionsView() {
     }
   }, []);
 
+  const loadSmtp = useCallback(async () => {
+    setSmtpLoading(true);
+    setSmtpError(null);
+    try {
+      const response = await apiFetch("/smtp-connections");
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        setSmtpConnections([]);
+        setSmtpError(explain(body, response.status));
+        return;
+      }
+      const rows = parseSmtpConnections(body);
+      if (!rows) {
+        setSmtpConnections([]);
+        setSmtpError("SMTP connection list has an unexpected format");
+        return;
+      }
+      setSmtpConnections(rows);
+    } catch (cause: unknown) {
+      setSmtpConnections([]);
+      setSmtpError(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setSmtpLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!allowed) return;
     const timer = window.setTimeout(() => {
       void loadSources();
       void loadHosts();
       void loadHttp();
+      void loadSmtp();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [allowed, loadHosts, loadHttp, loadSources]);
+  }, [allowed, loadHosts, loadHttp, loadSmtp, loadSources]);
 
   function openSource() {
     setSourceEditingId(null);
@@ -325,6 +397,34 @@ export function ConnectionsView() {
     setHttpDraft(emptyHttp());
     setHttpEditingId(null);
     setHttpOpen(false);
+  }
+
+  function openSmtp() {
+    setSmtpEditingId(null);
+    setSmtpDraft(emptySmtp());
+    setSmtpOpen(true);
+  }
+
+  function openSmtpEdit(row: SmtpConnectionRow) {
+    setSmtpEditingId(row.id);
+    setSmtpDraft({
+      name: row.name,
+      host: row.host,
+      port: row.port,
+      security: row.security,
+      username: row.username ?? "",
+      password: "",
+      fromAddress: row.from_address,
+      maxConcurrency: row.max_concurrency,
+    });
+    setSmtpOpen(true);
+  }
+
+  function closeSmtp() {
+    if (savingSmtp) return;
+    setSmtpDraft(emptySmtp());
+    setSmtpEditingId(null);
+    setSmtpOpen(false);
   }
 
   async function saveSource() {
@@ -514,6 +614,73 @@ export function ConnectionsView() {
     }
   }
 
+  async function saveSmtp() {
+    if (savingSmtp) return;
+    const name = smtpDraft.name.trim();
+    const host = smtpDraft.host.trim();
+    const fromAddress = smtpDraft.fromAddress.trim();
+    if (!name) {
+      message.error("Enter a name");
+      return;
+    }
+    if (!host || /\s/.test(host)) {
+      message.error("Enter a host");
+      return;
+    }
+    if (smtpDraft.port === null || !Number.isInteger(smtpDraft.port) || smtpDraft.port < 1 || smtpDraft.port > 65535) {
+      message.error("Port must be between 1 and 65535");
+      return;
+    }
+    if (!fromAddress || !/^[^@\s]+@[^@\s]+$/.test(fromAddress)) {
+      message.error("Enter a from address");
+      return;
+    }
+    if (!validSeatLimit(smtpDraft.maxConcurrency)) {
+      message.error("Max concurrency must be an integer of at least 1");
+      return;
+    }
+    const editing = smtpEditingId !== null;
+    const username = smtpDraft.username.trim();
+    const payload: Record<string, unknown> = {
+      name,
+      host,
+      port: smtpDraft.port,
+      security: smtpDraft.security,
+      from_address: fromAddress,
+    };
+    if (editing) {
+      payload.username = username || null;
+      payload.max_concurrency = smtpDraft.maxConcurrency;
+    } else {
+      if (smtpDraft.maxConcurrency !== null) payload.max_concurrency = smtpDraft.maxConcurrency;
+      if (username) payload.username = username;
+    }
+    if (smtpDraft.password !== "") payload.password = smtpDraft.password;
+
+    setSavingSmtp(true);
+    try {
+      const response = await apiFetch(editing ? `/smtp-connections/${smtpEditingId}` : "/smtp-connections", {
+        method: editing ? "PATCH" : "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      setSmtpDraft(emptySmtp());
+      setSmtpEditingId(null);
+      setSmtpOpen(false);
+      message.success(editing ? "SMTP connection updated" : "SMTP connection created");
+      await loadSmtp();
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setSavingSmtp(false);
+    }
+  }
+
   function confirmDelete(kind: ConnectionKind, id: number, name: string) {
     const label = connectionLabel(kind);
     modal.confirm({
@@ -536,6 +703,9 @@ export function ConnectionsView() {
         return;
       case "http":
         await loadHttp();
+        return;
+      case "smtp":
+        await loadSmtp();
         return;
       default: {
         const unexpected: never = kind;
@@ -599,6 +769,9 @@ export function ConnectionsView() {
       case "http":
         void loadHttp();
         return;
+      case "smtp":
+        void loadSmtp();
+        return;
       default: {
         const unexpected: never = active;
         return unexpected;
@@ -617,6 +790,9 @@ export function ConnectionsView() {
       case "http":
         openHttp();
         return;
+      case "smtp":
+        openSmtp();
+        return;
       default: {
         const unexpected: never = active;
         return unexpected;
@@ -630,7 +806,7 @@ export function ConnectionsView() {
     <>
       <PageHeader
         title="Connections"
-        description="JDBC data sources, SSH hosts, and HTTP connections. Passwords and private keys are stored when you save a connection and are not shown again. Use Extra for timeout, SSL, and proxy on data sources and hosts."
+        description="JDBC data sources, SSH hosts, HTTP connections, and SMTP connections. Passwords and private keys are stored when you save a connection and are not shown again. Use Extra for timeout, SSL, and proxy on data sources and hosts."
         extra={
           <Space size={12}>
             <Button icon={<ReloadOutlined />} onClick={() => refreshActive(tab)}>
@@ -645,7 +821,7 @@ export function ConnectionsView() {
       <Tabs
         activeKey={tab}
         onChange={(key) => {
-          if (key === "sources" || key === "hosts" || key === "http") setTab(key);
+          if (key === "sources" || key === "hosts" || key === "http" || key === "smtp") setTab(key);
         }}
         items={[
           {
@@ -770,6 +946,50 @@ export function ConnectionsView() {
                               httpError
                                 ? "Use Retry above to load them again."
                                 : "After you create one, reference it by name or id in http."
+                            }
+                          />
+                        }
+                      />
+                    ),
+                  }}
+                />
+              </Panel>
+            ),
+          },
+          {
+            key: "smtp",
+            label: "SMTP",
+            children: (
+              <Panel
+                errorTitle="Could not load SMTP connections"
+                error={smtpError}
+                onRetry={() => void loadSmtp()}
+              >
+                <Table<SmtpConnectionRow>
+                  size="middle"
+                  rowKey="id"
+                  columns={withActions(
+                    smtpColumns,
+                    (row) => openSmtpEdit(row),
+                    (row) => testConnection("smtp", row.id),
+                    (row) => confirmDelete("smtp", row.id, row.name),
+                    testingKey,
+                    "smtp",
+                  )}
+                  dataSource={smtpConnections}
+                  loading={smtpLoading}
+                  pagination={false}
+                  locale={{
+                    emptyText: (
+                      <Empty
+                        image={Empty.PRESENTED_IMAGE_SIMPLE}
+                        description={
+                          <EmptyHint
+                            title={smtpError ? "SMTP connections could not be loaded" : "No SMTP connections yet"}
+                            hint={
+                              smtpError
+                                ? "Use Retry above to load them again."
+                                : "After you create one, reference it by name or id in send email."
                             }
                           />
                         }
@@ -1017,6 +1237,98 @@ export function ConnectionsView() {
         </div>
       </Modal>
       ) : null}
+      {smtpOpen ? (
+      <Modal
+        title={smtpEditingId === null ? "New SMTP connection" : "Edit SMTP connection"}
+        open={smtpOpen}
+        okText={smtpEditingId === null ? "Create" : "Save"}
+        cancelText="Cancel"
+        confirmLoading={savingSmtp}
+        destroyOnHidden
+        width={720}
+        onCancel={closeSmtp}
+        onOk={() => void saveSmtp()}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 12, maxHeight: "70vh", overflowY: "auto" }}>
+          <Field label="Name">
+            <Input
+              autoFocus
+              maxLength={255}
+              value={smtpDraft.name}
+              onChange={(event) => setSmtpDraft((current) => ({ ...current, name: event.target.value }))}
+            />
+          </Field>
+          <Field label="Host">
+            <Input
+              maxLength={255}
+              placeholder="smtp.example.com"
+              value={smtpDraft.host}
+              onChange={(event) => setSmtpDraft((current) => ({ ...current, host: event.target.value }))}
+            />
+          </Field>
+          <Field label="Port">
+            <InputNumber
+              min={1}
+              max={65535}
+              precision={0}
+              style={{ width: "100%" }}
+              value={smtpDraft.port}
+              onChange={(value) =>
+                setSmtpDraft((current) => ({
+                  ...current,
+                  port: typeof value === "number" ? value : null,
+                }))
+              }
+            />
+          </Field>
+          <Field label="Security">
+            <Select<SmtpSecurity>
+              style={{ width: "100%" }}
+              value={smtpDraft.security}
+              options={[
+                { value: "starttls", label: "STARTTLS" },
+                { value: "ssl", label: "SSL/TLS" },
+                { value: "none", label: "None" },
+              ]}
+              onChange={(security) => setSmtpDraft((current) => ({ ...current, security }))}
+            />
+          </Field>
+          <Field label="Username">
+            <Input
+              maxLength={255}
+              value={smtpDraft.username}
+              onChange={(event) => setSmtpDraft((current) => ({ ...current, username: event.target.value }))}
+            />
+          </Field>
+          <Field label="Password">
+            <Input.Password
+              autoComplete="new-password"
+              maxLength={8192}
+              placeholder={
+                smtpEditingId === null
+                  ? "Optional. Not shown again after submit"
+                  : "Leave blank to keep the stored password"
+              }
+              value={smtpDraft.password}
+              onChange={(event) => setSmtpDraft((current) => ({ ...current, password: event.target.value }))}
+            />
+          </Field>
+          <Field label="From">
+            <Input
+              maxLength={320}
+              placeholder="notices@example.com"
+              value={smtpDraft.fromAddress}
+              onChange={(event) => setSmtpDraft((current) => ({ ...current, fromAddress: event.target.value }))}
+            />
+          </Field>
+          <SeatLimitField
+            value={smtpDraft.maxConcurrency}
+            platformDefault={seatDefault}
+            onChange={(maxConcurrency) => setSmtpDraft((current) => ({ ...current, maxConcurrency }))}
+          />
+        </div>
+      </Modal>
+      ) : null}
     </>
   );
 }
@@ -1060,6 +1372,17 @@ const httpColumns: TableColumnsType<HttpConnectionRow> = [
   { title: "Max concurrency", key: "max_concurrency", width: 104, render: (_value, row) => seatLimitLabel(row) },
 ];
 
+const smtpColumns: TableColumnsType<SmtpConnectionRow> = [
+  { title: "Name", dataIndex: "name" },
+  { title: "Host", dataIndex: "host", ellipsis: true },
+  { title: "Port", dataIndex: "port", width: 88 },
+  { title: "Security", dataIndex: "security", width: 110, render: securityLabel },
+  { title: "Username", dataIndex: "username", render: textOrDash },
+  { title: "Password", dataIndex: "has_password", render: secretLabel },
+  { title: "From", dataIndex: "from_address", ellipsis: true },
+  { title: "Max concurrency", key: "max_concurrency", width: 104, render: (_value, row) => seatLimitLabel(row) },
+];
+
 function createLabel(tab: ConnectionTab): string {
   switch (tab) {
     case "sources":
@@ -1068,6 +1391,8 @@ function createLabel(tab: ConnectionTab): string {
       return "New host";
     case "http":
       return "New HTTP connection";
+    case "smtp":
+      return "New SMTP connection";
     default: {
       const unexpected: never = tab;
       return unexpected;
@@ -1133,6 +1458,21 @@ function textOrDash(value: string | null | undefined) {
   return value ? value : "—";
 }
 
+function securityLabel(value: SmtpSecurity) {
+  switch (value) {
+    case "starttls":
+      return "STARTTLS";
+    case "ssl":
+      return "SSL/TLS";
+    case "none":
+      return "None";
+    default: {
+      const unexpected: never = value;
+      return unexpected;
+    }
+  }
+}
+
 function secretLabel(present: boolean) {
   return present ? "Stored" : "Not set";
 }
@@ -1189,6 +1529,8 @@ function connectionPath(kind: ConnectionKind, id: number): string {
       return `/hosts/${id}`;
     case "http":
       return `/http-connections/${id}`;
+    case "smtp":
+      return `/smtp-connections/${id}`;
     default: {
       const unexpected: never = kind;
       return unexpected;
@@ -1204,6 +1546,8 @@ function connectionLabel(kind: ConnectionKind): string {
       return "host";
     case "http":
       return "HTTP connection";
+    case "smtp":
+      return "SMTP connection";
     default: {
       const unexpected: never = kind;
       return unexpected;
@@ -1219,11 +1563,58 @@ function connectionTitle(kind: ConnectionKind): string {
       return "Host";
     case "http":
       return "HTTP connection";
+    case "smtp":
+      return "SMTP connection";
     default: {
       const unexpected: never = kind;
       return unexpected;
     }
   }
+}
+
+function parseSmtpConnections(body: unknown): SmtpConnectionRow[] | null {
+  if (!Array.isArray(body)) return null;
+  const rows: SmtpConnectionRow[] = [];
+  for (const item of body) {
+    const row = readSmtpConnection(item);
+    if (!row) return null;
+    rows.push(row);
+  }
+  return rows;
+}
+
+function readSmtpConnection(item: unknown): SmtpConnectionRow | null {
+  if (!item || typeof item !== "object") return null;
+  const row = item as Record<string, unknown>;
+  const security = smtpSecurity(row.security);
+  if (
+    typeof row.id !== "number" ||
+    typeof row.name !== "string" ||
+    typeof row.host !== "string" ||
+    typeof row.port !== "number" ||
+    security === null ||
+    typeof row.has_password !== "boolean" ||
+    typeof row.from_address !== "string"
+  ) {
+    return null;
+  }
+  return {
+    id: row.id,
+    name: row.name,
+    host: row.host,
+    port: row.port,
+    security,
+    username: optionalString(row.username),
+    has_password: row.has_password,
+    from_address: row.from_address,
+    max_concurrency: optionalCount(row.max_concurrency),
+    max_concurrency_default: optionalCount(row.max_concurrency_default),
+  };
+}
+
+function smtpSecurity(value: unknown): SmtpSecurity | null {
+  if (value === "starttls" || value === "ssl" || value === "none") return value;
+  return null;
 }
 
 function parseHosts(body: unknown): HostRow[] | null {
