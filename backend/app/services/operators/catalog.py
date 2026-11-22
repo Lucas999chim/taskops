@@ -11,6 +11,7 @@ from app.services.operators.binding import (
     HostSeat,
     HttpSeat,
     Operator,
+    SmtpSeat,
 )
 from app.services.operators.branch import check as check_branch
 from app.services.operators.branch import execute as execute_branch
@@ -23,6 +24,8 @@ from app.services.operators.sql_execute import check as check_sql_execute
 from app.services.operators.sql_execute import execute as execute_sql_execute
 from app.services.operators.sql_export import check as check_sql_export
 from app.services.operators.sql_export import execute as execute_sql_export
+from app.services.operators.send_email import check as check_send_email
+from app.services.operators.send_email import execute as execute_send_email
 from app.services.operators.sftp import check as check_sftp
 from app.services.operators.sftp import execute as execute_sftp
 from app.services.operators.sftp_sensor import check as check_sftp_sensor
@@ -58,6 +61,14 @@ _SFTP = (
 _SENSOR = (
     ExpandSite(("remote_path",), "plain"),
     ExpandSite(("match_pattern",), "plain"),
+)
+_EMAIL = (
+    ExpandSite(("to",), "plain"),
+    ExpandSite(("cc",), "plain"),
+    ExpandSite(("bcc",), "plain"),
+    ExpandSite(("subject",), "plain"),
+    ExpandSite(("body_html",), "plain"),
+    ExpandSite(("attachments",), "plain"),
 )
 
 BINDINGS: dict[str, Operator] = {
@@ -130,6 +141,13 @@ BINDINGS: dict[str, Operator] = {
         seat=None,
         check=check_branch,
         run=execute_branch,
+    ),
+    "send_email": Operator(
+        id="send_email",
+        expand=_EMAIL,
+        seat=SmtpSeat(),
+        check=check_send_email,
+        run=execute_send_email,
     ),
 }
 

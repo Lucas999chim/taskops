@@ -11,6 +11,7 @@ from app.models.data_source import DataSource
 from app.models.design_lock import DesignLock
 from app.models.host import Host
 from app.models.http_connection import HttpConnection
+from app.models.smtp_connection import SmtpConnection
 from app.models.local_admin import LocalAdmin
 from app.models.login_whitelist import LoginWhitelistEntry
 from app.models.role_mapping import RoleMapping, RoleName
@@ -45,6 +46,7 @@ __all__ = [
     "AuthSession",
     "Host",
     "HttpConnection",
+    "SmtpConnection",
     "LocalAdmin",
     "LoginWhitelistEntry",
     "RoleMapping",

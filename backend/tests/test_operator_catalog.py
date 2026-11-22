@@ -14,7 +14,9 @@ _BANNED = (
     "app.services.secrets",
     "app.services.http_call",
     "app.services.sftp_session",
+    "app.services.smtp_session",
     "httpx",
+    "smtplib",
 )
 _EXPAND = {
     "bash": ((("command",), "command"),),
@@ -43,6 +45,14 @@ _EXPAND = {
     "sftp_sensor": (
         (("remote_path",), "plain"),
         (("match_pattern",), "plain"),
+    ),
+    "send_email": (
+        (("to",), "plain"),
+        (("cc",), "plain"),
+        (("bcc",), "plain"),
+        (("subject",), "plain"),
+        (("body_html",), "plain"),
+        (("attachments",), "plain"),
     ),
 }
 
