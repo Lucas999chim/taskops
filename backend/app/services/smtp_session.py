@@ -1,5 +1,3 @@
-"""Open an SMTP session. Operators do not import this module."""
-
 from __future__ import annotations
 
 import smtplib
