@@ -573,6 +573,10 @@ def _ensure_dag_schedule(connection: Connection) -> None:
                 "ALTER TABLE dags ADD COLUMN schedule_catch_up BOOLEAN NOT NULL DEFAULT 1"
             )
         )
+    if "schedule_start" not in columns:
+        connection.execute(text("ALTER TABLE dags ADD COLUMN schedule_start VARCHAR(16)"))
+    if "schedule_end" not in columns:
+        connection.execute(text("ALTER TABLE dags ADD COLUMN schedule_end VARCHAR(16)"))
 
 
 def _ensure_run_scheduled(connection: Connection) -> None:
