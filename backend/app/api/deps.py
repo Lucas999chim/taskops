@@ -45,6 +45,13 @@ def require_any(request: Request, *capabilities: str) -> Actor:
     raise HTTPException(status_code=403, detail="forbidden")
 
 
+def current_actor(request: Request) -> Actor:
+    actor = getattr(request.state, "actor", None)
+    if not isinstance(actor, Actor):
+        raise HTTPException(status_code=401, detail="not authenticated")
+    return actor
+
+
 def forbid_unpublished(actor: Actor, published: bool) -> None:
     if published or sees_unpublished(actor.role):
         return
@@ -52,12 +59,20 @@ def forbid_unpublished(actor: Actor, published: bool) -> None:
 
 
 def forbid_run_read(actor: Actor, run: Run) -> None:
+    if actor.service_account_id is not None:
+        if run.triggered_by == actor.username:
+            return
+        raise HTTPException(status_code=403, detail="forbidden")
     if sees_all_runs(actor.role) or run.triggered_by == actor.username or bool(run.scheduled):
         return
     raise HTTPException(status_code=403, detail="forbidden")
 
 
 def forbid_run_mutate(actor: Actor, run: Run) -> None:
+    if actor.service_account_id is not None:
+        if run.triggered_by == actor.username:
+            return
+        raise HTTPException(status_code=403, detail="forbidden")
     if can_mutate_run(actor.role, actor.username, run.triggered_by):
         return
     raise HTTPException(status_code=403, detail="forbidden")

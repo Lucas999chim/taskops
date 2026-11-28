@@ -30,13 +30,11 @@ from app.errors import (
     ScheduleRejected,
 )
 from app.models.dag import Dag
-from app.models.dag_version import DagVersion
 from app.models.schedule_fire import ScheduleFire
 from app.services.audit_log import SCHEDULE_UPDATED, TRIGGER_REJECTED, append_audit
 from app.services.cronexpr import CronError, CompiledCron, compile_cron, date_matches, normalize_cron
-from app.services.graph import is_empty_graph
 from app.services.lifecycle import utcnow
-from app.services.trigger import trigger_locked_run
+from app.services.trigger import is_formally_published, trigger_locked_run
 
 logger = logging.getLogger("task_orchestrator.schedule")
 
@@ -404,14 +402,7 @@ def tick_schedules(now: datetime | None = None) -> dict:
 
 
 def is_published_dag(session: Session, dag_id: int) -> bool:
-    rows = session.scalars(
-        select(DagVersion).where(
-            DagVersion.dag_id == dag_id,
-            DagVersion.published.is_(True),
-            DagVersion.archived.is_(False),
-        )
-    ).all()
-    return any(not is_empty_graph(row.definition) for row in rows)
+    return is_formally_published(session, dag_id)
 
 
 def _tick_dag(session: Session, dag: Dag, moment: datetime) -> list[int]:

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.schemas import LoginCreate
+from app.schemas import LoginCreate, TokenExchange
 from app.services.auth import (
     LoginDenial,
     LoginDenied,
@@ -15,8 +15,39 @@ from app.services.auth import (
     issue_session,
     revoke_token,
 )
+from app.services.service_accounts import (
+    ServiceAccountRejected,
+    exchange_client_credentials,
+    permission_tasks,
+)
 
 router = APIRouter()
+
+
+@router.post(
+    "/auth/token",
+    summary="Exchange a client id and client secret for an access token",
+)
+def exchange_token(body: TokenExchange, session: Session = Depends(get_db)) -> dict:
+    """Exchange service account credentials for a bearer token that lasts one hour."""
+    try:
+        return exchange_client_credentials(session, body.client_id, body.client_secret)
+    except ServiceAccountRejected as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
+
+
+@router.get(
+    "/auth/permissions",
+    summary="List published tasks granted to this service account",
+)
+def permissions(request: Request, session: Session = Depends(get_db)) -> dict:
+    """Return the formally published tasks this service account is allowed to run."""
+    actor = actor_for_token(session, _bearer(request) or "")
+    if actor is None:
+        raise HTTPException(status_code=401, detail="not authenticated")
+    if actor.service_account_id is None:
+        raise HTTPException(status_code=403, detail="forbidden")
+    return {"tasks": permission_tasks(session, actor.service_account_id)}
 
 
 @router.post("/auth/login")
