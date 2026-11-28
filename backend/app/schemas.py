@@ -286,6 +286,40 @@ class LoginCreate(BaseModel):
     password: str = Field(min_length=1, max_length=1024)
 
 
+class TokenExchange(BaseModel):
+    client_id: str
+    client_secret: str
+
+
+class ServiceAccountCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    dag_ids: list[int] = Field(default_factory=list)
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("name is required")
+        return stripped
+
+
+class ServiceAccountUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    enabled: bool | None = None
+    dag_ids: list[int] | None = None
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("name is required")
+        return stripped
+
+
 class LoginWhitelistCreate(BaseModel):
     username: Username
 

@@ -393,6 +393,18 @@ def _trigger_locked(
     )
 
 
+def is_formally_published(session: Session, dag_id: int) -> bool:
+    """True when the task has a published, unarchived, non-empty version."""
+    rows = session.scalars(
+        select(DagVersion).where(
+            DagVersion.dag_id == dag_id,
+            DagVersion.published.is_(True),
+            DagVersion.archived.is_(False),
+        )
+    ).all()
+    return any(not is_empty_graph(row.definition) for row in rows)
+
+
 def resolve_run_version(
     session: Session,
     dag_id: int,
