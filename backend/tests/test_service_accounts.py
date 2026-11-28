@@ -1,5 +1,3 @@
-"""Service accounts exchange a client secret for the existing run API."""
-
 from __future__ import annotations
 
 from app.database import get_session_factory
