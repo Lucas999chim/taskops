@@ -90,6 +90,8 @@ class ScheduleWrite(BaseModel):
     daily_time: str | None = Field(default=None, max_length=8)
     timezone: str | None = Field(default=None, max_length=64)
     catch_up: bool = True
+    start: str | None = Field(default=None, max_length=32)
+    end: str | None = Field(default=None, max_length=32)
 
 
 class TriggerCreate(BaseModel):

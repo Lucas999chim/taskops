@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
@@ -124,6 +127,18 @@ def test_unpublished_task_cannot_save_a_schedule(client):
     )
 
 
+def test_timezone_menu_names_match_the_api():
+    path = Path(__file__).resolve().parents[2] / "frontend" / "lib" / "ianaTimeZones.json"
+    names = json.loads(path.read_text())
+    assert "Asia/Macau" in names
+    assert "UTC" in names
+    assert "localtime" not in {name.casefold() for name in names}
+    assert "Asia/Calcutta" not in names
+    assert "Europe/Kiev" not in names
+    for name in names:
+        ZoneInfo(name)
+
+
 def test_schedule_rejects_invalid_cron_timezone_and_time(client):
     dag_id = _publish(client, "checked")
     cron = _save(client, dag_id, {"enabled": True, "cron": "60 * * * *", "timezone": "UTC"})
@@ -192,8 +207,8 @@ def test_put_omits_macau_preview_and_get_lists_macau_times(client, monkeypatch):
     assert seen.status_code == 200, seen.text
     assert seen.json()["macau_preview"] == {
         "runs": [
-            "2026-10-15 17:00 Asia/Macau",
-            "2026-10-15 17:30 Asia/Macau",
+            "2026-10-15 09:00 UTC",
+            "2026-10-15 09:30 UTC",
         ],
         "more": False,
     }
@@ -489,11 +504,21 @@ def test_legacy_tables_gain_schedule_columns(tmp_path, monkeypatch):
             caught_up = connection.execute(
                 text("SELECT schedule_catch_up FROM dags WHERE name = 'old'")
             ).scalar_one()
+            legacy_start = connection.execute(
+                text("SELECT schedule_start FROM dags WHERE name = 'old'")
+            ).scalar_one()
+            legacy_end = connection.execute(
+                text("SELECT schedule_end FROM dags WHERE name = 'old'")
+            ).scalar_one()
         assert "schedule_enabled" in dag_columns
         assert "schedule_catch_up" in dag_columns
         assert caught_up == 1
         assert "schedule_cron" in dag_columns
         assert "schedule_timezone" in dag_columns
+        assert "schedule_start" in dag_columns
+        assert "schedule_end" in dag_columns
+        assert legacy_start is None
+        assert legacy_end is None
         assert "scheduled" in run_columns
         assert "schedule_fire_key" in run_columns
         assert "schedule_fires" in tables
@@ -522,6 +547,8 @@ def test_omitted_catch_up_reads_back_on(client, monkeypatch):
     seen = client.get(f"/dags/{dag_id}/schedule")
     assert seen.status_code == 200, seen.text
     assert seen.json()["catch_up"] is True
+    assert seen.json()["start"] is None
+    assert seen.json()["end"] is None
     audits = client.get("/audits?limit=200").json()["items"]
     updated = next(row for row in audits if row["action"] == "schedule_updated")
     assert updated["detail"] == {
@@ -530,6 +557,8 @@ def test_omitted_catch_up_reads_back_on(client, monkeypatch):
         "daily_time": "09:00",
         "timezone": "UTC",
         "catch_up": True,
+        "start": None,
+        "end": None,
     }
     rejected = _save(
         client,
@@ -898,6 +927,330 @@ def test_catch_up_on_opens_one_run_per_missed_hour_up_to_concurrency(client, mon
         datetime(2026, 10, 15, 10, 0, 0),
         datetime(2026, 10, 15, 11, 0, 0),
     ]
+
+
+def test_equal_bounds_fire_that_minute_only(client, monkeypatch):
+    clock = _clock(monkeypatch, datetime(2026, 10, 15, 8, 0, 0))
+    dag_id = _publish(client, "bound-equal")
+    saved = _save(
+        client,
+        dag_id,
+        {
+            "enabled": True,
+            "daily_time": "09:00",
+            "timezone": "UTC",
+            "start": "2026-10-15T09:00",
+            "end": "2026-10-15T09:00",
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["start"] == "2026-10-15T09:00"
+    assert saved.json()["end"] == "2026-10-15T09:00"
+    clock["now"] = datetime(2026, 10, 15, 8, 59, 5)
+    early = client.post("/scheduler/tick")
+    assert early.status_code == 200, early.text
+    assert early.json()["created_run_ids"] == []
+    clock["now"] = datetime(2026, 10, 15, 9, 0, 5)
+    fired = client.post("/scheduler/tick")
+    assert fired.status_code == 200, fired.text
+    assert len(fired.json()["created_run_ids"]) == 1
+    assert client.get(f"/dags/{dag_id}/runs").json()["total"] == 1
+
+
+def test_start_and_end_exclude_the_daily_minute(client, monkeypatch):
+    clock = _clock(monkeypatch, datetime(2026, 10, 15, 8, 0, 0))
+    ended = _publish(client, "end-excludes")
+    saved = _save(
+        client,
+        ended,
+        {
+            "enabled": True,
+            "daily_time": "09:00",
+            "timezone": "UTC",
+            "end": "2026-10-15T08:59",
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    clock["now"] = datetime(2026, 10, 15, 9, 0, 5)
+    missed = client.post("/scheduler/tick")
+    assert missed.status_code == 200, missed.text
+    assert missed.json()["created_run_ids"] == []
+
+    clock["now"] = datetime(2026, 10, 15, 8, 0, 0)
+    started = _publish(client, "start-excludes")
+    saved = _save(
+        client,
+        started,
+        {
+            "enabled": True,
+            "daily_time": "09:00",
+            "timezone": "UTC",
+            "start": "2026-10-15T09:01",
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    clock["now"] = datetime(2026, 10, 15, 9, 0, 5)
+    missed = client.post("/scheduler/tick")
+    assert missed.status_code == 200, missed.text
+    assert missed.json()["created_run_ids"] == []
+    assert client.get(f"/dags/{ended}/runs").json()["total"] == 0
+    assert client.get(f"/dags/{started}/runs").json()["total"] == 0
+
+
+def test_end_earlier_than_start_leaves_the_schedule(client, monkeypatch):
+    _clock(monkeypatch, datetime(2026, 10, 15, 8, 0, 0))
+    dag_id = _publish(client, "bound-order")
+    saved = _save(
+        client,
+        dag_id,
+        {"enabled": True, "daily_time": "09:00", "timezone": "UTC"},
+    )
+    assert saved.status_code == 200, saved.text
+    before = client.get(f"/dags/{dag_id}/schedule")
+    assert before.status_code == 200, before.text
+    refused = _save(
+        client,
+        dag_id,
+        {
+            "enabled": True,
+            "daily_time": "09:00",
+            "timezone": "UTC",
+            "start": "2026-10-15T10:00",
+            "end": "2026-10-15T09:00",
+        },
+    )
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == "End is earlier than Start."
+    after = client.get(f"/dags/{dag_id}/schedule")
+    assert after.status_code == 200, after.text
+    assert after.json() == before.json()
+
+
+def test_enabling_with_start_does_not_queue_the_morning_fire(client, monkeypatch):
+    _clock(monkeypatch, datetime(2026, 10, 15, 11, 30, 0))
+    for catch_up, name in ((True, "bound-late-on"), (False, "bound-late-off")):
+        dag_id = _publish(client, name)
+        saved = _save(
+            client,
+            dag_id,
+            {
+                "enabled": True,
+                "daily_time": "09:00",
+                "timezone": "UTC",
+                "catch_up": catch_up,
+                "start": "2026-10-15T09:00",
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        fired = client.post("/scheduler/tick")
+        assert fired.status_code == 200, fired.text
+        assert fired.json()["created_run_ids"] == []
+        history = client.get(f"/dags/{dag_id}/runs")
+        assert history.status_code == 200, history.text
+        assert history.json()["total"] == 0
+        assert _fire_rows(dag_id) == []
+
+
+def test_catch_up_keeps_fires_inside_start_and_end(client, monkeypatch):
+    moment = datetime(2026, 10, 15, 11, 0, 5)
+    _clock(monkeypatch, moment)
+    dag_id = _publish(client, "bounded-hours", concurrency=3)
+    saved = _save(
+        client,
+        dag_id,
+        {
+            "enabled": True,
+            "cron": "0 * * * *",
+            "timezone": "UTC",
+            "catch_up": True,
+            "start": "2026-10-15T08:00",
+            "end": "2026-10-15T10:00",
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    _rewind(dag_id, datetime(2026, 10, 15, 6, 0, 0))
+    fired = client.post("/scheduler/tick")
+    assert fired.status_code == 200, fired.text
+    assert len(fired.json()["created_run_ids"]) == 3
+    scheduled = [row["scheduled_for"] for row in _fire_rows(dag_id)]
+    assert scheduled == [
+        datetime(2026, 10, 15, 8, 0, 0),
+        datetime(2026, 10, 15, 9, 0, 0),
+        datetime(2026, 10, 15, 10, 0, 0),
+    ]
+    assert datetime(2026, 10, 15, 7, 0, 0) not in scheduled
+    assert datetime(2026, 10, 15, 11, 0, 0) not in scheduled
+
+
+def test_preview_label_uses_the_schedule_timezone(client, monkeypatch):
+    _clock(monkeypatch, datetime(2026, 10, 14, 23, 0, 0))
+    dag_id = _publish(client, "tokyo-preview")
+    saved = _save(
+        client,
+        dag_id,
+        {"enabled": True, "daily_time": "09:00", "timezone": "Asia/Tokyo"},
+    )
+    assert saved.status_code == 200, saved.text
+    seen = client.get(f"/dags/{dag_id}/schedule")
+    assert seen.status_code == 200, seen.text
+    label = seen.json()["macau_preview"]["runs"][0]
+    assert "Asia/Tokyo" in label
+    assert "Asia/Macau" not in label
+    assert label == "2026-10-15 09:00 Asia/Tokyo"
+
+
+def test_dst_gap_bound_is_rejected_and_a_fold_is_kept(client):
+    dag_id = _publish(client, "gap-bound")
+    gap = _save(
+        client,
+        dag_id,
+        {
+            "enabled": True,
+            "daily_time": "09:00",
+            "timezone": "America/New_York",
+            "start": "2026-03-08T02:30",
+        },
+    )
+    assert gap.status_code == 400
+    assert gap.json()["detail"] == "Start is not a real local time in this timezone."
+    end_gap = _save(
+        client,
+        dag_id,
+        {
+            "enabled": True,
+            "daily_time": "09:00",
+            "timezone": "America/New_York",
+            "end": "2026-03-08T02:30",
+        },
+    )
+    assert end_gap.status_code == 400
+    assert end_gap.json()["detail"] == "End is not a real local time in this timezone."
+    stored = client.get(f"/dags/{dag_id}/schedule")
+    assert stored.status_code == 200, stored.text
+    assert stored.json()["enabled"] is False
+    assert stored.json()["start"] is None
+    assert stored.json()["end"] is None
+    folded = _save(
+        client,
+        dag_id,
+        {
+            "enabled": True,
+            "daily_time": "09:00",
+            "timezone": "America/New_York",
+            "start": "2026-11-01T01:30",
+        },
+    )
+    assert folded.status_code == 200, folded.text
+    assert folded.json()["start"] == "2026-11-01T01:30"
+
+
+def test_bound_text_normalizes_seconds_and_rejects_a_bad_shape(client):
+    dag_id = _publish(client, "bound-text")
+    saved = _save(
+        client,
+        dag_id,
+        {
+            "enabled": True,
+            "daily_time": "09:00",
+            "timezone": "UTC",
+            "start": "2026-10-15T08:00:45",
+            "end": "  2026-10-15T18:00:01  ",
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["start"] == "2026-10-15T08:00"
+    assert saved.json()["end"] == "2026-10-15T18:00"
+    seen = client.get(f"/dags/{dag_id}/schedule")
+    assert seen.json()["start"] == "2026-10-15T08:00"
+    assert seen.json()["end"] == "2026-10-15T18:00"
+    impossible = _save(
+        client,
+        dag_id,
+        {
+            "enabled": True,
+            "daily_time": "09:00",
+            "timezone": "UTC",
+            "start": "2026-02-30T09:00",
+        },
+    )
+    assert impossible.status_code == 400
+    assert impossible.json()["detail"] == "Start must be YYYY-MM-DDTHH:mm."
+    zulu = _save(
+        client,
+        dag_id,
+        {
+            "enabled": True,
+            "daily_time": "09:00",
+            "timezone": "UTC",
+            "end": "2026-10-15T09:00Z",
+        },
+    )
+    assert zulu.status_code == 400
+    assert zulu.json()["detail"] == "End must be YYYY-MM-DDTHH:mm."
+    offset = _save(
+        client,
+        dag_id,
+        {
+            "enabled": True,
+            "daily_time": "09:00",
+            "timezone": "UTC",
+            "start": "2026-10-15T09:00:00+00:00",
+        },
+    )
+    assert offset.status_code == 400
+    assert offset.json()["detail"] == "Start must be YYYY-MM-DDTHH:mm."
+    needs_zone = _save(client, dag_id, {"enabled": False, "start": "2026-10-15T09:00"})
+    assert needs_zone.status_code == 400
+    assert needs_zone.json()["detail"] == "Start and End need a timezone."
+    enabled_bound = _save(client, dag_id, {"enabled": True, "end": "2026-10-15T09:00"})
+    assert enabled_bound.status_code == 400
+    assert enabled_bound.json()["detail"] == "Start and End need a timezone."
+    with_cron = _save(
+        client,
+        dag_id,
+        {"enabled": False, "cron": "0 9 * * *", "start": "2026-10-15T09:00"},
+    )
+    assert with_cron.status_code == 400
+    assert with_cron.json()["detail"] == "A cron expression or daily time needs a timezone."
+    unchanged = client.get(f"/dags/{dag_id}/schedule")
+    assert unchanged.json()["start"] == "2026-10-15T08:00"
+    assert unchanged.json()["end"] == "2026-10-15T18:00"
+
+
+def test_changing_start_resets_the_cursor_and_catch_up_keeps_it(client, monkeypatch):
+    clock = _clock(monkeypatch, datetime(2026, 10, 15, 8, 0, 0))
+    dag_id, held_id = _plant_blocked_fire(client, clock, "start-cursor")
+    cursor = _cursor_at(dag_id)
+    assert cursor == datetime(2026, 10, 15, 8, 0, 0)
+    fires = _fire_rows(dag_id)
+    later = datetime(2026, 10, 15, 9, 30, 0)
+    clock["now"] = later
+    toggled = _save(
+        client,
+        dag_id,
+        {"enabled": True, "daily_time": "09:00", "timezone": "UTC", "catch_up": False},
+    )
+    assert toggled.status_code == 200, toggled.text
+    assert _cursor_at(dag_id) == cursor
+    assert _fire_rows(dag_id) == fires
+    changed = _save(
+        client,
+        dag_id,
+        {
+            "enabled": True,
+            "daily_time": "09:00",
+            "timezone": "UTC",
+            "catch_up": False,
+            "start": "2026-10-15T09:00",
+        },
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["start"] == "2026-10-15T09:00"
+    assert _cursor_at(dag_id) == later
+    assert _fire_rows(dag_id) == []
+    holder = client.get(f"/runs/{held_id}")
+    assert holder.status_code == 200, holder.text
+    assert holder.json()["status"] == "queued"
 
 
 def _plant_blocked_fire(client, clock, name: str) -> tuple[int, int]:

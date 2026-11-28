@@ -234,6 +234,8 @@ def put_dag_schedule(dag_id: int, body: ScheduleWrite, request: Request) -> dict
             daily_time=body.daily_time,
             timezone_name=body.timezone,
             catch_up=body.catch_up,
+            start=body.start,
+            end=body.end,
         )
     except DagNotFound:
         raise HTTPException(status_code=404, detail="dag not found") from None
@@ -261,6 +263,8 @@ def validate_dag_schedule(
             daily_time=body.daily_time,
             timezone_name=body.timezone,
             catch_up=body.catch_up,
+            start=body.start,
+            end=body.end,
         )
     except ScheduleRejected as exc:
         raise HTTPException(status_code=400, detail=exc.detail) from None
