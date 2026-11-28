@@ -394,7 +394,6 @@ def _trigger_locked(
 
 
 def is_formally_published(session: Session, dag_id: int) -> bool:
-    """True when the task has a published, unarchived, non-empty version."""
     rows = session.scalars(
         select(DagVersion).where(
             DagVersion.dag_id == dag_id,
