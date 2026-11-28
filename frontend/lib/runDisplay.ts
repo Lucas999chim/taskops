@@ -44,12 +44,12 @@ export function kindLabel(kind: DisplayKind): string | null {
 
 export const MACAU_ZONE = "Asia/Macau";
 
-export function formatInMacau(value: string | null | undefined): string {
+export function formatInZone(value: string | null | undefined, zone: string): string {
   if (!value) return "—";
   const date = parseUtc(value);
   if (date === null) return "—";
   const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: MACAU_ZONE,
+    timeZone: zone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -60,7 +60,11 @@ export function formatInMacau(value: string | null | undefined): string {
   }).formatToParts(date);
   const pick = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
   const hour = pick("hour") === "24" ? "00" : pick("hour");
-  return `${pick("year")}-${pick("month")}-${pick("day")} ${hour}:${pick("minute")}:${pick("second")} ${MACAU_ZONE}`;
+  return `${pick("year")}-${pick("month")}-${pick("day")} ${hour}:${pick("minute")}:${pick("second")} ${zone}`;
+}
+
+export function formatInMacau(value: string | null | undefined): string {
+  return formatInZone(value, MACAU_ZONE);
 }
 
 export function macauWallToIso(text: string): string | null {
