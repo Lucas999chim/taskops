@@ -5,7 +5,7 @@ import { HealthProbe } from "@/components/HealthProbe";
 import { useSession } from "@/components/SessionGate";
 import { apiFetch } from "@/lib/api";
 import type { RoleName } from "@/lib/session";
-import { App, Button, Input, Popconfirm, Select, Space, Table, Typography } from "antd";
+import { App, Button, Input, Popconfirm, Select, Space, Switch, Table, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
@@ -86,9 +86,15 @@ export function AdminView() {
           against the login whitelist.
         </Typography.Paragraph>
       </Section>
+      <Section title="Service accounts">
+        <ServiceAccounts />
+      </Section>
       <Section title="API">
         <div style={{ padding: 16 }}>
           <HealthProbe />
+          <Typography.Paragraph style={{ margin: "12px 0 0" }}>
+            <a href="/api-docs">Integration API reference</a>
+          </Typography.Paragraph>
         </div>
       </Section>
     </>
@@ -413,6 +419,364 @@ function LoginWhitelist() {
       />
     </div>
   );
+}
+
+type PublishedTask = { id: number; name: string };
+type ServiceSecret = { id: number; created_at: string; revoked_at: string | null };
+type ServiceTask = { id: number; name: string };
+type ServiceAccountRow = {
+  id: number;
+  name: string;
+  client_id: string;
+  enabled: boolean;
+  tasks: ServiceTask[];
+  secrets: ServiceSecret[];
+};
+type RevealedSecret = { clientId: string; clientSecret: string };
+
+function ServiceAccounts() {
+  const { message } = App.useApp();
+  const [rows, setRows] = useState<ServiceAccountRow[]>([]);
+  const [tasks, setTasks] = useState<PublishedTask[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [name, setName] = useState("");
+  const [dagIds, setDagIds] = useState<number[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [revealed, setRevealed] = useState<RevealedSecret | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [accountResponse, dagResponse] = await Promise.all([
+        apiFetch("/service-accounts"),
+        apiFetch("/dags"),
+      ]);
+      const accountBody: unknown = await accountResponse.json().catch(() => null);
+      const dagBody: unknown = await dagResponse.json().catch(() => null);
+      if (!accountResponse.ok || !Array.isArray(accountBody)) {
+        setRows([]);
+        setError(explain(accountBody, accountResponse.status));
+        return;
+      }
+      setRows(accountBody.flatMap(readAccount));
+      setTasks(Array.isArray(dagBody) ? dagBody.flatMap(readPublishedTask) : []);
+    } catch (cause: unknown) {
+      setRows([]);
+      setError(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void load();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [load]);
+
+  async function createAccount() {
+    const accountName = name.trim();
+    if (!accountName) {
+      message.error("Enter a service account name");
+      return;
+    }
+    setSaving(true);
+    try {
+      const response = await apiFetch("/service-accounts", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: accountName, dag_ids: dagIds }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(
+          response.status === 409 ? "A service account with this name already exists" : explain(body, response.status),
+        );
+        return;
+      }
+      const secret = readRevealed(body);
+      if (secret) setRevealed(secret);
+      setName("");
+      setDagIds([]);
+      message.success("Service account created");
+      await load();
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function setEnabled(row: ServiceAccountRow, enabled: boolean) {
+    try {
+      const response = await apiFetch(`/service-accounts/${row.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      await load();
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    }
+  }
+
+  async function addSecret(row: ServiceAccountRow) {
+    try {
+      const response = await apiFetch(`/service-accounts/${row.id}/secrets`, { method: "POST" });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      const secret = readRevealed(body);
+      if (secret) setRevealed(secret);
+      message.success("Secret added");
+      await load();
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    }
+  }
+
+  async function revokeSecret(accountId: number, secretId: number) {
+    try {
+      const response = await apiFetch(`/service-accounts/${accountId}/secrets/${secretId}/revoke`, {
+        method: "POST",
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      message.success("Secret revoked");
+      await load();
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    }
+  }
+
+  async function removeAccount(row: ServiceAccountRow) {
+    try {
+      const response = await apiFetch(`/service-accounts/${row.id}`, { method: "DELETE" });
+      if (!response.ok && response.status !== 204) {
+        const body: unknown = await response.json().catch(() => null);
+        message.error(explain(body, response.status));
+        return;
+      }
+      message.success("Service account deleted");
+      await load();
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    }
+  }
+
+  const columns: TableColumnsType<ServiceAccountRow> = [
+    { title: "Name", dataIndex: "name" },
+    { title: "Client ID", dataIndex: "client_id" },
+    {
+      title: "Tasks",
+      key: "tasks",
+      render: (_value: unknown, row) => (row.tasks.length ? row.tasks.map((task) => task.name).join(", ") : "None"),
+    },
+    {
+      title: "Enabled",
+      key: "enabled",
+      width: 110,
+      render: (_value: unknown, row) => (
+        <Switch
+          aria-label={`Enabled for ${row.name}`}
+          checked={row.enabled}
+          onChange={(checked) => void setEnabled(row, checked)}
+        />
+      ),
+    },
+    {
+      title: "Secrets",
+      key: "secrets",
+      render: (_value: unknown, row) => (
+        <div>
+          {row.secrets.map((secret) => (
+            <div key={secret.id} style={{ marginBottom: 4 }}>
+              <span>{formatTime(secret.created_at)}</span>
+              {secret.revoked_at ? (
+                <span style={{ marginLeft: 8 }}>Revoked</span>
+              ) : (
+                <Popconfirm
+                  title="Revoke this secret? It can no longer be exchanged for a token."
+                  okText="Revoke"
+                  cancelText="Cancel"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() => revokeSecret(row.id, secret.id)}
+                >
+                  <Button type="link" size="small">
+                    Revoke
+                  </Button>
+                </Popconfirm>
+              )}
+            </div>
+          ))}
+        </div>
+      ),
+    },
+    {
+      title: "Actions",
+      key: "actions",
+      width: 180,
+      render: (_value: unknown, row) => (
+        <Space size={4}>
+          <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => void addSecret(row)}>
+            Add secret
+          </Button>
+          <Popconfirm
+            title="Delete this service account? This removes the identity. Runs it already started stay."
+            okText="Delete"
+            cancelText="Cancel"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => removeAccount(row)}
+          >
+            <Button type="link" danger size="small" style={{ paddingInline: 0 }}>
+              Delete
+            </Button>
+          </Popconfirm>
+        </Space>
+      ),
+    },
+  ];
+
+  return (
+    <div style={{ padding: 16 }}>
+      <Typography.Paragraph style={{ marginTop: 0 }}>
+        Service accounts are for external systems. They are not user accounts and have no password login. A new
+        account is enabled.
+      </Typography.Paragraph>
+      <Typography.Paragraph type="secondary">
+        Turning it off stops new tokens immediately and invalidates tokens that have not expired. The task list,
+        credentials, and runs stay. Turning it back on does not issue a new secret.
+      </Typography.Paragraph>
+      {revealed ? (
+        <Typography.Paragraph
+          style={{
+            background: "#EFF6FF",
+            border: "1px solid #BFDBFE",
+            borderRadius: 8,
+            padding: 12,
+          }}
+        >
+          Copy this secret now. It will not be shown again.
+          <br />
+          Client ID: <code>{revealed.clientId}</code>
+          <br />
+          Secret: <code>{revealed.clientSecret}</code>
+        </Typography.Paragraph>
+      ) : null}
+      <Space style={{ marginBottom: 12 }} wrap>
+        <Input
+          aria-label="Service account name"
+          placeholder="Name"
+          maxLength={255}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          style={{ width: 240 }}
+        />
+        <Select
+          aria-label="Tasks"
+          mode="multiple"
+          placeholder="Tasks"
+          value={dagIds}
+          options={tasks.map((task) => ({ value: task.id, label: task.name }))}
+          onChange={(value) => setDagIds(value)}
+          style={{ minWidth: 280 }}
+        />
+        <Button type="primary" loading={saving} onClick={() => void createAccount()}>
+          Create service account
+        </Button>
+      </Space>
+      {error ? (
+        <Typography.Paragraph type="danger" style={{ marginBottom: 12 }}>
+          {error}
+        </Typography.Paragraph>
+      ) : null}
+      <Table<ServiceAccountRow>
+        size="middle"
+        rowKey="id"
+        columns={columns}
+        dataSource={rows}
+        loading={loading}
+        pagination={false}
+        locale={{ emptyText: "No service accounts yet" }}
+      />
+    </div>
+  );
+}
+
+function readAccount(item: unknown): ServiceAccountRow[] {
+  if (!item || typeof item !== "object") return [];
+  const record = item as Record<string, unknown>;
+  if (
+    typeof record.id !== "number" ||
+    typeof record.name !== "string" ||
+    typeof record.client_id !== "string" ||
+    typeof record.enabled !== "boolean"
+  ) {
+    return [];
+  }
+  return [
+    {
+      id: record.id,
+      name: record.name,
+      client_id: record.client_id,
+      enabled: record.enabled,
+      tasks: Array.isArray(record.tasks) ? record.tasks.flatMap(readTask) : [],
+      secrets: Array.isArray(record.secrets) ? record.secrets.flatMap(readSecret) : [],
+    },
+  ];
+}
+
+function readTask(item: unknown): ServiceTask[] {
+  if (!item || typeof item !== "object") return [];
+  const record = item as Record<string, unknown>;
+  if (typeof record.id !== "number" || typeof record.name !== "string") return [];
+  return [{ id: record.id, name: record.name }];
+}
+
+function readSecret(item: unknown): ServiceSecret[] {
+  if (!item || typeof item !== "object") return [];
+  const record = item as Record<string, unknown>;
+  if (typeof record.id !== "number" || typeof record.created_at !== "string") return [];
+  return [
+    {
+      id: record.id,
+      created_at: record.created_at,
+      revoked_at: typeof record.revoked_at === "string" ? record.revoked_at : null,
+    },
+  ];
+}
+
+function readPublishedTask(item: unknown): PublishedTask[] {
+  if (!item || typeof item !== "object") return [];
+  const record = item as Record<string, unknown>;
+  if (record.published !== true || typeof record.id !== "number" || typeof record.name !== "string") return [];
+  return [{ id: record.id, name: record.name }];
+}
+
+function readRevealed(body: unknown): RevealedSecret | null {
+  if (!body || typeof body !== "object") return null;
+  const record = body as Record<string, unknown>;
+  if (typeof record.client_id !== "string" || typeof record.client_secret !== "string") return null;
+  return { clientId: record.client_id, clientSecret: record.client_secret };
+}
+
+function formatTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("en-US", { hour12: false });
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
