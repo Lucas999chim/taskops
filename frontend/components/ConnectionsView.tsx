@@ -196,6 +196,8 @@ export function ConnectionsView() {
   const [httpEditingId, setHttpEditingId] = useState<number | null>(null);
   const [smtpEditingId, setSmtpEditingId] = useState<number | null>(null);
   const [testingKey, setTestingKey] = useState<string | null>(null);
+  const [sourceExtraRevealNonce, setSourceExtraRevealNonce] = useState(0);
+  const [hostExtraRevealNonce, setHostExtraRevealNonce] = useState(0);
   const [tab, setTab] = useState<ConnectionTab>("sources");
   const seatDefault =
     sources.find((row) => row.max_concurrency_default !== null)?.max_concurrency_default ??
@@ -429,6 +431,8 @@ export function ConnectionsView() {
 
   async function saveSource() {
     if (savingSource) return;
+    const parsed = parseExtraText(sourceDraft.extraText);
+    if (!parsed.ok) setSourceExtraRevealNonce((nonce) => nonce + 1);
     const name = sourceDraft.name.trim();
     const jdbcUrl = sourceDraft.jdbc_url.trim();
     if (!name) {
@@ -452,7 +456,6 @@ export function ConnectionsView() {
       message.error("Max concurrency must be an integer of at least 1");
       return;
     }
-    const parsed = parseExtraText(sourceDraft.extraText);
     if (!parsed.ok) {
       message.error(parsed.error);
       return;
@@ -500,6 +503,8 @@ export function ConnectionsView() {
 
   async function saveHost() {
     if (savingHost) return;
+    const parsed = parseExtraText(hostDraft.extraText);
+    if (!parsed.ok) setHostExtraRevealNonce((nonce) => nonce + 1);
     const name = hostDraft.name.trim();
     const hostname = hostDraft.hostname.trim();
     if (!name) {
@@ -518,7 +523,6 @@ export function ConnectionsView() {
       message.error("Max concurrency must be an integer of at least 1");
       return;
     }
-    const parsed = parseExtraText(hostDraft.extraText);
     if (!parsed.ok) {
       message.error(parsed.error);
       return;
@@ -1078,6 +1082,7 @@ export function ConnectionsView() {
             kind="jdbc"
             driver={sourceDraft.driver}
             value={sourceDraft.extraText}
+            revealNonce={sourceExtraRevealNonce}
             onChange={(extraText) => setSourceDraft((current) => ({ ...current, extraText }))}
           />
         </div>
@@ -1172,6 +1177,7 @@ export function ConnectionsView() {
           <ConnectionExtraFields
             kind="ssh"
             value={hostDraft.extraText}
+            revealNonce={hostExtraRevealNonce}
             onChange={(extraText) => setHostDraft((current) => ({ ...current, extraText }))}
           />
         </div>
