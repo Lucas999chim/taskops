@@ -1,17 +1,3 @@
-"""Live MySQL and PostgreSQL smoke for the connectivity test and sql_execute.
-
-These tests open real PyMySQL and psycopg connections. They do not mock
-``connect``. Oracle is out of scope. CI does not start MySQL or PostgreSQL.
-
-``LIVE_SQL`` unset: skip a server that is not accepting TCP connections.
-``LIVE_SQL=1``: fail when a server is down.
-``LIVE_SQL=0``: skip even when a server is listening.
-
-Start the servers from the repo root:
-
-    docker compose --profile live-sql up -d --wait mysql postgres
-"""
-
 from __future__ import annotations
 
 import os
@@ -140,14 +126,14 @@ def _require(target: LiveTarget) -> LiveTarget:
             pytest.skip("LIVE_SQL=0 skips the live MySQL and PostgreSQL smoke")
         pytest.skip(
             f"{target.label} is not accepting connections at {where}. "
-            "Start it with `docker compose --profile live-sql up -d --wait mysql postgres` "
-            "from the repo root. CI does not start MySQL or PostgreSQL. "
+            "Start it with `docker compose -f docker-compose.live-sql.yml up -d --wait` "
+            "from the repo root. "
             "Set LIVE_SQL=1 to fail instead of skip."
         )
     if action == "fail":
         pytest.fail(
             f"LIVE_SQL=1 but {target.label} is not accepting connections at {where}. "
-            "Start it with `docker compose --profile live-sql up -d --wait mysql postgres`."
+            "Start it with `docker compose -f docker-compose.live-sql.yml up -d --wait`."
         )
     if action == "invalid":
         pytest.fail("LIVE_SQL must be 1 to require the live servers or 0 to skip them")
