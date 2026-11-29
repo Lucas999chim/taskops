@@ -42,6 +42,8 @@ export function HtmlMessageEditor({
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key !== "Enter") return;
+    const native = event.nativeEvent;
+    if (native.isComposing || native.keyCode === 229) return;
     event.preventDefault();
     document.execCommand("defaultParagraphSeparator", false, "p");
     if (event.shiftKey) document.execCommand("insertLineBreak");
