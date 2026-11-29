@@ -1,7 +1,7 @@
 "use client";
 
 import { Button, Checkbox, Input, InputNumber, Select, Switch, Typography } from "antd";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { HtmlMessageEditor } from "@/components/HtmlMessageEditor";
 import { SourceEditor } from "@/components/SourceEditor";
 import {
@@ -401,19 +401,29 @@ function DisplayNameField({
   value: string;
   onChange: (displayName: string) => void;
 }) {
-  const missing = value.trim() === "";
+  const errorId = useId();
+  const [showError, setShowError] = useState(false);
+  const missing = showError && value.trim() === "";
   return (
     <Field label="Display name">
       <Input
         value={value}
         required
         aria-required
+        aria-invalid={missing}
+        aria-describedby={missing ? errorId : undefined}
         status={missing ? "error" : undefined}
         placeholder="Required"
-        onChange={(event) => onChange(event.target.value)}
+        onChange={(event) => {
+          setShowError(false);
+          onChange(event.target.value);
+        }}
+        onBlur={(event) => {
+          if (event.target.value.trim() === "") setShowError(true);
+        }}
       />
       {missing ? (
-        <Typography.Paragraph type="danger" style={{ margin: "4px 0 0", fontSize: 12 }}>
+        <Typography.Paragraph id={errorId} type="danger" style={{ margin: "4px 0 0", fontSize: 12 }}>
           Display name is required.
         </Typography.Paragraph>
       ) : null}

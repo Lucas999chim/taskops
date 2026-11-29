@@ -16,7 +16,7 @@ import {
 } from "@/lib/connectionExtra";
 import { classifySqlDriver, type SqlDriverId } from "@/lib/sqlDrivers";
 import { Input, InputNumber, Select, Typography } from "antd";
-import type { ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 const SSL_OPTIONS: { value: SslChoice; label: string }[] = [
   { value: "default", label: "Default" },
@@ -29,13 +29,23 @@ export function ConnectionExtraFields({
   driver,
   value,
   onChange,
+  revealNonce = 0,
 }: {
   kind: ConnectionExtraKind;
   driver?: string;
   value: string;
   onChange: (value: string) => void;
+  revealNonce?: number;
 }) {
+  const errorId = useId();
   const parsed = parseForForm(value);
+  const [showError, setShowError] = useState(false);
+  const [seenNonce, setSeenNonce] = useState(revealNonce);
+  if (revealNonce !== seenNonce) {
+    setSeenNonce(revealNonce);
+    if (parsed.error) setShowError(true);
+  }
+  const visibleError = showError ? parsed.error : null;
   const extra = parsed.extra;
   const disabled = extra === null;
   const hints = fieldHints(kind, driver);
@@ -108,13 +118,21 @@ export function ConnectionExtraFields({
           autoSize={{ minRows: 6, maxRows: 12 }}
           maxLength={20000}
           value={value}
+          aria-invalid={Boolean(visibleError)}
+          aria-describedby={visibleError ? errorId : undefined}
           style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" }}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => {
+            setShowError(false);
+            onChange(event.target.value);
+          }}
+          onBlur={(event) => {
+            if (!parseExtraText(event.target.value).ok) setShowError(true);
+          }}
         />
         <Hint>{hints.json}</Hint>
-        {parsed.error ? (
-          <Typography.Paragraph type="danger" style={{ margin: 0, fontSize: 12, lineHeight: "20px" }}>
-            {parsed.error}
+        {visibleError ? (
+          <Typography.Paragraph id={errorId} type="danger" style={{ margin: 0, fontSize: 12, lineHeight: "20px" }}>
+            {visibleError}
           </Typography.Paragraph>
         ) : null}
       </Field>
