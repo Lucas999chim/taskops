@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
+    current_actor,
     forbid_run_mutate,
     forbid_run_read,
     forbid_unpublished,
@@ -27,6 +28,7 @@ from app.api.deps import (
     require_any,
     require_session,
 )
+from app.api.service_account_routes import router as service_account_router
 from app.api.pagination import PageParams, count_rows, get_page_params, page_payload
 from app.config import get_settings
 from app.database import get_db
@@ -129,7 +131,8 @@ from app.services.serialization import (
 )
 from app.services.graph import branch_edge_error, display_name_error, is_empty_graph
 from app.services.run_inputs import input_schema_error, schema_payload
-from app.services.rbac import sees_all_runs, sees_unpublished
+from app.services.rbac import Actor, can, sees_all_runs, sees_unpublished
+from app.services.service_accounts import granted_published_task
 from app.services.schedule import (
     preview_schedule,
     read_schedule,
@@ -142,12 +145,14 @@ from app.services.trigger import (
     archive_version,
     debug_dag,
     dry_run_dag,
+    is_formally_published,
     resolve_run_version,
     trigger_dag,
     try_run_node,
 )
 
 router = APIRouter(dependencies=[Depends(require_session)])
+router.include_router(service_account_router)
 
 LEASE_HEADER = "X-Design-Lease"
 
@@ -353,17 +358,25 @@ def list_dag_dry_runs(
     return _dag_runs(dag_id, actor, session, page, debug=False, dry_run=True)
 
 
-@router.get("/dags/{dag_id}/versions")
+@router.get(
+    "/dags/{dag_id}/versions",
+    summary="List published versions of a task",
+)
 def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(get_db)) -> list[dict]:
     """Published versions, newest first, including archived rows.
 
     Archived rows stay visible and read-only. Trigger, debug, try-run, and
-    dry-run still reject an archived id.
+    dry-run still reject an archived id. A service account receives the same
+    rows without the definition.
     """
-    require_any(request, "write_tasks", "trigger")
-    dag = session.get(Dag, dag_id)
-    if dag is None:
-        raise HTTPException(status_code=404, detail="dag not found")
+    actor = current_actor(request)
+    if actor.service_account_id is not None:
+        _require_service_task(session, actor, dag_id)
+    else:
+        require_any(request, "write_tasks", "trigger")
+        dag = session.get(Dag, dag_id)
+        if dag is None:
+            raise HTTPException(status_code=404, detail="dag not found")
     rows = session.scalars(
         select(DagVersion)
         .where(
@@ -372,6 +385,8 @@ def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(
         )
         .order_by(DagVersion.version.desc())
     ).all()
+    if actor.service_account_id is not None:
+        return [_service_version_payload(row) for row in rows]
     return [version_payload(row) for row in rows]
 
 
@@ -504,7 +519,10 @@ def _design_guard(
         ) from None
 
 
-@router.get("/dags/{dag_id}/input-schema")
+@router.get(
+    "/dags/{dag_id}/input-schema",
+    summary="Read the input schema for one task version",
+)
 def get_input_schema(
     dag_id: int,
     request: Request,
@@ -512,14 +530,25 @@ def get_input_schema(
     node_id: str | None = None,
     session: Session = Depends(get_db),
 ) -> dict:
-    """Task schema, or one node's Try schema when ``node_id`` is set."""
-    require(request, "read_tasks")
+    """Task schema, or one node's Try schema when ``node_id`` is set.
+
+    A service account must send dag_version_id and cannot request a single node.
+    """
+    actor = current_actor(request)
+    if actor.service_account_id is not None:
+        if node_id is not None:
+            raise HTTPException(status_code=403, detail="forbidden")
+        if dag_version_id is None:
+            raise HTTPException(status_code=400, detail="dag_version_id is required")
+        _require_service_task(session, actor, dag_id)
+    else:
+        require(request, "read_tasks")
     try:
         version = resolve_run_version(
             session,
             dag_id,
             dag_version_id,
-            published_only=dag_version_id is None,
+            published_only=dag_version_id is None or actor.service_account_id is not None,
         )
         return schema_payload(dag_id, version.id, version.definition, node_id=node_id)
     except DagNotFound:
@@ -600,10 +629,28 @@ def try_run_route(dag_id: int, body: TryRunCreate, request: Request) -> dict:
         raise
 
 
-@router.post("/dags/{dag_id}/trigger", status_code=201)
-def trigger_dag_route(dag_id: int, request: Request, body: TriggerCreate | None = None) -> dict:
-    actor = require(request, "trigger")
+@router.post(
+    "/dags/{dag_id}/trigger",
+    status_code=201,
+    summary="Trigger a published task version",
+)
+def trigger_dag_route(
+    dag_id: int,
+    request: Request,
+    body: TriggerCreate | None = None,
+    session: Session = Depends(get_db),
+) -> dict:
+    """Queue a formal run. Humans may omit dag_version_id. Service accounts may not."""
+    actor = current_actor(request)
     payload = body or TriggerCreate()
+    if actor.service_account_id is not None:
+        if payload.dag_version_id is None:
+            raise HTTPException(status_code=400, detail="dag_version_id is required")
+        _require_service_task(session, actor, dag_id)
+        # The request session must not hold a read lock across the trigger write.
+        session.rollback()
+    elif not can(actor.role, "trigger"):
+        raise HTTPException(status_code=403, detail="forbidden")
     try:
         return trigger_dag(
             dag_id=dag_id,
@@ -1063,9 +1110,10 @@ def list_runs(
     return page_payload(items, total=total, limit=page.limit, offset=page.offset)
 
 
-@router.get("/runs/{run_id}")
+@router.get("/runs/{run_id}", summary="Read one run")
 def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
-    actor = require(request, "read_runs")
+    """Run detail. A service account can read only a run it started."""
+    actor = _run_reader(request)
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
@@ -1100,14 +1148,14 @@ def get_run_xcom(run_id: int, request: Request, session: Session = Depends(get_d
     }
 
 
-@router.post("/runs/{run_id}/cancel")
+@router.post("/runs/{run_id}/cancel", summary="Cancel one run")
 def cancel_run(run_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
     """Cancel a queued or running run.
 
     The status becomes ``cancelled`` in this request. In-flight work is stopped
     best-effort after the executor sees the run is no longer running.
     """
-    actor = require(request, "read_runs")
+    actor = _run_reader(request)
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
@@ -1117,6 +1165,9 @@ def cancel_run(run_id: int, request: Request, session: Session = Depends(get_db)
 
 @router.post("/runs/{run_id}/clear")
 def clear_run_route(run_id: int, body: ClearCreate, request: Request, session: Session = Depends(get_db)) -> dict:
+    actor = current_actor(request)
+    if actor.service_account_id is not None:
+        raise HTTPException(status_code=403, detail="forbidden")
     actor = require(request, "read_runs")
     run = session.get(Run, run_id)
     if run is None:
@@ -1166,7 +1217,11 @@ def complete_run(
     return _transition(session, run_id, RunStatus(body.status))
 
 
-@router.get("/runs/{run_id}/attempts/{attempt_id}/log", response_model=None)
+@router.get(
+    "/runs/{run_id}/attempts/{attempt_id}/log",
+    response_model=None,
+    summary="Read or download an attempt log",
+)
 def read_attempt_log(
     run_id: int,
     attempt_id: int,
@@ -1183,7 +1238,7 @@ def read_attempt_log(
     new bytes. ``download=true`` returns the file as written, including
     timestamp and level prefixes, and ignores ``offset``.
     """
-    actor = require(request, "read_runs")
+    actor = _run_reader(request)
     run = session.get(Run, run_id)
     attempt = session.get(Attempt, attempt_id)
     if run is None or attempt is None or attempt.run_id != run.id:
@@ -1487,14 +1542,27 @@ def _formal_visible_to(owner: str):
 
 
 def _is_published(session: Session, dag_id: int) -> bool:
-    rows = session.scalars(
-        select(DagVersion).where(
-            DagVersion.dag_id == dag_id,
-            DagVersion.published.is_(True),
-            DagVersion.archived.is_(False),
-        )
-    ).all()
-    return any(not is_empty_graph(row.definition) for row in rows)
+    return is_formally_published(session, dag_id)
+
+
+def _require_service_task(session: Session, actor: Actor, dag_id: int) -> None:
+    account_id = actor.service_account_id
+    if account_id is None or not granted_published_task(session, account_id, dag_id):
+        raise HTTPException(status_code=403, detail="forbidden")
+
+
+def _run_reader(request: Request) -> Actor:
+    """Humans need read_runs. A service account is limited to runs it started."""
+    actor = current_actor(request)
+    if actor.service_account_id is not None:
+        return actor
+    return require(request, "read_runs")
+
+
+def _service_version_payload(row: DagVersion) -> dict:
+    payload = version_payload(row)
+    payload.pop("definition", None)
+    return payload
 
 
 def _published_ids(session: Session) -> set[int]:
