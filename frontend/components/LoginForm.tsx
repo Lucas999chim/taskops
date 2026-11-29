@@ -1,8 +1,8 @@
 "use client";
 
-import { App, Button, Card, Form, Input, Typography } from "antd";
+import { App, Button, Card, Form, Input, Typography, type InputRef } from "antd";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { saveSession } from "@/lib/session";
 
@@ -12,16 +12,36 @@ const DENIAL_MESSAGES = new Map<string, string>([
   ["ldap user is not whitelisted", "This LDAP user is not on the login whitelist"],
 ]);
 
+const EMPTY_CREDENTIALS = "Enter a username and password";
+
 export function LoginForm() {
   const { message } = App.useApp();
   const router = useRouter();
+  const usernameRef = useRef<InputRef>(null);
+  const passwordRef = useRef<InputRef>(null);
+  const focusField = useRef<"username" | "password" | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [usernameError, setUsernameError] = useState(false);
+  const [passwordError, setPasswordError] = useState(false);
+  const [submitAttempt, setSubmitAttempt] = useState(0);
+
+  useEffect(() => {
+    if (submitAttempt === 0) return;
+    if (focusField.current === "username") usernameRef.current?.focus();
+    else if (focusField.current === "password") passwordRef.current?.focus();
+  }, [submitAttempt]);
 
   async function onFinish(values: { username?: string; password?: string }) {
     const username = values.username?.trim() ?? "";
     const password = values.password ?? "";
-    if (!username || !password) {
-      message.error("Enter a username and password");
+    const usernameMissing = username === "";
+    const passwordMissing = password === "";
+    setUsernameError(usernameMissing);
+    setPasswordError(passwordMissing);
+    if (usernameMissing || passwordMissing) {
+      focusField.current = usernameMissing ? "username" : "password";
+      setSubmitAttempt((attempt) => attempt + 1);
+      message.error(EMPTY_CREDENTIALS);
       return;
     }
     setSubmitting(true);
@@ -75,12 +95,50 @@ export function LoginForm() {
         <Typography.Paragraph type="secondary">
           LDAP users must be on the login whitelist and are mapped by group to viewer, operator, developer, and admin. Unmapped groups cannot sign in. There is also one local break-glass admin.
         </Typography.Paragraph>
-        <Form layout="vertical" requiredMark={false} onFinish={(values) => void onFinish(values)}>
-          <Form.Item label="Username" name="username">
-            <Input autoComplete="username" placeholder="LDAP user or local admin" />
+        <Form
+          layout="vertical"
+          requiredMark={false}
+          noValidate
+          onValuesChange={(changed: { username?: string; password?: string }) => {
+            if ("username" in changed) setUsernameError(false);
+            if ("password" in changed) setPasswordError(false);
+          }}
+          onFinish={(values) => void onFinish(values)}
+        >
+          <Form.Item
+            label="Username"
+            name="username"
+            validateStatus={usernameError ? "error" : undefined}
+            help={usernameError ? EMPTY_CREDENTIALS : undefined}
+          >
+            <Input
+              ref={usernameRef}
+              required
+              aria-required
+              aria-invalid={usernameError}
+              autoComplete="username"
+              placeholder="LDAP user or local admin"
+              onBlur={(event) => {
+                if (event.currentTarget.value.trim() === "") setUsernameError(true);
+              }}
+            />
           </Form.Item>
-          <Form.Item label="Password" name="password">
-            <Input.Password autoComplete="current-password" />
+          <Form.Item
+            label="Password"
+            name="password"
+            validateStatus={passwordError ? "error" : undefined}
+            help={passwordError ? EMPTY_CREDENTIALS : undefined}
+          >
+            <Input.Password
+              ref={passwordRef}
+              required
+              aria-required
+              aria-invalid={passwordError}
+              autoComplete="current-password"
+              onBlur={(event) => {
+                if (event.currentTarget.value === "") setPasswordError(true);
+              }}
+            />
           </Form.Item>
           <Button type="primary" htmlType="submit" block loading={submitting}>
             Sign in
