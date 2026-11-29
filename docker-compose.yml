@@ -1,10 +1,5 @@
 # Docker Desktop: docker compose up --build
 # No nginx service. docs/nginx.example.conf stays outside this stack.
-#
-# MySQL and PostgreSQL belong to the live-sql profile. `docker compose up`
-# does not start them, and CI does not start them. Oracle is not a service.
-# From the repo root:
-#   docker compose --profile live-sql up -d --wait mysql postgres
 
 services:
   api:
@@ -83,58 +78,6 @@ services:
       api:
         condition: service_healthy
 
-  # Optional servers for a real sql_execute smoke. Not the app database.
-  # Host-side API, worker, and pytest use 127.0.0.1 and the published ports.
-  # The api and worker containers use hostnames mysql and postgres.
-  mysql:
-    profiles: ["live-sql"]
-    image: mysql:8.4
-    init: true
-    environment:
-      MYSQL_ROOT_PASSWORD: ${LIVE_SQL_MYSQL_ROOT_PASSWORD:-orchestrator-root}
-      MYSQL_DATABASE: ${LIVE_SQL_MYSQL_DATABASE:-orchestrator}
-      MYSQL_USER: ${LIVE_SQL_MYSQL_USER:-orchestrator}
-      MYSQL_PASSWORD: ${LIVE_SQL_MYSQL_PASSWORD:-live-sql-secret}
-    ports:
-      - "${LIVE_SQL_MYSQL_PORT:-3306}:3306"
-    volumes:
-      - live-mysql-data:/var/lib/mysql
-    healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "mysqladmin ping -h 127.0.0.1 -u\"$$MYSQL_USER\" -p\"$$MYSQL_PASSWORD\"",
-        ]
-      interval: 5s
-      timeout: 5s
-      retries: 30
-      start_period: 30s
-
-  postgres:
-    profiles: ["live-sql"]
-    image: postgres:16
-    init: true
-    environment:
-      POSTGRES_USER: ${LIVE_SQL_POSTGRES_USER:-orchestrator}
-      POSTGRES_PASSWORD: ${LIVE_SQL_POSTGRES_PASSWORD:-live-sql-secret}
-      POSTGRES_DB: ${LIVE_SQL_POSTGRES_DATABASE:-orchestrator}
-    ports:
-      - "${LIVE_SQL_POSTGRES_PORT:-5432}:5432"
-    volumes:
-      - live-postgres-data:/var/lib/postgresql/data
-    healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\"",
-        ]
-      interval: 5s
-      timeout: 5s
-      retries: 30
-      start_period: 10s
-
 volumes:
   sqlite-data:
   attempt-logs:
-  live-mysql-data:
-  live-postgres-data:
