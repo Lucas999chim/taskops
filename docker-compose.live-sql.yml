@@ -1,0 +1,49 @@
+services:
+  mysql:
+    image: mysql:8.4
+    init: true
+    environment:
+      MYSQL_ROOT_PASSWORD: ${LIVE_SQL_MYSQL_ROOT_PASSWORD:-orchestrator-root}
+      MYSQL_DATABASE: ${LIVE_SQL_MYSQL_DATABASE:-orchestrator}
+      MYSQL_USER: ${LIVE_SQL_MYSQL_USER:-orchestrator}
+      MYSQL_PASSWORD: ${LIVE_SQL_MYSQL_PASSWORD:-live-sql-secret}
+    ports:
+      - "${LIVE_SQL_MYSQL_PORT:-3306}:3306"
+    volumes:
+      - live-mysql-data:/var/lib/mysql
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "mysqladmin ping -h 127.0.0.1 -u\"$$MYSQL_USER\" -p\"$$MYSQL_PASSWORD\"",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  postgres:
+    image: postgres:16
+    init: true
+    environment:
+      POSTGRES_USER: ${LIVE_SQL_POSTGRES_USER:-orchestrator}
+      POSTGRES_PASSWORD: ${LIVE_SQL_POSTGRES_PASSWORD:-live-sql-secret}
+      POSTGRES_DB: ${LIVE_SQL_POSTGRES_DATABASE:-orchestrator}
+    ports:
+      - "${LIVE_SQL_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - live-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\"",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+volumes:
+  live-mysql-data:
+  live-postgres-data:

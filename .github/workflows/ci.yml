@@ -17,8 +17,11 @@ jobs:
           python-version: "3.12"
       - working-directory: backend
         run: pip install -r requirements.txt
+      - run: docker compose -f docker-compose.live-sql.yml up -d --wait
       - working-directory: backend
         run: pytest
+        env:
+          LIVE_SQL: "1"
 
   frontend:
     runs-on: ubuntu-latest

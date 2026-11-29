@@ -11,6 +11,7 @@ SQLite is the database. There is no Celery.
 - `backend/` — FastAPI, SQLAlchemy models, worker loop
 - `frontend/` — Next.js, Ant Design, React Flow placeholder
 - `docker-compose.yml` — Docker Desktop one-command stack. No nginx container
+- `docker-compose.live-sql.yml`. Test-only MySQL 8.4 and PostgreSQL 16. `docker compose up` does not start it.
 - `docs/nginx.example.conf` — optional reverse-proxy example, not used by the apps
 - `docs/attempt-log-standard.md` — attempt-log line format and operator messages (source of truth)
 
@@ -44,21 +45,21 @@ docker compose down -v
 
 ## Live MySQL and PostgreSQL
 
-The app database stays SQLite. MySQL and PostgreSQL in this section are optional servers for a real connectivity test and `sql_execute`. Oracle is out of scope for this smoke. CI does not start MySQL or PostgreSQL, and `docker compose up --build` does not start them either.
+The app database stays SQLite. MySQL and PostgreSQL in this section are optional servers for a real connectivity test and `sql_execute`. Oracle is out of scope for this smoke. CI starts MySQL 8.4 and PostgreSQL 16 from `docker-compose.live-sql.yml` and runs pytest with `LIVE_SQL=1`. `docker compose up --build` does not start those servers.
 
 From the repo root:
 
 ```bash
-docker compose --profile live-sql up -d --wait mysql postgres
+docker compose -f docker-compose.live-sql.yml up -d --wait
 ```
 
 Stop them without removing data:
 
 ```bash
-docker compose --profile live-sql stop mysql postgres
+docker compose -f docker-compose.live-sql.yml stop
 ```
 
-Defaults match `.env.example`. These passwords are only for the local smoke servers.
+Defaults are in `docker-compose.live-sql.yml`. These passwords are only for that test compose.
 
 | | MySQL | PostgreSQL |
 | --- | --- | --- |
@@ -98,7 +99,7 @@ LIVE_SQL=1 pytest -m live_sql
 LIVE_SQL=0 pytest
 ```
 
-`pytest` runs the sqlite tests and the mocked MySQL, PostgreSQL, and Oracle driver tests with no live server. Tests marked `live_sql` open real PyMySQL and psycopg connections. They skip when nothing accepts TCP on the configured ports, which is the CI case. `LIVE_SQL=1` fails those tests instead of skipping when a server is down. `LIVE_SQL=0` skips them even when a server is listening. A listening port is exercised for real: those tests do not mock `connect`.
+`pytest` runs the sqlite tests and the mocked MySQL, PostgreSQL, and Oracle driver tests with no live server. Tests marked `live_sql` open real PyMySQL and psycopg connections. With `LIVE_SQL` unset, they skip when nothing accepts TCP on the configured ports. `LIVE_SQL=1` fails those tests instead of skipping when a server is down. CI sets `LIVE_SQL=1` after starting the test compose, so a database that does not come up fails the job. `LIVE_SQL=0` skips them even when a server is listening. A listening port is exercised for real: those tests do not mock `connect`.
 
 ## API
 
@@ -308,7 +309,7 @@ A node looks like this:
 
 `bash` config is `{"command": "echo hello"}`. Optional `env`, `timeout_seconds`, and `keep_working_directory` apply to bash. A timeout above `OPERATOR_TIMEOUT_MAX_SECONDS` runs with that maximum. bash and python run with only `PATH`, `HOME`, `LANG`, `LC_ALL`, `TMPDIR`, `TZ`, `USER`, and the node `env`, under `OPERATOR_RLIMIT_AS_BYTES`, `OPERATOR_RLIMIT_NOFILE`, and `OPERATOR_RLIMIT_FSIZE_BYTES`, plus a CPU limit from the node timeout. A process over one of those limits fails with `resource limit exceeded`. This build does not cap how many processes an operator may fork. That protection is deferred. Without `keep_working_directory`, the process runs in a temporary folder under `OPERATOR_WORKDIR_ROOT` that is deleted when the attempt ends. With it, the folder is `{root}/{task id}/{node id}` and is kept. A saved `cwd` is ignored. This is not a filesystem jail: an absolute path outside the root still works. `sql_execute` also accepts `timeout_seconds`. The data source is created with `POST /data-sources`. The password is encrypted with `CREDENTIAL_KEY` before it is stored. The API never returns it. Only the backend decrypts it, and only while opening the connection. Operators do not read the ciphertext or a plaintext password.
 
-`sql_execute` opens sqlite, MySQL, PostgreSQL, or Oracle. A real MySQL or PostgreSQL `SELECT 1` against the optional Compose servers is described in [Live MySQL and PostgreSQL](#live-mysql-and-postgresql). CI does not start those servers. Oracle is out of scope for that smoke. The data source `driver` selects the client: sqlite (`sqlite3`), MySQL (PyMySQL), PostgreSQL (psycopg), and Oracle (python-oracledb, thin mode). An empty driver is inferred from the JDBC subprotocol, so an existing sqlite row with no driver still opens. The URL subprotocol must match the selected driver. `jdbc:postgres:` is accepted for PostgreSQL. Examples: `jdbc:sqlite:/path/to.db`, `jdbc:mysql://host:3306/database`, `jdbc:postgresql://host:5432/database`, `jdbc:oracle:thin:@//host:1521/service`, and `jdbc:oracle:thin:@host:1521:ORCL`. An unsupported driver or subprotocol fails the attempt and the connectivity test with a clear English error. A mismatch is rejected with HTTP 422 when the driver is saved. `POST /data-sources` rejects a URL that is not `jdbc:<subprotocol>:<subname>`. `POST /data-sources/{id}/test` and `POST /hosts/{id}/test` check connectivity for developer and admin. The body is `{"ok": true}` or `{"ok": false, "error": "..."}` and does not include a password or private key. `DELETE /data-sources/{id}` and `DELETE /hosts/{id}` remove a connection when no non-archived task version still names it. A version names a data source through any `data_source` config field and a host through any `host` config field, on any operator, including a nested field. An unpublished debug snapshot is not archived, so it still blocks delete. Archived versions do not. If a version names the connection, the response is HTTP 409 and `detail.tasks` lists each referencing task `id` and `name`. The row stays.
+`sql_execute` opens sqlite, MySQL, PostgreSQL, or Oracle. A real MySQL or PostgreSQL `SELECT 1` against the optional Compose servers is described in [Live MySQL and PostgreSQL](#live-mysql-and-postgresql). CI starts those servers from `docker-compose.live-sql.yml` and runs pytest with `LIVE_SQL=1`. Oracle is out of scope for that smoke. The data source `driver` selects the client: sqlite (`sqlite3`), MySQL (PyMySQL), PostgreSQL (psycopg), and Oracle (python-oracledb, thin mode). An empty driver is inferred from the JDBC subprotocol, so an existing sqlite row with no driver still opens. The URL subprotocol must match the selected driver. `jdbc:postgres:` is accepted for PostgreSQL. Examples: `jdbc:sqlite:/path/to.db`, `jdbc:mysql://host:3306/database`, `jdbc:postgresql://host:5432/database`, `jdbc:oracle:thin:@//host:1521/service`, and `jdbc:oracle:thin:@host:1521:ORCL`. An unsupported driver or subprotocol fails the attempt and the connectivity test with a clear English error. A mismatch is rejected with HTTP 422 when the driver is saved. `POST /data-sources` rejects a URL that is not `jdbc:<subprotocol>:<subname>`. `POST /data-sources/{id}/test` and `POST /hosts/{id}/test` check connectivity for developer and admin. The body is `{"ok": true}` or `{"ok": false, "error": "..."}` and does not include a password or private key. `DELETE /data-sources/{id}` and `DELETE /hosts/{id}` remove a connection when no non-archived task version still names it. A version names a data source through any `data_source` config field and a host through any `host` config field, on any operator, including a nested field. An unpublished debug snapshot is not archived, so it still blocks delete. Archived versions do not. If a version names the connection, the response is HTTP 409 and `detail.tasks` lists each referencing task `id` and `name`. The row stays.
 
 `python` config is `{"code": "print(1)"}`. That source is the whole program. `path`, `file`, `script`, `script_path`, and `filename` are refused. The worker starts a separate isolated interpreter (`python -I`) and writes the source to its stdin. Optional `env`, `timeout_seconds`, and `keep_working_directory` apply as for bash. Cancel kills the process group.
 
