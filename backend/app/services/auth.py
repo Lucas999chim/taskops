@@ -15,7 +15,9 @@ from app.models.auth_session import AuthSession
 from app.models.local_admin import LocalAdmin
 from app.models.login_whitelist import LoginWhitelistEntry
 from app.models.role_mapping import RoleMapping
+from app.models.service_account import ServiceAccount, ServiceToken
 from app.services.ldap_auth import get_directory
+from app.services.lifecycle import utcnow
 from app.services.passwords import hash_password, verify_password
 from app.services.rbac import Actor, choose_role
 
@@ -121,9 +123,34 @@ def actor_for_token(session: Session, token: str) -> Actor | None:
             AuthSession.revoked_at.is_(None),
         )
     )
-    if row is None:
+    if row is not None:
+        return Actor(
+            username=row.username,
+            role=row.role,
+            auth_source=row.auth_source,
+            service_account_id=None,
+        )
+    return _actor_for_service_token(session, token)
+
+
+def _actor_for_service_token(session: Session, token: str) -> Actor | None:
+    token_row = session.scalar(
+        select(ServiceToken).where(
+            ServiceToken.token_hash == _token_hash(token),
+            ServiceToken.expires_at > utcnow(),
+        )
+    )
+    if token_row is None:
         return None
-    return Actor(username=row.username, role=row.role, auth_source=row.auth_source)
+    account = session.get(ServiceAccount, token_row.service_account_id)
+    if account is None or not account.enabled:
+        return None
+    return Actor(
+        username=f"service:{account.client_id}",
+        role="service",
+        auth_source="service",
+        service_account_id=account.id,
+    )
 
 
 def revoke_token(session: Session, token: str) -> bool:
@@ -132,8 +159,6 @@ def revoke_token(session: Session, token: str) -> bool:
     )
     if row is None or row.revoked_at is not None:
         return False
-    from app.services.lifecycle import utcnow
-
     row.revoked_at = utcnow()
     session.flush()
     return True

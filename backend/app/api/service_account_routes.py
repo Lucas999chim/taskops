@@ -1,0 +1,107 @@
+"""Admin management of service accounts. Not part of the integration schema."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlalchemy.orm import Session
+
+from app.api.deps import require, require_session
+from app.database import get_db
+from app.schemas import ServiceAccountCreate, ServiceAccountUpdate
+from app.services.service_accounts import (
+    ServiceAccountRejected,
+    create_service_account,
+    delete_service_account,
+    get_service_account,
+    list_service_accounts,
+    mint_secret,
+    revoke_secret,
+    update_service_account,
+)
+
+router = APIRouter(dependencies=[Depends(require_session)])
+
+
+@router.post("/service-accounts", status_code=201)
+def create_account(
+    body: ServiceAccountCreate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    require(request, "manage_roles")
+    return _call(lambda: create_service_account(session, name=body.name, dag_ids=body.dag_ids))
+
+
+@router.get("/service-accounts")
+def list_accounts(request: Request, session: Session = Depends(get_db)) -> list[dict]:
+    require(request, "manage_roles")
+    return list_service_accounts(session)
+
+
+@router.get("/service-accounts/{account_id}")
+def read_account(
+    account_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    require(request, "manage_roles")
+    return _call(lambda: get_service_account(session, account_id))
+
+
+@router.patch("/service-accounts/{account_id}")
+def patch_account(
+    account_id: int,
+    body: ServiceAccountUpdate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    require(request, "manage_roles")
+    fields = body.model_fields_set
+    return _call(
+        lambda: update_service_account(
+            session,
+            account_id,
+            name=body.name if "name" in fields else None,
+            enabled=body.enabled if "enabled" in fields else None,
+            dag_ids=body.dag_ids if "dag_ids" in fields else None,
+        )
+    )
+
+
+@router.post("/service-accounts/{account_id}/secrets", status_code=201)
+def create_secret(
+    account_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    require(request, "manage_roles")
+    return _call(lambda: mint_secret(session, account_id))
+
+
+@router.post("/service-accounts/{account_id}/secrets/{secret_id}/revoke")
+def revoke_account_secret(
+    account_id: int,
+    secret_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    require(request, "manage_roles")
+    return _call(lambda: revoke_secret(session, account_id, secret_id))
+
+
+@router.delete("/service-accounts/{account_id}", status_code=204)
+def remove_account(
+    account_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> Response:
+    require(request, "manage_roles")
+    _call(lambda: delete_service_account(session, account_id))
+    return Response(status_code=204)
+
+
+def _call(action):
+    try:
+        return action()
+    except ServiceAccountRejected as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None

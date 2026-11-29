@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.auth_routes import router as auth_router
+from app.api.integration_docs import mount_integration_docs
 from app.api.routes import router
 from app.config import get_settings
 from app.database import init_db
@@ -25,7 +26,13 @@ async def lifespan(_app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    app = FastAPI(title="task-orchestrator", lifespan=lifespan)
+    app = FastAPI(
+        title="task-orchestrator",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list(),
@@ -40,6 +47,7 @@ def create_app() -> FastAPI:
 
     app.include_router(auth_router)
     app.include_router(router)
+    mount_integration_docs(app)
     return app
 
 

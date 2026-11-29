@@ -6,6 +6,9 @@ developer may configure tasks, data sources, and hosts, and publish versions.
 developer does not manage another user's runs.
 admin may manage role mappings, cancel or clear any run, and read every audit.
 Business writes stay append-only. Only admin may purge audit rows.
+
+A service account is not a fifth role. Machine actors set service_account_id
+and auth_source "service". Their role string is not listed in CAPABILITIES.
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ class Actor:
     username: str
     role: str
     auth_source: str
+    service_account_id: int | None = None
 
 
 def can(role: str, capability: str) -> bool:
