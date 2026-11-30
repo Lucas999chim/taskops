@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "playwright test --fail-on-flaky-tests"
   },
   "dependencies": {
     "@ant-design/icons": "^6.3.4",
