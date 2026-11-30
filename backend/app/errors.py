@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-from app.models.run import RunStatus
+if TYPE_CHECKING:
+    from app.models.run import RunStatus
 
 GuardedAction = Literal["save", "publish", "archive"]
 
