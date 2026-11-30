@@ -7,7 +7,7 @@ services:
       context: ./backend
     init: true
     ports:
-      - "8765:8765"
+      - "127.0.0.1:8765:8765"
     environment:
       DATABASE_URL: ${DATABASE_URL:-sqlite:///./data/task_orchestrator.db}
       CREDENTIAL_KEY: ${CREDENTIAL_KEY:-}
@@ -73,7 +73,7 @@ services:
         NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://127.0.0.1:8765}
     init: true
     ports:
-      - "43123:43123"
+      - "127.0.0.1:43123:43123"
     depends_on:
       api:
         condition: service_healthy
