@@ -281,7 +281,7 @@ Cancel 的可执行步骤在 UC-17。本表只保留算子与日志。
 
 ### UC-10 pass_output_to_downstream ✅
 
-值只在这一次 run 里。上游成功且开关为 true 时，打印 `XCOM {"键": "值"}`（值为字符串、布尔或数字）。直接下游在 `command`、`code` 或 `sql` 里写 `{{ xcom.<节点id>.<键> }}`。普通 stdout 不进入 env 或 stdin。缺键、非直接上游、非法 JSON、超长或超过 32 个键时，该 attempt 失败，日志写明原因。
+上游成功且开关为 true 时，打印 `XCOM {"键": "值"}`（值为字符串、布尔或数字），写入该 run 的 `attempt_xcom`。直接下游在 `command`、`code` 或 `sql` 里写 `{{ xcom.<节点id>.<键> }}`。普通 stdout 不进入 env 或 stdin。缺键、非直接上游、非法 JSON、超长或超过 32 个键时，该 attempt 失败，日志写明原因。清 run 未重跑的节点保留自己的 XCom 行，只重跑下游时仍可读取；被重跑的节点会先删除旧行，新发布覆盖旧值。
 
 | # | 操作 | 期望 |
 |---|---|---|
@@ -290,6 +290,8 @@ Cancel 的可执行步骤在 UC-17。本表只保留算子与日志。
 | 3 | 两节点边；上游打印 `XCOM {"token":"..."}`；下游 `echo {{ xcom.up.token }}`；开关 false | 下游日志没有该值，并有 `xcom missing: up.token` |
 | 4 | 同上，上游开关 true | 下游读到该键；上游日志有 `xcom pushed token`（这一行只有键名） |
 | 5 | 上游 `echo` 普通文本，开关 true，下游 `cat` 或 `env` | 下游日志没有那段文本 |
+| 6 | 两节点 A → B；A 成功并发布 XCom；Clear 只选 B 重跑 | 只新增 B 的 attempt，A 不重跑；B 日志仍读到 A 的 `{{ xcom.A.token }}` |
+| 7 | 再 Clear A 并级联下游，A 第二次发布不同的键集合 | A 的新值覆盖旧值，旧键读不到；下游读到新值 |
 
 ---
 

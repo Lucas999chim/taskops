@@ -1,6 +1,7 @@
 """Importing this package registers every table."""
 
 from app.models.attempt import LOG_PATH_TEMPLATE, Attempt, AttemptReadOnlyError
+from app.models.attempt_xcom import AttemptXcom
 from app.models.audit import Audit, AuditAppendOnlyError
 from app.models.auth_session import AuthSession
 from app.models.base import Base
@@ -41,6 +42,7 @@ __all__ = [
     "CLEAR_BLOCKED_STATUSES",
     "Attempt",
     "AttemptReadOnlyError",
+    "AttemptXcom",
     "Audit",
     "AuditAppendOnlyError",
     "Base",

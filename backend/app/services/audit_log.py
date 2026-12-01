@@ -16,7 +16,6 @@ SCHEDULE_UPDATED = "schedule_updated"
 CLEAR = "clear"
 CLEAR_REJECTED = "clear_rejected"
 EXECUTE = "execute"
-STALE_REQUEUE = "stale_requeue"
 STALE_FAILED = "stale_failed"
 
 

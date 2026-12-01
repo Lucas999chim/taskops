@@ -11,21 +11,24 @@ node keeps its existing attempt and status, and is not run again. Omitting
 ``node_ids`` keeps the cascade plan. ``transition_run`` still refuses to leave
 a terminal status; only this path reopens a run, so the worker claim lock can
 take the new attempts. Clear also drops ``worker_id``, ``heartbeat_at``, and
-``requeue_count`` so the reopened run gets a fresh claim and one new stale
-requeue. If the downstream walk fails, nothing on the run changes and a
-``clear_rejected`` audit is committed.
+``requeue_count`` so the reopened run gets a fresh claim. XCom rows of the
+re-planned nodes are deleted, and rows of the nodes Clear leaves alone stay, so
+a downstream-only retry can still read an upstream value. If the downstream
+walk fails, nothing on the run changes and a ``clear_rejected`` audit is
+committed.
 
 Operators are not executed. ``pass_output_to_downstream`` is not read.
 """
 
 from __future__ import annotations
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.database import immediate_transaction
 from app.errors import ClearRejected, InvalidTransition, RunNotFound
 from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
+from app.models.attempt_xcom import AttemptXcom
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import CLEAR_CASCADE_DEFAULT, Run, RunStatus
@@ -154,6 +157,13 @@ def _clear_locked(
             update(Attempt).where(Attempt.id.in_(readonly_ids)).values(read_only=True)
         )
 
+    if plan:
+        session.execute(
+            delete(AttemptXcom).where(
+                AttemptXcom.run_id == run.id,
+                AttemptXcom.node_id.in_(plan),
+            )
+        )
     created = _append_attempts(session, run, plan)
     result = session.execute(
         update(Run)
