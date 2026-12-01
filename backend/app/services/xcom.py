@@ -1,8 +1,9 @@
 """Per-run values substituted into the strings a caller lists.
 
-XCom lives only while that run is executing. A node pushes by printing
-``XCOM {"key": "value"}``. A direct downstream node reads one key with
-``{{ xcom.<node_id>.<key> }}``. ``{{ var.name }}`` and ``{{ input.name }}``
+A node pushes by printing ``XCOM {"key": "value"}``. A successful run stores
+those values in ``attempt_xcom``, so they survive the execution and a later
+Clear can re-run only downstream nodes. A direct downstream node reads one key
+with ``{{ xcom.<node_id>.<key> }}``. ``{{ var.name }}`` and ``{{ input.name }}``
 use the same pass. Stdout is not copied into env or stdin.
 """
 
