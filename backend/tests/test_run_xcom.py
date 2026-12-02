@@ -1,100 +1,135 @@
+"""The XCom endpoint reads ``attempt_xcom``, not the attempt log.
+
+Each attempt reports only the rows it published, with the original JSON type.
+An attempt with no rows — the placeholder attempt a trigger creates, a
+legacy run, or one the retention sweep cleaned — reports empty values; the
+log file is never parsed or written here.
+"""
+
 from __future__ import annotations
 
-from app.services.logs import attempt_log_file
+import os
 
-_GRAPH = {
+from app.services.logs import attempt_log_file
+from app.worker import poll_once
+
+_PUSH = {
     "nodes": [
         {
             "id": "n",
             "display_name": "n",
             "operator": "bash",
-            "config": {"command": "true"},
+            "config": {
+                "command": "printf '%s\\n' 'XCOM {\"rows\": 120, \"ok\": true}'"
+            },
+            "pass_output_to_downstream": True,
         }
     ],
     "edges": [],
 }
 
+_CHAIN = {
+    "nodes": [
+        {
+            "id": "a",
+            "display_name": "a",
+            "operator": "bash",
+            "config": {
+                "command": "printf '%s\\n' 'XCOM {\"token\": \"first\"}'",
+            },
+            "pass_output_to_downstream": True,
+        },
+        {
+            "id": "b",
+            "display_name": "b",
+            "operator": "bash",
+            "config": {"command": "true"},
+        },
+    ],
+    "edges": [{"source": "a", "target": "b"}],
+}
 
-def _queued(client) -> tuple[int, int, int]:
-    created = client.post("/dags", json={"name": "xcom-read", "concurrency": 1})
+
+def _queued(client, name: str, definition: dict) -> tuple[int, int]:
+    created = client.post("/dags", json={"name": name, "concurrency": 1})
     assert created.status_code == 201, created.text
     dag_id = created.json()["id"]
-    version = client.post(f"/dags/{dag_id}/versions", json={"definition": _GRAPH})
+    version = client.post(f"/dags/{dag_id}/versions", json={"definition": definition})
     assert version.status_code == 201, version.text
     queued = client.post(f"/dags/{dag_id}/trigger", json={})
     assert queued.status_code == 201, queued.text
-    body = queued.json()
-    attempt = body["attempts"][0]
-    return dag_id, body["id"], attempt["id"]
+    return dag_id, queued.json()["id"]
 
 
-def _xcom(client, run_id: int, attempt_id: int) -> dict:
+def _body(client, run_id: int) -> dict:
     response = client.get(f"/runs/{run_id}/xcom")
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["run_id"] == run_id
-    match = next(row for row in body["attempts"] if row["attempt_id"] == attempt_id)
-    assert "values" in match["xcom"] or "reason" in match["xcom"]
-    assert not ("values" in match["xcom"] and "reason" in match["xcom"])
-    return match["xcom"]
+    return body
 
 
-def test_xcom_route_reads_values_and_leaves_the_file(client):
-    dag_id, run_id, attempt_id = _queued(client)
-    path = attempt_log_file(dag_id, run_id, attempt_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        "\n".join(
-            [
-                '[2026-10-16T05:55:01.123Z] INFO - XCOM {"rows": 120, "ok": true}',
-                "[2026-10-16T05:55:01.124Z] INFO - done",
-                "",
-            ]
-        ),
-        encoding="utf-8",
+def _of_node(body: dict, node_id: str | None) -> list[dict]:
+    return [row for row in body["attempts"] if row["node_id"] == node_id]
+
+
+def test_xcom_route_reads_rows_after_the_log_file_is_deleted(client):
+    dag_id, run_id = _queued(client, "xcom-read", _PUSH)
+    assert poll_once() == run_id
+
+    body = _body(client, run_id)
+    (node,) = _of_node(body, "n")
+    assert node["attempt_number"] == 1
+    assert node["xcom"] == {"status": "ok", "values": {"rows": 120, "ok": True}}
+    (placeholder,) = _of_node(body, None)
+    assert placeholder["xcom"] == {"status": "ok", "values": {}}
+
+    path = attempt_log_file(dag_id, run_id, node["attempt_id"])
+    assert path.is_file()
+    os.remove(path)
+
+    body = _body(client, run_id)
+    assert _of_node(body, "n")[0]["xcom"] == {"status": "ok", "values": {"rows": 120, "ok": True}}
+    assert _of_node(body, None)[0]["xcom"] == {"status": "ok", "values": {}}
+
+
+def test_xcom_route_lists_each_attempt_with_its_own_rows(client):
+    dag_id, run_id = _queued(client, "xcom-attempts", _CHAIN)
+    assert poll_once() == run_id
+
+    body = _body(client, run_id)
+    assert len(_of_node(body, None)) == 1
+    assert len(_of_node(body, "a")) == 1
+    assert _of_node(body, "a")[0]["xcom"]["values"] == {"token": "first"}
+    assert _of_node(body, "b")[0]["xcom"]["values"] == {}
+
+    cleared = client.post(
+        f"/runs/{run_id}/clear",
+        json={
+            "confirm_text": "I understand there is no automatic rollback, and I confirm.",
+            "actor": "ada",
+            "node_ids": ["a"],
+            "cascade": False,
+        },
     )
-    before = path.read_bytes()
-    assert _xcom(client, run_id, attempt_id) == {
-        "status": "ok",
-        "values": {"rows": 120, "ok": True},
-    }
-    assert path.read_bytes() == before
+    assert cleared.status_code == 200, cleared.text
+    assert poll_once() == run_id
+
+    body = _body(client, run_id)
+    rows = sorted(_of_node(body, "a"), key=lambda row: row["attempt_id"])
+    assert [row["attempt_number"] for row in rows] == [1, 2]
+    assert rows[0]["xcom"]["values"] == {}
+    assert rows[1]["xcom"]["values"] == {"token": "first"}
+    # The placeholder and the untouched node keep their single attempts.
+    assert len(_of_node(body, None)) == 1
+    assert len(_of_node(body, "b")) == 1
 
 
-def test_xcom_route_invalid_line_hides_values_and_leaves_the_file(client):
-    dag_id, run_id, attempt_id = _queued(client)
-    path = attempt_log_file(dag_id, run_id, attempt_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        '[2026-10-16T05:55:01.123Z] INFO - XCOM {"rows": 120}\n'
-        "[2026-10-16T05:55:01.124Z] INFO - XCOM {nope}\n",
-        encoding="utf-8",
-    )
-    before = path.read_bytes()
-    assert _xcom(client, run_id, attempt_id) == {
-        "status": "invalid",
-        "reason": "xcom json is invalid",
-    }
-    assert path.read_bytes() == before
-
-
-def test_xcom_route_missing_file_is_empty_and_stays_missing(client):
-    dag_id, run_id, attempt_id = _queued(client)
-    path = attempt_log_file(dag_id, run_id, attempt_id)
+def test_xcom_route_reports_a_legacy_run_as_empty(client):
+    dag_id, run_id = _queued(client, "xcom-legacy", _PUSH)
+    (placeholder,) = _of_node(_body(client, run_id), None)
+    path = attempt_log_file(dag_id, run_id, placeholder["attempt_id"])
     assert not path.exists()
-    assert _xcom(client, run_id, attempt_id) == {"status": "ok", "values": {}}
+
+    assert placeholder["xcom"] == {"status": "ok", "values": {}}
     assert not path.exists()
-
-
-def test_xcom_route_rejects_a_non_finite_value(client):
-    dag_id, run_id, attempt_id = _queued(client)
-    path = attempt_log_file(dag_id, run_id, attempt_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        '[2026-10-16T05:55:01.123Z] INFO - XCOM {"rows": 120, "n": 1e309}\n',
-        encoding="utf-8",
-    )
-    assert _xcom(client, run_id, attempt_id) == {
-        "status": "invalid",
-        "reason": "xcom value is not finite: n",
-    }

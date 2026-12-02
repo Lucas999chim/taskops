@@ -17,6 +17,7 @@ CLEAR = "clear"
 CLEAR_REJECTED = "clear_rejected"
 EXECUTE = "execute"
 STALE_FAILED = "stale_failed"
+RETENTION_SWEEP = "retention_sweep"
 
 
 def append_audit(

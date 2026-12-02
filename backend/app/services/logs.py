@@ -54,11 +54,16 @@ LOG_PREFIX = re.compile(
 )
 
 
-def attempt_log_file(dag_id: int, run_id: int, attempt_id: int) -> Path:
+def log_root() -> Path:
+    """Directory that holds every attempt log tree ``{dag}/{run}/{attempt}.log``."""
     root = Path(get_settings().log_dir)
     if not root.is_absolute():
         root = BACKEND_ROOT / root
-    return root / str(dag_id) / str(run_id) / f"{attempt_id}.log"
+    return root
+
+
+def attempt_log_file(dag_id: int, run_id: int, attempt_id: int) -> Path:
+    return log_root() / str(dag_id) / str(run_id) / f"{attempt_id}.log"
 
 
 def log_timestamp(now: datetime | None = None) -> str:

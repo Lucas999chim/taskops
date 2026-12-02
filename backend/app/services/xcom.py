@@ -17,7 +17,6 @@ import shlex
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
-from pathlib import Path
 from typing import Literal, NamedTuple, Never
 
 from app.services.logs import log_message
@@ -119,21 +118,6 @@ def xcom_line(payload: dict[str, object]) -> str:
         if len(rendered) > _MAX_VALUE:
             raise XcomError(f"xcom value is too large: {key}")
     return "XCOM " + json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
-
-
-def read_xcom(path: Path) -> dict[str, object]:
-    if path.is_file():
-        text = path.read_text(encoding="utf-8", errors="replace")
-    else:
-        text = ""
-    try:
-        values = parse_xcom_typed(text)
-    except XcomError as exc:
-        return {"status": "invalid", "reason": exc.reason}
-    for key, value in values.items():
-        if isinstance(value, float) and not math.isfinite(value):
-            return {"status": "invalid", "reason": f"xcom value is not finite: {key}"}
-    return {"status": "ok", "values": values}
 
 
 def _collect_xcom(text: str) -> dict[str, object]:

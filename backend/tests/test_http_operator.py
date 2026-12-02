@@ -107,8 +107,13 @@ def _publish(client, name: str, nodes: list[dict], edges: list[dict] | None = No
     return dag_id
 
 
-def _http_node(config: dict, *, node_id: str = "call", inputs: list[dict] | None = None) -> dict:
+def _http_node(config: dict, *, node_id: str = "call", inputs: list[dict] | None = None,
+               publish: bool = False) -> dict:
     node = {"id": node_id, "display_name": node_id, "operator": "http", "config": config}
+    if publish:
+        # The XCom endpoint reads attempt_xcom, so a test that reads the
+        # response file's published values needs the flag on.
+        node["pass_output_to_downstream"] = True
     if inputs is not None:
         node["inputs"] = inputs
     return node
@@ -187,7 +192,8 @@ def test_text_body_is_sent_and_the_response_is_a_file(client, monkeypatch):
                         "headers": [{"name": "Accept", "value": "text/csv"}],
                         "body_source": "text",
                         "body": "hello, world",
-                    }
+                    },
+                    publish=True,
                 )
             ],
         )
@@ -260,6 +266,7 @@ def test_file_body_is_the_upstream_file(client, tmp_path, monkeypatch):
                         "body_file": "{{ xcom.export.output_path }}",
                     },
                     node_id="call",
+                    publish=True,
                 ),
             ],
             [{"source": "export", "target": "call"}],
