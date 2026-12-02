@@ -37,7 +37,7 @@ sql_execute, ssh, bash, timedelta, python, branch（首期 Python 仅内联源�
 ## Clear / 重跑
 - 非 running/queued 可 clear；弹窗默认级联下游（可取消）；确认文案：「I understand there is no automatic rollback, and I confirm.」
 - 同 run_id；旧 Attempt 只读保留；审计记 clear
-- pass_output_to_downstream 每节点默认 false。DAG 级或节点级为 true 且节点成功时，把该 attempt 日志里以 `XCOM ` 开头的 JSON 对象收成 key/value（最多 32 个键，单值不超过 4096 字符；只记录键名），写入该 run 的 `attempt_xcom`（按 run/node/key 唯一）。直接下游仅在 command、code、sql 中用 `{{ xcom.<节点id>.<键> }}` 读取。值随 run 持久化：Clear 未重跑的节点保留原值，下游单独重跑仍可读取；被 Clear 重跑的节点先删除旧行，新发布覆盖旧值，不再出现的键不会残留。false 不发布（XCOM 行仍留在日志）。Run 页的 XCom 面板走 `GET /runs/{id}/xcom` 读 `attempt_xcom`，每个 attempt 只返回自己 attempt_id 的行并保留 JSON 类型，不再解析日志；无行返回 `{"status": "ok", "values": {}}`（旧 run 显示空是预期）。
+- pass_output_to_downstream 每节点默认 false。DAG 级或节点级为 true 且节点成功时，把该 attempt 日志里以 `XCOM ` 开头的 JSON 对象收成 key/value（最多 32 个键，单值不超过 4096 字符；只记录键名），写入该 run 的 `attempt_xcom`（按 run/node/key 唯一）。直接下游仅在 command、code、sql 中用 `{{ xcom.<节点id>.<键> }}` 读取。值随 run 持久化：Clear 未重跑的节点保留原值，下游单独重跑仍可读取；被 Clear 重跑的节点先删除旧行，新发布覆盖旧值，不再出现的键不会残留。false 不发布（XCOM 行仍留在日志）。Run 页的 XCom 面板走 `GET /runs/{id}/xcom` 读 `attempt_xcom`，每个 attempt 只返回自己 attempt_id 的行并保留 JSON 类型，不再解析日志；无行返回 `{"status": "ok", "values": {}}`（旧 run 显示空是预期），存库的非有限值返回 `invalid` 与原因（与旧日志解析口径一致）。
 
 
 ## 页面 IA
@@ -45,7 +45,7 @@ sql_execute, ssh, bash, timedelta, python, branch（首期 Python 仅内联源�
 默认落地 /tasks；中文菜单；无权限不渲染菜单，深链 403
 
 ## Worker
-api 与 worker 分进程；抢单 UPDATE queued→running + worker_id；heartbeat；超时一律 failed（cause=stale_heartbeat，不自动 requeue，用 Clear 选节点重试）；轮询 1–2s。保留清理只由 worker 做：启动清一次、之后至多每小时一次（`--sweep-retention` 单跑一次），范围只有 `attempt_xcom` 行与 attempt log 档，只清已完结 run（success/failed/cancelled），`ATTEMPT_XCOM_RETENTION_DAYS` / `ATTEMPT_LOG_RETENTION_DAYS` 默认 30、0 = 永久，删过才写一条 `retention_sweep` 审计
+api 与 worker 分进程；抢单 UPDATE queued→running + worker_id；heartbeat；超时一律 failed（cause=stale_heartbeat，不自动 requeue，用 Clear 选节点重试）；轮询 1–2s。保留清理只由 worker 做：启动清一次、之后至多每小时一次（`--sweep-retention` 单跑一次），范围只有 `attempt_xcom` 行与 attempt log 档，只清已完结 run（success/failed/cancelled），`ATTEMPT_XCOM_RETENTION_DAYS` / `ATTEMPT_LOG_RETENTION_DAYS` 默认 30、0 = 永久，删过行或 log 檔才写一条 `retention_sweep` 审计（只清空资料夹不写）
 
 ## 部署 env
 DATABASE_URL, SECRET_KEY, LDAP_*, CREDENTIAL_FERNET_KEY, LOG_ROOT, 本地 admin 引导开关

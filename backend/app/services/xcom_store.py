@@ -8,6 +8,7 @@ its old keys instead of leaving stale ones behind.
 from __future__ import annotations
 
 import json
+import math
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -54,16 +55,18 @@ def store_attempt_xcom(
         tx.commit()
 
 
-def load_attempt_xcom(
+def read_attempt_xcom(
     session: Session, run_id: int, attempt_id: int
 ) -> dict[str, object]:
-    """Return only the rows this one attempt published.
+    """One attempt's XCom in the endpoint shape: ok with values, or invalid.
 
     The run page lists every attempt separately, so an attempt reads its own
     rows, not the node's latest: an earlier attempt whose rows a re-run
     replaced, or a legacy run with no rows at all, reports no values.
     ``typed_json`` keeps the JSON type; a row without it falls back to the
-    string form.
+    string form. A typed value that is not finite JSON — a row an older
+    execution stored from ``1e309`` — keeps the behavior the log parser had:
+    that attempt reports invalid with the reason, never a null value.
     """
     rows = session.scalars(
         select(AttemptXcom)
@@ -74,12 +77,16 @@ def load_attempt_xcom(
     for row in rows:
         if row.typed_json is None:
             values[row.key] = row.value
-        else:
-            try:
-                values[row.key] = json.loads(row.typed_json)
-            except ValueError:
-                values[row.key] = row.value
-    return values
+            continue
+        try:
+            typed_value: object = json.loads(row.typed_json)
+        except ValueError:
+            values[row.key] = row.value
+            continue
+        if isinstance(typed_value, float) and not math.isfinite(typed_value):
+            return {"status": "invalid", "reason": f"xcom value is not finite: {row.key}"}
+        values[row.key] = typed_value
+    return {"status": "ok", "values": values}
 
 
 def load_run_xcom(

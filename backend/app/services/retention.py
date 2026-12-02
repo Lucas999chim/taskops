@@ -8,8 +8,9 @@ defaults to 30, and 0 keeps that side forever.
 The worker sweeps once at startup and at most once an hour after that;
 ``python -m app.worker --sweep-retention`` runs one sweep and exits. Row
 deletes go in batches of about 500 so one sweep cannot hold the write lock
-for a full table. A sweep that deleted nothing writes no audit row; one that
-did writes a single ``retention_sweep`` audit with both cutoffs and counts.
+for a full table. A sweep that removes only empty directories writes no
+audit row; one that removes rows or log files writes a single
+``retention_sweep`` audit with both cutoffs and counts.
 
 After XCom rows expire, a Clear that re-runs only downstream nodes fails on
 the missing key, and after a log file expires the run page still lists the
