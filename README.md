@@ -160,7 +160,7 @@ The worker sweeps once at startup and at most once an hour after that. Run one s
 python -m app.worker --sweep-retention
 ```
 
-Row deletes go in batches of about 500 so one sweep does not hold the write lock on a full table, and the sweep is idempotent: a second sweep with the same cutoff finds nothing. A sweep that deleted nothing writes no audit row; one that did writes a single `retention_sweep` audit with both cutoffs and both counts. Only empty directories below the log root are removed, and the root itself stays. Run and attempt history and audits are not cleaned by this sweep.
+Row deletes go in batches of about 500 so one sweep does not hold the write lock on a full table, and the sweep is idempotent: a second sweep with the same cutoff finds nothing. A sweep that removes only empty directories writes no audit row; one that removes rows or log files writes a single `retention_sweep` audit with both cutoffs and both counts. Only empty directories below the log root are removed, and the root itself stays. Run and attempt history and audits are not cleaned by this sweep.
 
 After XCom rows expire, a Clear that re-runs only downstream nodes fails on `xcom missing: <node>.<key>`, as it did for a run that never stored values. After a log file expires, the run page still lists the attempt, but its log opens empty.
 
@@ -394,7 +394,7 @@ echo {{ xcom.up.token }}
 
 Published values are stored per run, node, and key in `attempt_xcom`, so they survive the execution. A Clear that re-runs only downstream nodes reads the stored values of the upstream nodes it did not touch. A node that Clear re-runs has its old rows deleted before the new attempt starts; its next publish replaces them, and a key it no longer publishes is gone instead of being kept from the previous attempt. A run created before this table existed simply has no rows, so a missing key fails as before.
 
-The run page reads these rows through `GET /runs/{id}/xcom` and does not parse the log file. Each attempt reports only the rows it published, with the original JSON type of each value; an attempt with no rows — the placeholder attempt a trigger creates, a legacy run, or one cleaned by retention — reports `{"status": "ok", "values": {}}`. Retention of these rows is [Retention](#retention).
+The run page reads these rows through `GET /runs/{id}/xcom` and does not parse the log file. Each attempt reports only the rows it published, with the original JSON type of each value; an attempt with no rows — the placeholder attempt a trigger creates, a legacy run, or one cleaned by retention — reports `{"status": "ok", "values": {}}`. A stored value that is not finite JSON keeps the behavior the log parser had: that attempt reports `{"status": "invalid", "reason": "xcom value is not finite: <key>"}`. Retention of these rows is [Retention](#retention).
 
 ## Nginx
 

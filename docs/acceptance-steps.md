@@ -457,7 +457,7 @@ curl -s -X POST "http://127.0.0.1:8765/runs/$RUN/cancel" \
 
 ### UC-18 XCom / attempt log 保留清理 ✅
 
-范围只有 `attempt_xcom` 行与 attempt log 檔，只清已完结 run（`success` / `failed` / `cancelled`）；`queued` / `running` 一律不碰。`ATTEMPT_XCOM_RETENTION_DAYS` 与 `ATTEMPT_LOG_RETENTION_DAYS` 默认 30，`0` = 永久保留。worker 启动清一次、之后至多每小时一次；`python -m app.worker --sweep-retention` 单跑一次。行删除按约 500 一批；扫过没删东西不写审计，删过才写一条 `retention_sweep`（记两个 cutoff 与数量）。空资料夹只在 log root 之下清，root 本身保留。run / attempt 历史与审计不在清理范围。
+范围只有 `attempt_xcom` 行与 attempt log 檔，只清已完结 run（`success` / `failed` / `cancelled`）；`queued` / `running` 一律不碰。`ATTEMPT_XCOM_RETENTION_DAYS` 与 `ATTEMPT_LOG_RETENTION_DAYS` 默认 30，`0` = 永久保留。worker 启动清一次、之后至多每小时一次；`python -m app.worker --sweep-retention` 单跑一次。行删除按约 500 一批；删过行或 log 檔才写一条 `retention_sweep`（记两个 cutoff 与数量），只清空资料夹不写。空资料夹只在 log root 之下清，root 本身保留。run / attempt 历史与审计不在清理范围。
 
 已知取舍：XCom 过期后，旧 run 再 Clear 下游会 `xcom missing`；log 过期后，UI 仍列出 attempt 但旧 log 打开为空。
 

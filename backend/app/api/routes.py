@@ -115,7 +115,7 @@ from app.services.logs import attempt_log_file, read_log_slice
 from app.services.operators.python import check_python_syntax
 from app.services.secrets import encrypt_secret
 from app.services.sql_driver import UnsupportedSqlDriver, validate_saved_driver
-from app.services.xcom_store import load_attempt_xcom
+from app.services.xcom_store import read_attempt_xcom
 from app.services.serialization import (
     audit_payload,
     dag_payload,
@@ -1133,7 +1133,8 @@ def get_run_xcom(run_id: int, request: Request, session: Session = Depends(get_d
 
     The attempt log is not parsed here. An attempt whose rows are gone — a
     run from before the table existed, or one the retention sweep cleaned —
-    reports empty values instead of an error.
+    reports empty values instead of an error. A stored value that is not
+    finite JSON keeps the behavior the log parser had and reports invalid.
     """
     actor = require(request, "read_runs")
     run = session.get(Run, run_id)
@@ -1147,10 +1148,7 @@ def get_run_xcom(run_id: int, request: Request, session: Session = Depends(get_d
                 "attempt_id": attempt.id,
                 "node_id": attempt.node_id,
                 "attempt_number": attempt.attempt_number,
-                "xcom": {
-                    "status": "ok",
-                    "values": load_attempt_xcom(session, run.id, attempt.id),
-                },
+                "xcom": read_attempt_xcom(session, run.id, attempt.id),
             }
             for attempt in load_attempts(session, run.id)
         ],

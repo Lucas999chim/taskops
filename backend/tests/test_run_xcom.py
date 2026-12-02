@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 
 from app.services.logs import attempt_log_file
+from app.services.xcom_store import store_attempt_xcom
 from app.worker import poll_once
 
 _PUSH = {
@@ -133,3 +134,29 @@ def test_xcom_route_reports_a_legacy_run_as_empty(client):
 
     assert placeholder["xcom"] == {"status": "ok", "values": {}}
     assert not path.exists()
+
+
+def test_xcom_route_reports_a_non_finite_stored_value_as_invalid(client):
+    dag_id, run_id = _queued(client, "xcom-infinite", _PUSH)
+    assert poll_once() == run_id
+    (node,) = _of_node(_body(client, run_id), "n")
+
+    # What an older execution stored when a node printed XCOM {"n": 1e309}:
+    # the string form "inf" plus a typed_json of Infinity.
+    store_attempt_xcom(
+        run_id=run_id,
+        node_id="n",
+        attempt_id=node["attempt_id"],
+        values={"n": "inf"},
+        typed={"n": float("inf")},
+    )
+
+    match = next(
+        row
+        for row in _body(client, run_id)["attempts"]
+        if row["attempt_id"] == node["attempt_id"]
+    )
+    assert match["xcom"] == {
+        "status": "invalid",
+        "reason": "xcom value is not finite: n",
+    }

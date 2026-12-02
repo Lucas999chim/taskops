@@ -260,6 +260,23 @@ def test_a_live_run_dir_is_never_pruned(client, monkeypatch):
     assert _sweep_audits() == []
 
 
+def test_pruning_only_empty_dirs_writes_no_audit(client, monkeypatch):
+    _env(monkeypatch)
+    done = _run(client, "ret-only-dirs", finish="success")
+    _seed(done[1], done[2])
+    junk = log_root() / "777" / "888"
+    junk.mkdir(parents=True, exist_ok=True)
+
+    swept = sweep_retention()
+
+    assert swept["xcom_rows"] == 0
+    assert swept["log_files"] == 0
+    assert swept["log_dirs_removed"] == 2
+    assert not junk.exists()
+    assert len(_xcom_rows(done[1])) == 1
+    assert _sweep_audits() == []
+
+
 def test_finished_statuses_are_exactly_the_terminal_three():
     from app.models.run import RunStatus
 
