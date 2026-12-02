@@ -225,7 +225,8 @@ def test_empty_dirs_are_pruned_only_below_the_log_root(client, monkeypatch):
     root = log_root()
     # The worker already wrote the node attempt's log; age every file in the
     # run directory so the sweep empties it completely.
-    for entry in attempt_log_file(*done).parent.iterdir():
+    run_dir = attempt_log_file(*done).parent
+    for entry in run_dir.iterdir():
         if entry.is_file():
             old = (utcnow() - timedelta(days=40)).replace(tzinfo=timezone.utc).timestamp()
             os.utime(entry, (old, old))
@@ -238,13 +239,58 @@ def test_empty_dirs_are_pruned_only_below_the_log_root(client, monkeypatch):
 
     # The placeholder attempt's log and the node attempt's log.
     assert swept["log_files"] == 2
-    # 888888 and 999999, then the emptied run dir and its dag dir.
-    assert swept["log_dirs_removed"] == 4
-    assert not junk.exists()
-    assert not (root / "999999").exists()
-    assert not attempt_log_file(*done).parent.exists()
+    # Only the finished run's own dir; the dag dir is not a run dir and the
+    # run 888888 has no row, so both stay.
+    assert swept["log_dirs_removed"] == 1
+    assert not run_dir.exists()
+    assert (root / str(done[0])).is_dir()
+    assert list((root / str(done[0])).iterdir()) == []
+    assert junk.is_dir()
+    assert (root / "999999").is_dir()
     assert root.is_dir()
     assert outside.is_dir()
+
+
+def test_queued_run_empty_dir_is_kept(client, monkeypatch):
+    _env(monkeypatch)
+    queued = _run(client, "ret-queued-dir", finish="queued")
+    queued_dir = log_root() / str(queued[0]) / str(queued[1])
+    queued_dir.mkdir(parents=True, exist_ok=True)
+
+    swept = sweep_retention()
+
+    assert swept["log_dirs_removed"] == 0
+    assert queued_dir.is_dir()
+    assert _sweep_audits() == []
+
+
+def test_running_run_empty_dir_is_kept(client, monkeypatch):
+    _env(monkeypatch)
+    running = _run(client, "ret-running-dir", finish="running")
+    running_dir = log_root() / str(running[0]) / str(running[1])
+    running_dir.mkdir(parents=True, exist_ok=True)
+
+    swept = sweep_retention()
+
+    assert swept["log_dirs_removed"] == 0
+    assert running_dir.is_dir()
+    assert _sweep_audits() == []
+
+
+def test_dirs_without_a_resolvable_run_are_kept(client, monkeypatch):
+    _env(monkeypatch)
+    done = _run(client, "ret-unknown-dirs", finish="success")
+    root = log_root()
+    unreadable = root / str(done[0]) / "not-a-run-id"
+    unreadable.mkdir(parents=True, exist_ok=True)
+    missing = root / "456" / "789"
+    missing.mkdir(parents=True, exist_ok=True)
+
+    swept = sweep_retention()
+
+    assert swept["log_dirs_removed"] == 0
+    assert unreadable.is_dir()
+    assert missing.is_dir()
 
 
 def test_a_live_run_dir_is_never_pruned(client, monkeypatch):
@@ -264,15 +310,17 @@ def test_pruning_only_empty_dirs_writes_no_audit(client, monkeypatch):
     _env(monkeypatch)
     done = _run(client, "ret-only-dirs", finish="success")
     _seed(done[1], done[2])
-    junk = log_root() / "777" / "888"
-    junk.mkdir(parents=True, exist_ok=True)
+    # Empty the finished run's dir by hand so the sweep only prunes a dir.
+    run_dir = attempt_log_file(*done).parent
+    for entry in run_dir.iterdir():
+        os.remove(entry)
 
     swept = sweep_retention()
 
     assert swept["xcom_rows"] == 0
     assert swept["log_files"] == 0
-    assert swept["log_dirs_removed"] == 2
-    assert not junk.exists()
+    assert swept["log_dirs_removed"] == 1
+    assert not run_dir.exists()
     assert len(_xcom_rows(done[1])) == 1
     assert _sweep_audits() == []
 

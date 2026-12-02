@@ -45,7 +45,7 @@ sql_execute, ssh, bash, timedelta, python, branch（首期 Python 仅内联源�
 默认落地 /tasks；中文菜单；无权限不渲染菜单，深链 403
 
 ## Worker
-api 与 worker 分进程；抢单 UPDATE queued→running + worker_id；heartbeat；超时一律 failed（cause=stale_heartbeat，不自动 requeue，用 Clear 选节点重试）；轮询 1–2s。保留清理只由 worker 做：启动清一次、之后至多每小时一次（`--sweep-retention` 单跑一次），范围只有 `attempt_xcom` 行与 attempt log 档，只清已完结 run（success/failed/cancelled），`ATTEMPT_XCOM_RETENTION_DAYS` / `ATTEMPT_LOG_RETENTION_DAYS` 默认 30、0 = 永久，删过行或 log 檔才写一条 `retention_sweep` 审计（只清空资料夹不写）
+api 与 worker 分进程；抢单 UPDATE queued→running + worker_id；heartbeat；超时一律 failed（cause=stale_heartbeat，不自动 requeue，用 Clear 选节点重试）；轮询 1–2s。保留清理只由 worker 做：启动清一次、之后至多每小时一次（`--sweep-retention` 单跑一次），范围只有 `attempt_xcom` 行与 attempt log 档，只清已完结 run（success/failed/cancelled），`ATTEMPT_XCOM_RETENTION_DAYS` / `ATTEMPT_LOG_RETENTION_DAYS` 默认 30、0 = 永久，删过行或 log 檔才写一条 `retention_sweep` 审计（只清空资料夹不写）；空资料夹只在 log root 之下清，且只清已完结 run 所属嘅，queued/running、run id 解析唔到或 DB 冇记录嘅一律保留（dag 层目录亦保留）
 
 ## 部署 env
 DATABASE_URL, SECRET_KEY, LDAP_*, CREDENTIAL_FERNET_KEY, LOG_ROOT, 本地 admin 引导开关

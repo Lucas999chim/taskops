@@ -457,7 +457,7 @@ curl -s -X POST "http://127.0.0.1:8765/runs/$RUN/cancel" \
 
 ### UC-18 XCom / attempt log 保留清理 ✅
 
-范围只有 `attempt_xcom` 行与 attempt log 檔，只清已完结 run（`success` / `failed` / `cancelled`）；`queued` / `running` 一律不碰。`ATTEMPT_XCOM_RETENTION_DAYS` 与 `ATTEMPT_LOG_RETENTION_DAYS` 默认 30，`0` = 永久保留。worker 启动清一次、之后至多每小时一次；`python -m app.worker --sweep-retention` 单跑一次。行删除按约 500 一批；删过行或 log 檔才写一条 `retention_sweep`（记两个 cutoff 与数量），只清空资料夹不写。空资料夹只在 log root 之下清，root 本身保留。run / attempt 历史与审计不在清理范围。
+范围只有 `attempt_xcom` 行与 attempt log 檔，只清已完结 run（`success` / `failed` / `cancelled`）；`queued` / `running` 一律不碰。`ATTEMPT_XCOM_RETENTION_DAYS` 与 `ATTEMPT_LOG_RETENTION_DAYS` 默认 30，`0` = 永久保留。worker 启动清一次、之后至多每小时一次；`python -m app.worker --sweep-retention` 单跑一次。行删除按约 500 一批；删过行或 log 檔才写一条 `retention_sweep`（记两个 cutoff 与数量），只清空资料夹不写。空资料夹只在 log root 之下清，且只清已完结 run 所属嘅：`queued` / `running` run 嘅空目录（run 目录本身与其下）保留，run id 解析唔到或 DB 冇记录嘅目录保留，dag 层目录与 root 本身保留。run / attempt 历史与审计不在清理范围。
 
 已知取舍：XCom 过期后，旧 run 再 Clear 下游会 `xcom missing`；log 过期后，UI 仍列出 attempt 但旧 log 打开为空。
 
@@ -468,8 +468,10 @@ curl -s -X POST "http://127.0.0.1:8765/runs/$RUN/cancel" \
 | 3 | 两项都设 `0`，数据再旧 | 完全不清，无审计 |
 | 4 | 第 1 步之后再跑一次 sweep | 行数 0、檔数 0，审计不新增 |
 | 5 | `python -m app.worker --sweep-retention` | 跑一次 sweep 后退出，效果同上 |
-| 6 | log root 下放一个空资料夹，root 外也放一个 | root 下的连同空父层被清，root 外不动，root 保留 |
-| 7 | 旧行清掉后开该 run 的 XCom 面板，或 Clear 只选下游 | 面板值空 `{}`；Clear 报 `xcom missing: <节点>.<键>`（预期取舍） |
+| 6 | 完结 run 的 run 目录清空后 sweep | 该 run 目录被删；dag 层目录保留，root 保留 |
+| 7 | `queued` / `running` run 手动建一个空 run 目录，再 sweep | 目录原样保留 |
+| 8 | log root 下放非 run 目录（run id 非整数、或 DB 无此 run），root 外也放一个 | DB 无记录/解析唔到嘅目录保留，root 外不动，root 保留 |
+| 9 | 旧行清掉后开该 run 的 XCom 面板，或 Clear 只选下游 | 面板值空 `{}`；Clear 报 `xcom missing: <节点>.<键>`（预期取舍） |
 
 ```bash
 cd backend

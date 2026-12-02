@@ -12,6 +12,11 @@ for a full table. A sweep that removes only empty directories writes no
 audit row; one that removes rows or log files writes a single
 ``retention_sweep`` audit with both cutoffs and counts.
 
+Empty directories are pruned only below the log root and only when the run
+they belong to has finished: a queued or running run's empty directory, and
+one whose run id cannot be read or has no run row, stays. Dag-level
+directories stay too.
+
 After XCom rows expire, a Clear that re-runs only downstream nodes fails on
 the missing key, and after a log file expires the run page still lists the
 attempt but its log opens empty. Both are expected.
@@ -127,7 +132,7 @@ def _delete_expired_log_files(cutoff: datetime | None, session: Session) -> tupl
             if _finished_run(session, run_dir.name) is None:
                 continue
             removed += _unlink_expired_logs(run_dir, cutoff)
-    dirs = _prune_empty_dirs(root)
+    dirs = _prune_empty_dirs(root, session)
     return removed, dirs
 
 
@@ -165,12 +170,18 @@ def _unlink_expired_logs(run_dir: Path, cutoff: datetime) -> int:
     return removed
 
 
-def _prune_empty_dirs(root: Path) -> int:
-    """Remove empty directories below ``root``. The root itself stays.
+def _prune_empty_dirs(root: Path, session: Session) -> int:
+    """Remove empty directories that belong to a finished run.
+
+    Only a directory under ``{dag}/{run}`` can belong to one run. The run id
+    is the second path component: a queued or running run's directory is
+    kept (the run dir itself and anything below), and so is one whose run id
+    cannot be read or has no run row. Dag-level directories are not owned by
+    one run and stay. The root itself always stays.
 
     ``os.walk`` lists a directory's entries before its children are pruned,
     so a parent emptied in this pass is only caught by the next one. The loop
-    makes that converge; depth is two, so it stops quickly.
+    makes that converge; depth is three, so it stops quickly.
     """
     removed = 0
     while True:
@@ -178,6 +189,8 @@ def _prune_empty_dirs(root: Path) -> int:
         for current, dirs, files in os.walk(root, topdown=False):
             path = Path(current)
             if path == root or dirs or files:
+                continue
+            if not _owned_by_finished_run(session, path, root):
                 continue
             try:
                 path.rmdir()
@@ -187,6 +200,21 @@ def _prune_empty_dirs(root: Path) -> int:
         removed += pass_removed
         if pass_removed == 0:
             return removed
+
+
+def _owned_by_finished_run(session: Session, path: Path, root: Path) -> bool:
+    """True only when ``path`` sits under a run that has already finished."""
+    parts = path.relative_to(root).parts
+    if len(parts) < 2:
+        return False
+    try:
+        run_id = int(parts[1])
+    except ValueError:
+        return False
+    run = session.get(Run, run_id)
+    if run is None or as_status(run.status) not in FINISHED_STATUSES:
+        return False
+    return True
 
 
 def _append_sweep_audit(
