@@ -15,8 +15,9 @@ run and is not a debug run or a dry-run. The tick is idempotent for a fire
 that was already queued. There is no Celery scheduler.
 
 Each poll also recovers running runs whose heartbeat is older than the
-configured timeout. Those runs are marked failed, or put back on the queue
-once when ``WORKER_STALE_REQUEUE`` is enabled.
+configured timeout. Those runs are marked failed; there is no automatic
+requeue, so a node that already succeeded is not run again. Use Clear to pick
+the nodes to retry.
 """
 
 from __future__ import annotations
@@ -66,10 +67,9 @@ def run_loop() -> None:
             settings.worker_heartbeat_interval_seconds,
         )
     logger.info(
-        "heartbeat every %ss; stale after %ss; requeue once=%s",
+        "heartbeat every %ss; stale after %ss; stale runs always fail",
         settings.worker_heartbeat_interval_seconds,
         settings.worker_stale_timeout_seconds,
-        settings.worker_stale_requeue,
     )
     while True:
         try:

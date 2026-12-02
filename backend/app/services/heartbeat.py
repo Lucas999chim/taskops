@@ -4,14 +4,13 @@ The queue stays in SQLite. There is no Celery and no Redis.
 
 Claim writes ``worker_id`` and ``heartbeat_at``. While that worker executes the
 run it refreshes ``heartbeat_at``. A running row whose heartbeat is missing or
-older than ``WORKER_STALE_TIMEOUT_SECONDS`` is no longer owned:
+older than ``WORKER_STALE_TIMEOUT_SECONDS`` is no longer owned and is marked
+failed through ``transition_run`` with ``cause=stale_heartbeat``. There is no
+automatic requeue: a live node that already succeeded is not run again. Use
+Clear to pick the nodes to retry.
 
-- when ``WORKER_STALE_REQUEUE`` is on and ``requeue_count`` is still 0, the
-  same run goes back to queued once and its writable attempts go back to queued
-- otherwise the run is marked failed through ``transition_run``
-
-That requeue is not ``transition_run`` (running → queued is not a normal edge)
-and it is not Clear (Clear is a user action on a terminal run).
+``WORKER_STALE_REQUEUE`` is ignored. Old ``.env`` files that still set it keep
+loading because unknown settings are ignored.
 """
 
 from __future__ import annotations
@@ -28,15 +27,11 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import get_session_factory, immediate_transaction
 from app.errors import InvalidTransition
-from app.models.attempt import Attempt
 from app.models.run import Run, RunStatus
-from app.services.audit_log import STALE_FAILED, STALE_REQUEUE, append_audit
+from app.services.audit_log import STALE_FAILED, append_audit
 from app.services.lifecycle import as_status, transition_run, utcnow
 
 logger = logging.getLogger("task_orchestrator.worker")
-
-# The lock allows one automatic requeue. A second stale timeout fails the run.
-_STALE_REQUEUE_LIMIT = 1
 
 
 def current_worker_id() -> str:
@@ -100,7 +95,7 @@ class Heartbeat:
 
 
 def recover_stale_runs(*, actor: str = "worker") -> list[int]:
-    """Fail or requeue running runs whose heartbeat has timed out.
+    """Fail running runs whose heartbeat has timed out.
 
     Called on API startup, worker startup, and each worker poll. A heartbeat
     that is still fresh is left running. Returns the run ids that changed.
@@ -110,14 +105,8 @@ def recover_stale_runs(*, actor: str = "worker") -> list[int]:
     if timeout < 0:
         timeout = 0
     cutoff = utcnow() - timedelta(seconds=timeout)
-    requeue = bool(settings.worker_stale_requeue)
     with immediate_transaction() as tx:
-        changed = _recover_locked(
-            tx.session,
-            cutoff=cutoff,
-            requeue=requeue,
-            actor=actor,
-        )
+        changed = _recover_locked(tx.session, cutoff=cutoff, actor=actor)
         tx.commit()
         return changed
 
@@ -126,7 +115,6 @@ def _recover_locked(
     session: Session,
     *,
     cutoff: datetime,
-    requeue: bool,
     actor: str,
 ) -> list[int]:
     run_ids = list(
@@ -141,10 +129,6 @@ def _recover_locked(
             continue
         if not _is_stale(run.heartbeat_at, cutoff):
             continue
-        if requeue and int(run.requeue_count or 0) < _STALE_REQUEUE_LIMIT:
-            if _requeue(session, run, actor):
-                changed.append(run_id)
-            continue
         if _fail(session, run, actor):
             changed.append(run_id)
     return changed
@@ -158,51 +142,6 @@ def _is_stale(heartbeat_at: datetime | None, cutoff: datetime) -> bool:
     if observed.tzinfo is not None:
         observed = observed.astimezone(timezone.utc).replace(tzinfo=None)
     return observed < cutoff
-
-
-def _requeue(session: Session, run: Run, actor: str) -> bool:
-    run_id = run.id
-    current = as_status(run.status)
-    previous_worker = run.worker_id
-    previous_heartbeat = run.heartbeat_at
-    count = int(run.requeue_count or 0) + 1
-    result = session.execute(
-        update(Run)
-        .where(Run.id == run_id, Run.status == current)
-        .values(
-            status=RunStatus.QUEUED,
-            worker_id=None,
-            heartbeat_at=None,
-            started_at=None,
-            finished_at=None,
-            requeue_count=count,
-        )
-    )
-    if result.rowcount != 1:
-        return False
-    session.execute(
-        update(Attempt)
-        .where(Attempt.run_id == run_id, Attempt.read_only.is_(False))
-        .values(status=RunStatus.QUEUED)
-    )
-    append_audit(
-        session,
-        actor=actor,
-        action=STALE_REQUEUE,
-        resource_type="run",
-        resource_id=str(run_id),
-        detail={
-            "cause": "stale_heartbeat",
-            "worker_id": previous_worker,
-            "heartbeat_at": _iso(previous_heartbeat),
-            "requeue_count": count,
-            "status": RunStatus.QUEUED.value,
-        },
-    )
-    session.flush()
-    session.expire_all()
-    logger.info("stale run %s requeued (count=%s)", run_id, count)
-    return True
 
 
 def _fail(session: Session, run: Run, actor: str) -> bool:

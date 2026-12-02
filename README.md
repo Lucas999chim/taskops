@@ -135,7 +135,7 @@ The default poll interval is 2 seconds (`WORKER_POLL_INTERVAL_SECONDS`), the con
 
 Each poll claims at most one `queued` run and moves that run and its current attempts to `running`. It then executes `bash`, `sql_execute`, `ssh`, `python`, `timedelta`, and `branch` attempts in topological order and finishes the run as `success` or `failed`. A branch node runs only the outgoing edge labeled `true` or `false` that matches its comparison. On failure it logs and retries. Stop it with Ctrl+C.
 
-That claim is the worker job-claim lock. It is not the API `concurrency` lock: the worker does not return 409 and does not write `trigger_rejected`. Claim stores `worker_id` and `heartbeat_at`. While the run executes, the worker refreshes `heartbeat_at`. On API startup and each poll, a `running` run whose heartbeat is missing or older than `WORKER_STALE_TIMEOUT_SECONDS` is marked `failed`. `WORKER_STALE_REQUEUE=true` (the default) puts that run back on the queue once first; the next stale timeout fails it. The queue stays in SQLite. There is no Celery or Redis.
+That claim is the worker job-claim lock. It is not the API `concurrency` lock: the worker does not return 409 and does not write `trigger_rejected`. Claim stores `worker_id` and `heartbeat_at`. While the run executes, the worker refreshes `heartbeat_at`. On API startup and each poll, a `running` run whose heartbeat is missing or older than `WORKER_STALE_TIMEOUT_SECONDS` is marked `failed` with `cause=stale_heartbeat`. There is no automatic requeue: a node that already succeeded is not run again. `WORKER_STALE_REQUEUE` is ignored; old `.env` files that still set it keep loading. Use Clear to choose the nodes to retry. The queue stays in SQLite. There is no Celery or Redis.
 
 An empty graph cannot be published, and a run whose graph has no nodes fails instead of staying `running`. A node with `"operator": "start"` succeeds immediately and runs first when it has no upstream. `pass_output_to_downstream` defaults to false. When the dag flag or the node flag is true, a successful node publishes log lines that start with `XCOM ` and are a JSON object. A direct downstream node reads one key with `{{ xcom.<node_id>.<key> }}` inside `command`, `code`, or `sql`. See [XCom](#xcom).
 
@@ -215,7 +215,7 @@ Runs are newest first (`id` descending). Audits are newest first (`id` descendin
 
 On these list routes `offset` is a row skip. `GET /runs/{id}/attempts/{attempt_id}/log` still uses `offset` as a byte index into one log file.
 
-`pass_output_to_downstream` defaults to false. Clear does not read it and does not run operators. XCom values exist only while that run is executing, so a Clear starts the next execution with an empty dict.
+`pass_output_to_downstream` defaults to false. Clear does not read it and does not run operators. A successful node's XCom values are written to the `attempt_xcom` table for that run. Clear keeps the rows of nodes it does not re-plan, so a downstream-only retry still reads `{{ xcom.<upstream>.<key> }}` from the upstream attempt that succeeded. Rows of a re-planned node are deleted before it runs again, so a new publish replaces the old values and a dropped key does not linger.
 
 Clear is refused while status is `queued` or `running`. The dialog defaults to cascading downstream, and that choice can be turned off. The confirm text must be exactly `I understand there is no automatic rollback, and I confirm.`
 
@@ -374,6 +374,8 @@ echo {{ xcom.up.token }}
 ```
 
 `up` is the upstream node id. The worker substitutes the value before the operator starts, so the rendered field is what bash, python, or sql_execute runs. The value is not copied into `env` or stdin. A missing key fails that attempt with `xcom missing: <node>.<key>`. A node that is not a direct parent fails with `xcom upstream is not a direct parent: <id>`. Invalid JSON fails with `xcom json is invalid`. When the flag is false, `XCOM` lines are left in the log and nothing is published.
+
+Published values are stored per run, node, and key in `attempt_xcom`, so they survive the execution. A Clear that re-runs only downstream nodes reads the stored values of the upstream nodes it did not touch. A node that Clear re-runs has its old rows deleted before the new attempt starts; its next publish replaces them, and a key it no longer publishes is gone instead of being kept from the previous attempt. A run created before this table existed simply has no rows, so a missing key fails as before.
 
 ## Nginx
 
