@@ -8,8 +8,10 @@ attempts unless the run itself is ``cancelled``.
 
 ``pass_output_to_downstream`` defaults to false. When the dag flag or the
 node flag is true, a successful node publishes ``XCOM {json}`` lines from its
-attempt log as a key/value dict for this run only. A direct child reads one
-key with ``{{ xcom.<node_id>.<key> }}`` in ``command``, ``code``, or ``sql``.
+attempt log as a key/value dict for this run. The values are stored in
+``attempt_xcom`` for the run, so a later Clear that re-runs only downstream
+nodes can still read them. A direct child reads one key with
+``{{ xcom.<node_id>.<key> }}`` in ``command``, ``code``, or ``sql``.
 Stdout is not copied into env or stdin. Clear does not read the flag.
 
 bash, sql_execute, ssh, python, timedelta, and branch run. The catalog
@@ -74,6 +76,7 @@ from app.services.xcom import (
     parse_xcom_typed,
     render_templates,
 )
+from app.services.xcom_store import load_run_xcom, store_attempt_xcom
 
 logger = logging.getLogger("task_orchestrator.worker")
 
@@ -119,6 +122,7 @@ def _execute(run_id: int) -> str:
             _NodeAttempt(id=attempt.id, node_id=attempt.node_id or "")
             for attempt in writable
         ]
+        xcom, typed = load_run_xcom(session, run.id)
 
     if not existing:
         nodes = _node_map(definition)
@@ -165,8 +169,6 @@ def _execute(run_id: int) -> str:
     beat = Heartbeat(run_id, owner)
     watch = CancelWatch(run_id)
     gate = RunGate(run_id, owner)
-    xcom: dict[str, dict[str, str]] = {}
-    typed: dict[str, dict[str, object]] = {}
     decisions: dict[str, str] = {}
     in_run = {item.node_id for item in existing}
     scan = _Scan(
@@ -404,10 +406,22 @@ def _run_node(
             outgoing=tuple(outgoing),
         )
     )
-    return _publish(log_path, item.node_id, requested, xcom, typed, outcome)
+    return _publish(
+        run_id=run_id,
+        attempt_id=item.id,
+        log_path=log_path,
+        node_id=item.node_id,
+        requested=requested,
+        xcom=xcom,
+        typed=typed,
+        outcome=outcome,
+    )
 
 
 def _publish(
+    *,
+    run_id: int,
+    attempt_id: int,
     log_path,
     node_id: str,
     requested: bool,
@@ -427,6 +441,18 @@ def _publish(
     except XcomError as exc:
         append_log(log_path, exc.reason, level="ERROR")
         return OperatorOutcome("failed", exc.reason)
+    try:
+        store_attempt_xcom(
+            run_id=run_id,
+            node_id=node_id,
+            attempt_id=attempt_id,
+            values=pushed,
+            typed=typed_pushed,
+        )
+    except Exception:
+        logger.exception("could not store xcom for run %s node %s", run_id, node_id)
+        append_log(log_path, "xcom store failed", level="ERROR")
+        return OperatorOutcome("failed", "xcom store failed")
     xcom[node_id] = pushed
     typed[node_id] = typed_pushed
     if pushed:

@@ -626,7 +626,8 @@ def _ensure_run_worker_heartbeat(connection: Connection) -> None:
     """Add claim heartbeat columns on databases created before worker recovery.
 
     ``worker_id`` and ``heartbeat_at`` are nullable: a queued run has neither.
-    ``requeue_count`` starts at 0 so an old running row can still be requeued once.
+    ``requeue_count`` stays for old databases and is reset by Clear; stale
+    recovery no longer increments it.
     """
     columns = _table_columns(connection, "runs")
     if columns is None:

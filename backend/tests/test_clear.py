@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import DatabaseError, IntegrityError
 
 from app.database import get_session_factory
 from app.models.attempt import Attempt, AttemptReadOnlyError
+from app.models.attempt_xcom import AttemptXcom
 from app.models.audit import Audit, AuditAppendOnlyError
 from app.models.dag import Dag
 from app.models.run import CLEAR_CONFIRM_TEXT, RunStatus
 from app.services.cascade import TraversalError, plan_clear_nodes
 from app.services.job_claim import claim_next_job
+from app.services.logs import attempt_log_file
+from app.worker import poll_once
 
 CHAIN = {
     "nodes": [
@@ -419,3 +422,206 @@ def test_clear_audit_stays_append_only(client):
         with pytest.raises(AuditAppendOnlyError):
             session.flush()
         session.rollback()
+
+_XCOM_CHAIN = {
+    "nodes": [
+        {
+            "id": "a",
+            "display_name": "a",
+            "operator": "bash",
+            "pass_output_to_downstream": True,
+            "config": {"command": "printf '%s\\n' 'XCOM {\"token\":\"alpha\"}'"},
+        },
+        {
+            "id": "b",
+            "display_name": "b",
+            "operator": "bash",
+            "config": {"command": "printf '%s' '{{ xcom.a.token }}'"},
+        },
+    ],
+    "edges": [{"source": "a", "target": "b"}],
+}
+
+
+def _run_now(client, dag_id: int) -> dict:
+    triggered = client.post(f"/dags/{dag_id}/trigger", json={"triggered_by": "ada"})
+    assert triggered.status_code == 201, triggered.text
+    run_id = triggered.json()["id"]
+    assert poll_once() == run_id
+    return client.get(f"/runs/{run_id}").json()
+
+
+def _node(body: dict, node_id: str) -> list[dict]:
+    return [row for row in body["attempts"] if row["node_id"] == node_id]
+
+
+def _log(dag_id: int, run_id: int, attempt_id: int) -> str:
+    return attempt_log_file(dag_id, run_id, attempt_id).read_text(
+        encoding="utf-8", errors="replace"
+    )
+
+
+def test_clear_downstream_only_reads_persisted_upstream_xcom(client):
+    dag_id = _dag(client, "xcom-downstream", _XCOM_CHAIN)
+    finished = _run_now(client, dag_id)
+    assert finished["status"] == "success"
+    a_rows = _node(finished, "a")
+    b_rows = _node(finished, "b")
+    assert len(a_rows) == 1 and len(b_rows) == 1
+    a_log_before = _log(dag_id, finished["id"], a_rows[0]["id"])
+    assert "xcom pushed token" in a_log_before
+    assert "alpha" in _log(dag_id, finished["id"], b_rows[0]["id"])
+
+    cleared = _clear(client, finished["id"], node_id="a", node_ids=["b"])
+    assert cleared.status_code == 200, cleared.text
+    assert [row["node_id"] for row in cleared.json()["attempts"] if not row["read_only"]] == ["b"]
+
+    assert poll_once() == finished["id"]
+    done = client.get(f"/runs/{finished['id']}").json()
+    assert done["status"] == "success"
+    assert len(_node(done, "a")) == 1
+    assert _log(dag_id, done["id"], a_rows[0]["id"]) == a_log_before
+    new_b = _node(done, "b")[-1]
+    assert new_b["attempt_number"] == 2
+    assert "alpha" in _log(dag_id, done["id"], new_b["id"])
+
+
+def _changing_xcom_command() -> str:
+    return (
+        'if [ -f "$COUNTER" ]; then '
+        "printf '%s\\n' 'XCOM {\"token\":\"beta\"}'; "
+        "else "
+        "printf '%s\\n' 'XCOM {\"token\":\"alpha\",\"old\":\"stale\"}'; "
+        'touch "$COUNTER"; fi'
+    )
+
+
+def test_clear_upstream_replaces_old_xcom_keys(client, tmp_path):
+    counter = tmp_path / "a-xcom-count"
+    definition = {
+        "nodes": [
+            {
+                "id": "a",
+                "display_name": "a",
+                "operator": "bash",
+                "pass_output_to_downstream": True,
+                "config": {
+                    "command": _changing_xcom_command(),
+                    "env": {"COUNTER": str(counter)},
+                },
+            },
+            {
+                "id": "b",
+                "display_name": "b",
+                "operator": "bash",
+                "config": {"command": "printf '%s' '{{ xcom.a.token }}'"},
+            },
+        ],
+        "edges": [{"source": "a", "target": "b"}],
+    }
+    dag_id = _dag(client, "xcom-replace", definition)
+    finished = _run_now(client, dag_id)
+    assert finished["status"] == "success"
+    assert "alpha" in _log(dag_id, finished["id"], _node(finished, "b")[0]["id"])
+    with get_session_factory()() as session:
+        before = list(
+            session.scalars(
+                select(AttemptXcom).where(
+                    AttemptXcom.run_id == finished["id"],
+                    AttemptXcom.node_id == "a",
+                )
+            ).all()
+        )
+    assert {row.key for row in before} == {"token", "old"}
+
+    cleared = _clear(client, finished["id"])
+    assert cleared.status_code == 200, cleared.text
+    assert poll_once() == finished["id"]
+    done = client.get(f"/runs/{finished['id']}").json()
+    assert done["status"] == "success"
+    assert len(_node(done, "a")) == 2
+    with get_session_factory()() as session:
+        after = list(
+            session.scalars(
+                select(AttemptXcom).where(
+                    AttemptXcom.run_id == finished["id"],
+                    AttemptXcom.node_id == "a",
+                )
+            ).all()
+        )
+    assert {row.key for row in after} == {"token"}
+    assert after[0].value == "beta"
+    newest_b = _node(done, "b")[-1]
+    newest_log = _log(dag_id, done["id"], newest_b["id"])
+    assert "beta" in newest_log
+    assert "alpha" not in newest_log
+
+
+def test_clear_downstream_without_stored_xcom_fails_on_the_missing_key(client):
+    dag_id = _dag(client, "xcom-legacy", _XCOM_CHAIN)
+    finished = _run_now(client, dag_id)
+    assert finished["status"] == "success"
+    with get_session_factory()() as session:
+        session.execute(delete(AttemptXcom).where(AttemptXcom.run_id == finished["id"]))
+        session.commit()
+
+    cleared = _clear(client, finished["id"], node_id="a", node_ids=["b"])
+    assert cleared.status_code == 200, cleared.text
+    assert poll_once() == finished["id"]
+    done = client.get(f"/runs/{finished['id']}").json()
+    assert done["status"] == "failed"
+    assert len(_node(done, "a")) == 1
+    newest_b = _node(done, "b")[-1]
+    assert newest_b["status"] == "failed"
+    assert "xcom missing: a.token" in _log(dag_id, done["id"], newest_b["id"])
+
+
+def test_clear_branch_downstream_keeps_the_published_json_type(client):
+    definition = {
+        "nodes": [
+            {
+                "id": "a",
+                "display_name": "a",
+                "operator": "bash",
+                "pass_output_to_downstream": True,
+                "config": {"command": "printf '%s\\n' 'XCOM {\"n\":3,\"ok\":true}'"},
+            },
+            {
+                "id": "b",
+                "display_name": "b",
+                "operator": "branch",
+                "config": {"left_node": "a", "left_field": "n", "op": ">", "right": 2},
+            },
+            {
+                "id": "yes",
+                "display_name": "yes",
+                "operator": "bash",
+                "config": {"command": "true"},
+            },
+            {
+                "id": "no",
+                "display_name": "no",
+                "operator": "bash",
+                "config": {"command": "true"},
+            },
+        ],
+        "edges": [
+            {"source": "a", "target": "b"},
+            {"source": "b", "target": "yes", "label": "true"},
+            {"source": "b", "target": "no", "label": "false"},
+        ],
+    }
+    dag_id = _dag(client, "xcom-branch", definition)
+    finished = _run_now(client, dag_id)
+    assert finished["status"] == "success"
+    assert len(_node(finished, "a")) == 1
+
+    cleared = _clear(client, finished["id"], node_id="a", node_ids=["b"])
+    assert cleared.status_code == 200, cleared.text
+    assert poll_once() == finished["id"]
+    done = client.get(f"/runs/{finished['id']}").json()
+    assert done["status"] == "success"
+    assert len(_node(done, "a")) == 1
+    newest_b = _node(done, "b")[-1]
+    assert newest_b["status"] == "success"
+    assert "branch selected true" in _log(dag_id, done["id"], newest_b["id"])

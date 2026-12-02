@@ -18,9 +18,8 @@ Locked constraints:
   get no new attempt. If downstream traversal fails, the whole request is refused and audited.
   transition_run still cannot move from a terminal status back to queued.
 - Claim stores worker_id and heartbeat_at. A running run whose heartbeat is
-  older than the configured timeout is marked failed. When requeue is enabled,
-  that recovery may put the same run back on the queue once. That path is not
-  transition_run and it is not Clear.
+  older than the configured timeout is marked failed. There is no automatic
+  requeue; Clear reopens the run for the nodes the caller picks.
 """
 
 from __future__ import annotations
@@ -123,13 +122,12 @@ class Run(Base):
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    # Set when a worker claims the run. Cleared when the run leaves running
-    # via stale requeue or Clear.
+    # Set when a worker claims the run. Cleared when Clear reopens the run.
     worker_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # Last proof the claiming worker was still executing this run.
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    # How many times stale recovery has put this run back on the queue.
-    # The cap is one. Clear resets it.
+    # Retained for old databases only: stale runs are always failed now, so
+    # recovery no longer increments it. Clear resets it.
     requeue_count: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
