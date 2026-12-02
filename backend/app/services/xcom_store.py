@@ -54,6 +54,34 @@ def store_attempt_xcom(
         tx.commit()
 
 
+def load_attempt_xcom(
+    session: Session, run_id: int, attempt_id: int
+) -> dict[str, object]:
+    """Return only the rows this one attempt published.
+
+    The run page lists every attempt separately, so an attempt reads its own
+    rows, not the node's latest: an earlier attempt whose rows a re-run
+    replaced, or a legacy run with no rows at all, reports no values.
+    ``typed_json`` keeps the JSON type; a row without it falls back to the
+    string form.
+    """
+    rows = session.scalars(
+        select(AttemptXcom)
+        .where(AttemptXcom.run_id == run_id, AttemptXcom.attempt_id == attempt_id)
+        .order_by(AttemptXcom.id.asc())
+    ).all()
+    values: dict[str, object] = {}
+    for row in rows:
+        if row.typed_json is None:
+            values[row.key] = row.value
+        else:
+            try:
+                values[row.key] = json.loads(row.typed_json)
+            except ValueError:
+                values[row.key] = row.value
+    return values
+
+
 def load_run_xcom(
     session: Session, run_id: int
 ) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, object]]]:

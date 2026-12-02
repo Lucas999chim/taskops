@@ -113,9 +113,9 @@ from app.services.design_lock import release as release_lease
 from app.services.lifecycle import load_attempts, transition_run
 from app.services.logs import attempt_log_file, read_log_slice
 from app.services.operators.python import check_python_syntax
-from app.services.xcom import read_xcom
 from app.services.secrets import encrypt_secret
 from app.services.sql_driver import UnsupportedSqlDriver, validate_saved_driver
+from app.services.xcom_store import load_attempt_xcom
 from app.services.serialization import (
     audit_payload,
     dag_payload,
@@ -1129,6 +1129,12 @@ def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -
 
 @router.get("/runs/{run_id}/xcom")
 def get_run_xcom(run_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+    """Each attempt's XCom as stored in ``attempt_xcom``.
+
+    The attempt log is not parsed here. An attempt whose rows are gone — a
+    run from before the table existed, or one the retention sweep cleaned —
+    reports empty values instead of an error.
+    """
     actor = require(request, "read_runs")
     run = session.get(Run, run_id)
     if run is None:
@@ -1141,7 +1147,10 @@ def get_run_xcom(run_id: int, request: Request, session: Session = Depends(get_d
                 "attempt_id": attempt.id,
                 "node_id": attempt.node_id,
                 "attempt_number": attempt.attempt_number,
-                "xcom": read_xcom(attempt_log_file(run.dag_id, run.id, attempt.id)),
+                "xcom": {
+                    "status": "ok",
+                    "values": load_attempt_xcom(session, run.id, attempt.id),
+                },
             }
             for attempt in load_attempts(session, run.id)
         ],
