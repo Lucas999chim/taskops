@@ -34,6 +34,7 @@ from app.services.sql_statement import (
     SqlStatementError,
     split_statements,
     statement_keyword,
+    statement_selects_into,
 )
 from app.services.xcom import XcomError, xcom_line
 
@@ -140,6 +141,8 @@ def single_result_statement(sql: str) -> str:
     verb = statement_keyword(statement)
     if verb in _MUTATIONS:
         raise ExportRejected(f"{verb} is not a result set")
+    if statement_selects_into(statement):
+        raise ExportRejected("SELECT INTO is not allowed in an export")
     return statement
 
 

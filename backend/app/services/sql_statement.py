@@ -275,6 +275,15 @@ def _read_word(sql: str, index: int) -> tuple[str, int]:
     return sql[start:index].upper(), index
 
 
+def _read_identifier(sql: str, index: int) -> tuple[str, int]:
+    start = index
+    while index < len(sql) and (
+        sql[index].isalnum() or sql[index] in "_$"
+    ):
+        index += 1
+    return sql[start:index].upper(), index
+
+
 _WRAPPER_OPTIONS = frozenset({"ANALYZE", "ANALYSE", "VERBOSE"})
 WRITE_KEYWORDS = frozenset(
     {
@@ -307,6 +316,102 @@ def statement_keyword(sql: str) -> str:
     and returns an empty keyword.
     """
     return _keyword_after_wrappers(sql, _skip_space_and_comments(sql, 0))
+
+
+def statement_selects_into(sql: str) -> bool:
+    """True when the statement is a top-level ``SELECT ... INTO``.
+
+    PostgreSQL's ``SELECT ... INTO`` creates a table, so the export guard must
+    treat it as a write even though the leading keyword is ``SELECT``. Strings,
+    quoted identifiers, dollar-quoted strings and comments are skipped, so
+    ``SELECT 'into'`` and ``SELECT 1 AS "into"`` stay readable.
+    """
+    index = _skip_space_and_comments(sql, 0)
+    length = len(sql)
+    while True:
+        index = _skip_space_and_comments(sql, index)
+        while index < length and sql[index] == "(":
+            index = _skip_space_and_comments(sql, index + 1)
+        word, after = _read_word(sql, index)
+        if word == "EXPLAIN":
+            index = _skip_explain_options(sql, after)
+            continue
+        if word == "WITH":
+            index, mutation = _skip_with_clause(sql, after)
+            if mutation:
+                return False
+            continue
+        break
+    if word != "SELECT":
+        return False
+    return _contains_select_into(sql, after)
+
+
+def _contains_select_into(sql: str, index: int) -> bool:
+    """Find a top-level ``INTO`` that is not a column alias.
+
+    Only ``... AS into`` and ``table.into`` are read-only uses: PostgreSQL
+    accepts a keyword as a column label after ``AS`` and as an attribute name
+    after ``.``. Any other top-level ``INTO`` starts the table-creating clause,
+    even when the next token is an unquoted word such as ``between`` or
+    ``values`` that PostgreSQL also accepts as a table name.
+    """
+    depth = 0
+    previous = ""
+    length = len(sql)
+    while index < length:
+        char = sql[index]
+        if char == "'":
+            index = _skip_single_quoted(sql, index, escaped=_is_escape_string(sql, index))
+            previous = "literal"
+        elif char == '"':
+            index = _skip_double_quoted(sql, index)
+            previous = "IDENT"
+        elif char == "$":
+            start = index
+            index = _skip_dollar_quoted(sql, index)
+            previous = "literal" if index > start + 1 else "$"
+        elif sql.startswith("--", index):
+            newline = sql.find("\n", index)
+            index = length if newline < 0 else newline + 1
+        elif sql.startswith("/*", index):
+            index = _skip_space_and_comments(sql, index)
+        elif char == "(":
+            depth += 1
+            index += 1
+            previous = "("
+        elif char == ")":
+            depth = max(depth - 1, 0)
+            index += 1
+            previous = ")"
+        elif char.isdigit():
+            index += 1
+            while index < length and (sql[index].isdigit() or sql[index] == "."):
+                index += 1
+            previous = "#num"
+        elif depth == 0 and (char.isalpha() or char == "_"):
+            if index == 0 or not _is_identifier_char(sql[index - 1]):
+                word, after = _read_identifier(sql, index)
+                if word == "INTO" and previous not in ("AS", "."):
+                    return True
+                previous = word
+                index = max(after, index + 1)
+            else:
+                index += 1
+        elif char == ".":
+            qualified = (
+                previous == "IDENT"
+                or previous in (")", "]")
+                or previous[:1] == "_"
+                or (previous[:1].isalpha() and previous != "literal")
+            )
+            previous = "." if qualified else "#num"
+            index += 1
+        else:
+            if not char.isspace():
+                previous = char
+            index += 1
+    return False
 
 
 def _keyword_after_wrappers(sql: str, index: int) -> str:
