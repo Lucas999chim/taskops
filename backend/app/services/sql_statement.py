@@ -164,9 +164,7 @@ def split_statements(sql: str) -> list[str]:
     return statements
 
 
-def leading_keyword(sql: str) -> str:
-    """Return the first keyword after leading whitespace and comments."""
-    index = 0
+def _skip_space_and_comments(sql: str, index: int) -> int:
     length = len(sql)
     while index < length:
         char = sql[index]
@@ -187,15 +185,163 @@ def leading_keyword(sql: str) -> str:
                     index += 2
                 else:
                     index += 1
-            if depth:
-                raise SqlStatementError("unterminated block comment")
         else:
             break
-    # Skip leading punctuation such as a parenthesis or a stray quote so a
-    # wrapped mutation still reports its keyword, as the old guard did.
-    while index < length and not (sql[index].isalpha() or sql[index] == "_"):
-        index += 1
+    return index
+
+
+def _skip_single_quoted(sql: str, index: int) -> int:
+    index += 1
+    while index < len(sql):
+        if sql[index] == "'":
+            if sql.startswith("''", index):
+                index += 2
+            else:
+                return index + 1
+        else:
+            index += 1
+    return index
+
+
+def _skip_double_quoted(sql: str, index: int) -> int:
+    index += 1
+    while index < len(sql):
+        if sql[index] == '"':
+            if sql.startswith('""', index):
+                index += 2
+            else:
+                return index + 1
+        else:
+            index += 1
+    return index
+
+
+def _skip_dollar_quoted(sql: str, index: int) -> int:
+    match = _DOLLAR_TAG.match(sql, index)
+    if match is None:
+        return index + 1
+    closing = match.group(0)
+    end = sql.find(closing, match.end())
+    return len(sql) if end < 0 else end + len(closing)
+
+
+def _skip_balanced(sql: str, index: int) -> int:
+    """``index`` is at ``(``; return the position after its matching ``)``."""
+    depth = 0
+    length = len(sql)
+    while index < length:
+        char = sql[index]
+        if char == "'":
+            index = _skip_single_quoted(sql, index)
+        elif char == '"':
+            index = _skip_double_quoted(sql, index)
+        elif char == "$":
+            index = _skip_dollar_quoted(sql, index)
+        elif sql.startswith("--", index):
+            newline = sql.find("\n", index)
+            index = length if newline < 0 else newline + 1
+        elif sql.startswith("/*", index):
+            index = _skip_space_and_comments(sql, index)
+        elif char == "(":
+            depth += 1
+            index += 1
+        elif char == ")":
+            depth -= 1
+            index += 1
+            if depth == 0:
+                return index
+        else:
+            index += 1
+    return index
+
+
+def _read_word(sql: str, index: int) -> tuple[str, int]:
     start = index
-    while index < length and (sql[index].isalpha() or sql[index] == "_"):
+    while index < len(sql) and (sql[index].isalpha() or sql[index] == "_"):
         index += 1
-    return sql[start:index].upper()
+    return sql[start:index].upper(), index
+
+
+_WRAPPER_OPTIONS = frozenset({"ANALYZE", "ANALYSE", "VERBOSE"})
+
+
+def statement_keyword(sql: str) -> str:
+    """Return the keyword that decides whether an export query is read-only.
+
+    Leading parentheses and ``EXPLAIN`` options are skipped, and ``WITH`` (plus
+    ``RECURSIVE``) CTEs are consumed before reading the real statement keyword.
+    A leading string or dollar-quoted literal is an expression, not a mutation,
+    and returns an empty keyword.
+    """
+    return _keyword_after_wrappers(sql, _skip_space_and_comments(sql, 0))
+
+
+def _keyword_after_wrappers(sql: str, index: int) -> str:
+    length = len(sql)
+    while index < length and sql[index] == "(":
+        index = _skip_space_and_comments(sql, index + 1)
+    if index >= length:
+        return ""
+    if sql[index] in ("'", '"', "$"):
+        return ""
+    word, index = _read_word(sql, index)
+    if not word:
+        return ""
+    if word == "EXPLAIN":
+        index = _skip_explain_options(sql, index)
+        return _keyword_after_wrappers(sql, index)
+    if word == "WITH":
+        index = _skip_with_clause(sql, index)
+        return _keyword_after_wrappers(sql, index)
+    return word
+
+
+def _skip_explain_options(sql: str, index: int) -> int:
+    length = len(sql)
+    while True:
+        index = _skip_space_and_comments(sql, index)
+        if index < length and sql[index] == "(":
+            index = _skip_balanced(sql, index)
+            continue
+        word, after = _read_word(sql, index)
+        if word in _WRAPPER_OPTIONS and after > index:
+            index = after
+            continue
+        return index
+
+
+def _skip_with_clause(sql: str, index: int) -> int:
+    length = len(sql)
+    index = _skip_space_and_comments(sql, index)
+    word, after = _read_word(sql, index)
+    if word == "RECURSIVE":
+        index = after
+    while True:
+        index = _skip_space_and_comments(sql, index)
+        if index >= length:
+            return index
+        if sql[index] == '"':
+            index = _skip_double_quoted(sql, index)
+        else:
+            while index < length and not sql[index].isspace() and sql[index] not in "(,;":
+                index += 1
+        index = _skip_space_and_comments(sql, index)
+        if index < length and sql[index] == "(":
+            index = _skip_balanced(sql, index)
+            index = _skip_space_and_comments(sql, index)
+        word, after = _read_word(sql, index)
+        if word == "AS":
+            index = _skip_space_and_comments(sql, after)
+            word, after = _read_word(sql, index)
+            if word == "NOT":
+                index = _skip_space_and_comments(sql, after)
+                word, after = _read_word(sql, index)
+            if word == "MATERIALIZED":
+                index = _skip_space_and_comments(sql, after)
+        if index < length and sql[index] == "(":
+            index = _skip_balanced(sql, index)
+        index = _skip_space_and_comments(sql, index)
+        if index < length and sql[index] == ",":
+            index += 1
+            continue
+        return index

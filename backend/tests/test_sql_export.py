@@ -784,6 +784,21 @@ def test_single_result_statement_uses_the_shared_scanner():
     with pytest.raises(ExportRejected):
         single_result_statement("(INSERT INTO t VALUES (1))")
     assert single_result_statement("(SELECT 1)") == "(SELECT 1)"
+    assert single_result_statement("WITH x AS (SELECT 1) SELECT * FROM x")
+    assert single_result_statement("EXPLAIN ANALYZE SELECT 1")
+    assert single_result_statement("EXPLAIN (ANALYZE, BUFFERS) SELECT 1")
+    assert single_result_statement("'INSERT'") == "'INSERT'"
+    assert single_result_statement("SELECT 'INSERT'") == "SELECT 'INSERT'"
+    for bad in (
+        "WITH x AS (SELECT 1) INSERT INTO t VALUES (1)",
+        "WITH x AS (SELECT 1) UPDATE t SET n = 1",
+        "WITH x AS (SELECT 1), y AS (SELECT 2) DELETE FROM t",
+        "EXPLAIN ANALYZE INSERT INTO t VALUES (1)",
+        "EXPLAIN (ANALYZE, BUFFERS) INSERT INTO t VALUES (1)",
+        "EXPLAIN (ANALYZE) WITH x AS (SELECT 1) DELETE FROM t",
+    ):
+        with pytest.raises(ExportRejected):
+            single_result_statement(bad)
 
 
 def test_csv_export_accepts_semicolons_inside_one_statement(client, tmp_path, monkeypatch):
@@ -827,3 +842,70 @@ def test_csv_export_rejects_two_statements(client, tmp_path, monkeypatch):
     _content, messages = _log(client, body["id"], attempt["id"])
     assert "sql_export failed: sql must be one statement" in messages
     assert _files(dag_id, body["id"]) == []
+
+
+def test_csv_export_accepts_with_select_and_rejects_with_insert(client, tmp_path, monkeypatch):
+    _keep(monkeypatch)
+    database = tmp_path / "cte.db"
+    _source(client, database, "cte")
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE kept(v INTEGER)")
+    accepted = _publish(
+        client,
+        "csv-with-select",
+        [_node(_csv_config("cte", "WITH x AS (SELECT 'a;b' AS v) SELECT v FROM x"))],
+    )
+    body = _run(client, accepted)
+    assert body["status"] == "success", body
+    attempt = _attempt(body)
+    name = f"export-{attempt['id']}.csv"
+    raw = (_directory(accepted, body["id"]) / name).read_bytes()
+    assert list(csv.reader(io.StringIO(raw.decode("utf-8-sig")), dialect=csv.excel)) == [
+        ["v"],
+        ["a;b"],
+    ]
+
+    rejected = _publish(
+        client,
+        "csv-with-insert",
+        [_node(_csv_config("cte", "WITH x AS (SELECT 1) INSERT INTO kept(v) VALUES (1)"))],
+    )
+    rejected_body = _run(client, rejected)
+    assert rejected_body["status"] == "failed"
+    rejected_attempt = _attempt(rejected_body)
+    _content, messages = _log(client, rejected_body["id"], rejected_attempt["id"])
+    assert "sql_export failed: INSERT is not a result set" in messages
+    assert _files(rejected, rejected_body["id"]) == []
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT count(*) FROM kept").fetchone() == (0,)
+
+
+def test_csv_export_explain_guard(client, tmp_path, monkeypatch):
+    _keep(monkeypatch)
+    database = tmp_path / "explain.db"
+    _source(client, database, "explain")
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE t(v INTEGER)")
+        connection.execute("INSERT INTO t(v) VALUES (1)")
+
+    accepted = _publish(
+        client,
+        "csv-explain-select",
+        [_node(_csv_config("explain", "EXPLAIN SELECT v FROM t"))],
+    )
+    body = _run(client, accepted)
+    assert body["status"] == "success", body
+
+    rejected = _publish(
+        client,
+        "csv-explain-insert",
+        [_node(_csv_config("explain", "EXPLAIN INSERT INTO t(v) VALUES (2)"))],
+    )
+    rejected_body = _run(client, rejected)
+    assert rejected_body["status"] == "failed"
+    rejected_attempt = _attempt(rejected_body)
+    _content, messages = _log(client, rejected_body["id"], rejected_attempt["id"])
+    assert "sql_export failed: INSERT is not a result set" in messages
+    assert _files(rejected, rejected_body["id"]) == []
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT count(*) FROM t").fetchone() == (1,)
