@@ -29,31 +29,17 @@ from app.services.operators.log_text import (
 from app.services.operators.types import OperatorOutcome
 from app.services.run_files import publish_file, run_directory
 from app.services.sql_driver import SqlDriverError, apply_statement_timeout
-from app.services.sql_statement import SqlStatementError, split_statements, statement_keyword
+from app.services.sql_statement import (
+    WRITE_KEYWORDS,
+    SqlStatementError,
+    split_statements,
+    statement_keyword,
+)
 from app.services.xcom import XcomError, xcom_line
 
 _OPERATOR = "sql_export"
 _BATCH = 256
-_MUTATIONS = frozenset(
-    {
-        "INSERT",
-        "UPDATE",
-        "DELETE",
-        "MERGE",
-        "REPLACE",
-        "TRUNCATE",
-        "CREATE",
-        "DROP",
-        "ALTER",
-        "GRANT",
-        "REVOKE",
-        "CALL",
-        "EXEC",
-        "EXECUTE",
-        "UPSERT",
-        "COPY",
-    }
-)
+_MUTATIONS = WRITE_KEYWORDS
 _SHEET_BAD = set(":\\/?*[]")
 _NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"

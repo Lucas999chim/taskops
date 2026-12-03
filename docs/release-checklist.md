@@ -557,7 +557,7 @@ Login and service-token exchange commit the session row before the response is s
 
 ### UC-24 SQL statement splitting ✅
 
-`sql_execute` accepts exactly one SQL statement. The scanner respects single-quoted strings (with `''` escapes and PostgreSQL `E'...'` backslash escapes), double-quoted identifiers, `--` line comments, nested `/* */` block comments, and PostgreSQL `$tag$...$tag$` dollar quoting at an identifier boundary (`a$b$c` stays an identifier). A trailing semicolon is allowed; a second top-level statement, an empty or comment-only body, or an unterminated quote/comment is refused. `sql_export` (CSV/XLSX) applies the same scanner to its single result statement; its guard unwraps parentheses, `WITH` CTEs, and `EXPLAIN` options before rejecting a mutation, and a bare `'INSERT'` literal is accepted as an expression.
+`sql_execute` accepts exactly one SQL statement. The scanner respects single-quoted strings (with `''` escapes and PostgreSQL `E'...'` backslash escapes), double-quoted identifiers, `--` line comments, nested `/* */` block comments, and PostgreSQL `$tag$...$tag$` dollar quoting at an identifier boundary (`a$b$c` stays an identifier). A trailing semicolon is allowed; a second top-level statement, an empty or comment-only body, or an unterminated quote/comment is refused. `sql_export` (CSV/XLSX) applies the same scanner to its single result statement; its guard unwraps parentheses, `WITH` CTEs, and `EXPLAIN` options before rejecting a mutation, rejects a CTE body that starts with a write keyword, and accepts a bare `'INSERT'` literal as an expression.
 
 | # | Action | Expected |
 |---|---|---|

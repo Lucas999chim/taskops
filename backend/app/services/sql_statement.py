@@ -263,6 +263,26 @@ def _read_word(sql: str, index: int) -> tuple[str, int]:
 
 
 _WRAPPER_OPTIONS = frozenset({"ANALYZE", "ANALYSE", "VERBOSE"})
+WRITE_KEYWORDS = frozenset(
+    {
+        "INSERT",
+        "UPDATE",
+        "DELETE",
+        "MERGE",
+        "REPLACE",
+        "TRUNCATE",
+        "CREATE",
+        "DROP",
+        "ALTER",
+        "GRANT",
+        "REVOKE",
+        "CALL",
+        "EXEC",
+        "EXECUTE",
+        "UPSERT",
+        "COPY",
+    }
+)
 
 
 def statement_keyword(sql: str) -> str:
@@ -291,7 +311,9 @@ def _keyword_after_wrappers(sql: str, index: int) -> str:
         index = _skip_explain_options(sql, index)
         return _keyword_after_wrappers(sql, index)
     if word == "WITH":
-        index = _skip_with_clause(sql, index)
+        index, cte_mutation = _skip_with_clause(sql, index)
+        if cte_mutation:
+            return cte_mutation
         return _keyword_after_wrappers(sql, index)
     return word
 
@@ -310,8 +332,9 @@ def _skip_explain_options(sql: str, index: int) -> int:
         return index
 
 
-def _skip_with_clause(sql: str, index: int) -> int:
+def _skip_with_clause(sql: str, index: int) -> tuple[int, str]:
     length = len(sql)
+    mutation = ""
     index = _skip_space_and_comments(sql, index)
     word, after = _read_word(sql, index)
     if word == "RECURSIVE":
@@ -319,7 +342,7 @@ def _skip_with_clause(sql: str, index: int) -> int:
     while True:
         index = _skip_space_and_comments(sql, index)
         if index >= length:
-            return index
+            return index, mutation
         if sql[index] == '"':
             index = _skip_double_quoted(sql, index)
         else:
@@ -339,9 +362,13 @@ def _skip_with_clause(sql: str, index: int) -> int:
             if word == "MATERIALIZED":
                 index = _skip_space_and_comments(sql, after)
         if index < length and sql[index] == "(":
+            body_start = _skip_space_and_comments(sql, index + 1)
+            body_keyword = _keyword_after_wrappers(sql, body_start)
+            if body_keyword in WRITE_KEYWORDS and not mutation:
+                mutation = body_keyword
             index = _skip_balanced(sql, index)
         index = _skip_space_and_comments(sql, index)
         if index < length and sql[index] == ",":
             index += 1
             continue
-        return index
+        return index, mutation
