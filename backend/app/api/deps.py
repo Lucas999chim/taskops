@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.run import Run
-from app.services.auth import actor_for_token
+from app.services.auth import SessionDenied, authenticate_token
 from app.services.rbac import Actor, can, can_mutate_run, sees_all_runs, sees_unpublished
 
 
@@ -20,9 +20,10 @@ def bearer_token(request: Request) -> str | None:
 
 
 def require_session(request: Request, session: Session = Depends(get_db)) -> Actor:
-    actor = actor_for_token(session, bearer_token(request) or "")
-    if actor is None:
-        raise HTTPException(status_code=401, detail="not authenticated")
+    try:
+        actor = authenticate_token(session, bearer_token(request) or "")
+    except SessionDenied as exc:
+        raise HTTPException(status_code=401, detail=exc.reason.value) from None
     request.state.actor = actor
     return actor
 

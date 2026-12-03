@@ -226,6 +226,7 @@ def init_db() -> None:
             _ensure_run_worker_heartbeat(connection)
             _ensure_run_scheduled(connection)
             _ensure_run_inputs(connection)
+            _ensure_auth_session_lifetime(connection)
             _ensure_dag_concurrency(connection)
             _ensure_dag_schedule(connection)
             _ensure_dag_draft(connection)
@@ -286,6 +287,17 @@ def _ensure_password_ciphertext(connection: Connection) -> None:
     if "password_ciphertext" in columns:
         return
     connection.execute(text("ALTER TABLE data_sources ADD COLUMN password_ciphertext TEXT"))
+
+
+def _ensure_auth_session_lifetime(connection: Connection) -> None:
+    """Add session lifetime columns; existing rows get NULL and are rejected."""
+    columns = _table_columns(connection, "auth_sessions")
+    if columns is None:
+        return
+    if "expires_at" not in columns:
+        connection.execute(text("ALTER TABLE auth_sessions ADD COLUMN expires_at DATETIME"))
+    if "last_used_at" not in columns:
+        connection.execute(text("ALTER TABLE auth_sessions ADD COLUMN last_used_at DATETIME"))
 
 
 def _ensure_connection_extra(connection: Connection) -> None:
