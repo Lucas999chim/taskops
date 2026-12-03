@@ -1,0 +1,401 @@
+# task-orchestrator
+
+[English](README.md) | **繁體中文**
+
+JDBC 任務編排平台的骨架。它包含一個 FastAPI 程序、一個獨立的 worker 程序，以及一個 Next.js 外殼。
+
+Worker 會執行 `bash`、`sql_execute`、`ssh`、`python`、`timedelta` 與 `branch`。登入方式為一個本地緊急 admin，加上 LDAP 群組映射。
+
+資料庫為 SQLite。不使用 Celery。
+
+## Layout
+
+- `backend/` — FastAPI、SQLAlchemy models、worker 迴圈
+- `frontend/` — Next.js、Ant Design、React Flow 佔位
+- `docker-compose.yml` — Docker Desktop 一鍵啟動棧。沒有 nginx 容器
+- `docker-compose.live-sql.yml` — 僅供測試使用的 MySQL 8.4 與 PostgreSQL 16。`docker compose up` 不會啟動它
+- `docs/nginx.example.conf` — 可選的反向代理範例，應用程式本身不會讀取
+- `docs/attempt-log-standard.md` — attempt log 行格式與算子訊息（唯一權威來源）
+
+## Docker Desktop
+
+安裝 [Docker Desktop](https://www.docker.com/products/docker-desktop/) 之後，在 repo 根目錄執行下列指令。不需要事先閱讀應用程式碼，也不需要複製 `.env`。
+
+```bash
+docker compose up --build
+```
+
+使用瀏覽器開啟 [http://127.0.0.1:43123](http://127.0.0.1:43123)。API 位於 [http://127.0.0.1:8765/health](http://127.0.0.1:8765/health)，期望正文為 `{"status":"ok"}`。
+
+`api` 與 `worker` 共用同一份 `DATABASE_URL` 與同一個 log 目錄。SQLite 與 `credential.key` 存放於 `sqlite-data` 命名卷；attempt log 存放於 `attempt-logs`。當 `CREDENTIAL_KEY` 為空時，api 首次啟動會在資料卷內生成密鑰，worker 共用該密鑰。compose 中沒有 nginx 容器。`docs/nginx.example.conf` 仍然僅為可選範例；compose 不會啟動它。
+
+停止並保留資料庫與 log：
+
+```bash
+docker compose down
+```
+
+連同 SQLite 與 log 卷一起刪除：
+
+```bash
+docker compose down -v
+```
+
+如需變更 port 或密鑰，請將根目錄的 `.env.example` 複製為 `.env` 後修改。`NEXT_PUBLIC_API_BASE_URL` 會在建置前端映像時寫入頁面，修改後需要以 `docker compose up --build` 重新建置。`CORS_ORIGINS` 必須包含你實際開啟的前端位址（預設同時允許 `http://127.0.0.1:43123` 與 `http://localhost:43123`）。
+
+## Live MySQL and PostgreSQL
+
+應用程式自身的資料庫仍然為 SQLite。本節所述的 MySQL 與 PostgreSQL 為可選伺服器，用於真實連線測試與 `sql_execute`。Oracle 不在本次 smoke 的範圍之內。CI 會從 `docker-compose.live-sql.yml` 啟動 MySQL 8.4 與 PostgreSQL 16，並以 `LIVE_SQL=1` 執行 pytest。`docker compose up --build` 不會啟動這些伺服器。
+
+在 repo 根目錄：
+
+```bash
+docker compose -f docker-compose.live-sql.yml up -d --wait
+```
+
+停止但保留資料：
+
+```bash
+docker compose -f docker-compose.live-sql.yml stop
+```
+
+預設值位於 `docker-compose.live-sql.yml`。這些密碼僅供該測試 compose 使用。
+
+| | MySQL | PostgreSQL |
+| --- | --- | --- |
+| 由 pytest 或主機側 API／worker 連線的 host | `127.0.0.1` | `127.0.0.1` |
+| 由 api 與 worker 容器連線的 host | `mysql` | `postgres` |
+| Port | 3306 | 5432 |
+| 資料庫 | `orchestrator` | `orchestrator` |
+| 使用者 | `orchestrator` | `orchestrator` |
+| 密碼 | `live-sql-secret` | `live-sql-secret` |
+
+在 Connections 頁面選擇 MySQL 或 PostgreSQL，然後儲存 URL、使用者名稱與密碼。連線測試在 API 程序內執行。`sql_execute` 在 worker 內執行。請使用一個兩邊程序都能連線的 host。
+
+主機側 API 與 worker：
+
+```text
+jdbc:mysql://127.0.0.1:3306/orchestrator
+jdbc:postgresql://127.0.0.1:5432/orchestrator
+```
+
+Compose 內部的 API 與 worker：
+
+```text
+jdbc:mysql://mysql:3306/orchestrator
+jdbc:postgresql://postgres:5432/orchestrator
+```
+
+建立 data source、執行一次 Test，然後發佈一個僅含一個 `sql_execute` node 的任務：`data_source` 設為該名稱，`sql` 設為 `SELECT 1`，再觸發它。該 attempt 會成功。
+
+`LIVE_SQL_MYSQL_HOST`、`LIVE_SQL_MYSQL_PORT`、`LIVE_SQL_MYSQL_DATABASE`、`LIVE_SQL_MYSQL_USER` 與 `LIVE_SQL_MYSQL_PASSWORD` 會覆寫 pytest 使用的 MySQL 目標。`LIVE_SQL_POSTGRES_HOST`、`LIVE_SQL_POSTGRES_PORT`、`LIVE_SQL_POSTGRES_DATABASE`、`LIVE_SQL_POSTGRES_USER` 與 `LIVE_SQL_POSTGRES_PASSWORD` 對 PostgreSQL 執行相同功能。Compose 會讀取 port、資料庫、使用者與密碼變數。它不會讀取 host 變數：容器一律使用上述服務名稱。
+
+在 `backend/` 啟動 virtualenv 之後：
+
+```bash
+pytest
+pytest -m live_sql
+LIVE_SQL=1 pytest -m live_sql
+LIVE_SQL=0 pytest
+```
+
+`pytest` 會執行 sqlite 測試，以及模擬的 MySQL、PostgreSQL、Oracle driver 測試，不需要真實伺服器。標記為 `live_sql` 的測試會開啟真實的 PyMySQL 與 psycopg 連線。當 `LIVE_SQL` 未設定時，若設定的 port 沒有程序接受 TCP 連線，這些測試會被 skip。`LIVE_SQL=1` 會令伺服器無法連線時 fail 而非 skip。CI 在啟動測試 compose 之後設定 `LIVE_SQL=1`，因此無法啟動的資料庫會令該 job fail。`LIVE_SQL=0` 即使有伺服器正在監聽也會 skip。有 port 正在監聽時便會實際執行：這些測試不會 mock `connect`。
+
+## API
+
+在 `backend/`：
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+uvicorn app.main:app --host 0.0.0.0 --port 8765
+```
+
+健康檢查：
+
+```bash
+curl -s http://127.0.0.1:8765/health
+```
+
+期望正文：`{"status":"ok"}`。
+
+相對路徑的 `DATABASE_URL`（例如 `sqlite:///./data/task_orchestrator.db`）會對 `backend/` 目錄解析。複製 `.env.example` 為可選項；預設值與該檔案一致。
+
+## Worker
+
+在另一個 shell，於 `backend/` 使用同一個 virtualenv：
+
+```bash
+python -m app.worker
+```
+
+預設 poll 間隔為 2 秒（`WORKER_POLL_INTERVAL_SECONDS`），即架構鎖定範圍 1–2 秒內的具體值。迴圈出錯時仍會等待 `WORKER_RETRY_SECONDS`（預設 5）。Heartbeat 刷新維持 5 秒，短於 60 秒的 stale timeout。
+
+每次 poll 最多認領一個 `queued` run，並將該 run 及其現有的 attempts 轉為 `running`。然後依拓撲順序執行 `bash`、`sql_execute`、`ssh`、`python`、`timedelta` 與 `branch` attempts，最後將 run 標為 `success` 或 `failed`。分支 node 只會執行與其比較結果對應、標記為 `true` 或 `false` 的出邊。失敗時會寫入 log 並重試。使用 Ctrl+C 停止。
+
+此認領機制為 worker 的 job-claim 鎖，不是 API 的 `concurrency` 鎖：worker 不會回傳 409，也不會寫入 `trigger_rejected`。認領會儲存 `worker_id` 與 `heartbeat_at`。run 執行期間，worker 會刷新 `heartbeat_at`。API 啟動時及每次 poll，heartbeat 缺失或早於 `WORKER_STALE_TIMEOUT_SECONDS` 的 `running` run 會被標為 `failed`，`cause=stale_heartbeat`。沒有自動 requeue：已經成功的 node 不會再次執行。`WORKER_STALE_REQUEUE` 會被忽略；仍然設定該變數的舊 `.env` 照樣載入。請使用 Clear 選擇要重試的 node。佇列保留在 SQLite。沒有 Celery，也沒有 Redis。
+
+空圖無法發佈；圖中沒有 node 的 run 會 failed，而不會停留在 `running`。`"operator": "start"` 的 node 會立即成功，沒有上游時最先執行。`pass_output_to_downstream` 預設為 false。當 dag flag 或 node flag 為 true 時，成功的 node 會發佈以 `XCOM ` 開頭、內容為 JSON object 的 log 行。直接下游 node 可以在 `command`、`code` 或 `sql` 中使用 `{{ xcom.<node_id>.<key> }}` 讀取一個 key。詳見 [XCom](#xcom)。
+
+node 執行期間的 cancel 為 best-effort，依賴 `CancelWatch`：對 bash、python、ssh、timedelta 的 process group 發送 SIGTERM，並中斷執行中的 `sql_execute`。sqlite 使用 `interrupt()`。MySQL、PostgreSQL 與 Oracle 使用 driver 的 statement timeout，連線支援時再呼叫 `cancel()`。
+
+認領一次、執行、然後結束：
+
+```bash
+python -m app.worker --once
+```
+
+## Retention
+
+只有兩類資料會被清理，而且僅限已完結的 run（`success`、`failed`、`cancelled`）：`attempt_xcom` 行，以及 `logs/{dag_id}/{run_id}/{attempt_id}.log` 下的 attempt log 檔案。queued 與 running 的 run 一律不會被觸及。每個截止期都是獨立設定，以日為單位，預設 30，`0` 代表永久保留：
+
+- `ATTEMPT_XCOM_RETENTION_DAYS` 管理已儲存的 XCom 行
+- `ATTEMPT_LOG_RETENTION_DAYS` 管理 attempt log 檔案
+
+Worker 啟動時執行一次掃描，之後最多每小時一次。手動執行一次 sweep 後結束：
+
+```bash
+python -m app.worker --sweep-retention
+```
+
+行刪除以每批約 500 行進行，使單次 sweep 不會長時間鎖住整張表；sweep 為 idempotent：以相同截止期再次執行時不會找到任何資料。僅清除空資料夾的 sweep 不會寫入 audit row；刪除過行或 log 檔案的 sweep 會寫入一筆 `retention_sweep` audit，記錄兩個截止期與兩個數量。空資料夾只會在 log root 之下、且僅在所屬 run 已完結時清除：queued 或 running run 的空資料夾、run id 無法讀取或資料庫中沒有對應 run row 的資料夾一律保留，dag 層資料夾與 root 本身亦保留。run 與 attempt 歷史，以及 audit，不會被此 sweep 清理。
+
+XCom 行過期之後，僅重跑下游 node 的 Clear 會以 `xcom missing: <node>.<key>` 失敗，情況與從未儲存過值的 run 相同。log 檔案過期之後，run 頁面仍然會列出該 attempt，但其 log 開啟後為空。
+
+## Frontend
+
+在 `frontend/`：
+
+```bash
+npm install
+cp .env.example .env.local
+npm run dev
+```
+
+開發伺服器於 [http://127.0.0.1:43123](http://127.0.0.1:43123) 監聽。`/` 會重新導向至 `/tasks`。
+
+`frontend/next.config.ts` 允許 `127.0.0.1` 開發來源。若缺少此設定，Next.js 會封鎖該 host 的 hot reload，頁面會停留在 server-rendered 外殼。其他你使用的 hostname 需加入 `allowedDevOrigins`。
+
+| 路徑 | 頁面 |
+| --- | --- |
+| `/login` | 本地 admin 或 LDAP 登入 |
+| `/tasks` | 任務列表佔位 |
+| `/tasks/[id]/design` | 空白 React Flow 畫布 |
+| `/runs` | Run 列表佔位 |
+| `/runs/[id]` | Run 詳細資料佔位 |
+| `/connections` | Data source 與 host |
+| `/audit` | Append-only audit 佔位 |
+| `/admin` | 角色說明與 API 健康探測 |
+
+## Run slice
+
+狀態轉換一律透過 `transition_run`。一個 run 與其 attempts 永遠共用同一個狀態。
+
+```text
+queued → running → success | failed | cancelled
+queued → cancelled
+```
+
+success 與 failed 僅能在 `running` 狀態達成。cancel 僅能從 `queued` 或 `running` 發起，該請求會將 run 設為 `cancelled`。狀態集合只有 `queued`、`running`、`success`、`failed` 與 `cancelled`。`cancelling`、`cancel_requested`、`try_cancel` 與 `cancel_failed` 不是狀態。從 `queued` cancel 會釋放一個 worker 尚未認領的 concurrency 名額。從 `running` cancel 為相同的直接轉換。`CancelWatch` 會察覺 run 不再是 `running`，然後以 best-effort 方式停止進行中的工作：對 bash、python、ssh、timedelta 的算子 process group 發送 SIGTERM，對 `sql_execute` 的 sqlite 連線呼叫 `interrupt()`。其他 SQL driver 在連線支援時使用 `cancel()`。Run 詳細資料的 Cancel 按鈕僅在狀態為 `queued` 或 `running` 時顯示。其 loading spinner 會跟隨該 HTTP 請求。
+
+任務的 `concurrency` 為同時正式 run 的上限。新任務預設為 `1`。`POST /dags/{id}/trigger` 使用 SQLite `BEGIN IMMEDIATE` 交易。當 queued 或 running 的正式 run 已達上限時，處理器會 commit 一筆 append-only 的 `trigger_rejected` audit row（`reason` 為 `concurrency`），然後回傳 `409`：
+
+```json
+{
+  "detail": {
+    "message": "concurrency conflict",
+    "holder": {"run_id": 1, "status": "queued", "triggered_by": "admin"}
+  }
+}
+```
+
+debug、try-run 與 dry-run 不計入 `concurrency`。`PATCH /dags/{id}` 帶 `{"concurrency": N}` 可以變更上限（`N >= 1`）。仍然具有 `single_run` 的資料庫，無論 `true` 或 `false` 都會遷移為 `concurrency = 1`。
+
+角色維持四個值：`viewer`、`operator`、`developer` 與 `admin`。`developer` 取代了舊名 `editor`。`LOCAL_ADMIN_USERNAME` 為唯一的本地緊急 admin，不是第五個角色。LDAP 群組會映射至這四個角色。沒有映射的群組會被拒絕。
+
+業務 audit 寫入維持 insert-only。ORM 事件與 SQLite trigger 會拒絕 `UPDATE` 與 `DELETE`。admin 可以 `DELETE /audits/{id}`，或以 `{"before": "<iso timestamp>"}` 呼叫 `POST /audits/purge`。該路徑會為該語句設定 `audit_purge_guard.flag`，然後清除它。其他角色會收到 403。
+
+## List pages
+
+`GET /runs`、`GET /audits`、`GET /dags/{id}/runs`、`GET /dags/{id}/debug-runs` 與 `GET /dags/{id}/dry-runs` 各回傳一頁。每條路由的查詢參數皆相同：
+
+| 參數 | 意義 |
+| --- | --- |
+| `limit` | 每頁數量。預設 `50`。最小 `1`。最大 `200`。其他值回傳 HTTP 422。 |
+| `offset` | 跳過多少筆符合的 row 才開始本頁。預設 `0`。最小 `0`。 |
+
+正文包含 `items`、`total`、`limit`、`offset` 與 `has_more`。`items` 保留與先前相同的欄位。`total` 計算所有符合 caller filter 的 row，包括其他頁面的 row。當 `offset + len(items)` 小於 `total` 時，`has_more` 為 true。`offset` 超出結尾會回傳 `items: []`，並附上該 `total` 與 `has_more: false`。
+
+Run 以最新者優先（`id` 倒序）。Audit 亦以最新者優先（`id` 倒序）。非 admin 的 audit 頁面僅包含該使用者自己的 row，`total` 亦只計算這些 row。列表 payload 不包含 `worker_id`、`heartbeat_at` 或 `requeue_count`。
+
+在這些列表路由中，`offset` 為 row 跳過數。`GET /runs/{id}/attempts/{attempt_id}/log` 仍然使用 `offset` 作為單一 log 檔案的 byte index。
+
+`pass_output_to_downstream` 預設為 false。Clear 不會讀取它，也不會執行算子。成功 node 的 XCom 值會寫入該 run 的 `attempt_xcom` 表。Clear 會保留其未重新規劃的 node 的 row，因此僅重跑下游時仍然可以讀取已成功的上游 attempt 的 `{{ xcom.<upstream>.<key> }}`。被重新規劃的 node 的 row 會在再次執行之前刪除，因此新的發佈會取代舊值，不再發佈的 key 亦不會殘留。
+
+當狀態為 `queued` 或 `running` 時，Clear 會被拒絕。對話框預設為級聯下游，該選項可以關閉。確認文字必須完全等於 `I understand there is no automatic rollback, and I confirm.`
+
+`POST /runs/{id}/clear` 保留相同的 `run_id`。它會將所有現有 attempt 標記為唯讀、追加新的 `queued` attempts，並將 run 重新開啟為 `queued`，使 worker claim 鎖可以接手。`transition_run` 仍然無法將終態轉回 `queued`。舊 attempts 保持其原有狀態；ORM 事件與 SQLite trigger 會拒絕之後的更新。Audit action 為 `clear`。被拒絕的 clear 會 commit `clear_rejected`，run 維持不變。
+
+級聯會在該 run 的 dag version 上走訪 `nodes[].id` 與邊的 `source`／`target`。開關開啟（預設）時，start node 與所有拓撲後代都會重新嘗試。開關關閉時僅重新嘗試 start。省略 `node_id` 時，start 即為每一個 root。若圖具有 cycle、邊缺少端點，或有 node 但沒有 root，整個 clear 會被拒絕。
+
+## Exercise
+
+在 `backend/` 啟動 virtualenv：
+
+```bash
+pytest
+python scripts/exercise_concurrency.py
+python scripts/exercise_clear.py
+python scripts/exercise_operators.py
+```
+
+`exercise_concurrency.py` 會對一個臨時資料庫印出正常路徑與 409 衝突。`exercise_clear.py` 會印出級聯 clear、確認文字被拒、queued 被拒，以及一個令整個 clear 被拒的 cycle。`exercise_operators.py` 會印出 bash 接 sql_execute 成功、bash 失敗令下游 node 被取消、python 接 ssh 成功、timedelta 等待令下游 node 可以執行，以及一個在下游 node 執行之前中斷 timedelta 的 cancel。
+
+對位於 8765 port 的實際 API，請先登入。第一次啟動之前設定 `LOCAL_ADMIN_PASSWORD`，使 API 可以將一個本地 admin 的密碼 hash 寫入資料庫。之後再修改該變數不會重設 hash。空白資料庫的第一個 dag 與 run 為 id 1：
+
+```bash
+curl -s -X POST http://127.0.0.1:8765/auth/login \
+  -H 'content-type: application/json' \
+  -d '{"username":"admin","password":"change-me"}' | tee /tmp/login.json
+
+TOKEN=$(python -c 'import json; print(json.load(open("/tmp/login.json"))["token"])')
+
+curl -s -X POST http://127.0.0.1:8765/dags \
+  -H "authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"name":"demo","concurrency":1}'
+
+curl -s -X POST http://127.0.0.1:8765/dags/1/versions \
+  -H "authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"definition":{"nodes":[{"id":"n","operator":"bash","config":{"command":"echo hello"}}],"edges":[]}}'
+
+curl -s -X POST http://127.0.0.1:8765/dags/1/trigger \
+  -H "authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{}'
+
+curl -s -o /tmp/conflict.json -w '%{http_code}\n' \
+  -X POST http://127.0.0.1:8765/dags/1/trigger \
+  -H "authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{}'
+```
+
+第二次 trigger 會印出 `409`。`/tmp/conflict.json` 會包含 holder。以 `{"nodes":[],"edges":[]}` 呼叫 `POST /dags/1/versions` 會回傳 `400` 與 `empty graph cannot be published`。沒有已發佈版本的任務，`POST /dags/{id}/trigger` 會回傳 `400` 與 `This task is unpublished. You can only edit, debug, and dry-run it.`。然後：
+
+```bash
+python -m app.worker --once
+curl -s http://127.0.0.1:8765/audits \
+  -H "authorization: Bearer $TOKEN"
+```
+
+Worker 會執行 bash node，並將 run 1 轉為 `success`。之後再次 trigger 會被接受。`GET /audits` 會包含衝突時的 `trigger_rejected`。Audit 沒有 update 或 delete 路由。
+
+`POST /dags/{id}/debug` 帶 definition 會排入一個 debug run，但不會發佈該 definition。Debug run 不會出現在 `GET /runs` 與 `GET /dags/{id}/runs`。`GET /dags/{id}/debug-runs` 會列出它們。
+
+`POST /dags/{id}/trigger`、`POST /dags/{id}/debug`、`POST /dags/{id}/try-run` 與 `POST /dags/{id}/dry-run` 皆接受 `dag_version_id`。省略它時，呼叫會使用最新已發佈且未歸檔的版本。已歸檔的 id 會被拒絕，回傳 `version is archived`。`GET /dags/{id}/versions` 會列出已發佈版本，包括已歸檔的 row。已歸檔版本仍然可見，但不能被選取執行。`POST /dags/{id}/versions/{version_id}/archive` 會在已發佈版本上設定該 flag，row 仍然保留。歸檔最新已發佈版本會被拒絕，回傳 HTTP 400，detail 為 `The latest version cannot be archived.` 對同一個 id 再次歸檔會維持 archived。沒有 unarchive。該版本已有的 run 仍然會出現在 `GET /runs`、`GET /dags/{id}/runs`、`GET /dags/{id}/debug-runs`、`GET /dags/{id}/dry-runs` 與 `GET /runs/{id}`。帶 `dag_version_id` 的 debug 呼叫會執行該版本，不會插入另一個版本。同時送出 `definition` 與 `dag_version_id` 時，以 version id 為準。
+
+`POST /dags/{id}/try-run` 會排入一個單一算子 node 的 debug run。正文為 `{"node_id":"n"}`，加上 `definition`（畫布）或 `dag_version_id` 其中一個。start node 會被拒絕（`start node cannot be try-run`）。該 run 為未發佈，會由 `GET /dags/{id}/debug-runs` 列出，亦不計入 `concurrency`。run 上的 `try_node_id` 即為該 node。
+
+Clear 一個已完結的 run，預設級聯下游：
+
+```bash
+curl -s -X POST http://127.0.0.1:8765/runs/1/clear \
+  -H "authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"confirm_text":"I understand there is no automatic rollback, and I confirm.","cascade":true}'
+```
+
+回應會保留 run id 1，並將其轉回 `queued`。具有 node 的版本會依拓撲順序重新嘗試這些 node；`{"cascade":false}` 僅重新嘗試 roots。邊具有 cycle 的版本會回傳 `400` 與 `downstream_traversal_failed`，寫入 `clear_rejected`，run 維持不變。
+
+## Operators
+
+一個 node 的格式如下：
+
+```json
+{
+  "id": "load",
+  "operator": "sql_execute",
+  "pass_output_to_downstream": false,
+  "config": {"data_source": "warehouse", "sql": "SELECT 1"}
+}
+```
+
+`bash` 的 config 為 `{"command": "echo hello"}`。可選的 `env`、`timeout_seconds` 與 `keep_working_directory` 適用於 bash。超過 `OPERATOR_TIMEOUT_MAX_SECONDS` 的 timeout 會以上限執行。bash 與 python 執行時僅具有 `PATH`、`HOME`、`LANG`、`LC_ALL`、`TMPDIR`、`TZ`、`USER` 與 node 的 `env`，並受 `OPERATOR_RLIMIT_AS_BYTES`、`OPERATOR_RLIMIT_NOFILE`、`OPERATOR_RLIMIT_FSIZE_BYTES` 限制，另加由 node timeout 得出的 CPU 限制。超過其中一項限制的程序會以 `resource limit exceeded` 失敗。此版本沒有限制算子可以 fork 多少個程序；該項保護延後實作。沒有 `keep_working_directory` 時，程序會在 `OPERATOR_WORKDIR_ROOT` 之下的臨時資料夾執行，attempt 結束時刪除。具有該設定時，資料夾為 `{root}/{task id}/{node id}` 並保留。已儲存的 `cwd` 會被忽略。這不是檔案系統 jail：root 以外的絕對路徑仍然可以使用。`sql_execute` 亦接受 `timeout_seconds`。Data source 透過 `POST /data-sources` 建立。密碼在儲存之前會以 `CREDENTIAL_KEY` 加密。API 永遠不會回傳它。只有後端會解密，而且僅在開啟連線時。算子不會讀取 ciphertext 或明文密碼。
+
+`sql_execute` 可以開啟 sqlite、MySQL、PostgreSQL 或 Oracle。對可選 Compose 伺服器的真實 MySQL 或 PostgreSQL `SELECT 1` 說明於 [Live MySQL and PostgreSQL](#live-mysql-and-postgresql)。CI 會從 `docker-compose.live-sql.yml` 啟動這些伺服器，並以 `LIVE_SQL=1` 執行 pytest。Oracle 不在該 smoke 的範圍。Data source 的 `driver` 選擇客戶端：sqlite（`sqlite3`）、MySQL（PyMySQL）、PostgreSQL（psycopg）、Oracle（python-oracledb，thin mode）。空的 driver 會由 JDBC subprotocol 推斷，因此沒有 driver 的舊 sqlite row 仍然可以開啟。URL subprotocol 必須與所選 driver 相符。PostgreSQL 接受 `jdbc:postgres:`。範例：`jdbc:sqlite:/path/to.db`、`jdbc:mysql://host:3306/database`、`jdbc:postgresql://host:5432/database`、`jdbc:oracle:thin:@//host:1521/service` 與 `jdbc:oracle:thin:@host:1521:ORCL`。不支援的 driver 或 subprotocol 會令該 attempt 與連線測試以清晰的英文錯誤失敗。儲存 driver 時，不相符會回傳 HTTP 422。`POST /data-sources` 會拒絕不是 `jdbc:<subprotocol>:<subname>` 的 URL。`POST /data-sources/{id}/test` 與 `POST /hosts/{id}/test` 會為 developer 與 admin 檢查連線。正文為 `{"ok": true}` 或 `{"ok": false, "error": "..."}`，不包含密碼或私鑰。`DELETE /data-sources/{id}` 與 `DELETE /hosts/{id}` 會在沒有非歸檔任務版本再指名該連線時移除它。版本透過任何算子（包括巢狀欄位）上任何 `data_source` config 欄位指名 data source，並透過任何 `host` config 欄位指名 host。未發佈的 debug snapshot 不算歸檔，因此仍然阻止刪除。已歸檔版本不會。若仍有版本指名該連線，回應為 HTTP 409，`detail.tasks` 會列出每個引用任務的 `id` 與 `name`。該 row 保留。
+
+`python` 的 config 為 `{"code": "print(1)"}`。該原始碼即為完整程式。`path`、`file`、`script`、`script_path` 與 `filename` 會被拒絕。Worker 會開啟一個獨立隔離的直譯器（`python -I`），將原始碼寫入其 stdin。可選的 `env`、`timeout_seconds` 與 `keep_working_directory` 與 bash 相同。Cancel 會終止 process group。
+
+`ssh` 的 config 為 `{"host": "edge", "command": "echo hi"}`。`host` 為 `POST /hosts` 的 host 名稱或 id。密碼與私鑰在儲存之前會以 `CREDENTIAL_KEY` 加密。API 永遠不會回傳它們。只有後端會解密，而且僅在啟動 ssh 時。兩者皆儲存時，會使用私鑰。ssh 算子不會讀取 host row 或明文。可選的 `timeout_seconds` 適用。Cancel 會終止 ssh process group。
+
+`/data-sources` 與 `/hosts` 的 `POST` 與 `PATCH` 接受 `extra`，一個 JSON object。固定欄位維持原狀。`extra` 不會取代它們。省略它，或在 PATCH 時送出 null，連線行為與之前相同。無效 JSON、非 object，或 wired key 類型錯誤會回傳 422。未知 key 會被儲存與回傳。請勿將密碼或私鑰放入 `extra`；API 會回傳該 object。Connections 頁面會同時編輯常用 key 與原始 JSON。
+
+Wired key 會在 worker 或連線測試開啟連線時讀取。其他 key 僅會被持久化。
+
+| Key | sqlite | MySQL | PostgreSQL | Oracle | SSH |
+| --- | --- | --- | --- | --- | --- |
+| `connect_timeout` | Busy timeout，秒，1–3600。預設 30。 | PyMySQL `connect_timeout`。預設 30。 | psycopg `connect_timeout`。預設 30。低於 2 秒的值會被 driver 提升至 2。 | python-oracledb `tcp_connect_timeout`。預設 30。 | `ssh -o ConnectTimeout`。未設定時使用 `timeout`。兩者皆未設定時，測試會等待 5 秒，任務執行則不設定 ConnectTimeout。 |
+| `timeout` | 沒有 `connect_timeout` 時與其相同。 | 沒有 `connect_timeout` 時與其相同。 | 沒有 `connect_timeout` 時與其相同。 | 沒有 `connect_timeout` 時與其相同。 | 沒有 `connect_timeout` 時與其相同。 |
+| `ssl` | 僅儲存。SQLite 沒有 TLS。 | Boolean。`true` 要求 TLS 但不驗證憑證。`false` 停用 TLS。未設定時維持 preferred mode。憑證路徑僅會儲存。 | Boolean。`true` 設定 `sslmode=require`。`false` 設定 `sslmode=disable`。未設定時使用 driver 預設值。 | Boolean。`true` 會傳入預設 TLS context。`false` 與未設定使用純 TCP。Wallet 路徑僅會儲存。 | Boolean。預設與 `true` 維持 `StrictHostKeyChecking=accept-new`。`false` 設定 `StrictHostKeyChecking=no`。SSH 沒有 TLS。 |
+| `proxy_jump` | 僅儲存。 | 僅儲存。 | 僅儲存。 | 僅儲存。 | OpenSSH jump host（`host`、`user@host` 或 `host:port`），以 `ssh -J` 傳入。未設定代表直連。 |
+| `proxy` | 僅儲存。 | 僅儲存。 | 僅儲存。 | 僅儲存。python-oracledb 具有 `https_proxy`，而此自由格式字串不會傳入。 | 僅當其為 host 字串且 `proxy_jump` 未設定時，才會作為 jump host 使用。其他形式僅會儲存，不會套用。 |
+
+每個 Data Source 與每個 Host 都具有 **Max concurrency**（`max_concurrency`），一個至少為 1 的整數。留空則使用平台預設值（`CONNECTION_MAX_CONCURRENCY_DEFAULT`，10）。`sql_execute` node 會在其 Data Source 上佔用一個名額。具有非空白 command 的 `ssh` node 會在其 Host 上佔用一個名額。名額跨所有真正開啟連線的 run 種類計算：formal、debug 與 try-run。Dry-run、連線測試與 queued run 不佔用名額。
+
+當所有名額皆被佔用時，該 node 會無限等待，沒有 timeout。Run 詳細資料與設計畫布會在 node 上顯示 **Waiting for connection**，加上 `Connection "warehouse" is busy (10/10), waiting for a free slot…`。`GET /runs/{id}` 會於 `attempts[].connection_wait.message` 攜帶相同句子，attempt log 亦會記錄它。run 中其他上游已完成的 node 會繼續執行。等待中的 node 以最舊者優先處理。若 debug 請求的 node 開始等待，回應為 run 仍然 `running`，畫布會繼續輪詢。
+
+URL 上的 JDBC 查詢參數會作為 URL 的一部分儲存，不會套用為 driver 選項。非 boolean 的 `ssl` 值僅會儲存，不會套用。算子的 `timeout_seconds` 仍然會以 progress handler 限制 sqlite。MySQL 設定 `max_execution_time`，PostgreSQL 設定 `statement_timeout`，Oracle 在 `sql_execute` 執行時設定 `call_timeout`。PyMySQL 沒有連線 `cancel()`，因此取消進行中的 MySQL statement 依賴該 session 限制。
+
+`timedelta` 的 config 為 `{"seconds": 1}`。`seconds` 為大於或等於零的數字。Worker 會在自己的 process group 中睡眠該段時間，然後將 attempt 標記為成功。可選的 `timeout_seconds` 適用：長於 timeout 的等待會被終止，attempt 失敗。Cancel 會終止 process group，不會讓剩餘的等待完成。缺失、負數或非數字的 `seconds` 會令 attempt 失敗。
+
+`branch` 的 config 為 `{"left_node": "up", "left_field": "row_count", "op": "==", "right": 0}`。`left_node` 為直接上游 node。`left_field` 為該 node 發佈的其中一個 key，例如 `row_count`、`ok` 或 `status`。`op` 為 `==`、`!=`、`>`、`>=`、`<`、`<=` 其中之一。`right` 為 JSON 數字、字串或 boolean。該 node 具有兩條出邊，標記為 `true` 與 `false`。比較結果會選擇要執行的邊。缺失欄位、null 或類型不符會令 node 失敗，不會執行 false 邊。只有 JSON `true` 與 `false` 是 boolean。`1` 與 `"true"` 皆不是 true。發佈與 debug 會拒絕沒有這兩個 label 的 branch。
+
+Worker 會為每個執行過的 attempt 寫入 `logs/{dag_id}/{run_id}/{attempt_id}.log`。行格式、level 與算子訊息僅在 [docs/attempt-log-standard.md](docs/attempt-log-standard.md) 定義。
+
+`GET /runs/{id}/attempts/{attempt_id}/log?offset=0` 會續讀該檔案。`offset` 為 byte index，不是行 index。JSON 正文包含 `content`、`next_offset` 與 `eof`。`content` 為該切片的 UTF-8 文字。`next_offset` 為下一個 byte index。當 `next_offset` 位於檔案目前結尾時，`eof` 為 true。不在結尾的切片會停在 UTF-8 字元邊界。Run 詳細資料的 log 對話框會輪詢 `next_offset` 並附加，因此不會重讀前綴。當 attempt 仍然為 queued 或 running 時，對話框在 `eof` 之後會繼續輪詢，以防檔案繼續增長。對話框會解析相同的行：具有前綴的行會顯示時間戳、level chip 與訊息；沒有前綴的行僅顯示訊息。
+
+`GET /runs/{id}/attempts/{attempt_id}/log?download=true` 會回傳檔案的原始內容（`text/plain`），並忽略 `offset`。下載的內容與對話框解析的內容相同，不會另行渲染。
+
+Trigger 仍然會記錄一個 run-level attempt。當圖具有 node 且 run 尚未有任何 node attempts 時，worker 會為每個 node 追加一個 attempt（Clear 本身亦會如此做）。
+
+## Login
+
+`GET /health` 維持公開。其他 API 路由要求 `Authorization: Bearer <token>`。UI 會將該 token 儲存在 `session` cookie，並將匿名瀏覽重新導向至 `/login`。
+
+本地 admin：設定 `LOCAL_ADMIN_PASSWORD`（與 `SECRET_KEY`），然後啟動 API。第一次啟動會 hash 一筆 row。使用 `LOCAL_ADMIN_USERNAME` 在 `/login` 登入。密碼錯誤會停留在該頁。`POST /auth/logout` 之後 `GET /dags` 會回傳 401。沒有路由可以建立第二個本地 admin。
+
+LDAP：設定 `LDAP_URL`。API 僅在此時 import `ldap3`。Bind 使用 `LDAP_USER_DN_TEMPLATE`（`{username}` 與 `{base}`）。來自 `LDAP_GROUP_ATTRIBUTE` 的群組值必須等於 `RoleMapping.ldap_group`。admin 會在 admin 頁面或以 `POST /role-mappings` 加入這些 row。沒有映射的群組會被拒絕。使用者名稱亦必須在登入白名單上。admin 會在 admin 頁面或以 `POST /login-whitelist`、正文 `{"username": "alice"}` 加入它。比對必須完全一致且區分大小寫，伺服器不會 trim。空白白名單會封鎖所有 LDAP 使用者。本地 admin（`LOCAL_ADMIN_USERNAME`）永遠不會接受白名單檢查。移除使用者名稱會封鎖該使用者的下一次登入。已開啟的 session 會有效至 logout 為止。升級會建立空白白名單，因此請先以本地 admin 登入，加入 LDAP 使用者之後，他們才能再次登入。測試使用一個目錄替身（`set_directory`）而不是真實伺服器。
+
+trigger 上的 `triggered_by` 為已登入的使用者名稱。用戶端提供的 actor 會被忽略。
+
+## XCom
+
+`pass_output_to_downstream` 在 dag 與每個 node 上皆預設為 false。當任一 flag 為 true 且算子成功時，該 node 便會發佈。
+
+每行印出一個 JSON object，前綴為 `XCOM `：
+
+```bash
+printf '%s\n' 'XCOM {"token":"secret-token-zz","n":3}'
+```
+
+Key 符合 `[A-Za-z_][A-Za-z0-9_]*`。值為字串、boolean 或數字。Template 替換會以字串形式儲存。branch 算子會讀取同一個值的原始 JSON 類型。Object 與 array 會被拒絕。最多 32 個 key，每個值最多 4096 個字元。後續的行會覆寫同一個 key。Attempt log 行 `xcom pushed token,n` 僅會列出 key 名稱。其他 stdout 會保留在該 attempt log。
+
+直接子 node（由該 node 出發的一條邊）可以在 `command`、`code` 或 `sql` 中讀取一個 key：
+
+```text
+echo {{ xcom.up.token }}
+```
+
+`up` 為上游 node id。Worker 會在算子開始之前替換值，因此 bash、python 或 sql_execute 執行的是替換後的欄位。值不會複製到 `env` 或 stdin。缺少 key 會令該 attempt 失敗，錯誤為 `xcom missing: <node>.<key>`。不是直接父 node 會失敗，錯誤為 `xcom upstream is not a direct parent: <id>`。無效 JSON 會失敗，錯誤為 `xcom json is invalid`。flag 為 false 時，`XCOM` 行會保留在 log 中，不會發佈任何內容。
+
+已發佈的值會依 run、node、key 儲存在 `attempt_xcom`，因此它們在執行之後仍然存在。僅重跑下游 node 的 Clear 會讀取其未更動的上游 node 的已儲存值。Clear 重新執行的 node 會在新增 attempt 開始之前刪除其舊 row；其下一次發佈會取代它們，不再發佈的 key 亦不會由先前的 attempt 留下。在此表出現之前建立的 run 完全沒有 row，因此缺少 key 的行為與之前相同。
+
+Run 頁面透過 `GET /runs/{id}/xcom` 讀取這些 row，不會解析 log 檔案。每個 attempt 僅會報告其自身發佈的 row，每個值保留原始 JSON 類型；沒有 row 的 attempt（trigger 建立的佔位 attempt、舊 run，或被 retention 清理過的 run）會回傳 `{"status": "ok", "values": {}}`。儲存但並非有限 JSON 的值會維持 log parser 的原有行為：該 attempt 會回傳 `{"status": "invalid", "reason": "xcom value is not finite: <key>"}`。這些 row 的保留策略請見 [Retention](#retention)。
+
+## Nginx
+
+`docs/nginx.example.conf` 展示一個位於 8765 port 與 43123 port 前面的反向代理。API 與 Next.js 應用程式皆不會讀取該檔案。
