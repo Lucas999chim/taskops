@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
@@ -10,8 +12,9 @@ from app.schemas import LoginCreate, TokenExchange
 from app.services.auth import (
     LoginDenial,
     LoginDenied,
-    actor_for_token,
+    SessionDenied,
     authenticate,
+    authenticate_token,
     issue_session,
     revoke_token,
 )
@@ -20,6 +23,9 @@ from app.services.service_accounts import (
     exchange_client_credentials,
     permission_tasks,
 )
+from app.services.session_retention import maybe_purge_expired_sessions
+
+logger = logging.getLogger("task_orchestrator.api")
 
 router = APIRouter()
 
@@ -42,9 +48,7 @@ def exchange_token(body: TokenExchange, session: Session = Depends(get_db)) -> d
 )
 def permissions(request: Request, session: Session = Depends(get_db)) -> dict:
     """Return the formally published tasks this service account is allowed to run."""
-    actor = actor_for_token(session, _bearer(request) or "")
-    if actor is None:
-        raise HTTPException(status_code=401, detail="not authenticated")
+    actor = _authenticate(session, _bearer(request))
     if actor.service_account_id is None:
         raise HTTPException(status_code=403, detail="forbidden")
     return {"tasks": permission_tasks(session, actor.service_account_id)}
@@ -57,6 +61,10 @@ def login(body: LoginCreate, session: Session = Depends(get_db)) -> dict:
     except LoginDenied as exc:
         status = 401 if exc.reason is LoginDenial.INVALID_CREDENTIALS else 403
         raise HTTPException(status_code=status, detail=exc.reason.value) from None
+    try:
+        maybe_purge_expired_sessions()
+    except Exception:
+        logger.exception("session purge failed")
     issued = issue_session(session, actor)
     return {
         "token": issued.token,
@@ -76,14 +84,19 @@ def logout(request: Request, session: Session = Depends(get_db)) -> None:
 @router.get("/auth/me")
 def me(request: Request, session: Session = Depends(get_db)) -> dict:
     token = _bearer(request)
-    actor = actor_for_token(session, token or "")
-    if actor is None:
-        raise HTTPException(status_code=401, detail="not authenticated")
+    actor = _authenticate(session, token)
     return {
         "username": actor.username,
         "role": actor.role,
         "auth_source": actor.auth_source,
     }
+
+
+def _authenticate(session: Session, token: str | None):
+    try:
+        return authenticate_token(session, token or "")
+    except SessionDenied as exc:
+        raise HTTPException(status_code=401, detail=exc.reason.value) from None
 
 
 def _bearer(request: Request) -> str | None:
