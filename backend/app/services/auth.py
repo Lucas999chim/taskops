@@ -22,7 +22,11 @@ from app.models.auth_session import AuthSession
 from app.models.local_admin import LocalAdmin
 from app.models.login_whitelist import LoginWhitelistEntry
 from app.models.role_mapping import RoleMapping
-from app.models.service_account import ServiceAccount, ServiceToken
+from app.models.service_account import (
+    ServiceAccount,
+    ServiceAccountSecret,
+    ServiceToken,
+)
 from app.services.ldap_auth import get_directory
 from app.services.lifecycle import utcnow
 from app.services.passwords import hash_password, verify_password
@@ -196,9 +200,12 @@ def actor_for_token(session: Session, token: str) -> Actor | None:
 
 def _actor_for_service_token(session: Session, token: str) -> Actor | None:
     token_row = session.scalar(
-        select(ServiceToken).where(
+        select(ServiceToken)
+        .join(ServiceAccountSecret, ServiceAccountSecret.id == ServiceToken.secret_id)
+        .where(
             ServiceToken.token_hash == _token_hash(token),
             ServiceToken.expires_at > utcnow(),
+            ServiceAccountSecret.revoked_at.is_(None),
         )
     )
     if token_row is None:

@@ -3,8 +3,8 @@
 A service account is not a user and not an RBAC role. The raw client secret
 and the raw access token are never stored. Disabling the account is the
 switch that rejects new exchanges and already issued tokens. Revoking a
-secret stops new exchanges of that secret and leaves tokens already issued
-from it. Deleting the account removes secrets, grants, and tokens.
+secret stops new exchanges of that secret and revokes every token already
+issued from it. Deleting the account removes secrets, grants, and tokens.
 """
 
 from __future__ import annotations
