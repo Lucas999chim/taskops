@@ -555,6 +555,22 @@ Login 與 service token exchange 會在送出回應之前 commit session row，�
 
 ---
 
+### UC-24 SQL statement 切分 ✅
+
+`sql_execute` 只接受一條 SQL statement。掃描器尊重單引號字串（`''` escape）、雙引號識別碼、`--` 行註解、可嵌套的 `/* */` 區塊註解，以及 PostgreSQL `$tag$...$tag$` dollar quoting。結尾單一分號可以接受；第二條頂層 statement、空白或純註解內容、未閉合的引號／註解一律拒絕。
+
+| # | 操作 | 預期 |
+|---|---|---|
+| 1 | 執行 `SELECT 'a;b' AS v` | 成功；字串內的分號不會被當成分隔符 |
+| 2 | 執行 `SELECT 1 -- a;b` 與 `SELECT /* a;b */ 1` | 兩者都成功 |
+| 3 | 在 PostgreSQL 執行 `SELECT $$a;b$$ AS v` | 成功 |
+| 4 | 執行 `SELECT 1; SELECT 2` | 失敗，原因為 `sql_execute accepts a single statement`；第二條 statement 不會執行 |
+| 5 | 執行 `SELECT 1;` | 成功；結尾單一分號可以接受 |
+| 6 | 執行空白、只有空白或純註解的 SQL | 失敗，原因為 `sql is required` |
+| 7 | 執行未閉合的引號、識別碼、區塊註解或 dollar quote | 失敗，原因會指出未閉合的結構 |
+
+---
+
 ## D. 今日最短通過包（約 15 分鐘）
 
 1. A1 → A2 → A3  

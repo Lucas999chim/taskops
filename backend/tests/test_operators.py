@@ -498,7 +498,7 @@ def test_sql_execute_decrypts_in_backend_and_hides_the_password(client, tmp_path
                     "operator": "sql_execute",
                     "config": {
                         "data_source": "warehouse",
-                        "sql": "CREATE TABLE t(n integer); INSERT INTO t(n) VALUES (7);",
+                        "sql": "CREATE TABLE t AS SELECT 7 AS n",
                     },
                 },
                 {
