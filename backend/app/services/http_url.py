@@ -44,23 +44,17 @@ def join_base(base: str, path: str, *, auth: bool = False) -> str:
 
     A connection that sends Basic or Bearer credentials may only talk to its
     own base origin: an absolute http(s) path must keep the base scheme, host,
-    and port (an explicit default port matches the implicit one). Without
-    auth, an absolute path may still point at another host.
+    and port (an explicit default port matches the implicit one), and the
+    final resolved URL is checked again so a whitespace or control-character
+    prefix cannot turn a relative path into a cross-origin one. Without auth,
+    an absolute path may still point at another host.
     """
     parsed = urlsplit(path)
     if parsed.scheme in {"http", "https"}:
-        if not auth:
-            return path
-        path_origin = _origin(parsed)
-        if path_origin is None:
-            raise HttpUrlError("path is not an http(s) URL")
-        base_origin = _origin(urlsplit(base))
-        if base_origin is None:
-            raise HttpUrlError("base_url must be an http(s) URL")
-        if path_origin != base_origin:
-            raise HttpUrlError("path must stay on the base origin")
+        if auth:
+            _require_same_origin(base, path)
         return path
-    if parsed.scheme or path.startswith("//"):
+    if parsed.scheme or parsed.netloc:
         raise HttpUrlError("path is not an http(s) URL")
     base_parts = urlsplit(base)
     if not _http_origin(base_parts):
@@ -72,7 +66,20 @@ def join_base(base: str, path: str, *, auth: bool = False) -> str:
         joined = urljoin(root, path)
     if not _http_origin(urlsplit(joined)):
         raise HttpUrlError("path is not an http(s) URL")
+    if auth:
+        _require_same_origin(base, joined)
     return joined
+
+
+def _require_same_origin(base: str, url: str) -> None:
+    base_origin = _origin(urlsplit(base))
+    if base_origin is None:
+        raise HttpUrlError("base_url must be an http(s) URL")
+    url_origin = _origin(urlsplit(url))
+    if url_origin is None:
+        raise HttpUrlError("path is not an http(s) URL")
+    if url_origin != base_origin:
+        raise HttpUrlError("path must stay on the base origin")
 
 
 def _origin(parts: SplitResult) -> tuple[str, str, int] | None:
