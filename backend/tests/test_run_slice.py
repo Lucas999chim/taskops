@@ -350,6 +350,43 @@ def test_transition_restores_sqlite_busy_timeout(client):
             connection.close()
 
 
+def test_failed_transition_restores_sqlite_busy_timeout(client):
+    engine = get_engine()
+    if engine.dialect.name != "sqlite":
+        pytest.skip("SQLite connection PRAGMA only")
+    dag_id = _dag(client, "busy-timeout-503")
+    run_id = _trigger(client, dag_id).json()["id"]
+    held = threading.Event()
+    release = threading.Event()
+
+    def hold_lock() -> None:
+        with immediate_transaction() as tx:
+            held.set()
+            release.wait(timeout=10)
+            tx.session.rollback()
+
+    thread = threading.Thread(target=hold_lock)
+    thread.start()
+    try:
+        assert held.wait(timeout=5)
+        response = client.post(f"/runs/{run_id}/cancel")
+    finally:
+        release.set()
+        thread.join(timeout=10)
+
+    assert response.status_code == 503, response.text
+    connections = []
+    try:
+        for _ in range(10):
+            connection = engine.connect()
+            connections.append(connection)
+            busy_timeout = connection.exec_driver_sql("PRAGMA busy_timeout").scalar()
+            assert busy_timeout == 30000
+    finally:
+        for connection in connections:
+            connection.close()
+
+
 def test_audit_append_only(client):
     dag_id = _dag(client, "audited")
     assert _trigger(client, dag_id).status_code == 201
