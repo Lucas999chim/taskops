@@ -1,5 +1,7 @@
 # task-orchestrator
 
+**English** | [繁體中文](README.zh-Hant.md)
+
 Skeleton for a JDBC task orchestration platform. It has a FastAPI process, a separate worker process, and a Next.js shell.
 
 The worker executes `bash`, `sql_execute`, `ssh`, `python`, `timedelta`, and `branch`. Login is a local emergency admin plus LDAP group mappings.
@@ -17,31 +19,29 @@ SQLite is the database. There is no Celery.
 
 ## Docker Desktop
 
-安装 [Docker Desktop](https://www.docker.com/products/docker-desktop/) 后，在仓库根目录执行下面这一条。不需要先读应用代码，也不需要复制 `.env`。
+Install [Docker Desktop](https://www.docker.com/products/docker-desktop/), then from the repo root run the command below. You do not need to read the application code first, and you do not need to copy `.env`.
 
 ```bash
 docker compose up --build
 ```
 
-浏览器打开 [http://127.0.0.1:43123](http://127.0.0.1:43123)。API 是 [http://127.0.0.1:8765/health](http://127.0.0.1:8765/health)，期望正文 `{"status":"ok"}`。
+Open [http://127.0.0.1:43123](http://127.0.0.1:43123) in a browser. The API is at [http://127.0.0.1:8765/health](http://127.0.0.1:8765/health); its expected body is `{"status":"ok"}`.
 
-`api` 和 `worker` 使用同一份 `DATABASE_URL` 和同一个日志目录。SQLite 与 `credential.key` 在命名卷 `sqlite-data`，尝试日志在 `attempt-logs`。`CREDENTIAL_KEY` 留空时，api 首次启动会在数据卷里生成密钥，worker 共用它。编排里没有 nginx 容器。`docs/nginx.example.conf` 仍然只是可选示例，compose 不会启动它。
+`api` and `worker` share one `DATABASE_URL` and one log directory. SQLite and `credential.key` live on the `sqlite-data` named volume; attempt logs live on `attempt-logs`. When `CREDENTIAL_KEY` is empty, the api generates the key on its first boot into the data volume, and the worker shares it. The compose stack has no nginx container. `docs/nginx.example.conf` remains only an optional example; compose does not start it.
 
-Install Docker Desktop, then from the repo root run `docker compose up --build`. Open http://127.0.0.1:43123 . The API health URL is http://127.0.0.1:8765/health .
-
-停止并保留数据库和日志：
+Stop and keep the database and logs:
 
 ```bash
 docker compose down
 ```
 
-连同 SQLite 和日志卷一起删除：
+Remove the SQLite and log volumes as well:
 
 ```bash
 docker compose down -v
 ```
 
-要改端口或密钥时，把根目录 `.env.example` 复制为 `.env` 再改。`NEXT_PUBLIC_API_BASE_URL` 会在构建前端镜像时写进页面，改完需要重新 `docker compose up --build`。`CORS_ORIGINS` 要包含你实际打开的前端地址（默认同时允许 `http://127.0.0.1:43123` 和 `http://localhost:43123`）。
+To change a port or a key, copy the root `.env.example` to `.env` and edit it. `NEXT_PUBLIC_API_BASE_URL` is baked into the frontend image at build time, so rebuild with `docker compose up --build` after changing it. `CORS_ORIGINS` must include the frontend address you actually open (the default allows both `http://127.0.0.1:43123` and `http://localhost:43123`).
 
 ## Live MySQL and PostgreSQL
 
