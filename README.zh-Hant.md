@@ -29,6 +29,10 @@ docker compose up --build
 
 `api` 與 `worker` 共用同一份 `DATABASE_URL` 與同一個 log 目錄。SQLite 與 `credential.key` 存放於 `sqlite-data` 命名卷；attempt log 存放於 `attempt-logs`。當 `CREDENTIAL_KEY` 為空時，api 首次啟動會在資料卷內生成密鑰，worker 共用該密鑰。compose 中沒有 nginx 容器。`docs/nginx.example.conf` 仍然僅為可選範例；compose 不會啟動它。
 
+## Production PostgreSQL
+
+應用程式資料庫預設為 SQLite，生產環境使用 PostgreSQL 16；兩者共用同一個 `DATABASE_URL`。將它指向 PostgreSQL，例如 `postgresql+psycopg://orchestrator:change-me@db:5432/orchestrator`，然後啟動 api 與 worker。啟動時 `init_db` 會建立 schema，並就地套用可重複執行的欄位與索引遷移，因此既有資料庫會升級而不需要重置。SQLite 保留 `BEGIN IMMEDIATE`；PostgreSQL 以 transaction-scoped advisory lock 序列化同一批關鍵區段（claim、trigger、heartbeat、clear、design lock、retention、schedule）。PostgreSQL 使用 `DB_POOL_SIZE`（預設 5）、`DB_MAX_OVERFLOW`（10）、`DB_POOL_TIMEOUT`（30 秒）與 `DB_POOL_RECYCLE_SECONDS`（1800）；SQLite 會忽略這些設定。
+
 停止並保留資料庫與 log：
 
 ```bash
@@ -45,7 +49,7 @@ docker compose down -v
 
 ## Live MySQL and PostgreSQL
 
-應用程式自身的資料庫仍然為 SQLite。本節所述的 MySQL 與 PostgreSQL 為可選伺服器，用於真實連線測試與 `sql_execute`。Oracle 不在本次 smoke 的範圍之內。CI 會從 `docker-compose.live-sql.yml` 啟動 MySQL 8.4 與 PostgreSQL 16，並以 `LIVE_SQL=1` 執行 pytest。`docker compose up --build` 不會啟動這些伺服器。
+應用程式資料庫預設為 SQLite，生產環境使用 PostgreSQL 16。本節所述的 MySQL 與 PostgreSQL 為可選伺服器，用於真實連線測試與 `sql_execute`。Oracle 不在本次 smoke 的範圍之內。CI 會從 `docker-compose.live-sql.yml` 啟動 MySQL 8.4 與 PostgreSQL 16；backend job 在 SQLite 上以 `LIVE_SQL=1` 執行 pytest，`backend-postgres` job 則以 `TEST_POSTGRES_URL` 將整套測試跑在 PostgreSQL 上。`docker compose up --build` 不會啟動這些伺服器。
 
 在 repo 根目錄：
 

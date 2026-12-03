@@ -24,6 +24,7 @@ class ConnectionSlot(Base):
             "run_id",
             unique=True,
             sqlite_where=text("state = 'held'"),
+            postgresql_where=text("state = 'held'"),
         ),
         Index("ix_connection_slots_target", "connection_kind", "connection_id", "state"),
     )

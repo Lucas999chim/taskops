@@ -13,8 +13,9 @@ from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import NoSuchTableError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import get_settings
@@ -22,6 +23,12 @@ from app.models import Base
 
 _engine: Engine | None = None
 _Session: sessionmaker[Session] | None = None
+
+# One transaction-scoped PostgreSQL advisory lock serialises the critical
+# sections that SQLite serialises with BEGIN IMMEDIATE (claim, trigger,
+# heartbeat, clear, design lock, retention, schedule). Callers keep the same
+# semantics: no two blocks run at once, and the lock is released on commit.
+_POSTGRES_TRANSACTION_LOCK_KEY = 0x746F726F
 
 _AUDIT_UPDATE_TRIGGER = """
 CREATE TRIGGER IF NOT EXISTS audits_no_update
@@ -87,13 +94,22 @@ def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
 def get_engine() -> Engine:
     global _engine, _Session
     if _engine is None:
-        url = get_settings().sqlalchemy_url()
+        settings = get_settings()
+        url = settings.sqlalchemy_url()
         connect_args: dict[str, object] = {}
+        engine_kwargs: dict[str, object] = {}
         if url.startswith("sqlite"):
             connect_args["check_same_thread"] = False
             # Writers wait on BEGIN IMMEDIATE instead of failing at once.
             connect_args["timeout"] = 30
-        engine = create_engine(url, connect_args=connect_args)
+        elif url.startswith("postgresql"):
+            engine_kwargs.update(
+                pool_size=settings.db_pool_size,
+                max_overflow=settings.db_max_overflow,
+                pool_timeout=settings.db_pool_timeout,
+                pool_recycle=settings.db_pool_recycle_seconds,
+            )
+        engine = create_engine(url, connect_args=connect_args, **engine_kwargs)
         if url.startswith("sqlite"):
             event.listen(engine, "connect", _enable_sqlite_foreign_keys)
         _engine = engine
@@ -129,13 +145,23 @@ def reset_engine() -> None:
 
 
 class ImmediateTransaction:
-    """A session whose outer SQLite transaction is ``BEGIN IMMEDIATE``.
+    """A session wrapped around one outer transaction.
 
-    ``Session.commit`` only releases the savepoint SQLAlchemy opens inside the
-    already-started transaction. ``commit`` also commits the outer transaction.
+    SQLite uses ``BEGIN IMMEDIATE`` (a reserved write lock before the first
+    read). PostgreSQL takes a transaction-scoped advisory lock instead, because
+    it has no equivalent statement. Both give the same guarantee to callers: one
+    critical section at a time. ``Session.commit`` only releases the savepoint
+    SQLAlchemy opens inside the outer transaction; ``commit`` also commits the
+    outer transaction.
     """
 
-    def __init__(self, session: Session, connection: Connection, dbapi: object, previous: str | None):
+    def __init__(
+        self,
+        session: Session,
+        connection: Connection,
+        dbapi: object | None,
+        previous: str | None,
+    ):
         self.session = session
         self._connection = connection
         self._dbapi = dbapi
@@ -167,14 +193,26 @@ class ImmediateTransaction:
             try:
                 self.session.close()
             finally:
-                self._dbapi.isolation_level = self._previous  # type: ignore[attr-defined]
+                if self._dbapi is not None:
+                    self._dbapi.isolation_level = self._previous  # type: ignore[attr-defined]
                 self._connection.close()
 
 
 @contextmanager
 def immediate_transaction() -> Iterator[ImmediateTransaction]:
-    """Take SQLite's reserved lock before the first read of this transaction."""
+    """Open one critical-section transaction; SQLite takes a write reservation."""
     connection = get_engine().connect()
+    if connection.dialect.name == "postgresql":
+        tx = _postgres_transaction(connection)
+    else:
+        tx = _sqlite_transaction(connection)
+    try:
+        yield tx
+    finally:
+        tx.close()
+
+
+def _sqlite_transaction(connection: Connection) -> ImmediateTransaction:
     dbapi = connection.connection.driver_connection
     if dbapi is None:
         connection.close()
@@ -189,15 +227,34 @@ def immediate_transaction() -> Iterator[ImmediateTransaction]:
             autoflush=False,
             join_transaction_mode="create_savepoint",
         )
-        tx = ImmediateTransaction(session, connection, dbapi, previous)
+        return ImmediateTransaction(session, connection, dbapi, previous)
     except Exception:
         dbapi.isolation_level = previous
         connection.close()
         raise
+
+
+def _postgres_transaction(connection: Connection) -> ImmediateTransaction:
+    """Serialise the critical section with a transaction-scoped advisory lock.
+
+    The lock is released by the outer commit or rollback, so a crash cannot
+    leave it held. It mirrors SQLite's single-writer reservation and keeps
+    every caller's claim/trigger/clear semantics unchanged.
+    """
     try:
-        yield tx
-    finally:
-        tx.close()
+        connection.execute(
+            text("SELECT pg_advisory_xact_lock(:key)"),
+            {"key": _POSTGRES_TRANSACTION_LOCK_KEY},
+        )
+        session = Session(
+            bind=connection,
+            autoflush=False,
+            join_transaction_mode="create_savepoint",
+        )
+        return ImmediateTransaction(session, connection, None, None)
+    except Exception:
+        connection.close()
+        raise
 
 
 def init_db() -> None:
@@ -209,35 +266,49 @@ def init_db() -> None:
     engine = get_engine()
     # Importing Base via app.models registers every table.
     Base.metadata.create_all(bind=engine)
-    if url.startswith("sqlite"):
-        with engine.begin() as connection:
-            _ensure_attempt_read_only(connection)
-            _ensure_password_ciphertext(connection)
-            _ensure_host_secrets(connection)
-            _ensure_connection_extra(connection)
-            _ensure_connection_max_concurrency(connection)
-            _ensure_slot_kind_http(connection)
-            _ensure_slot_kind_smtp(connection)
-            _ensure_version_published(connection)
-            _ensure_version_archived(connection)
-            _ensure_run_debug(connection)
-            _ensure_run_try_node(connection)
-            _ensure_run_dry_run(connection)
-            _ensure_run_worker_heartbeat(connection)
-            _ensure_run_scheduled(connection)
-            _ensure_run_inputs(connection)
-            _ensure_auth_session_lifetime(connection)
-            _ensure_dag_concurrency(connection)
-            _ensure_dag_schedule(connection)
-            _ensure_dag_draft(connection)
+    with engine.begin() as connection:
+        _migrate_schema(connection)
+        _ensure_audit_purge_guard(connection)
+        if connection.dialect.name == "sqlite":
+            # SQLite-only guards: these use RAISE(ABORT) triggers.
             connection.execute(text(_AUDIT_UPDATE_TRIGGER))
-            _ensure_audit_purge_guard(connection)
             connection.execute(text(_ATTEMPT_GUARD_SQL))
             _ensure_run_input_guards(connection)
+        else:
+            _ensure_postgres_triggers(connection)
+
+
+def _migrate_schema(connection: Connection) -> None:
+    """Idempotent column and index migration for SQLite and PostgreSQL.
+
+    Every check uses SQLAlchemy's inspector, not ``sqlite_master``, so the same
+    path runs on both dialects. SQLite-only checks that rebuild a table (the
+    ``connection_slots`` kind constraint) branch inside their own helper.
+    """
+    _ensure_attempt_read_only(connection)
+    _ensure_password_ciphertext(connection)
+    _ensure_host_secrets(connection)
+    _ensure_connection_extra(connection)
+    _ensure_connection_max_concurrency(connection)
+    _ensure_slot_kind_http(connection)
+    _ensure_slot_kind_smtp(connection)
+    _ensure_version_published(connection)
+    _ensure_version_archived(connection)
+    _ensure_run_debug(connection)
+    _ensure_run_try_node(connection)
+    _ensure_run_dry_run(connection)
+    _ensure_run_worker_heartbeat(connection)
+    _ensure_run_scheduled(connection)
+    _ensure_run_inputs(connection)
+    _ensure_auth_session_lifetime(connection)
+    _ensure_auth_session_indexes(connection)
+    _ensure_dag_concurrency(connection)
+    _ensure_dag_schedule(connection)
+    _ensure_dag_draft(connection)
 
 
 def _ensure_audit_purge_guard(connection: Connection) -> None:
-    """Install the admin purge switch and refresh the delete trigger."""
+    """Install the admin purge switch. Its triggers are SQLite-only."""
     connection.execute(
         text(
             """
@@ -248,43 +319,35 @@ def _ensure_audit_purge_guard(connection: Connection) -> None:
             """
         )
     )
-    connection.execute(text("INSERT OR IGNORE INTO audit_purge_guard (id, flag) VALUES (1, 0)"))
-    connection.execute(text("DROP TRIGGER IF EXISTS audits_no_delete"))
-    connection.execute(text(_AUDIT_DELETE_TRIGGER))
+    if connection.dialect.name == "sqlite":
+        connection.execute(
+            text("INSERT OR IGNORE INTO audit_purge_guard (id, flag) VALUES (1, 0)")
+        )
+        connection.execute(text("DROP TRIGGER IF EXISTS audits_no_delete"))
+        connection.execute(text(_AUDIT_DELETE_TRIGGER))
+    else:
+        connection.execute(
+            text(
+                "INSERT INTO audit_purge_guard (id, flag) VALUES (1, 0) "
+                "ON CONFLICT (id) DO NOTHING"
+            )
+        )
 
 
 def _ensure_attempt_read_only(connection: Connection) -> None:
     """Add ``attempts.read_only`` on databases created before Clear execution."""
-    tables = {
-        row[0]
-        for row in connection.execute(
-            text("SELECT name FROM sqlite_master WHERE type = 'table'")
-        )
-    }
-    if "attempts" not in tables:
-        return
-    columns = {row[1] for row in connection.execute(text("PRAGMA table_info(attempts)"))}
-    if "read_only" in columns:
+    columns = _table_columns(connection, "attempts")
+    if columns is None or "read_only" in columns:
         return
     connection.execute(
-        text("ALTER TABLE attempts ADD COLUMN read_only BOOLEAN NOT NULL DEFAULT 0")
+        text("ALTER TABLE attempts ADD COLUMN read_only BOOLEAN NOT NULL DEFAULT FALSE")
     )
 
 
 def _ensure_password_ciphertext(connection: Connection) -> None:
     """Add ``data_sources.password_ciphertext`` on databases created before it."""
-    tables = {
-        row[0]
-        for row in connection.execute(
-            text("SELECT name FROM sqlite_master WHERE type = 'table'")
-        )
-    }
-    if "data_sources" not in tables:
-        return
-    columns = {
-        row[1] for row in connection.execute(text("PRAGMA table_info(data_sources)"))
-    }
-    if "password_ciphertext" in columns:
+    columns = _table_columns(connection, "data_sources")
+    if columns is None or "password_ciphertext" in columns:
         return
     connection.execute(text("ALTER TABLE data_sources ADD COLUMN password_ciphertext TEXT"))
 
@@ -295,9 +358,28 @@ def _ensure_auth_session_lifetime(connection: Connection) -> None:
     if columns is None:
         return
     if "expires_at" not in columns:
-        connection.execute(text("ALTER TABLE auth_sessions ADD COLUMN expires_at DATETIME"))
+        connection.execute(
+            text(f"ALTER TABLE auth_sessions ADD COLUMN expires_at {_datetime_type(connection)}")
+        )
     if "last_used_at" not in columns:
-        connection.execute(text("ALTER TABLE auth_sessions ADD COLUMN last_used_at DATETIME"))
+        connection.execute(
+            text(
+                f"ALTER TABLE auth_sessions ADD COLUMN last_used_at {_datetime_type(connection)}"
+            )
+        )
+
+
+def _ensure_auth_session_indexes(connection: Connection) -> None:
+    """Index the three columns the session checks and purge filter on."""
+    if _table_columns(connection, "auth_sessions") is None:
+        return
+    for column in ("expires_at", "last_used_at", "revoked_at"):
+        connection.execute(
+            text(
+                f"CREATE INDEX IF NOT EXISTS ix_auth_sessions_{column} "
+                f"ON auth_sessions ({column})"
+            )
+        )
 
 
 def _ensure_connection_extra(connection: Connection) -> None:
@@ -325,6 +407,9 @@ def _ensure_connection_max_concurrency(connection: Connection) -> None:
 
 def _ensure_slot_kind_http(connection: Connection) -> None:
     """SQLite will not rewrite a check constraint in place."""
+    if connection.dialect.name != "sqlite":
+        _ensure_postgres_slot_kind(connection, "http_connection")
+        return
     row = connection.execute(
         text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'connection_slots'")
     ).one_or_none()
@@ -391,6 +476,9 @@ def _ensure_slot_kind_http(connection: Connection) -> None:
 
 def _ensure_slot_kind_smtp(connection: Connection) -> None:
     """SQLite will not rewrite a check constraint in place."""
+    if connection.dialect.name != "sqlite":
+        _ensure_postgres_slot_kind(connection, "smtp_connection")
+        return
     row = connection.execute(
         text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'connection_slots'")
     ).one_or_none()
@@ -455,17 +543,40 @@ def _ensure_slot_kind_smtp(connection: Connection) -> None:
     connection.execute(text("PRAGMA foreign_keys=ON"))
 
 
+def _ensure_postgres_slot_kind(connection: Connection, kind: str) -> None:
+    """Extend the connection kind check constraint on PostgreSQL.
+
+    Older databases were created before the http/smtp kinds existed. SQLite
+    rebuilds the table; PostgreSQL can drop and re-add the named constraint.
+    """
+    constraint_name: str | None = None
+    constraint_sql = ""
+    for constraint in inspect(connection).get_check_constraints("connection_slots"):
+        sqltext = constraint.get("sqltext") or ""
+        if "connection_kind" in sqltext:
+            constraint_name = constraint.get("name")
+            constraint_sql = sqltext
+            break
+    if kind in constraint_sql:
+        return
+    if constraint_name:
+        connection.execute(
+            text(f'ALTER TABLE connection_slots DROP CONSTRAINT "{constraint_name}"')
+        )
+    connection.execute(
+        text(
+            "ALTER TABLE connection_slots ADD CONSTRAINT ck_connection_slots_kind "
+            "CHECK (connection_kind IN "
+            "('data_source', 'host', 'http_connection', 'smtp_connection'))"
+        )
+    )
+
+
 def _ensure_host_secrets(connection: Connection) -> None:
     """Add host ciphertext columns on databases created before ssh execution."""
-    tables = {
-        row[0]
-        for row in connection.execute(
-            text("SELECT name FROM sqlite_master WHERE type = 'table'")
-        )
-    }
-    if "hosts" not in tables:
+    columns = _table_columns(connection, "hosts")
+    if columns is None:
         return
-    columns = {row[1] for row in connection.execute(text("PRAGMA table_info(hosts)"))}
     if "password_ciphertext" not in columns:
         connection.execute(text("ALTER TABLE hosts ADD COLUMN password_ciphertext TEXT"))
     if "private_key_ciphertext" not in columns:
@@ -473,15 +584,16 @@ def _ensure_host_secrets(connection: Connection) -> None:
 
 
 def _table_columns(connection: Connection, table: str) -> set[str] | None:
-    tables = {
-        row[0]
-        for row in connection.execute(
-            text("SELECT name FROM sqlite_master WHERE type = 'table'")
-        )
-    }
-    if table not in tables:
+    """Return the column names of ``table`` on any dialect, or None if absent."""
+    try:
+        return {column["name"] for column in inspect(connection).get_columns(table)}
+    except NoSuchTableError:
         return None
-    return {row[1] for row in connection.execute(text(f"PRAGMA table_info({table})"))}
+
+
+def _datetime_type(connection: Connection) -> str:
+    """``DATETIME`` is SQLite-only; PostgreSQL spells the same type TIMESTAMP."""
+    return "TIMESTAMP" if connection.dialect.name == "postgresql" else "DATETIME"
 
 
 def _ensure_version_published(connection: Connection) -> None:
@@ -490,7 +602,7 @@ def _ensure_version_published(connection: Connection) -> None:
     if columns is None or "published" in columns:
         return
     connection.execute(
-        text("ALTER TABLE dag_versions ADD COLUMN published BOOLEAN NOT NULL DEFAULT 1")
+        text("ALTER TABLE dag_versions ADD COLUMN published BOOLEAN NOT NULL DEFAULT TRUE")
     )
 
 
@@ -503,7 +615,7 @@ def _ensure_version_archived(connection: Connection) -> None:
     if columns is None or "archived" in columns:
         return
     connection.execute(
-        text("ALTER TABLE dag_versions ADD COLUMN archived BOOLEAN NOT NULL DEFAULT 0")
+        text("ALTER TABLE dag_versions ADD COLUMN archived BOOLEAN NOT NULL DEFAULT FALSE")
     )
 
 
@@ -512,7 +624,7 @@ def _ensure_run_debug(connection: Connection) -> None:
     columns = _table_columns(connection, "runs")
     if columns is None or "debug" in columns:
         return
-    connection.execute(text("ALTER TABLE runs ADD COLUMN debug BOOLEAN NOT NULL DEFAULT 0"))
+    connection.execute(text("ALTER TABLE runs ADD COLUMN debug BOOLEAN NOT NULL DEFAULT FALSE"))
 
 
 def _ensure_run_try_node(connection: Connection) -> None:
@@ -549,7 +661,7 @@ def _ensure_run_dry_run(connection: Connection) -> None:
     columns = _table_columns(connection, "runs")
     if columns is None or "dry_run" in columns:
         return
-    connection.execute(text("ALTER TABLE runs ADD COLUMN dry_run BOOLEAN NOT NULL DEFAULT 0"))
+    connection.execute(text("ALTER TABLE runs ADD COLUMN dry_run BOOLEAN NOT NULL DEFAULT FALSE"))
 
 
 def _ensure_dag_draft(connection: Connection) -> None:
@@ -567,7 +679,7 @@ def _ensure_dag_schedule(connection: Connection) -> None:
         return
     if "schedule_enabled" not in columns:
         connection.execute(
-            text("ALTER TABLE dags ADD COLUMN schedule_enabled BOOLEAN NOT NULL DEFAULT 0")
+            text("ALTER TABLE dags ADD COLUMN schedule_enabled BOOLEAN NOT NULL DEFAULT FALSE")
         )
     if "schedule_cron" not in columns:
         connection.execute(text("ALTER TABLE dags ADD COLUMN schedule_cron VARCHAR(128)"))
@@ -576,13 +688,19 @@ def _ensure_dag_schedule(connection: Connection) -> None:
     if "schedule_timezone" not in columns:
         connection.execute(text("ALTER TABLE dags ADD COLUMN schedule_timezone VARCHAR(64)"))
     if "schedule_cursor" not in columns:
-        connection.execute(text("ALTER TABLE dags ADD COLUMN schedule_cursor DATETIME"))
+        connection.execute(
+            text(f"ALTER TABLE dags ADD COLUMN schedule_cursor {_datetime_type(connection)}")
+        )
     if "schedule_updated_at" not in columns:
-        connection.execute(text("ALTER TABLE dags ADD COLUMN schedule_updated_at DATETIME"))
+        connection.execute(
+            text(
+                f"ALTER TABLE dags ADD COLUMN schedule_updated_at {_datetime_type(connection)}"
+            )
+        )
     if "schedule_catch_up" not in columns:
         connection.execute(
             text(
-                "ALTER TABLE dags ADD COLUMN schedule_catch_up BOOLEAN NOT NULL DEFAULT 1"
+                "ALTER TABLE dags ADD COLUMN schedule_catch_up BOOLEAN NOT NULL DEFAULT TRUE"
             )
         )
     if "schedule_start" not in columns:
@@ -598,7 +716,7 @@ def _ensure_run_scheduled(connection: Connection) -> None:
         return
     if "scheduled" not in columns:
         connection.execute(
-            text("ALTER TABLE runs ADD COLUMN scheduled BOOLEAN NOT NULL DEFAULT 0")
+            text("ALTER TABLE runs ADD COLUMN scheduled BOOLEAN NOT NULL DEFAULT FALSE")
         )
     if "schedule_fire_key" not in columns:
         connection.execute(text("ALTER TABLE runs ADD COLUMN schedule_fire_key VARCHAR(255)"))
@@ -647,8 +765,84 @@ def _ensure_run_worker_heartbeat(connection: Connection) -> None:
     if "worker_id" not in columns:
         connection.execute(text("ALTER TABLE runs ADD COLUMN worker_id VARCHAR(255)"))
     if "heartbeat_at" not in columns:
-        connection.execute(text("ALTER TABLE runs ADD COLUMN heartbeat_at DATETIME"))
+        connection.execute(
+            text(f"ALTER TABLE runs ADD COLUMN heartbeat_at {_datetime_type(connection)}")
+        )
     if "requeue_count" not in columns:
         connection.execute(
             text("ALTER TABLE runs ADD COLUMN requeue_count INTEGER NOT NULL DEFAULT 0")
         )
+
+
+_POSTGRES_TRIGGER_SQL = (
+    # Audit rows are append-only unless the admin purge guard is on.
+    """
+    CREATE OR REPLACE FUNCTION tor_audits_no_update() RETURNS trigger AS $$
+    BEGIN
+        RAISE EXCEPTION 'audit is append-only';
+    END;
+    $$ LANGUAGE plpgsql
+    """,
+    "DROP TRIGGER IF EXISTS audits_no_update ON audits",
+    "CREATE TRIGGER audits_no_update BEFORE UPDATE ON audits "
+    "FOR EACH ROW EXECUTE FUNCTION tor_audits_no_update()",
+    """
+    CREATE OR REPLACE FUNCTION tor_audits_no_delete() RETURNS trigger AS $$
+    BEGIN
+        IF COALESCE((SELECT flag FROM audit_purge_guard WHERE id = 1), 0) != 1 THEN
+            RAISE EXCEPTION 'audit is append-only';
+        END IF;
+        RETURN OLD;
+    END;
+    $$ LANGUAGE plpgsql
+    """,
+    "DROP TRIGGER IF EXISTS audits_no_delete ON audits",
+    "CREATE TRIGGER audits_no_delete BEFORE DELETE ON audits "
+    "FOR EACH ROW EXECUTE FUNCTION tor_audits_no_delete()",
+    # A read-only attempt cannot be updated again.
+    """
+    CREATE OR REPLACE FUNCTION tor_attempts_readonly_no_update() RETURNS trigger AS $$
+    BEGIN
+        RAISE EXCEPTION 'attempt is read-only';
+    END;
+    $$ LANGUAGE plpgsql
+    """,
+    "DROP TRIGGER IF EXISTS attempts_readonly_no_update ON attempts",
+    "CREATE TRIGGER attempts_readonly_no_update BEFORE UPDATE ON attempts "
+    "FOR EACH ROW WHEN (OLD.read_only) "
+    "EXECUTE FUNCTION tor_attempts_readonly_no_update()",
+    # A run's pinned inputs never change.
+    """
+    CREATE OR REPLACE FUNCTION tor_runs_inputs_pinned() RETURNS trigger AS $$
+    BEGIN
+        IF OLD.inputs::text IS DISTINCT FROM NEW.inputs::text THEN
+            RAISE EXCEPTION 'run inputs are pinned';
+        END IF;
+        RETURN NEW;
+    END;
+    $$ LANGUAGE plpgsql
+    """,
+    "DROP TRIGGER IF EXISTS runs_inputs_pinned ON runs",
+    "CREATE TRIGGER runs_inputs_pinned BEFORE UPDATE ON runs "
+    "FOR EACH ROW EXECUTE FUNCTION tor_runs_inputs_pinned()",
+    # Stored input file bytes are immutable after the run starts.
+    """
+    CREATE OR REPLACE FUNCTION tor_run_input_files_immutable() RETURNS trigger AS $$
+    BEGIN
+        RAISE EXCEPTION 'run input files are pinned';
+    END;
+    $$ LANGUAGE plpgsql
+    """,
+    "DROP TRIGGER IF EXISTS run_input_files_no_update ON run_input_files",
+    "CREATE TRIGGER run_input_files_no_update BEFORE UPDATE ON run_input_files "
+    "FOR EACH ROW EXECUTE FUNCTION tor_run_input_files_immutable()",
+    "DROP TRIGGER IF EXISTS run_input_files_no_delete ON run_input_files",
+    "CREATE TRIGGER run_input_files_no_delete BEFORE DELETE ON run_input_files "
+    "FOR EACH ROW EXECUTE FUNCTION tor_run_input_files_immutable()",
+)
+
+
+def _ensure_postgres_triggers(connection: Connection) -> None:
+    """Install the same append-only and pin guards SQLite gets from triggers."""
+    for statement in _POSTGRES_TRIGGER_SQL:
+        connection.execute(text(statement))

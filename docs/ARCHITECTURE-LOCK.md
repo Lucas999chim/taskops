@@ -24,6 +24,8 @@ An Airflow-like web task orchestrator: LDAP login, graph-configured DAGs, SQL / 
 - Reverse proxy: external nginx (TLS); the app does not proxy
 - Secrets: a Fernet-class key encrypts DataSource / Host credentials (backend metadb only)
 
+The meta database is SQLite by default and PostgreSQL 16 in production, through the same SQLAlchemy engine and `init_db`. `init_db` runs `Base.metadata.create_all` and then idempotent, inspector-based column and index migrations, so an old database of either dialect is upgraded in place without deleting data; a second start is a no-op. SQLite keeps `BEGIN IMMEDIATE` for its critical sections. PostgreSQL takes a transaction-scoped advisory lock (`pg_advisory_xact_lock`) for the same blocks — claim, trigger, heartbeat, clear, design lock, retention, and schedule — preserving single-writer semantics without changing any caller. The SQLite append-only and pin triggers have PostgreSQL trigger equivalents. `auth_sessions` is indexed on `expires_at`, `last_used_at`, and `revoked_at`. PostgreSQL uses `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT`, and `DB_POOL_RECYCLE_SECONDS` (defaults 5, 10, 30 seconds, 1800 seconds); SQLite ignores them.
+
 ## Roles & RBAC
 
 - `viewer`: read published tasks, and their own Runs / logs / audits
@@ -71,7 +73,7 @@ Retention is worker-only: one sweep at startup, then at most once an hour (`--sw
 
 ## Env & deployment
 
-`DATABASE_URL`, `SECRET_KEY`, `LDAP_*`, `CREDENTIAL_KEY`, `LOG_DIR`, and the local admin bootstrap switch.
+`DATABASE_URL` (SQLite or `postgresql+psycopg://`), `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT`, `DB_POOL_RECYCLE_SECONDS`, `SECRET_KEY`, `LDAP_*`, `CREDENTIAL_KEY`, `LOG_DIR`, and the local admin bootstrap switch.
 
 ## Initial scaffold scope
 

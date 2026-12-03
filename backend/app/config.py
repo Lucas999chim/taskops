@@ -63,6 +63,11 @@ class Settings(BaseSettings):
     # Invalid sessions are deleted once they have been invalid this many days.
     # 0 deletes them at the next sweep.
     session_purge_grace_days: int = Field(default=7, ge=0)
+    # PostgreSQL connection pool. Ignored for SQLite. pool_recycle is seconds.
+    db_pool_size: int = Field(default=5, gt=0)
+    db_max_overflow: int = Field(default=10, ge=0)
+    db_pool_timeout: int = Field(default=30, gt=0)
+    db_pool_recycle_seconds: int = Field(default=1800, ge=0)
     # Exactly one local emergency admin. The password is hashed on first boot.
     local_admin_username: str = "admin"
     local_admin_password: str = ""
