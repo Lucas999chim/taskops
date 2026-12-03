@@ -459,7 +459,7 @@ curl -s -X POST "http://127.0.0.1:8765/runs/$RUN/cancel" \
 
 ### UC-18 XCom / attempt log 保留清理 ✅
 
-範圍只有 `attempt_xcom` 行與 attempt log 檔，只清已完結 run（`success` / `failed` / `cancelled`）；`queued` / `running` 一律不碰。`ATTEMPT_XCOM_RETENTION_DAYS` 與 `ATTEMPT_LOG_RETENTION_DAYS` 默認 30，`0` = 永久保留。worker 啓動清一次、之後至多每小時一次；`python -m app.worker --sweep-retention` 單跑一次。行刪除按約 500 一批；刪過行或 log 檔才寫一條 `retention_sweep`（記兩個 cutoff 與數量），只清空資料夾不寫。空資料夾只在 log root 之下清，且只清已完結 run 所屬嘅：`queued` / `running` run 嘅空目錄（run 目錄本身與其下）保留，run id 解析唔到或 DB 冇記錄嘅目錄保留，dag 層目錄與 root 本身保留。run / attempt 歷史與審計不在清理範圍。
+範圍只有 `attempt_xcom` 行與 attempt log 檔，只清已完結 run（`success` / `failed` / `cancelled`）；`queued` / `running` 一律不碰。`ATTEMPT_XCOM_RETENTION_DAYS` 與 `ATTEMPT_LOG_RETENTION_DAYS` 默認 30，`0` = 永久保留。worker 啓動清一次、之後至多每小時一次；`python -m app.worker --sweep-retention` 單跑一次。行刪除按約 500 一批；刪過行或 log 檔才寫一條 `retention_sweep`（記兩個 cutoff 與數量），只清空資料夾不寫。空資料夾只在 log root 之下清，且只清已完結 run 所屬者：`queued` / `running` run 的空目錄（run 目錄本身與其下）保留，run id 無法解析或資料庫中沒有記錄的目錄保留，dag 層目錄與 root 本身保留。run / attempt 歷史與審計不在清理範圍。
 
 已知取捨：XCom 過期後，舊 run 再 Clear 下游會 `xcom missing`；log 過期後，UI 仍列出 attempt 但舊 log 打開爲空。
 
@@ -472,7 +472,7 @@ curl -s -X POST "http://127.0.0.1:8765/runs/$RUN/cancel" \
 | 5 | `python -m app.worker --sweep-retention` | 跑一次 sweep 後退出，效果同上 |
 | 6 | 完結 run 的 run 目錄清空後 sweep | 該 run 目錄被刪；dag 層目錄保留，root 保留 |
 | 7 | `queued` / `running` run 手動建一個空 run 目錄，再 sweep | 目錄原樣保留 |
-| 8 | log root 下放非 run 目錄（run id 非整數、或 DB 無此 run），root 外也放一個 | DB 無記錄/解析唔到嘅目錄保留，root 外不動，root 保留 |
+| 8 | log root 下放非 run 目錄（run id 非整數、或 DB 無此 run），root 外也放一個 | DB 無記錄／無法解析的目錄保留，root 外不動，root 保留 |
 | 9 | 舊行清掉後開該 run 的 XCom 面板，或 Clear 只選下游 | 面板值空 `{}`；Clear 報 `xcom missing: <節點>.<鍵>`（預期取捨） |
 
 ```bash
