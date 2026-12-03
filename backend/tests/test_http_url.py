@@ -68,3 +68,21 @@ def test_a_refusal_never_contains_credentials():
     reason = _reason("https://api.example", "https://evil.example/x?token=secret-token-9f3")
     assert reason == "path must stay on the base origin"
     assert "secret-token-9f3" not in reason
+
+
+def test_leading_space_or_control_characters_cannot_smuggle_a_protocol_relative_url():
+    # urlsplit strips leading C0 controls and spaces, so the "//" check must
+    # use the parsed view; otherwise urljoin resolves a cross-origin URL.
+    for prefix in (" ", "\t", "\r", "\n", "\x00", "\x1f"):
+        assert _reason("https://api.example", f"{prefix}//evil.example/x") == "path is not an http(s) URL"
+        with pytest.raises(HttpUrlError):
+            join_base("https://api.example", f"{prefix}//evil.example/x")
+
+
+def test_an_embedded_tab_cannot_smuggle_a_protocol_relative_url():
+    assert _reason("https://api.example", "/\t/evil.example/x") == "path is not an http(s) URL"
+
+
+def test_a_leading_space_before_an_absolute_url_still_checks_the_origin_with_auth():
+    assert _reason("https://api.example", " https://evil.example/x") == "path must stay on the base origin"
+    assert _reason("https://api.example", "\thttps://evil.example/x") == "path must stay on the base origin"

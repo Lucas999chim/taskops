@@ -592,3 +592,28 @@ def test_absolute_url_on_another_origin_is_allowed_without_auth(client, monkeypa
     assert seen == []
     assert other_seen[0]["path"] == "/free"
     assert other_seen[0]["authorization"] is None
+
+
+def test_a_leading_space_cannot_send_auth_to_another_origin(client, monkeypatch):
+    _keep(monkeypatch)
+    httpd, seen = _server()
+    other, other_seen = _server()
+    try:
+        _connection(client, "billing-smuggle", f"{_origin(httpd)}/api")
+        cross = _origin(other).replace("http://", "")
+        dag_id = _publish(
+            client,
+            "http-smuggle",
+            [_http_node({"http_connection": "billing-smuggle", "method": "GET", "path": f" //{cross}/steal"})],
+        )
+        body = _run(client, dag_id)
+    finally:
+        _stop(httpd)
+        _stop(other)
+    assert body["status"] == "failed", body
+    attempt = _attempt(body)
+    content, messages = _log(client, body["id"], attempt["id"])
+    assert "http failed: path is not an http(s) URL" in messages
+    assert seen == []
+    assert other_seen == []
+    _hidden(content)
