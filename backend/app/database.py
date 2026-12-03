@@ -199,20 +199,27 @@ class ImmediateTransaction:
 
 
 @contextmanager
-def immediate_transaction() -> Iterator[ImmediateTransaction]:
-    """Open one critical-section transaction; SQLite takes a write reservation."""
+def immediate_transaction(timeout_ms: int | None = None) -> Iterator[ImmediateTransaction]:
+    """Open one critical-section transaction; SQLite takes a write reservation.
+
+    ``timeout_ms`` makes a contended lock fail quickly instead of waiting for
+    the connection's default busy/lock timeout. Callers that must surface a
+    conflict to a request use it; background workers keep the default wait.
+    """
     connection = get_engine().connect()
     if connection.dialect.name == "postgresql":
-        tx = _postgres_transaction(connection)
+        tx = _postgres_transaction(connection, timeout_ms)
     else:
-        tx = _sqlite_transaction(connection)
+        tx = _sqlite_transaction(connection, timeout_ms)
     try:
         yield tx
     finally:
         tx.close()
 
 
-def _sqlite_transaction(connection: Connection) -> ImmediateTransaction:
+def _sqlite_transaction(
+    connection: Connection, timeout_ms: int | None = None
+) -> ImmediateTransaction:
     dbapi = connection.connection.driver_connection
     if dbapi is None:
         connection.close()
@@ -221,6 +228,8 @@ def _sqlite_transaction(connection: Connection) -> ImmediateTransaction:
     # Stop sqlite3 from emitting its own BEGIN so ours is IMMEDIATE.
     dbapi.isolation_level = None
     try:
+        if timeout_ms is not None:
+            connection.exec_driver_sql(f"PRAGMA busy_timeout = {int(timeout_ms)}")
         connection.exec_driver_sql("BEGIN IMMEDIATE")
         session = Session(
             bind=connection,
@@ -234,7 +243,9 @@ def _sqlite_transaction(connection: Connection) -> ImmediateTransaction:
         raise
 
 
-def _postgres_transaction(connection: Connection) -> ImmediateTransaction:
+def _postgres_transaction(
+    connection: Connection, timeout_ms: int | None = None
+) -> ImmediateTransaction:
     """Serialise the critical section with a transaction-scoped advisory lock.
 
     The lock is released by the outer commit or rollback, so a crash cannot
@@ -242,6 +253,8 @@ def _postgres_transaction(connection: Connection) -> ImmediateTransaction:
     every caller's claim/trigger/clear semantics unchanged.
     """
     try:
+        if timeout_ms is not None:
+            connection.execute(text(f"SET LOCAL lock_timeout = {int(timeout_ms)}"))
         connection.execute(
             text("SELECT pg_advisory_xact_lock(:key)"),
             {"key": _POSTGRES_TRANSACTION_LOCK_KEY},
