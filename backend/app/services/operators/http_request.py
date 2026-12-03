@@ -117,7 +117,7 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
     except credentials.CredentialError:
         return refused(ctx.log_path, _OPERATOR, "credential decrypt failed")
     try:
-        url = join_base(call.base_url, request.path)
+        url = join_base(call.base_url, request.path, auth=call.auth_kind() != "none")
     except HttpUrlError as exc:
         call.close()
         return refused(ctx.log_path, _OPERATOR, exc.reason)
