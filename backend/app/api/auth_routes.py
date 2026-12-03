@@ -37,9 +37,13 @@ router = APIRouter()
 def exchange_token(body: TokenExchange, session: Session = Depends(get_db)) -> dict:
     """Exchange service account credentials for a bearer token that lasts one hour."""
     try:
-        return exchange_client_credentials(session, body.client_id, body.client_secret)
+        payload = exchange_client_credentials(session, body.client_id, body.client_secret)
     except ServiceAccountRejected as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
+    # Commit before the token leaves this process: the next request may arrive
+    # on another database connection and must already see the token row.
+    session.commit()
+    return payload
 
 
 @router.get(
@@ -66,6 +70,10 @@ def login(body: LoginCreate, session: Session = Depends(get_db)) -> dict:
     except Exception:
         logger.exception("session purge failed")
     issued = issue_session(session, actor)
+    # Same rule as /auth/token: the row must be visible to any connection
+    # before the caller can use the token. A failed commit raises and becomes
+    # a 500; the dependency rolls the transaction back.
+    session.commit()
     return {
         "token": issued.token,
         "username": actor.username,
