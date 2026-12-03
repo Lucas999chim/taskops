@@ -6,8 +6,8 @@ columns (NULL). A valid session is never deleted.
 
 Deletes go in batches of about 500 so one sweep cannot hold the SQLite write
 lock for the whole table. The API sweeps once at startup and then at most once
-every 24 hours, triggered by a login; ``SESSION_PURGE_GRACE_DAYS`` defaults to
-7 and 0 deletes as soon as a session is invalid.
+every 24 hours per process, triggered by a login; ``SESSION_PURGE_GRACE_DAYS``
+defaults to 7 and 0 deletes as soon as a session is invalid.
 
 Grace is measured from the moment the session became invalid: the latest of
 ``expires_at`` (once reached) and ``revoked_at``, ``last_used_at`` plus the idle

@@ -520,9 +520,9 @@ Bearer session 於登入後 `SESSION_ABSOLUTE_TTL_HOURS`（預設 12 小時）�
 | 3 | 在上述閒置時限內，每隔約 30 秒發出請求 | session 保持有效，`last_used_at` 每分鐘最多更新一次 |
 | 4 | 在 SQLite 將 `expires_at` 回填至過去，然後呼叫 `GET /auth/me` | 401，原因為 `session expired` |
 | 5 | 登出後重用同一 token | 401，原因為 `session revoked` |
-| 6 | 以一個 `auth_sessions` 表尚未包含新欄位的舊資料庫啟動 API | 啟動時加入 `expires_at` 與 `last_used_at`，不刪除任何 row；所有舊 session 均以 `session expired` 被拒絕 |
+| 6 | 以一個 `auth_sessions` 表尚未包含新欄位的舊資料庫啟動 API | 啟動時加入 `expires_at` 與 `last_used_at`，不會刪除資料表；所有舊 session 均以 `session expired` 被拒絕，而超過寬限期的舊 row 會在同一次啟動被清除 |
 | 7 | 建立一個已於 8 日前過期或撤銷的 session，重啟 API，然後讀取 `auth_sessions` | 該 row 被刪除；1 日前失效的 session 及所有有效 session 均保留 |
-| 8 | 在有到期 row 的情況下，24 小時內重啟兩次 | 只有第一次啟動會掃描；下一次掃描在 24 小時之後 |
+| 8 | 在有到期 row 的情況下，24 小時內重啟程序兩次 | 每次 process 啟動各掃描一次；24 小時限制只在同一個運行中的 process 內生效，因此兩次啟動都可能刪除到期 row |
 
 ---
 
