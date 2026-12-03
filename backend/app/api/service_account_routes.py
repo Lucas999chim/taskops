@@ -29,7 +29,12 @@ def create_account(
     session: Session = Depends(get_db),
 ) -> dict:
     require(request, "manage_roles")
-    return _call(lambda: create_service_account(session, name=body.name, dag_ids=body.dag_ids))
+    payload = _call(
+        lambda: create_service_account(session, name=body.name, dag_ids=body.dag_ids)
+    )
+    # The client secret is usable immediately, so commit before returning it.
+    session.commit()
+    return payload
 
 
 @router.get("/service-accounts")
@@ -75,7 +80,10 @@ def create_secret(
     session: Session = Depends(get_db),
 ) -> dict:
     require(request, "manage_roles")
-    return _call(lambda: mint_secret(session, account_id))
+    payload = _call(lambda: mint_secret(session, account_id))
+    # The new secret is usable immediately, so commit before returning it.
+    session.commit()
+    return payload
 
 
 @router.post("/service-accounts/{account_id}/secrets/{secret_id}/revoke")
