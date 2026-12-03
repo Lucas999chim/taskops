@@ -29,6 +29,7 @@ from app.services.operators.log_text import (
 )
 from app.services.operators.types import OperatorOutcome
 from app.services.sql_driver import SqlDriverError, apply_statement_timeout
+from app.services.sql_statement import SqlStatementError, split_statements
 
 
 def run_sql_execute(
@@ -43,10 +44,20 @@ def run_sql_execute(
     append_log(log_path, started_message("sql_execute"), level="INFO")
     if not isinstance(sql, str) or sql.strip() == "":
         return _fail(log_path, "sql is required", "sql is required")
-    statements = [part.strip() for part in sql.split(";") if part.strip()]
-    if not statements:
+    try:
+        parsed = split_statements(sql)
+    except SqlStatementError as exc:
+        return _fail(log_path, exc.reason, "sql rejected")
+    if not parsed:
         return _fail(log_path, "sql is required", "sql is required")
-    visible = _visible_statements(statements, shown)
+    if len(parsed) > 1:
+        return _fail(
+            log_path,
+            "sql_execute accepts a single statement",
+            "sql rejected",
+        )
+    statements = [parsed[0]]
+    visible = [_visible_statement(parsed[0], shown)]
     if isinstance(connection, sqlite3.Connection):
         return _run_sqlite(
             connection,
@@ -66,11 +77,17 @@ def run_sql_execute(
     )
 
 
-def _visible_statements(statements: list[str], masked_sql: str | None) -> list[str]:
+def _visible_statement(statement: str, masked_sql: str | None) -> str:
+    """Use the masked text when it is a single statement, else the real one."""
     if masked_sql is None:
-        return statements
-    parts = [part.strip() for part in masked_sql.split(";") if part.strip()]
-    return [parts[index] if index < len(parts) else "***" for index, _statement in enumerate(statements)]
+        return statement
+    try:
+        masked = split_statements(masked_sql)
+    except SqlStatementError:
+        return masked_sql.strip()
+    if len(masked) == 1:
+        return masked[0]
+    return masked_sql.strip()
 
 
 def _run_sqlite(
@@ -240,8 +257,16 @@ def check(config: dict, _env: CheckEnv) -> str | None:
     if problem:
         return problem
     sql = config.get("sql")
-    if not isinstance(sql, str) or not any(part.strip() for part in sql.split(";")):
+    if not isinstance(sql, str) or not sql.strip():
         return "sql_execute: sql is required"
+    try:
+        parsed = split_statements(sql)
+    except SqlStatementError as exc:
+        return f"sql_execute: {exc.reason}"
+    if not parsed:
+        return "sql_execute: sql is required"
+    if len(parsed) > 1:
+        return "sql_execute accepts a single statement"
     return None
 
 

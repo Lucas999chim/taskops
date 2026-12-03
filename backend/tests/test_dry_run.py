@@ -163,7 +163,7 @@ def test_dry_run_checks_graph_and_connections_without_side_effects(client, tmp_p
                 "operator": "sql_execute",
                 "config": {
                     "data_source": "warehouse",
-                    "sql": "CREATE TABLE t(id INTEGER); INSERT INTO t VALUES (1);",
+                    "sql": "CREATE TABLE t(id INTEGER)",
                 },
             },
         ],

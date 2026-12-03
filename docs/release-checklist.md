@@ -555,6 +555,22 @@ Login and service-token exchange commit the session row before the response is s
 
 ---
 
+### UC-24 SQL statement splitting ✅
+
+`sql_execute` accepts exactly one SQL statement. The scanner respects single-quoted strings (with `''` escapes and PostgreSQL `E'...'` backslash escapes), double-quoted identifiers, `--` line comments, nested `/* */` block comments, and PostgreSQL `$tag$...$tag$` dollar quoting at an identifier boundary (`a$b$c` stays an identifier). A trailing semicolon is allowed; a second top-level statement, an empty or comment-only body, or an unterminated quote/comment is refused. `sql_export` (CSV/XLSX) applies the same scanner to its single result statement; its guard unwraps parentheses, `WITH` CTEs, and `EXPLAIN` options (a following parenthesised statement is still unwrapped) before rejecting a mutation, rejects a CTE body that starts with a write keyword, and accepts a bare `'INSERT'` literal as an expression.
+
+| # | Action | Expected |
+|---|---|---|
+| 1 | Run `SELECT 'a;b' AS v` | Succeeds; the semicolon inside the string is not a separator |
+| 2 | Run `SELECT 1 -- a;b` and `SELECT /* a;b */ 1` | Both succeed |
+| 3 | Run `SELECT $$a;b$$ AS v` on PostgreSQL | Succeeds |
+| 4 | Run `SELECT 1; SELECT 2` | Fails with `sql_execute accepts a single statement`; the second statement does not run |
+| 5 | Run `SELECT 1;` | Succeeds; the trailing semicolon is allowed |
+| 6 | Run an empty, whitespace-only, or comment-only SQL body | Fails with `sql is required` |
+| 7 | Run an unterminated quote, identifier, block comment, or dollar quote | Fails with a reason naming the unterminated construct |
+
+---
+
 ## D. Today's shortest passing set (about 15 minutes)
 
 1. A1 → A2 → A3  

@@ -66,22 +66,23 @@ def test_truncate_log_text_collapses_whitespace_and_caps_length():
 def test_sql_execute_select_and_dml_messages(tmp_path):
     path = tmp_path / "sql.log"
     connection = sqlite3.connect(":memory:")
-    sql = (
-        "CREATE TABLE accounts(id integer, name text); "
-        "INSERT INTO accounts(id, name) VALUES (1, 'ada'); "
-        "UPDATE accounts SET name = 'bea' WHERE id = 1; "
-        "SELECT id FROM accounts; "
-        "DELETE FROM accounts WHERE id = 1; "
-        "SELECT id FROM accounts; "
+    statements = (
+        "CREATE TABLE accounts(id integer, name text)",
+        "INSERT INTO accounts(id, name) VALUES (1, 'ada')",
+        "UPDATE accounts SET name = 'bea' WHERE id = 1",
+        "SELECT id FROM accounts",
+        "DELETE FROM accounts WHERE id = 1",
+        "SELECT id FROM accounts",
     )
-    outcome = run_sql_execute(
-        connection=connection,
-        sql=sql,
-        log_path=path,
-        cancel=_Cancel(),  # type: ignore[arg-type]
-        timeout_seconds=5,
-    )
-    assert outcome.status == "success"
+    for sql in statements:
+        outcome = run_sql_execute(
+            connection=connection,
+            sql=sql,
+            log_path=path,
+            cancel=_Cancel(),  # type: ignore[arg-type]
+            timeout_seconds=5,
+        )
+        assert outcome.status == "success", sql
     messages = _messages(path)
     assert messages[0] == "started sql_execute"
     assert "running sql_execute: CREATE TABLE accounts(id integer, name text)" in messages

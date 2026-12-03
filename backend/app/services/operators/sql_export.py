@@ -29,30 +29,18 @@ from app.services.operators.log_text import (
 from app.services.operators.types import OperatorOutcome
 from app.services.run_files import publish_file, run_directory
 from app.services.sql_driver import SqlDriverError, apply_statement_timeout
+from app.services.sql_statement import (
+    WRITE_KEYWORDS,
+    SqlStatementError,
+    split_statements,
+    statement_keyword,
+    statement_selects_into,
+)
 from app.services.xcom import XcomError, xcom_line
 
 _OPERATOR = "sql_export"
 _BATCH = 256
-_MUTATIONS = frozenset(
-    {
-        "INSERT",
-        "UPDATE",
-        "DELETE",
-        "MERGE",
-        "REPLACE",
-        "TRUNCATE",
-        "CREATE",
-        "DROP",
-        "ALTER",
-        "GRANT",
-        "REVOKE",
-        "CALL",
-        "EXEC",
-        "EXECUTE",
-        "UPSERT",
-        "COPY",
-    }
-)
+_MUTATIONS = WRITE_KEYWORDS
 _SHEET_BAD = set(":\\/?*[]")
 _NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -143,13 +131,18 @@ def parse_export(config: Mapping[str, object], shown: Mapping[str, object] | Non
 
 
 def single_result_statement(sql: str) -> str:
-    parts = [part.strip() for part in sql.split(";") if part.strip()]
+    try:
+        parts = split_statements(sql)
+    except SqlStatementError as exc:
+        raise ExportRejected(exc.reason) from None
     if len(parts) != 1:
         raise ExportRejected("sql must be one statement")
     statement = parts[0]
-    verb = _verb(_without_literals(statement))
+    verb = statement_keyword(statement)
     if verb in _MUTATIONS:
         raise ExportRejected(f"{verb} is not a result set")
+    if statement_selects_into(statement):
+        raise ExportRejected("SELECT INTO is not allowed in an export")
     return statement
 
 
@@ -663,50 +656,6 @@ def _excel_name(name: str) -> str:
     if any(char in _SHEET_BAD or ord(char) < 32 for char in name):
         raise ExportRejected("sheet name is invalid")
     return name
-
-
-def _verb(sql: str) -> str:
-    parts = sql.split(None, 1)
-    if not parts:
-        return ""
-    letters: list[str] = []
-    for char in parts[0]:
-        if char.isalpha():
-            letters.append(char)
-        elif letters:
-            break
-    return "".join(letters).upper()
-
-
-def _without_literals(sql: str) -> str:
-    out: list[str] = []
-    index = 0
-    length = len(sql)
-    while index < length:
-        if sql.startswith("--", index):
-            end = sql.find("\n", index)
-            index = length if end < 0 else end
-            continue
-        if sql.startswith("/*", index):
-            end = sql.find("*/", index + 2)
-            index = length if end < 0 else end + 2
-            continue
-        quote = sql[index]
-        if quote in {"'", '"'}:
-            index += 1
-            while index < length:
-                if sql[index] == quote:
-                    if index + 1 < length and sql[index + 1] == quote:
-                        index += 2
-                        continue
-                    index += 1
-                    break
-                index += 1
-            out.append(" ")
-            continue
-        out.append(quote)
-        index += 1
-    return "".join(out)
 
 
 def _discard(path: Path | None) -> None:
