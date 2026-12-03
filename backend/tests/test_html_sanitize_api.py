@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from sqlalchemy import update
+
 from app.database import get_session_factory
+from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 
 _DIRTY = (
@@ -93,4 +96,50 @@ def test_draft_save_and_read_sanitize_body_html(client):
     stored = read.json()["definition"]["nodes"][0]["config"]["body_html"]
     assert "<script" not in stored
     assert "<img" not in stored
+    assert "<p>Hello</p>" in stored
+
+
+def test_a_legacy_run_definition_is_sanitized_on_read(client):
+    dag_id = _dag(client, "xss-legacy-run")
+    published = client.post(f"/dags/{dag_id}/versions", json={"definition": _definition("<p>ok</p>")})
+    assert published.status_code == 201, published.text
+    version_id = published.json()["id"]
+    queued = client.post(f"/dags/{dag_id}/trigger", json={})
+    assert queued.status_code == 201, queued.text
+    run_id = queued.json()["id"]
+
+    # Simulate a version stored before the sanitizer existed.
+    session = get_session_factory()()
+    try:
+        session.execute(
+            update(DagVersion).where(DagVersion.id == version_id).values(definition=_definition(_DIRTY))
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    detail = client.get(f"/runs/{run_id}")
+    assert detail.status_code == 200, detail.text
+    stored = detail.json()["definition"]["nodes"][0]["config"]["body_html"]
+    assert "<script" not in stored
+    assert "<img" not in stored
+    assert "javascript:" not in stored
+    assert "<p>Hello</p>" in stored
+
+
+def test_a_legacy_draft_row_is_sanitized_on_read(client):
+    dag_id = _dag(client, "xss-legacy-draft")
+    session = get_session_factory()()
+    try:
+        session.execute(update(Dag).where(Dag.id == dag_id).values(draft_definition=_definition(_DIRTY)))
+        session.commit()
+    finally:
+        session.close()
+
+    read = client.get(f"/dags/{dag_id}/draft")
+    assert read.status_code == 200, read.text
+    stored = read.json()["definition"]["nodes"][0]["config"]["body_html"]
+    assert "<script" not in stored
+    assert "<img" not in stored
+    assert "javascript:" not in stored
     assert "<p>Hello</p>" in stored

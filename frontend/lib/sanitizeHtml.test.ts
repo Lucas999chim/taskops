@@ -53,6 +53,19 @@ describe("sanitizeEmailHtml", () => {
     }
   });
 
+  it("drops data-* and aria-* attributes like the backend does", () => {
+    const clean = sanitizeEmailHtml('<p data-role="admin" aria-label="note">hi</p>');
+    expect(clean).not.toContain("data-role");
+    expect(clean).not.toContain("aria-label");
+    expect(clean).toContain("<p>hi</p>");
+  });
+
+  it("keeps href only on anchors", () => {
+    const clean = sanitizeEmailHtml('<p href="https://example.com">p</p><a href="https://example.com">a</a>');
+    expect(clean).toContain('<a href="https://example.com">a</a>');
+    expect(clean).not.toContain('<p href');
+  });
+
   it("drops javascript, data, tel, and relative links", () => {
     const clean = sanitizeEmailHtml(
       '<a href="javascript:alert(1)">j</a>' +
@@ -69,9 +82,3 @@ describe("sanitizeEmailHtml", () => {
   });
 });
 
-  it("drops data-* and aria-* attributes like the backend does", () => {
-    const clean = sanitizeEmailHtml('<p data-role="admin" aria-label="note">hi</p>');
-    expect(clean).not.toContain("data-role");
-    expect(clean).not.toContain("aria-label");
-    expect(clean).toContain("<p>hi</p>");
-  });

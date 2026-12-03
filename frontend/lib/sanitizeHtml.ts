@@ -24,6 +24,14 @@ const EMAIL_ALLOWED_ATTR = ["href"];
 // allowlist with nh3 before storing body_html.
 const EMAIL_ALLOWED_URI = /^(?:https?:|mailto:)/i;
 
+// DOMPurify's ALLOWED_ATTR is global, so drop href from any tag that is not
+// a link; the backend allows only a[href].
+DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+  if (node.nodeName !== "A" && node.hasAttribute("href")) {
+    node.removeAttribute("href");
+  }
+});
+
 export function sanitizeEmailHtml(html: string): string {
   return DOMPurify.sanitize(html, {
     ALLOWED_TAGS: EMAIL_ALLOWED_TAGS,
