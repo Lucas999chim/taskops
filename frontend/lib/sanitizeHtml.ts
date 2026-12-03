@@ -24,15 +24,27 @@ const EMAIL_ALLOWED_ATTR = ["href"];
 // allowlist with nh3 before storing body_html.
 const EMAIL_ALLOWED_URI = /^(?:https?:|mailto:)/i;
 
-// DOMPurify's ALLOWED_ATTR is global, so drop href from any tag that is not
-// a link; the backend allows only a[href].
-DOMPurify.addHook("afterSanitizeAttributes", (node) => {
-  if (node.nodeName !== "A" && node.hasAttribute("href")) {
-    node.removeAttribute("href");
-  }
-});
+let hooksReady = false;
+
+// DOMPurify's ALLOWED_ATTR is global, so drop href from any tag that is not a
+// link; the backend allows only a[href]. The package's default export is a
+// dummy instance without a DOM on the server, so the hook is registered
+// lazily on the client.
+function ensureHooks(): void {
+  if (hooksReady || typeof window === "undefined") return;
+  DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+    if (node.nodeName !== "A" && node.hasAttribute("href")) {
+      node.removeAttribute("href");
+    }
+  });
+  hooksReady = true;
+}
 
 export function sanitizeEmailHtml(html: string): string {
+  // The editor only sanitizes in the browser; an SSR pass has no DOM sink and
+  // must not try to use the server-side dummy instance.
+  if (typeof window === "undefined") return "";
+  ensureHooks();
   return DOMPurify.sanitize(html, {
     ALLOWED_TAGS: EMAIL_ALLOWED_TAGS,
     ALLOWED_ATTR: EMAIL_ALLOWED_ATTR,
