@@ -55,10 +55,13 @@ def _publish(client, name: str, nodes: list[dict], edges: list[dict] | None = No
 
 
 def _node(config: dict, *, node_id: str = "export", inputs: list[dict] | None = None) -> dict:
+    # The XCom endpoint reads attempt_xcom, so a test that reads published
+    # values needs the flag on; the operator writes the XCOM line either way.
     node = {
         "id": node_id,
         "display_name": node_id,
         "operator": "sql_export",
+        "pass_output_to_downstream": True,
         "config": config,
     }
     if inputs is not None:

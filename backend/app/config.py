@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     # A running run with no heartbeat, or an older heartbeat, is stale.
     worker_stale_timeout_seconds: float = 60
     log_dir: str = "logs"
+    # Retention for finished runs only (success, failed, cancelled). Days,
+    # default 30; 0 keeps that side forever. The worker sweeps once at
+    # startup and at most once an hour after that.
+    attempt_xcom_retention_days: int = Field(default=30, ge=0)
+    attempt_log_retention_days: int = Field(default=30, ge=0)
     # Fernet key. Empty means the process creates backend/data/credential.key.
     # Operators never read this value.
     credential_key: str = ""
