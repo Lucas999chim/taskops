@@ -509,6 +509,21 @@ ATTEMPT_XCOM_RETENTION_DAYS=30 ATTEMPT_LOG_RETENTION_DAYS=30 \
 
 ---
 
+### UC-21 Session 絕對與閒置過期 ✅
+
+Bearer session 於登入後 `SESSION_ABSOLUTE_TTL_HOURS`（預設 12 小時）到期，並在 `SESSION_IDLE_TIMEOUT_MINUTES`（預設 60 分鐘）沒有請求後被拒絕。兩個限制都會在每次已驗證請求時檢查；401 會說明原因，且永不包含 token。活動會刷新 `last_used_at`，但每分鐘最多一次；由舊版本升級的資料庫會拒絕其舊 session，而不會讓它們永久有效。
+
+| # | 操作 | 預期 |
+|---|---|---|
+| 1 | 登入並呼叫 `GET /auth/me` | 200；`auth_sessions.expires_at` 約為 `created_at` 之後 12 小時，且 `last_used_at` 已設定 |
+| 2 | 設定 `SESSION_IDLE_TIMEOUT_MINUTES=1`，重啟 API，登入後在沒有任何已驗證請求的情況下等待超過一分鐘，再呼叫 `GET /auth/me` | 401，原因為 `session idle timeout`；回應不含 bearer token |
+| 3 | 在上述閒置時限內，每隔約 30 秒發出請求 | session 保持有效，`last_used_at` 每分鐘最多更新一次 |
+| 4 | 在 SQLite 將 `expires_at` 回填至過去，然後呼叫 `GET /auth/me` | 401，原因為 `session expired` |
+| 5 | 登出後重用同一 token | 401，原因為 `session revoked` |
+| 6 | 以一個 `auth_sessions` 表尚未包含新欄位的舊資料庫啟動 API | 啟動時加入 `expires_at` 與 `last_used_at`，不刪除任何 row；所有舊 session 均以 `session expired` 被拒絕 |
+
+---
+
 ## D. 今日最短通過包（約 15 分鐘）
 
 1. A1 → A2 → A3  

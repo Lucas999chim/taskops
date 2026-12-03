@@ -1,4 +1,10 @@
-"""Local-admin bootstrap, LDAP login, and revocable sessions."""
+"""Local-admin bootstrap, LDAP login, and revocable sessions.
+
+A login session has two independent limits: an absolute lifetime fixed when
+the token is issued, and an idle timeout measured from the last accepted
+request. Both are checked on every authenticated request. The ``last_used_at``
+write is throttled so a burst of requests does not update the row each time.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +12,7 @@ import enum
 import hashlib
 import secrets
 from dataclasses import dataclass
+from datetime import timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -21,6 +28,9 @@ from app.services.lifecycle import utcnow
 from app.services.passwords import hash_password, verify_password
 from app.services.rbac import Actor, choose_role
 
+# At most one last_used_at write per session per minute.
+_LAST_USED_WRITE_INTERVAL = timedelta(minutes=1)
+
 
 @enum.unique
 class LoginDenial(str, enum.Enum):
@@ -29,8 +39,26 @@ class LoginDenial(str, enum.Enum):
     UNMAPPED_GROUP = "ldap group is not mapped"
 
 
+@enum.unique
+class SessionDenial(str, enum.Enum):
+    """Why a bearer token was not accepted. Values are safe to return."""
+
+    NOT_AUTHENTICATED = "not authenticated"
+    REVOKED = "session revoked"
+    EXPIRED = "session expired"
+    IDLE_TIMEOUT = "session idle timeout"
+
+
 class LoginDenied(Exception):
     def __init__(self, reason: LoginDenial) -> None:
+        self.reason = reason
+        super().__init__(reason.value)
+
+
+class SessionDenied(Exception):
+    """A bearer token is present but must not be accepted."""
+
+    def __init__(self, reason: SessionDenial) -> None:
         self.reason = reason
         super().__init__(reason.value)
 
@@ -102,35 +130,68 @@ def _is_whitelisted(session: Session, username: str) -> bool:
 
 def issue_session(session: Session, actor: Actor) -> IssuedSession:
     token = secrets.token_urlsafe(32)
+    now = utcnow()
+    settings = get_settings()
     session.add(
         AuthSession(
             token_hash=_token_hash(token),
             username=actor.username,
             role=actor.role,
             auth_source=actor.auth_source,
+            created_at=now,
+            expires_at=now + timedelta(hours=settings.session_absolute_ttl_hours),
+            last_used_at=now,
         )
     )
     session.flush()
     return IssuedSession(token=token, actor=actor)
 
 
-def actor_for_token(session: Session, token: str) -> Actor | None:
+def authenticate_token(session: Session, token: str) -> Actor:
+    """Return the actor for ``token`` or raise ``SessionDenied`` with the reason."""
     if not token:
-        return None
+        raise SessionDenied(SessionDenial.NOT_AUTHENTICATED)
     row = session.scalar(
-        select(AuthSession).where(
-            AuthSession.token_hash == _token_hash(token),
-            AuthSession.revoked_at.is_(None),
-        )
+        select(AuthSession).where(AuthSession.token_hash == _token_hash(token))
     )
-    if row is not None:
-        return Actor(
-            username=row.username,
-            role=row.role,
-            auth_source=row.auth_source,
-            service_account_id=None,
-        )
-    return _actor_for_service_token(session, token)
+    if row is None:
+        actor = _actor_for_service_token(session, token)
+        if actor is None:
+            raise SessionDenied(SessionDenial.NOT_AUTHENTICATED)
+        return actor
+    return _actor_for_session_row(session, row)
+
+
+def _actor_for_session_row(session: Session, row: AuthSession) -> Actor:
+    now = utcnow()
+    if row.revoked_at is not None:
+        raise SessionDenied(SessionDenial.REVOKED)
+    # Rows created before session lifetimes existed have no expiry data.
+    # Deny them instead of granting an unlimited session.
+    if row.expires_at is None or row.last_used_at is None:
+        raise SessionDenied(SessionDenial.EXPIRED)
+    if now >= row.expires_at:
+        raise SessionDenied(SessionDenial.EXPIRED)
+    idle_timeout = timedelta(minutes=get_settings().session_idle_timeout_minutes)
+    if now - row.last_used_at > idle_timeout:
+        raise SessionDenied(SessionDenial.IDLE_TIMEOUT)
+    if now - row.last_used_at >= _LAST_USED_WRITE_INTERVAL:
+        row.last_used_at = now
+        session.flush()
+    return Actor(
+        username=row.username,
+        role=row.role,
+        auth_source=row.auth_source,
+        service_account_id=None,
+    )
+
+
+def actor_for_token(session: Session, token: str) -> Actor | None:
+    """Compatibility helper: return None for any rejected token."""
+    try:
+        return authenticate_token(session, token)
+    except SessionDenied:
+        return None
 
 
 def _actor_for_service_token(session: Session, token: str) -> Actor | None:

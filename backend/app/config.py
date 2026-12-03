@@ -56,6 +56,10 @@ class Settings(BaseSettings):
     connection_max_concurrency_default: int = 10
     # Signs session token hashes. Change this outside local development.
     secret_key: str = "dev-secret"
+    # A login session is rejected once it is this old, even with activity.
+    session_absolute_ttl_hours: int = Field(default=12, gt=0)
+    # A login session is rejected after this long without a request.
+    session_idle_timeout_minutes: int = Field(default=60, gt=0)
     # Exactly one local emergency admin. The password is hashed on first boot.
     local_admin_username: str = "admin"
     local_admin_password: str = ""
