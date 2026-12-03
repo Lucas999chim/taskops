@@ -20,6 +20,7 @@ from app.services.connection_gate import ConnectionWait
 from app.services.design_lock import HEARTBEAT_SECONDS, LEASE_TTL_SECONDS, ClaimResult, Holding, Watching
 from app.services.lifecycle import status_value
 from app.services.logs import attempt_log_file, log_time_bounds
+from app.services.html_sanitize import sanitize_definition_html
 from app.services.run_inputs import inputs_payload
 
 
@@ -70,7 +71,7 @@ def run_payload(
     and do not include the graph. ``waits`` comes from
     ``connection_gate.connection_waits`` and marks attempts waiting for a seat.
     """
-    definition = version.definition if version is not None else None
+    definition = sanitize_definition_html(version.definition) if version is not None else None
     operators = _operators(definition)
     payload = run_summary_payload(run, version=_version_number(version))
     payload["definition"] = definition if isinstance(definition, dict) else None
@@ -153,7 +154,7 @@ def version_payload(row: DagVersion) -> dict:
         "version": row.version,
         "published": bool(row.published),
         "archived": bool(row.archived),
-        "definition": row.definition,
+        "definition": sanitize_definition_html(row.definition),
         "created_at": _iso(row.created_at),
     }
 
