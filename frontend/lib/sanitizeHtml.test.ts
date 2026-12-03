@@ -68,3 +68,10 @@ describe("sanitizeEmailHtml", () => {
     expect(clean).not.toContain('href="//evil.example/x"');
   });
 });
+
+  it("drops data-* and aria-* attributes like the backend does", () => {
+    const clean = sanitizeEmailHtml('<p data-role="admin" aria-label="note">hi</p>');
+    expect(clean).not.toContain("data-role");
+    expect(clean).not.toContain("aria-label");
+    expect(clean).toContain("<p>hi</p>");
+  });

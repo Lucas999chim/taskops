@@ -71,7 +71,7 @@ def run_payload(
     and do not include the graph. ``waits`` comes from
     ``connection_gate.connection_waits`` and marks attempts waiting for a seat.
     """
-    definition = version.definition if version is not None else None
+    definition = sanitize_definition_html(version.definition) if version is not None else None
     operators = _operators(definition)
     payload = run_summary_payload(run, version=_version_number(version))
     payload["definition"] = definition if isinstance(definition, dict) else None

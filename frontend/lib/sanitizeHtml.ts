@@ -29,5 +29,7 @@ export function sanitizeEmailHtml(html: string): string {
     ALLOWED_TAGS: EMAIL_ALLOWED_TAGS,
     ALLOWED_ATTR: EMAIL_ALLOWED_ATTR,
     ALLOWED_URI_REGEXP: EMAIL_ALLOWED_URI,
+    ALLOW_DATA_ATTR: false,
+    ALLOW_ARIA_ATTR: false,
   });
 }
