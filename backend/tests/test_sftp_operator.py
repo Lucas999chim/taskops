@@ -518,8 +518,13 @@ def _xcom(client, run_id: int, attempt_id: int) -> dict:
     return match["xcom"]["values"]
 
 
-def _node(operator: str, config: dict, *, node_id: str) -> dict:
-    return {"id": node_id, "display_name": node_id, "operator": operator, "config": config}
+def _node(operator: str, config: dict, *, node_id: str, publish: bool = False) -> dict:
+    node = {"id": node_id, "display_name": node_id, "operator": operator, "config": config}
+    if publish:
+        # The XCom endpoint reads attempt_xcom, so a test that reads the
+        # transfer's published values needs the flag on.
+        node["pass_output_to_downstream"] = True
+    return node
 
 
 def _export_node() -> dict:
@@ -578,6 +583,7 @@ def test_sftp_put_overwrites_and_hides_the_secret(client, tmp_path, monkeypatch)
                     "remote_path": "/incoming/{{ input.name }}.csv",
                 },
                 node_id="ship",
+                publish=True,
             ),
         ],
         [{"source": "start", "target": "export"}, {"source": "export", "target": "ship"}],
@@ -630,6 +636,7 @@ def test_sftp_get_overwrites_a_local_file(client, tmp_path, monkeypatch):
                     "remote_path": "/incoming/fresh.csv",
                 },
                 node_id="fetch",
+                publish=True,
             ),
         ],
         [{"source": "export", "target": "fetch"}],
@@ -791,6 +798,7 @@ def test_sensor_accepts_a_file_that_was_already_stable(client, monkeypatch):
                     "timeout_seconds": 20,
                 },
                 node_id="wait",
+                publish=True,
             ),
         ],
         [{"source": "start", "target": "wait"}],

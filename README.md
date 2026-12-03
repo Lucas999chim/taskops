@@ -147,6 +147,23 @@ Claim once, execute, and exit:
 python -m app.worker --once
 ```
 
+## Retention
+
+Only two kinds of data are cleaned, and only for finished runs (`success`, `failed`, `cancelled`): `attempt_xcom` rows and attempt log files under `logs/{dag_id}/{run_id}/{attempt_id}.log`. Queued and running runs are never touched. Each cutoff is its own setting in days, default 30, and `0` keeps that side forever:
+
+- `ATTEMPT_XCOM_RETENTION_DAYS` for stored XCom rows
+- `ATTEMPT_LOG_RETENTION_DAYS` for attempt log files
+
+The worker sweeps once at startup and at most once an hour after that. Run one sweep by hand and exit:
+
+```bash
+python -m app.worker --sweep-retention
+```
+
+Row deletes go in batches of about 500 so one sweep does not hold the write lock on a full table, and the sweep is idempotent: a second sweep with the same cutoff finds nothing. A sweep that removes only empty directories writes no audit row; one that removes rows or log files writes a single `retention_sweep` audit with both cutoffs and both counts. Empty directories are pruned only below the log root and only when the run they belong to has finished: a queued or running run's empty directory, and one whose run id cannot be read or has no run row, stays, as do dag-level directories and the root itself. Run and attempt history and audits are not cleaned by this sweep.
+
+After XCom rows expire, a Clear that re-runs only downstream nodes fails on `xcom missing: <node>.<key>`, as it did for a run that never stored values. After a log file expires, the run page still lists the attempt, but its log opens empty.
+
 ## Frontend
 
 From `frontend/`:
@@ -376,6 +393,8 @@ echo {{ xcom.up.token }}
 `up` is the upstream node id. The worker substitutes the value before the operator starts, so the rendered field is what bash, python, or sql_execute runs. The value is not copied into `env` or stdin. A missing key fails that attempt with `xcom missing: <node>.<key>`. A node that is not a direct parent fails with `xcom upstream is not a direct parent: <id>`. Invalid JSON fails with `xcom json is invalid`. When the flag is false, `XCOM` lines are left in the log and nothing is published.
 
 Published values are stored per run, node, and key in `attempt_xcom`, so they survive the execution. A Clear that re-runs only downstream nodes reads the stored values of the upstream nodes it did not touch. A node that Clear re-runs has its old rows deleted before the new attempt starts; its next publish replaces them, and a key it no longer publishes is gone instead of being kept from the previous attempt. A run created before this table existed simply has no rows, so a missing key fails as before.
+
+The run page reads these rows through `GET /runs/{id}/xcom` and does not parse the log file. Each attempt reports only the rows it published, with the original JSON type of each value; an attempt with no rows — the placeholder attempt a trigger creates, a legacy run, or one cleaned by retention — reports `{"status": "ok", "values": {}}`. A stored value that is not finite JSON keeps the behavior the log parser had: that attempt reports `{"status": "invalid", "reason": "xcom value is not finite: <key>"}`. Retention of these rows is [Retention](#retention).
 
 ## Nginx
 
