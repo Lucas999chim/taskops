@@ -112,6 +112,9 @@ def revoke_secret(session: Session, account_id: int, secret_id: int) -> dict:
     if secret.revoked_at is not None:
         raise ServiceAccountRejected(409, "secret is already revoked")
     secret.revoked_at = utcnow()
+    # Tokens are bound to the secret that issued them. Drop them in the same
+    # transaction so revocation takes effect on the next request.
+    session.execute(delete(ServiceToken).where(ServiceToken.secret_id == secret.id))
     session.flush()
     return _secret_payload(secret)
 
