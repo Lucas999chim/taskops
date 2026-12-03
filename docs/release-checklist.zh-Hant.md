@@ -1,6 +1,6 @@
-# task-orchestrator — 可執行驗收劇本（腳手架）
+# task-orchestrator — 發佈前檢查清單（腳手架）
 
-[English](acceptance-playbook.md) | **繁體中文**
+[English](release-checklist.md) | **繁體中文**
 
 倉：https://cursor.com/codebase/lucas-chim/task-orchestrator · `main` · PRIVATE  
 口徑（Lucas 已拍板）：角色名 `developer`；Clear **僅**在非 `running`/`queued` 時可清；彈窗**默認級聯下游但可選**；確認文案「I understand there is no automatic rollback, and I confirm.」。倉內若仍寫「僅 running 拒絕」屬待改註釋/實現，用例以本拍板爲準。  
@@ -514,4 +514,4 @@ ATTEMPT_XCOM_RETENTION_DAYS=30 ATTEMPT_LOG_RETENTION_DAYS=30 \
 | 審計 | 業務寫入仍 append-only，普通寫入不可 UPDATE/DELETE。僅 admin 可 `DELETE /audits/{id}` 或 `POST /audits/purge` 按截止時間歸檔/清理 | 非 admin 403。審計頁有對應入口。見 UC-12 |
 | List pages | `GET /runs`, `GET /audits`, `GET /dags/{id}/runs`, `GET /dags/{id}/debug-runs`, and `GET /dags/{id}/dry-runs` take `limit` (default 50, max 200) and `offset` (default 0). The body is `items`, `total`, `limit`, `offset`, `has_more`. Runs and audits are newest id first. | Runs, Audit, and task history show next/prev. `GET /dags` stays a full list. |
 
-*測仔 · 可執行劇本版 · 對齊 README 與前端殼文案*
+*測仔 · 可執行檢查清單版 · 對齊 README 與前端殼文案*

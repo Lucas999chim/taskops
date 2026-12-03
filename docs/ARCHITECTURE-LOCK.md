@@ -37,7 +37,7 @@ An Airflow-like web task orchestrator: LDAP login, graph-configured DAGs, SQL / 
 
 - **Dag / DagVersion**: a published version is the immutable current version; older versions stay read-only executable unless archived. Archived versions are still listed in `GET /dags/{id}/versions` and in the design page's version table, greyed out and marked Archived. They are read-only and cannot be the target of a formal trigger, debug, try-run, or dry-run. Runs already recorded against them stay viewable. Archiving the latest published version returns 400, `The latest version cannot be archived.` There is no unarchive. An unpublished task or version cannot be formally triggered; its copy allows debug and dry-run. A dry-run checks only the graph, configuration, and connections; it does not execute operators and does not enter formal history.
 - **Run**: `queued → running → success | failed | cancelled` (terminal states are immutable)
-- **Attempt**: `pending → running → success | failed | skipped | cancelled`
+- **Attempt**: `queued → running → success | failed | cancelled` (the same RunStatus set as Run; Clear marks replaced attempts read-only)
 - **concurrency**: the maximum number of simultaneous formal Runs, an integer ≥ 1, default 1. On trigger, the transaction checks formal Runs in `queued` or `running`; at the limit the handler returns 409 plus a holder (`run_id`, `status`, `triggered_by`) and writes a `trigger_rejected` audit. An old `single_run` migrates to `concurrency = 1` whether it was true or false. debug, try-run, and dry-run do not count.
 - **cancel**: allowed only from `queued` or `running`, in one step to terminal `cancelled`. Owner or admin. The only status values are `queued`, `running`, `success`, `failed`, and `cancelled`; `cancelling`, `cancel_requested`, `try_cancel`, and `cancel_failed` are not statuses. `CancelWatch` then stops in-flight work on a best-effort basis: SIGTERM the operator process group (bash, python, ssh, timedelta) and `interrupt()` the sqlite connection for `sql_execute`. The run-detail Cancel button is offered only while the run is `queued` or `running`; its spinner tracks that HTTP request.
 - **Data source / host deletion**: if any non-archived task version still references the connection through any `data_source` or `host` config key (including nested keys, on any operator), the delete returns 409 and `detail.tasks` lists the referencing task `id` and `name`. An unpublished debug snapshot is not archived, so it still blocks deletion. Archived versions do not block.
@@ -60,7 +60,7 @@ One file per Attempt: `logs/{dag_id}/{run_id}/{attempt_id}.log`. The UI continue
 
 ## UI IA
 
-`/login`, `/tasks`, `/tasks/:id/design`, `/runs`, `/runs/:id`, `/connections`, `/audit`, `/admin`. The default landing page is `/tasks`; the menu is in Chinese; without permission the menu is not rendered and a deep link returns 403.
+`/login`, `/tasks`, `/tasks/:id/design`, `/runs`, `/runs/:id`, `/connections`, `/audit`, `/admin`. The default landing page is `/tasks`; the menu is in English; without permission the menu is not rendered and a deep link returns 403.
 
 ## Worker
 
@@ -70,7 +70,7 @@ Retention is worker-only: one sweep at startup, then at most once an hour (`--sw
 
 ## Env & deployment
 
-`DATABASE_URL`, `SECRET_KEY`, `LDAP_*`, `CREDENTIAL_FERNET_KEY`, `LOG_ROOT`, and the local admin bootstrap switch.
+`DATABASE_URL`, `SECRET_KEY`, `LDAP_*`, `CREDENTIAL_KEY`, `LOG_DIR`, and the local admin bootstrap switch.
 
 ## Initial scaffold scope
 
@@ -83,6 +83,6 @@ Retention is worker-only: one sweep at startup, then at most once an hour (`--sw
 
 ## Bot division
 
-- 角仔 (Chief): architecture and acceptance decisions.
+- 角仔 (Chief): architecture and release decisions.
 - 码仔 (Coder): code and CloudAgent PRs.
-- 测仔 (QA): test cases and acceptance per the BRD and this lock; does not write production code.
+- 测仔 (QA): test cases and release checks per the BRD and this lock; does not write production code.
