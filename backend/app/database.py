@@ -292,6 +292,7 @@ def _migrate_schema(connection: Connection) -> None:
     _ensure_connection_max_concurrency(connection)
     _ensure_slot_kind_http(connection)
     _ensure_slot_kind_smtp(connection)
+    _ensure_connection_slot_schema(connection)
     _ensure_version_published(connection)
     _ensure_version_archived(connection)
     _ensure_run_debug(connection)
@@ -570,6 +571,89 @@ def _ensure_postgres_slot_kind(connection: Connection, kind: str) -> None:
             "('data_source', 'host', 'http_connection', 'smtp_connection'))"
         )
     )
+
+
+def _ensure_connection_slot_schema(connection: Connection) -> None:
+    """Finish the connection_slots shape on PostgreSQL.
+
+    Older databases predate the held-only partial unique index, the state check,
+    and the foreign keys. SQLite gets these from its table rebuild; PostgreSQL
+    adds them in place. A full unique index on run_id (from an older model) is
+    replaced with the partial index so a waiting and a held slot can coexist.
+    """
+    if connection.dialect.name != "postgresql":
+        return
+    if _table_columns(connection, "connection_slots") is None:
+        return
+    inspector = inspect(connection)
+
+    state_sql = " ".join(
+        constraint.get("sqltext") or ""
+        for constraint in inspector.get_check_constraints("connection_slots")
+        if "state" in (constraint.get("sqltext") or "")
+    )
+    if "'waiting'" not in state_sql or "'held'" not in state_sql:
+        connection.execute(
+            text(
+                "ALTER TABLE connection_slots ADD CONSTRAINT ck_connection_slots_state "
+                "CHECK (state IN ('waiting', 'held'))"
+            )
+        )
+
+    index_def = connection.execute(
+        text(
+            "SELECT indexdef FROM pg_indexes "
+            "WHERE schemaname = current_schema() AND tablename = 'connection_slots' "
+            "AND indexname = 'uq_connection_slots_one_held_per_run'"
+        )
+    ).scalar()
+    if index_def is None:
+        connection.execute(
+            text(
+                "CREATE UNIQUE INDEX uq_connection_slots_one_held_per_run "
+                "ON connection_slots (run_id) WHERE state = 'held'"
+            )
+        )
+    elif " WHERE " not in index_def.upper():
+        connection.execute(text("DROP INDEX uq_connection_slots_one_held_per_run"))
+        connection.execute(
+            text(
+                "CREATE UNIQUE INDEX uq_connection_slots_one_held_per_run "
+                "ON connection_slots (run_id) WHERE state = 'held'"
+            )
+        )
+
+    connection.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_connection_slots_target "
+            "ON connection_slots (connection_kind, connection_id, state)"
+        )
+    )
+    connection.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_connection_slots_run_id "
+            "ON connection_slots (run_id)"
+        )
+    )
+
+    referred = {
+        foreign_key.get("referred_table")
+        for foreign_key in inspector.get_foreign_keys("connection_slots")
+    }
+    if "attempts" not in referred:
+        connection.execute(
+            text(
+                "ALTER TABLE connection_slots ADD CONSTRAINT fk_connection_slots_attempt "
+                "FOREIGN KEY (attempt_id) REFERENCES attempts (id)"
+            )
+        )
+    if "runs" not in referred:
+        connection.execute(
+            text(
+                "ALTER TABLE connection_slots ADD CONSTRAINT fk_connection_slots_run "
+                "FOREIGN KEY (run_id) REFERENCES runs (id)"
+            )
+        )
 
 
 def _ensure_host_secrets(connection: Connection) -> None:
