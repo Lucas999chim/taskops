@@ -796,6 +796,9 @@ def test_single_result_statement_uses_the_shared_scanner():
         "EXPLAIN ANALYZE INSERT INTO t VALUES (1)",
         "EXPLAIN (ANALYZE, BUFFERS) INSERT INTO t VALUES (1)",
         "EXPLAIN (ANALYZE) WITH x AS (SELECT 1) DELETE FROM t",
+        "WITH x AS (INSERT INTO t VALUES (1) RETURNING v) SELECT * FROM x",
+        "WITH x AS (DELETE FROM t RETURNING v) SELECT * FROM x",
+        "EXPLAIN ANALYZE WITH x AS (INSERT INTO t VALUES (1) RETURNING v) SELECT * FROM x",
     ):
         with pytest.raises(ExportRejected):
             single_result_statement(bad)
@@ -876,6 +879,24 @@ def test_csv_export_accepts_with_select_and_rejects_with_insert(client, tmp_path
     _content, messages = _log(client, rejected_body["id"], rejected_attempt["id"])
     assert "sql_export failed: INSERT is not a result set" in messages
     assert _files(rejected, rejected_body["id"]) == []
+    nested = _publish(
+        client,
+        "csv-with-insert-cte",
+        [
+            _node(
+                _csv_config(
+                    "cte",
+                    "WITH x AS (INSERT INTO kept(v) VALUES (1) RETURNING v) SELECT * FROM x",
+                )
+            )
+        ],
+    )
+    nested_body = _run(client, nested)
+    assert nested_body["status"] == "failed"
+    nested_attempt = _attempt(nested_body)
+    _content, nested_messages = _log(client, nested_body["id"], nested_attempt["id"])
+    assert "sql_export failed: INSERT is not a result set" in nested_messages
+    assert _files(nested, nested_body["id"]) == []
     with sqlite3.connect(database) as connection:
         assert connection.execute("SELECT count(*) FROM kept").fetchone() == (0,)
 
