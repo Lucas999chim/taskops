@@ -524,3 +524,71 @@ def test_dry_run_does_not_call_the_server(client):
     assert "dry-run: http checked; not executed" in content
     _hidden(content)
 
+
+
+def test_absolute_url_on_the_base_origin_is_allowed_with_auth(client, monkeypatch):
+    _keep(monkeypatch)
+    httpd, seen = _server()
+    try:
+        origin = _origin(httpd)
+        _connection(client, "billing-abs", f"{origin}/api")
+        dag_id = _publish(
+            client,
+            "http-abs-auth",
+            [_http_node({"http_connection": "billing-abs", "method": "GET", "path": f"{origin}/api/orders"})],
+        )
+        body = _run(client, dag_id)
+    finally:
+        _stop(httpd)
+    assert body["status"] == "success", body
+    assert seen[0]["path"] == "/api/orders"
+    assert seen[0]["authorization"] == f"Basic {_token()}"
+
+
+def test_absolute_url_on_another_origin_is_refused_with_auth(client, monkeypatch):
+    _keep(monkeypatch)
+    httpd, seen = _server()
+    other, other_seen = _server()
+    try:
+        _connection(client, "billing-cross", f"{_origin(httpd)}/api")
+        dag_id = _publish(
+            client,
+            "http-cross-auth",
+            [_http_node({"http_connection": "billing-cross", "method": "GET", "path": f"{_origin(other)}/steal"})],
+        )
+        body = _run(client, dag_id)
+    finally:
+        _stop(httpd)
+        _stop(other)
+    assert body["status"] == "failed", body
+    attempt = _attempt(body)
+    content, messages = _log(client, body["id"], attempt["id"])
+    assert "http failed: path must stay on the base origin" in messages
+    assert seen == []
+    assert other_seen == []
+    _hidden(content)
+
+
+def test_absolute_url_on_another_origin_is_allowed_without_auth(client, monkeypatch):
+    _keep(monkeypatch)
+    httpd, seen = _server()
+    other, other_seen = _server()
+    try:
+        created = client.post(
+            "/http-connections",
+            json={"name": "billing-open", "base_url": f"{_origin(httpd)}/api"},
+        )
+        assert created.status_code == 201, created.text
+        dag_id = _publish(
+            client,
+            "http-cross-open",
+            [_http_node({"http_connection": "billing-open", "method": "GET", "path": f"{_origin(other)}/free"})],
+        )
+        body = _run(client, dag_id)
+    finally:
+        _stop(httpd)
+        _stop(other)
+    assert body["status"] == "success", body
+    assert seen == []
+    assert other_seen[0]["path"] == "/free"
+    assert other_seen[0]["authorization"] is None

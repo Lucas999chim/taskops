@@ -483,6 +483,19 @@ ATTEMPT_XCOM_RETENTION_DAYS=30 ATTEMPT_LOG_RETENTION_DAYS=30 \
 
 ---
 
+### UC-19 HTTP operator 憑據範圍 ✅
+
+具有 Basic 或 Bearer 認證的連線只會向其自身的 base origin 發送憑據。絕對請求 URL 必須保持與 base 相同的 scheme、host 與 port（明確寫出的預設 port 與省略時視為相同）；跨 origin 的絕對 URL 會在任何請求送出之前失敗。沒有認證的連線仍然可以請求其他 host。不跟隨重新導向。
+
+| # | 操作 | 預期 |
+|---|---|---|
+| 1 | 建立帶認證的 `http` 連線；發佈一個 `path` 為 base origin 絕對 URL 的 node；觸發 | attempt 成功，請求帶有設定的 `Authorization` header |
+| 2 | 同一連線；`path` 為另一 origin（不同 host 或 port）的絕對 URL；觸發 | attempt 失敗，錯誤為 `path must stay on the base origin`；其他 origin 沒有收到任何請求，亦沒有送出 `Authorization` header；log 與錯誤均不含密碼或 token |
+| 3 | 沒有認證的 `http` 連線；`path` 為另一 origin 的絕對 URL；觸發 | attempt 成功，且沒有送出 `Authorization` header |
+| 4 | 相對路徑（以 `/` 開頭與否皆可）於任何連線 | 與 `base_url` 合併，行為與之前完全相同 |
+
+---
+
 ## D. 今日最短通過包（約 15 分鐘）
 
 1. A1 → A2 → A3  
