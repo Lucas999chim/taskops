@@ -162,3 +162,36 @@ def split_statements(sql: str) -> list[str]:
     if has_code:
         statements.append(sql[start:].strip())
     return statements
+
+
+def leading_keyword(sql: str) -> str:
+    """Return the first keyword after leading whitespace and comments."""
+    index = 0
+    length = len(sql)
+    while index < length:
+        char = sql[index]
+        if char.isspace():
+            index += 1
+        elif sql.startswith("--", index):
+            newline = sql.find("\n", index)
+            index = length if newline < 0 else newline + 1
+        elif sql.startswith("/*", index):
+            depth = 1
+            index += 2
+            while index < length and depth:
+                if sql.startswith("/*", index):
+                    depth += 1
+                    index += 2
+                elif sql.startswith("*/", index):
+                    depth -= 1
+                    index += 2
+                else:
+                    index += 1
+            if depth:
+                raise SqlStatementError("unterminated block comment")
+        else:
+            break
+    start = index
+    while index < length and (sql[index].isalpha() or sql[index] == "_"):
+        index += 1
+    return sql[start:index].upper()
