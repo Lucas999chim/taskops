@@ -526,6 +526,22 @@ Bearer session 於登入後 `SESSION_ABSOLUTE_TTL_HOURS`（預設 12 小時）�
 
 ---
 
+### UC-22 PostgreSQL 16 生產資料庫 ✅
+
+api 與 worker 以同一個 `DATABASE_URL` 運行於 PostgreSQL 16，既有資料庫在啟動時就地升級。關鍵區段以 transaction-scoped advisory lock 保持單一寫入語義。SQLite 仍是本機預設。
+
+| # | 操作 | 預期 |
+|---|---|---|
+| 1 | 空的 PostgreSQL 16 資料庫；啟動 api 與 worker | schema 建立成功，登入成功，`GET /health` 回傳 ok |
+| 2 | 舊 PostgreSQL schema（缺 session lifetime 欄位、`runs.inputs`、較新的 slot kind）；連續啟動兩次 | 兩次都成功；第一次就地加欄與索引，第二次無副作用，既有 row 保留 |
+| 3 | 在 PostgreSQL 登入，呼叫 `GET /auth/me`，等待超過閒置時限後再呼叫 | 401 原因與 SQLite 相同（`session idle timeout`），且不含 token |
+| 4 | 令 session 失效超過 `SESSION_PURGE_GRACE_DAYS` 後重啟 | 同一套 purge 分批刪除；有效 session 保留 |
+| 5 | 兩個 worker 同時認領同一條 queued run | 只有一個成功；另一個看到佇列為空 |
+| 6 | 在 PostgreSQL 直接 UPDATE append-only audit / pinned `runs.inputs` | 由 PostgreSQL trigger 拒絕，與 SQLite 相同 |
+| 7 | 執行 `docker compose -f docker-compose.live-sql.yml up -d --wait`，再以 `TEST_POSTGRES_URL` 跑 backend pytest | 全量測試在 PostgreSQL 16 上通過；沒有 PostgreSQL-only 測試被跳過 |
+
+---
+
 ## D. 今日最短通過包（約 15 分鐘）
 
 1. A1 → A2 → A3  

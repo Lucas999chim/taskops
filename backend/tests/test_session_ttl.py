@@ -162,6 +162,7 @@ def test_legacy_database_gains_lifetime_columns_without_data_loss(tmp_path, monk
             )
 
         init_db()
+        init_db()  # idempotent: a second start must not fail or lose data
 
         with get_engine().begin() as connection:
             columns = {

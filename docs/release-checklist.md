@@ -526,6 +526,22 @@ A bearer session expires `SESSION_ABSOLUTE_TTL_HOURS` after login (default 12) a
 
 ---
 
+### UC-22 PostgreSQL 16 production database ✅
+
+The api and worker run on PostgreSQL 16 from the same `DATABASE_URL`, and an existing database is upgraded in place on startup. The critical sections keep single-writer semantics through a transaction-scoped advisory lock. SQLite remains the local default.
+
+| # | Action | Expected |
+|---|---|---|
+| 1 | An empty PostgreSQL 16 database; start the api and worker | The schema is created, login succeeds, and `GET /health` returns ok |
+| 2 | An old PostgreSQL schema without session lifetime columns, `runs.inputs`, or the newer slot kinds; start twice | Both starts succeed; columns and indexes are added in place on the first, the second is a no-op, and existing rows stay |
+| 3 | Log in on PostgreSQL, call `GET /auth/me`, wait past the idle timeout, call again | The same 401 reasons as SQLite (`session idle timeout`), never the token |
+| 4 | Let sessions stay invalid past `SESSION_PURGE_GRACE_DAYS`, then restart | The same purge deletes them in batches; valid sessions stay |
+| 5 | Two workers claim the same queued run at once | Exactly one claims it; the other sees the queue as empty |
+| 6 | Raw UPDATE of an append-only audit row or pinned `runs.inputs` on PostgreSQL | Rejected by the PostgreSQL trigger, as on SQLite |
+| 7 | Run `docker compose -f docker-compose.live-sql.yml up -d --wait`, then backend pytest with `TEST_POSTGRES_URL` | The full suite passes on PostgreSQL 16; no PostgreSQL-only test is skipped |
+
+---
+
 ## D. Today's shortest passing set (about 15 minutes)
 
 1. A1 → A2 → A3  

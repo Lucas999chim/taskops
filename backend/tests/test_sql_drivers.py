@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ssl
+import types
 
 from app.services.sql_driver import (
     UnsupportedSqlDriver,
@@ -76,7 +77,14 @@ def _patch(monkeypatch, target: str) -> tuple[list[dict], list[FakeConnection]]:
         connections.append(connection)
         return connection
 
-    monkeypatch.setattr(target, connect)
+    if target == "app.services.sql_driver.psycopg.connect":
+        # Scope the double to sql_driver so SQLAlchemy's own psycopg engine for
+        # the application database (PostgreSQL test mode) still works.
+        import app.services.sql_driver as sql_driver
+
+        monkeypatch.setattr(sql_driver, "psycopg", types.SimpleNamespace(connect=connect))
+    else:
+        monkeypatch.setattr(target, connect)
     return seen, connections
 
 

@@ -29,6 +29,10 @@ Open [http://127.0.0.1:43123](http://127.0.0.1:43123) in a browser. The API is a
 
 `api` and `worker` share one `DATABASE_URL` and one log directory. SQLite and `credential.key` live on the `sqlite-data` named volume; attempt logs live on `attempt-logs`. When `CREDENTIAL_KEY` is empty, the api generates the key on its first boot into the data volume, and the worker shares it. The compose stack has no nginx container. `docs/nginx.example.conf` remains only an optional example; compose does not start it.
 
+## Production PostgreSQL
+
+The app database is SQLite by default and PostgreSQL 16 for production; both use the same `DATABASE_URL`. Point it at PostgreSQL, for example `postgresql+psycopg://orchestrator:change-me@db:5432/orchestrator`, and start the api and worker. On startup `init_db` creates the schema and applies idempotent column and index migrations in place, so an existing database is upgraded without a reset. SQLite keeps `BEGIN IMMEDIATE`; PostgreSQL serialises the same critical sections (claim, trigger, heartbeat, clear, design lock, retention, schedule) with a transaction-scoped advisory lock. PostgreSQL uses `DB_POOL_SIZE` (default 5), `DB_MAX_OVERFLOW` (10), `DB_POOL_TIMEOUT` (30 seconds), and `DB_POOL_RECYCLE_SECONDS` (1800); SQLite ignores them.
+
 Stop and keep the database and logs:
 
 ```bash
@@ -45,7 +49,7 @@ To change a port or a key, copy the root `.env.example` to `.env` and edit it. `
 
 ## Live MySQL and PostgreSQL
 
-The app database stays SQLite. MySQL and PostgreSQL in this section are optional servers for a real connectivity test and `sql_execute`. Oracle is out of scope for this smoke. CI starts MySQL 8.4 and PostgreSQL 16 from `docker-compose.live-sql.yml` and runs pytest with `LIVE_SQL=1`. `docker compose up --build` does not start those servers.
+The app database is SQLite by default and PostgreSQL 16 in production. MySQL and PostgreSQL in this section are optional servers for a real connectivity test and `sql_execute`. Oracle is out of scope for this smoke. CI starts MySQL 8.4 and PostgreSQL 16 from `docker-compose.live-sql.yml`; the backend job runs pytest with `LIVE_SQL=1` on SQLite, and the `backend-postgres` job runs the whole suite against PostgreSQL with `TEST_POSTGRES_URL`. `docker compose up --build` does not start those servers.
 
 From the repo root:
 
