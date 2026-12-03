@@ -542,6 +542,19 @@ api 與 worker 以同一個 `DATABASE_URL` 運行於 PostgreSQL 16，既有資�
 
 ---
 
+### UC-23 Login token 即時可用 ✅
+
+Login 與 service token exchange 會在送出回應之前 commit session row，因此交回 caller 的 token 即時對任何資料庫連線可見。commit 失敗會回 500，且不會留下 row。
+
+| # | 操作 | 預期 |
+|---|---|---|
+| 1 | 登入後立即以另一個連線用新 token 呼叫 `GET /auth/me` | 200 |
+| 2 | 在 SQLite 與 PostgreSQL 各重複「登入 → 即時 `GET /auth/me`」20 次 | 20 次全部 200 |
+| 3 | 以錯誤密碼登入 | 401 `invalid credentials`；`auth_sessions` 不會新增 row |
+| 4 | 以 service account client id／secret 換 token，然後立即呼叫 `GET /auth/permissions` | 200；service token row 已 commit |
+
+---
+
 ## D. 今日最短通過包（約 15 分鐘）
 
 1. A1 → A2 → A3  
