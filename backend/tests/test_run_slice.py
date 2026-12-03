@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DatabaseError, IntegrityError
 
-from app.database import get_session_factory, immediate_transaction
+from app.database import get_engine, get_session_factory, immediate_transaction
 from app.errors import ConcurrencyConflict, InvalidTransition
 from app.models.audit import Audit, AuditAppendOnlyError
 from app.models.run import CLEAR_CONFIRM_TEXT, Run, RunStatus
@@ -325,6 +325,29 @@ def test_transition_returns_503_while_write_lock_is_held(client):
     assert response.json()["detail"] == "run is busy, retry"
     assert elapsed < 10
     assert client.get(f"/runs/{run_id}").json()["status"] == "queued"
+
+
+def test_transition_restores_sqlite_busy_timeout(client):
+    engine = get_engine()
+    if engine.dialect.name != "sqlite":
+        pytest.skip("SQLite connection PRAGMA only")
+    dag_id = _dag(client, "busy-timeout-restore")
+    run_id = _trigger(client, dag_id).json()["id"]
+    assert client.post(f"/runs/{run_id}/cancel").status_code == 200
+
+    # The short timeout belongs to one critical section, not to the pooled
+    # connection. Drain the pool so every connection the request may have
+    # returned is checked, not just the most recently used one.
+    held = []
+    try:
+        for _ in range(10):
+            connection = engine.connect()
+            held.append(connection)
+            busy_timeout = connection.exec_driver_sql("PRAGMA busy_timeout").scalar()
+            assert busy_timeout == 30000
+    finally:
+        for connection in held:
+            connection.close()
 
 
 def test_audit_append_only(client):

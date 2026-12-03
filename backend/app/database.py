@@ -161,11 +161,13 @@ class ImmediateTransaction:
         connection: Connection,
         dbapi: object | None,
         previous: str | None,
+        previous_busy_timeout: int | None = None,
     ):
         self.session = session
         self._connection = connection
         self._dbapi = dbapi
         self._previous = previous
+        self._previous_busy_timeout = previous_busy_timeout
         self._committed = False
         self._closed = False
 
@@ -194,6 +196,16 @@ class ImmediateTransaction:
                 self.session.close()
             finally:
                 if self._dbapi is not None:
+                    # PRAGMA settings belong to the connection, not the
+                    # transaction; restore the pool's default before it goes
+                    # back for other callers.
+                    if self._previous_busy_timeout is not None:
+                        try:
+                            self._connection.exec_driver_sql(
+                                f"PRAGMA busy_timeout = {self._previous_busy_timeout}"
+                            )
+                        except Exception:
+                            pass
                     self._dbapi.isolation_level = self._previous  # type: ignore[attr-defined]
                 self._connection.close()
 
@@ -225,10 +237,14 @@ def _sqlite_transaction(
         connection.close()
         raise RuntimeError("sqlite driver connection is unavailable")
     previous = dbapi.isolation_level
+    previous_busy_timeout = None
     # Stop sqlite3 from emitting its own BEGIN so ours is IMMEDIATE.
     dbapi.isolation_level = None
     try:
         if timeout_ms is not None:
+            previous_busy_timeout = int(
+                connection.exec_driver_sql("PRAGMA busy_timeout").scalar() or 0
+            )
             connection.exec_driver_sql(f"PRAGMA busy_timeout = {int(timeout_ms)}")
         connection.exec_driver_sql("BEGIN IMMEDIATE")
         session = Session(
@@ -236,8 +252,17 @@ def _sqlite_transaction(
             autoflush=False,
             join_transaction_mode="create_savepoint",
         )
-        return ImmediateTransaction(session, connection, dbapi, previous)
+        return ImmediateTransaction(
+            session, connection, dbapi, previous, previous_busy_timeout
+        )
     except Exception:
+        if previous_busy_timeout is not None:
+            try:
+                connection.exec_driver_sql(
+                    f"PRAGMA busy_timeout = {previous_busy_timeout}"
+                )
+            except Exception:
+                pass
         dbapi.isolation_level = previous
         connection.close()
         raise
