@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
@@ -21,6 +23,9 @@ from app.services.service_accounts import (
     exchange_client_credentials,
     permission_tasks,
 )
+from app.services.session_retention import maybe_purge_expired_sessions
+
+logger = logging.getLogger("task_orchestrator.api")
 
 router = APIRouter()
 
@@ -56,6 +61,10 @@ def login(body: LoginCreate, session: Session = Depends(get_db)) -> dict:
     except LoginDenied as exc:
         status = 401 if exc.reason is LoginDenial.INVALID_CREDENTIALS else 403
         raise HTTPException(status_code=status, detail=exc.reason.value) from None
+    try:
+        maybe_purge_expired_sessions()
+    except Exception:
+        logger.exception("session purge failed")
     issued = issue_session(session, actor)
     return {
         "token": issued.token,
