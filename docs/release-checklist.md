@@ -483,6 +483,19 @@ ATTEMPT_XCOM_RETENTION_DAYS=30 ATTEMPT_LOG_RETENTION_DAYS=30 \
 
 ---
 
+### UC-19 HTTP operator auth scope ✅
+
+A connection with Basic or Bearer auth sends those credentials only to its own base origin. An absolute request URL must keep the base scheme, host, and port (an explicit default port matches the implicit one); a cross-origin absolute URL fails before any request is sent. A connection without auth may still request another host. Redirects are not followed.
+
+| # | Action | Expected |
+|---|---|---|
+| 1 | An `http` connection with auth; publish a node whose `path` is the base origin as an absolute URL; trigger it | The attempt succeeds and the request carries the configured `Authorization` header |
+| 2 | The same connection; `path` is an absolute URL on another origin (a different host or port); trigger it | The attempt fails with `path must stay on the base origin`; no request reaches the other origin, no `Authorization` header is sent, and neither the log nor the error contains the password or token |
+| 3 | An `http` connection without auth; `path` is an absolute URL on another origin; trigger it | The attempt succeeds and no `Authorization` header is sent |
+| 4 | A relative path (with or without a leading `/`) on any connection | It joins against `base_url` exactly as before |
+
+---
+
 ## D. Today's shortest passing set (about 15 minutes)
 
 1. A1 → A2 → A3  
