@@ -44,6 +44,10 @@ def _run(connection, sql: str, log_path):
         ("SELECT $tag$a;b$tag$", ["SELECT $tag$a;b$tag$"]),
         ("DO $body$ BEGIN PERFORM 1; END $body$", ["DO $body$ BEGIN PERFORM 1; END $body$"]),
         ("SELECT $$a;b$$; SELECT 2", ["SELECT $$a;b$$", "SELECT 2"]),
+        ("SELECT 1 AS a$b$c", ["SELECT 1 AS a$b$c"]),
+        ("SELECT 1 AS foo$$bar", ["SELECT 1 AS foo$$bar"]),
+        ("SELECT E'it\\'s; fine'", ["SELECT E'it\\'s; fine'"]),
+        ("SELECT e'a\\'b;c'", ["SELECT e'a\\'b;c'"]),
         ("SELECT 1; SELECT 2", ["SELECT 1", "SELECT 2"]),
         ("SELECT 1;", ["SELECT 1"]),
         ("  SELECT 1 ;  ", ["SELECT 1"]),
@@ -129,6 +133,9 @@ def test_postgres_accepts_one_statement_and_rejects_two(tmp_path):
             "SELECT /* block; comment */ 2 AS v",
             "SELECT $$a;b$$ AS v",
             "SELECT $tag$a;b$tag$ AS v",
+            "SELECT 1 AS a$b$c",
+            "SELECT 1 AS foo$$bar",
+            "SELECT E'it\\'s' AS v",
             "SELECT 1;",
         ):
             outcome = _run(connection, sql, tmp_path / "pg.log")

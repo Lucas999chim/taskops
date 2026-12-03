@@ -14,6 +14,11 @@ import re
 _DOLLAR_TAG = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)?\$")
 
 
+def _is_identifier_char(char: str) -> bool:
+    """Characters that can appear in an unquoted SQL identifier."""
+    return char.isalnum() or char in "_$"
+
+
 class SqlStatementError(ValueError):
     """The text cannot be scanned safely as SQL."""
 
@@ -41,7 +46,14 @@ def split_statements(sql: str) -> list[str]:
         char = sql[index]
         if state == "normal":
             if char == "'":
-                state = "single"
+                if (
+                    index > 0
+                    and sql[index - 1] in "Ee"
+                    and (index == 1 or not _is_identifier_char(sql[index - 2]))
+                ):
+                    state = "single_escape"
+                else:
+                    state = "single"
                 has_code = True
                 index += 1
             elif char == '"':
@@ -68,7 +80,16 @@ def split_statements(sql: str) -> list[str]:
                     raise SqlStatementError("unterminated block comment")
                 state = "normal"
             elif char == "$":
-                match = _DOLLAR_TAG.match(sql, index)
+                # A dollar quote must not continue an identifier: PostgreSQL
+                # treats SELECT a$b$c as the identifier a$b$c, not a quote.
+                previous_continues_identifier = index > 0 and _is_identifier_char(
+                    sql[index - 1]
+                )
+                match = (
+                    None
+                    if previous_continues_identifier
+                    else _DOLLAR_TAG.match(sql, index)
+                )
                 if match:
                     dollar_tag = match.group(0)
                     state = "dollar"
@@ -89,6 +110,17 @@ def split_statements(sql: str) -> list[str]:
                 index += 1
         elif state == "single":
             if char == "'":
+                if sql.startswith("''", index):
+                    index += 2
+                else:
+                    state = "normal"
+                    index += 1
+            else:
+                index += 1
+        elif state == "single_escape":
+            if char == "\\":
+                index += 2
+            elif char == "'":
                 if sql.startswith("''", index):
                     index += 2
                 else:
@@ -118,7 +150,7 @@ def split_statements(sql: str) -> list[str]:
         else:  # pragma: no cover - the scanner never leaves these states open
             raise SqlStatementError(f"unexpected scanner state {state}")
 
-    if state == "single":
+    if state in ("single", "single_escape"):
         raise SqlStatementError("unterminated single-quoted string")
     if state == "double":
         raise SqlStatementError("unterminated double-quoted identifier")

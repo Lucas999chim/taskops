@@ -557,7 +557,7 @@ Login and service-token exchange commit the session row before the response is s
 
 ### UC-24 SQL statement splitting ✅
 
-`sql_execute` accepts exactly one SQL statement. The scanner respects single-quoted strings (with `''` escapes), double-quoted identifiers, `--` line comments, nested `/* */` block comments, and PostgreSQL `$tag$...$tag$` dollar quoting. A trailing semicolon is allowed; a second top-level statement, an empty or comment-only body, or an unterminated quote/comment is refused.
+`sql_execute` accepts exactly one SQL statement. The scanner respects single-quoted strings (with `''` escapes and PostgreSQL `E'...'` backslash escapes), double-quoted identifiers, `--` line comments, nested `/* */` block comments, and PostgreSQL `$tag$...$tag$` dollar quoting at an identifier boundary (`a$b$c` stays an identifier). A trailing semicolon is allowed; a second top-level statement, an empty or comment-only body, or an unterminated quote/comment is refused.
 
 | # | Action | Expected |
 |---|---|---|
