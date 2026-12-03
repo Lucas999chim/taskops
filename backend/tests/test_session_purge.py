@@ -6,13 +6,15 @@ import secrets
 from datetime import datetime, timedelta
 
 from cryptography.fernet import Fernet
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.config import get_settings
 from app.database import get_session_factory
 from app.models.auth_session import AuthSession
 from app.services.lifecycle import utcnow
 from app.services.session_retention import (
+    _due_for_purge,
+    _select_still_due,
     maybe_purge_expired_sessions,
     purge_expired_sessions,
     reset_purge_throttle,
@@ -162,6 +164,66 @@ def test_sweep_runs_at_most_once_per_24_hours(client, monkeypatch):
     assert maybe_purge_expired_sessions(now=start + timedelta(hours=25)) == 0
     assert len(calls) == 2
     reset_purge_throttle()
+
+
+def test_recheck_keeps_a_row_updated_after_selection(client):
+    now = utcnow()
+    session_id = _add_session(expires_at=now - timedelta(days=8), last_used_at=now)
+    idle = timedelta(minutes=60)
+    with get_session_factory()() as session:
+        row = session.execute(
+            select(
+                AuthSession.id,
+                AuthSession.created_at,
+                AuthSession.expires_at,
+                AuthSession.last_used_at,
+                AuthSession.revoked_at,
+            ).where(AuthSession.id == session_id)
+        ).one()
+        assert _due_for_purge(row, now, timedelta(days=7), idle)
+        assert _due_for_purge(row, now, timedelta(0), idle)
+
+        # The session is refreshed after the scan selected it, before the DELETE.
+        session.execute(
+            update(AuthSession)
+            .where(AuthSession.id == session_id)
+            .values(
+                expires_at=now + timedelta(hours=12),
+                last_used_at=now,
+            )
+        )
+        session.commit()
+
+        for grace in (timedelta(days=7), timedelta(0)):
+            assert _select_still_due(session, [session_id], now, grace, idle) == []
+    assert session_id in _ids()
+
+
+def test_purge_keeps_a_row_that_turns_active_after_the_scan(client, monkeypatch):
+    import app.services.session_retention as retention
+
+    now = utcnow()
+    session_id = _add_session(expires_at=now - timedelta(days=8), last_used_at=now)
+    real_recheck = retention._select_still_due
+
+    def becoming_active(session, ids, moment, grace, idle):
+        # Simulate the request that refreshes the session between SELECT and
+        # DELETE. It happens in the same transaction here because SQLite's
+        # immediate transaction blocks a second writer.
+        if ids:
+            session.execute(
+                update(AuthSession)
+                .where(AuthSession.id.in_(ids))
+                .values(
+                    expires_at=now + timedelta(hours=12),
+                    last_used_at=now,
+                )
+            )
+        return real_recheck(session, ids, moment, grace, idle)
+
+    monkeypatch.setattr(retention, "_select_still_due", becoming_active)
+    assert purge_expired_sessions(now=now) == 0
+    assert session_id in _ids()
 
 
 def test_api_startup_runs_one_sweep(tmp_path, monkeypatch):

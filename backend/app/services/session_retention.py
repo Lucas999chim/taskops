@@ -13,6 +13,10 @@ Grace is measured from the moment the session became invalid: the latest of
 ``expires_at`` (once reached) and ``revoked_at``, ``last_used_at`` plus the idle
 timeout for an idle session, or ``created_at`` for a row that predates the
 lifetime columns. A second sweep with the same cutoff finds nothing left.
+
+Within each batch the candidate ids are re-read inside the delete transaction
+before the DELETE, so a session that becomes active after the scan (for
+example a login refreshing ``last_used_at``) is never deleted.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ import threading
 from datetime import datetime, timedelta
 
 from sqlalchemy import delete, or_, select
+from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import immediate_transaction
@@ -70,12 +75,43 @@ def purge_expired_sessions(*, now: datetime | None = None) -> int:
             if not rows:
                 tx.commit()
                 return deleted
-            ids = [row.id for row in rows if _due_for_purge(row, moment, grace, idle)]
+            candidates = [
+                row.id for row in rows if _due_for_purge(row, moment, grace, idle)
+            ]
+            ids = _select_still_due(tx.session, candidates, moment, grace, idle)
             if ids:
                 tx.session.execute(delete(AuthSession).where(AuthSession.id.in_(ids)))
                 deleted += len(ids)
             tx.commit()
         last_id = rows[-1].id
+
+
+def _select_still_due(
+    session: Session,
+    candidate_ids: list[int],
+    now: datetime,
+    grace: timedelta,
+    idle: timedelta,
+) -> list[int]:
+    """Re-read the candidates inside the delete transaction.
+
+    A request can touch a session after the scan (a login refreshes
+    ``last_used_at``, or a row is revoked or updated). Re-reading by id in the
+    same transaction means a row that became active is never deleted, even if
+    the scanner had already selected it.
+    """
+    if not candidate_ids:
+        return []
+    rows = session.execute(
+        select(
+            AuthSession.id,
+            AuthSession.created_at,
+            AuthSession.expires_at,
+            AuthSession.last_used_at,
+            AuthSession.revoked_at,
+        ).where(AuthSession.id.in_(candidate_ids))
+    ).all()
+    return [row.id for row in rows if _due_for_purge(row, now, grace, idle)]
 
 
 def maybe_purge_expired_sessions(*, now: datetime | None = None) -> int:
