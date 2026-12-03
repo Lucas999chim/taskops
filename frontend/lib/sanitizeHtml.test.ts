@@ -81,4 +81,3 @@ describe("sanitizeEmailHtml", () => {
     expect(clean).not.toContain('href="//evil.example/x"');
   });
 });
-
