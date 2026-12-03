@@ -45,7 +45,7 @@ An Airflow-like web task orchestrator: LDAP login, graph-configured DAGs, SQL / 
 
 ## Operators
 
-`sql_execute`, `ssh`, `bash`, `timedelta`, `python`, `branch`. In the first phase, Python is inline source only, runs in an isolated interpreter, and cancel is a process-group SIGTERM; `sql_execute` cancel is a sqlite interrupt. Operators must never read Connection plaintext directly. The branch operator compares a direct upstream node's `pass_output` JSON type against a literal (number / string / bool) and follows only the outgoing edge labeled `true` or `false`. A missing field, null, or a type mismatch is an ERROR for that node and does not follow the false edge.
+`sql_execute`, `ssh`, `bash`, `timedelta`, `python`, `branch`. In the first phase, Python is inline source only, runs in an isolated interpreter, and cancel is a process-group SIGTERM; `sql_execute` cancel is a sqlite interrupt. Operators must never read Connection plaintext directly. The branch operator compares a direct upstream node's `pass_output` JSON type against a literal (number / string / bool) and follows only the outgoing edge labeled `true` or `false`. A missing field, null, or a type mismatch is an ERROR for that node and does not follow the false edge. The `http` operator sends Basic or Bearer credentials only to its connection's base origin: with auth present, an absolute request URL must keep the base scheme, host, and port (an explicit default port matches the implicit one), otherwise the attempt is refused with `path must stay on the base origin`. A connection without auth may still request another host. Redirects are never followed.
 
 ## Logging
 
