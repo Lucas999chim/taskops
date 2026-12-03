@@ -13,6 +13,7 @@ from app.config import get_settings
 from app.database import get_session_factory
 from app.models.smtp_connection import SmtpConnection
 from app.services.logs import log_message
+from app.services.html_sanitize import sanitize_body_html
 from app.worker import poll_once
 
 _PASSWORD = "s3cret-smtp-pass"
@@ -232,8 +233,10 @@ def test_sent_message_contains_html_and_the_extracted_plain_text(client):
             assert isinstance(parts, list)
             assert [part.get_content_type() for part in parts] == ["text/plain", "text/html"]
             assert parts[0].get_content() == plain
-            assert parts[1].get_content() == html
-            assert parts[1].get_payload(decode=True) == html.encode()
+            # body_html is sanitized before it is stored, so the delivered part
+            # is the sanitized form (script/style do not reach the message).
+            assert parts[1].get_content() == sanitize_body_html(html)
+            assert parts[1].get_payload(decode=True) == sanitize_body_html(html).encode()
             assert message["Bcc"] is None
             assert b"text/plain" in raw
             assert b"text/html" in raw

@@ -116,6 +116,7 @@ from app.services.operators.python import check_python_syntax
 from app.services.secrets import encrypt_secret
 from app.services.sql_driver import UnsupportedSqlDriver, validate_saved_driver
 from app.services.xcom_store import read_attempt_xcom
+from app.services.html_sanitize import sanitize_definition_html
 from app.services.serialization import (
     audit_payload,
     dag_payload,
@@ -397,7 +398,7 @@ def get_dag_draft(dag_id: int, request: Request, session: Session = Depends(get_
     if dag is None:
         raise HTTPException(status_code=404, detail="dag not found")
     return {
-        "definition": dag.draft_definition,
+        "definition": sanitize_definition_html(dag.draft_definition),
         "workdir_root": str(get_settings().operator_workdir_path()),
     }
 
@@ -430,7 +431,7 @@ def put_dag_draft(dag_id: int, body: DraftWrite, request: Request) -> dict:
     with _design_guard(dag_id, request, actor.username, "save") as session:
         dag = session.get(Dag, dag_id)
         assert dag is not None
-        dag.draft_definition = body.definition
+        dag.draft_definition = sanitize_definition_html(body.definition)
         session.flush()
         return {"definition": dag.draft_definition}
 
