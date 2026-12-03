@@ -76,3 +76,21 @@ def test_saving_an_old_unsafe_row_reads_back_sanitized(client):
     assert "<img" not in stored
     assert "javascript:" not in stored
     assert "<p>Hello</p>" in stored
+
+
+def test_draft_save_and_read_sanitize_body_html(client):
+    dag_id = _dag(client, "xss-draft")
+    saved = client.put(f"/dags/{dag_id}/draft", json={"definition": _definition(_DIRTY)})
+    assert saved.status_code == 200, saved.text
+    saved_html = saved.json()["definition"]["nodes"][0]["config"]["body_html"]
+    assert "<script" not in saved_html
+    assert "<img" not in saved_html
+    assert "javascript:" not in saved_html
+    assert "<p>Hello</p>" in saved_html
+
+    read = client.get(f"/dags/{dag_id}/draft")
+    assert read.status_code == 200, read.text
+    stored = read.json()["definition"]["nodes"][0]["config"]["body_html"]
+    assert "<script" not in stored
+    assert "<img" not in stored
+    assert "<p>Hello</p>" in stored
