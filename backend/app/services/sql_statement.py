@@ -190,10 +190,21 @@ def _skip_space_and_comments(sql: str, index: int) -> int:
     return index
 
 
-def _skip_single_quoted(sql: str, index: int) -> int:
+def _is_escape_string(sql: str, quote_index: int) -> bool:
+    """True when the quote at ``quote_index`` starts a PostgreSQL E'...' string."""
+    return (
+        quote_index > 0
+        and sql[quote_index - 1] in "Ee"
+        and (quote_index == 1 or not _is_identifier_char(sql[quote_index - 2]))
+    )
+
+
+def _skip_single_quoted(sql: str, index: int, *, escaped: bool = False) -> int:
     index += 1
     while index < len(sql):
-        if sql[index] == "'":
+        if escaped and sql[index] == "\\":
+            index += 2
+        elif sql[index] == "'":
             if sql.startswith("''", index):
                 index += 2
             else:
@@ -217,6 +228,8 @@ def _skip_double_quoted(sql: str, index: int) -> int:
 
 
 def _skip_dollar_quoted(sql: str, index: int) -> int:
+    if index > 0 and _is_identifier_char(sql[index - 1]):
+        return index + 1
     match = _DOLLAR_TAG.match(sql, index)
     if match is None:
         return index + 1
@@ -232,7 +245,7 @@ def _skip_balanced(sql: str, index: int) -> int:
     while index < length:
         char = sql[index]
         if char == "'":
-            index = _skip_single_quoted(sql, index)
+            index = _skip_single_quoted(sql, index, escaped=_is_escape_string(sql, index))
         elif char == '"':
             index = _skip_double_quoted(sql, index)
         elif char == "$":

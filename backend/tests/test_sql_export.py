@@ -789,6 +789,8 @@ def test_single_result_statement_uses_the_shared_scanner():
     assert single_result_statement("EXPLAIN (ANALYZE, BUFFERS) SELECT 1")
     assert single_result_statement("'INSERT'") == "'INSERT'"
     assert single_result_statement("SELECT 'INSERT'") == "SELECT 'INSERT'"
+    assert single_result_statement("WITH x AS (SELECT E'a\\'b' AS v) SELECT * FROM x")
+    assert single_result_statement("WITH x AS (SELECT 1 AS a$b$c) SELECT * FROM x")
     for bad in (
         "WITH x AS (SELECT 1) INSERT INTO t VALUES (1)",
         "WITH x AS (SELECT 1) UPDATE t SET n = 1",
@@ -799,6 +801,8 @@ def test_single_result_statement_uses_the_shared_scanner():
         "WITH x AS (INSERT INTO t VALUES (1) RETURNING v) SELECT * FROM x",
         "WITH x AS (DELETE FROM t RETURNING v) SELECT * FROM x",
         "EXPLAIN ANALYZE WITH x AS (INSERT INTO t VALUES (1) RETURNING v) SELECT * FROM x",
+        "WITH x AS (SELECT E'a\\'b' AS v) INSERT INTO t VALUES (2)",
+        "WITH x AS (SELECT 1 AS a$b$c) INSERT INTO t VALUES (3)",
     ):
         with pytest.raises(ExportRejected):
             single_result_statement(bad)
@@ -891,6 +895,24 @@ def test_csv_export_accepts_with_select_and_rejects_with_insert(client, tmp_path
             )
         ],
     )
+    for index, sql in enumerate(
+        (
+            "WITH x AS (SELECT E'a\\'b' AS v) INSERT INTO kept(v) VALUES (2)",
+            "WITH x AS (SELECT 1 AS a$b$c) INSERT INTO kept(v) VALUES (3)",
+        )
+    ):
+        guarded = _publish(
+            client,
+            f"csv-with-guard-{index}",
+            [_node(_csv_config("cte", sql))],
+        )
+        guarded_body = _run(client, guarded)
+        assert guarded_body["status"] == "failed"
+        guarded_attempt = _attempt(guarded_body)
+        _content, guarded_messages = _log(client, guarded_body["id"], guarded_attempt["id"])
+        assert "sql_export failed: INSERT is not a result set" in guarded_messages
+        assert _files(guarded, guarded_body["id"]) == []
+
     nested_body = _run(client, nested)
     assert nested_body["status"] == "failed"
     nested_attempt = _attempt(nested_body)
