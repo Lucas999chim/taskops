@@ -781,6 +781,9 @@ def test_single_result_statement_uses_the_shared_scanner():
             single_result_statement(bad)
     with pytest.raises(ExportRejected):
         single_result_statement("INSERT INTO t VALUES (1)")
+    with pytest.raises(ExportRejected):
+        single_result_statement("(INSERT INTO t VALUES (1))")
+    assert single_result_statement("(SELECT 1)") == "(SELECT 1)"
 
 
 def test_csv_export_accepts_semicolons_inside_one_statement(client, tmp_path, monkeypatch):

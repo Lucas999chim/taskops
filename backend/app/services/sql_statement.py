@@ -191,6 +191,10 @@ def leading_keyword(sql: str) -> str:
                 raise SqlStatementError("unterminated block comment")
         else:
             break
+    # Skip leading punctuation such as a parenthesis or a stray quote so a
+    # wrapped mutation still reports its keyword, as the old guard did.
+    while index < length and not (sql[index].isalpha() or sql[index] == "_"):
+        index += 1
     start = index
     while index < length and (sql[index].isalpha() or sql[index] == "_"):
         index += 1
