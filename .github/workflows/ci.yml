@@ -30,6 +30,31 @@ jobs:
             python -m pytest --collect-only -q "$file" > /dev/null
           done
 
+  backend-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y openssh-server
+      - run: test -x /usr/sbin/sshd
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - working-directory: backend
+        run: pip install -r requirements.txt
+      - run: docker compose -f docker-compose.live-sql.yml up -d --wait
+      - working-directory: backend
+        run: pytest
+        env:
+          LIVE_SQL: "1"
+          TEST_POSTGRES_URL: postgresql+psycopg://orchestrator:live-sql-secret@127.0.0.1:5432/orchestrator
+      - name: Collect each test file on its own
+        working-directory: backend
+        run: |
+          for file in tests/test_*.py; do
+            python -m pytest --collect-only -q "$file" > /dev/null
+          done
+
   frontend:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

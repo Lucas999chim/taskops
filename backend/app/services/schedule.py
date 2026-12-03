@@ -344,11 +344,11 @@ def save_schedule(
             raise ScheduleRejected(UNPUBLISHED)
         stored = _spec(dag)
         moment = utcnow()
-        dag.schedule_enabled = spec.enabled
+        dag.schedule_enabled = bool(spec.enabled)
         dag.schedule_cron = spec.cron
         dag.schedule_daily_time = spec.daily_time
         dag.schedule_timezone = spec.timezone
-        dag.schedule_catch_up = spec.catch_up
+        dag.schedule_catch_up = bool(spec.catch_up)
         dag.schedule_start = spec.start
         dag.schedule_end = spec.end
         dag.schedule_updated_at = moment

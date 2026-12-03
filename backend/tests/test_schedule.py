@@ -748,7 +748,7 @@ def test_timetable_changes_reset_the_cursor_and_drop_blocked_fires(client, monke
         later = datetime(2026, 10, 15, 9, 30, 0)
         clock["now"] = later
         if disable_first:
-            _set_enabled(dag_id, 0)
+            _set_enabled(dag_id, False)
             seen = client.get(f"/dags/{dag_id}/schedule")
             assert seen.status_code == 200, seen.text
             assert seen.json()["enabled"] is False
@@ -759,7 +759,7 @@ def test_timetable_changes_reset_the_cursor_and_drop_blocked_fires(client, monke
         holder = client.get(f"/runs/{held_id}")
         assert holder.status_code == 200, holder.text
         assert holder.json()["status"] == "queued"
-        _set_enabled(dag_id, 0)
+        _set_enabled(dag_id, False)
 
 
 def test_turning_catch_up_off_leaves_a_queued_run(client, monkeypatch):
@@ -1274,7 +1274,7 @@ def _plant_blocked_fire(client, clock, name: str) -> tuple[int, int]:
     return dag_id, held.json()["id"]
 
 
-def _set_enabled(dag_id: int, enabled: int) -> None:
+def _set_enabled(dag_id: int, enabled: bool) -> None:
     with get_engine().begin() as connection:
         connection.execute(
             text("UPDATE dags SET schedule_enabled = :enabled WHERE id = :dag_id"),
