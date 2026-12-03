@@ -542,6 +542,19 @@ The api and worker run on PostgreSQL 16 from the same `DATABASE_URL`, and an exi
 
 ---
 
+### UC-23 Login token is usable immediately ✅
+
+Login and service-token exchange commit the session row before the response is sent, so a token returned to the caller is visible on any database connection at once. A failed commit returns 500 and leaves no row.
+
+| # | Action | Expected |
+|---|---|---|
+| 1 | Log in, then immediately call `GET /auth/me` with the new token from another connection | 200 |
+| 2 | Repeat login → immediate `GET /auth/me` 20 times on SQLite and on PostgreSQL | All 20 return 200 |
+| 3 | Log in with a wrong password | 401 `invalid credentials`; `auth_sessions` gains no row |
+| 4 | Exchange a service account client id/secret, then immediately call `GET /auth/permissions` | 200; the service token row is already committed |
+
+---
+
 ## D. Today's shortest passing set (about 15 minutes)
 
 1. A1 → A2 → A3  
