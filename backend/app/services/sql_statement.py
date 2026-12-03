@@ -311,6 +311,7 @@ def statement_keyword(sql: str) -> str:
 
 def _keyword_after_wrappers(sql: str, index: int) -> str:
     length = len(sql)
+    index = _skip_space_and_comments(sql, index)
     while index < length and sql[index] == "(":
         index = _skip_space_and_comments(sql, index + 1)
     if index >= length:
@@ -332,12 +333,19 @@ def _keyword_after_wrappers(sql: str, index: int) -> str:
 
 
 def _skip_explain_options(sql: str, index: int) -> int:
+    """Skip EXPLAIN options, but never consume the statement's own parentheses.
+
+    ``EXPLAIN (ANALYZE) (SELECT 1)`` has one option group and then a
+    parenthesised statement. Only the first parenthesised group is options; the
+    caller unwraps the next one as a statement. Bare options such as
+    ``EXPLAIN VERBOSE ANALYZE`` are also consumed.
+    """
     length = len(sql)
+    index = _skip_space_and_comments(sql, index)
+    if index < length and sql[index] == "(":
+        return _skip_space_and_comments(sql, _skip_balanced(sql, index))
     while True:
         index = _skip_space_and_comments(sql, index)
-        if index < length and sql[index] == "(":
-            index = _skip_balanced(sql, index)
-            continue
         word, after = _read_word(sql, index)
         if word in _WRAPPER_OPTIONS and after > index:
             index = after

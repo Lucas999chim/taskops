@@ -4,14 +4,17 @@ import csv
 import gc
 import io
 import inspect
+import os
 import sqlite3
 import zipfile
 
+import psycopg
 import pytest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from sqlalchemy import select
+from sqlalchemy.engine import make_url
 
 from app.config import get_settings
 from app.database import get_session_factory
@@ -787,6 +790,8 @@ def test_single_result_statement_uses_the_shared_scanner():
     assert single_result_statement("WITH x AS (SELECT 1) SELECT * FROM x")
     assert single_result_statement("EXPLAIN ANALYZE SELECT 1")
     assert single_result_statement("EXPLAIN (ANALYZE, BUFFERS) SELECT 1")
+    assert single_result_statement("EXPLAIN (ANALYZE) (SELECT 1)")
+    assert single_result_statement("EXPLAIN ANALYZE (SELECT 1)")
     assert single_result_statement("'INSERT'") == "'INSERT'"
     assert single_result_statement("SELECT 'INSERT'") == "SELECT 'INSERT'"
     assert single_result_statement("WITH x AS (SELECT E'a\\'b' AS v) SELECT * FROM x")
@@ -803,6 +808,9 @@ def test_single_result_statement_uses_the_shared_scanner():
         "EXPLAIN ANALYZE WITH x AS (INSERT INTO t VALUES (1) RETURNING v) SELECT * FROM x",
         "WITH x AS (SELECT E'a\\'b' AS v) INSERT INTO t VALUES (2)",
         "WITH x AS (SELECT 1 AS a$b$c) INSERT INTO t VALUES (3)",
+        "EXPLAIN (ANALYZE) (WITH x AS (INSERT INTO t VALUES (1) RETURNING v) SELECT * FROM x)",
+        "EXPLAIN ANALYZE (WITH x AS (DELETE FROM t RETURNING v) SELECT * FROM x)",
+        "EXPLAIN (ANALYZE, BUFFERS) (WITH x AS (UPDATE t SET n=1 RETURNING n) SELECT * FROM x)",
     ):
         with pytest.raises(ExportRejected):
             single_result_statement(bad)
@@ -952,3 +960,47 @@ def test_csv_export_explain_guard(client, tmp_path, monkeypatch):
     assert _files(rejected, rejected_body["id"]) == []
     with sqlite3.connect(database) as connection:
         assert connection.execute("SELECT count(*) FROM t").fetchone() == (1,)
+
+
+def _postgres_connection():
+    base = os.environ.get("TEST_POSTGRES_URL", "").strip()
+    if not base:
+        pytest.skip("TEST_POSTGRES_URL is not set")
+    url = make_url(base)
+    return psycopg.connect(
+        host=url.host,
+        port=url.port or 5432,
+        dbname=url.database,
+        user=url.username,
+        password=url.password,
+    )
+
+
+def test_explain_parenthesized_cte_write_has_no_postgres_side_effect():
+    connection = _postgres_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("CREATE TEMP TABLE qa_explain_bypass(v integer)")
+        connection.commit()
+
+        malicious = (
+            "EXPLAIN (ANALYZE) (WITH x AS (INSERT INTO qa_explain_bypass(v) VALUES (1) RETURNING v) SELECT * FROM x)",
+            "EXPLAIN ANALYZE (WITH x AS (DELETE FROM qa_explain_bypass RETURNING v) SELECT * FROM x)",
+            "EXPLAIN (ANALYZE, BUFFERS) (WITH x AS (UPDATE qa_explain_bypass SET v = 1 RETURNING v) SELECT * FROM x)",
+        )
+        for sql in malicious:
+            try:
+                statement = single_result_statement(sql)
+            except ExportRejected:
+                continue
+            connection.execute(statement)
+            connection.commit()
+            pytest.fail(f"guard accepted and executed {sql}")
+
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM qa_explain_bypass")
+            assert cursor.fetchone()[0] == 0
+
+        assert single_result_statement("EXPLAIN (ANALYZE) (SELECT 1)")
+    finally:
+        connection.close()
