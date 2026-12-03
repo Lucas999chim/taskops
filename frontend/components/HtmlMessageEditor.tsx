@@ -3,6 +3,8 @@
 import { Button, Input, Modal } from "antd";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
+import { sanitizeEmailHtml } from "@/lib/sanitizeHtml";
+
 export function HtmlMessageEditor({
   value,
   onChange,
@@ -24,7 +26,9 @@ export function HtmlMessageEditor({
     const node = editorRef.current;
     if (!node) return;
     if (node.dataset.synced === "true" && value === emitted.current) return;
-    node.innerHTML = value;
+    // A stored definition may predate server-side sanitizing; never inject it
+    // into the DOM raw.
+    node.innerHTML = sanitizeEmailHtml(value);
     node.dataset.synced = "true";
     emitted.current = value;
     setEmpty(isVisuallyEmpty(node));

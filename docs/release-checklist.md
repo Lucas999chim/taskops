@@ -496,6 +496,19 @@ A connection with Basic or Bearer auth sends those credentials only to its own b
 
 ---
 
+### UC-20 Email HTML sanitization ✅
+
+The `send_email` node's `body_html` is sanitized before it is stored: only p, br, b, strong, i, em, u, ul, ol, li, a[href], blockquote, code, and pre survive, and links keep only http, https, and mailto. Version and draft payloads sanitize again on read, and the editor sanitizes with DOMPurify before rendering, so a row stored before this rule cannot run script.
+
+| # | Action | Expected |
+|---|---|---|
+| 1 | Publish a `send_email` node whose `body_html` contains `<script>`, `<img onerror>`, `<svg onload>`, `<style>`, `<iframe>`, and a `javascript:` link; then read `GET /dags/{id}/versions` | The returned `body_html` keeps the formatting (p, b, i, br, ul) and contains no script, img, svg, style, iframe, on* attribute, javascript:, data:, or relative link |
+| 2 | Save the same HTML as the canvas draft and read it back | The draft payload is sanitized the same way |
+| 3 | A `body_html` row written before this rule (insert the unsafe HTML directly) | `GET /dags/{id}/versions` sanitizes it on read; no raw script reaches the client |
+| 4 | Open the design page and focus the email body editor | The editor renders the sanitized HTML; no script runs and no event handler remains |
+
+---
+
 ## D. Today's shortest passing set (about 15 minutes)
 
 1. A1 → A2 → A3  

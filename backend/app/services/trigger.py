@@ -38,6 +38,7 @@ from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
+from app.services.html_sanitize import sanitize_definition_html
 from app.services.audit_log import TRIGGER, TRIGGER_REJECTED, append_audit
 from app.services.connection_gate import connection_waits
 from app.services.execution import execute_claimed_run
@@ -266,7 +267,7 @@ def append_version(
     version = DagVersion(
         dag_id=dag_id,
         version=(current or 0) + 1,
-        definition=definition,
+        definition=sanitize_definition_html(definition),
         published=published,
     )
     session.add(version)
