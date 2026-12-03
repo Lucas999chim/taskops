@@ -496,6 +496,19 @@ ATTEMPT_XCOM_RETENTION_DAYS=30 ATTEMPT_LOG_RETENTION_DAYS=30 \
 
 ---
 
+### UC-20 郵件 HTML 淨化 ✅
+
+`send_email` node 的 `body_html` 在儲存之前會先淨化：只保留 p、br、b、strong、i、em、u、ul、ol、li、a[href]、blockquote、code、pre，連結只保留 http、https、mailto。版本與草稿 payload 在讀取時會再次淨化，編輯器渲染前亦以 DOMPurify 再淨化一次，所以規則實施之前寫入的 row 亦不會執行 script。
+
+| # | 操作 | 預期 |
+|---|---|---|
+| 1 | 發佈一個 `send_email` node，其 `body_html` 含 `<script>`、`<img onerror>`、`<svg onload>`、`<style>`、`<iframe>` 及 `javascript:` 連結；然後讀取 `GET /dags/{id}/versions` | 回傳的 `body_html` 保留格式（p、b、i、br、ul），不含 script、img、svg、style、iframe、on* 屬性、javascript:、data: 或相對連結 |
+| 2 | 將同一段 HTML 存為畫布草稿再讀回 | 草稿 payload 以同樣方式淨化 |
+| 3 | 一條在規則實施之前寫入的 `body_html` row（直接寫入不安全 HTML） | `GET /dags/{id}/versions` 在讀取時淨化；不會有原始 script 到達客戶端 |
+| 4 | 打開設計頁並聚焦郵件內文編輯器 | 編輯器渲染淨化後的 HTML；沒有 script 執行，亦沒有事件處理器殘留 |
+
+---
+
 ## D. 今日最短通過包（約 15 分鐘）
 
 1. A1 → A2 → A3  

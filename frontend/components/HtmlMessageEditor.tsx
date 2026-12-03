@@ -1,7 +1,16 @@
 "use client";
 
 import { Button, Input, Modal } from "antd";
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+} from "react";
+
+import { sanitizeEmailHtml } from "@/lib/sanitizeHtml";
 
 export function HtmlMessageEditor({
   value,
@@ -24,7 +33,9 @@ export function HtmlMessageEditor({
     const node = editorRef.current;
     if (!node) return;
     if (node.dataset.synced === "true" && value === emitted.current) return;
-    node.innerHTML = value;
+    // A stored definition may predate server-side sanitizing; never inject it
+    // into the DOM raw.
+    node.innerHTML = sanitizeEmailHtml(value);
     node.dataset.synced = "true";
     emitted.current = value;
     setEmpty(isVisuallyEmpty(node));
@@ -38,6 +49,21 @@ export function HtmlMessageEditor({
     node.dataset.synced = "true";
     setEmpty(html === "");
     onChange(html);
+  }
+
+  function insertRich(event: ClipboardEvent<HTMLDivElement> | DragEvent<HTMLDivElement>) {
+    const data = "clipboardData" in event ? event.clipboardData : event.dataTransfer;
+    if (!data) return;
+    const html = data.getData("text/html");
+    const text = data.getData("text/plain");
+    event.preventDefault();
+    if (html) {
+      // Pasted or dropped HTML bypasses the value render path, so sanitize it here.
+      document.execCommand("insertHTML", false, sanitizeEmailHtml(html));
+    } else if (text) {
+      document.execCommand("insertText", false, text);
+    }
+    emit();
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -163,6 +189,8 @@ export function HtmlMessageEditor({
               aria-multiline="true"
               onInput={emit}
               onKeyDown={onKeyDown}
+              onPaste={insertRich}
+              onDrop={insertRich}
               style={{
                 minHeight: 120,
                 padding: "8px 10px",
