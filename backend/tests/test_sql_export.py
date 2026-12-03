@@ -796,6 +796,37 @@ def test_single_result_statement_uses_the_shared_scanner():
     assert single_result_statement("SELECT 'INSERT'") == "SELECT 'INSERT'"
     assert single_result_statement("WITH x AS (SELECT E'a\\'b' AS v) SELECT * FROM x")
     assert single_result_statement("WITH x AS (SELECT 1 AS a$b$c) SELECT * FROM x")
+    assert single_result_statement("SELECT 'into'")
+    assert single_result_statement('SELECT 1 AS "into"')
+    assert single_result_statement("SELECT /* into */ 1")
+    assert single_result_statement("SELECT $$into$$")
+    assert single_result_statement("SELECT 1 AS into")
+    assert single_result_statement("SELECT t.into FROM (SELECT 1 AS into) t")
+    assert single_result_statement(
+        'SELECT t.into FROM (SELECT 1 AS "into") t ORDER BY t.into'
+    )
+    assert single_result_statement(
+        'SELECT v.into FROM (VALUES (1)) AS v("into")'
+    )
+    assert single_result_statement('SELECT "t".into FROM (SELECT 1 AS into) "t"')
+    assert single_result_statement("SELECT t1.into FROM (SELECT 1 AS into) t1")
+    assert single_result_statement(
+        'SELECT v1.into FROM (VALUES (1)) AS v1("into")'
+    )
+    assert single_result_statement("SELECT t_1.into FROM (SELECT 1 AS into) t_1")
+    assert single_result_statement(
+        "SELECT abc123.into FROM (SELECT 1 AS into) abc123"
+    )
+    assert single_result_statement("SELECT t1 . into FROM (SELECT 1 AS into) t1")
+    assert single_result_statement("SELECT _t.into FROM (SELECT 1 AS into) _t")
+    assert single_result_statement(
+        "SELECT a$b.into FROM (SELECT 1 AS into) a$b"
+    )
+    assert single_result_statement(
+        "SELECT 表格.into FROM (SELECT 1 AS into) 表格"
+    )
+    assert single_result_statement("SELECT 1.5 AS into")
+    assert single_result_statement("SELECT .5 AS into")
     for bad in (
         "WITH x AS (SELECT 1) INSERT INTO t VALUES (1)",
         "WITH x AS (SELECT 1) UPDATE t SET n = 1",
@@ -811,6 +842,28 @@ def test_single_result_statement_uses_the_shared_scanner():
         "EXPLAIN (ANALYZE) (WITH x AS (INSERT INTO t VALUES (1) RETURNING v) SELECT * FROM x)",
         "EXPLAIN ANALYZE (WITH x AS (DELETE FROM t RETURNING v) SELECT * FROM x)",
         "EXPLAIN (ANALYZE, BUFFERS) (WITH x AS (UPDATE t SET n=1 RETURNING n) SELECT * FROM x)",
+        "SELECT 1 INTO t",
+        "WITH x AS (SELECT 1) SELECT * INTO t FROM x",
+        "EXPLAIN ANALYZE SELECT 1 INTO t",
+        "EXPLAIN (ANALYZE) (SELECT 1 INTO t)",
+        "(SELECT 1 INTO t)",
+        'SELECT 1 INTO "t"',
+        'SELECT 1 AS "x" INTO t',
+        "SELECT 1 AS into, 2 AS y INTO t",
+        "SELECT 1 INTO between",
+        "SELECT 1 INTO filter",
+        "SELECT 1 INTO nulls",
+        "SELECT 1 INTO over",
+        "SELECT 1 INTO set",
+        "SELECT 1 INTO values",
+        "SELECT 1. INTO t",
+        "SELECT 1. INTO between",
+        'SELECT 1. INTO "t"',
+        "SELECT 1.INTO t",
+        "SELECT 1 . INTO t",
+        "SELECT .5 INTO t",
+        "SELECT t1.into INTO t",
+        "SELECT abc123.into INTO t",
     ):
         with pytest.raises(ExportRejected):
             single_result_statement(bad)
@@ -962,6 +1015,37 @@ def test_csv_export_explain_guard(client, tmp_path, monkeypatch):
         assert connection.execute("SELECT count(*) FROM t").fetchone() == (1,)
 
 
+def test_csv_export_rejects_select_into(client, tmp_path, monkeypatch):
+    _keep(monkeypatch)
+    database = tmp_path / "into.db"
+    _source(client, database, "into")
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE t(v INTEGER)")
+        connection.execute("INSERT INTO t(v) VALUES (1)")
+
+    for index, sql in enumerate(
+        (
+            "SELECT 1 INTO t",
+            "WITH x AS (SELECT 1) SELECT * INTO t FROM x",
+            "EXPLAIN ANALYZE SELECT 1 INTO t",
+        )
+    ):
+        dag_id = _publish(
+            client,
+            f"csv-into-{index}",
+            [_node(_csv_config("into", sql))],
+        )
+        body = _run(client, dag_id)
+        assert body["status"] == "failed", body
+        attempt = _attempt(body)
+        _content, messages = _log(client, body["id"], attempt["id"])
+        assert "sql_export failed: SELECT INTO is not allowed in an export" in messages
+        assert _files(dag_id, body["id"]) == []
+
+    assert single_result_statement("SELECT 'into'")
+    assert single_result_statement('SELECT 1 AS "into"')
+
+
 def _postgres_connection():
     base = os.environ.get("TEST_POSTGRES_URL", "").strip()
     if not base:
@@ -1003,4 +1087,77 @@ def test_explain_parenthesized_cte_write_has_no_postgres_side_effect():
 
         assert single_result_statement("EXPLAIN (ANALYZE) (SELECT 1)")
     finally:
+        connection.close()
+
+
+def test_select_into_write_has_no_postgres_side_effect():
+    connection = _postgres_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE IF EXISTS qa_into_probe")
+        connection.commit()
+
+        malicious = (
+            "SELECT 1 INTO qa_into_probe",
+            "WITH x AS (SELECT 1) SELECT * INTO qa_into_probe FROM x",
+            "EXPLAIN ANALYZE SELECT 1 INTO qa_into_probe",
+            'SELECT 1 INTO "qa_into_probe"',
+            'SELECT 1 AS "x" INTO qa_into_probe',
+            "SELECT 1 INTO between",
+            "SELECT 1 INTO filter",
+            "SELECT 1 INTO nulls",
+            "SELECT 1 INTO over",
+            "SELECT 1 INTO set",
+            "SELECT 1 INTO values",
+            "SELECT 1. INTO qa_into_probe",
+            "SELECT 1. INTO between",
+            'SELECT 1. INTO "values"',
+            "SELECT 1.INTO qa_into_probe",
+            "SELECT t1.into INTO qa_into_probe",
+        )
+        for sql in malicious:
+            with pytest.raises(ExportRejected):
+                single_result_statement(sql)
+
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT to_regclass('qa_into_probe')")
+            assert cursor.fetchone()[0] is None
+
+        # The vectors are real: raw execution creates the table. Roll each one
+        # back so the probe leaves no trace, proving only the guard rejected it.
+        for vector in (
+            "SELECT 1 INTO qa_into_probe",
+            "SELECT 1. INTO qa_into_probe",
+        ):
+            connection.execute(vector)
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT to_regclass('qa_into_probe')")
+                assert cursor.fetchone()[0] is not None
+            connection.rollback()
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT to_regclass('qa_into_probe')")
+                assert cursor.fetchone()[0] is None
+
+        assert single_result_statement("SELECT 'into'")
+        assert single_result_statement('SELECT 1 AS "into"')
+        with connection.cursor() as cursor:
+            cursor.execute(single_result_statement("SELECT 1 AS into"))
+            assert cursor.fetchone() == (1,)
+            cursor.execute(
+                single_result_statement("SELECT t.into FROM (SELECT 1 AS into) t")
+            )
+            assert cursor.fetchone() == (1,)
+            for qualified in (
+                "SELECT t1.into FROM (SELECT 1 AS into) t1",
+                "SELECT _t.into FROM (SELECT 1 AS into) _t",
+                "SELECT a$b.into FROM (SELECT 1 AS into) a$b",
+            ):
+                cursor.execute(single_result_statement(qualified))
+                assert cursor.fetchone() == (1,)
+        connection.rollback()
+    finally:
+        connection.rollback()
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE IF EXISTS qa_into_probe")
+        connection.commit()
         connection.close()
