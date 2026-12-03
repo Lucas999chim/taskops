@@ -6,6 +6,8 @@ import io
 import inspect
 import sqlite3
 import zipfile
+
+import pytest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -17,7 +19,11 @@ from app.models.data_source import DataSource
 from app.services.logs import log_message
 from app.services.operators import sql_export as sql_export_module
 from app.services.operators.binding import AttemptCtx
-from app.services.operators.sql_export import execute
+from app.services.operators.sql_export import (
+    ExportRejected,
+    execute,
+    single_result_statement,
+)
 from app.worker import poll_once
 
 
@@ -762,3 +768,59 @@ def _workbook(path: Path) -> tuple[list[str], str, dict[str, str]]:
 def _sheet_xml(path: Path) -> str:
     _names, _book, sheets = _workbook(path)
     return "\n".join(sheets.values())
+
+
+def test_single_result_statement_uses_the_shared_scanner():
+    assert single_result_statement("SELECT 'a;b'") == "SELECT 'a;b'"
+    assert single_result_statement("SELECT 1;") == "SELECT 1"
+    assert single_result_statement("SELECT /* ; */ 1") == "SELECT /* ; */ 1"
+    assert single_result_statement("SELECT $$a;b$$") == "SELECT $$a;b$$"
+    assert single_result_statement("SELECT $tag$a;b$tag$") == "SELECT $tag$a;b$tag$"
+    for bad in ("SELECT 1; SELECT 2", "", "   ", "-- ;", "SELECT 'x"):
+        with pytest.raises(ExportRejected):
+            single_result_statement(bad)
+    with pytest.raises(ExportRejected):
+        single_result_statement("INSERT INTO t VALUES (1)")
+
+
+def test_csv_export_accepts_semicolons_inside_one_statement(client, tmp_path, monkeypatch):
+    _keep(monkeypatch)
+    database = tmp_path / "semicolon.db"
+    _source(client, database, "semicolon")
+    dag_id = _publish(
+        client,
+        "csv-semicolon",
+        [_node(_csv_config("semicolon", "SELECT 'a;b' AS v, 2 AS n /* ; */"))],
+    )
+    body = _run(client, dag_id)
+    assert body["status"] == "success", body
+    attempt = _attempt(body)
+    name = f"export-{attempt['id']}.csv"
+    raw = (_directory(dag_id, body["id"]) / name).read_bytes()
+    rows = list(csv.reader(io.StringIO(raw.decode("utf-8-sig")), dialect=csv.excel))
+    assert rows == [["v", "n"], ["a;b", "2"]]
+
+    trailing = _publish(
+        client,
+        "csv-trailing-semicolon",
+        [_node(_csv_config("semicolon", "SELECT 7 AS v;"))],
+    )
+    trailing_body = _run(client, trailing)
+    assert trailing_body["status"] == "success", trailing_body
+
+
+def test_csv_export_rejects_two_statements(client, tmp_path, monkeypatch):
+    _keep(monkeypatch)
+    database = tmp_path / "multi.db"
+    _source(client, database, "multi")
+    dag_id = _publish(
+        client,
+        "csv-multi",
+        [_node(_csv_config("multi", "SELECT 1; SELECT 2"))],
+    )
+    body = _run(client, dag_id)
+    assert body["status"] == "failed"
+    attempt = _attempt(body)
+    _content, messages = _log(client, body["id"], attempt["id"])
+    assert "sql_export failed: sql must be one statement" in messages
+    assert _files(dag_id, body["id"]) == []

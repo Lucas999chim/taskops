@@ -557,7 +557,7 @@ Login 與 service token exchange 會在送出回應之前 commit session row，�
 
 ### UC-24 SQL statement 切分 ✅
 
-`sql_execute` 只接受一條 SQL statement。掃描器尊重單引號字串（`''` escape 及 PostgreSQL `E'...'` 反斜線 escape）、雙引號識別碼、`--` 行註解、可嵌套的 `/* */` 區塊註解，以及只在識別碼邊界出現的 PostgreSQL `$tag$...$tag$` dollar quoting（`a$b$c` 會保持為一個識別碼）。結尾單一分號可以接受；第二條頂層 statement、空白或純註解內容、未閉合的引號／註解一律拒絕。
+`sql_execute` 只接受一條 SQL statement。掃描器尊重單引號字串（`''` escape 及 PostgreSQL `E'...'` 反斜線 escape）、雙引號識別碼、`--` 行註解、可嵌套的 `/* */` 區塊註解，以及只在識別碼邊界出現的 PostgreSQL `$tag$...$tag$` dollar quoting（`a$b$c` 會保持為一個識別碼）。結尾單一分號可以接受；第二條頂層 statement、空白或純註解內容、未閉合的引號／註解一律拒絕。`sql_export`（CSV／XLSX）亦以同一 scanner 判斷單一結果 statement。
 
 | # | 操作 | 預期 |
 |---|---|---|
