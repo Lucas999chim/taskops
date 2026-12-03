@@ -4,7 +4,7 @@
 
 Repo: https://cursor.com/codebase/lucas-chim/task-orchestrator · `main` · PRIVATE  
 Decisions (agreed by Lucas): the role name is `developer`; Clear is allowed **only** when the run is not `running`/`queued`; the dialog **defaults to cascading downstream but can be turned off**; the confirmation text is "I understand there is no automatic rollback, and I confirm." If the repo still says "only refuse running", that comment/implementation is stale; the cases below follow this decision.  
-Markers: `✅ runnable today` | `🚧 run after the business wiring lands (steps already written)`  
+Markers: `✅ runnable today` | `🚧 run once the business wiring is complete (steps already written)`  
 New behaviours (concurrency, unpublished / dry-run, archive, connection deletion, Cancel) use English UI and API copy by default; the rest of this scaffold's steps are unchanged.
 
 ---
@@ -32,7 +32,7 @@ curl -s http://127.0.0.1:8765/health
 |---|---|---|
 | A1.1 | Run the install and start commands above | The process keeps running |
 | A1.2 | `curl -s http://127.0.0.1:8765/health` | The body is exactly `{"status":"ok"}` |
-| A1.3 | Look at `backend/data/` | `task_orchestrator.db` exists or is writable (relative to `backend/`) |
+| A1.3 | Inspect `backend/data/` | `task_orchestrator.db` exists or is writable (relative to `backend/`) |
 
 ### A2. Worker ✅
 
@@ -60,7 +60,7 @@ npm run dev
 | Step | Action | Expected |
 |---|---|---|
 | A3.1 | Open http://127.0.0.1:43123/ | Redirects to `/tasks` |
-| A3.2 | Look at `.env.local` | `NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8765` |
+| A3.2 | Inspect `.env.local` | `NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8765` |
 
 ---
 
@@ -262,7 +262,7 @@ The executable Cancel steps are in UC-17. This table keeps only operators and lo
 | 1 | B4: `OPERATORS` | Contains `branch` |
 | 2 | The `/tasks/demo/design` copy | Names the five operators |
 | 3 | The `/runs/demo` log section | Shows `logs/{dag_id}/{run_id}/{attempt_id}.log` |
-| 4 | `echo $PWD` in backend, look at `LOG_DIR` | Defaults to `backend/logs` relative (the file may not exist during the scaffold period) |
+| 4 | `echo $PWD` in backend, inspect `LOG_DIR` | Defaults to `backend/logs` relative (the file may not exist during the scaffold period) |
 
 🚧 **This cut (bash + sql_execute) after wiring**:
 
@@ -308,7 +308,7 @@ When the upstream succeeds and the flag is true, print `XCOM {"key": "value"}` (
 |---|---|---|
 | 1 | B4 | `CLEAR_CONFIRM_TEXT == "I understand there is no automatic rollback, and I confirm."` |
 | 2 | Open `/runs/demo` | Clear-related hints and a disabled button (the scaffold copy may still mention only running — recorded as copy debt; the implementation must refuse queued) |
-| 3 | Look at the Clear button | **disabled** (scaffold) |
+| 3 | Inspect the Clear button | **disabled** (scaffold) |
 
 🚧 After wiring (follow the decision, not the old "only running" comment):
 
@@ -364,7 +364,7 @@ A formal trigger cannot run an unpublished task or version. debug and dry-run ca
 | 4 | Cancel the other `queued` Runs first (including the debug run from step 2). Leave only this dry-run in the queue, then run `python -m app.worker --once` in `backend/` | The Run is `success`. The log contains `dry-run: bash checked; not executed`. `/tmp/dry-marker` does not exist. The log has no plaintext password |
 | 5 | `POST /dags/{id}/trigger` with `dag_version_id` set to the unpublished snapshot from the previous step | 400. `detail` is exactly `This version is not published and cannot be run formally. You can debug or dry-run it.` |
 | 6 | `POST /dags/{id}/dry-run` with a definition that has only start and no operators | 400. `detail` is `empty graph`. `GET /dags/{id}/dry-runs` gains no row |
-| 7 | Open `/tasks`, look at the unpublished task, then open its design page | The row carries the English tag `Unpublished`. The Run button is disabled with the hover text `Not published yet. You can only edit, debug, and dry-run it.` The design page subtitle is `No version has been published yet. You can debug or dry-run the current canvas.` The note states that a dry-run only checks the graph, configuration, and connections and does not execute operators |
+| 7 | Open `/tasks`, inspect the unpublished task, then open its design page | The row carries the English tag `Unpublished`. The Run button is disabled with the hover text `Not published yet. You can only edit, debug, and dry-run it.` The design page subtitle is `No version has been published yet. You can debug or dry-run the current canvas.` The note states that a dry-run only checks the graph, configuration, and connections and does not execute operators |
 
 ```bash
 DAG=$(curl -s -X POST http://127.0.0.1:8765/dags \
@@ -465,7 +465,7 @@ Known trade-offs: after XCom rows expire, a downstream-only Clear of an old run 
 
 | # | Action | Expected |
 |---|---|---|
-| 1 | Set `ATTEMPT_XCOM_RETENTION_DAYS=30`. Create a finished run and move its XCom rows and log files to 40 days ago; create another run that just finished | After the sweep, the old run's rows and files are gone and the new run's are kept; one `retention_sweep` audit is written with the cutoff and counts in `detail` |
+| 1 | Set `ATTEMPT_XCOM_RETENTION_DAYS=30`. Create a finished run and move its XCom rows and log files to 40 days ago; create another run that has recently finished | After the sweep, the old run's rows and files are gone and the new run's are kept; one `retention_sweep` audit is written with the cutoff and counts in `detail` |
 | 2 | The same expired data, but the run is `queued` or `running` | Rows and files are kept as they are, with no audit |
 | 3 | Set both to `0` with even older data | Nothing is cleaned, no audit |
 | 4 | Run the sweep again after step 1 | 0 rows, 0 files, and no new audit |
@@ -490,7 +490,7 @@ ATTEMPT_XCOM_RETENTION_DAYS=30 ATTEMPT_LOG_RETENTION_DAYS=30 \
 3. UC-01, the full UC-02 table, UC-03, UC-05.1–4, UC-04.1–4, UC-11.1–3, UC-12, UC-13.1  
 4. Record the result: date / machine / all green or not / failing item numbers  
 5. Note whether the scaffold's Clear copy still mentions only running (copy debt; it does not block today's smoke)  
-6. APIs already landed: UC-06, UC-14, UC-15, UC-16, UC-17 (need `$TOKEN`)
+6. APIs already implemented: UC-06, UC-14, UC-15, UC-16, UC-17 (need `$TOKEN`)
 
 After the business PRs land, continue ticking the 🚧 rows of each UC; the Clear implementation must refuse `queued`.
 
@@ -510,7 +510,7 @@ After the business PRs land, continue ticking the 🚧 rows of each UC; the Clea
 | Archive | The latest published version returns 400, `The latest version cannot be archived.` No unarchive | See UC-15 |
 | Connection deletion | Any `data_source` / `host` key (including nested, any operator). An unpublished debug snapshot still blocks; archived versions do not | See UC-16 |
 | Cancel | Only `queued`\|`running`, and the request goes straight to `cancelled`. `CancelWatch` best-effort stops the process group or interrupts the SQL | See UC-17 |
-| API | The paths above are landed; `/health` stays public | Send Bearer after login. See the README Exercise |
+| API | The paths above are implemented; `/health` stays public | Send Bearer after login. See the README Exercise |
 | Audit | Business writes stay append-only; ordinary writes cannot UPDATE/DELETE. Only an admin can `DELETE /audits/{id}` or `POST /audits/purge` by cutoff | Non-admin gets 403. The audit page has the entries. See UC-12 |
 | List pages | `GET /runs`, `GET /audits`, `GET /dags/{id}/runs`, `GET /dags/{id}/debug-runs`, and `GET /dags/{id}/dry-runs` take `limit` (default 50, max 200) and `offset` (default 0). The body is `items`, `total`, `limit`, `offset`, `has_more`. Runs and audits are newest id first. | Runs, Audit, and task history show next/prev. `GET /dags` stays a full list. |
 

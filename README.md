@@ -19,7 +19,7 @@ SQLite is the database. There is no Celery.
 
 ## Docker Desktop
 
-Install [Docker Desktop](https://www.docker.com/products/docker-desktop/), then from the repo root run the command below. You do not need to read the application code first, and you do not need to copy `.env`.
+Install [Docker Desktop](https://www.docker.com/products/docker-desktop/), then from the repo root run the command below. It is not necessary to read the application code first, and copying `.env` is not required.
 
 ```bash
 docker compose up --build
@@ -41,7 +41,7 @@ Remove the SQLite and log volumes as well:
 docker compose down -v
 ```
 
-To change a port or a key, copy the root `.env.example` to `.env` and edit it. `NEXT_PUBLIC_API_BASE_URL` is baked into the frontend image at build time, so rebuild with `docker compose up --build` after changing it. `CORS_ORIGINS` must include the frontend address you actually open (the default allows both `http://127.0.0.1:43123` and `http://localhost:43123`).
+To change a port or a key, copy the root `.env.example` to `.env` and edit it. `NEXT_PUBLIC_API_BASE_URL` is baked into the frontend image at build time, so rebuild with `docker compose up --build` after changing it. `CORS_ORIGINS` must include the frontend address actually opened (the default allows both `http://127.0.0.1:43123` and `http://localhost:43123`).
 
 ## Live MySQL and PostgreSQL
 
@@ -176,7 +176,7 @@ npm run dev
 
 The dev server listens on [http://127.0.0.1:43123](http://127.0.0.1:43123). `/` redirects to `/tasks`.
 
-`frontend/next.config.ts` allows the `127.0.0.1` dev origin. Without that, Next.js blocks hot reload for that host and the page stays on the server-rendered shell. Add any other hostname you use to `allowedDevOrigins`.
+`frontend/next.config.ts` allows the `127.0.0.1` dev origin. Without that, Next.js blocks hot reload for that host and the page stays on the server-rendered shell. Add any other hostname in use to `allowedDevOrigins`.
 
 | Path | Page |
 | --- | --- |
@@ -392,7 +392,7 @@ echo {{ xcom.up.token }}
 
 `up` is the upstream node id. The worker substitutes the value before the operator starts, so the rendered field is what bash, python, or sql_execute runs. The value is not copied into `env` or stdin. A missing key fails that attempt with `xcom missing: <node>.<key>`. A node that is not a direct parent fails with `xcom upstream is not a direct parent: <id>`. Invalid JSON fails with `xcom json is invalid`. When the flag is false, `XCOM` lines are left in the log and nothing is published.
 
-Published values are stored per run, node, and key in `attempt_xcom`, so they survive the execution. A Clear that re-runs only downstream nodes reads the stored values of the upstream nodes it did not touch. A node that Clear re-runs has its old rows deleted before the new attempt starts; its next publish replaces them, and a key it no longer publishes is gone instead of being kept from the previous attempt. A run created before this table existed simply has no rows, so a missing key fails as before.
+Published values are stored per run, node, and key in `attempt_xcom`, so they survive the execution. A Clear that re-runs only downstream nodes reads the stored values of the upstream nodes it did not touch. A node that Clear re-runs has its old rows deleted before the new attempt starts; its next publish replaces them, and a key it no longer publishes is gone instead of being kept from the previous attempt. A run created before this table existed has no rows, so a missing key fails as before.
 
 The run page reads these rows through `GET /runs/{id}/xcom` and does not parse the log file. Each attempt reports only the rows it published, with the original JSON type of each value; an attempt with no rows — the placeholder attempt a trigger creates, a legacy run, or one cleaned by retention — reports `{"status": "ok", "values": {}}`. A stored value that is not finite JSON keeps the behavior the log parser had: that attempt reports `{"status": "invalid", "reason": "xcom value is not finite: <key>"}`. Retention of these rows is [Retention](#retention).
 
