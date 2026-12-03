@@ -23,4 +23,10 @@ class AuthSession(Base):
         server_default=func.now(),
         nullable=False,
     )
+    # Absolute expiry, fixed when the session is issued. NULL marks a row
+    # created before session lifetimes existed; those rows are rejected.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Last accepted request. Updated at most once per minute. NULL marks a
+    # legacy row and is rejected for the same reason as a NULL expires_at.
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

@@ -509,6 +509,21 @@ The `send_email` node's `body_html` is sanitized before it is stored: only p, br
 
 ---
 
+### UC-21 Session absolute and idle expiry ✅
+
+A bearer session expires `SESSION_ABSOLUTE_TTL_HOURS` after login (default 12) and is rejected after `SESSION_IDLE_TIMEOUT_MINUTES` without a request (default 60). Both limits are checked on every authenticated request; the 401 names the reason and never contains the token. Activity refreshes `last_used_at` at most once a minute, and a database upgraded from before these columns rejects its old sessions instead of keeping them forever.
+
+| # | Action | Expected |
+|---|---|---|
+| 1 | Log in and call `GET /auth/me` | 200; `auth_sessions.expires_at` is about 12 hours after `created_at`, and `last_used_at` is set |
+| 2 | With `SESSION_IDLE_TIMEOUT_MINUTES=1`, restart the API, log in, then wait over a minute without any authenticated request and call `GET /auth/me` | 401 with `session idle timeout`; the response contains no bearer token |
+| 3 | Inside the idle window, make requests about 30 seconds apart | The session stays valid and `last_used_at` updates at most once a minute |
+| 4 | Backdate `expires_at` in SQLite and call `GET /auth/me` | 401 with `session expired` |
+| 5 | Log out, then reuse the same token | 401 with `session revoked` |
+| 6 | Start the API against a database whose `auth_sessions` table predates these columns | Startup adds `expires_at` and `last_used_at` without deleting rows; every old session is rejected with `session expired` |
+
+---
+
 ## D. Today's shortest passing set (about 15 minutes)
 
 1. A1 → A2 → A3  
