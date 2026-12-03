@@ -16,7 +16,7 @@ from typing import Never
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import func, or_, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
@@ -31,7 +31,7 @@ from app.api.deps import (
 from app.api.service_account_routes import router as service_account_router
 from app.api.pagination import PageParams, count_rows, get_page_params, page_payload
 from app.config import get_settings
-from app.database import get_db
+from app.database import get_db, immediate_transaction
 from app.errors import (
     ClearRejected,
     ConcurrencyConflict,
@@ -1612,24 +1612,49 @@ def _with_latest_runs(
     return [(dag, by_dag.get(dag.id)) for dag in dags]
 
 
+_TRANSITION_LOCK_TIMEOUT_MS = 2_000
+
+
 def _transition(session: Session, run_id: int, target: RunStatus) -> dict:
-    run = session.get(Run, run_id)
-    if run is None:
-        raise HTTPException(status_code=404, detail="run not found")
+    """Run one transition under a short write-lock transaction.
+
+    Cancel and complete used to upgrade the request's deferred transaction on
+    the first UPDATE, so a competing writer made SQLite wait for its 30-second
+    busy timeout and then return 500. Release the request's read transaction,
+    take the write reservation up front, and fail fast with 503 if another
+    critical section holds it.
+    """
+    session.rollback()
     try:
-        updated = transition_run(session, run, target)
-    except InvalidTransition as exc:
+        with immediate_transaction(timeout_ms=_TRANSITION_LOCK_TIMEOUT_MS) as tx:
+            run = tx.session.get(Run, run_id)
+            if run is None:
+                raise HTTPException(status_code=404, detail="run not found")
+            try:
+                updated = transition_run(tx.session, run, target)
+            except InvalidTransition as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail={
+                        "message": "invalid transition",
+                        "current": exc.current.value,
+                        "target": exc.target.value,
+                    },
+                ) from None
+            except RunNotFound:
+                raise HTTPException(status_code=404, detail="run not found") from None
+            version = tx.session.get(DagVersion, updated.dag_version_id)
+            payload = run_payload(
+                updated,
+                load_attempts(tx.session, updated.id),
+                version,
+                connection_waits(tx.session, updated.id),
+            )
+            tx.commit()
+            return payload
+    except OperationalError:
         raise HTTPException(
-            status_code=400,
-            detail={
-                "message": "invalid transition",
-                "current": exc.current.value,
-                "target": exc.target.value,
-            },
+            status_code=503,
+            detail="run is busy, retry",
+            headers={"Retry-After": "1"},
         ) from None
-    except RunNotFound:
-        raise HTTPException(status_code=404, detail="run not found") from None
-    version = session.get(DagVersion, updated.dag_version_id)
-    return run_payload(
-        updated, load_attempts(session, updated.id), version, connection_waits(session, updated.id)
-    )

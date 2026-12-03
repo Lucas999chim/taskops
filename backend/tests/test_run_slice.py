@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import threading
+import time
 
 import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DatabaseError, IntegrityError
 
-from app.database import get_session_factory
+from app.database import get_engine, get_session_factory, immediate_transaction
 from app.errors import ConcurrencyConflict, InvalidTransition
 from app.models.audit import Audit, AuditAppendOnlyError
 from app.models.run import CLEAR_CONFIRM_TEXT, Run, RunStatus
@@ -263,6 +264,90 @@ def test_concurrent_triggers_one_wins(client):
             select(Audit).where(Audit.action == "trigger_rejected")
         ).all()
         assert len(rejected) == 1
+
+
+def test_concurrent_cancel_and_complete_do_not_wait_for_lock(client):
+    dag_id = _dag(client, "cancel-complete-race")
+    run_id = _trigger(client, dag_id).json()["id"]
+    assert claim_next_job() == run_id
+    barrier = threading.Barrier(2)
+    results: list[tuple[str, int, float]] = []
+
+    def go(kind: str) -> None:
+        barrier.wait()
+        started = time.monotonic()
+        if kind == "cancel":
+            response = client.post(f"/runs/{run_id}/cancel")
+        else:
+            response = client.post(f"/runs/{run_id}/complete", json={"status": "success"})
+        results.append((kind, response.status_code, time.monotonic() - started))
+
+    threads = [
+        threading.Thread(target=go, args=(kind,)) for kind in ("cancel", "complete")
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert all(not thread.is_alive() for thread in threads)
+    assert sorted(code for _, code, _ in results) == [200, 400]
+    assert max(elapsed for _, _, elapsed in results) < 5
+    winner = next(kind for kind, code, _ in results if code == 200)
+    expected = "cancelled" if winner == "cancel" else "success"
+    assert client.get(f"/runs/{run_id}").json()["status"] == expected
+
+
+def test_transition_returns_503_while_write_lock_is_held(client):
+    dag_id = _dag(client, "lock-held")
+    run_id = _trigger(client, dag_id).json()["id"]
+    held = threading.Event()
+    release = threading.Event()
+
+    def hold_lock() -> None:
+        with immediate_transaction() as tx:
+            held.set()
+            release.wait(timeout=10)
+            tx.session.rollback()
+
+    thread = threading.Thread(target=hold_lock)
+    thread.start()
+    try:
+        assert held.wait(timeout=5)
+        started = time.monotonic()
+        response = client.post(f"/runs/{run_id}/cancel")
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+        thread.join(timeout=10)
+
+    assert response.status_code == 503, response.text
+    assert response.json()["detail"] == "run is busy, retry"
+    assert elapsed < 10
+    assert client.get(f"/runs/{run_id}").json()["status"] == "queued"
+
+
+def test_transition_restores_sqlite_busy_timeout(client):
+    engine = get_engine()
+    if engine.dialect.name != "sqlite":
+        pytest.skip("SQLite connection PRAGMA only")
+    dag_id = _dag(client, "busy-timeout-restore")
+    run_id = _trigger(client, dag_id).json()["id"]
+    assert client.post(f"/runs/{run_id}/cancel").status_code == 200
+
+    # The short timeout belongs to one critical section, not to the pooled
+    # connection. Drain the pool so every connection the request may have
+    # returned is checked, not just the most recently used one.
+    held = []
+    try:
+        for _ in range(10):
+            connection = engine.connect()
+            held.append(connection)
+            busy_timeout = connection.exec_driver_sql("PRAGMA busy_timeout").scalar()
+            assert busy_timeout == 30000
+    finally:
+        for connection in held:
+            connection.close()
 
 
 def test_audit_append_only(client):
