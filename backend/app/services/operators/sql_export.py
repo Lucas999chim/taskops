@@ -29,7 +29,7 @@ from app.services.operators.log_text import (
 from app.services.operators.types import OperatorOutcome
 from app.services.run_files import publish_file, run_directory
 from app.services.sql_driver import SqlDriverError, apply_statement_timeout
-from app.services.sql_statement import SqlStatementError, leading_keyword, split_statements
+from app.services.sql_statement import SqlStatementError, split_statements, statement_keyword
 from app.services.xcom import XcomError, xcom_line
 
 _OPERATOR = "sql_export"
@@ -151,7 +151,7 @@ def single_result_statement(sql: str) -> str:
     if len(parts) != 1:
         raise ExportRejected("sql must be one statement")
     statement = parts[0]
-    verb = leading_keyword(statement)
+    verb = statement_keyword(statement)
     if verb in _MUTATIONS:
         raise ExportRejected(f"{verb} is not a result set")
     return statement
