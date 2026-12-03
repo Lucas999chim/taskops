@@ -60,6 +60,9 @@ class Settings(BaseSettings):
     session_absolute_ttl_hours: int = Field(default=12, gt=0)
     # A login session is rejected after this long without a request.
     session_idle_timeout_minutes: int = Field(default=60, gt=0)
+    # Invalid sessions are deleted once they have been invalid this many days.
+    # 0 deletes them at the next sweep.
+    session_purge_grace_days: int = Field(default=7, ge=0)
     # Exactly one local emergency admin. The password is hashed on first boot.
     local_admin_username: str = "admin"
     local_admin_password: str = ""

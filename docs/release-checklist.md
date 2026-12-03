@@ -521,6 +521,8 @@ A bearer session expires `SESSION_ABSOLUTE_TTL_HOURS` after login (default 12) a
 | 4 | Backdate `expires_at` in SQLite and call `GET /auth/me` | 401 with `session expired` |
 | 5 | Log out, then reuse the same token | 401 with `session revoked` |
 | 6 | Start the API against a database whose `auth_sessions` table predates these columns | Startup adds `expires_at` and `last_used_at` without deleting rows; every old session is rejected with `session expired` |
+| 7 | Create a session that expired or was revoked 8 days ago, restart the API, then read `auth_sessions` | The row is deleted; a session invalid 1 day ago and every valid session stay |
+| 8 | Restart twice within 24 hours with due rows | Only the first start sweeps; the next sweep happens after 24 hours |
 
 ---
 

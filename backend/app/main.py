@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -14,12 +15,19 @@ from app.config import get_settings
 from app.database import init_db
 from app.services.auth import bootstrap_local_admin
 from app.services.heartbeat import recover_stale_runs
+from app.services.session_retention import maybe_purge_expired_sessions
+
+logger = logging.getLogger("task_orchestrator.api")
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
     bootstrap_local_admin()
+    try:
+        maybe_purge_expired_sessions()
+    except Exception:
+        logger.exception("session purge failed")
     recover_stale_runs(actor="api")
     yield
 
