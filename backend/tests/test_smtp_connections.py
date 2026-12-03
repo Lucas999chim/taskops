@@ -382,10 +382,22 @@ def test_smtp_connection_seat_limit_is_not_a_host_limit(client):
 
 
 def test_fresh_slot_check_includes_smtp_connection(client):
-    with get_engine().connect() as connection:
-        sql = connection.execute(
-            text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'connection_slots'")
-        ).scalar()
+    engine = get_engine()
+    if engine.dialect.name == "sqlite":
+        with engine.connect() as connection:
+            sql = connection.execute(
+                text(
+                    "SELECT sql FROM sqlite_master "
+                    "WHERE type = 'table' AND name = 'connection_slots'"
+                )
+            ).scalar()
+    else:
+        from sqlalchemy import inspect
+
+        sql = " ".join(
+            constraint.get("sqltext") or ""
+            for constraint in inspect(engine).get_check_constraints("connection_slots")
+        )
     assert isinstance(sql, str)
     assert "smtp_connection" in sql
 
