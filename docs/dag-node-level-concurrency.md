@@ -1,0 +1,1311 @@
+# ADR-0001: Node-level concurrency for DAG runs
+
+- **Status:** Proposed — needs Lucas's decision before implementation
+- **Date:** 2026-12-04
+- **Deciders:** Lucas (owner)
+- **Scope:** `task-orchestrator` worker, PostgreSQL metadata database, API, run-detail UI
+- **Base:** `main` @ `4389012`
+- **This PR:** documentation only. No code, schema, configuration, CI, or compose changes.
+
+## Summary
+
+Today a worker claims one whole run and executes its nodes sequentially. This ADR proposes
+making the **node** the unit of scheduling: any worker may claim any *ready* node of any
+running run, execute it in its own process group, and release its slot. A run can execute
+several independent nodes at once, bounded by a per-run cap (default 4), a per-worker slot
+count (default 4), and a global cap (default 16). Run admission (`Dag.concurrency`) is
+unchanged.
+
+The change is gated by `NODE_LEVEL_CONCURRENCY=1`, default **off**. When off, the existing
+run-level claim and sequential executor remain the only path. When on, new runs snapshot
+`node_mode=1` and use the node executor; in-flight old runs finish on the sequential path.
+
+Two requirements drive the design:
+
+1. **Hard timeout and hard cancel.** A node that exceeds its execution timeout, or whose run is
+   cancelled, is actually terminated: `SIGTERM` to the whole process group, a grace period
+   (default 5 seconds), then `SIGKILL` to the whole group. Waiting for the operator to finish on
+   its own is not acceptable.
+2. **Only the worker can kill the process.** The API process does not own the worker's child
+   processes. The API writes a cancel flag/state to PostgreSQL; the worker watches it with low
+   latency and performs the kill itself.
+
+The design is **PostgreSQL-only**. SQLite removal is a separate prerequisite implementation;
+this ADR assumes it is done and does not add SQLite branches or dual-dialect tests.
+
+## Context
+
+### Current execution path
+
+1. `backend/app/worker.py::poll_once()` ticks schedules, recovers stale runs, sweeps run
+   directories, then calls `claim_next_job()`.
+2. `backend/app/services/job_claim.py::claim_next_job()` selects the oldest `queued` run and,
+   inside `immediate_transaction()`, moves it to `running`, storing `runs.worker_id` and
+   `runs.heartbeat_at`.
+3. `backend/app/services/execution.py::execute_claimed_run()` materializes one `Attempt` per
+   node (when the run has none), then loops `_pick()` → `_run_node()` in topological order.
+   `_pick()` only returns a node when every direct parent is already finished and the node is
+   still reachable after branch decisions; the loop runs to completion before returning.
+4. `Heartbeat` refreshes `runs.heartbeat_at` every 5 seconds. `recover_stale_runs()` marks a
+   running run failed when its heartbeat is older than `WORKER_STALE_TIMEOUT_SECONDS` (default
+   60), with `cause=stale_heartbeat`. There is no automatic requeue; Clear is the retry path.
+5. `Dag.concurrency` limits how many formal runs of one task may be `queued` or `running`. It
+   does not limit nodes inside a run.
+6. `connection_slots` limits concurrent use of one Data Source / Host / HTTP / SMTP connection.
+   Today it also has a unique index that allows only **one held slot per run**, because a run
+   executes one node at a time.
+7. Debug, try-run, and dry-run execute on demand inside the API request through
+   `_execute_on_demand()`; they use the same sequential executor.
+8. Operators already use process groups for bash, python, ssh, and timedelta
+   (`start_new_session=True`, `os.killpg`), but the kill is an immediate `SIGKILL` with no
+   graceful `SIGTERM` phase. SQL, HTTP, SFTP, and branch/start run in the worker process, and SQL
+   cancellation is a best-effort driver call. The current timeout does not guarantee that a
+   process tree is dead.
+
+### Does a long run block a worker?
+
+**Yes, today.** `poll_once()` calls `execute_claimed_run()` synchronously, so the worker process
+does not poll or claim another run until the whole DAG finishes. A run containing one slow SSH
+or SQL node holds a worker for that node's entire duration; other queued runs wait for a free
+worker process. Adding worker replicas helps, but each long run still consumes a whole replica.
+
+With node-level slots, a long node occupies **one slot and one child process group**, not the
+whole worker. Other slots keep claiming and executing other ready nodes, including nodes of
+other runs. This reduces the blast radius but does not remove it:
+
+- A linear DAG (width 1) is still serial by definition.
+- Four long independent nodes saturate a 4-slot worker; add replicas for more throughput.
+- PostgreSQL is the only supported metadata database after the prerequisite; there is no SQLite
+  write bottleneck to design around.
+- Process-per-node adds spawn/IPC overhead. It is small compared with typical operator duration,
+  but it matters for very short `start`/`branch` nodes; a later optimization may run pure nodes
+  in-process if Lucas accepts a different kill guarantee for them.
+
+### Why this ADR is PostgreSQL-only
+
+Lucas has decided that SQLite is no longer supported: PostgreSQL is the default and the only
+supported metadata database. Node-level scheduling wants features that are natural in
+PostgreSQL and awkward to emulate:
+
+- `SELECT ... FOR UPDATE SKIP LOCKED` for concurrent claims without a global lock;
+- `LISTEN/NOTIFY` as an optional low-latency cancel channel;
+- row locks for per-run serialization and a single-row counter for the global cap.
+
+The prerequisite removal of SQLite (code paths, tests, CI matrix, compose, docs) is a separate
+implementation and is **not** part of this docs-only PR. This ADR designs only the PostgreSQL
+path. See §9.4.
+
+## Decision
+
+Adopt **node-level scheduling** behind a feature flag:
+
+1. An `Attempt` row is the unit of claim and the holder of a per-node lease.
+2. A worker process runs `WORKER_NODE_SLOTS` slot threads (default 4). Each slot claims one ready
+   node, spawns a **node runner child process** in its own session/process group, monitors it,
+   and writes the terminal status with a lease-guarded compare-and-set.
+3. The node runner executes the operator and any operator subprocesses inside its process group.
+   Timeout and cancel kill the whole group with `SIGTERM` → grace → `SIGKILL`.
+4. The API never kills a worker process. Cancel writes `runs.status='cancelled'` and
+   `attempts.cancel_requested_at`; the worker slot polls (default every 1 second) and performs
+   the kill.
+5. Readiness is derived from a materialized `run_node_deps` table, not by parsing the DAG JSON
+   on every poll.
+6. Per-run, per-worker, and global caps are enforced in the short claim transaction. PostgreSQL
+   uses row locks, `SKIP LOCKED`, and a single-row global counter; the old single global advisory
+   lock is not used for node claims.
+7. Fail-fast is the default: the first node failure (including a timeout) cancels the rest of the
+   run. Node retries are opt-in (`max_retries`, default 0) and do not apply to timeouts in
+   Phase 1.
+8. A stale node lease marks that node failed (not automatically requeued), matching today's
+   stale-run semantics. The run then fails fast.
+9. `NODE_LEVEL_CONCURRENCY=0` preserves the current behaviour exactly. `runs.node_mode` is
+   snapshotted per run, so changing the flag does not change an in-flight run.
+
+## 1. Current state vs target
+
+| Area | Current (run-level claim) | Target (node-level claim) |
+| --- | --- | --- |
+| Unit of work | One run | One ready node |
+| Execution unit | Worker thread, some operators in subprocess groups | One child process group per node |
+| Worker occupancy | Whole run | One slot + one child group per node |
+| Parallelism inside a run | None | Up to `NODE_MAX_PARALLEL_PER_RUN` |
+| Run ownership | `runs.worker_id` + `runs.heartbeat_at` | Per-node `lease_owner` + lease expiry |
+| Readiness | In-memory `_pick()` over attempts | SQL anti-join over `run_node_deps` |
+| Branch decisions | In-memory `decisions` dict | Persisted `attempts.selected_edge` |
+| Stale handling | Whole run failed | Node failed, then run fails fast |
+| Timeout | Best-effort, no guaranteed tree kill | `SIGTERM` → 5s grace → `SIGKILL` to `-pgid` |
+| Cancel | Best-effort `CancelWatch` | DB flag + worker watcher + group kill |
+| Connection slots | One held slot per run | One held slot per attempt |
+| Retry | Clear only | Optional per-node `max_retries`, then fail-fast |
+| Metadata DB | SQLite and PostgreSQL | PostgreSQL only (after prerequisite) |
+| Feature flag | None | `NODE_LEVEL_CONCURRENCY`, default 0 |
+
+### Benefits
+
+- A long run no longer monopolizes a worker process; only one slot is busy.
+- Independent branches of a DAG make progress concurrently, reducing wall-clock time for wide
+  graphs.
+- Per-run and global caps prevent one wide DAG from starving the queue.
+- Per-node leases localize failure: a crashed worker loses one node lease, not the run's whole
+  heartbeat.
+- Timeout and cancel are real: the whole process tree is terminated, not just a direct child.
+- The change is additive and reversible: schema changes are nullable/defaulted, and the old
+  executor remains for `node_mode=0` runs.
+
+### Costs and risks
+
+- More moving parts: claims, leases, node runner processes, finalization, and stale recovery
+  become per node.
+- Duplicate external side effects are possible if a worker dies after an operator acted but
+  before it committed success. The design chooses at-most-once by default (stale = failed, no
+  auto-requeue), not exactly-once.
+- Process-per-node adds spawn and IPC overhead; the worker must manage child lifecycles,
+  reaping, and orphan prevention.
+- The connection gate's current per-run uniqueness must be relaxed, and its sweep/close scope
+  must become per-attempt.
+- XCom, input scopes, and log redaction currently assume one run executes on one thread; all
+  three need per-node isolation.
+- UI polling and run-detail rendering must tolerate several running nodes at once.
+- The PostgreSQL-only prerequisite is a real migration project; node-level work must not start
+  until it lands.
+
+## 2. Execution model: one child process group per node
+
+### 2.1 Execution unit decision
+
+**The execution unit is a child process group per node attempt, not the worker thread alone.**
+
+A worker slot is a thread that claims a node, spawns a node runner, waits, and updates the
+database. The node runner is a separate process created with `start_new_session=True`, so it is
+the leader of a new session and process group (`pgid == pid`). Every operator subprocess stays
+in that group. Killing `-pgid` therefore kills the runner, bash/python/ssh children, and their
+descendants.
+
+Why not a thread-only model: the API cannot signal a thread in another process, SQL/HTTP/SFTP
+operators run inside the worker, and `SIGKILL` of one thread is not possible. A process group is
+the smallest unit the worker can reliably terminate. A process per node also isolates operator
+crashes and memory from the worker.
+
+Cost: one `fork`/`exec` per node. For short `start`/`branch` nodes this is measurable. Phase 1
+keeps uniformity; a later optimization can run pure nodes in-process only if Lucas accepts that
+they do not need hard-kill semantics (they have no external side effects).
+
+### 2.2 Node runner lifecycle
+
+```
+slot thread:
+  claim node (attempt_id, run_id, node_id)
+  create job spec (attempt_id, run_id, node_id; no secrets on argv)
+  spawn node runner: python -m app.services.node_runner
+      start_new_session=True
+      stdin=PIPE, stdout=PIPE, stderr=STDOUT
+  record pgid = child.pid
+  loop:
+    reap child / wait timeout
+    every NODE_CANCEL_POLL_SECONDS: check run status, attempt cancel flag, lease ownership
+  on exit: read result JSON from the pipe
+  on timeout/cancel/lost lease: terminate_process_group(pgid)
+  apply status CAS; publish XCom from the attempt log
+  release global counter if the attempt was running
+```
+
+The node runner:
+
+- loads the run/version/attempt from PostgreSQL and resolves inputs/credentials itself; secrets
+  are never passed on the command line or in an environment variable visible to other processes;
+- writes the attempt log to the existing `logs/{dag_id}/{run_id}/{attempt_id}.log`;
+- runs exactly one operator (or the `start`/`branch` logic);
+- returns `{status, message, selected_edge}` as JSON on the result pipe;
+- never writes the attempt's terminal status; the slot thread owns the lease compare-and-set.
+
+The parent slot applies the result after the child exits. If the child wrote a success but the
+parent lost the lease, the parent discards the result and logs `lease lost` (§6.4).
+
+### 2.3 Killing the tree
+
+The only supported kill sequence is:
+
+```
+terminate_process_group(pgid):
+  os.killpg(pgid, SIGTERM)
+  wait up to OPERATOR_KILL_GRACE_SECONDS (default 5) for the group to exit
+  if still alive:
+    os.killpg(pgid, SIGKILL)
+  reap the leader and any remaining group members
+```
+
+Details:
+
+- `pgid` is the node runner's pid because it called `start_new_session=True`.
+- Operator subprocesses must **not** call `start_new_session=True` in node mode. They inherit the
+  node runner's process group, so one `killpg` reaches the whole tree. The existing bash, python,
+  ssh, and timedelta code currently creates a new session; the node-mode context must disable
+  that (`new_session=False`) so descendants stay in the runner's group.
+- A child that traps `SIGTERM` still dies at `SIGKILL` after the grace period. The grace period
+  exists so a well-behaved operator can flush logs or close a database transaction.
+- After the leader exits, call `killpg(pgid, SIGKILL)` once more to catch descendants that
+  outlived it; ignore `ProcessLookupError`.
+- `SIGTERM` is sent to the group, not only the leader, so `bash -c 'sleep 100 & wait'` and its
+  children all receive it.
+
+### 2.4 Operator subprocesses
+
+- In node mode, the runner is the session leader; operator subprocesses inherit its group.
+- The runner sets resource limits before exec (reuse `rlimit_preexec`/`Budget`), so every
+  descendant inherits them.
+- SQL, HTTP, SMTP, and SFTP operators run inside the runner process; killing the runner closes
+  their connections. The SQL runner also sets a driver statement timeout and installs a
+  `SIGTERM` handler that calls `connection.cancel()`/`interrupt()` before exiting, so a
+  well-behaved database query stops before `SIGKILL`.
+- `branch` and `start` run inside the runner too; they are short and need no special path.
+
+### 2.5 Worker death and orphan prevention
+
+If the worker process dies, the node runner and its children must not become orphaned side
+effects.
+
+- The node runner sets Linux `prctl(PR_SET_PDEATHSIG, SIGKILL)` immediately after start, then
+  checks `os.getppid()`; if the parent already died, it exits.
+- Operator subprocesses set the same parent-death signal in `preexec_fn`, so if the runner dies
+  they are killed too. (The signal is not inherited across `fork`, so it must be set per child.)
+- The deployment target is Linux (containers); on a platform without `PR_SET_PDEATHSIG`, the
+  design does not claim orphan safety and the deployment is unsupported.
+- If the worker dies after the operator has external side effects but before success is
+  committed, the node is failed by the stale-lease sweep; this is the at-most-once boundary.
+
+### 2.6 Timeout
+
+- Every node has an execution timeout: `config.timeout_seconds` when set, otherwise
+  `OPERATOR_TIMEOUT_SECONDS` (default 60), clamped to `OPERATOR_TIMEOUT_MAX_SECONDS` (default
+  3600). This reuses the existing `_timeout()` rules.
+- The timeout starts when the node transitions to `running` (after claim), so connection-seat
+  waiting counts against it. If Lucas wants seat wait excluded, add a separate
+  `NODE_CONNECTION_WAIT_TIMEOUT_SECONDS`; Phase 1 does not.
+- On expiry, the slot calls `terminate_process_group`: `SIGTERM`, grace, `SIGKILL`.
+- The attempt is marked `failed` with `failure_cause='timeout'`, and fail-fast runs (§5.1).
+- Timeouts do **not** consume `max_retries` in Phase 1. Lucas's instruction is timeout → failed
+  cause=timeout → fail-fast; a future phase may make timeout retryable.
+- Log lines record the deadline, the `SIGTERM`, the grace period, and the `SIGKILL` so an
+  operator author can see why the process died.
+
+### 2.7 Cancel control channel
+
+The API cannot kill a worker's child. The control channel is PostgreSQL:
+
+1. `POST /runs/{id}/cancel` runs one transaction:
+   - set `runs.status='cancelled'` (terminal, as today);
+   - set every queued current attempt to `cancelled`;
+   - set `attempts.cancel_requested_at=now()` on every running attempt.
+2. Commit, then return immediately. The API does not wait for processes.
+3. Each worker slot polls every `NODE_CANCEL_POLL_SECONDS` (default 1):
+   - `runs.status` for its run;
+   - `attempts.cancel_requested_at` for its attempt;
+   - its own lease ownership (`lease_owner`, `lease_expires_at`).
+4. On cancel, the slot calls `terminate_process_group` and marks the attempt `cancelled` with
+   `failure_cause='cancelled'`. The run is already `cancelled`.
+5. If the slot lost its lease (stale sweep or another worker), it kills the child but does not
+   write a terminal status; the new owner/sweeper owns the row.
+
+### 2.8 Worst-case latency and failure modes
+
+| Event | Path | Worst-case latency |
+| --- | --- | --- |
+| Timeout | Slot deadline → `SIGTERM` → grace → `SIGKILL` | deadline + 5s grace + scheduling |
+| Cancel (polling) | API commit → next 1s poll → `SIGTERM` → grace → `SIGKILL` | ~1s + 5s grace + scheduling |
+| Cancel (LISTEN/NOTIFY) | API commit + `NOTIFY` → listener → `SIGTERM` → grace → `SIGKILL` | ~100ms + 5s grace |
+| Worker killed | `PR_SET_PDEATHSIG` kills runner/children | immediate on parent death |
+| API killed | Cancel state is either committed or not; worker acts on committed state | as above |
+| PostgreSQL down | Worker cannot read cancel; heartbeat fails; process may continue | degraded; see below |
+| Worker killed before PDEATHSIG is set | Small race window; stale lease sweep fails the node | lease TTL |
+
+`LISTEN/NOTIFY` is an optional Phase 2 optimization, not the baseline. Polling is simple, needs
+no dedicated connection, and survives missed notifications. If sub-second cancel is required,
+add `NOTIFY run_cancel, '<run_id>'` after commit and a listener that still falls back to the 1s
+poll. A missed notification is therefore only a latency regression, not a correctness bug.
+
+If PostgreSQL is unavailable, the worker cannot see a cancel or refresh its lease. The child may
+continue until the database returns; then the lease is stale and the node is failed. This is a
+degraded mode, not a silent success; operators should have their own server-side timeouts where
+possible.
+
+## 3. Data model (PostgreSQL)
+
+### 3.1 Reuse `Attempt` as the node execution unit
+
+`Attempt` already has everything a node execution needs: `run_id`, `node_id`,
+`attempt_number`, `status`, `log_path`, `read_only`, and per-attempt log files. Clear already
+creates a new attempt generation and marks old rows read-only. Reusing `Attempt` avoids a
+second queue table and keeps `/runs/{id}`, logs, XCom, and Clear compatible.
+
+`attempt_number` stays the **Clear generation**. Node retries use a separate `retry_index`, so a
+retry does not look like a Clear to the UI or to `attempts_match_run()`.
+
+### 3.2 Schema changes
+
+All changes are additive and nullable or defaulted. No table rebuild is required for `attempts`
+or `runs`.
+
+**`attempts` — new columns**
+
+| Column | Type | Null/default | Purpose |
+| --- | --- | --- | --- |
+| `lease_owner` | `VARCHAR(255)` | `NULL` | Worker identity holding the node lease |
+| `lease_expires_at` | `TIMESTAMPTZ` | `NULL` | Lease deadline; stale when `<= now()` |
+| `heartbeat_at` | `TIMESTAMPTZ` | `NULL` | Last heartbeat from the lease owner |
+| `retry_index` | `INTEGER` | `NOT NULL DEFAULT 0` | 0 for the first try, 1..N for retries |
+| `selected_edge` | `VARCHAR(16)` | `NULL` | `true`/`false` written by a branch node |
+| `failure_cause` | `VARCHAR(64)` | `NULL` | `operator_failed`, `timeout`, `cancelled`, `stale_lease`, ... |
+| `cancel_requested_at` | `TIMESTAMPTZ` | `NULL` | Set on running attempts during cancel/fail-fast |
+
+**`attempts` — new indexes**
+
+| Index | Columns | Purpose |
+| --- | --- | --- |
+| `ix_attempts_ready` | `(run_id, status, read_only)` | Ready and cap-count queries |
+| `ix_attempts_lease` | `(status, lease_expires_at)` | Stale-lease sweep |
+| `ix_attempts_owner` | `(lease_owner, status)` | One batched heartbeat update per worker |
+
+**`runs` — new columns**
+
+| Column | Type | Null/default | Purpose |
+| --- | --- | --- | --- |
+| `node_mode` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | Snapshot: this run uses the node executor |
+| `node_max_parallel` | `INTEGER` | `NULL` | Snapshot of the per-run cap at activation |
+| `last_progress_at` | `TIMESTAMPTZ` | `NULL` | Claim/completion heartbeat for the stall guard |
+
+Add `ix_runs_node_mode` on `(status, node_mode)` for run activation and the completion sweep.
+
+**`runtime_counters` — one row for the global cap**
+
+| Column | Type | Null/default | Purpose |
+| --- | --- | --- | --- |
+| `id` | `INTEGER` PK | always `1` | Single row |
+| `running_nodes` | `INTEGER` | `NOT NULL DEFAULT 0` | Approximate global running-node count |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Reconciliation timestamp |
+
+The counter is incremented atomically on claim and decremented on terminal transition. A sweep
+reconciles it to `COUNT(*)` of running attempts at startup and periodically, so a crashed worker
+cannot leak capacity forever.
+
+**Current attempt per node**
+
+A node can have several non-read-only rows: the failed original and one or more retries. The
+**current attempt** for `(run_id, node_id)` is the row with the highest
+`(attempt_number, retry_index)`. Readiness, cap counts, and finalization use current attempts
+only; superseded failed retries stay as history and must not fail a run that later succeeded.
+The `node_id IS NULL` placeholder attempt is infrastructure, not a graph node, and is ignored by
+readiness/finalization except when the run itself is terminalized.
+
+**New table `run_node_deps`**
+
+| Column | Type | Null/default | Purpose |
+| --- | --- | --- | --- |
+| `id` | `BIGSERIAL` PK | autoincrement | Row identity |
+| `run_id` | `BIGINT` FK `runs.id` | `NOT NULL` | Run snapshot |
+| `node_id` | `VARCHAR(255)` | `NOT NULL` | Child node |
+| `parent_node_id` | `VARCHAR(255)` | `NOT NULL` | Direct parent |
+| `edge_label` | `VARCHAR(16)` | `NULL` | `true`/`false` for branch parents |
+| `parent_is_branch` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | Readiness rule selector |
+| unique | `(run_id, node_id, parent_node_id)` | | One row per edge |
+| index | `(run_id, node_id)` | | Anti-join lookup |
+
+Rows are materialized once per run from `DagVersion.definition.edges` when the first attempts
+are created. Clear reuses them because the graph snapshot is immutable; only new attempts are
+created. A node with no parents has no rows and is a root.
+
+**`connection_slots` — relax the run-level uniqueness**
+
+Drop `uq_connection_slots_one_held_per_run`. `attempt_id` is already unique, so one attempt
+cannot hold two seats. Replace the dropped index with a non-unique `(run_id, state)` index for
+the sweeper. The per-connection limit itself is unchanged.
+
+### 3.3 Run mode snapshot
+
+`runs.node_mode` is set when the run is queued (formal/scheduled), from
+`NODE_LEVEL_CONCURRENCY` at that moment. `runs.node_max_parallel` snapshots
+`NODE_MAX_PARALLEL_PER_RUN` at activation. This makes a run's scheduling mode stable even if the
+environment changes mid-run, and lets old runs finish on the sequential path after a flag flip.
+
+Debug, try-run, and dry-run keep `node_mode=0` in Phase 1. They execute inside the API request
+and are short-lived; changing them adds no value to the first delivery.
+
+### 3.4 Node state machine
+
+The status values stay exactly the existing five. `ready` is **derived**, not stored, so there is
+no new mutable state to migrate or reconcile.
+
+```
+queued ──claim──> running ──success──> success
+   │                 │
+   │                 ├──failed──> failed (operator_failed | timeout | stale_lease)
+   │                 └──cancelled──> cancelled (cancel_requested)
+   ├──run cancel / fail-fast / branch prune──> cancelled
+   └──stale lease──> failed (cause=stale_lease)
+```
+
+Rules:
+
+- `queued → running` is a lease-guarded compare-and-set; exactly one worker wins.
+- `running → success|failed|cancelled` is also lease-guarded. A worker that lost its lease must
+  not write a terminal status.
+- `queued → cancelled` covers run cancel, fail-fast, and nodes on an unchosen branch edge.
+- There is no `running → queued` automatic transition for failure or staleness. A stale node is
+  failed; Clear creates a new attempt generation if the operator is retried. The one exception
+  is the explicit busy-seat release in §7.6, which returns an unstarted claim to `queued`
+  without recording a failure.
+- `read_only=1` rows never change, matching today's Clear history rule.
+
+Run status transitions stay `queued → running → success|failed|cancelled`. In node mode the
+finalizer performs the run transition; the existing bulk attempt sync in
+`lifecycle.transition_run()` must be bypassed so running siblings are not marked terminal while
+they are still executing (see §7.7).
+
+### 3.5 Ready node computation
+
+A node is ready when all of the following hold:
+
+1. Its run is `running` and `node_mode=1`.
+2. Its **current** attempt is `queued`, `read_only=0`.
+3. Every direct parent's **current** attempt is `success`.
+4. If the parent is a branch, the parent's `selected_edge` equals the dependency's
+   `edge_label`. A node whose only path is the unchosen edge is never ready and is pruned as soon
+   as the branch decision is persisted (§3.7).
+5. The run is not at its per-run cap, the worker has a free slot, and the global cap has room.
+
+The candidate query is a portable anti-join over current attempts:
+
+```sql
+WITH current_attempt AS (
+  SELECT a.*
+  FROM attempts a
+  WHERE a.read_only = 0
+    AND NOT EXISTS (
+      SELECT 1
+      FROM attempts newer
+      WHERE newer.run_id = a.run_id
+        AND newer.node_id = a.node_id
+        AND newer.read_only = 0
+        AND (newer.attempt_number > a.attempt_number
+          OR (newer.attempt_number = a.attempt_number
+              AND newer.retry_index > a.retry_index))
+    )
+)
+SELECT a.id
+FROM current_attempt a
+JOIN runs r ON r.id = a.run_id
+WHERE r.status = 'running'
+  AND r.node_mode = 1
+  AND a.status = 'queued'
+  AND a.node_id IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1
+    FROM run_node_deps d
+    WHERE d.run_id = a.run_id
+      AND d.node_id = a.node_id
+      AND NOT EXISTS (
+        SELECT 1
+        FROM current_attempt p
+        WHERE p.run_id = a.run_id
+          AND p.node_id = d.parent_node_id
+          AND p.status = 'success'
+          AND (d.parent_is_branch = 0 OR p.selected_edge = d.edge_label)
+      )
+  )
+ORDER BY a.id
+LIMIT 1;
+```
+
+`graph.reachable_node_ids()` remains the reference implementation for branch reachability and is
+used by the finalizer to decide which queued nodes to cancel. The SQL query and the reference
+function are kept in sync by the property test in §10.1.
+
+### 3.6 Idempotent claim
+
+The claim is one conditional update, not a read-then-write:
+
+```sql
+UPDATE attempts
+SET status = 'running',
+    lease_owner = :worker,
+    heartbeat_at = now(),
+    lease_expires_at = now() + make_interval(secs => :ttl)
+WHERE id = :attempt_id
+  AND status = 'queued'
+  AND read_only = 0
+  AND EXISTS (
+    SELECT 1 FROM runs
+    WHERE runs.id = attempts.run_id AND runs.status = 'running'
+  );
+```
+
+`rowcount = 1` means this worker owns the node. `rowcount = 0` means another worker won, the run
+was cancelled, or the attempt changed; the worker re-selects. The same transaction checks the
+per-run and global caps, so a cap cannot be exceeded by two workers claiming different nodes of
+the same run.
+
+### 3.7 Branch decisions
+
+The branch operator already returns `OperatorOutcome(selected_edge="true"|"false")`. In node
+mode that value is written to `attempts.selected_edge` in the same transaction that marks the
+branch attempt successful. Other workers read it from PostgreSQL; no in-memory `decisions` dict
+is shared.
+
+`selected_edge` is per attempt, so a Clear that re-runs the branch creates a new decision on the
+new attempt while the old read-only row keeps its history. The finalizer reads the current
+branch attempt for each branch node.
+
+As soon as the decision is persisted, the same transaction (or an immediate follow-up in the
+same claim) cancels queued current attempts on the unchosen edge. This keeps the run detail
+honest and prevents a stale `queued` node from looking runnable. The finalizer also prunes
+unreachable nodes as a safety net if a branch decision is written by an older code path.
+
+### 3.8 Run activation
+
+A node claim needs `runs.status='running'`, but in node mode no worker claims the whole run.
+Add one activation step before node claims:
+
+```
+activate_queued_node_run():
+  begin
+  select the oldest queued run where node_mode = 1
+    for update skip locked
+  CAS queued -> running (set started_at, worker_id = activating worker)
+  materialize one Attempt per graph node in topological order
+  materialize run_node_deps from the version definition
+  set last_progress_at = now()
+  commit
+```
+
+The CAS makes activation idempotent: two workers may race, one wins, the loser re-selects.
+Materialization is also idempotent: if a worker dies after the run became `running` but before
+attempts were created, the next activation/claim pass sees a running run with no node attempts
+and materializes them. The existing `node_id IS NULL` placeholder attempt is the row that lets
+`transition_run()` move `queued → running`; it is kept and terminalized by the finalizer.
+
+`claim_next_job()` must filter `Run.node_mode.is_(False)`, so the legacy executor never picks a
+node-mode run and runs it sequentially. Symmetrically, activation only selects `node_mode=1`
+runs. While old runs drain, the worker keeps a legacy lane (the main loop, or one reserved slot)
+that calls `claim_next_job()` for `node_mode=0` runs.
+
+### 3.9 Run finalization
+
+Every terminal node transition, and a completion sweep on each poll, calls
+`finalize_run_if_done(run_id)`:
+
+1. Open a short transaction and `SELECT ... FROM runs WHERE id=:id FOR UPDATE`.
+2. If the run is not `running`, return. (A cancelled run is already terminal; the cancel path
+   owns its attempts.)
+3. Load current attempts (`node_id IS NOT NULL`) and branch decisions; compute the reachable
+   node set with `reachable_node_ids()`.
+4. Decide:
+   - any reachable current attempt `failed` → run `failed`;
+   - all reachable current attempts `success` → run `success`;
+   - no running attempts, no ready queued attempts, and some reachable queued attempts remain,
+     **and** `last_progress_at` is older than `NODE_RUN_STALL_SECONDS` → run `failed` with
+     `cause=no_ready_nodes` (stall guard). The age check prevents a just-activated run from
+     being failed before its first node is claimed;
+   - otherwise return and wait for more nodes.
+5. Cancel unreachable queued attempts (`queued → cancelled`), leave running attempts alone.
+6. Compare-and-set the run status (`UPDATE runs ... WHERE id=:id AND status='running'`); if
+   `rowcount=0`, another finalizer won and this call is a no-op.
+7. Move the `node_id IS NULL` placeholder attempt to the run's terminal status (or mark it
+   read-only) so `attempts_match_run()` and old UI code do not see a queued orphan.
+8. Append the existing `execute` audit row with the attempt ids, and remove the run directory
+   only after the run is terminal.
+
+The compare-and-set makes the last-node race safe: several workers can finish the last nodes at
+the same time, but only one finalizer moves the run.
+
+A **completion sweep** in `poll_once()` finds `node_mode=1` runs with no running attempts and
+finalizes them. This covers a finalizer crash without requiring a coordinator lease.
+
+## 4. Concurrency control
+
+### 4.1 Caps and settings
+
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `NODE_LEVEL_CONCURRENCY` | `0` | 0/1 | Feature flag; `1` enables node mode for new runs |
+| `NODE_MAX_PARALLEL_PER_RUN` | `4` | 1–64 | Maximum running nodes in one run |
+| `WORKER_NODE_SLOTS` | `4` | 1–64 | Execution slots in one worker process |
+| `NODE_MAX_PARALLEL_GLOBAL` | `16` | 1–1024 | Maximum running nodes across all runs |
+| `NODE_LEASE_TTL_SECONDS` | `60` | 5–3600 | Lease lifetime; must exceed the heartbeat interval |
+| `NODE_HEARTBEAT_INTERVAL_SECONDS` | `5` | 1–300 | Lease refresh interval |
+| `NODE_CANCEL_POLL_SECONDS` | `1` | 0.1–10 | Cancel/lease watcher poll interval |
+| `OPERATOR_KILL_GRACE_SECONDS` | `5` | 0–60 | `SIGTERM` → `SIGKILL` grace period |
+| `NODE_DEFAULT_MAX_RETRIES` | `0` | 0–5 | Fallback node retry count when the node sets none |
+| `NODE_RUN_STALL_SECONDS` | `300` | 30–86400 | No-progress guard for a run with no running nodes |
+
+Startup validation rejects `heartbeat >= lease`, `per_run > global`, and values outside their
+ranges. `WORKER_NODE_SLOTS` is ignored when the flag is off.
+
+Defaults are starting points, not targets: 4 nodes per run keeps one wide DAG from consuming the
+whole global pool; 4 slots per worker matches the number of child process groups a single
+process can monitor comfortably; 16 global equals 4 workers × 4 slots as a safety valve. Tune
+with the metrics in §4.4.
+
+### 4.2 Enforcement
+
+- **Per run:** inside the claim transaction, hold the run row lock and count `attempts` with
+  `status='running'` for the run; refuse the claim when the count is at
+  `runs.node_max_parallel`.
+- **Per worker:** the worker has exactly `WORKER_NODE_SLOTS` slot threads; a slot only claims
+  when it is free. This is a local invariant, not a database one.
+- **Global:** atomically increment `runtime_counters.running_nodes` only when it is below
+  `NODE_MAX_PARALLEL_GLOBAL`; decrement on terminal transition. Reconcile periodically.
+
+Caps are upper bounds, not reservations. Claims pick the oldest ready attempt
+(`ORDER BY attempts.id`) to avoid starvation. There is no priority, fair-share, or pool concept
+in Phase 1.
+
+### 4.3 Worker loop
+
+`worker.py` keeps one maintenance loop and adds a fixed-size executor:
+
+```
+main loop:
+  init_db()
+  tick_schedules()
+  activate_queued_node_run()    # queued -> running + materialize attempts/deps
+  recover_stale_nodes()
+  recover_stale_runs()          # skips node_mode=1 runs
+  reconcile_runtime_counter()
+  sweep_idle_run_directories()
+  finalize_completed_runs()     # completion sweep
+  sweep_retention()             # at most hourly, as today
+
+slot loop (N = WORKER_NODE_SLOTS):
+  attempt_id = claim_next_ready_node(worker_id)
+  if attempt_id is None: sleep(poll_interval); continue
+  execute_claimed_node(attempt_id)   # one child process group
+
+legacy lane (while old runs drain):
+  run_id = claim_next_job()          # filters node_mode=0
+  if run_id is not None: execute_claimed_run(run_id)
+```
+
+`execute_claimed_run()` stays for `node_mode=0` runs and for debug/try/dry. The worker can run
+both paths while old runs drain. `activate_queued_node_run()` only needs to run when the flag is
+on; with the flag off the worker loop is exactly today's loop.
+
+### 4.4 Non-goals
+
+- Airflow-style pools, priority weights, and queue fairness.
+- Cross-run priority or SLA scheduling.
+- A separate Celery/Redis queue or broker.
+- Dynamic DAG mutation during a run.
+- Per-node resource classes (CPU/memory reservations).
+- Exactly-once external side effects.
+- SQLite support; it is removed in the prerequisite (§9.4).
+
+## 5. Failure semantics
+
+### 5.1 Fail-fast (default)
+
+When a node fails (operator failure or timeout) and has no retries left:
+
+1. In one short transaction, mark the node `failed` with `failure_cause='operator_failed'` or
+   `failure_cause='timeout'`.
+2. Move the run to `failed` with the existing audit detail (`cause`, `node_id`).
+3. Set every queued **current** attempt of the run to `cancelled`.
+4. Set `cancel_requested_at` on every running sibling. Their slot watcher sees the run is no
+   longer running and performs `terminate_process_group`; their completion compare-and-set then
+   writes `cancelled` and discards any success.
+5. Terminalize the `node_id IS NULL` placeholder attempt with the run.
+6. Do not claim any more nodes for the run.
+
+The failed node remains `failed`; siblings that were already running end `cancelled`, not
+`failed`. This preserves the current UI semantics (`_cancel_ids(later)` on failure) while making
+the stop asynchronous and hard.
+
+### 5.2 Timeout
+
+See §2.6. Timeout is a failure: attempt `failed`, `failure_cause='timeout'`, then fail-fast. It
+does not consume `max_retries` in Phase 1.
+
+### 5.3 Cancel
+
+See §2.7. The run is `cancelled` immediately; running nodes are killed by their worker; the
+attempt ends `cancelled` with `failure_cause='cancelled'`. A cancel is not a failure, so it does
+not trigger fail-fast logic; the run is already terminal.
+
+### 5.4 Node retries
+
+`max_retries` is read from the node config, falling back to `NODE_DEFAULT_MAX_RETRIES`. It is
+capped at 5. A retry:
+
+- applies only to a retryable operator failure (`OperatorOutcome.status == "failed"`), not to
+  timeout, cancel, stale lease, graph/template/config validation errors, or a refused operator
+  (deterministic errors);
+- creates a new `Attempt` row with the same `attempt_number`, `retry_index + 1`, `status=queued`,
+  and its own log file; the failed row stays as history;
+- is immediate (no backoff) in Phase 1.
+
+When retries are exhausted, fail-fast runs. Retry rows are visible in the run detail; the UI
+prefers the highest `(attempt_number, retry_index)` for the node.
+
+### 5.5 Continue-on-failure (future, non-goal)
+
+A later node-level or DAG-level `continue_on_failure` flag may let a failed node fail only its
+downstream subtree and let independent branches finish. Phase 1 deliberately keeps fail-fast:
+it is the current behaviour, it is simpler, and it avoids leaving a run in a partially successful
+state that the UI cannot explain.
+
+### 5.6 Interaction with Clear
+
+Clear remains terminal-only and unchanged:
+
+- old attempts become `read_only=1`;
+- a new attempt generation is appended for the selected nodes;
+- `retry_index` resets to 0 for the new generation;
+- branch decisions on re-run branch nodes are new attempt rows, so downstream readiness uses the
+  new decision;
+- `run_node_deps` is reused (the graph snapshot is immutable);
+- the run returns to `queued` and is claimed again, in the same `node_mode` snapshot.
+
+Clear does not automatically retry stale, timed-out, or failed nodes; the caller still selects
+them.
+
+## 6. Heartbeat and lease
+
+### 6.1 Per-node lease
+
+Each running attempt carries `lease_owner`, `heartbeat_at`, and `lease_expires_at`. A single
+heartbeat thread per worker process refreshes all of its leases every
+`NODE_HEARTBEAT_INTERVAL_SECONDS`:
+
+```sql
+UPDATE attempts
+SET heartbeat_at = now(),
+    lease_expires_at = now() + make_interval(secs => :ttl)
+WHERE lease_owner = :worker
+  AND status = 'running'
+  AND read_only = 0;
+```
+
+One thread per worker, not one thread per node, keeps the thread count bounded by
+`WORKER_NODE_SLOTS`. A long operator does not need to cooperate; the heartbeat is independent.
+The slot also checks its own lease every cancel poll; if it is no longer the owner, it kills the
+child and discards the result.
+
+### 6.2 Stale detection
+
+A lease is stale when `lease_expires_at <= now()`, using the **database clock**. This avoids
+multi-host skew between workers; the application clock is only used for log timestamps.
+
+`recover_stale_nodes()` runs at startup and on every poll:
+
+1. Select running attempts whose lease has expired (`FOR UPDATE SKIP LOCKED`).
+2. If the run is already terminal (`cancelled` or `failed`), compare-and-set the attempt to
+   `cancelled`.
+3. Otherwise compare-and-set it to `failed` with `failure_cause='stale_lease'`, clear the lease,
+   and append a `node_stale_failed` audit row (worker id, last heartbeat, lease expiry).
+4. Run fail-fast for that run.
+5. Decrement the global counter for the terminalized running attempt.
+
+This preserves today's rule: a stale execution is **failed**, not automatically requeued. The
+operator may have had side effects, and the system cannot know whether it is safe to repeat.
+An opt-in `requeue_on_stale` per node is left for a later phase and limited to idempotent
+operators.
+
+### 6.3 Recovery
+
+- A worker crash stops its heartbeat; leases expire after the TTL; any worker (or the restarted
+  worker) sweeps them.
+- A finalizer crash is covered by the completion sweep: a run with no running attempts and all
+  reachable attempts terminal is finalized on the next poll.
+- A run with no running attempts, queued nodes, and no progress for
+  `NODE_RUN_STALL_SECONDS` is failed with `cause=no_ready_nodes` instead of hanging forever.
+- `recover_stale_runs()` must skip `node_mode=1` runs. Their `runs.heartbeat_at` is not refreshed
+  in node mode; using it would fail a healthy parallel run after 60 seconds.
+- `runtime_counters.running_nodes` is reconciled to the real count at startup and periodically;
+  a crash cannot leak global capacity permanently.
+
+### 6.4 Lost lease
+
+Before writing any terminal status, a worker performs:
+
+```sql
+UPDATE attempts
+SET status = :target,
+    lease_owner = NULL,
+    lease_expires_at = NULL,
+    failure_cause = :cause
+WHERE id = :attempt_id
+  AND status = 'running'
+  AND lease_owner = :worker
+  AND read_only = 0;
+```
+
+`rowcount = 0` means the lease was lost (stale sweep, cancel, or another worker). The worker logs
+`lease lost`, discards the outcome, and must not touch the run. External side effects may
+already have happened; this is the at-most-once boundary and must be stated in operator docs.
+
+### 6.5 Cancel run
+
+`POST /runs/{id}/cancel` keeps its current contract: the run becomes `cancelled` in that
+request, queued work is cancelled immediately, and in-flight work is killed by the worker, not
+by the API.
+
+- The route uses a node-mode transition that sets the run to `cancelled`, marks queued attempts
+  `cancelled`, and sets `cancel_requested_at` on running attempts. It must not use the existing
+  bulk attempt sync that would mark running attempts terminal before they stop.
+- Each worker slot polls the run status and attempt flag every `NODE_CANCEL_POLL_SECONDS`,
+  performs `terminate_process_group`, and marks the attempt `cancelled`.
+- The API returns immediately; it does not wait for operators to die.
+- If the worker itself dies, `PR_SET_PDEATHSIG` kills the child; the stale-lease sweep fails or
+  cancels the attempt depending on the run status.
+
+## 7. Locks and transactions (PostgreSQL)
+
+### 7.1 Claim transaction shape
+
+The claim transaction must stay short and must not perform I/O beyond the database:
+
+1. `SELECT` one run with ready work, `FOR UPDATE OF r SKIP LOCKED`.
+2. `SELECT` one ready current attempt in that run, `FOR UPDATE OF a`.
+3. Re-check the per-run cap and readiness under the run lock.
+4. Atomically increment `runtime_counters.running_nodes` if below the global cap.
+5. Compare-and-set the attempt to `running` with the lease.
+6. Commit.
+
+Only after commit does the slot spawn the node runner, open the log, bind inputs, resolve
+credentials, and run the operator. The transaction target is under 10 ms; a long claim
+transaction would serialize workers and defeat the point of parallelism.
+
+The same rule applies to finalization: lock the run row, decide, compare-and-set, commit; remove
+the run directory after commit.
+
+### 7.2 `SKIP LOCKED` vs the single advisory lock
+
+Today every critical section takes one transaction-scoped PostgreSQL advisory lock
+(`0x746F726F`), so claim, trigger, heartbeat, clear, and retention never interleave. That is
+simple and correct, but it serializes every worker's claim behind one lock and is unnecessary
+once the design is PostgreSQL-only.
+
+Proposed for node claims:
+
+- Pick a run with ready work using `FOR UPDATE OF r SKIP LOCKED`. Workers do not wait for a run
+  another worker is activating/claiming; they move to the next run.
+- Hold the run row lock while counting running nodes and claiming one attempt. This serializes
+  only claims/finalization for that run, not the whole system.
+- Use an atomic `runtime_counters` update for the global cap, so there is no global lock on the
+  hot path.
+- Use a conditional update (CAS) on the attempt for idempotency.
+
+Trade-offs:
+
+| | Single advisory lock | Row locks + `SKIP LOCKED` + counter |
+| --- | --- | --- |
+| Correctness | Simple, global | Requires careful lock order and counter reconciliation |
+| Throughput | All claims serialized | Claims for different runs proceed concurrently |
+| Fairness | Global FIFO-ish | `SKIP LOCKED` can skip a hot run; oldest-id ordering |
+| Complexity | Low | Moderate: run lock, counter, retry on lost candidate |
+| SQLite | Works via `BEGIN IMMEDIATE` | Not applicable; PostgreSQL only |
+
+Recommendation: use row locks + `SKIP LOCKED` + counter. Keep the advisory lock for the
+non-node paths (trigger, Clear, retention) until they are separately refactored; do not take it
+in the node claim path. The N2 `db_lock_wait_exceeded` WARN remains useful for those paths and
+for any residual run-row waits.
+
+`SKIP LOCKED` caveat: if many workers repeatedly skip the same locked run, that run can be
+starved. Per-run caps and a short run-lock hold bound this. If starvation is observed, add a
+small random jitter or a retry queue; do not add priority in Phase 1.
+
+### 7.3 Global counter
+
+`runtime_counters` is a single row:
+
+```sql
+UPDATE runtime_counters
+SET running_nodes = running_nodes + 1,
+    updated_at = now()
+WHERE id = 1
+  AND running_nodes < :global_cap
+RETURNING running_nodes;
+```
+
+No row means the global cap is full. The increment is in the same transaction as the claim; a
+failed claim rolls it back. On every terminal transition (success/failed/cancelled/stale), the
+slot or sweeper decrements:
+
+```sql
+UPDATE runtime_counters
+SET running_nodes = GREATEST(running_nodes - 1, 0),
+    updated_at = now()
+WHERE id = 1;
+```
+
+Reconcile at startup and periodically:
+
+```sql
+UPDATE runtime_counters
+SET running_nodes = (
+  SELECT count(*) FROM attempts
+  WHERE status = 'running' AND read_only = 0
+),
+updated_at = now()
+WHERE id = 1;
+```
+
+The counter is an optimization for the cap check, not the source of truth for whether a node is
+running; the attempts table is.
+
+### 7.4 Lock ordering and nesting
+
+- Node claim: run row → attempt row → counter row (counter is an atomic update, not a held lock).
+- Finalizer/cancel: run row → attempt rows.
+- Never lock an attempt before its run in a path that can also lock another run; the run row is
+  the per-run mutex.
+- Never hold a transaction while reading logs, decrypting inputs, resolving connections, or
+  running an operator.
+- Do not call `immediate_transaction()` inside another `immediate_transaction()` in the node
+  path. Claim, completion, heartbeat, and finalization each own one short transaction.
+
+### 7.5 `LISTEN/NOTIFY` (optional)
+
+Baseline cancel uses a 1-second poll. If Lucas wants lower latency, add:
+
+- `NOTIFY run_cancel, '<run_id>'` in the cancel transaction after commit;
+- a dedicated listener connection per worker;
+- the listener signals the slot for that run;
+- the 1-second poll remains as a fallback for missed notifications and reconnects.
+
+`NOTIFY` is delivered after commit and is not durable; a worker that is disconnected misses it.
+The poll fallback is therefore mandatory. Do not use `NOTIFY` as the only cancel mechanism.
+
+### 7.6 Connection gate
+
+`connection_slots` currently enforces one held slot per run via
+`uq_connection_slots_one_held_per_run`. That is incompatible with two nodes of one run using a
+connection at the same time. Changes:
+
+- Drop the run-level unique index; `attempt_id` uniqueness remains.
+- `RunGate` becomes a per-attempt `NodeGate`: `try_take(attempt_id, target)` and
+  `give_back(attempt_id)` stay, but `close()` and `_sweep()` must filter by `attempt_id` and
+  `worker_id`, not `run_id`. Otherwise one node's cleanup deletes a sibling's held seat.
+- The per-connection limit (`max_concurrency`) is unchanged and remains the real protection.
+- Waiting logs and fairness (`polled_at`) are unchanged.
+- **Busy seats must not pin a slot.** Today `_pick()` does not return a node until a seat is
+  available. In node mode the claim happens first, so a claimed node can find its connection
+  busy. Phase 1 keeps the node `running` and logs `Waiting for connection`, which is simple but
+  occupies a slot. Phase 4 should release the claim (`running → queued`, clear the lease) when
+  the seat is busy, so another ready node can use the slot; a short `not_before`/poll marker
+  prevents a tight retry loop. Document whichever behaviour ships, because it changes the
+  effective parallelism of connection-heavy DAGs.
+
+### 7.7 Existing bulk attempt sync
+
+`lifecycle.transition_run()` currently updates attempts in `(running, queued)` to the run's
+terminal target. That is correct for one executor but wrong for node mode: it would mark running
+siblings `failed` while they are still executing. Node mode needs one of:
+
+- `transition_run(..., sync_attempts=False)` plus explicit per-attempt updates, or
+- a dedicated `finish_node_mode_run()` in the finalizer.
+
+The sequential path keeps the existing bulk sync unchanged. Node mode must also terminalize the
+`node_id IS NULL` placeholder attempt explicitly; otherwise `attempts_match_run()` sees a queued
+orphan and the admin `POST /runs/{id}/complete` route can leave the run in an inconsistent state.
+That route should either be refused for `node_mode=1` runs or route through the finalizer.
+
+### 7.8 Cross-node state that must move
+
+These are easy to miss and are prerequisites for correctness:
+
+| State | Today | Node mode |
+| --- | --- | --- |
+| XCom | Loaded once per run, kept in memory | Reload `load_run_xcom(run_id)` per node before rendering templates |
+| Input scope | One `open_scope()` per run, temp dir removed at end | One `open_scope()` per node; remove the run directory only at finalization |
+| Log redaction | Global `_REDACT` union across threads | Thread-local (or explicit) redaction scope, so one node's secret does not redact another node's log |
+| Run directory | Removed in `execute_claimed_run()` `finally` | Removed only after the run is terminal and no sibling is running |
+| Connection gate | `RunGate` closes by run | `NodeGate` closes by attempt |
+| Cancel watch | One per run | One per running node, same class, plus the slot's process-group kill |
+| Heartbeat | One per run | One per worker, batched over its leases |
+
+## 8. API and UI
+
+### 8.1 `GET /runs/{id}`
+
+Additive fields only; existing clients ignore them.
+
+Run level:
+
+- `node_mode: boolean`
+- `node_max_parallel: number | null`
+- `running_nodes: number`
+- `ready_nodes: number`
+
+Attempt level:
+
+- `retry_index: number`
+- `ready: boolean`
+- `selected_edge: "true" | "false" | null`
+- `failure_cause: string | null`
+- `lease_expires_at: string | null`
+
+Do not expose `lease_owner`; worker identity stays internal. `log_path`, `started_at`,
+`finished_at`, and `connection_wait` keep their current shape.
+
+### 8.2 Node status display
+
+The run-detail diagram already paints one attempt per node via
+`frontend/lib/attemptStatus.ts::nodeAttemptStatus()`. Several nodes can now be blue `running` at
+once. Add:
+
+- a header count, for example `Running 3 / 4`;
+- a subtle `Ready` tag for queued-but-ready nodes (driven by the `ready` field), without adding a
+  new status enum;
+- `retry_index` as a tiebreaker in `preferAttempt()` so a retry row is shown over the failed
+  original;
+- a `Timed out` / `Cancelled` label driven by `failure_cause`, not a new attempt status.
+
+No new run status, no new attempt status.
+
+### 8.3 Cancel and Clear
+
+- **Cancel:** same route, same button, same terminal result. The request returns immediately;
+  the UI may show `Stopping N running nodes` while the run detail polls. The worker kills the
+  processes; the API never does.
+- **Clear:** same route and confirmation text; still refused while `queued` or `running`. In node
+  mode it creates the new attempt generation and reuses `run_node_deps`. The UI is unchanged.
+- **Run list:** unchanged; it shows the run status, not node counts.
+
+### 8.4 Logs and XCom
+
+Per-attempt logs and `GET /runs/{id}/xcom` keep their current contracts. A retry creates another
+attempt row and log file; the UI's attempt picker shows `retry_index`. Cross-worker XCom works
+because the downstream node reloads from `attempt_xcom` instead of relying on an in-memory dict.
+
+### 8.5 Debug, try-run, dry-run
+
+Phase 1 keeps these on the sequential path. They execute inside the API request, return
+synchronously, and do not benefit from worker slots. Their payloads gain the same additive
+fields (`node_mode=false`, `retry_index=0`) but no behaviour change.
+
+## 9. Migration and compatibility
+
+### 9.1 Feature flag
+
+- `NODE_LEVEL_CONCURRENCY=0` (default): exact current behaviour. `claim_next_job()` and
+  `execute_claimed_run()` are unchanged.
+- `NODE_LEVEL_CONCURRENCY=1`: new formal/scheduled runs get `node_mode=1`; the worker uses slot
+  claims for those runs. Runs already in flight with `node_mode=0` finish sequentially.
+- The flag is read when a run is queued; it is not re-read for an in-flight run. To stop new
+  node-mode work, set the flag to 0 and restart workers; in-flight node-mode runs continue until
+  they finish or are cancelled.
+- Debug/try/dry stay `node_mode=0` regardless of the flag in Phase 1.
+
+### 9.2 Schema migration
+
+`init_db()` already runs `Base.metadata.create_all()` and an idempotent, inspector-based
+`_migrate_schema()` inside one startup transaction. For PostgreSQL:
+
+- `attempts` columns and indexes from §3.2;
+- `runs.node_mode`, `runs.node_max_parallel`, `runs.last_progress_at`, `ix_runs_node_mode`;
+- `runtime_counters` seeded with `id=1, running_nodes=0` if missing;
+- `run_node_deps` (created by `create_all`);
+- drop `uq_connection_slots_one_held_per_run` and add `ix_connection_slots_run_state`.
+
+No existing row is rewritten; new columns are nullable or defaulted. A second start is a no-op.
+`run_node_deps` is materialized lazily when a run first creates attempts. Old terminal runs do
+not need it. If a `node_mode=1` run somehow has no dependency rows, the claim path materializes
+them from the version definition before the first claim.
+
+### 9.3 In-flight runs and old databases
+
+- Old runs have `node_mode=false` and keep the sequential executor. The worker runs both code
+  paths while old runs drain.
+- The schema changes are additive; a downgrade is safe because old code ignores the new columns,
+  table, and counter. The dropped unique index only enforced an invariant that sequential
+  execution already provided, so old code remains correct with the index absent.
+- PostgreSQL is the only supported database after the prerequisite; there is no SQLite upgrade
+  path to design.
+
+### 9.4 Prerequisite: remove SQLite (separate implementation)
+
+This is **not** part of this docs-only PR. It is a prerequisite implementation before any
+node-level code:
+
+- remove SQLite branches from `backend/app/database.py` (`_sqlite_transaction`,
+  `BEGIN IMMEDIATE`, SQLite triggers, the SQLite startup transaction);
+- remove SQLite-specific branches from `backend/app/services/cancel_watch.py`,
+  `backend/app/services/sql_driver.py`, `sql_execute`, `sql_export`, and the operator tests;
+- remove the SQLite test fixture and dual-dialect parameterization from
+  `backend/tests/conftest.py`; keep one PostgreSQL suite;
+- collapse the CI `backend` (SQLite) and `backend-postgres` jobs into one PostgreSQL backend
+  job; keep `frontend` and `e2e`;
+- make PostgreSQL the default in `docker-compose.yml`; remove the SQLite data volume and
+  SQLite-specific environment/docs;
+- update `docs/ARCHITECTURE-LOCK.md`, `README.md`, `README.zh-Hant.md`, and `.env.example` to say
+  PostgreSQL only;
+- keep `docker-compose.live-sql.yml` for external SQL operator tests, not for the metadata DB.
+
+Until this lands, the current four CI jobs remain. Node-level PRs must not add new SQLite code
+or tests.
+
+### 9.5 Rollout
+
+1. Land the SQLite-removal prerequisite; confirm the PostgreSQL-only suite and compose are
+   green.
+2. Merge this ADR with the flag off; no behaviour change.
+3. Land schema/readiness (Phase 2) with the flag off.
+4. Enable node mode on staging with `WORKER_NODE_SLOTS=2`,
+   `NODE_MAX_PARALLEL_PER_RUN=2`, `NODE_MAX_PARALLEL_GLOBAL=4`; run a wide DAG, a timeout test,
+   and a cancel test.
+5. Enable in production with conservative caps; raise caps only after claim latency, lock waits,
+   timeout/cancel latency, and run wall-clock metrics look healthy.
+6. Keep the sequential executor for `node_mode=0` runs until they drain, then remove it in a
+   later cleanup PR.
+
+## 10. Test strategy (PostgreSQL only)
+
+After the prerequisite, CI has one PostgreSQL backend job, plus `frontend` and `e2e`. New tests
+must not add a SQLite path.
+
+| Area | Test |
+| --- | --- |
+| Readiness | Property test: seeded random DAGs and branch decisions; compare the SQL anti-join with `reachable_node_ids()` and a reference topological model |
+| Claim race | N workers claim the same ready node; exactly one wins; no duplicate execution |
+| Per-run cap | Many ready nodes, cap 4; never more than 4 `running` attempts for the run under race |
+| Per-worker slots | A worker with 2 slots never runs 3 node runners at once; a long node does not block the other slot |
+| Global cap | Several runs claim concurrently; `runtime_counters` and the real running count never exceed the cap |
+| Counter recovery | Kill a worker mid-node; reconcile restores the correct count; capacity is not leaked |
+| Idempotency | Duplicate claim after success/failure is a no-op; retry creates a new row, not a status reset |
+| Timeout | A node that ignores `SIGTERM` is `SIGKILL`ed after grace; attempt `failed` cause `timeout`; run fails fast |
+| Process tree kill | `bash -c 'sleep 100 & wait'` and a nested child are all gone after timeout/cancel |
+| Cancel | Cancel with several running nodes; run `cancelled`, queued `cancelled`, running killed, attempt `cancelled`; no success after cancel |
+| Cancel latency | Assert the group receives `SIGTERM` within the poll interval plus a margin, and is dead within grace |
+| Worker death | Kill the worker; `PR_SET_PDEATHSIG` kills the runner and children; stale sweep fails the node |
+| Stale lease | Age `lease_expires_at`; sweep marks the node failed and the run fails fast; a live heartbeat prevents it |
+| Lost lease | A worker that lost its lease cannot write success; its result is discarded |
+| Fail-fast | One node fails while siblings run; siblings stop/cancel; no new claims; run `failed` |
+| Retry | `max_retries=2` gives two retries then fail-fast; deterministic errors and timeouts do not retry |
+| Branch | Only the selected edge runs; the other branch is cancelled; decisions persist across workers |
+| XCom | Upstream on worker A, downstream on worker B reads the value |
+| Connection gate | Two nodes of one run use the same connection up to `max_concurrency`; no run-level uniqueness error |
+| Migration | PostgreSQL fixture upgrades in place; old run executes sequentially; second `init_db` is a no-op |
+| API/UI | Run detail shows several running nodes; cancel/clear semantics; Playwright parallel DAG |
+
+### 10.1 Property test for readiness
+
+Use a seeded `random.Random` (no new dependency) or `hypothesis` if the project approves it.
+Generate DAGs with 1–30 nodes, a mix of roots, joins, and branch nodes with exactly `true` and
+`false` outgoing edges. For each generated DAG and decision set, assert:
+
+- a node is ready only when every parent's current attempt is successful and the branch label
+  matches;
+- no node on an unchosen branch is ever ready;
+- a root is ready at the start;
+- the SQL query and `reachable_node_ids()` agree on the reachable set;
+- no node can be claimed twice.
+
+### 10.2 Race and kill tests
+
+- Use real threads and separate database sessions for claim/cap races.
+- Use a slow bash node (`sleep`) and a slow SQL node (`pg_sleep`) to cover timeout and cancel.
+- Use a node that traps `SIGTERM` to prove the `SIGKILL` fallback.
+- Use a nested process tree to prove `killpg` reaches descendants.
+- Kill the worker process in a test and assert the child group is gone (PDEATHSIG), then run the
+  stale sweep.
+
+### 10.3 End-to-end
+
+A Playwright DAG with two independent `timedelta`/`bash` nodes:
+
+1. Trigger the run; both nodes show `running` at the same time.
+2. The header shows `Running 2 / 4`.
+3. Cancel; both stop and the run shows `cancelled`.
+4. A failing node with a running sibling shows fail-fast: sibling cancelled, run failed.
+5. A node with a short timeout shows `Timed out`, and the run fails fast.
+
+## 11. Phased delivery plan
+
+Each phase is one reviewable PR. Every phase ships with the flag off until the rollout phase; no
+phase requires a big-bang cutover.
+
+| Phase | PR scope | Estimate | Exit criteria |
+| --- | --- | --- | --- |
+| 0 | Prerequisite: remove SQLite; PostgreSQL-only code, tests, CI, compose, docs | 3–5 days | One PostgreSQL backend suite green; compose/docs say PostgreSQL only |
+| 1 | This ADR (docs only) | 1 day | Decision from Lucas; no code changed |
+| 2 | Schema and readiness foundation: columns/indexes, `run_node_deps`, `runtime_counters`, materialization, ready query, property tests; flag off | 3–4 days | PostgreSQL suite green; property test green; `init_db` idempotent |
+| 3 | Node runner process, timeout/kill flow, cancel channel, claim/lease, activation, finalizer; per-run cap fixed at 1 first | 7–9 days | `NODE_MAX_PARALLEL_PER_RUN=1` produces the same run results as the sequential executor; timeout/cancel/worker-death tests green |
+| 4 | Parallel caps, `SKIP LOCKED` claims, global counter, fail-fast, connection gate, XCom reload, redaction scope, run-directory lifecycle; race tests | 4–6 days | Caps never exceeded under race; cancel/fail-fast tests green; process-tree kill proven |
+| 5 | API/UI fields and counts, retries, env/docs, rollout runbook; enable in staging, then production | 3–4 days | E2E parallel DAG green; timeout/cancel latency and claim metrics reviewed; flag flipped |
+
+**Rough total:** 20–28 engineer-days (about 4–6 weeks) for one engineer, plus review and QA,
+including the SQLite-removal prerequisite. The largest risk is Phase 3 (process lifecycle,
+timeout, cancel, and finalizer correctness), so it is deliberately kept behind a flag and
+validated with `per-run=1` before Phase 4 turns on real parallelism.
+
+## Alternatives considered
+
+1. **Thread pool inside one run claim (run coordinator).** Keep `runs.worker_id`, claim a run,
+   and execute its ready nodes in a local thread pool. Simpler, no distributed claim, but the
+   worker still owns the whole run, cross-worker caps are coarse, and a crashed coordinator
+   loses the run. It also cannot kill SQL/HTTP operators without a child process. Rejected as the
+   final design; it is a possible stepping stone for Phase 3.
+2. **Separate `node_jobs` queue table.** More explicit, but duplicates `Attempt`, and Clear,
+   logs, XCom, and the run-detail UI all key off `Attempt`. Rejected.
+3. **Celery/Redis or another broker.** Adds infrastructure the project deliberately avoids.
+   Non-goal.
+4. **Stored `ready` status.** Adds a mutable state that must be recomputed on every parent
+   completion and can drift after a crash. Derived readiness plus `run_node_deps` is simpler and
+   testable. Rejected.
+5. **Per-node PostgreSQL advisory locks.** The claim is already a row-level compare-and-set;
+   per-node locks add contention without correctness. Per-run row locks are the natural
+   granularity.
+6. **Automatic stale requeue.** Tempting for throughput, but external operators are not
+   guaranteed idempotent. Rejected as the default; an opt-in per-node flag is left for later.
+7. **Keep SQLite and emulate `SKIP LOCKED`.** Lucas has ruled SQLite out; emulation would double
+   the claim/lease code and weaken timeout/cancel testing. Rejected.
+
+## Risks and open questions
+
+- **At-most-once side effects.** A crash after an operator acts but before success is committed
+  can leave an external effect without a recorded success. The design fails the node and the
+  run; it does not retry automatically. Operators that must be retried need an idempotency key
+  or an explicit `requeue_on_stale` opt-in in a later phase.
+- **Process-per-node overhead.** Short nodes pay fork/exec and IPC. Confirm acceptable for
+  `start`/`branch`; if not, a later optimization may run pure nodes in-process with a documented
+  weaker kill guarantee.
+- **`PR_SET_PDEATHSIG` is Linux-only.** The deployment is Linux containers; confirm no supported
+  non-Linux worker is planned.
+- **Cancel latency target.** The baseline is a 1-second poll plus 5-second grace. If Lucas wants
+  sub-second cancel, `LISTEN/NOTIFY` is the next step; it still needs the poll fallback.
+- **Global counter drift.** Reconciliation is periodic; a crash can temporarily over-count and
+  reduce throughput, not exceed the cap. Confirm the reconcile interval.
+- **Fairness.** Oldest-ready ordering can let a large backlog of one run delay another run's
+  ready nodes. Per-run caps bound this; a real fair-share scheduler is out of scope.
+- **UI polling.** Several running nodes do not change the polling contract, but the run-detail
+  payload grows. Keep the list endpoints on the summary payload; only `/runs/{id}` gains fields.
+- **Retry safety.** Default 0 retries; only operator failures retry. Confirm whether any
+  first-party operators (for example `timedelta`) should default to a higher value.
+- **Per-DAG flag.** This ADR proposes a global flag. If Lucas wants a per-DAG rollout, add
+  `Dag.node_concurrency_enabled` in Phase 2 instead of relying only on the environment.
+- **`start` node.** In node mode it is just a root that becomes ready immediately; no special
+  executor path is needed. Confirm that the existing "prefer start" ordering is not required
+  when multiple roots are ready.
+- **Admin complete route.** `POST /runs/{id}/complete` needs a node-mode policy: refuse, or route
+  through the finalizer. Do not let it mark a run terminal while child processes are alive.
+
+## References
+
+- `docs/ARCHITECTURE-LOCK.md` — current run lifecycle, claim, concurrency, and worker rules.
+- `backend/app/worker.py` — poll loop and maintenance.
+- `backend/app/services/job_claim.py` — run-level claim.
+- `backend/app/services/execution.py` — sequential node loop, `_pick`, `_finish`.
+- `backend/app/services/heartbeat.py` — run heartbeat and stale recovery.
+- `backend/app/services/lifecycle.py` — status transitions and bulk attempt sync.
+- `backend/app/models/attempt.py`, `backend/app/models/run.py` — current schema.
+- `backend/app/models/connection_slot.py` — one-held-slot-per-run index.
+- `backend/app/services/connection_gate.py` — connection seats and waiting.
+- `backend/app/services/cancel_watch.py` — current best-effort cancel watch.
+- `backend/app/services/operators/process_group.py` — existing process-group wait/kill.
+- `backend/app/services/run_inputs.py` — `open_scope` input binding.
+- `backend/app/services/logs.py` — global redaction scope.
+- `backend/app/database.py` — `immediate_transaction` and the PostgreSQL advisory lock.
+- `backend/app/services/serialization.py` — run/attempt payloads.
+- `frontend/lib/attemptStatus.ts`, `frontend/components/RunDetailView.tsx` — node status display.
+- `backend/tests/test_claim_concurrency.py`, `backend/tests/test_heartbeat.py` — existing race and
+  stale tests.
+- `.github/workflows/ci.yml` — the current four CI jobs.
