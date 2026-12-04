@@ -1293,9 +1293,9 @@ that removes SQLite deletes the SQLite job and the dual-dialect path entirely.
    timeout/cancel latency, and run wall-clock metrics look healthy.
 6. Keep the sequential executor for `node_mode=0` runs until they drain, then remove it in a
    later cleanup PR.
-7. Before go-live, provision the primary plus synchronous standby(s) from §9.6. For later
-   application upgrades, use the planned switchover procedure in §9.6 instead of upgrading the
-   live primary in place.
+7. Before go-live, provision the primary plus asynchronous standby (two databases) from §9.6.
+   For later application upgrades, use the planned switchover procedure in §9.6 instead of
+   upgrading the live primary in place.
 
 ### 9.6 Multi-site deployment (active-passive DR)
 
@@ -1305,33 +1305,39 @@ the standby does not accept writes (it may serve read-only traffic or stay idle)
 standby do not claim nodes; only the primary site's workers claim. Put the site in `worker_id`
 (for example `site-a:host:pid`) so leases and drains are observable.
 
-**Synchronous replication, RPO=0.** Use synchronous commit: a write is acknowledged only after a
-standby confirms it, so RPO is zero. The trade-off is that a standby failure blocks writes. Two
-options are acceptable:
+**Asynchronous replication, RPO of seconds.** Use async streaming replication: a write is
+acknowledged by the primary without waiting for the standby. Normal lag is seconds — typically
+under 1 second in-region, 1–5 seconds cross-region, and larger under heavy write load; there is
+no hard upper bound. An unplanned site death loses the last transactions that had not reached the
+standby; Lucas accepts this because site failure is a rare event. This is the main reason for
+choosing async: a standby failure does not block writes. Alert on replication interruption and
+restore it quickly.
 
-- **Recommended where a second standby is affordable: two standbys +**
-  `synchronous_standby_names='ANY 1 (site_b, site_c)'` (for example a third PostgreSQL instance,
-  or a second standby in the DR site). One standby may fail while the other keeps the primary
-  writable, still at RPO=0.
-- **Single standby:** if it dies, writes block and alert. Do **not** silently downgrade to
-  asynchronous commit; blocking is the correct behaviour when RPO=0 is the requirement.
+Only **two databases** are required (one per site). No second standby or third database is
+needed. If RPO=0 is required later, switch to synchronous replication and accept that a standby
+failure will block writes.
 
 **Fencing is mandatory.** Before promoting a standby, fence the old primary (STONITH, power
 fence, or a quorum/witness decision that makes it read-only). Without fencing, a network
 partition can produce two primaries and duplicate execution — exactly the failure this design
 is trying to prevent.
 
-**Planned switchover for upgrades.** Do not upgrade the live primary in place:
+**Planned switchover for upgrades.** A planned switchover is zero-loss even with async
+replication, because it waits for catch-up. Do not upgrade the live primary in place:
 
-1. Confirm replication lag is zero (and that the synchronous standby is healthy).
-2. Stop writes on the old primary and fence it.
-3. Promote the standby to primary.
-4. Run the migration and deploy the new application version on the new primary.
-5. Point the application's `DATABASE_URL` / DNS / load balancer at the new primary, start the
+1. Stop writes on the old primary.
+2. Wait until the standby has replayed everything: `pg_last_wal_replay_lsn()` on the standby
+   equals the old primary's last flushed LSN.
+3. Fence the old primary.
+4. Promote the standby to primary.
+5. Run the migration and deploy the new application version on the new primary.
+6. Point the application's `DATABASE_URL` / DNS / load balancer at the new primary, start the
    workers, and verify `/health`.
-6. Rebuild/reattach the old site as a standby; optionally switch back in a later window.
+7. Rebuild/reattach the old site as a standby; optionally switch back in a later window.
 
-RTO is a manual, minutes-level operation. Automated failover orchestration is out of scope.
+The “wait for catch-up” step is only possible for a planned switchover; an unplanned death has
+no opportunity to wait. RTO is a manual, minutes-level operation. Automated failover
+orchestration is out of scope.
 
 **Unplanned site death.** New requests continue from the surviving site after the same
 confirm-and-promote sequence. A run that was executing on the dead site is **not** resumed
@@ -1340,7 +1346,7 @@ marks the node failed (and fail-fast fails the run). The operator uses Clear/ret
 selected nodes. Seamless resume would require durable node checkpoints plus idempotent operators;
 that remains a non-goal.
 
-**Migrations.** Run migrations only on the primary; synchronous replication carries them to the
+**Migrations.** Run migrations only on the primary; asynchronous replication carries them to the
 standby. Because the application has not shipped, a single-step schema change is acceptable — no
 expand/contract sequence is required — but a migration and a backup are still mandatory before
 applying it. Deploy the matching application version with the migration so the promoted primary
@@ -1483,11 +1489,12 @@ validated with `per-run=1` before Phase 4 turns on real parallelism.
   can leave an external effect without a recorded success. The design fails the node and the
   run; it does not retry automatically. Operators that must be retried need an idempotency key
   or an explicit `requeue_on_stale` opt-in in a later phase.
-- **Synchronous DR availability.** RPO=0 means every write waits for a standby. With a single
-  standby, losing it blocks writes until it returns or is replaced; that is deliberate, not an
-  error to hide by falling back to async. Use two standbys with `ANY 1` if write availability
-  through one standby failure is required. Fencing is mandatory; cross-site latency directly
-  adds to commit latency.
+- **Async DR data loss and duplicate side effects.** Async replication gives an RPO of seconds:
+  an unplanned failover can lose the last un-replicated transactions. A node that had committed
+  `success` may disappear and be re-run after recovery, causing duplicate external side effects.
+  This is an accepted risk for a rare site failure. A later phase can add operator idempotency
+  keys as mitigation; it is not Phase 1. Fencing remains mandatory, and replication lag must be
+  monitored and alerted.
 - **Process-per-executable-node overhead.** Each executable node pays fork/exec and IPC; control
   nodes are inline and pay none. Confirm the cost is acceptable for very short executable nodes
   (for example a one-statement SQL check); if not, a later optimization may batch or reuse a
