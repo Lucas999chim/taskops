@@ -1314,8 +1314,8 @@ validated with `per-run=1` before Phase 4 turns on real parallelism.
    final design; it is a possible stepping stone for Phase 3.
 2. **Separate `node_jobs` queue table.** More explicit, but duplicates `Attempt`, and Clear,
    logs, XCom, and the run-detail UI all key off `Attempt`. Rejected.
-3. **Celery/Redis or another broker.** Adds infrastructure the project deliberately avoids.
-   Non-goal.
+3. **CeleryExecutor / KubernetesExecutor.** Both are rejected for Phase 1; see the comparison
+   below.
 4. **Stored `ready` status.** Adds a mutable state that must be recomputed on every parent
    completion and can drift after a crash. Derived readiness plus `run_node_deps` is simpler and
    testable. Rejected.
@@ -1326,6 +1326,26 @@ validated with `per-run=1` before Phase 4 turns on real parallelism.
    guaranteed idempotent. Rejected as the default; an opt-in per-node flag is left for later.
 7. **Keep SQLite and emulate `SKIP LOCKED`.** Lucas has ruled SQLite out; emulation would double
    the claim/lease code and weaken timeout/cancel testing. Rejected.
+
+### CeleryExecutor / KubernetesExecutor: why not Phase 1, and when to revisit
+
+- **The database is already the queue.** PostgreSQL with `SKIP LOCKED` gives durable claims,
+  leases, and visibility in one place. Adding Celery/Redis creates two sources of truth for
+  "what is running", which invites inconsistent state and duplicate delivery during failover.
+- **Celery revoke is best-effort.** Revoking a long-running task is not a reliable way to kill a
+  process tree immediately; the worker must still cooperate. Visibility timeout and
+  `acks_late` would need separate tuning to avoid duplicate execution, and the timeout/cancel
+  guarantees in this ADR would become weaker, not stronger.
+- **Kubernetes isolation is excellent but expensive for short nodes.** A pod start is roughly
+  1–3 seconds before the operator begins, which is poor for `start`/`branch` or short SQL nodes,
+  and it adds a cluster, image registry, log/metrics pipeline, and scheduling layer to operate.
+- **Revisit when the product needs:** elastic scale across many machines, GPU or large-memory
+  isolation per node, execution of untrusted code, or per-task network policy. At that point
+  prefer KubernetesExecutor over CeleryExecutor: it gives stronger isolation and a cleaner
+  lifecycle for the same "one execution unit" model.
+- **Keep the door open:** the node runner sits behind an executor interface (`claim → execute →
+  finalize`). Phase 1 implements a local process-group executor; a Kubernetes executor can
+  replace it later without changing readiness, leases, or the run finalizer.
 
 ## Risks and open questions
 
