@@ -10,11 +10,13 @@
 ## Summary
 
 Today a worker claims one whole run and executes its nodes sequentially. This ADR proposes
-making the **node** the unit of scheduling: any worker may claim any *ready* node of any
-running run, execute it in its own process group, and release its slot. A run can execute
-several independent nodes at once, bounded by a per-run cap (default 4), a per-worker slot
-count (default 4), and a global cap (default 16). Run admission (`Dag.concurrency`) is
-unchanged.
+making the **node** the unit of scheduling. Nodes fall into two classes: **control nodes**
+(`start`, `branch`) are evaluated inline in microseconds with no child process, no slot, and no
+timeout; **executable nodes** (every operator task) run in their own process group, hold a slot,
+and can be timed out and killed. Any worker may claim any *ready* node of any running run. A run
+can execute several independent executable nodes at once, bounded by a per-run cap (default 4),
+a per-worker slot count (default 4), and a global cap (default 16). Run admission
+(`Dag.concurrency`) is unchanged.
 
 The change is gated by `NODE_LEVEL_CONCURRENCY=1`, default **off**. When off, the existing
 run-level claim and sequential executor remain the only path. When on, new runs snapshot
@@ -103,12 +105,15 @@ path. See §9.4.
 Adopt **node-level scheduling** behind a feature flag:
 
 1. An `Attempt` row is the unit of claim and the holder of a per-node lease.
-2. A worker process runs `WORKER_NODE_SLOTS` slot threads (default 4). Each slot claims one ready
-   node, spawns a **node runner child process** in its own session/process group, monitors it,
-   and writes the terminal status with a lease-guarded compare-and-set.
+2. A worker process runs `WORKER_NODE_SLOTS` executable slot threads (default 4) plus a control
+   lane. Each slot claims one ready **executable** node, spawns a **node runner child process**
+   in its own session/process group, monitors it, and writes the terminal status with a
+   lease-guarded compare-and-set. **Control nodes** are claimed and evaluated inline by the
+   control lane in a short transaction; they never spawn a child, never take a slot, and have no
+   timeout or kill path.
 3. The node runner executes the operator and any operator subprocesses inside its process group.
    Timeout and cancel kill the whole group with `SIGTERM` → grace (2s cancel / 5s timeout) →
-   `SIGKILL`.
+   `SIGKILL`. Control nodes only write a status/edge; there is no process to kill.
 4. The API never kills a worker process. Cancel writes `runs.status='cancelled'` and
    `attempts.cancel_requested_at`; the worker slot polls every 200 ms by default (optionally
    woken by `LISTEN/NOTIFY`) and performs the kill.
@@ -130,14 +135,14 @@ Adopt **node-level scheduling** behind a feature flag:
 | Area | Current (run-level claim) | Target (node-level claim) |
 | --- | --- | --- |
 | Unit of work | One run | One ready node |
-| Execution unit | Worker thread, some operators in subprocess groups | One child process group per node |
-| Worker occupancy | Whole run | One slot + one child group per node |
+| Execution unit | Worker thread, some operators in subprocess groups | Control nodes inline; executable nodes in a child process group |
+| Worker occupancy | Whole run | One slot + one child group per executable node; control nodes inline |
 | Parallelism inside a run | None | Up to `NODE_MAX_PARALLEL_PER_RUN` |
 | Run ownership | `runs.worker_id` + `runs.heartbeat_at` | Per-node `lease_owner` + lease expiry |
 | Readiness | In-memory `_pick()` over attempts | SQL anti-join over `run_node_deps` |
 | Branch decisions | In-memory `decisions` dict | Persisted `attempts.selected_edge` |
 | Stale handling | Whole run failed | Node failed, then run fails fast |
-| Timeout | Best-effort, no guaranteed tree kill | Opt-in deadline; `SIGTERM` → 5s grace → `SIGKILL` to `-pgid` |
+| Timeout | Best-effort, no guaranteed tree kill | Executable nodes only: opt-in deadline; `SIGTERM` → 5s grace → `SIGKILL` to `-pgid` |
 | Cancel | Best-effort `CancelWatch` | DB flag + worker watcher + group kill |
 | Connection slots | One held slot per run | One held slot per attempt |
 | Retry | Clear only | Optional per-node `max_retries`, then fail-fast |
@@ -173,31 +178,47 @@ Adopt **node-level scheduling** behind a feature flag:
 - The PostgreSQL-only prerequisite is a real migration project; node-level work must not start
   until it lands.
 
-## 2. Execution model: one child process group per node
+## 2. Execution model: inline control nodes, process-group executable nodes
 
-### 2.1 Execution unit decision
+### 2.1 Two node classes
 
-**The execution unit is a child process group per node attempt, not the worker thread alone.**
+Node-level scheduling does not mean every node gets a process. The DAG has two classes:
 
-A worker slot is a thread that claims a node, spawns a node runner, waits, and updates the
-database. The node runner is a separate process created with `start_new_session=True`, so it is
-the leader of a new session and process group (`pgid == pid`). Every operator subprocess stays
-in that group. Killing `-pgid` therefore kills the runner, bash/python/ssh children, and their
-descendants.
+| Class | Operators | Execution | Slot | Timeout / kill |
+| --- | --- | --- | --- | --- |
+| **Control** | `start`, `branch` | Inline in the worker, microseconds | No slot | No timeout, no process to kill |
+| **Executable** | `bash`, `sql_execute`, `ssh`, `python`, `timedelta`, `http`, `sftp`, `send_email`, ... | One child process group | One executable slot | Opt-in timeout; `SIGTERM` → grace → `SIGKILL` |
 
-Why not a thread-only model: the API cannot signal a thread in another process, SQL/HTTP/SFTP
-operators run inside the worker, and `SIGKILL` of one thread is not possible. A process group is
-the smallest unit the worker can reliably terminate. A process per node also isolates operator
-crashes and memory from the worker.
+A **control node** is pure scheduling logic. `start` succeeds immediately. `branch` reads its
+parent's current pass/output, chooses the `true` or `false` edge, writes `selected_edge`, and
+prunes the unchosen subtree. Both are evaluated in the same short transaction that claims the
+attempt, so they are idempotent and never expose a visible `running` state. A control node that
+is queued when its run is cancelled is simply marked `cancelled`; there is no process to signal.
 
-Cost: one `fork`/`exec` per node. For short `start`/`branch` nodes this is measurable. Phase 1
-keeps uniformity; a later optimization can run pure nodes in-process only if Lucas accepts that
-they do not need hard-kill semantics (they have no external side effects).
+An **executable node** is the unit that can take real time or have external side effects. Its
+execution unit is a child process group: the worker slot spawns a node runner with
+`start_new_session=True`, so it is the leader of a new session and process group (`pgid == pid`).
+Every operator subprocess stays in that group. Killing `-pgid` therefore kills the runner,
+bash/python/ssh children, and their descendants.
 
-### 2.2 Node runner lifecycle
+Why not a thread-only model for executable nodes: the API cannot signal a thread in another
+process, SQL/HTTP/SFTP operators run inside the worker, and `SIGKILL` of one thread is not
+possible. A process group is the smallest unit the worker can reliably terminate. A process per
+executable node also isolates operator crashes and memory from the worker.
+
+Cost: one `fork`/`exec` per **executable** node. Control nodes no longer pay that cost; the
+remaining per-executable-node spawn/IPC overhead is small relative to a real operator task.
+
+### 2.2 Node runner lifecycle (executable nodes)
 
 ```
-slot thread:
+control lane (inline, no child):
+  claim one ready control attempt in a short transaction
+  start -> success; branch -> read parent output, write selected_edge, prune
+  write terminal status; commit
+  never increments the slot/global counter
+
+slot thread (executable only):
   claim node (attempt_id, run_id, node_id)
   create job spec (attempt_id, run_id, node_id; no secrets on argv)
   spawn node runner: python -m app.services.node_runner
@@ -213,21 +234,23 @@ slot thread:
   release global counter if the attempt was running
 ```
 
-The node runner:
+The node runner (executable nodes only):
 
 - loads the run/version/attempt from PostgreSQL and resolves inputs/credentials itself; secrets
   are never passed on the command line or in an environment variable visible to other processes;
 - writes the attempt log to the existing `logs/{dag_id}/{run_id}/{attempt_id}.log`;
-- runs exactly one operator (or the `start`/`branch` logic);
+- runs exactly one executable operator;
 - returns `{status, message, selected_edge}` as JSON on the result pipe;
 - never writes the attempt's terminal status; the slot thread owns the lease compare-and-set.
 
 The parent slot applies the result after the child exits. If the child wrote a success but the
 parent lost the lease, the parent discards the result and logs `lease lost` (§6.4).
 
-### 2.3 Killing the tree
+### 2.3 Killing the tree (executable nodes)
 
-The only supported kill sequence is:
+Only executable nodes have a process group. Control nodes have no process, so there is nothing
+to signal; cancelling one is a status update. For executable nodes the only supported kill
+sequence is:
 
 ```
 terminate_process_group(pgid, grace_seconds):
@@ -264,12 +287,14 @@ Details:
   their connections. The SQL runner also sets a driver statement timeout and installs a
   `SIGTERM` handler that calls `connection.cancel()`/`interrupt()` before exiting, so a
   well-behaved database query stops before `SIGKILL`.
-- `branch` and `start` run inside the runner too; they are short and need no special path.
+- `start` and `branch` do **not** run inside the runner; they are control nodes evaluated
+  inline (§2.1). Only executable operators cross the process boundary.
 
 ### 2.5 Worker death and orphan prevention
 
-If the worker process dies, the node runner and its children must not become orphaned side
-effects.
+If the worker process dies, an executable node runner and its children must not become orphaned
+side effects. A control node is evaluated inside a database transaction; if the worker dies, the
+transaction rolls back and the node stays queued for another worker.
 
 - The node runner sets Linux `prctl(PR_SET_PDEATHSIG, SIGKILL)` immediately after start, then
   checks `os.getppid()`; if the parent already died, it exits.
@@ -280,9 +305,12 @@ effects.
 - If the worker dies after the operator has external side effects but before success is
   committed, the node is failed by the stale-lease sweep; this is the at-most-once boundary.
 
-### 2.6 Timeout
+### 2.6 Timeout (executable nodes only)
 
-- **Default: none.** `NODE_DEFAULT_TIMEOUT_SECONDS` defaults to `0`, meaning no deadline. A node
+- **Control nodes reject a timeout.** `start` and `branch` have no execution time to bound;
+  validation fails with a clear error if a control node sets `timeout_seconds`. `max_retries`
+  is likewise not applicable to control nodes.
+- **Executable nodes default to none.** `NODE_DEFAULT_TIMEOUT_SECONDS` defaults to `0`, meaning no deadline. A node
   with no explicit timeout may run for as long as it needs. This matches the product reality
   that tasks are not always short.
 - **Per-node opt-in.** A node may set `config.timeout_seconds`. When it is greater than zero, it
@@ -293,8 +321,9 @@ effects.
   changes from `60` to `0`, and **node mode ignores it entirely** so an old environment value
   cannot silently cut a long node. It remains only for `node_mode=0` runs until that path is
   removed. Any non-zero node/default deadline is clamped to `OPERATOR_TIMEOUT_MAX_SECONDS`.
-- The timeout starts when the node transitions to `running` (after claim), so connection-seat
-  waiting counts against it when a deadline exists. With no deadline, there is no clock at all.
+- For an executable node, the timeout starts when the node transitions to `running` (after
+  claim), so connection-seat waiting counts against it when a deadline exists. With no deadline,
+  there is no clock at all. Control nodes have no clock.
 - **Implementation note:** `_timeout()` currently returns a float and treats `0` as "fall back to
   the setting"; it must become `float | None`, with `None` meaning unbounded. `Budget` and the
   process-group wait must accept an unbounded mode; `Budget.start(0)` would otherwise mark every
@@ -324,8 +353,11 @@ The API cannot kill a worker's child. The control channel is PostgreSQL:
    - `runs.status` for its run;
    - `attempts.cancel_requested_at` for its attempt;
    - its own lease ownership (`lease_owner`, `lease_expires_at`).
-4. On cancel, the slot calls `terminate_process_group(pgid, CANCEL_KILL_GRACE_SECONDS)` and marks
-   the attempt `cancelled` with `failure_cause='cancelled'`. The run is already `cancelled`.
+4. For an executable attempt, the slot calls `terminate_process_group(pgid,
+   CANCEL_KILL_GRACE_SECONDS)` and marks the attempt `cancelled` with
+   `failure_cause='cancelled'`. A control attempt has no process: the cancel transaction simply
+   marks it `cancelled` (or, if evaluation already committed, leaves its success as history).
+   The run is already `cancelled`.
 5. If the slot lost its lease (stale sweep or another worker), it kills the child but does not
    write a terminal status; the new owner/sweeper owns the row.
 
@@ -340,7 +372,8 @@ mechanism.
 
 | Event | Path | Worst-case latency |
 | --- | --- | --- |
-| Timeout | Slot deadline → `SIGTERM` → 5s grace → `SIGKILL` | deadline + 5s + scheduling |
+| Control node cancel | Cancel transaction marks it `cancelled`; no process to kill | immediate (next transaction) |
+| Timeout (executable) | Slot deadline → `SIGTERM` → 5s grace → `SIGKILL` | deadline + 5s + scheduling |
 | Cancel (polling) | API commit → next 200 ms poll → `SIGTERM` → 2s grace → `SIGKILL` | ~0.2s + 2s + scheduling |
 | Cancel (`LISTEN/NOTIFY`) | API commit + `NOTIFY` → listener → `SIGTERM` → 2s grace → `SIGKILL` | ~10–50 ms + 2s + scheduling |
 | Worker killed | `PR_SET_PDEATHSIG` kills runner/children | immediate on parent death |
@@ -581,12 +614,18 @@ was cancelled, or the attempt changed; the worker re-selects. The same transacti
 per-run and global caps, so a cap cannot be exceeded by two workers claiming different nodes of
 the same run.
 
+A **control node** uses a different claim: one short transaction selects the ready attempt
+`FOR UPDATE SKIP LOCKED`, evaluates it inline, writes the terminal status (and
+`selected_edge` for a branch), and commits. It takes no lease and does not touch
+`runtime_counters`. Two workers cannot evaluate the same control node twice because the row lock
+and status check are in the same transaction; a crash rolls the transaction back and the node
+stays queued. This is why control nodes need no heartbeat or kill path.
+
 ### 3.7 Branch decisions
 
-The branch operator already returns `OperatorOutcome(selected_edge="true"|"false")`. In node
-mode that value is written to `attempts.selected_edge` in the same transaction that marks the
-branch attempt successful. Other workers read it from PostgreSQL; no in-memory `decisions` dict
-is shared.
+The `branch` control node computes `selected_edge="true"|"false"` inline. That value is written
+to `attempts.selected_edge` in the same short transaction that marks the branch attempt
+successful. Other workers read it from PostgreSQL; no in-memory `decisions` dict is shared.
 
 `selected_edge` is per attempt, so a Clear that re-runs the branch creates a new decision on the
 new attempt while the old read-only row keeps its history. The finalizer reads the current
@@ -671,9 +710,9 @@ directory, and reconcile the counter, without changing the run status.
 | Setting | Default | Range | Meaning |
 | --- | --- | --- | --- |
 | `NODE_LEVEL_CONCURRENCY` | `0` | 0/1 | Feature flag; `1` enables node mode for new runs |
-| `NODE_MAX_PARALLEL_PER_RUN` | `4` | 1–64 | Maximum running nodes in one run |
-| `WORKER_NODE_SLOTS` | `4` | 1–64 | Execution slots in one worker process |
-| `NODE_MAX_PARALLEL_GLOBAL` | `16` | 1–1024 | Maximum running nodes across all runs |
+| `NODE_MAX_PARALLEL_PER_RUN` | `4` | 1–64 | Maximum running executable nodes in one run |
+| `WORKER_NODE_SLOTS` | `4` | 1–64 | Executable execution slots in one worker process |
+| `NODE_MAX_PARALLEL_GLOBAL` | `16` | 1–1024 | Maximum running executable nodes across all runs |
 | `NODE_LEASE_TTL_SECONDS` | `60` | 5–3600 | Lease lifetime; must exceed the heartbeat interval |
 | `NODE_HEARTBEAT_INTERVAL_SECONDS` | `5` | 1–300 | Lease refresh interval |
 | `NODE_CANCEL_POLL_MS` | `200` | 50–2000 | Cancel/lease watcher poll interval, in milliseconds |
@@ -686,7 +725,8 @@ directory, and reconcile the counter, without changing the run status.
 | `NODE_RUN_STALL_SECONDS` | `300` | 30–86400 | No-progress guard for a run with no running nodes |
 
 Startup validation rejects `heartbeat >= lease`, `per_run > global`, and values outside their
-ranges. `WORKER_NODE_SLOTS` is ignored when the flag is off.
+ranges. `WORKER_NODE_SLOTS` is ignored when the flag is off. **Slots and caps count executable
+nodes only**; a control node is inline and never consumes a slot or the global counter.
 
 Defaults are starting points, not targets: 4 nodes per run keeps one wide DAG from consuming the
 whole global pool; 4 slots per worker matches the number of child process groups a single
@@ -695,13 +735,15 @@ with the metrics in §4.4.
 
 ### 4.2 Enforcement
 
-- **Per run:** inside the claim transaction, hold the run row lock and count `attempts` with
-  `status='running'` for the run; refuse the claim when the count is at
+- **Per run:** inside the executable claim transaction, hold the run row lock and count
+  `attempts` with `status='running'` for executable nodes; refuse the claim when the count is at
   `runs.node_max_parallel`.
-- **Per worker:** the worker has exactly `WORKER_NODE_SLOTS` slot threads; a slot only claims
-  when it is free. This is a local invariant, not a database one.
+- **Per worker:** the worker has exactly `WORKER_NODE_SLOTS` executable slot threads; a slot only
+  claims when it is free. This is a local invariant, not a database one. Control nodes run on a
+  separate lane and do not consume a slot.
 - **Global:** atomically increment `runtime_counters.running_nodes` only when it is below
-  `NODE_MAX_PARALLEL_GLOBAL`; decrement on terminal transition. Reconcile periodically.
+  `NODE_MAX_PARALLEL_GLOBAL`; decrement on terminal transition. Only executable claims touch the
+  counter. Reconcile periodically.
 
 Caps are upper bounds, not reservations. Claims pick the oldest ready attempt
 (`ORDER BY attempts.id`) to avoid starvation. There is no priority, fair-share, or pool concept
@@ -723,8 +765,11 @@ main loop:
   finalize_completed_runs()     # completion sweep
   sweep_retention()             # at most hourly, as today
 
-slot loop (N = WORKER_NODE_SLOTS):
-  attempt_id = claim_next_ready_node(worker_id)
+control lane (one per worker):
+  evaluate_ready_control_nodes()   # start/branch inline; no slot, no child
+
+slot loop (N = WORKER_NODE_SLOTS, executable only):
+  attempt_id = claim_next_ready_executable_node(worker_id)
   if attempt_id is None: sleep(poll_interval); continue
   execute_claimed_node(attempt_id)   # one child process group
 
@@ -765,24 +810,28 @@ When a node fails (operator failure or timeout) and has no retries left:
 
 The failed node remains `failed`; siblings that were already running end `cancelled`, not
 `failed`. This preserves the current UI semantics (`_cancel_ids(later)` on failure) while making
-the stop asynchronous and hard.
+the stop asynchronous and hard. If the failed node is a control node, there is no process to
+stop; the same transaction marks the run failed and cancels the executable siblings' leases.
 
 ### 5.2 Timeout
 
-See §2.6. There is no default deadline; a node opts in with `timeout_seconds`. When a deadline
-expires, it is a failure: attempt `failed`, `failure_cause='timeout'`, then fail-fast. It does
-not consume `max_retries` in Phase 1.
+See §2.6. Only executable nodes have deadlines. There is no default; an executable node opts in
+with `timeout_seconds`. When a deadline expires, it is a failure: attempt `failed`,
+`failure_cause='timeout'`, then fail-fast. It does not consume `max_retries` in Phase 1. A
+control node that sets `timeout_seconds` is rejected by validation.
 
 ### 5.3 Cancel
 
-See §2.7. The run is `cancelled` immediately; running nodes are killed by their worker; the
-attempt ends `cancelled` with `failure_cause='cancelled'`. A cancel is not a failure, so it does
-not trigger fail-fast logic; the run is already terminal.
+See §2.7. The run is `cancelled` immediately; running executable nodes are killed by their
+worker and end `cancelled` with `failure_cause='cancelled'`. A queued control node is simply
+marked `cancelled` in the cancel transaction; it has no process to kill. A cancel is not a
+failure, so it does not trigger fail-fast logic; the run is already terminal.
 
 ### 5.4 Node retries
 
 `max_retries` is read from the node config, falling back to `NODE_DEFAULT_MAX_RETRIES`. It is
-capped at 5. A retry:
+capped at 5. Control nodes do not retry; their evaluation is deterministic and a validation
+error is not transient. For executable nodes, a retry:
 
 - applies only to a retryable operator failure (`OperatorOutcome.status == "failed"`), not to
   timeout, cancel, stale lease, graph/template/config validation errors, or a refused operator
@@ -820,8 +869,9 @@ them.
 
 ### 6.1 Per-node lease
 
-Each running attempt carries `lease_owner`, `heartbeat_at`, and `lease_expires_at`. A single
-heartbeat thread per worker process refreshes all of its leases every
+Each running **executable** attempt carries `lease_owner`, `heartbeat_at`, and
+`lease_expires_at`. Control nodes are evaluated inside a short transaction and never hold a
+lease. A single heartbeat thread per worker process refreshes all executable leases every
 `NODE_HEARTBEAT_INTERVAL_SECONDS`:
 
 ```sql
@@ -833,7 +883,7 @@ WHERE lease_owner = :worker
   AND read_only = false;
 ```
 
-One thread per worker, not one thread per node, keeps the thread count bounded by
+One thread per worker, not one thread per executable node, keeps the thread count bounded by
 `WORKER_NODE_SLOTS`. A long operator does not need to cooperate; the heartbeat is independent.
 The slot also checks its own lease every cancel poll; if it is no longer the owner, it kills the
 child and discards the result.
@@ -845,7 +895,8 @@ multi-host skew between workers; the application clock is only used for log time
 
 `recover_stale_nodes()` runs at startup and on every poll:
 
-1. Select running attempts whose lease has expired (`FOR UPDATE SKIP LOCKED`).
+1. Select running **executable** attempts whose lease has expired (`FOR UPDATE SKIP LOCKED`).
+   Control nodes never hold a running lease.
 2. If the run is already terminal (`cancelled` or `failed`), compare-and-set the attempt to
    `cancelled`.
 3. Otherwise compare-and-set it to `failed` with `failure_cause='stale_lease'`, clear the lease,
@@ -910,7 +961,9 @@ by the API.
 
 ### 7.1 Claim transaction shape
 
-The claim transaction must stay short and must not perform I/O beyond the database:
+The **executable** claim transaction must stay short and must not perform I/O beyond the
+database. Control nodes use a separate single transaction (§3.6) and never touch the slot or
+counter path:
 
 1. `SELECT` one run with ready work, `FOR UPDATE OF r SKIP LOCKED`.
 2. `SELECT` one ready current attempt in that run, `FOR UPDATE OF a`.
@@ -935,8 +988,9 @@ once the design is PostgreSQL-only.
 
 Proposed for node claims:
 
-- Pick a run with ready work using `FOR UPDATE OF r SKIP LOCKED`. Workers do not wait for a run
-  another worker is activating/claiming; they move to the next run.
+- Pick a run with ready **executable** work using `FOR UPDATE OF r SKIP LOCKED`. Workers do not
+  wait for a run another worker is activating/claiming; they move to the next run. Control nodes
+  use their own inline lane and do not participate in this selection.
 - Hold the run row lock while counting running nodes and claiming one attempt. This serializes
   only claims/finalization for that run, not the whole system.
 - Use an atomic `runtime_counters` update for the global cap, so there is no global lock on the
@@ -1012,7 +1066,10 @@ cap until the next reconciliation.
 
 ### 7.4 Lock ordering and nesting
 
-- Node claim: run row → attempt row → counter row (counter is an atomic update, not a held lock).
+- Executable claim: run row → attempt row → counter row (counter is an atomic update, not a
+  held lock).
+- Control claim: attempt row only, in a short inline transaction; it takes no run-row or counter
+  lock.
 - Finalizer/cancel: run row → attempt rows.
 - Never lock an attempt before its run in a path that can also lock another run; the run row is
   the per-run mutex.
@@ -1044,8 +1101,8 @@ if the measured cancel latency matters.
 ### 7.6 Connection gate
 
 `connection_slots` currently enforces one held slot per run via
-`uq_connection_slots_one_held_per_run`. That is incompatible with two nodes of one run using a
-connection at the same time. Changes:
+`uq_connection_slots_one_held_per_run`. That is incompatible with two executable nodes of one
+run using a connection at the same time. Control nodes never open a connection. Changes:
 
 - Drop the run-level unique index; `attempt_id` uniqueness remains.
 - `RunGate` becomes a per-attempt `NodeGate`: `try_take(attempt_id, target)` and
@@ -1081,13 +1138,14 @@ These are easy to miss and are prerequisites for correctness:
 
 | State | Today | Node mode |
 | --- | --- | --- |
-| XCom | Loaded once per run, kept in memory | Reload `load_run_xcom(run_id)` per node before rendering templates |
-| Input scope | One `open_scope()` per run, temp dir removed at end | One `open_scope()` per node; remove the run directory only at finalization |
+| XCom | Loaded once per run, kept in memory | Reload `load_run_xcom(run_id)` per executable node before rendering templates |
+| Input scope | One `open_scope()` per run, temp dir removed at end | One `open_scope()` per executable node; remove the run directory only at finalization |
 | Log redaction | Global `_REDACT` union across threads | Thread-local (or explicit) redaction scope, so one node's secret does not redact another node's log |
-| Run directory | Removed in `execute_claimed_run()` `finally` | Removed only after the run is terminal and no sibling is running |
-| Connection gate | `RunGate` closes by run | `NodeGate` closes by attempt |
-| Cancel watch | One per run | One per running node, same class, plus the slot's process-group kill |
-| Heartbeat | One per run | One per worker, batched over its leases |
+| Run directory | Removed in `execute_claimed_run()` `finally` | Removed only after the run is terminal and no executable sibling is running |
+| Connection gate | `RunGate` closes by run | `NodeGate` closes by attempt; control nodes bypass it |
+| Cancel watch | One per run | One per running executable node, plus the slot's process-group kill; control nodes need none |
+| Heartbeat | One per run | One per worker, batched over executable leases |
+| Control nodes | Same run loop | Inline evaluation, no child, no lease, no slot |
 
 ## 8. API and UI
 
@@ -1099,11 +1157,13 @@ Run level:
 
 - `node_mode: boolean`
 - `node_max_parallel: number | null`
-- `running_nodes: number`
-- `ready_nodes: number`
+- `running_nodes: number` — running executable nodes only
+- `ready_nodes: number` — ready executable nodes only
+- `control_nodes: number` — control nodes in the run (they are never counted as running)
 
 Attempt level:
 
+- `node_class: "control" | "executable"`
 - `retry_index: number`
 - `ready: boolean`
 - `selected_edge: "true" | "false" | null`
@@ -1119,7 +1179,9 @@ The run-detail diagram already paints one attempt per node via
 `frontend/lib/attemptStatus.ts::nodeAttemptStatus()`. Several nodes can now be blue `running` at
 once. Add:
 
-- a header count, for example `Running 3 / 4`;
+- a header count, for example `Running 3 / 4` (executable only);
+- control nodes render as a small `Control` badge and never show a running spinner; their status
+  flips from queued to success/failed in one poll;
 - a subtle `Ready` tag for queued-but-ready nodes (driven by the `ready` field), without adding a
   new status enum;
 - `retry_index` as a tiebreaker in `preferAttempt()` so a retry row is shown over the failed
@@ -1132,7 +1194,8 @@ No new run status, no new attempt status.
 
 - **Cancel:** same route, same button, same terminal result. The request returns immediately;
   the UI may show `Stopping N running nodes` while the run detail polls. The worker kills the
-  processes; the API never does.
+  executable processes; queued control nodes are marked cancelled with no process to stop, and
+  the API never kills anything.
 - **Clear:** same route and confirmation text; still refused while `queued` or `running`. In node
   mode it creates the new attempt generation and reuses `run_node_deps`. The UI is unchanged.
 - **Run list:** unchanged; it shows the run status, not node counts.
@@ -1234,12 +1297,15 @@ must not add a SQLite path.
 | Readiness | Property test: seeded random DAGs and branch decisions; compare the SQL anti-join with `reachable_node_ids()` and a reference topological model |
 | Claim race | N workers claim the same ready node; exactly one wins; no duplicate execution |
 | Per-run cap | Many ready nodes, cap 4; never more than 4 `running` attempts for the run under race |
-| Per-worker slots | A worker with 2 slots never runs 3 node runners at once; a long node does not block the other slot |
+| Per-worker slots | A worker with 2 slots never runs 3 executable node runners at once; a long executable node does not block the other slot |
 | Global cap | Several runs claim concurrently; `runtime_counters` and the real running count never exceed the cap |
 | Counter recovery | Kill a worker mid-node; reconcile restores the correct count; capacity is not leaked |
 | Idempotency | Duplicate claim after success/failure is a no-op; retry creates a new row, not a status reset |
-| Timeout default | A node with no `timeout_seconds` has no deadline and is not killed by a timer; `NODE_DEFAULT_TIMEOUT_SECONDS=0` |
-| Timeout | A node with an opted-in timeout that ignores `SIGTERM` is `SIGKILL`ed after the 5s grace; attempt `failed` cause `timeout`; run fails fast |
+| Control nodes | `start` and `branch` evaluate inline: no child process, no slot, no global counter, no lease, no timeout |
+| Control validation | A control node that sets `timeout_seconds` is refused at publish/validation time |
+| Control cancel | Cancelling a run with a queued control node marks it `cancelled`; there is no process to kill |
+| Timeout default | An executable node with no `timeout_seconds` has no deadline and is not killed by a timer; `NODE_DEFAULT_TIMEOUT_SECONDS=0` |
+| Timeout | An executable node with an opted-in timeout that ignores `SIGTERM` is `SIGKILL`ed after the 5s grace; attempt `failed` cause `timeout`; run fails fast |
 | Process tree kill | `bash -c 'sleep 100 & wait'` and a nested child are all gone after timeout/cancel |
 | Cancel | Cancel with several running nodes; run `cancelled`, queued `cancelled`, running killed, attempt `cancelled`; no success after cancel |
 | Cancel latency | With the 200 ms poll, assert `SIGTERM` arrives within ~200 ms plus margin; with `LISTEN/NOTIFY`, assert ~10–50 ms; dead within the 2s cancel grace |
@@ -1296,7 +1362,7 @@ phase requires a big-bang cutover.
 | 0 | Prerequisite: remove SQLite; PostgreSQL-only code, tests, CI, compose, docs | 3–5 days | One PostgreSQL backend suite green; compose/docs say PostgreSQL only |
 | 1 | This ADR (docs only) | 1 day | Decision from Lucas; no code changed |
 | 2 | Schema and readiness foundation: columns/indexes, `run_node_deps`, `runtime_counters`, materialization, ready query, property tests; flag off | 3–4 days | PostgreSQL suite green; property test green; `init_db` idempotent |
-| 3 | Node runner process, opt-in timeout/kill flow, 200 ms cancel channel, claim/lease, activation, finalizer; per-run cap fixed at 1 first | 7–9 days | `NODE_MAX_PARALLEL_PER_RUN=1` produces the same run results as the sequential executor; no-deadline, timeout, cancel, and worker-death tests green |
+| 3 | Inline control lane, executable node runner process, opt-in timeout/kill flow, 200 ms cancel channel, claim/lease, activation, finalizer; per-run cap fixed at 1 first | 7–9 days | `NODE_MAX_PARALLEL_PER_RUN=1` produces the same run results as the sequential executor; control-inline, no-deadline, timeout, cancel, and worker-death tests green |
 | 4 | Parallel caps, `SKIP LOCKED` claims, global counter, fail-fast, connection gate, XCom reload, redaction scope, run-directory lifecycle; race tests | 4–6 days | Caps never exceeded under race; cancel/fail-fast tests green; process-tree kill proven |
 | 5 | API/UI fields and counts, retries, env/docs, rollout runbook; enable in staging, then production | 3–4 days | E2E parallel DAG green; timeout/cancel latency and claim metrics reviewed; flag flipped |
 
@@ -1336,9 +1402,10 @@ validated with `per-run=1` before Phase 4 turns on real parallelism.
   process tree immediately; the worker must still cooperate. Visibility timeout and
   `acks_late` would need separate tuning to avoid duplicate execution, and the timeout/cancel
   guarantees in this ADR would become weaker, not stronger.
-- **Kubernetes isolation is excellent but expensive for short nodes.** A pod start is roughly
-  1–3 seconds before the operator begins, which is poor for `start`/`branch` or short SQL nodes,
-  and it adds a cluster, image registry, log/metrics pipeline, and scheduling layer to operate.
+- **Kubernetes isolation is excellent but expensive for short executable nodes.** A pod start is
+  roughly 1–3 seconds before the operator begins, which is poor for a short SQL check or a tiny
+  bash step, and it adds a cluster, image registry, log/metrics pipeline, and scheduling layer to
+  operate. Control nodes stay inline either way.
 - **Revisit when the product needs:** elastic scale across many machines, GPU or large-memory
   isolation per node, execution of untrusted code, or per-task network policy. At that point
   prefer KubernetesExecutor over CeleryExecutor: it gives stronger isolation and a cleaner
@@ -1353,9 +1420,10 @@ validated with `per-run=1` before Phase 4 turns on real parallelism.
   can leave an external effect without a recorded success. The design fails the node and the
   run; it does not retry automatically. Operators that must be retried need an idempotency key
   or an explicit `requeue_on_stale` opt-in in a later phase.
-- **Process-per-node overhead.** Short nodes pay fork/exec and IPC. Confirm acceptable for
-  `start`/`branch`; if not, a later optimization may run pure nodes in-process with a documented
-  weaker kill guarantee.
+- **Process-per-executable-node overhead.** Each executable node pays fork/exec and IPC; control
+  nodes are inline and pay none. Confirm the cost is acceptable for very short executable nodes
+  (for example a one-statement SQL check); if not, a later optimization may batch or reuse a
+  runner, but not for operators that need a hard kill boundary.
 - **`PR_SET_PDEATHSIG` is Linux-only.** The deployment is Linux containers; confirm no supported
   non-Linux worker is planned.
 - **Cancel latency target.** The baseline is a 200 ms poll plus a 2-second grace. If measured
@@ -1374,9 +1442,9 @@ validated with `per-run=1` before Phase 4 turns on real parallelism.
   first-party operators (for example `timedelta`) should default to a higher value.
 - **Per-DAG flag.** This ADR proposes a global flag. If Lucas wants a per-DAG rollout, add
   `Dag.node_concurrency_enabled` in Phase 2 instead of relying only on the environment.
-- **`start` node.** In node mode it is just a root that becomes ready immediately; no special
-  executor path is needed. Confirm that the existing "prefer start" ordering is not required
-  when multiple roots are ready.
+- **`start` node.** It is a control node: inline, no process, no slot, succeeds immediately. It
+  is still a root for readiness; confirm that the existing "prefer start" ordering is not
+  required when multiple roots are ready.
 - **Admin complete route.** `POST /runs/{id}/complete` needs a node-mode policy: refuse, or route
   through the finalizer. Do not let it mark a run terminal while child processes are alive.
 
