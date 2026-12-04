@@ -63,6 +63,10 @@ class Settings(BaseSettings):
     # Invalid sessions are deleted once they have been invalid this many days.
     # 0 deletes them at the next sweep.
     session_purge_grace_days: int = Field(default=7, ge=0)
+    # Login failure rate limit: this many failures for one username or one
+    # client IP inside the window make the next attempt return 429.
+    login_failure_limit: int = Field(default=5, ge=1)
+    login_failure_window_minutes: int = Field(default=15, ge=1)
     # PostgreSQL connection pool. Ignored for SQLite. pool_recycle is seconds.
     db_pool_size: int = Field(default=5, gt=0)
     db_max_overflow: int = Field(default=10, ge=0)
