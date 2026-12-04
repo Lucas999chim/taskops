@@ -31,7 +31,7 @@ docker compose up --build
 
 ## Production PostgreSQL
 
-應用程式資料庫預設為 SQLite，生產環境使用 PostgreSQL 16；兩者共用同一個 `DATABASE_URL`。將它指向 PostgreSQL，例如 `postgresql+psycopg://orchestrator:change-me@db:5432/orchestrator`，然後啟動 api 與 worker。啟動時 `init_db` 會建立 schema，並就地套用可重複執行的欄位與索引遷移，因此既有資料庫會升級而不需要重置。SQLite 保留 `BEGIN IMMEDIATE`；PostgreSQL 以 transaction-scoped advisory lock 序列化同一批關鍵區段（claim、trigger、heartbeat、clear、design lock、retention、schedule）。PostgreSQL 使用 `DB_POOL_SIZE`（預設 5）、`DB_MAX_OVERFLOW`（10）、`DB_POOL_TIMEOUT`（30 秒）與 `DB_POOL_RECYCLE_SECONDS`（1800）；SQLite 會忽略這些設定。
+應用程式資料庫預設為 SQLite，生產環境使用 PostgreSQL 16；兩者共用同一個 `DATABASE_URL`。將它指向 PostgreSQL，例如 `postgresql+psycopg://orchestrator:change-me@db:5432/orchestrator`，然後啟動 api 與 worker。啟動時 `init_db` 會建立 schema，並就地套用可重複執行的欄位與索引遷移，因此既有資料庫會升級而不需要重置。SQLite 保留 `BEGIN IMMEDIATE`；PostgreSQL 以 transaction-scoped advisory lock 序列化同一批關鍵區段（claim、trigger、heartbeat、clear、design lock、retention、schedule）。PostgreSQL 使用 `DB_POOL_SIZE`（預設 5）、`DB_MAX_OVERFLOW`（10）、`DB_POOL_TIMEOUT`（30 秒）與 `DB_POOL_RECYCLE_SECONDS`（1800）；SQLite 會忽略這些設定。`DB_LOCK_WAIT_WARN_MS`（預設 1000，0 表示每次取鎖都記錄）會在 advisory lock 等待達到該毫秒數時寫出一行 WARN，內含 `elapsed_ms`、`threshold_ms`、`lock_key` 與可選的 operation 標籤；SQLite 會忽略此設定。
 
 停止並保留資料庫與 log：
 
