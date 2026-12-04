@@ -1,6 +1,6 @@
 """Admin-only audit cleanup.
 
-Business writes stay append-only. ORM events and the SQLite triggers still
+Business writes stay append-only. ORM events and the PostgreSQL triggers still
 reject UPDATE and DELETE. This module sets ``audit_purge_guard.flag`` for the
 current transaction so the delete trigger allows that statement, then clears
 the flag before the transaction ends.

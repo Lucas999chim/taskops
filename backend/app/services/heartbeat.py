@@ -1,6 +1,6 @@
 """Worker heartbeat and stale ``running`` recovery.
 
-The queue stays in SQLite. There is no Celery and no Redis.
+The queue stays in PostgreSQL. There is no Celery and no Redis.
 
 Claim writes ``worker_id`` and ``heartbeat_at``. While that worker executes the
 run it refreshes ``heartbeat_at``. A running row whose heartbeat is missing or

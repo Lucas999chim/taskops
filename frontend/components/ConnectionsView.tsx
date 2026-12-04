@@ -88,7 +88,7 @@ type HostDraft = {
 const emptySource = (): SourceDraft => ({
   name: "",
   jdbc_url: "",
-  driver: "sqlite",
+  driver: "postgresql",
   username: "",
   password: "",
   extraText: "{}",
@@ -1035,7 +1035,7 @@ export function ConnectionsView() {
               onChange={(driver) => setSourceDraft((current) => ({ ...current, driver }))}
             />
             <FieldHint>
-              sqlite, MySQL, PostgreSQL, and Oracle can be opened. The JDBC URL must use that driver.
+              MySQL, PostgreSQL, and Oracle can be opened. The JDBC URL must use that driver.
             </FieldHint>
           </Field>
           <Field label="JDBC URL">

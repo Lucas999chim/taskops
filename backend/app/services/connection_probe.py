@@ -1,8 +1,8 @@
 """Connectivity checks for a stored data source, host, HTTP connection, or SMTP connection.
 
 The response is ok plus a short error. Passwords and private keys are not
-included. sqlite, MySQL, PostgreSQL, and Oracle are opened. Any other driver
-returns a clear error and does not open a connection.
+included. MySQL, PostgreSQL, and Oracle are opened. Any other driver returns a
+clear error and does not open a connection.
 """
 
 from __future__ import annotations

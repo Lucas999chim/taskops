@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import io
 import os
-import sqlite3
 from pathlib import Path
 
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import select, text
 
 from app.database import _ensure_connection_extra, get_session_factory
 from app.models.data_source import DataSource
@@ -54,7 +53,7 @@ def test_omitted_extra_is_empty_and_partial_update_keeps_it(client):
         "/data-sources",
         json={
             "name": "plain",
-            "jdbc_url": "jdbc:sqlite::memory:",
+            "jdbc_url": "jdbc:postgresql://127.0.0.1:5432/orchestrator",
             "password": "s3cret-db-pass",
             "extra": {"note": "keep me", "flags": [1, None]},
         },
@@ -94,7 +93,7 @@ def test_jdbc_extra_round_trips_unknown_keys_and_rejects_bad_json(client):
     }
     created = client.post(
         "/data-sources",
-        json={"name": "warehouse", "jdbc_url": "jdbc:sqlite::memory:", "extra": extra},
+        json={"name": "warehouse", "jdbc_url": "jdbc:postgresql://127.0.0.1:5432/orchestrator", "extra": extra},
     )
     assert created.status_code == 201, created.text
     assert created.json()["extra"] == extra
@@ -107,7 +106,7 @@ def test_jdbc_extra_round_trips_unknown_keys_and_rejects_bad_json(client):
     )
     assert replaced.status_code == 200, replaced.text
     assert replaced.json()["extra"] == {"note": "keep me", "custom": {"k": "v"}, "timeout": 4}
-    assert replaced.json()["jdbc_url"] == "jdbc:sqlite::memory:"
+    assert replaced.json()["jdbc_url"] == "jdbc:postgresql://127.0.0.1:5432/orchestrator"
 
     rejected = client.patch(
         f"/data-sources/{created.json()['id']}",
@@ -120,13 +119,13 @@ def test_jdbc_extra_round_trips_unknown_keys_and_rejects_bad_json(client):
     for payload in (["nope"], "not-an-object", 3, {"connect_timeout": 10.5}, {"timeout": 0}):
         response = client.post(
             "/data-sources",
-            json={"name": "bad-extra", "jdbc_url": "jdbc:sqlite::memory:", "extra": payload},
+            json={"name": "bad-extra", "jdbc_url": "jdbc:postgresql://127.0.0.1:5432/orchestrator", "extra": payload},
         )
         assert response.status_code == 422, payload
 
     broken = client.post(
         "/data-sources",
-        content=b'{"name":"broken","jdbc_url":"jdbc:sqlite::memory:","extra":',
+        content=b'{"name":"broken","jdbc_url":"jdbc:postgresql://127.0.0.1:5432/orchestrator","extra":',
         headers={"content-type": "application/json"},
     )
     assert broken.status_code == 422
@@ -134,7 +133,7 @@ def test_jdbc_extra_round_trips_unknown_keys_and_rejects_bad_json(client):
         "/data-sources",
         json={
             "name": "huge",
-            "jdbc_url": "jdbc:sqlite::memory:",
+            "jdbc_url": "jdbc:postgresql://127.0.0.1:5432/orchestrator",
             "extra": {"blob": "x" * 20000},
         },
     )
@@ -147,72 +146,18 @@ def test_jdbc_extra_round_trips_unknown_keys_and_rejects_bad_json(client):
         cursor = cursor["n"]
     deep = client.post(
         "/data-sources",
-        json={"name": "deep", "jdbc_url": "jdbc:sqlite::memory:", "extra": nested},
+        json={"name": "deep", "jdbc_url": "jdbc:postgresql://127.0.0.1:5432/orchestrator", "extra": nested},
     )
     assert deep.status_code == 422
     assert "nested too deeply" in deep.text
     assert client.patch("/data-sources/999999", json={"extra": {}}).status_code == 404
 
 
-def test_sqlite_timeout_uses_extra_and_defaults_when_absent(client, tmp_path, monkeypatch):
-    seen: list[object] = []
-    real_connect = sqlite3.connect
-
-    def spy(database: str, *args: object, **kwargs: object) -> sqlite3.Connection:
-        seen.append(kwargs.get("timeout"))
-        return real_connect(database, *args, **kwargs)  # type: ignore[arg-type]
-
-    monkeypatch.setattr("app.services.credentials.sqlite3.connect", spy)
-    database = tmp_path / "warehouse.db"
-    plain = client.post(
-        "/data-sources",
-        json={"name": "plain", "jdbc_url": f"jdbc:sqlite:{database}"},
-    )
-    assert plain.status_code == 201, plain.text
-    assert plain.json()["extra"] == {}
-    with get_session_factory()() as session:
-        row = session.scalars(select(DataSource).where(DataSource.name == "plain")).one()
-        assert row.extra is None
-        connection = open_sql_connection(session, "plain")
-        connection.close()
-    assert seen == [30]
+def test_sql_connect_timeout_defaults_and_reads_extra():
     assert sql_connect_timeout(None) == 30
-
-    seen.clear()
-    created = client.post(
-        "/data-sources",
-        json={
-            "name": "tuned",
-            "jdbc_url": f"jdbc:sqlite:{database}",
-            "extra": {"timeout": 12, "ssl": False, "note": "kept"},
-        },
-    )
-    assert created.status_code == 201, created.text
-    dag = client.post("/dags", json={"name": "sql-extra"})
-    assert dag.status_code == 201, dag.text
-    dag_id = dag.json()["id"]
-    version = client.post(
-        f"/dags/{dag_id}/versions",
-        json={
-            "definition": {
-                "nodes": [
-                    {
-                        "id": "read", "display_name": "read",
-                        "operator": "sql_execute",
-                        "config": {"data_source": "tuned", "sql": "SELECT 1"},
-                    }
-                ],
-                "edges": [],
-            }
-        },
-    )
-    assert version.status_code == 201, version.text
-    run = client.post(f"/dags/{dag_id}/trigger", json={})
-    assert run.status_code == 201, run.text
-    assert poll_once() == run.json()["id"]
-    body = client.get(f"/runs/{run.json()['id']}").json()
-    assert body["status"] == "success", body
-    assert seen == [12]
+    assert sql_connect_timeout({}) == 30
+    assert sql_connect_timeout({"timeout": 12}) == 12
+    assert sql_connect_timeout({"connect_timeout": 9, "timeout": 12}) == 9
 
 
 def test_host_extra_round_trip_and_ssh_options(client, monkeypatch):
@@ -392,7 +337,7 @@ def test_ssh_task_logs_wired_extra(client, tmp_path, monkeypatch):
 def test_viewer_cannot_write_extra(client):
     created = client.post(
         "/data-sources",
-        json={"name": "warehouse", "jdbc_url": "jdbc:sqlite::memory:"},
+        json={"name": "warehouse", "jdbc_url": "jdbc:postgresql://127.0.0.1:5432/orchestrator"},
     )
     source_id = created.json()["id"]
     set_directory(FakeDirectory({"view": ("secret", ["readers"])}))
@@ -404,11 +349,11 @@ def test_viewer_cannot_write_extra(client):
     assert client.patch("/hosts/1", json={"extra": {}}, headers=headers).status_code == 403
 
 
-def test_legacy_tables_gain_a_null_extra_column(tmp_path: Path):
-    engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+def test_legacy_tables_gain_a_null_extra_column(pg_schema_engine):
+    engine = pg_schema_engine
     with engine.begin() as connection:
-        connection.execute(text("CREATE TABLE data_sources (id INTEGER PRIMARY KEY, name VARCHAR NOT NULL)"))
-        connection.execute(text("CREATE TABLE hosts (id INTEGER PRIMARY KEY, name VARCHAR NOT NULL)"))
+        connection.execute(text("CREATE TABLE data_sources (id SERIAL PRIMARY KEY, name VARCHAR NOT NULL)"))
+        connection.execute(text("CREATE TABLE hosts (id SERIAL PRIMARY KEY, name VARCHAR NOT NULL)"))
         connection.execute(text("INSERT INTO data_sources (name) VALUES ('old-db')"))
         connection.execute(text("INSERT INTO hosts (name) VALUES ('old-host')"))
         _ensure_connection_extra(connection)

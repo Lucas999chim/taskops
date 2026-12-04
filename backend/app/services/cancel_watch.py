@@ -2,8 +2,8 @@
 
 The API cancel path calls ``transition_run`` and writes ``cancelled`` directly.
 This thread notices that the run is no longer running, kills the bash process
-group, and interrupts the SQL connection. sqlite uses ``interrupt``. Other
-drivers use ``cancel`` when the connection provides it. Both are best effort.
+group, and cancels the SQL connection when the driver provides ``cancel()``.
+Both are best effort.
 """
 
 from __future__ import annotations
@@ -100,13 +100,6 @@ def _kill_group(pid: int) -> None:
 
 
 def _interrupt(connection: object) -> None:
-    interrupt = getattr(connection, "interrupt", None)
-    if callable(interrupt):
-        try:
-            interrupt()
-        except Exception:
-            return
-        return
     cancel = getattr(connection, "cancel", None)
     if not callable(cancel):
         return

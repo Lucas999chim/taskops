@@ -23,7 +23,9 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    database_url: str = "sqlite:///./data/task_orchestrator.db"
+    database_url: str = (
+        "postgresql+psycopg://orchestrator:change-me@127.0.0.1:5432/orchestrator"
+    )
     api_host: str = "0.0.0.0"
     api_port: int = 8765
     cors_origins: str = "http://127.0.0.1:43123,http://localhost:43123"
@@ -67,7 +69,7 @@ class Settings(BaseSettings):
     # client IP inside the window make the next attempt return 429.
     login_failure_limit: int = Field(default=5, ge=1)
     login_failure_window_minutes: int = Field(default=15, ge=1)
-    # PostgreSQL connection pool. Ignored for SQLite. pool_recycle is seconds.
+    # PostgreSQL connection pool. pool_recycle is seconds.
     db_pool_size: int = Field(default=5, gt=0)
     db_max_overflow: int = Field(default=10, ge=0)
     db_pool_timeout: int = Field(default=30, gt=0)
@@ -88,12 +90,15 @@ class Settings(BaseSettings):
         return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
 
     def sqlalchemy_url(self) -> str:
-        marker = "sqlite:///./"
-        if self.database_url.startswith(marker):
-            relative = self.database_url[len(marker) :]
-            absolute = (BACKEND_ROOT / relative).resolve()
-            return "sqlite:///" + absolute.as_posix()
-        return self.database_url
+        """Return the PostgreSQL URL, refusing any other dialect at startup."""
+        url = self.database_url.strip()
+        if not url.startswith("postgresql"):
+            raise ValueError(
+                "DATABASE_URL must be a PostgreSQL URL such as "
+                "postgresql+psycopg://orchestrator:change-me@127.0.0.1:5432/orchestrator; "
+                "SQLite is no longer supported"
+            )
+        return url
 
     def operator_workdir_path(self) -> Path:
         root = Path(self.operator_workdir_root)

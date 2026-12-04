@@ -1,4 +1,4 @@
-"""Old PostgreSQL schemas get the same idempotent migration as SQLite.
+"""Old PostgreSQL schemas get the same idempotent migration as a fresh database.
 
 The test runs only when TEST_POSTGRES_URL points at a real server; the CI
 PostgreSQL job sets it, so this is not skipped there.

@@ -21,7 +21,7 @@ def _source(client, name: str = "warehouse") -> dict:
         "/data-sources",
         json={
             "name": name,
-            "jdbc_url": "jdbc:sqlite::memory:",
+            "jdbc_url": "jdbc:postgresql://127.0.0.1:5432/orchestrator",
             "password": "s3cret-db-pass",
         },
     )

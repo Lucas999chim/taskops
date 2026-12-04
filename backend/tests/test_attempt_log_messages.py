@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 import subprocess
 from pathlib import Path
 
@@ -63,9 +62,9 @@ def test_truncate_log_text_collapses_whitespace_and_caps_length():
     assert len(truncate_log_text(longer)) == 120
 
 
-def test_sql_execute_select_and_dml_messages(tmp_path):
+def test_sql_execute_select_and_dml_messages(tmp_path, pg_target):
     path = tmp_path / "sql.log"
-    connection = sqlite3.connect(":memory:")
+    connection = pg_target.connect()
     statements = (
         "CREATE TABLE accounts(id integer, name text)",
         "INSERT INTO accounts(id, name) VALUES (1, 'ada')",
@@ -105,9 +104,9 @@ def test_sql_execute_select_and_dml_messages(tmp_path):
     assert all(level == "INFO" for level, _message in _rows(path))
 
 
-def test_sql_execute_failure_is_one_error_sentence(tmp_path):
+def test_sql_execute_failure_is_one_error_sentence(tmp_path, pg_target):
     path = tmp_path / "sql-fail.log"
-    connection = sqlite3.connect(":memory:")
+    connection = pg_target.connect()
     outcome = run_sql_execute(
         connection=connection,
         sql="SELECT * FROM missing_accounts",
@@ -122,13 +121,13 @@ def test_sql_execute_failure_is_one_error_sentence(tmp_path):
     assert rows[1][1].startswith("running sql_execute: SELECT * FROM missing_accounts")
     assert rows[2][0] == "ERROR"
     assert rows[2][1].startswith("sql_execute failed: ")
-    assert "no such table" in rows[2][1]
+    assert "does not exist" in rows[2][1]
     assert all(log_message(line) != "ok" for line in path.read_text(encoding="utf-8").splitlines())
 
 
-def test_sql_execute_missing_sql_never_invents_an_exit(tmp_path):
+def test_sql_execute_missing_sql_never_invents_an_exit(tmp_path, pg_target):
     path = tmp_path / "sql-empty.log"
-    connection = sqlite3.connect(":memory:")
+    connection = pg_target.connect()
     outcome = run_sql_execute(
         connection=connection,
         sql="   ",

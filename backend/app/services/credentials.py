@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import sqlite3
 import subprocess
 import tempfile
 from pathlib import Path
@@ -30,7 +29,6 @@ from app.services.sftp_session import SftpError
 from app.services.connection_extra import (
     SshOptions,
     resolve_ssh_options,
-    sql_connect_timeout,
     ssh_extra_note,
 )
 from app.services.operators.process_group import Budget, kept_env, rlimit_preexec
@@ -43,11 +41,7 @@ from app.services.smtp_session import (
     open_session,
     require_smtp_host,
 )
-from app.services.sql_driver import (
-    UnsupportedSqlDriver,
-    open_network_connection,
-    plan_sql_target,
-)
+from app.services.sql_driver import open_network_connection, plan_sql_target
 
 
 class DataSourceNotFound(Exception):
@@ -59,10 +53,10 @@ class DataSourceNotFound(Exception):
 def open_sql_connection(session: Session, ref: str | int):
     """Decrypt the DataSource password and return an open DB-API connection.
 
-    The password is not returned. sqlite receives no password. MySQL,
-    PostgreSQL, and Oracle receive the username and password as connect
-    arguments. Timeout and SSL come from ``extra`` where that driver supports
-    them. See ``app.services.connection_extra``.
+    The password is not returned. MySQL, PostgreSQL, and Oracle receive the
+    username and password as connect arguments. Timeout and SSL come from
+    ``extra`` where that driver supports them. See
+    ``app.services.connection_extra``.
     """
     row = _load(session, ref)
     if row is None or not row.jdbc_url:
@@ -70,14 +64,6 @@ def open_sql_connection(session: Session, ref: str | int):
     password = decrypt_secret(row.password_ciphertext) if row.password_ciphertext else None
     try:
         target = plan_sql_target(row.driver, row.jdbc_url)
-        if target.driver == "sqlite":
-            # sqlite3 has no password argument. Drop the plaintext here.
-            if target.sqlite_database is None:
-                raise UnsupportedSqlDriver("SQLite JDBC URL must look like jdbc:sqlite:<database>")
-            return sqlite3.connect(
-                target.sqlite_database,
-                timeout=sql_connect_timeout(row.extra),
-            )
         return open_network_connection(
             target,
             username=row.username,
