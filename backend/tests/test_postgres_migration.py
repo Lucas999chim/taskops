@@ -11,7 +11,6 @@ import uuid
 
 import pytest
 from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.exc import IntegrityError
 
 from app.config import get_settings
 
@@ -169,7 +168,36 @@ def test_old_postgres_schema_migrates_twice(legacy_postgres, monkeypatch):
         "inputs",
     } <= _columns(legacy_postgres, "runs")
     assert "read_only" in _columns(legacy_postgres, "attempts")
+    assert {
+        "lease_owner",
+        "lease_expires_at",
+        "heartbeat_at",
+        "retry_index",
+        "selected_edge",
+        "failure_cause",
+        "cancel_requested_at",
+    } <= _columns(legacy_postgres, "attempts")
+    assert {"node_mode", "node_max_parallel", "last_progress_at"} <= _columns(
+        legacy_postgres, "runs"
+    )
     assert {"published", "archived"} <= _columns(legacy_postgres, "dag_versions")
+
+    engine = create_engine(legacy_postgres)
+    try:
+        with engine.connect() as connection:
+            tables = set(
+                inspect(connection).get_table_names()
+            )
+            assert {"run_node_deps", "runtime_counters"} <= tables
+            assert connection.execute(
+                text("SELECT id, running_nodes FROM runtime_counters")
+            ).all() == [(1, 0)]
+            counters = connection.execute(
+                text("SELECT to_regclass('run_node_deps')")
+            ).scalar()
+            assert counters == "run_node_deps"
+    finally:
+        engine.dispose()
 
     engine = create_engine(legacy_postgres)
     try:
@@ -189,18 +217,19 @@ def test_old_postgres_schema_migrates_twice(legacy_postgres, monkeypatch):
     assert "smtp_connection" in constraints
 
 
-def test_connection_slots_gets_partial_index_checks_and_keys(legacy_postgres, monkeypatch):
+def test_connection_slots_allows_seats_per_node(legacy_postgres, monkeypatch):
     from app.database import init_db
 
     init_db()
 
     index_names, unique_definition, checks, foreign_keys = _slot_shape(legacy_postgres)
+    assert "uq_connection_slots_one_held_per_run" not in index_names
     assert {
-        "uq_connection_slots_one_held_per_run",
+        "ix_connection_slots_run_state",
         "ix_connection_slots_target",
         "ix_connection_slots_run_id",
     } <= index_names
-    assert " WHERE " in unique_definition.upper()
+    assert unique_definition == ""
     assert "waiting" in checks and "held" in checks
     assert {"attempts", "runs"} <= foreign_keys
 
@@ -221,15 +250,19 @@ def test_connection_slots_gets_partial_index_checks_and_keys(legacy_postgres, mo
             )
             _insert_slot(connection, 1, 1, "waiting")
             _insert_slot(connection, 2, 1, "held")
-
-        with pytest.raises(IntegrityError):
-            with engine.begin() as connection:
-                _insert_slot(connection, 3, 1, "held")
+            # Two different nodes of the same run may hold a seat at once.
+            _insert_slot(connection, 3, 1, "held")
+            held = connection.execute(
+                text("SELECT count(*) FROM connection_slots WHERE state = 'held'")
+            ).scalar()
+            assert held == 2
     finally:
         engine.dispose()
 
 
-def test_full_unique_index_is_replaced_with_the_partial_one(legacy_postgres, monkeypatch):
+def test_full_unique_index_is_replaced_with_a_non_unique_run_state_index(
+    legacy_postgres, monkeypatch
+):
     from app.database import init_db
 
     engine = create_engine(legacy_postgres)
@@ -246,8 +279,10 @@ def test_full_unique_index_is_replaced_with_the_partial_one(legacy_postgres, mon
 
     init_db()
 
-    _, unique_definition, _, _ = _slot_shape(legacy_postgres)
-    assert " WHERE " in unique_definition.upper()
+    index_names, unique_definition, _, _ = _slot_shape(legacy_postgres)
+    assert "uq_connection_slots_one_held_per_run" not in index_names
+    assert "ix_connection_slots_run_state" in index_names
+    assert unique_definition == ""
 
     engine = create_engine(legacy_postgres)
     try:
@@ -264,8 +299,8 @@ def test_full_unique_index_is_replaced_with_the_partial_one(legacy_postgres, mon
                     "(1, 1, 'n', 'queued'), (2, 1, 'n', 'queued')"
                 )
             )
-            # A waiting and a held slot for the same run must both be allowed.
-            _insert_slot(connection, 1, 1, "waiting")
+            # Two held seats for one run must be allowed in node mode.
+            _insert_slot(connection, 1, 1, "held")
             _insert_slot(connection, 2, 1, "held")
     finally:
         engine.dispose()
