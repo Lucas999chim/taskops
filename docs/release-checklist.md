@@ -32,7 +32,7 @@ curl -s http://127.0.0.1:8765/health
 |---|---|---|
 | A1.1 | Run the install and start commands above | The process keeps running |
 | A1.2 | curl the health endpoint at `http://127.0.0.1:8765/health` | The body is exactly `{"status":"ok"}` |
-| A1.3 | Inspect `backend/data/` | `task_orchestrator.db` exists or is writable (relative to `backend/`) |
+| A1.3 | Check the PostgreSQL connection and `backend/data/` | The configured PostgreSQL 16 database answers a simple query; `credential.key` exists or `backend/data/` is writable |
 
 ### A2. Worker ✅
 
