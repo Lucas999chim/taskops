@@ -5,6 +5,7 @@ from __future__ import annotations
 import secrets
 from datetime import datetime, timedelta
 
+import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import select, update
 
@@ -224,6 +225,70 @@ def test_purge_keeps_a_row_that_turns_active_after_the_scan(client, monkeypatch)
     monkeypatch.setattr(retention, "_select_still_due", becoming_active)
     assert purge_expired_sessions(now=now) == 0
     assert session_id in _ids()
+
+
+@pytest.mark.parametrize("grace_days", [7, 0], ids=["default-grace", "zero-grace"])
+def test_delete_keeps_a_row_refreshed_between_reread_and_delete(
+    client, monkeypatch, grace_days
+):
+    """The DELETE's own predicate must re-decide after a concurrent refresh.
+
+    The update is injected deterministically right before the DELETE executes.
+    On PostgreSQL it commits from a second connection, which is the real READ
+    COMMITTED race. On SQLite a second writer cannot reach that window because
+    BEGIN IMMEDIATE already holds the write lock, so the same row update runs
+    inside the delete transaction; the predicate still has to reject it.
+    """
+    from sqlalchemy import event
+
+    from app.database import get_engine, get_session_factory
+
+    monkeypatch.setenv("SESSION_PURGE_GRACE_DAYS", str(grace_days))
+    get_settings.cache_clear()
+    now = utcnow()
+    refreshed = _add_session(expires_at=now - timedelta(days=8), last_used_at=now)
+    control = _add_session(expires_at=now - timedelta(days=8), last_used_at=now)
+
+    fired: list[str] = []
+
+    def refresh_before_delete(
+        connection, cursor, statement, parameters, context, executemany
+    ):
+        if fired or not statement.lstrip().upper().startswith(
+            "DELETE FROM AUTH_SESSIONS"
+        ):
+            return
+        fired.append(connection.dialect.name)
+        values = {
+            "expires_at": now + timedelta(hours=12),
+            "last_used_at": now,
+        }
+        if connection.dialect.name == "postgresql":
+            with get_session_factory()() as other:
+                other.execute(
+                    update(AuthSession)
+                    .where(AuthSession.id == refreshed)
+                    .values(**values)
+                )
+                other.commit()
+        else:
+            connection.execute(
+                update(AuthSession)
+                .where(AuthSession.id == refreshed)
+                .values(**values)
+            )
+
+    engine = get_engine()
+    event.listen(engine, "before_cursor_execute", refresh_before_delete)
+    try:
+        assert purge_expired_sessions(now=now) == 1
+    finally:
+        event.remove(engine, "before_cursor_execute", refresh_before_delete)
+
+    remaining = _ids()
+    assert fired, "the race hook never saw the DELETE"
+    assert refreshed in remaining
+    assert control not in remaining
 
 
 def test_api_startup_runs_one_sweep(tmp_path, monkeypatch):
