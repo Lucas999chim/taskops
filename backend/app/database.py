@@ -207,6 +207,7 @@ def _migrate_schema(connection: Connection) -> None:
     _ensure_dag_concurrency(connection)
     _ensure_dag_schedule(connection)
     _ensure_dag_draft(connection)
+    _ensure_node_level_concurrency(connection)
 
 
 def _ensure_audit_purge_guard(connection: Connection) -> None:
@@ -364,28 +365,17 @@ def _ensure_connection_slot_schema(connection: Connection) -> None:
             )
         )
 
-    index_def = connection.execute(
+    # Node-level concurrency removes the run-level uniqueness: two nodes of
+    # one run may hold a connection seat at the same time. ``attempt_id``
+    # uniqueness still keeps one attempt from holding two seats, and the
+    # per-connection limit is unchanged. Replaced by a non-unique lookup index.
+    connection.execute(text("DROP INDEX IF EXISTS uq_connection_slots_one_held_per_run"))
+    connection.execute(
         text(
-            "SELECT indexdef FROM pg_indexes "
-            "WHERE schemaname = current_schema() AND tablename = 'connection_slots' "
-            "AND indexname = 'uq_connection_slots_one_held_per_run'"
+            "CREATE INDEX IF NOT EXISTS ix_connection_slots_run_state "
+            "ON connection_slots (run_id, state)"
         )
-    ).scalar()
-    if index_def is None:
-        connection.execute(
-            text(
-                "CREATE UNIQUE INDEX uq_connection_slots_one_held_per_run "
-                "ON connection_slots (run_id) WHERE state = 'held'"
-            )
-        )
-    elif " WHERE " not in index_def.upper():
-        connection.execute(text("DROP INDEX uq_connection_slots_one_held_per_run"))
-        connection.execute(
-            text(
-                "CREATE UNIQUE INDEX uq_connection_slots_one_held_per_run "
-                "ON connection_slots (run_id) WHERE state = 'held'"
-            )
-        )
+    )
 
     connection.execute(
         text(
@@ -429,6 +419,82 @@ def _ensure_host_secrets(connection: Connection) -> None:
         connection.execute(text("ALTER TABLE hosts ADD COLUMN password_ciphertext TEXT"))
     if "private_key_ciphertext" not in columns:
         connection.execute(text("ALTER TABLE hosts ADD COLUMN private_key_ciphertext TEXT"))
+
+
+def _ensure_node_level_concurrency(connection: Connection) -> None:
+    """Add the Phase 2 node-level concurrency schema on PostgreSQL.
+
+    Every statement is additive and idempotent. ``create_all`` creates the two
+    new tables on both a fresh database and an existing one, while this helper
+    adds the missing columns and indexes to existing ``attempts`` and ``runs``
+    tables (``create_all`` never alters an existing table).
+    """
+    attempts = _table_columns(connection, "attempts")
+    if attempts is not None:
+        additions = (
+            ("lease_owner", "VARCHAR(255)"),
+            ("lease_expires_at", "TIMESTAMPTZ"),
+            ("heartbeat_at", "TIMESTAMPTZ"),
+            ("retry_index", "INTEGER NOT NULL DEFAULT 0"),
+            ("selected_edge", "VARCHAR(16)"),
+            ("failure_cause", "VARCHAR(64)"),
+            ("cancel_requested_at", "TIMESTAMPTZ"),
+        )
+        for column, sql_type in additions:
+            if column not in attempts:
+                connection.execute(
+                    text(f"ALTER TABLE attempts ADD COLUMN {column} {sql_type}")
+                )
+        connection.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_attempts_ready "
+                "ON attempts (run_id, status, read_only)"
+            )
+        )
+        connection.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_attempts_lease "
+                "ON attempts (status, lease_expires_at)"
+            )
+        )
+        connection.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_attempts_owner "
+                "ON attempts (lease_owner, status)"
+            )
+        )
+
+    runs = _table_columns(connection, "runs")
+    if runs is not None:
+        run_additions = (
+            ("node_mode", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("node_max_parallel", "INTEGER"),
+            ("last_progress_at", "TIMESTAMPTZ"),
+        )
+        for column, sql_type in run_additions:
+            if column not in runs:
+                connection.execute(text(f"ALTER TABLE runs ADD COLUMN {column} {sql_type}"))
+        connection.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_runs_node_mode ON runs (status, node_mode)")
+        )
+
+    connection.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS runtime_counters (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                running_nodes INTEGER NOT NULL DEFAULT 0,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+            """
+        )
+    )
+    connection.execute(
+        text(
+            "INSERT INTO runtime_counters (id, running_nodes) VALUES (1, 0) "
+            "ON CONFLICT (id) DO NOTHING"
+        )
+    )
 
 
 def _table_columns(connection: Connection, table: str) -> set[str] | None:
