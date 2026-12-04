@@ -302,9 +302,11 @@ def init_db() -> None:
         if raw and raw != ":memory:":
             Path(raw).parent.mkdir(parents=True, exist_ok=True)
     engine = get_engine()
-    # Importing Base via app.models registers every table.
-    Base.metadata.create_all(bind=engine)
-    with engine.begin() as connection:
+    # Create every table and migrate an older schema as one unit: a failure at
+    # any step leaves the database exactly as it was before startup.
+    with _startup_transaction(engine) as connection:
+        # Importing Base via app.models registers every table.
+        Base.metadata.create_all(bind=connection)
         _migrate_schema(connection)
         _ensure_audit_purge_guard(connection)
         if connection.dialect.name == "sqlite":
@@ -314,6 +316,50 @@ def init_db() -> None:
             _ensure_run_input_guards(connection)
         else:
             _ensure_postgres_triggers(connection)
+
+
+@contextmanager
+def _startup_transaction(engine: Engine) -> Iterator[Connection]:
+    """One all-or-nothing transaction around table creation and migration.
+
+    PostgreSQL has transactional DDL, so ``engine.begin`` is enough. SQLite's
+    DBAPI does not open a transaction for DDL on its own (CREATE/ALTER would
+    autocommit), so the transaction is opened explicitly before the first
+    statement. Foreign keys stay off for the whole unit on SQLite: the
+    ``connection_slots`` rebuild needs them off, and SQLite refuses to change
+    the pragma while a transaction is active. The connection is returned to the
+    pool with them on again.
+    """
+    if engine.dialect.name != "sqlite":
+        with engine.begin() as connection:
+            yield connection
+        return
+
+    connection = engine.connect()
+    dbapi = connection.connection.driver_connection
+    if dbapi is None:
+        connection.close()
+        raise RuntimeError("sqlite driver connection is unavailable")
+    previous = dbapi.isolation_level
+    # Stop sqlite3 from emitting its own BEGIN/COMMIT around statements.
+    dbapi.isolation_level = None
+    try:
+        connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        try:
+            yield connection
+        except BaseException:
+            connection.rollback()
+            raise
+        else:
+            connection.commit()
+    finally:
+        try:
+            connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+        except Exception:
+            pass
+        dbapi.isolation_level = previous
+        connection.close()
 
 
 def _migrate_schema(connection: Connection) -> None:
