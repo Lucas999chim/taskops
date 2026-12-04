@@ -1,8 +1,8 @@
 """Choose a Python DB-API driver from a data source driver and JDBC URL.
 
-Supported drivers are sqlite, MySQL (PyMySQL), PostgreSQL (psycopg), and
-Oracle (python-oracledb, thin mode). An empty driver is inferred from the
-JDBC subprotocol so existing sqlite rows keep working.
+Supported drivers are MySQL (PyMySQL), PostgreSQL (psycopg), and Oracle
+(python-oracledb, thin mode). An empty driver is inferred from the JDBC
+subprotocol.
 
 ``extra`` keys that each driver applies are documented in
 ``app.services.connection_extra``. Proxy, proxy jump, JDBC query parameters,
@@ -22,7 +22,7 @@ import pymysql
 
 from app.services.connection_extra import sql_connect_timeout, sql_ssl_enabled
 
-_CHOICES = "Choose sqlite, MySQL, PostgreSQL, or Oracle."
+_CHOICES = "Choose MySQL, PostgreSQL, or Oracle."
 _MYSQL_EXAMPLE = "jdbc:mysql://host[:port]/database"
 _POSTGRES_EXAMPLE = "jdbc:postgresql://host[:port]/database"
 _ORACLE_EXAMPLE = (
@@ -30,9 +30,6 @@ _ORACLE_EXAMPLE = (
 )
 
 _ALIASES = {
-    "sqlite": "sqlite",
-    "sqlite3": "sqlite",
-    "org.sqlite.jdbc": "sqlite",
     "mysql": "mysql",
     "pymysql": "mysql",
     "com.mysql.cj.jdbc.driver": "mysql",
@@ -48,7 +45,6 @@ _ALIASES = {
 }
 
 _SUBPROTOCOL = {
-    "sqlite": "sqlite",
     "mysql": "mysql",
     "postgresql": "postgresql",
     "postgres": "postgresql",
@@ -56,7 +52,6 @@ _SUBPROTOCOL = {
 }
 
 _LABELS = {
-    "sqlite": "sqlite",
     "mysql": "MySQL",
     "postgresql": "PostgreSQL",
     "oracle": "Oracle",
@@ -82,7 +77,6 @@ class SqlTarget:
     """Connection coordinates parsed from a JDBC URL. No password."""
 
     driver: str
-    sqlite_database: str | None = None
     host: str | None = None
     port: int | None = None
     database: str | None = None
@@ -103,8 +97,8 @@ def normalize_driver_name(value: str | None) -> str | None:
 def validate_saved_driver(driver: str | None, jdbc_url: str | None) -> None:
     """Reject a chosen driver that is unknown, mismatched, or not a usable URL.
 
-    An empty driver is left alone. Connect time infers sqlite, MySQL,
-    PostgreSQL, or Oracle from the URL, which is how older sqlite rows open.
+    An empty driver is left alone. Connect time infers MySQL, PostgreSQL, or
+    Oracle from the URL.
     """
     if driver is None or driver.strip() == "":
         return
@@ -117,8 +111,6 @@ def plan_sql_target(driver: str | None, jdbc_url: str) -> SqlTarget:
     """Resolve the driver and parse the URL. Does not open a connection."""
     subprotocol, rest = _split_jdbc(jdbc_url)
     chosen = _resolve_driver(driver, subprotocol)
-    if chosen == "sqlite":
-        return _parse_sqlite(rest)
     if chosen == "mysql":
         return _parse_server(chosen, rest, example=_MYSQL_EXAMPLE, require_database=False)
     if chosen == "postgresql":
@@ -136,8 +128,6 @@ def open_network_connection(
     extra: object,
 ) -> Any:
     """Open MySQL, PostgreSQL, or Oracle. The password is not stored here."""
-    if target.driver == "sqlite":
-        raise UnsupportedSqlDriver("SQLite is opened by the sqlite3 module")
     secret = password
     try:
         if target.driver == "mysql":
@@ -189,12 +179,6 @@ def _split_jdbc(jdbc_url: str) -> tuple[str, str]:
     if subprotocol == "" or rest == "":
         raise UnsupportedSqlDriver("JDBC URL must look like jdbc:<subprotocol>:<address>")
     return subprotocol, rest
-
-
-def _parse_sqlite(rest: str) -> SqlTarget:
-    if rest == "":
-        raise UnsupportedSqlDriver("SQLite JDBC URL must look like jdbc:sqlite:<database>")
-    return SqlTarget(driver="sqlite", sqlite_database=rest)
 
 
 def _parse_server(
@@ -388,8 +372,6 @@ def apply_statement_timeout(connection: object, cursor: object, timeout_seconds:
     if milliseconds > 2_147_483_647:
         milliseconds = 2_147_483_647
     module = type(connection).__module__
-    if module.startswith("sqlite3"):
-        return False
     try:
         if module.startswith("pymysql"):
             cursor.execute(f"SET SESSION max_execution_time = {milliseconds}")

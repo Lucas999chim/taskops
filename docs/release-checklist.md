@@ -31,8 +31,8 @@ curl -s http://127.0.0.1:8765/health
 | Step | Action | Expected |
 |---|---|---|
 | A1.1 | Run the install and start commands above | The process keeps running |
-| A1.2 | `curl -s http://127.0.0.1:8765/health` | The body is exactly `{"status":"ok"}` |
-| A1.3 | Inspect `backend/data/` | `task_orchestrator.db` exists or is writable (relative to `backend/`) |
+| A1.2 | curl the health endpoint at `http://127.0.0.1:8765/health` | The body is exactly `{"status":"ok"}` |
+| A1.3 | Check the PostgreSQL connection and `backend/data/` | The configured PostgreSQL 16 database answers a simple query; `credential.key` exists or `backend/data/` is writable |
 
 ### A2. Worker ✅
 
@@ -336,7 +336,7 @@ Business write paths stay append-only: ordinary writes cannot UPDATE/DELETE. Onl
 | 5 | admin `POST /audits/purge` with body `{"before":"<iso cutoff>"}` | 200, body `{"deleted":n}`. Rows with `created_at` earlier than `before` are purged; rows not earlier than `before` stay |
 | 6 | admin deletes a non-existent id | 404 |
 | 7 | Anonymous call of the delete or purge above | 401 |
-| 8 | Plain SQL `UPDATE audits` / `DELETE FROM audits`, or an ORM update/delete | Still refused (SQLite trigger or `AuditAppendOnlyError`). `audit_purge_guard.flag` is 0 after the statement |
+| 8 | Plain SQL `UPDATE audits` / `DELETE FROM audits`, or an ORM update/delete | Still refused (PostgreSQL trigger or `AuditAppendOnlyError`). `audit_purge_guard.flag` is 0 after the statement |
 | 9 | Read the comment in `backend/app/models/audit.py` | Business writes forbid UPDATE/DELETE; admin cleanup goes through `app.services.audit_purge` |
 
 ---
@@ -425,7 +425,7 @@ curl -s -o /tmp/archive-latest.json -w '%{http_code}\n' \
 ```bash
 SRC=$(curl -s -X POST http://127.0.0.1:8765/data-sources \
   -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
-  -d '{"name":"warehouse","jdbc_url":"jdbc:sqlite::memory:","password":"s3cret-db-pass"}' \
+  -d '{"name":"warehouse","jdbc_url":"jdbc:postgresql://127.0.0.1:5432/orchestrator","password":"s3cret-db-pass"}' \
   | python -c 'import json,sys; print(json.load(sys.stdin)["id"])')
 # When a version's config.data_source is "warehouse":
 curl -s -o /tmp/ref.json -w '%{http_code}\n' -X DELETE "http://127.0.0.1:8765/data-sources/$SRC" \
@@ -437,7 +437,7 @@ curl -s -o /tmp/ref.json -w '%{http_code}\n' -X DELETE "http://127.0.0.1:8765/da
 
 ### UC-17 Cancel: straight to cancelled ✅
 
-cancel is allowed only from `queued` or `running`. This one `POST /runs/{id}/cancel` writes the Run and its writable Attempts to the terminal `cancelled`. There is no `cancelling`, `cancel_requested`, `try_cancel`, or `cancel_failed`. The worker's `CancelWatch` sees the run is no longer `running` and best-effort stops the running operator: SIGTERM to the process group for bash / python / ssh / timedelta; `interrupt()` on the sqlite connection for `sql_execute`. The run detail shows Cancel only in those two states, and the button spinner only means this request has not returned yet.
+cancel is allowed only from `queued` or `running`. This one `POST /runs/{id}/cancel` writes the Run and its writable Attempts to the terminal `cancelled`. There is no `cancelling`, `cancel_requested`, `try_cancel`, or `cancel_failed`. The worker's `CancelWatch` sees the run is no longer `running` and best-effort stops the running operator: SIGTERM to the process group for bash / python / ssh / timedelta; `cancel()` on the SQL connection for `sql_execute` when the driver provides it. The run detail shows Cancel only in those two states, and the button spinner only means this request has not returned yet.
 
 | # | Action | Expected |
 |---|---|---|
@@ -445,7 +445,7 @@ cancel is allowed only from `queued` or `running`. This one `POST /runs/{id}/can
 | 2 | `POST /runs/{id}/cancel` while a formal Run is still `queued` | 200. The response's `status` and the Attempt are already `cancelled`. Triggering the same task again returns 201 |
 | 3 | Cancel a `success` or `failed` Run again | 400. `detail.message` is `invalid transition`, `current` is the original status, `target` is `cancelled`. GET keeps the status |
 | 4 | Publish bash: `sleep 30; echo ran > /tmp/cancel-marker`. Start a separate `python -m app.worker`. Cancel right after the Attempt becomes `running` | The HTTP response is already `cancelled`. The worker goes idle. The log contains `process group killed`. `/tmp/cancel-marker` does not exist |
-| 5 | Create a `jdbc:sqlite` data source. `sql_execute` runs a very long recursive query with `timeout_seconds` 30. Cancel after it is `running` | The response is already `cancelled`. The log contains `cancelled: sql interrupted` |
+| 5 | Create a PostgreSQL data source. `sql_execute` runs a very long recursive query with `timeout_seconds` 30. Cancel after it is `running` | The response is already `cancelled`. The log contains `cancelled sql_execute` |
 | 6 | Open `/runs/{id}` | Cancel exists only for `queued` or `running`. The confirmation copy is English: `The run becomes cancelled immediately. Queued work is released. Work already running stops on a best-effort basis.` |
 
 ```bash
@@ -518,7 +518,7 @@ A bearer session expires `SESSION_ABSOLUTE_TTL_HOURS` after login (default 12) a
 | 1 | Log in and call `GET /auth/me` | 200; `auth_sessions.expires_at` is about 12 hours after `created_at`, and `last_used_at` is set |
 | 2 | With `SESSION_IDLE_TIMEOUT_MINUTES=1`, restart the API, log in, then wait over a minute without any authenticated request and call `GET /auth/me` | 401 with `session idle timeout`; the response contains no bearer token |
 | 3 | Inside the idle window, make requests about 30 seconds apart | The session stays valid and `last_used_at` updates at most once a minute |
-| 4 | Backdate `expires_at` in SQLite and call `GET /auth/me` | 401 with `session expired` |
+| 4 | Backdate `expires_at` in PostgreSQL and call `GET /auth/me` | 401 with `session expired` |
 | 5 | Log out, then reuse the same token | 401 with `session revoked` |
 | 6 | Start the API against a database whose `auth_sessions` table predates these columns | Startup adds `expires_at` and `last_used_at` without dropping the table; every old session is rejected with `session expired`, and a legacy row older than the grace period is purged at that start |
 | 7 | Create a session that expired or was revoked 8 days ago, restart the API, then read `auth_sessions` | The row is deleted; a session invalid 1 day ago and every valid session stay |
@@ -528,16 +528,16 @@ A bearer session expires `SESSION_ABSOLUTE_TTL_HOURS` after login (default 12) a
 
 ### UC-22 PostgreSQL 16 production database ✅
 
-The api and worker run on PostgreSQL 16 from the same `DATABASE_URL`, and an existing database is upgraded in place on startup. The critical sections keep single-writer semantics through a transaction-scoped advisory lock. SQLite remains the local default.
+The api and worker run on PostgreSQL 16 from the same `DATABASE_URL`, and an existing database is upgraded in place on startup. The critical sections keep single-writer semantics through a transaction-scoped advisory lock.
 
 | # | Action | Expected |
 |---|---|---|
 | 1 | An empty PostgreSQL 16 database; start the api and worker | The schema is created, login succeeds, and `GET /health` returns ok |
 | 2 | An old PostgreSQL schema without session lifetime columns, `runs.inputs`, or the newer slot kinds; start twice | Both starts succeed; columns and indexes are added in place on the first, the second is a no-op, and existing rows stay |
-| 3 | Log in on PostgreSQL, call `GET /auth/me`, wait past the idle timeout, call again | The same 401 reasons as SQLite (`session idle timeout`), never the token |
+| 3 | Log in on PostgreSQL, call `GET /auth/me`, wait past the idle timeout, call again | The same 401 reasons (`session idle timeout`), never the token |
 | 4 | Let sessions stay invalid past `SESSION_PURGE_GRACE_DAYS`, then restart | The same purge deletes them in batches; valid sessions stay |
 | 5 | Two workers claim the same queued run at once | Exactly one claims it; the other sees the queue as empty |
-| 6 | Raw UPDATE of an append-only audit row or pinned `runs.inputs` on PostgreSQL | Rejected by the PostgreSQL trigger, as on SQLite |
+| 6 | Raw UPDATE of an append-only audit row or pinned `runs.inputs` on PostgreSQL | Rejected by the PostgreSQL trigger |
 | 7 | Run `docker compose -f docker-compose.live-sql.yml up -d --wait`, then backend pytest with `TEST_POSTGRES_URL` | The full suite passes on PostgreSQL 16; no PostgreSQL-only test is skipped |
 
 ---
@@ -549,7 +549,7 @@ Login and service-token exchange commit the session row before the response is s
 | # | Action | Expected |
 |---|---|---|
 | 1 | Log in, then immediately call `GET /auth/me` with the new token from another connection | 200 |
-| 2 | Repeat login → immediate `GET /auth/me` 20 times on SQLite and on PostgreSQL | All 20 return 200 |
+| 2 | Repeat login → immediate `GET /auth/me` 20 times on PostgreSQL | All 20 return 200 |
 | 3 | Log in with a wrong password | 401 `invalid credentials`; `auth_sessions` gains no row |
 | 4 | Exchange a service account client id/secret, then immediately call `GET /auth/permissions` | 200; the service token row is already committed |
 

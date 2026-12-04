@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -33,10 +32,10 @@ def _until(check: Callable[[], object], *, timeout: float = 10, what: str = "con
     raise AssertionError(f"timed out waiting for {what}")
 
 
-def _source(client, tmp_path, **fields: object) -> dict:
+def _source(client, database, **fields: object) -> dict:
     created = client.post(
         "/data-sources",
-        json={"name": "warehouse", "jdbc_url": f"jdbc:sqlite:{tmp_path / 'warehouse.db'}", **fields},
+        json={"name": "warehouse", "jdbc_url": database.jdbc_url, "driver": "postgresql", "username": database.username, "password": database.password, **fields},
     )
     assert created.status_code == 201, created.text
     return created.json()
@@ -125,8 +124,8 @@ def _heartbeat(run_id: int):
         return run.heartbeat_at
 
 
-def test_full_connection_parks_sql_while_a_sibling_runs_and_cancel_frees_the_seat(client, tmp_path):
-    source = _source(client, tmp_path, max_concurrency=1)
+def test_full_connection_parks_sql_while_a_sibling_runs_and_cancel_frees_the_seat(client, tmp_path, pg_target):
+    source = _source(client, pg_target, max_concurrency=1)
     holder, worker = _hold(client)
     try:
         assert _slots() == [(holder, "held")]
@@ -179,12 +178,12 @@ def test_full_connection_parks_sql_while_a_sibling_runs_and_cancel_frees_the_sea
 
 
 def test_parked_wait_does_not_write_heartbeat_and_unset_limit_uses_the_default(
-    client, tmp_path, monkeypatch
+    client, tmp_path, monkeypatch, pg_target
 ):
     monkeypatch.setenv("WORKER_HEARTBEAT_INTERVAL_SECONDS", "3600")
     monkeypatch.setenv("CONNECTION_MAX_CONCURRENCY_DEFAULT", "1")
     get_settings.cache_clear()
-    source = _source(client, tmp_path)
+    source = _source(client, pg_target)
     assert source["max_concurrency"] is None
     assert source["max_concurrency_default"] == 1
     holder, worker = _hold(client)
@@ -202,8 +201,8 @@ def test_parked_wait_does_not_write_heartbeat_and_unset_limit_uses_the_default(
     _until(lambda: client.get(f"/runs/{run_id}").json()["status"] == "success", what="finish")
 
 
-def test_queued_formal_run_does_not_take_a_seat(client, tmp_path):
-    _source(client, tmp_path, max_concurrency=1)
+def test_queued_formal_run_does_not_take_a_seat(client, tmp_path, pg_target):
+    _source(client, pg_target, max_concurrency=1)
     queued_dag = _dag(client, "queued", [_sql("read", "SELECT 1")])
     queued = client.post(f"/dags/{queued_dag}/trigger", json={})
     assert queued.status_code == 201, queued.text
@@ -216,8 +215,8 @@ def test_queued_formal_run_does_not_take_a_seat(client, tmp_path):
     assert _slots() == []
 
 
-def test_target_for_counts_sql_and_ssh_with_a_command_only(client, tmp_path):
-    source = _source(client, tmp_path)
+def test_target_for_counts_sql_and_ssh_with_a_command_only(client, tmp_path, pg_target):
+    source = _source(client, pg_target)
     host = client.post("/hosts", json={"name": "box", "hostname": "127.0.0.1"})
     assert host.status_code == 201, host.text
     sql = {"operator": "sql_execute", "config": {"data_source": "warehouse", "sql": "SELECT 1"}}
@@ -239,7 +238,7 @@ def test_target_for_counts_sql_and_ssh_with_a_command_only(client, tmp_path):
 @pytest.mark.parametrize(
     ("path", "body"),
     [
-        ("/data-sources", {"name": "ds", "jdbc_url": "jdbc:sqlite::memory:"}),
+        ("/data-sources", {"name": "ds", "jdbc_url": "jdbc:postgresql://127.0.0.1:5432/orchestrator"}),
         ("/hosts", {"name": "h", "hostname": "127.0.0.1"}),
     ],
 )
@@ -264,43 +263,50 @@ def test_max_concurrency_is_an_integer_of_at_least_one_and_null_means_default(cl
     assert cleared.json()["max_concurrency"] is None
 
 
-def test_legacy_connections_gain_a_nullable_max_concurrency(tmp_path, monkeypatch):
-    database = tmp_path / "legacy.db"
-    raw = sqlite3.connect(database)
-    raw.execute(
-        """
-        CREATE TABLE data_sources (
-            id INTEGER PRIMARY KEY,
-            name VARCHAR(255) NOT NULL UNIQUE,
-            jdbc_url VARCHAR(1024),
-            driver VARCHAR(255),
-            username VARCHAR(255),
-            password_ref VARCHAR(255),
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
-            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL
+def test_legacy_connections_gain_a_nullable_max_concurrency(pg_schema_engine, monkeypatch):
+    engine = pg_schema_engine
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                CREATE TABLE data_sources (
+                    id SERIAL PRIMARY KEY,
+                    name VARCHAR(255) NOT NULL UNIQUE,
+                    jdbc_url VARCHAR(1024),
+                    driver VARCHAR(255),
+                    username VARCHAR(255),
+                    password_ref VARCHAR(255),
+                    created_at TIMESTAMP DEFAULT now() NOT NULL,
+                    updated_at TIMESTAMP DEFAULT now() NOT NULL
+                )
+                """
+            )
         )
-        """
-    )
-    raw.execute(
-        """
-        CREATE TABLE hosts (
-            id INTEGER PRIMARY KEY,
-            name VARCHAR(255) NOT NULL UNIQUE,
-            hostname VARCHAR(255) NOT NULL,
-            port INTEGER NOT NULL DEFAULT 22,
-            username VARCHAR(255),
-            credential_ref VARCHAR(255),
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
-            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL
+        connection.execute(
+            text(
+                """
+                CREATE TABLE hosts (
+                    id SERIAL PRIMARY KEY,
+                    name VARCHAR(255) NOT NULL UNIQUE,
+                    hostname VARCHAR(255) NOT NULL,
+                    port INTEGER NOT NULL DEFAULT 22,
+                    username VARCHAR(255),
+                    credential_ref VARCHAR(255),
+                    created_at TIMESTAMP DEFAULT now() NOT NULL,
+                    updated_at TIMESTAMP DEFAULT now() NOT NULL
+                )
+                """
+            )
         )
-        """
-    )
-    raw.execute("INSERT INTO data_sources (name, jdbc_url) VALUES ('old', 'jdbc:sqlite::memory:')")
-    raw.execute("INSERT INTO hosts (name, hostname) VALUES ('old', '127.0.0.1')")
-    raw.commit()
-    raw.close()
+        connection.execute(
+            text(
+                "INSERT INTO data_sources (name, jdbc_url) VALUES "
+                "('old', 'jdbc:postgresql://127.0.0.1:5432/orchestrator')"
+            )
+        )
+        connection.execute(text("INSERT INTO hosts (name, hostname) VALUES ('old', '127.0.0.1')"))
 
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{database}")
+    monkeypatch.setenv("DATABASE_URL", engine.url.render_as_string(hide_password=False))
     get_settings.cache_clear()
     reset_engine()
     try:
@@ -311,7 +317,7 @@ def test_legacy_connections_gain_a_nullable_max_concurrency(tmp_path, monkeypatc
                 assert connection.execute(
                     text(f"SELECT max_concurrency FROM {table}")
                 ).scalars().all() == [None]
-            with pytest.raises(Exception, match="CHECK constraint"):
+            with pytest.raises(Exception, match="check constraint"):
                 connection.execute(text("UPDATE hosts SET max_concurrency = 0"))
     finally:
         reset_engine()

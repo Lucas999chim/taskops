@@ -6,8 +6,8 @@ job-claim lock. A conflict does not start work and does not change the holder
 run. It appends ``trigger_rejected`` and raises ``ConcurrencyConflict`` after
 committing that audit row.
 
-The check and the insert share one ``BEGIN IMMEDIATE`` transaction. SQLite has
-no ``SELECT FOR UPDATE``; the immediate transaction is the write lock.
+The check and the insert share one immediate transaction guarded by a
+transaction-scoped PostgreSQL advisory lock, so two triggers cannot interleave.
 """
 
 from __future__ import annotations

@@ -115,10 +115,7 @@ def _increment(
     cutoff: datetime,
 ) -> None:
     table = LoginFailure.__table__
-    if session.get_bind().dialect.name == "postgresql":
-        from sqlalchemy.dialects.postgresql import insert
-    else:
-        from sqlalchemy.dialects.sqlite import insert
+    from sqlalchemy.dialects.postgresql import insert
     statement = insert(table).values(
         scope=scope,
         key=key,

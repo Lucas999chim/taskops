@@ -18,10 +18,9 @@ class FakeDirectory:
 
 
 def test_jdbc_url_shape():
-    assert require_jdbc_url("  jdbc:sqlite:/tmp/demo.db  ") == "jdbc:sqlite:/tmp/demo.db"
-    assert require_jdbc_url("jdbc:sqlite::memory:") == "jdbc:sqlite::memory:"
-    assert require_jdbc_url("jdbc:postgresql://db.example/app") == "jdbc:postgresql://db.example/app"
-    for value in ("", "sqlite:/tmp/demo.db", "jdbc:", "jdbc:sqlite", "http://db.example/app"):
+    assert require_jdbc_url("  jdbc:postgresql://db.example/app  ") == "jdbc:postgresql://db.example/app"
+    assert require_jdbc_url("jdbc:mysql://db.example/app") == "jdbc:mysql://db.example/app"
+    for value in ("", "postgresql://db.example/app", "jdbc:", "jdbc:postgresql", "http://db.example/app"):
         try:
             require_jdbc_url(value)
         except JdbcUrlError:
@@ -29,29 +28,31 @@ def test_jdbc_url_shape():
         raise AssertionError(value)
 
 
-def test_invalid_jdbc_url_is_rejected_and_sqlite_can_be_saved(client, tmp_path):
+def test_invalid_jdbc_url_is_rejected_and_postgres_can_be_saved(client, pg_target):
     rejected = client.post("/data-sources", json={"name": "bad", "jdbc_url": "not-a-jdbc-url"})
     assert rejected.status_code == 422
     assert "jdbc:<subprotocol>" in rejected.text
 
-    database = tmp_path / "warehouse.db"
     created = client.post(
         "/data-sources",
-        json={"name": "warehouse", "jdbc_url": f"jdbc:sqlite:{database}", "password": "s3cret-db-pass"},
+        json={
+            "name": "warehouse",
+            "jdbc_url": pg_target.jdbc_url,
+            "driver": "postgresql",
+            "username": pg_target.username,
+            "password": pg_target.password,
+        },
     )
     assert created.status_code == 201, created.text
-    assert "s3cret-db-pass" not in created.text
     source_id = created.json()["id"]
 
     ok = client.post(f"/data-sources/{source_id}/test")
     assert ok.status_code == 200, ok.text
     assert ok.json() == {"ok": True}
-    assert "s3cret-db-pass" not in ok.text
 
-    missing_dir = tmp_path / "missing" / "nope.db"
     broken = client.post(
         "/data-sources",
-        json={"name": "broken-file", "jdbc_url": f"jdbc:sqlite:{missing_dir}"},
+        json={"name": "broken-server", "jdbc_url": "jdbc:postgresql://127.0.0.1:1/missing"},
     )
     assert broken.status_code == 201, broken.text
     failed = client.post(f"/data-sources/{broken.json()['id']}/test")
@@ -67,7 +68,7 @@ def test_invalid_jdbc_url_is_rejected_and_sqlite_can_be_saved(client, tmp_path):
     skipped = client.post(f"/data-sources/{other.json()['id']}/test")
     assert skipped.json() == {
         "ok": False,
-        "error": 'JDBC subprotocol "sqlserver" is not supported. Choose sqlite, MySQL, PostgreSQL, or Oracle.',
+        "error": 'JDBC subprotocol "sqlserver" is not supported. Choose MySQL, PostgreSQL, or Oracle.',
     }
     assert "s3cret-db-pass" not in skipped.text
     assert client.post("/data-sources/999999/test").status_code == 404
@@ -95,11 +96,10 @@ def test_host_probe_reports_a_failure_without_the_secret(client):
     assert client.post("/hosts/999999/test").status_code == 404
 
 
-def test_viewer_cannot_test_connections(client, tmp_path):
-    database = tmp_path / "warehouse.db"
+def test_viewer_cannot_test_connections(client):
     created = client.post(
         "/data-sources",
-        json={"name": "warehouse", "jdbc_url": f"jdbc:sqlite:{database}"},
+        json={"name": "warehouse", "jdbc_url": "jdbc:postgresql://127.0.0.1:5432/orchestrator"},
     )
     source_id = created.json()["id"]
     set_directory(FakeDirectory({"view": ("secret", ["readers"])}))

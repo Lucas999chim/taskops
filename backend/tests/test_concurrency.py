@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import sqlite3
 
 from sqlalchemy import text
 
-from app.config import get_settings
-from app.database import get_engine, init_db, reset_engine
+from app.database import get_engine
 
 
 def test_new_task_defaults_to_concurrency_one_and_patch_updates_it(client):
@@ -64,49 +62,6 @@ def test_debug_try_and_dry_run_do_not_consume_concurrency(client):
     blocked = client.post(f"/dags/{dag_id}/trigger", json={})
     assert blocked.status_code == 409
     assert blocked.json()["detail"]["holder"]["run_id"] == third.json()["id"]
-
-
-def test_legacy_single_run_true_and_false_both_become_concurrency_one(tmp_path, monkeypatch):
-    database = tmp_path / "legacy.db"
-    raw = sqlite3.connect(database)
-    raw.execute(
-        """
-        CREATE TABLE dags (
-            id INTEGER PRIMARY KEY,
-            name VARCHAR(255) NOT NULL UNIQUE,
-            description TEXT,
-            single_run BOOLEAN NOT NULL DEFAULT 0,
-            pass_output_to_downstream BOOLEAN NOT NULL DEFAULT 0,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
-            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL
-        )
-        """
-    )
-    raw.execute("INSERT INTO dags (name, single_run) VALUES ('was-true', 1)")
-    raw.execute("INSERT INTO dags (name, single_run) VALUES ('was-false', 0)")
-    raw.commit()
-    raw.close()
-
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{database}")
-    get_settings.cache_clear()
-    reset_engine()
-    try:
-        init_db()
-        rows = _concurrency_by_name()
-        assert rows == {"was-true": 1, "was-false": 1}
-        with get_engine().begin() as connection:
-            columns = {
-                row[1]
-                for row in connection.execute(text("PRAGMA table_info(dags)"))
-            }
-            assert "single_run" not in columns
-            assert "concurrency" in columns
-        init_db()
-        assert _concurrency_by_name() == rows
-    finally:
-        reset_engine()
-        get_settings.cache_clear()
-
 
 def _concurrency_by_name() -> dict[str, int]:
     with get_engine().connect() as connection:

@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
-from app.config import get_settings
-from app.database import get_engine, init_db, reset_engine
+from app.database import get_engine
 from app.services.cronexpr import cron_matches, compile_cron
 from app.services.ldap_auth import set_directory
 
@@ -441,92 +439,6 @@ def test_worker_poll_ticks_and_still_claims_when_the_tick_fails(monkeypatch):
     monkeypatch.setattr("app.worker.tick_schedules", boom)
     assert poll_once() is None
     assert order == ["tick", "recover", "claim", "tick", "recover", "claim"]
-
-
-def test_legacy_tables_gain_schedule_columns(tmp_path, monkeypatch):
-    database = tmp_path / "legacy.db"
-    raw = sqlite3.connect(database)
-    raw.execute(
-        """
-        CREATE TABLE dags (
-            id INTEGER PRIMARY KEY,
-            name VARCHAR(255) NOT NULL UNIQUE,
-            description TEXT,
-            concurrency INTEGER NOT NULL DEFAULT 1,
-            pass_output_to_downstream BOOLEAN NOT NULL DEFAULT 0,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
-            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL
-        )
-        """
-    )
-    raw.execute(
-        """
-        CREATE TABLE runs (
-            id INTEGER PRIMARY KEY,
-            dag_id INTEGER NOT NULL,
-            dag_version_id INTEGER NOT NULL,
-            status VARCHAR(32) NOT NULL,
-            triggered_by VARCHAR(255),
-            debug BOOLEAN NOT NULL DEFAULT 0,
-            try_node_id VARCHAR(255),
-            dry_run BOOLEAN NOT NULL DEFAULT 0,
-            created_at DATETIME NOT NULL,
-            started_at DATETIME,
-            finished_at DATETIME,
-            worker_id VARCHAR(255),
-            heartbeat_at DATETIME,
-            requeue_count INTEGER NOT NULL DEFAULT 0
-        )
-        """
-    )
-    raw.execute("INSERT INTO dags (name) VALUES ('old')")
-    raw.commit()
-    raw.close()
-
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{database}")
-    get_settings.cache_clear()
-    reset_engine()
-    try:
-        init_db()
-        with get_engine().connect() as connection:
-            dag_columns = {
-                row[1] for row in connection.execute(text("PRAGMA table_info(dags)"))
-            }
-            run_columns = {
-                row[1] for row in connection.execute(text("PRAGMA table_info(runs)"))
-            }
-            tables = {
-                row[0]
-                for row in connection.execute(
-                    text("SELECT name FROM sqlite_master WHERE type = 'table'")
-                )
-            }
-            caught_up = connection.execute(
-                text("SELECT schedule_catch_up FROM dags WHERE name = 'old'")
-            ).scalar_one()
-            legacy_start = connection.execute(
-                text("SELECT schedule_start FROM dags WHERE name = 'old'")
-            ).scalar_one()
-            legacy_end = connection.execute(
-                text("SELECT schedule_end FROM dags WHERE name = 'old'")
-            ).scalar_one()
-        assert "schedule_enabled" in dag_columns
-        assert "schedule_catch_up" in dag_columns
-        assert caught_up == 1
-        assert "schedule_cron" in dag_columns
-        assert "schedule_timezone" in dag_columns
-        assert "schedule_start" in dag_columns
-        assert "schedule_end" in dag_columns
-        assert legacy_start is None
-        assert legacy_end is None
-        assert "scheduled" in run_columns
-        assert "schedule_fire_key" in run_columns
-        assert "schedule_fires" in tables
-        init_db()
-    finally:
-        reset_engine()
-        get_settings.cache_clear()
-
 
 def test_omitted_catch_up_reads_back_on(client, monkeypatch):
     _clock(monkeypatch, datetime(2026, 10, 15, 8, 0, 0))

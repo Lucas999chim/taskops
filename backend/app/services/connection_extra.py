@@ -30,14 +30,12 @@ SSH host (``open_ssh_launch``, ``open_sftp_session``, and ``probe_host``)
 JDBC data source (``open_sql_connection``)
     ``connect_timeout``  Integer seconds, 1–3600. When it is absent, ``timeout``
                          is used the same way. When both are absent, 30 seconds.
-                         sqlite: ``sqlite3.connect(timeout=)`` busy timeout.
                          MySQL: PyMySQL ``connect_timeout``.
                          PostgreSQL: psycopg ``connect_timeout``. Values below
                          2 seconds are raised to 2 by that driver.
                          Oracle: python-oracledb ``tcp_connect_timeout``.
     ``ssl``              Boolean, or stored and not applied when it is not a
                          boolean.
-                         sqlite: stored only. SQLite has no TLS.
                          MySQL: true requires TLS and does not verify a certificate.
                          false sets ``ssl_disabled``. Absent leaves preferred
                          mode. Certificate paths in other keys are stored only.
@@ -104,7 +102,7 @@ def validate_connection_extra(value: object, *, kind: ConnectionKind) -> dict[st
 
 
 def sql_connect_timeout(extra: object) -> int:
-    """Connect or sqlite busy timeout in seconds. Missing keys use 30."""
+    """Connect timeout in seconds. Missing keys use 30."""
     parsed = _first_timeout(as_mapping(extra))
     if parsed is None:
         return DEFAULT_SQL_CONNECT_TIMEOUT_SECONDS

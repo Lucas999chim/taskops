@@ -1,4 +1,4 @@
-"""Selectable SQL drivers. Network drivers are mocked; sqlite is real."""
+"""Selectable SQL drivers. Network drivers are mocked."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from app.services.sql_driver import (
 from app.worker import poll_once
 
 _PASSWORD = "s3cret-db-pass"
-_SUPPORTED = "Choose sqlite, MySQL, PostgreSQL, or Oracle."
+_SUPPORTED = "Choose MySQL, PostgreSQL, or Oracle."
 
 
 class FakeCursor:
@@ -120,10 +120,6 @@ def _run_sql(client, name: str, sql: str) -> str:
 
 
 def test_jdbc_urls_parse_for_each_supported_driver():
-    sqlite_target = plan_sql_target(None, "jdbc:sqlite::memory:")
-    assert sqlite_target.driver == "sqlite"
-    assert sqlite_target.sqlite_database == ":memory:"
-
     mysql = plan_sql_target("MySQL", "jdbc:mysql://[::1]:3307/app?useSSL=true")
     assert (mysql.driver, mysql.host, mysql.port, mysql.database) == ("mysql", "::1", 3307, "app")
 
@@ -160,7 +156,7 @@ def test_jdbc_urls_parse_for_each_supported_driver():
 def test_unsupported_driver_fails_with_a_clear_message(client):
     rejected = client.post(
         "/data-sources",
-        json={"name": "snow", "jdbc_url": "jdbc:sqlite::memory:", "driver": "snowflake"},
+        json={"name": "snow", "jdbc_url": "jdbc:mysql://db.example/app", "driver": "snowflake"},
     )
     assert rejected.status_code == 422
     assert rejected.json()["detail"] == unsupported_driver_message("snowflake")
@@ -183,10 +179,10 @@ def test_driver_and_url_must_match(client, monkeypatch):
     seen, _connections = _patch(monkeypatch, "app.services.sql_driver.pymysql.connect")
     rejected = client.post(
         "/data-sources",
-        json={"name": "mixed", "jdbc_url": "jdbc:sqlite::memory:", "driver": "mysql"},
+        json={"name": "mixed", "jdbc_url": "jdbc:postgresql://db.example/app", "driver": "mysql"},
     )
     assert rejected.status_code == 422
-    assert rejected.json()["detail"] == 'JDBC URL subprotocol "sqlite" does not match the MySQL driver.'
+    assert rejected.json()["detail"] == 'JDBC URL subprotocol "postgresql" does not match the MySQL driver.'
     assert seen == []
 
 
@@ -281,32 +277,6 @@ def test_mysql_postgresql_and_oracle_can_probe_and_run_sql(client, monkeypatch):
         assert "SELECT returned 1 row" in log
         assert connections[-1].committed is True
         assert "SELECT 1" in connections[-1].statements
-
-
-def test_sqlite_alias_and_omitted_driver_still_open(client, tmp_path):
-    database = tmp_path / "warehouse.db"
-    aliased = client.post(
-        "/data-sources",
-        json={
-            "name": "aliased",
-            "jdbc_url": f"jdbc:sqlite:{database}",
-            "driver": "org.sqlite.JDBC",
-            "password": _PASSWORD,
-        },
-    )
-    assert aliased.status_code == 201, aliased.text
-    assert aliased.json()["driver"] == "sqlite"
-    probed = client.post(f"/data-sources/{aliased.json()['id']}/test")
-    assert probed.json() == {"ok": True}
-    assert _PASSWORD not in probed.text
-
-    plain = client.post(
-        "/data-sources",
-        json={"name": "plain-sqlite", "jdbc_url": "jdbc:sqlite::memory:"},
-    )
-    assert plain.status_code == 201, plain.text
-    assert plain.json()["driver"] is None
-    assert client.post(f"/data-sources/{plain.json()['id']}/test").json() == {"ok": True}
 
 
 def test_connect_failure_hides_the_password(client, monkeypatch):

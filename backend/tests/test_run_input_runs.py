@@ -2,15 +2,13 @@ from __future__ import annotations
 
 import base64
 import json
-import sqlite3
 from datetime import datetime
 
 import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import DatabaseError
 
-from app.config import get_settings
-from app.database import get_engine, get_session_factory, init_db, reset_engine
+from app.database import get_engine, get_session_factory
 from app.models.run import CLEAR_CONFIRM_TEXT
 from app.models.run_input_file import RunInputFile
 from app.services.secrets import decrypt_bytes
@@ -324,37 +322,3 @@ def test_sensitive_file_bytes_are_not_plaintext_and_updates_abort(client):
         assert stored is not None
         assert decrypt_bytes(stored.data) == FILE_BYTES
 
-
-def test_legacy_runs_gain_an_inputs_column(tmp_path, monkeypatch):
-    database = tmp_path / "legacy.db"
-    raw = sqlite3.connect(database)
-    raw.execute(
-        """
-        CREATE TABLE runs (
-            id INTEGER PRIMARY KEY,
-            dag_id INTEGER NOT NULL,
-            dag_version_id INTEGER NOT NULL,
-            status VARCHAR(32) NOT NULL
-        )
-        """
-    )
-    raw.commit()
-    raw.close()
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{database}")
-    get_settings.cache_clear()
-    reset_engine()
-    try:
-        init_db()
-        with get_engine().connect() as connection:
-            columns = {row[1] for row in connection.execute(text("PRAGMA table_info(runs)"))}
-            tables = {
-                row[0]
-                for row in connection.execute(
-                    text("SELECT name FROM sqlite_master WHERE type = 'table'")
-                )
-            }
-        assert "inputs" in columns
-        assert "run_input_files" in tables
-    finally:
-        reset_engine()
-        get_settings.cache_clear()

@@ -31,8 +31,8 @@ curl -s http://127.0.0.1:8765/health
 | 步驟 | 操作 | 期望 |
 |---|---|---|
 | A1.1 | 執行上列安裝與啓動 | 進程不退出 |
-| A1.2 | `curl -s http://127.0.0.1:8765/health` | 正文恰好 `{"status":"ok"}` |
-| A1.3 | 看 `backend/data/` | 出現或可寫 `task_orchestrator.db`（相對 `backend/`） |
+| A1.2 | 以 curl 呼叫 `http://127.0.0.1:8765/health` | 正文恰好 `{"status":"ok"}` |
+| A1.3 | 檢查 PostgreSQL 連線與 `backend/data/` | 所設定的 PostgreSQL 16 資料庫可回應簡單查詢；`credential.key` 存在，或 `backend/data/` 可寫入 |
 
 ### A2. Worker ✅
 
@@ -336,7 +336,7 @@ Cancel 的可執行步驟在 UC-17。本表只保留算子與日誌。
 | 5 | admin `POST /audits/purge`，正文 `{"before":"<iso 截止時間>"}` | 200，正文 `{"deleted":n}`。`created_at` 早於 `before` 的行被清理；不早於 `before` 的行仍在 |
 | 6 | admin 刪除不存在的 id | 404 |
 | 7 | 未登錄調用上述刪除或清理 | 401 |
-| 8 | 普通 SQL `UPDATE audits` / `DELETE FROM audits`，或 ORM 更新/刪除 | 仍拒絕（SQLite 觸發器或 `AuditAppendOnlyError`）。`audit_purge_guard.flag` 在語句結束後爲 0 |
+| 8 | 普通 SQL `UPDATE audits` / `DELETE FROM audits`，或 ORM 更新/刪除 | 仍拒絕（PostgreSQL 觸發器或 `AuditAppendOnlyError`）。`audit_purge_guard.flag` 在語句結束後爲 0 |
 | 9 | 讀 `backend/app/models/audit.py` 註釋 | 業務寫入禁止 UPDATE/DELETE；管理員清理走 `app.services.audit_purge` |
 
 ---
@@ -425,7 +425,7 @@ curl -s -o /tmp/archive-latest.json -w '%{http_code}\n' \
 ```bash
 SRC=$(curl -s -X POST http://127.0.0.1:8765/data-sources \
   -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
-  -d '{"name":"warehouse","jdbc_url":"jdbc:sqlite::memory:","password":"s3cret-db-pass"}' \
+  -d '{"name":"warehouse","jdbc_url":"jdbc:postgresql://127.0.0.1:5432/orchestrator","password":"s3cret-db-pass"}' \
   | python -c 'import json,sys; print(json.load(sys.stdin)["id"])')
 # 有版本的 config.data_source 爲 "warehouse" 時：
 curl -s -o /tmp/ref.json -w '%{http_code}\n' -X DELETE "http://127.0.0.1:8765/data-sources/$SRC" \
@@ -437,7 +437,7 @@ curl -s -o /tmp/ref.json -w '%{http_code}\n' -X DELETE "http://127.0.0.1:8765/da
 
 ### UC-17 Cancel：直接進入 cancelled ✅
 
-只允許從 `queued` 或 `running` cancel。這一次 `POST /runs/{id}/cancel` 把 Run 和可寫 Attempt 寫成終態 `cancelled`。沒有 `cancelling`、`cancel_requested`、`try_cancel`、`cancel_failed`。worker 裏的 `CancelWatch` 看到 run 不再是 `running` 之後 best-effort 停掉正在做的算子：bash / python / ssh / timedelta 對進程組發 SIGTERM；`sql_execute` 對 sqlite 連接 `interrupt()`。運行詳情只在這兩個狀態顯示 Cancel，按鈕轉圈只表示這次請求還沒返回。
+只允許從 `queued` 或 `running` cancel。這一次 `POST /runs/{id}/cancel` 把 Run 和可寫 Attempt 寫成終態 `cancelled`。沒有 `cancelling`、`cancel_requested`、`try_cancel`、`cancel_failed`。worker 裏的 `CancelWatch` 看到 run 不再是 `running` 之後 best-effort 停掉正在做的算子：bash / python / ssh / timedelta 對進程組發 SIGTERM；`sql_execute` 在 driver 支援時對 SQL 連接呼叫 `cancel()`。運行詳情只在這兩個狀態顯示 Cancel，按鈕轉圈只表示這次請求還沒返回。
 
 | # | 操作 | 期望 |
 |---|---|---|
@@ -445,7 +445,7 @@ curl -s -o /tmp/ref.json -w '%{http_code}\n' -X DELETE "http://127.0.0.1:8765/da
 | 2 | 正式 Run 仍是 `queued` 時 `POST /runs/{id}/cancel` | 200。響應裏 `status` 與 Attempt 已是 `cancelled`。同任務再 trigger 爲 201 |
 | 3 | 對 `success` 或 `failed` 再 cancel | 400。`detail.message` 爲 `invalid transition`，`current` 是原狀態，`target` 爲 `cancelled`。GET 狀態不變 |
 | 4 | 發佈 bash：`sleep 30; echo ran > /tmp/cancel-marker`。另開 `python -m app.worker`。Attempt 變爲 `running` 後立刻 cancel | 該 HTTP 響應已是 `cancelled`。worker 回到空閒。日誌含 `process group killed`。`/tmp/cancel-marker` 不存在 |
-| 5 | 建 `jdbc:sqlite` 數據源。`sql_execute` 跑一條很長的遞歸查詢，`timeout_seconds` 設 30。`running` 後 cancel | 響應已是 `cancelled`。日誌含 `cancelled: sql interrupted` |
+| 5 | 建 PostgreSQL 數據源。`sql_execute` 跑一條很長的遞歸查詢，`timeout_seconds` 設 30。`running` 後 cancel | 響應已是 `cancelled`。日誌含 `cancelled sql_execute` |
 | 6 | 打開 `/runs/{id}` | 僅 `queued` 或 `running` 有 Cancel。確認文案爲英文：`The run becomes cancelled immediately. Queued work is released. Work already running stops on a best-effort basis.` |
 
 ```bash
@@ -518,7 +518,7 @@ Bearer session 於登入後 `SESSION_ABSOLUTE_TTL_HOURS`（預設 12 小時）�
 | 1 | 登入並呼叫 `GET /auth/me` | 200；`auth_sessions.expires_at` 約為 `created_at` 之後 12 小時，且 `last_used_at` 已設定 |
 | 2 | 設定 `SESSION_IDLE_TIMEOUT_MINUTES=1`，重啟 API，登入後在沒有任何已驗證請求的情況下等待超過一分鐘，再呼叫 `GET /auth/me` | 401，原因為 `session idle timeout`；回應不含 bearer token |
 | 3 | 在上述閒置時限內，每隔約 30 秒發出請求 | session 保持有效，`last_used_at` 每分鐘最多更新一次 |
-| 4 | 在 SQLite 將 `expires_at` 回填至過去，然後呼叫 `GET /auth/me` | 401，原因為 `session expired` |
+| 4 | 在 PostgreSQL 將 `expires_at` 回填至過去，然後呼叫 `GET /auth/me` | 401，原因為 `session expired` |
 | 5 | 登出後重用同一 token | 401，原因為 `session revoked` |
 | 6 | 以一個 `auth_sessions` 表尚未包含新欄位的舊資料庫啟動 API | 啟動時加入 `expires_at` 與 `last_used_at`，不會刪除資料表；所有舊 session 均以 `session expired` 被拒絕，而超過寬限期的舊 row 會在同一次啟動被清除 |
 | 7 | 建立一個已於 8 日前過期或撤銷的 session，重啟 API，然後讀取 `auth_sessions` | 該 row 被刪除；1 日前失效的 session 及所有有效 session 均保留 |
@@ -528,16 +528,16 @@ Bearer session 於登入後 `SESSION_ABSOLUTE_TTL_HOURS`（預設 12 小時）�
 
 ### UC-22 PostgreSQL 16 生產資料庫 ✅
 
-api 與 worker 以同一個 `DATABASE_URL` 運行於 PostgreSQL 16，既有資料庫在啟動時就地升級。關鍵區段以 transaction-scoped advisory lock 保持單一寫入語義。SQLite 仍是本機預設。
+api 與 worker 以同一個 `DATABASE_URL` 運行於 PostgreSQL 16，既有資料庫在啟動時就地升級。關鍵區段以 transaction-scoped advisory lock 保持單一寫入語義。
 
 | # | 操作 | 預期 |
 |---|---|---|
 | 1 | 空的 PostgreSQL 16 資料庫；啟動 api 與 worker | schema 建立成功，登入成功，`GET /health` 回傳 ok |
 | 2 | 舊 PostgreSQL schema（缺 session lifetime 欄位、`runs.inputs`、較新的 slot kind）；連續啟動兩次 | 兩次都成功；第一次就地加欄與索引，第二次無副作用，既有 row 保留 |
-| 3 | 在 PostgreSQL 登入，呼叫 `GET /auth/me`，等待超過閒置時限後再呼叫 | 401 原因與 SQLite 相同（`session idle timeout`），且不含 token |
+| 3 | 在 PostgreSQL 登入，呼叫 `GET /auth/me`，等待超過閒置時限後再呼叫 | 401 原因為 `session idle timeout`，且不含 token |
 | 4 | 令 session 失效超過 `SESSION_PURGE_GRACE_DAYS` 後重啟 | 同一套 purge 分批刪除；有效 session 保留 |
 | 5 | 兩個 worker 同時認領同一條 queued run | 只有一個成功；另一個看到佇列為空 |
-| 6 | 在 PostgreSQL 直接 UPDATE append-only audit / pinned `runs.inputs` | 由 PostgreSQL trigger 拒絕，與 SQLite 相同 |
+| 6 | 在 PostgreSQL 直接 UPDATE append-only audit / pinned `runs.inputs` | 由 PostgreSQL trigger 拒絕 |
 | 7 | 執行 `docker compose -f docker-compose.live-sql.yml up -d --wait`，再以 `TEST_POSTGRES_URL` 跑 backend pytest | 全量測試在 PostgreSQL 16 上通過；沒有 PostgreSQL-only 測試被跳過 |
 
 ---
@@ -549,7 +549,7 @@ Login 與 service token exchange 會在送出回應之前 commit session row，�
 | # | 操作 | 預期 |
 |---|---|---|
 | 1 | 登入後立即以另一個連線用新 token 呼叫 `GET /auth/me` | 200 |
-| 2 | 在 SQLite 與 PostgreSQL 各重複「登入 → 即時 `GET /auth/me`」20 次 | 20 次全部 200 |
+| 2 | 在 PostgreSQL 重複「登入 → 即時 `GET /auth/me`」20 次 | 20 次全部 200 |
 | 3 | 以錯誤密碼登入 | 401 `invalid credentials`；`auth_sessions` 不會新增 row |
 | 4 | 以 service account client id／secret 換 token，然後立即呼叫 `GET /auth/permissions` | 200；service token row 已 commit |
 

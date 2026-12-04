@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import inspect
-import sqlite3
 import threading
 import time
 
@@ -461,16 +460,16 @@ def test_unknown_operator_fails_the_attempt(client, tmp_path):
     assert "not executed" in log
 
 
-def test_sql_execute_decrypts_in_backend_and_hides_the_password(client, tmp_path):
-    database = tmp_path / "warehouse.db"
-    password = "s3cret-db-pass"
+def test_sql_execute_decrypts_in_backend_and_hides_the_password(client, tmp_path, pg_target):
+    database = pg_target
+    password = database.password
     created = client.post(
         "/data-sources",
         json={
             "name": "warehouse",
-            "jdbc_url": f"jdbc:sqlite:{database}",
-            "driver": "sqlite",
-            "username": "etl",
+            "jdbc_url": database.jdbc_url,
+            "driver": "postgresql",
+            "username": database.username,
             "password": password,
         },
     )
@@ -524,7 +523,7 @@ def test_sql_execute_decrypts_in_backend_and_hides_the_password(client, tmp_path
     load_log = client.get(f"/runs/{run_id}/attempts/{by_node['load']['id']}/log").json()
     assert password not in load_log["content"]
 
-    with sqlite3.connect(database) as connection:
+    with database.connect() as connection:
         assert connection.execute("SELECT n FROM t").fetchone() == (7,)
 
     source = inspect.getsource(sql_execute_module)
@@ -567,15 +566,15 @@ def test_sql_failure_and_unsupported_driver(client):
     attempt = next(row for row in body["attempts"] if row["node_id"] == "nope")
     log = client.get(f"/runs/{run_id}/attempts/{attempt['id']}/log").json()["content"]
     assert 'JDBC subprotocol "sqlserver" is not supported' in log
-    assert "Choose sqlite, MySQL, PostgreSQL, or Oracle." in log
+    assert "Choose MySQL, PostgreSQL, or Oracle." in log
     assert "s3cret-db-pass" not in log
 
 
-def test_sql_statement_error_fails_the_attempt(client, tmp_path):
-    database = tmp_path / "ops.db"
+def test_sql_statement_error_fails_the_attempt(client, tmp_path, pg_target):
+    database = pg_target
     client.post(
         "/data-sources",
-        json={"name": "ops", "jdbc_url": f"jdbc:sqlite:{database}", "password": "pw"},
+        json={"name": "ops", "jdbc_url": database.jdbc_url, "driver": "postgresql", "username": database.username, "password": database.password},
     )
     dag_id = _version(
         client,
@@ -640,11 +639,11 @@ def test_cancel_kills_the_bash_process_group(client, tmp_path):
     assert "cancelled bash" in log
 
 
-def test_cancel_interrupts_sql(client, tmp_path):
-    database = tmp_path / "slow.db"
+def test_cancel_interrupts_sql(client, tmp_path, pg_target):
+    database = pg_target
     client.post(
         "/data-sources",
-        json={"name": "slow", "jdbc_url": f"jdbc:sqlite:{database}", "password": "pw"},
+        json={"name": "slow", "jdbc_url": database.jdbc_url, "driver": "postgresql", "username": database.username, "password": database.password},
     )
     dag_id = _version(
         client,
@@ -784,6 +783,6 @@ def test_bash_timeout_kills_the_group(client, tmp_path):
 
 
 def test_duplicate_data_source_name(client):
-    payload = {"name": "same-ds", "jdbc_url": "jdbc:sqlite::memory:"}
+    payload = {"name": "same-ds", "jdbc_url": "jdbc:postgresql://127.0.0.1:5432/orchestrator"}
     assert client.post("/data-sources", json=payload).status_code == 201
     assert client.post("/data-sources", json=payload).status_code == 409

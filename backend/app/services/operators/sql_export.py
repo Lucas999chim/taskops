@@ -4,8 +4,6 @@ import csv
 import io
 import json
 import math
-import sqlite3
-import time
 import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -46,7 +44,6 @@ _NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _NS_PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
 _NS_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types"
-_CAUSES: dict[int, str] = {}
 
 
 class ExportRejected(Exception):
@@ -276,7 +273,6 @@ def _write_csv(connection: object, request: CsvExport, ctx: AttemptCtx) -> Writt
         _discard(partial)
         raise _translate(connection, ctx, exc) from None
     finally:
-        _clear_progress(connection)
         _close(cursor)
 
 
@@ -328,7 +324,6 @@ def _write_xlsx(connection: object, request: XlsxExport, ctx: AttemptCtx) -> Wri
         _discard(partial)
         raise _translate(connection, ctx, exc) from None
     finally:
-        _clear_progress(connection)
         _close(cursor)
 
 
@@ -473,9 +468,6 @@ def _payload(
 
 
 def _arm(connection: object, cursor: object, ctx: AttemptCtx) -> None:
-    if isinstance(connection, sqlite3.Connection):
-        _progress(connection, ctx)
-        return
     if not apply_statement_timeout(connection, cursor, ctx.timeout_seconds):
         append_log(
             ctx.log_path,
@@ -484,40 +476,14 @@ def _arm(connection: object, cursor: object, ctx: AttemptCtx) -> None:
         )
 
 
-def _progress(connection: sqlite3.Connection, ctx: AttemptCtx) -> None:
-    started = time.monotonic()
-    key = id(connection)
-    _CAUSES[key] = ""
-
-    def handler() -> int:
-        if ctx.cancel.cancelled:
-            _CAUSES[key] = "cancel"
-            return 1
-        if time.monotonic() - started >= ctx.timeout_seconds:
-            _CAUSES[key] = "timeout"
-            return 1
-        return 0
-
-    connection.set_progress_handler(handler, 10_000)
-
-
 def _translate(connection: object, ctx: AttemptCtx, exc: Exception) -> Exception:
     if isinstance(exc, (_Cancelled, ExportRejected)):
         return exc
-    cause = _CAUSES.get(id(connection), "")
-    if ctx.cancel.cancelled or cause == "cancel":
+    if ctx.cancel.cancelled:
         return _Cancelled()
-    if cause == "timeout":
+    if getattr(exc, "sqlstate", None) == "57014":
         return ExportRejected("timeout")
-    if isinstance(exc, sqlite3.Error):
-        return ExportRejected(str(exc))
     return exc
-
-
-def _clear_progress(connection: object) -> None:
-    _CAUSES.pop(id(connection), None)
-    if isinstance(connection, sqlite3.Connection):
-        connection.set_progress_handler(None, 0)
 
 
 def _check_cancel(ctx: AttemptCtx) -> None:

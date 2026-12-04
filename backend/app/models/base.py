@@ -28,7 +28,7 @@ class TimestampMixin:
 
 
 def enum_column(enum_cls: type[enum.Enum], *, length: int = 32) -> Enum:
-    """Store enum values (not names) as VARCHAR. SQLite has no native enum."""
+    """Store enum values (not names) as VARCHAR."""
     return Enum(
         enum_cls,
         native_enum=False,

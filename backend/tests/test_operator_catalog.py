@@ -90,7 +90,7 @@ def test_unknown_operator_fails_without_opening_sql(client, tmp_path):
         "/data-sources",
         json={
             "name": "warehouse",
-            "jdbc_url": f"jdbc:sqlite:{database}",
+            "jdbc_url": "jdbc:postgresql://127.0.0.1:5432/orchestrator",
             "password": "s3cret-db-pass",
         },
     )

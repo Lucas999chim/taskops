@@ -5,7 +5,6 @@ import gc
 import io
 import inspect
 import os
-import sqlite3
 import zipfile
 
 import psycopg
@@ -37,18 +36,20 @@ class _Watch:
         return None
 
 
-def _source(client, database: Path, name: str, password: str = "pw") -> None:
+def _source(client, database, name: str, password: str | None = None) -> None:
+    effective = password if password is not None else database.password
     created = client.post(
         "/data-sources",
         json={
             "name": name,
-            "jdbc_url": f"jdbc:sqlite:{database}",
-            "driver": "sqlite",
-            "password": password,
+            "jdbc_url": database.jdbc_url,
+            "driver": "postgresql",
+            "username": database.username,
+            "password": effective,
         },
     )
     assert created.status_code == 201, created.text
-    assert password not in created.text
+    assert effective not in created.text
 
 
 def _publish(client, name: str, nodes: list[dict], edges: list[dict] | None = None) -> int:
@@ -123,11 +124,9 @@ def _files(dag_id: int, run_id: int) -> list[Path]:
     return sorted(path for path in root.iterdir() if path.is_file())
 
 
-def _seed(database: Path, statements: list[str]) -> None:
-    with sqlite3.connect(database) as connection:
-        for statement in statements:
-            connection.execute(statement)
-        connection.commit()
+def _seed(database, statements: list[str]) -> None:
+    for statement in statements:
+        database.execute(statement)
 
 
 def _csv_config(source: str, sql: str, **extra: object) -> dict:
@@ -153,9 +152,9 @@ def _ctx(tmp_path: Path, config: dict, *, attempt_id: int = 41) -> AttemptCtx:
     )
 
 
-def test_csv_writes_one_quoted_file_with_a_bom(client, tmp_path, monkeypatch):
+def test_csv_writes_one_quoted_file_with_a_bom(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "warehouse.db"
+    database = pg_target
     _source(client, database, "warehouse")
     _seed(
         database,
@@ -209,9 +208,9 @@ def test_csv_writes_one_quoted_file_with_a_bom(client, tmp_path, monkeypatch):
     assert '"say ""hi"""' in text
 
 
-def test_csv_utf8_has_no_bom(client, tmp_path, monkeypatch):
+def test_csv_utf8_has_no_bom(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "plain.db"
+    database = pg_target
     _source(client, database, "plain")
     _seed(database, ["CREATE TABLE t(label TEXT)", "INSERT INTO t(label) VALUES ('ok')"])
     dag_id = _publish(
@@ -230,14 +229,14 @@ def test_csv_utf8_has_no_bom(client, tmp_path, monkeypatch):
     assert _xcom(client, body["id"], attempt["id"])["output_path"] == name
 
 
-def test_csv_with_no_rows_writes_no_file(client, tmp_path, monkeypatch):
+def test_csv_with_no_rows_writes_no_file(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "empty.db"
+    database = pg_target
     _source(client, database, "empty")
     dag_id = _publish(
         client,
         "csv-empty",
-        [_node(_csv_config("empty", "SELECT 1 AS n WHERE 0"))],
+        [_node(_csv_config("empty", "SELECT 1 AS n WHERE false"))],
     )
     body = _run(client, dag_id)
     assert body["status"] == "success"
@@ -248,9 +247,9 @@ def test_csv_with_no_rows_writes_no_file(client, tmp_path, monkeypatch):
     assert any(message.startswith("sql_export exited with code 0:") for message in messages)
 
 
-def test_filename_prefix_is_joined_to_the_attempt_id(client, tmp_path, monkeypatch):
+def test_filename_prefix_is_joined_to_the_attempt_id(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "prefixed.db"
+    database = pg_target
     _source(client, database, "prefixed")
     dag_id = _publish(
         client,
@@ -265,9 +264,9 @@ def test_filename_prefix_is_joined_to_the_attempt_id(client, tmp_path, monkeypat
     assert _xcom(client, body["id"], attempt["id"])["output_path"] == name
 
 
-def test_missing_sql_is_refused_and_writes_no_file(client, tmp_path, monkeypatch):
+def test_missing_sql_is_refused_and_writes_no_file(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "missing.db"
+    database = pg_target
     _source(client, database, "missing")
     dag_id = _publish(client, "csv-missing", [_node({"data_source": "missing", "format": "csv"})])
     body = _run(client, dag_id)
@@ -281,9 +280,9 @@ def test_missing_sql_is_refused_and_writes_no_file(client, tmp_path, monkeypatch
     assert _files(dag_id, body["id"]) == []
 
 
-def test_credential_failure_hides_the_password(client, tmp_path, monkeypatch):
+def test_credential_failure_hides_the_password(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "locked.db"
+    database = pg_target
     password = "s3cret-db-pass"
     _source(client, database, "locked", password)
     with get_session_factory()() as session:
@@ -303,9 +302,9 @@ def test_credential_failure_hides_the_password(client, tmp_path, monkeypatch):
     assert _files(dag_id, body["id"]) == []
 
 
-def test_timeout_fails_and_publishes_no_file(client, tmp_path, monkeypatch):
+def test_timeout_fails_and_publishes_no_file(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "slow.db"
+    database = pg_target
     _source(client, database, "slow")
     dag_id = _publish(
         client,
@@ -332,9 +331,9 @@ def test_timeout_fails_and_publishes_no_file(client, tmp_path, monkeypatch):
     assert _files(dag_id, body["id"]) == []
 
 
-def test_mutations_do_not_change_the_database(client, tmp_path, monkeypatch):
+def test_mutations_do_not_change_the_database(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "mutate.db"
+    database = pg_target
     _source(client, database, "mutate")
     _seed(database, ["CREATE TABLE t(n INTEGER)", "INSERT INTO t(n) VALUES (1)"])
     for index, (verb, sql) in enumerate(
@@ -348,13 +347,13 @@ def test_mutations_do_not_change_the_database(client, tmp_path, monkeypatch):
         assert f"sql_export failed: {verb} is not a result set" in messages
         assert not any("exited" in message for message in messages)
         assert _files(dag_id, body["id"]) == []
-    with sqlite3.connect(database) as connection:
+    with database.connect() as connection:
         assert connection.execute("SELECT n FROM t").fetchall() == [(1,)]
 
 
-def test_sql_failure_leaves_no_file(client, tmp_path, monkeypatch):
+def test_sql_failure_leaves_no_file(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "bad.db"
+    database = pg_target
     _source(client, database, "bad")
     dag_id = _publish(client, "csv-bad", [_node(_csv_config("bad", "SELECT missing_column"))])
     body = _run(client, dag_id)
@@ -367,9 +366,9 @@ def test_sql_failure_leaves_no_file(client, tmp_path, monkeypatch):
     assert _files(dag_id, body["id"]) == []
 
 
-def test_wide_integers_stay_text_in_csv_and_xlsx(client, tmp_path, monkeypatch):
+def test_wide_integers_stay_text_in_csv_and_xlsx(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "digits.db"
+    database = pg_target
     _source(client, database, "digits")
     sql = "SELECT 1000000000000000 AS big, 999999999999999 AS fit"
     dag_id = _publish(
@@ -404,9 +403,9 @@ def test_wide_integers_stay_text_in_csv_and_xlsx(client, tmp_path, monkeypatch):
     assert "<v>999999999999999</v>" in sheet
 
 
-def test_xlsx_sheet_names_and_empty_sheets(client, tmp_path, monkeypatch):
+def test_xlsx_sheet_names_and_empty_sheets(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "book.db"
+    database = pg_target
     _source(client, database, "book")
     _seed(database, ["CREATE TABLE t(n INTEGER)", "INSERT INTO t(n) VALUES (4)", "INSERT INTO t(n) VALUES (5)"])
     dag_id = _publish(
@@ -421,7 +420,7 @@ def test_xlsx_sheet_names_and_empty_sheets(client, tmp_path, monkeypatch):
                     "encoding": "nope",
                     "sheets": [
                         {"name": "Orders", "sql": "SELECT n FROM t ORDER BY n"},
-                        {"name": "Gone", "sql": "SELECT n FROM t WHERE 0"},
+                        {"name": "Gone", "sql": "SELECT n FROM t WHERE false"},
                         {"name": "Kept", "sql": "SELECT 'x' AS label"},
                     ],
                 },
@@ -440,8 +439,8 @@ def test_xlsx_sheet_names_and_empty_sheets(client, tmp_path, monkeypatch):
                     "data_source": "book",
                     "format": "xlsx",
                     "sheets": [
-                        {"name": "A", "sql": "SELECT 1 WHERE 0"},
-                        {"name": "B", "sql": "SELECT 1 WHERE 0"},
+                        {"name": "A", "sql": "SELECT 1 WHERE false"},
+                        {"name": "B", "sql": "SELECT 1 WHERE false"},
                     ],
                 },
                 node_id="none",
@@ -478,9 +477,9 @@ def test_xlsx_sheet_names_and_empty_sheets(client, tmp_path, monkeypatch):
     assert f"export-{by_node['none']['id']}.xlsx" not in published
 
 
-def test_bad_sheet_names_fail_before_a_file(client, tmp_path, monkeypatch):
+def test_bad_sheet_names_fail_before_a_file(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "names.db"
+    database = pg_target
     _source(client, database, "names")
     cases = [
         ([{"name": "", "sql": "SELECT 1"}, {"name": "B", "sql": "SELECT 1"}], "sheet name is required"),
@@ -505,9 +504,9 @@ def test_bad_sheet_names_fail_before_a_file(client, tmp_path, monkeypatch):
         assert _files(dag_id, body["id"]) == []
 
 
-def test_placeholders_expand_and_a_data_source_name_stays_literal(client, tmp_path, monkeypatch):
+def test_placeholders_expand_and_a_data_source_name_stays_literal(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "literal.db"
+    database = pg_target
     source_name = "wh-{{ input.region }}"
     _source(client, database, source_name)
     _seed(database, ["CREATE TABLE t(n INTEGER)", "INSERT INTO t(n) VALUES (1)"])
@@ -559,8 +558,8 @@ def test_placeholders_expand_and_a_data_source_name_stays_literal(client, tmp_pa
     assert ">eu</t>" in "\n".join(sheets.values())
 
 
-def test_dry_run_does_not_open_the_database(client, tmp_path):
-    database = tmp_path / "dry.db"
+def test_dry_run_does_not_open_the_database(client, tmp_path, pg_target):
+    database = pg_target
     _source(client, database, "dry")
     dag_id = _publish(client, "export-dry", [_node(_csv_config("dry", "SELECT 1"))])
     response = client.post(f"/dags/{dag_id}/dry-run", json={})
@@ -571,7 +570,7 @@ def test_dry_run_does_not_open_the_database(client, tmp_path):
     attempt = _attempt(body)
     content, _messages = _log(client, run_id, attempt["id"])
     assert "dry-run: sql_export checked; not executed" in content
-    assert database.exists() is False
+    assert database.table_names() == set()
 
 
 def test_datetimes_are_iso_text_and_rows_are_streamed(client, tmp_path, monkeypatch):
@@ -869,9 +868,9 @@ def test_single_result_statement_uses_the_shared_scanner():
             single_result_statement(bad)
 
 
-def test_csv_export_accepts_semicolons_inside_one_statement(client, tmp_path, monkeypatch):
+def test_csv_export_accepts_semicolons_inside_one_statement(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "semicolon.db"
+    database = pg_target
     _source(client, database, "semicolon")
     dag_id = _publish(
         client,
@@ -895,9 +894,9 @@ def test_csv_export_accepts_semicolons_inside_one_statement(client, tmp_path, mo
     assert trailing_body["status"] == "success", trailing_body
 
 
-def test_csv_export_rejects_two_statements(client, tmp_path, monkeypatch):
+def test_csv_export_rejects_two_statements(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "multi.db"
+    database = pg_target
     _source(client, database, "multi")
     dag_id = _publish(
         client,
@@ -912,11 +911,11 @@ def test_csv_export_rejects_two_statements(client, tmp_path, monkeypatch):
     assert _files(dag_id, body["id"]) == []
 
 
-def test_csv_export_accepts_with_select_and_rejects_with_insert(client, tmp_path, monkeypatch):
+def test_csv_export_accepts_with_select_and_rejects_with_insert(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "cte.db"
+    database = pg_target
     _source(client, database, "cte")
-    with sqlite3.connect(database) as connection:
+    with database.connect() as connection:
         connection.execute("CREATE TABLE kept(v INTEGER)")
     accepted = _publish(
         client,
@@ -980,15 +979,15 @@ def test_csv_export_accepts_with_select_and_rejects_with_insert(client, tmp_path
     _content, nested_messages = _log(client, nested_body["id"], nested_attempt["id"])
     assert "sql_export failed: INSERT is not a result set" in nested_messages
     assert _files(nested, nested_body["id"]) == []
-    with sqlite3.connect(database) as connection:
+    with database.connect() as connection:
         assert connection.execute("SELECT count(*) FROM kept").fetchone() == (0,)
 
 
-def test_csv_export_explain_guard(client, tmp_path, monkeypatch):
+def test_csv_export_explain_guard(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "explain.db"
+    database = pg_target
     _source(client, database, "explain")
-    with sqlite3.connect(database) as connection:
+    with database.connect() as connection:
         connection.execute("CREATE TABLE t(v INTEGER)")
         connection.execute("INSERT INTO t(v) VALUES (1)")
 
@@ -1011,15 +1010,15 @@ def test_csv_export_explain_guard(client, tmp_path, monkeypatch):
     _content, messages = _log(client, rejected_body["id"], rejected_attempt["id"])
     assert "sql_export failed: INSERT is not a result set" in messages
     assert _files(rejected, rejected_body["id"]) == []
-    with sqlite3.connect(database) as connection:
+    with database.connect() as connection:
         assert connection.execute("SELECT count(*) FROM t").fetchone() == (1,)
 
 
-def test_csv_export_rejects_select_into(client, tmp_path, monkeypatch):
+def test_csv_export_rejects_select_into(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "into.db"
+    database = pg_target
     _source(client, database, "into")
-    with sqlite3.connect(database) as connection:
+    with database.connect() as connection:
         connection.execute("CREATE TABLE t(v INTEGER)")
         connection.execute("INSERT INTO t(v) VALUES (1)")
 
