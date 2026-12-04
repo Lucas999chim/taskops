@@ -288,11 +288,11 @@ effects.
 - **Per-node opt-in.** A node may set `config.timeout_seconds`. When it is greater than zero, it
   is the node's deadline, clamped to `OPERATOR_TIMEOUT_MAX_SECONDS` (default `86400`, raised
   from `3600`). Setting a timeout is a deliberate per-node decision.
-- **Precedence:** node `config.timeout_seconds` > `NODE_DEFAULT_TIMEOUT_SECONDS` >
-  `OPERATOR_TIMEOUT_SECONDS` > no deadline. `OPERATOR_TIMEOUT_SECONDS` is the legacy default:
-  its default changes from `60` to `0` (disabled), so it no longer silently cuts long tasks. If
-  an existing deployment explicitly sets it above zero, it acts as a fallback until it is removed
-  in a later cleanup. Any non-zero value is clamped to `OPERATOR_TIMEOUT_MAX_SECONDS`.
+- **Precedence in node mode:** node `config.timeout_seconds` > `NODE_DEFAULT_TIMEOUT_SECONDS`
+  > no deadline. `OPERATOR_TIMEOUT_SECONDS` is the legacy sequential-path setting: its default
+  changes from `60` to `0`, and **node mode ignores it entirely** so an old environment value
+  cannot silently cut a long node. It remains only for `node_mode=0` runs until that path is
+  removed. Any non-zero node/default deadline is clamped to `OPERATOR_TIMEOUT_MAX_SECONDS`.
 - The timeout starts when the node transitions to `running` (after claim), so connection-seat
   waiting counts against it when a deadline exists. With no deadline, there is no clock at all.
 - **Implementation note:** `_timeout()` currently returns a float and treats `0` as "fall back to
@@ -680,7 +680,7 @@ directory, and reconcile the counter, without changing the run status.
 | `CANCEL_KILL_GRACE_SECONDS` | `2` | 0–60 | Cancel `SIGTERM` → `SIGKILL` grace period |
 | `TIMEOUT_KILL_GRACE_SECONDS` | `5` | 0–60 | Timeout `SIGTERM` → `SIGKILL` grace period |
 | `NODE_DEFAULT_TIMEOUT_SECONDS` | `0` | 0–86400 | Default node deadline; `0` means no deadline |
-| `OPERATOR_TIMEOUT_SECONDS` | `0` | 0–86400 | Legacy fallback; default changes from 60 to disabled |
+| `OPERATOR_TIMEOUT_SECONDS` | `0` | 0–86400 | Legacy sequential path only; node mode ignores it |
 | `OPERATOR_TIMEOUT_MAX_SECONDS` | `86400` | 1–86400 | Upper clamp for any non-zero deadline |
 | `NODE_DEFAULT_MAX_RETRIES` | `0` | 0–5 | Fallback node retry count when the node sets none |
 | `NODE_RUN_STALL_SECONDS` | `300` | 30–86400 | No-progress guard for a run with no running nodes |
