@@ -15,8 +15,10 @@ timeout for an idle session, or ``created_at`` for a row that predates the
 lifetime columns. A second sweep with the same cutoff finds nothing left.
 
 Within each batch the candidate ids are re-read inside the delete transaction
-before the DELETE, so a session that becomes active after the scan (for
-example a login refreshing ``last_used_at``) is never deleted.
+and the DELETE repeats the "still due" predicate itself. A request can refresh
+``last_used_at`` and commit between the re-read and the DELETE; under
+PostgreSQL READ COMMITTED the re-read alone cannot see that commit, but the
+DELETE re-checks its predicate against the updated row and leaves it alone.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from __future__ import annotations
 import threading
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -80,8 +82,13 @@ def purge_expired_sessions(*, now: datetime | None = None) -> int:
             ]
             ids = _select_still_due(tx.session, candidates, moment, grace, idle)
             if ids:
-                tx.session.execute(delete(AuthSession).where(AuthSession.id.in_(ids)))
-                deleted += len(ids)
+                result = tx.session.execute(
+                    delete(AuthSession).where(
+                        AuthSession.id.in_(ids),
+                        _due_predicate(moment, grace, idle),
+                    )
+                )
+                deleted += max(result.rowcount or 0, 0)
             tx.commit()
         last_id = rows[-1].id
 
@@ -96,9 +103,10 @@ def _select_still_due(
     """Re-read the candidates inside the delete transaction.
 
     A request can touch a session after the scan (a login refreshes
-    ``last_used_at``, or a row is revoked or updated). Re-reading by id in the
-    same transaction means a row that became active is never deleted, even if
-    the scanner had already selected it.
+    ``last_used_at``, or a row is revoked or updated). Re-reading by id narrows
+    the DELETE, but under PostgreSQL READ COMMITTED a commit that lands after
+    this read is still invisible here; ``_due_predicate`` is what makes the
+    DELETE itself decide again.
     """
     if not candidate_ids:
         return []
@@ -112,6 +120,67 @@ def _select_still_due(
         ).where(AuthSession.id.in_(candidate_ids))
     ).all()
     return [row.id for row in rows if _due_for_purge(row, now, grace, idle)]
+
+
+def _due_predicate(
+    now: datetime,
+    grace: timedelta,
+    idle: timedelta,
+):
+    """SQL form of ``_due_for_purge`` for the DELETE's own WHERE clause.
+
+    PostgreSQL READ COMMITTED re-evaluates a DELETE predicate against a row
+    version that another transaction committed while the DELETE waited for its
+    lock. Keeping the "still due" test in the DELETE therefore closes the
+    window between the re-read and the DELETE: a session refreshed in that
+    window no longer matches and is never removed. SQLite has no such window
+    because ``BEGIN IMMEDIATE`` already holds the write lock, but the same
+    predicate is correct there too.
+
+    Every applicable age is compared against ``now - grace``. A row is due only
+    when at least one invalid condition holds and no applicable timestamp is
+    newer than the grace cutoff.
+    """
+    grace_cutoff = now - grace
+    idle_cutoff = now - idle
+    legacy = or_(
+        AuthSession.expires_at.is_(None),
+        AuthSession.last_used_at.is_(None),
+    )
+    invalid = or_(
+        AuthSession.revoked_at.is_not(None),
+        legacy,
+        AuthSession.expires_at <= now,
+        AuthSession.last_used_at < idle_cutoff,
+    )
+    old_enough = and_(
+        # Legacy rows (no lifetime columns) age from created_at.
+        or_(
+            and_(
+                AuthSession.expires_at.is_not(None),
+                AuthSession.last_used_at.is_not(None),
+            ),
+            AuthSession.created_at <= grace_cutoff,
+        ),
+        # Expired rows age from expires_at.
+        or_(
+            AuthSession.expires_at.is_(None),
+            AuthSession.expires_at > now,
+            AuthSession.expires_at <= grace_cutoff,
+        ),
+        # Idle rows age from last_used_at + idle.
+        or_(
+            AuthSession.last_used_at.is_(None),
+            AuthSession.last_used_at >= idle_cutoff,
+            AuthSession.last_used_at <= grace_cutoff - idle,
+        ),
+        # Revoked rows age from revoked_at.
+        or_(
+            AuthSession.revoked_at.is_(None),
+            AuthSession.revoked_at <= grace_cutoff,
+        ),
+    )
+    return and_(invalid, old_enough)
 
 
 def maybe_purge_expired_sessions(*, now: datetime | None = None) -> int:
