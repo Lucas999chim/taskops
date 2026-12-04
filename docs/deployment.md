@@ -225,7 +225,7 @@ sudo systemctl reload postgresql
 sudo -u postgres psql -c "SHOW shared_buffers; SHOW synchronous_standby_names; SHOW archive_mode;"
 ```
 
-`--describe-config` catches syntax errors and unknown parameters without starting a second server. Settings with `postmaster` context — `shared_buffers`, `max_connections`, `wal_level`, `max_wal_senders`, `archive_mode`, and `ssl` — need a restart; the rest can be applied with a reload. Plan the restart for a maintenance window.
+`--describe-config` catches syntax errors and unknown parameters without starting a second server. Postmaster-context settings such as `shared_buffers`, `max_connections`, `wal_level`, `max_wal_senders`, `max_replication_slots`, `wal_log_hints`, `archive_mode`, and `ssl` need a restart; the rest can be applied with a reload. Plan the restart for a maintenance window.
 
 ### Sizing by RAM
 
@@ -346,7 +346,7 @@ A slot is not free: if the standby is down, WAL accumulates until `max_slot_wal_
 
 ### Base backup and standby setup
 
-On site B, stop PostgreSQL and take a base backup directly from the primary:
+On site B, stop PostgreSQL and take a base backup directly from the primary. Only run this on a standby host whose data directory you intend to replace; never on the primary:
 
 ```bash
 sudo systemctl stop postgresql
@@ -810,6 +810,14 @@ docker compose up -d worker frontend
 
 Use `pg_rewind` when the old primary diverged but is otherwise healthy, and `pg_basebackup` when rewind fails, the timeline history is complex, or you want a guaranteed clean copy.
 
+First create the standby's slot on the **new** primary so the rebuilt standby can stream:
+
+```sql
+SELECT pg_create_physical_replication_slot('standby_a');
+```
+
+Use a name that matches the site being rebuilt (`standby_a` when rebuilding site A, `standby_b` when rebuilding site B).
+
 **Option A: `pg_rewind`**
 
 ```bash
@@ -819,7 +827,7 @@ sudo -u postgres pg_rewind \
   --source-server="host=10.0.0.12 port=5432 user=postgres dbname=postgres"
 ```
 
-Use a maintenance superuser for the source connection; a replication-only role may not have enough privileges. Then ensure `standby.signal` exists, set `primary_conninfo` to the new primary, and start PostgreSQL. `pg_rewind` requires `wal_log_hints = on` or data checksums.
+Use a maintenance superuser for the source connection; a replication-only role may not have enough privileges. Then ensure `standby.signal` exists, set `primary_conninfo` to the new primary and `primary_slot_name = 'standby_a'`, and start PostgreSQL. `pg_rewind` requires `wal_log_hints = on` or data checksums.
 
 **Option B: fresh base backup**
 
