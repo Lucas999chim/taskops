@@ -560,13 +560,12 @@ Then follow [Switching between async and sync at runtime](#switching-between-asy
 
 ## Switching between async and sync at runtime
 
-You can change durability without changing code, restarting PostgreSQL, or running a migration. `synchronous_standby_names` and `synchronous_commit` are reloadable settings.
+You can change durability without changing code, restarting PostgreSQL, or running a migration. `synchronous_standby_names` is reloadable; `synchronous_commit` is already `on` in Section B and stays `on`.
 
 ### Async to sync, one standby
 
 ```sql
 ALTER SYSTEM SET synchronous_standby_names = 'standby_b';
-ALTER SYSTEM SET synchronous_commit = on;
 SELECT pg_reload_conf();
 ```
 
@@ -574,7 +573,6 @@ SELECT pg_reload_conf();
 
 ```sql
 ALTER SYSTEM SET synchronous_standby_names = 'ANY 1 (standby_b, standby_c)';
-ALTER SYSTEM SET synchronous_commit = on;
 SELECT pg_reload_conf();
 ```
 
