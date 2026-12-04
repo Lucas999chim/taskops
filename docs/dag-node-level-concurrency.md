@@ -629,7 +629,10 @@ The compare-and-set makes the last-node race safe: several workers can finish th
 the same time, but only one finalizer moves the run.
 
 A **completion sweep** in `poll_once()` finds `node_mode=1` runs with no running attempts and
-finalizes them. This covers a finalizer crash without requiring a coordinator lease.
+finalizes them. This covers a finalizer crash without requiring a coordinator lease. The same
+sweep also performs cleanup-only for a run that is already terminal but still has a running
+sibling (fail-fast) once that sibling stops: terminalize the placeholder, remove the run
+directory, and reconcile the counter, without changing the run status.
 
 ## 4. Concurrency control
 
@@ -681,7 +684,7 @@ main loop:
   activate_queued_node_run()    # queued -> running + materialize attempts/deps
   recover_stale_nodes()
   recover_stale_runs()          # skips node_mode=1 runs
-  reconcile_runtime_counter()
+  reconcile_runtime_counter()   # startup and periodically, not every poll
   sweep_idle_run_directories()
   finalize_completed_runs()     # completion sweep
   sweep_retention()             # at most hourly, as today
