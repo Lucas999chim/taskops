@@ -368,7 +368,7 @@ Trigger still records one run-level attempt. The worker appends one attempt per 
 
 ## Login
 
-`GET /health` stays public. Other API routes require `Authorization: Bearer <token>`. The UI stores that token in a `session` cookie and redirects an anonymous visit to `/login`.
+`GET /health` stays public. Other API routes require `Authorization: Bearer <token>`. The UI never holds the token in JavaScript: the Next.js BFF at `/api/*` forwards requests, and login sets an HttpOnly `session` cookie (`SameSite=Lax`, `Path=/`, `Secure` on HTTPS). Anonymous visits go to `/login`, and the BFF returns 401 without the cookie. State-changing BFF requests also require a same-origin `Origin`, so SameSite and the Origin check cover CSRF. The BFF target comes from `API_BASE_URL` (default `http://127.0.0.1:8765`; compose uses `http://api:8765`), and logout or a backend 401 clears the cookie.
 
 Local admin: set `LOCAL_ADMIN_PASSWORD` (and `SECRET_KEY`) and start the API. The first boot hashes one row. Sign in at `/login` with `LOCAL_ADMIN_USERNAME`. A wrong password stays on that page. `POST /auth/logout` then `GET /dags` returns 401. There is no route to create a second local admin.
 

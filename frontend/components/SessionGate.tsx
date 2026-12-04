@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { apiFetch } from "@/lib/api";
-import { clearSession, type SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/session";
 
 type SessionValue = {
   me: SessionUser | null;
@@ -24,7 +24,6 @@ export function SessionGate({ children }: { children: ReactNode }) {
       void apiFetch("/auth/me")
         .then(async (response) => {
           if (!response.ok) {
-            clearSession();
             setMe(null);
             return;
           }

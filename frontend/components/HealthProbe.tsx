@@ -3,7 +3,9 @@
 import { Alert } from "antd";
 import { useEffect, useState } from "react";
 
-const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8765";
+import { apiFetch } from "@/lib/api";
+
+const PROBE_URL = "/api/health";
 
 type ProbeState = "loading" | "ok" | "error";
 
@@ -13,7 +15,7 @@ export function HealthProbe() {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(`${apiBase}/health`, { signal: controller.signal })
+    apiFetch("/health", { signal: controller.signal })
       .then(async (response) => {
         const text = await response.text();
         if (!response.ok) {
@@ -32,7 +34,7 @@ export function HealthProbe() {
 
   if (state === "loading") {
     return (
-      <Alert type="info" showIcon title="Checking the API" description={`${apiBase}/health`} />
+      <Alert type="info" showIcon title="Checking the API" description={PROBE_URL} />
     );
   }
 
@@ -42,7 +44,7 @@ export function HealthProbe() {
         type="success"
         showIcon
         title="API is reachable"
-        description={`${apiBase}/health → ${detail}`}
+        description={`${PROBE_URL} → ${detail}`}
       />
     );
   }
@@ -52,7 +54,7 @@ export function HealthProbe() {
       type="error"
       showIcon
       title="API health check failed"
-      description={`Request to ${apiBase}/health failed: ${detail}. Start the API as described in the README.`}
+      description={`Request to ${PROBE_URL} failed: ${detail}. Start the API as described in the README.`}
     />
   );
 }

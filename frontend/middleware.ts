@@ -20,5 +20,6 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  // /api/* is the BFF; it answers 401 itself and must not be redirected.
+  matcher: ["/((?!api/|_next/static|_next/image|favicon.ico).*)"],
 };

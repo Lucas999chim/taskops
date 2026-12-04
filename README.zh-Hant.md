@@ -368,7 +368,7 @@ Trigger 仍然會記錄一個 run-level attempt。當圖具有 node 且 run 尚�
 
 ## Login
 
-`GET /health` 維持公開。其他 API 路由要求 `Authorization: Bearer <token>`。UI 會將該 token 儲存在 `session` cookie，並將匿名瀏覽重新導向至 `/login`。
+`GET /health` 維持公開。其他 API 路由要求 `Authorization: Bearer <token>`。UI 不會在 JavaScript 中持有 token：Next.js BFF 於 `/api/*` 轉發請求，登入時伺服器設定 HttpOnly `session` cookie（`SameSite=Lax`、`Path=/`，HTTPS 時加 `Secure`）。匿名瀏覽會導向 `/login`；沒有 cookie 時 BFF 回傳 401。BFF 的狀態變更請求亦要求同源 `Origin`，因此 SameSite 與 Origin 檢查共同覆蓋 CSRF。BFF 的後端目標取自 `API_BASE_URL`（預設 `http://127.0.0.1:8765`；compose 使用 `http://api:8765`），logout 或後端回傳 401 時會清除 cookie。
 
 本地 admin：設定 `LOCAL_ADMIN_PASSWORD`（與 `SECRET_KEY`），然後啟動 API。第一次啟動會 hash 一筆 row。使用 `LOCAL_ADMIN_USERNAME` 在 `/login` 登入。密碼錯誤會停留在該頁。`POST /auth/logout` 之後 `GET /dags` 會回傳 401。沒有路由可以建立第二個本地 admin。
 
