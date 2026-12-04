@@ -951,9 +951,12 @@ SET running_nodes = GREATEST(running_nodes - 1, 0),
 WHERE id = 1;
 ```
 
-Reconcile at startup and periodically:
+Reconcile at startup and periodically. Lock the counter row first (`SELECT ... FOR UPDATE`),
+then count in the same transaction, so a concurrent claim's increment is not lost:
 
 ```sql
+BEGIN;
+SELECT running_nodes FROM runtime_counters WHERE id = 1 FOR UPDATE;
 UPDATE runtime_counters
 SET running_nodes = (
   SELECT count(*) FROM attempts
@@ -961,6 +964,7 @@ SET running_nodes = (
 ),
 updated_at = now()
 WHERE id = 1;
+COMMIT;
 ```
 
 The counter is an optimization for the cap check, not the source of truth for whether a node is
