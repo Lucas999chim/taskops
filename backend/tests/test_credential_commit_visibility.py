@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from sqlalchemy import func, select
+from starlette.requests import Request
 
 from app.api.auth_routes import exchange_token, login
 from app.database import get_session_factory
@@ -17,9 +18,19 @@ def _session_count() -> int:
 
 
 def test_login_commits_before_returning(client):
+    request = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/auth/login",
+            "headers": [],
+            "client": ("testclient", 0),
+        }
+    )
     with get_session_factory()() as session:
         payload = login(
             LoginCreate(username="local-admin", password="test-password"),
+            request,
             session,
         )
         # The login session is still open while a second connection reads.
