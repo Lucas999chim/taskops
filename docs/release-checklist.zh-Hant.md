@@ -32,7 +32,7 @@ curl -s http://127.0.0.1:8765/health
 |---|---|---|
 | A1.1 | 執行上列安裝與啓動 | 進程不退出 |
 | A1.2 | 以 curl 呼叫 `http://127.0.0.1:8765/health` | 正文恰好 `{"status":"ok"}` |
-| A1.3 | 看 `backend/data/` | 出現或可寫 `task_orchestrator.db`（相對 `backend/`） |
+| A1.3 | 檢查 PostgreSQL 連線與 `backend/data/` | 所設定的 PostgreSQL 16 資料庫可回應簡單查詢；`credential.key` 存在，或 `backend/data/` 可寫入 |
 
 ### A2. Worker ✅
 
