@@ -5,12 +5,15 @@ from __future__ import annotations
 import threading
 from datetime import timedelta
 
+import pytest
+from pydantic import ValidationError
 from sqlalchemy import select
 
+from app.config import Settings, get_settings
 from app.database import get_session_factory
 from app.models.login_failure import LoginFailure
 from app.services.lifecycle import utcnow
-from app.services.login_limits import LOGIN_FAILURE_WINDOW, record_login_failure
+from app.services.login_limits import record_login_failure
 
 
 def _login(client, username: str, password: str, ip: str):
@@ -97,7 +100,8 @@ def test_expired_window_allows_another_attempt(client):
     with get_session_factory()() as session:
         row = session.get(LoginFailure, ("username", "local-admin"))
         assert row is not None
-        row.window_start = utcnow() - LOGIN_FAILURE_WINDOW - timedelta(seconds=1)
+        window = timedelta(minutes=get_settings().login_failure_window_minutes)
+        row.window_start = utcnow() - window - timedelta(seconds=1)
         session.commit()
 
     retried = _login(client, "local-admin", "wrong", "10.5.1.2")
@@ -137,3 +141,75 @@ def test_concurrent_failures_do_not_lose_updates(client):
         ).all()
         assert len(ip_rows) == 10
         assert all(row.count == 1 for row in ip_rows)
+
+
+def test_login_limit_settings_defaults(monkeypatch):
+    monkeypatch.delenv("LOGIN_FAILURE_LIMIT", raising=False)
+    monkeypatch.delenv("LOGIN_FAILURE_WINDOW_MINUTES", raising=False)
+    settings = Settings()
+    assert settings.login_failure_limit == 5
+    assert settings.login_failure_window_minutes == 15
+
+
+def test_login_limit_settings_read_environment_overrides(monkeypatch):
+    monkeypatch.setenv("LOGIN_FAILURE_LIMIT", "3")
+    monkeypatch.setenv("LOGIN_FAILURE_WINDOW_MINUTES", "1")
+    get_settings.cache_clear()
+    settings = get_settings()
+    assert settings.login_failure_limit == 3
+    assert settings.login_failure_window_minutes == 1
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("LOGIN_FAILURE_LIMIT", "0"),
+        ("LOGIN_FAILURE_LIMIT", "-1"),
+        ("LOGIN_FAILURE_LIMIT", "2.5"),
+        ("LOGIN_FAILURE_LIMIT", "five"),
+        ("LOGIN_FAILURE_WINDOW_MINUTES", "0"),
+        ("LOGIN_FAILURE_WINDOW_MINUTES", "-5"),
+        ("LOGIN_FAILURE_WINDOW_MINUTES", "fifteen"),
+    ],
+)
+def test_invalid_login_limit_settings_fail_at_startup(monkeypatch, name, value):
+    monkeypatch.setenv(name, value)
+    get_settings.cache_clear()
+    with pytest.raises(ValidationError) as excinfo:
+        Settings()
+    assert any(error["loc"] == (name.lower(),) for error in excinfo.value.errors())
+
+
+def test_configured_limit_and_window_apply_to_login(client, monkeypatch):
+    client.headers.pop("Authorization", None)
+    monkeypatch.setenv("LOGIN_FAILURE_LIMIT", "2")
+    monkeypatch.setenv("LOGIN_FAILURE_WINDOW_MINUTES", "1")
+    get_settings.cache_clear()
+
+    for index in range(2):
+        failed = _login(client, "local-admin", "wrong", f"10.7.0.{index + 1}")
+        assert failed.status_code == 401, failed.text
+
+    locked = _login(client, "local-admin", "wrong", "10.7.0.99")
+    assert locked.status_code == 429, locked.text
+    retry_after = int(locked.headers["Retry-After"])
+    assert 0 < retry_after <= 60
+
+
+def test_shortened_window_applies_to_existing_rows(client, monkeypatch):
+    client.headers.pop("Authorization", None)
+    for index in range(5):
+        failed = _login(client, "local-admin", "wrong", f"10.8.0.{index + 1}")
+        assert failed.status_code == 401, failed.text
+    assert _login(client, "local-admin", "wrong", "10.8.1.1").status_code == 429
+
+    monkeypatch.setenv("LOGIN_FAILURE_WINDOW_MINUTES", "1")
+    get_settings.cache_clear()
+    with get_session_factory()() as session:
+        row = session.get(LoginFailure, ("username", "local-admin"))
+        assert row is not None
+        row.window_start = utcnow() - timedelta(minutes=2)
+        session.commit()
+
+    retried = _login(client, "local-admin", "wrong", "10.8.1.2")
+    assert retried.status_code == 401, retried.text
