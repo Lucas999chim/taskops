@@ -1291,6 +1291,46 @@ or tests.
 6. Keep the sequential executor for `node_mode=0` runs until they drain, then remove it in a
    later cleanup PR.
 
+### 9.6 Multi-site deployment (active-passive DR)
+
+The supported two-site topology is **active-passive**. Each site runs its own PostgreSQL
+instance; the primary streams WAL to the standby; the application is deployed in both sites, but
+the standby does not accept writes (it may serve read-only traffic or stay idle). Workers in the
+standby do not claim nodes; only the primary site's workers claim. Put the site in `worker_id`
+(for example `site-a:host:pid`) so leases and drains are observable.
+
+**What “service unaffected” means.** New requests can be served by the surviving site after
+promotion. A run that was executing on the failed site is **not** resumed seamlessly: its node
+leases stop heartbeating, and after `NODE_LEASE_TTL_SECONDS` the stale sweep marks the node
+failed (and fail-fast fails the run). The operator uses Clear/retry to re-run the selected nodes.
+Seamless resume would require durable node checkpoints plus idempotent operators; that is a
+non-goal here.
+
+**RPO/RTO.** Asynchronous streaming replication gives an RPO of seconds — the last committed
+transactions can be lost. Synchronous replication can give RPO=0 at the cost of write latency.
+Manual promotion gives an RTO of minutes; automated failover orchestration is a separate project.
+The exact RPO/RTO targets must be agreed with the product.
+
+**Failover steps.**
+
+1. Confirm the primary is really down (witness/quorum or operator confirmation) before promoting.
+   Never auto-promote on an ambiguous network partition — split-brain is worse than a longer
+   outage.
+2. Promote the standby to primary.
+3. Point the application's `DATABASE_URL` / DNS / load balancer at the new primary.
+4. Start the workers in the surviving site; keep the failed site's workers stopped.
+5. Verify `/health`, then resume claiming. Runs from the failed site are failed by lease expiry
+   and are visible for Clear/retry.
+
+**Migrations.** Run migrations only on the primary; streaming replication carries them to the
+standby. Use the expand/contract pattern — deploy additive schema first, then code, then remove
+old columns in a later release — so a promoted standby remains compatible with the app version
+that is actually running.
+
+**Out of scope:** active-active, multi-primary, conflict resolution, and automatic failover
+orchestration. Those require a different design (consensus, multi-primary replication, global
+routing) and are not part of this ADR.
+
 ## 10. Test strategy (PostgreSQL only)
 
 After the prerequisite, CI has one PostgreSQL backend job, plus `frontend` and `e2e`. New tests
