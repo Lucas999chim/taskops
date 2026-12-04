@@ -403,3 +403,5 @@ The run page reads these rows through `GET /runs/{id}/xcom` and does not parse t
 ## Nginx
 
 `docs/nginx.example.conf` shows a reverse proxy in front of port 8765 and port 43123. The API and the Next.js app do not read that file.
+
+`POST /auth/login` has two rate limits. The example proxy applies `limit_req` to it (10 requests per minute, burst 5) as defence in depth. The API itself stores failures in the `login_failures` table so every worker shares them: five failed logins in a 15-minute window for one username or one client IP make the next attempt return 429 with `Retry-After`, and a successful login clears that username's counter. Behind the proxy the API takes the client IP from `X-Real-IP` (or the first `X-Forwarded-For` value), so the proxy must overwrite those headers; do not trust them when the API is exposed directly.
