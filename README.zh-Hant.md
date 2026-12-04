@@ -368,7 +368,7 @@ Trigger 仍然會記錄一個 run-level attempt。當圖具有 node 且 run 尚�
 
 ## Login
 
-`GET /health` 維持公開。其他 API 路由要求 `Authorization: Bearer <token>`。UI 不會在 JavaScript 中持有 token：Next.js BFF 於 `/api/*` 轉發請求，登入時伺服器設定 HttpOnly `session` cookie（`SameSite=Lax`、`Path=/`，HTTPS 時加 `Secure`）。匿名瀏覽會導向 `/login`；沒有 cookie 時 BFF 回傳 401。BFF 的狀態變更請求亦要求同源 `Origin`，因此 SameSite 與 Origin 檢查共同覆蓋 CSRF。BFF 的後端目標取自 `API_BASE_URL`（預設 `http://127.0.0.1:8765`；compose 使用 `http://api:8765`），logout 或後端回傳 401 時會清除 cookie。
+`GET /health` 維持公開。其他 API 路由要求 `Authorization: Bearer <token>`。UI 不會在 JavaScript 中持有 token：Next.js BFF 於 `/api/*` 轉發請求，登入時伺服器設定 HttpOnly `session` cookie（`SameSite=Lax`、`Path=/`，HTTPS 時加 `Secure`）。Cookie 以 `Max-Age` 與 `Expires` 跟隨後端 12 小時的絕對 session TTL，瀏覽器與後端會在同一時間失效。匿名瀏覽會導向 `/login`；沒有 cookie 時 BFF 回傳 401。BFF 的狀態變更請求在瀏覽器有送出 `Origin` 時要求同源；沒有 `Origin` 標頭的非瀏覽器請求（CLI 等）會放行，並依賴 `SameSite=Lax` 限制 cookie 的傳送範圍。瀏覽器在狀態變更請求一定會送 `Origin`，因此兩項檢查足以覆蓋瀏覽器的 CSRF。BFF 的後端目標取自 `API_BASE_URL`（預設 `http://127.0.0.1:8765`；compose 使用 `http://api:8765`），logout 或後端回傳 401 時會清除 cookie。經認證的 BFF 回應與 login／logout 皆送出 `Cache-Control: private, no-store` 與 `Vary: Cookie`。
 
 本地 admin：設定 `LOCAL_ADMIN_PASSWORD`（與 `SECRET_KEY`），然後啟動 API。第一次啟動會 hash 一筆 row。使用 `LOCAL_ADMIN_USERNAME` 在 `/login` 登入。密碼錯誤會停留在該頁。`POST /auth/logout` 之後 `GET /dags` 會回傳 401。沒有路由可以建立第二個本地 admin。
 
@@ -402,6 +402,6 @@ Run 頁面透過 `GET /runs/{id}/xcom` 讀取這些 row，不會解析 log 檔�
 
 ## Nginx
 
-`docs/nginx.example.conf` 展示一個位於 8765 port 與 43123 port 前面的反向代理。API 與 Next.js 應用程式皆不會讀取該檔案。
+`docs/nginx.example.conf` 展示一個位於 43123 port（Next.js 應用與其 BFF）及 8765 port（API）前面的反向代理。瀏覽器面向的 `/api/*` 會導向 Next.js 前端，包括 `/api/auth/login` 與 `/api/auth/logout`；只有 `/health` 及 BFF 的伺服器端呼叫會到 API。API upstream 應留在內部網路，不應以 `/api/*` 直接對外。
 
-`POST /auth/login` 設有兩層限流。範例代理對它套用 `limit_req`（每分鐘 10 次，突發 5 次）作為縱深防禦。API 本身把失敗次數寫入 `login_failures` 表，因此所有 worker 共用同一份計數：同一 username 或同一 client IP 在 15 分鐘窗口內失敗五次後，下一次嘗試會回傳 429 與 `Retry-After`；成功登入會清除該 username 的計數。在代理後面，API 從 `X-Real-IP`（或 `X-Forwarded-For` 的第一個值）取得 client IP，因此代理必須覆寫這些標頭；若 API 直接對外，不應信任這些標頭。
+`POST /api/auth/login` 設有兩層限流。範例代理對它套用 `limit_req`（每分鐘 10 次，突發 5 次）作為縱深防禦。API 本身把失敗次數寫入 `login_failures` 表，因此所有 worker 共用同一份計數：同一 username 或同一 client IP 在 15 分鐘窗口內失敗五次後，下一次嘗試會回傳 429 與 `Retry-After`；成功登入會清除該 username 的計數。代理以 `$remote_addr` 設定 `X-Real-IP`，BFF 再把該值轉發給 API，因此每個瀏覽器有獨立的 IP bucket。若沒有代理設定的值，BFF 會退回 peer address；但不要直接暴露 `next start`，因為它無法分辨偽造的 `X-Real-IP` 與代理設定的值。

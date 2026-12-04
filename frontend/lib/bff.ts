@@ -1,6 +1,7 @@
 export const SESSION_COOKIE = "session";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+const DEFAULT_SESSION_TTL_HOURS = 12;
 
 export function backendBase(): string {
   const base = process.env.API_BASE_URL ?? process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8765";
@@ -9,6 +10,43 @@ export function backendBase(): string {
 
 export function isStateChanging(method: string): boolean {
   return !SAFE_METHODS.has(method.toUpperCase());
+}
+
+/**
+ * Return the client address to forward to the API as X-Real-IP.
+ *
+ * nginx overwrites X-Real-IP from $remote_addr, so a value that reaches the
+ * BFF is the peer address the proxy saw. Without it, Next.js fills
+ * X-Forwarded-For with the socket peer address when no upstream header exists;
+ * take that last hop rather than a client-supplied first entry. The frontend
+ * must still stay behind a proxy that overwrites X-Real-IP; a directly
+ * exposed Next.js server cannot distinguish a forged header from the socket.
+ */
+export function clientIp(request: Request): string {
+  const realIp = request.headers.get("x-real-ip")?.split(",")[0]?.trim();
+  if (realIp) return realIp;
+  const forwarded = request.headers.get("x-forwarded-for");
+  if (forwarded) {
+    const hops = forwarded.split(",").map((hop) => hop.trim()).filter(Boolean);
+    if (hops.length > 0) return hops[hops.length - 1];
+  }
+  return "unknown";
+}
+
+function sessionTtlHours(): number {
+  const raw = Number(process.env.SESSION_ABSOLUTE_TTL_HOURS);
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_SESSION_TTL_HOURS;
+}
+
+export function sessionMaxAgeSeconds(): number {
+  return Math.round(sessionTtlHours() * 60 * 60);
+}
+
+/** Authenticated BFF responses must never be cached or shared. */
+export function applyPrivateNoStore(headers: Headers): void {
+  headers.set("cache-control", "private, no-store");
+  const vary = headers.get("vary");
+  headers.set("vary", vary ? `${vary}, Cookie` : "Cookie");
 }
 
 function forwardedProtocol(request: Request): string {
@@ -40,11 +78,15 @@ export function isSecureRequest(request: Request): boolean {
 }
 
 export function sessionCookieOptions(request: Request) {
+  const maxAge = sessionMaxAgeSeconds();
   return {
     httpOnly: true,
     sameSite: "lax" as const,
     secure: isSecureRequest(request),
     path: "/",
+    maxAge,
+    // Browsers that ignore Max-Age still get an absolute expiry.
+    expires: new Date(Date.now() + maxAge * 1000),
   };
 }
 
@@ -52,5 +94,6 @@ export function clearedSessionCookieOptions(request: Request) {
   return {
     ...sessionCookieOptions(request),
     maxAge: 0,
+    expires: new Date(0),
   };
 }
