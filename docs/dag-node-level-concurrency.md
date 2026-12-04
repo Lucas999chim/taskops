@@ -466,10 +466,15 @@ A node is ready when all of the following hold:
 
 1. Its run is `running` and `node_mode=1`.
 2. Its **current** attempt is `queued`, `read_only=0`.
-3. Every direct parent's **current** attempt is `success`.
-4. If the parent is a branch, the parent's `selected_edge` equals the dependency's
-   `edge_label`. A node whose only path is the unchosen edge is never ready and is pruned as soon
-   as the branch decision is persisted (§3.7).
+3. Every direct parent that has a **current** attempt has `success`. A parent with no current
+   attempt is ignored: this is the Clear-subset case, where the parent was already successful in
+   a previous generation and was not selected for re-run. Initial materialization creates a
+   current attempt for every node, so this rule cannot hide a missing dependency on a fresh run.
+4. If the parent is a branch **and has a current attempt**, the parent's `selected_edge` equals
+   the dependency's `edge_label`. A node whose only path is the unchosen edge is never ready and
+   is pruned as soon as the branch decision is persisted (§3.7). A branch that was not re-run by
+   Clear has no current attempt, so its old decision does not block a downstream-only retry,
+   matching today's `_order_subset()` behaviour.
 5. The run is not at its per-run cap, the worker has a free slot, and the global cap has room.
 
 The candidate query is a portable anti-join over current attempts:
@@ -507,8 +512,11 @@ WHERE r.status = 'running'
         FROM current_attempt p
         WHERE p.run_id = a.run_id
           AND p.node_id = d.parent_node_id
-          AND p.status = 'success'
-          AND (d.parent_is_branch = 0 OR p.selected_edge = d.edge_label)
+          AND (
+            p.status <> 'success'
+            OR (d.parent_is_branch = 1
+                AND p.selected_edge IS DISTINCT FROM d.edge_label)
+          )
       )
   )
 ORDER BY a.id
@@ -596,7 +604,8 @@ Every terminal node transition, and a completion sweep on each poll, calls
 2. If the run is not `running`, return. (A cancelled run is already terminal; the cancel path
    owns its attempts.)
 3. Load current attempts (`node_id IS NOT NULL`) and branch decisions; compute the reachable
-   node set with `reachable_node_ids()`.
+   node set with `reachable_node_ids()`. A node with no current attempt is not part of this
+   generation (the Clear-subset case) and is ignored, not treated as failed or queued.
 4. Decide:
    - any reachable current attempt `failed` → run `failed`;
    - all reachable current attempts `success` → run `success`;
@@ -611,7 +620,10 @@ Every terminal node transition, and a completion sweep on each poll, calls
 7. Move the `node_id IS NULL` placeholder attempt to the run's terminal status (or mark it
    read-only) so `attempts_match_run()` and old UI code do not see a queued orphan.
 8. Append the existing `execute` audit row with the attempt ids, and remove the run directory
-   only after the run is terminal.
+   only after the run is terminal **and** no attempt is still running. A fail-fast run can be
+   terminal while a killed sibling is still in its grace period; removing the directory then
+   would race the child's log writes. If siblings are still running, defer cleanup to the
+   completion sweep, which sees the terminal run with no running attempts.
 
 The compare-and-set makes the last-node race safe: several workers can finish the last nodes at
 the same time, but only one finalizer moves the run.
@@ -950,6 +962,11 @@ WHERE id = 1;
 
 The counter is an optimization for the cap check, not the source of truth for whether a node is
 running; the attempts table is.
+
+Decrement exactly once, by whoever wins the `running → terminal` compare-and-set. If the CAS
+returns `rowcount = 0`, the worker must not decrement: the stale sweep, cancel path, or another
+worker already did. A double decrement would under-count and silently allow more than the global
+cap until the next reconciliation.
 
 ### 7.4 Lock ordering and nesting
 
