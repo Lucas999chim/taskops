@@ -403,3 +403,5 @@ Run 頁面透過 `GET /runs/{id}/xcom` 讀取這些 row，不會解析 log 檔�
 ## Nginx
 
 `docs/nginx.example.conf` 展示一個位於 8765 port 與 43123 port 前面的反向代理。API 與 Next.js 應用程式皆不會讀取該檔案。
+
+`POST /auth/login` 設有兩層限流。範例代理對它套用 `limit_req`（每分鐘 10 次，突發 5 次）作為縱深防禦。API 本身把失敗次數寫入 `login_failures` 表，因此所有 worker 共用同一份計數：同一 username 或同一 client IP 在 15 分鐘窗口內失敗五次後，下一次嘗試會回傳 429 與 `Retry-After`；成功登入會清除該 username 的計數。在代理後面，API 從 `X-Real-IP`（或 `X-Forwarded-For` 的第一個值）取得 client IP，因此代理必須覆寫這些標頭；若 API 直接對外，不應信任這些標頭。

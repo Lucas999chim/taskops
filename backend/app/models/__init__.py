@@ -14,6 +14,7 @@ from app.models.host import Host
 from app.models.http_connection import HttpConnection
 from app.models.smtp_connection import SmtpConnection
 from app.models.local_admin import LocalAdmin
+from app.models.login_failure import LoginFailure
 from app.models.login_whitelist import LoginWhitelistEntry
 from app.models.role_mapping import RoleMapping, RoleName
 from app.models.run import (
@@ -56,6 +57,7 @@ __all__ = [
     "HttpConnection",
     "SmtpConnection",
     "LocalAdmin",
+    "LoginFailure",
     "LoginWhitelistEntry",
     "RoleMapping",
     "RoleName",
