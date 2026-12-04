@@ -23,6 +23,12 @@ from app.services.service_accounts import (
     exchange_client_credentials,
     permission_tasks,
 )
+from app.services.login_limits import (
+    clear_login_failures,
+    client_ip,
+    login_retry_after,
+    record_login_failure,
+)
 from app.services.session_retention import maybe_purge_expired_sessions
 
 logger = logging.getLogger("task_orchestrator.api")
@@ -59,12 +65,29 @@ def permissions(request: Request, session: Session = Depends(get_db)) -> dict:
 
 
 @router.post("/auth/login")
-def login(body: LoginCreate, session: Session = Depends(get_db)) -> dict:
+def login(
+    body: LoginCreate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    ip = client_ip(request)
+    retry_after = login_retry_after(session, body.username, ip)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail="too many failed login attempts",
+            headers={"Retry-After": str(retry_after)},
+        )
     try:
         actor = authenticate(session, body.username, body.password)
     except LoginDenied as exc:
+        record_login_failure(session, body.username, ip)
+        # Commit before the 401 leaves this process: a later attempt may hit a
+        # different worker and must see the incremented counter.
+        session.commit()
         status = 401 if exc.reason is LoginDenial.INVALID_CREDENTIALS else 403
         raise HTTPException(status_code=status, detail=exc.reason.value) from None
+    clear_login_failures(session, body.username)
     try:
         maybe_purge_expired_sessions()
     except Exception:
