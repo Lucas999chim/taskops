@@ -1,10 +1,14 @@
 """Database-backed login failure counters for every API worker.
 
 The API may run with several workers, so the counters cannot live in process
-memory. A fixed 15-minute window allows five failures per username and per
-client IP; the sixth attempt gets 429 until the window ends. A successful
-login clears the username counter, and expired rows are deleted lazily when a
-new failure is recorded so the table does not grow without bound.
+memory. A configurable window (default 15 minutes) allows a configurable number
+of failures (default five) per username and per client IP; the next attempt
+gets 429 until the window ends. A successful login clears the username counter,
+and expired rows are deleted lazily when a new failure is recorded so the table
+does not grow without bound.
+
+Both values are read from settings at call time. Changing the window applies
+the new length to every existing counter row immediately; no migration runs.
 """
 
 from __future__ import annotations
@@ -17,12 +21,19 @@ from fastapi import Request
 from sqlalchemy import case, delete, select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.models.login_failure import LoginFailure
 from app.services.lifecycle import utcnow
 
-LOGIN_FAILURE_WINDOW = timedelta(minutes=15)
-LOGIN_FAILURE_LIMIT = 5
 _MAX_KEY_LENGTH = 255
+
+
+def _limits() -> tuple[int, timedelta]:
+    settings = get_settings()
+    return (
+        settings.login_failure_limit,
+        timedelta(minutes=settings.login_failure_window_minutes),
+    )
 
 
 def client_ip(request: Request | None) -> str:
@@ -47,8 +58,9 @@ def client_ip(request: Request | None) -> str:
 
 def login_retry_after(session: Session, username: str, ip: str) -> int | None:
     """Return the Retry-After seconds when this login is locked, else None."""
+    limit, window = _limits()
     now = utcnow()
-    cutoff = now - LOGIN_FAILURE_WINDOW
+    cutoff = now - window
     rows = session.scalars(
         select(LoginFailure).where(
             LoginFailure.window_start >= cutoff,
@@ -60,9 +72,9 @@ def login_retry_after(session: Session, username: str, ip: str) -> int | None:
         )
     ).all()
     remaining = [
-        row.window_start + LOGIN_FAILURE_WINDOW - now
+        row.window_start + window - now
         for row in rows
-        if row.count >= LOGIN_FAILURE_LIMIT
+        if row.count >= limit
     ]
     if not remaining:
         return None
@@ -71,8 +83,9 @@ def login_retry_after(session: Session, username: str, ip: str) -> int | None:
 
 def record_login_failure(session: Session, username: str, ip: str) -> None:
     """Increment both counters atomically and clean up expired rows."""
+    _, window = _limits()
     now = utcnow()
-    cutoff = now - LOGIN_FAILURE_WINDOW
+    cutoff = now - window
     session.execute(delete(LoginFailure).where(LoginFailure.window_start < cutoff))
     _increment(session, "username", _key(username), now, cutoff)
     _increment(session, "ip", _key(ip), now, cutoff)
