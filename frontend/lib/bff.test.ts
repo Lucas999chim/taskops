@@ -3,20 +3,25 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   backendBase,
   clearedSessionCookieOptions,
+  clientIp,
   isSameOrigin,
   isSecureRequest,
   isStateChanging,
+  sessionMaxAgeSeconds,
   sessionCookieOptions,
 } from "./bff";
 
 const originalBase = process.env.API_BASE_URL;
 const originalPublicBase = process.env.NEXT_PUBLIC_API_BASE_URL;
+const originalTtl = process.env.SESSION_ABSOLUTE_TTL_HOURS;
 
 afterEach(() => {
   if (originalBase === undefined) delete process.env.API_BASE_URL;
   else process.env.API_BASE_URL = originalBase;
   if (originalPublicBase === undefined) delete process.env.NEXT_PUBLIC_API_BASE_URL;
   else process.env.NEXT_PUBLIC_API_BASE_URL = originalPublicBase;
+  if (originalTtl === undefined) delete process.env.SESSION_ABSOLUTE_TTL_HOURS;
+  else process.env.SESSION_ABSOLUTE_TTL_HOURS = originalTtl;
 });
 
 function request(url: string, headers: Record<string, string> = {}): Request {
@@ -78,7 +83,40 @@ describe("session cookie attributes", () => {
   it("expires the cookie on logout", () => {
     const cleared = clearedSessionCookieOptions(request("http://frontend.local/logout"));
     expect(cleared.maxAge).toBe(0);
+    expect(cleared.expires.getTime()).toBe(0);
     expect(cleared.httpOnly).toBe(true);
+  });
+
+  it("mirrors the 12-hour backend session TTL", () => {
+    delete process.env.SESSION_ABSOLUTE_TTL_HOURS;
+    expect(sessionMaxAgeSeconds()).toBe(12 * 60 * 60);
+    expect(
+      sessionCookieOptions(request("http://frontend.local/login")).maxAge,
+    ).toBe(12 * 60 * 60);
+
+    process.env.SESSION_ABSOLUTE_TTL_HOURS = "2";
+    expect(sessionMaxAgeSeconds()).toBe(2 * 60 * 60);
+  });
+});
+
+describe("client address forwarding", () => {
+  it("prefers the proxy-set X-Real-IP over a client-supplied forwarding chain", () => {
+    const req = request("http://frontend.local/api/auth/login", {
+      "x-real-ip": "203.0.113.7",
+      "x-forwarded-for": "198.51.100.1, 203.0.113.7",
+    });
+    expect(clientIp(req)).toBe("203.0.113.7");
+  });
+
+  it("falls back to the last forwarding hop when the proxy sets no X-Real-IP", () => {
+    const req = request("http://frontend.local/api/auth/login", {
+      "x-forwarded-for": "198.51.100.1, 192.0.2.9",
+    });
+    expect(clientIp(req)).toBe("192.0.2.9");
+  });
+
+  it("reports unknown when neither header is present", () => {
+    expect(clientIp(request("http://frontend.local/api/auth/login"))).toBe("unknown");
   });
 });
 

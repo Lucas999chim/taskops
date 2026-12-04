@@ -2,19 +2,29 @@ import { NextResponse } from "next/server";
 
 import {
   SESSION_COOKIE,
+  applyPrivateNoStore,
   backendBase,
+  clientIp,
   isSameOrigin,
   sessionCookieOptions,
 } from "@/lib/bff";
 
 export async function POST(request: Request) {
   if (!isSameOrigin(request)) {
-    return NextResponse.json({ detail: "cross-origin request rejected" }, { status: 403 });
+    const response = NextResponse.json(
+      { detail: "cross-origin request rejected" },
+      { status: 403 },
+    );
+    applyPrivateNoStore(response.headers);
+    return response;
   }
   const body = await request.text();
   const upstream = await fetch(`${backendBase()}/auth/login`, {
     method: "POST",
-    headers: { "content-type": request.headers.get("content-type") ?? "application/json" },
+    headers: {
+      "content-type": request.headers.get("content-type") ?? "application/json",
+      "x-real-ip": clientIp(request),
+    },
     body,
     cache: "no-store",
   });
@@ -26,18 +36,22 @@ export async function POST(request: Request) {
     );
     const retryAfter = upstream.headers.get("retry-after");
     if (retryAfter) response.headers.set("Retry-After", retryAfter);
+    applyPrivateNoStore(response.headers);
     return response;
   }
   const record = (payload ?? {}) as Record<string, unknown>;
   const token = typeof record.token === "string" ? record.token : "";
   if (!token) {
-    return NextResponse.json({ detail: "Sign-in failed" }, { status: 502 });
+    const response = NextResponse.json({ detail: "Sign-in failed" }, { status: 502 });
+    applyPrivateNoStore(response.headers);
+    return response;
   }
   const response = NextResponse.json({
     username: record.username,
     role: record.role,
     auth_source: record.auth_source,
   });
+  applyPrivateNoStore(response.headers);
   response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions(request));
   return response;
 }
