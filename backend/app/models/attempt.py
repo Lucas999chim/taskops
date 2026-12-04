@@ -43,7 +43,7 @@ class Attempt(Base):
         default=RunStatus.QUEUED,
     )
     log_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
-    # Historical attempt after Clear. When true, both the ORM and the SQLite trigger reject UPDATE.
+    # Historical attempt after Clear. When true, both the ORM and the PostgreSQL trigger reject UPDATE.
     read_only: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

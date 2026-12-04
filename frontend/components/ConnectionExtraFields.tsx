@@ -49,7 +49,6 @@ export function ConnectionExtraFields({
   const extra = parsed.extra;
   const disabled = extra === null;
   const hints = fieldHints(kind, driver);
-  const hideSslProxy = kind === "jdbc" && classifySqlDriver(driver) === "sqlite";
 
   function commit(change: (current: Record<string, unknown>) => Record<string, unknown>) {
     const next = applyExtraChange(value, change);
@@ -59,9 +58,7 @@ export function ConnectionExtraFields({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 12, lineHeight: "20px" }}>
-        {hideSslProxy
-          ? "Extra is optional JSON. It adds a connect timeout. SQLite does not use SSL or a proxy. It does not replace the fields above. Do not put a password here. This JSON is returned by the API."
-          : "Extra is optional JSON, in the same role as an Airflow connection extra. It adds timeout, SSL, and proxy settings. It does not replace the fields above. Do not put a password or private key here. This JSON is returned by the API."}
+        {"Extra is optional JSON, in the same role as an Airflow connection extra. It adds timeout, SSL, and proxy settings. It does not replace the fields above. Do not put a password or private key here. This JSON is returned by the API."}
       </Typography.Paragraph>
       <Field label="Connect timeout (seconds)">
         <InputNumber
@@ -76,7 +73,6 @@ export function ConnectionExtraFields({
         />
         <Hint>{hints.timeout}</Hint>
       </Field>
-      {hideSslProxy ? null : (
       <>
       <Field label={securityLabel(kind)}>
         <Select<SslChoice>
@@ -111,7 +107,6 @@ export function ConnectionExtraFields({
         ) : null}
       </Field>
       </>
-      )}
       <Field label="Extra JSON">
         <Input.TextArea
           spellCheck={false}
@@ -179,13 +174,6 @@ function fieldHints(
 
 function jdbcHints(driver: SqlDriverId | "other"): { timeout: string; ssl: string; proxy: string; json: string } {
   switch (driver) {
-    case "sqlite":
-      return {
-        timeout: "SQLite busy timeout in seconds. Empty means 30 seconds.",
-        ssl: "Saved on the connection. SQLite does not use TLS, so this value is stored and not applied.",
-        proxy: "Saved on the connection. SQLite does not use a proxy.",
-        json: "The whole object is stored. SQLite reads connect_timeout, or timeout when connect_timeout is absent. SSL, proxy, proxy_jump, and every other key are kept and not applied.",
-      };
     case "mysql":
       return {
         timeout: "Passed to MySQL as the connect timeout in seconds. Empty means 30 seconds.",
@@ -210,10 +198,10 @@ function jdbcHints(driver: SqlDriverId | "other"): { timeout: string; ssl: strin
       };
     case "other":
       return {
-        timeout: "Stored until the driver is sqlite, MySQL, PostgreSQL, or Oracle.",
-        ssl: "Stored until the driver is sqlite, MySQL, PostgreSQL, or Oracle.",
+        timeout: "Stored until the driver is MySQL, PostgreSQL, or Oracle.",
+        ssl: "Stored until the driver is MySQL, PostgreSQL, or Oracle.",
         proxy: "Saved on the connection. SQL drivers do not open this proxy.",
-        json: "The whole object is stored. Choose sqlite, MySQL, PostgreSQL, or Oracle before timeout and SSL are applied.",
+        json: "The whole object is stored. Choose MySQL, PostgreSQL, or Oracle before timeout and SSL are applied.",
       };
     default: {
       const unexpected: never = driver;

@@ -4,8 +4,9 @@ From backend/:
 
     python scripts/exercise_operators.py
 
-Uses a temporary SQLite file and the FastAPI test client. The worker claim
-and the operator execution run in this process.
+Uses an isolated PostgreSQL schema and an external PostgreSQL database, plus
+the FastAPI test client. The worker claim and the operator execution run in
+this process.
 """
 
 from __future__ import annotations
@@ -13,7 +14,6 @@ from __future__ import annotations
 import getpass
 import os
 import socket
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -25,11 +25,13 @@ from pathlib import Path
 def main() -> None:
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root))
+    sys.path.insert(0, str(root / "scripts"))
+    from _postgres import ExternalDatabase, use_isolated_schema
+
+    use_isolated_schema()
+    warehouse = ExternalDatabase()
     workspace = Path(tempfile.mkdtemp())
-    database = workspace / "exercise.db"
-    warehouse = workspace / "warehouse.db"
     marker = workspace / "order.txt"
-    os.environ["DATABASE_URL"] = f"sqlite:///{database}"
     os.environ["LOG_DIR"] = str(workspace / "logs")
     os.environ["SECRET_KEY"] = "exercise-secret"
     os.environ["LOCAL_ADMIN_USERNAME"] = "local-admin"
@@ -52,7 +54,7 @@ def main() -> None:
     get_settings.cache_clear()
     reset_engine()
 
-    password = "s3cret-db-pass"
+    password = warehouse.password
     with TestClient(app) as client:
         logged_in = client.post(
             "/auth/login",
@@ -65,8 +67,9 @@ def main() -> None:
             "/data-sources",
             json={
                 "name": "warehouse",
-                "jdbc_url": f"jdbc:sqlite:{warehouse}",
-                "username": "etl",
+                "jdbc_url": warehouse.jdbc_url,
+                "driver": "postgresql",
+                "username": warehouse.username,
                 "password": password,
             },
         )
@@ -95,7 +98,7 @@ def main() -> None:
                             "operator": "sql_execute",
                             "config": {
                                 "data_source": "warehouse",
-                                "sql": "CREATE TABLE t(n integer); INSERT INTO t(n) VALUES (7);",
+                                "sql": "CREATE TABLE t AS SELECT 7 AS n",
                             },
                         },
                         {
@@ -134,7 +137,7 @@ def main() -> None:
             raise SystemExit("node attempts did not succeed in order")
         if marker.read_text(encoding="utf-8").strip() != "hello":
             raise SystemExit("bash did not write the marker")
-        with sqlite3.connect(warehouse) as connection:
+        with warehouse.connect() as connection:
             if connection.execute("SELECT n FROM t").fetchone() != (7,):
                 raise SystemExit("sql_execute did not write the row")
 

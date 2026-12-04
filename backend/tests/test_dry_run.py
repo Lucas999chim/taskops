@@ -35,7 +35,6 @@ def _forbid_execution(monkeypatch) -> None:
         "app.services.operators.timedelta.run_timedelta",
         "app.services.credentials.open_sql_connection",
         "app.services.credentials.open_ssh_launch",
-        "app.services.credentials.sqlite3.connect",
     ):
         monkeypatch.setattr(target, _forbid)
 
@@ -94,12 +93,12 @@ def _execute_detail(client, run_id: int) -> dict:
     return matched[-1]
 
 
-def test_dry_run_checks_graph_and_connections_without_side_effects(client, tmp_path, monkeypatch):
+def test_dry_run_checks_graph_and_connections_without_side_effects(client, tmp_path, monkeypatch, pg_target):
     _forbid_execution(monkeypatch)
 
     bash_marker = tmp_path / "bash-side"
     python_marker = tmp_path / "python-side"
-    database = tmp_path / "warehouse.db"
+    database = pg_target
     password = "s3cret-db-pass"
     ssh_password = "s3cret-ssh-pass"
     private_key = "-----BEGIN OPENSSH PRIVATE KEY-----\ndry-run-key\n"
@@ -107,7 +106,8 @@ def test_dry_run_checks_graph_and_connections_without_side_effects(client, tmp_p
         "/data-sources",
         json={
             "name": "warehouse",
-            "jdbc_url": f"jdbc:sqlite:{database}",
+            "jdbc_url": database.jdbc_url,
+            "driver": "postgresql",
             "password": password,
         },
     )
@@ -209,7 +209,7 @@ def test_dry_run_checks_graph_and_connections_without_side_effects(client, tmp_p
     assert "dry-run-key" not in text
     assert not bash_marker.exists()
     assert not python_marker.exists()
-    assert not database.exists()
+    assert database.table_names() == set()
 
     trigger = [
         row
@@ -342,13 +342,13 @@ def test_operator_cannot_dry_run(client):
         assert denied.status_code == 403
 
 
-def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch):
+def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch, pg_target):
     _forbid_execution(monkeypatch)
 
-    database = tmp_path / "broken.db"
+    database = pg_target
     created = client.post(
         "/data-sources",
-        json={"name": "broken", "jdbc_url": f"jdbc:sqlite:{database}", "password": "pw"},
+        json={"name": "broken", "jdbc_url": database.jdbc_url, "driver": "postgresql", "password": "pw"},
     )
     assert created.status_code == 201, created.text
     with get_session_factory()() as session:
@@ -429,7 +429,7 @@ def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch):
                 ],
                 "edges": [],
             },
-            'sql_execute: JDBC subprotocol "sqlserver" is not supported. Choose sqlite, MySQL, PostgreSQL, or Oracle.',
+            'sql_execute: JDBC subprotocol "sqlserver" is not supported. Choose MySQL, PostgreSQL, or Oracle.',
         ),
         (
             {
@@ -483,7 +483,7 @@ def test_dry_run_failure_reasons_are_readable(client, tmp_path, monkeypatch):
         detail = _execute_detail(client, queued["id"])
         assert detail["reason"] == reason
         assert detail["dry_run"] is True
-    assert not database.exists()
+    assert database.table_names() == set()
 
 
 def test_a_saved_cwd_does_not_fail_a_dry_run(client):

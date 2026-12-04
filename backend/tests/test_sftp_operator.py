@@ -465,10 +465,16 @@ def _host(client, name: str, **extra: object) -> None:
     assert "password_ciphertext" not in created.text
 
 
-def _source(client, database: Path, name: str) -> None:
+def _source(client, database, name: str) -> None:
     created = client.post(
         "/data-sources",
-        json={"name": name, "jdbc_url": f"jdbc:sqlite:{database}", "driver": "sqlite", "password": "pw"},
+        json={
+            "name": name,
+            "jdbc_url": database.jdbc_url,
+            "driver": "postgresql",
+            "username": database.username,
+            "password": database.password,
+        },
     )
     assert created.status_code == 201, created.text
 
@@ -551,12 +557,12 @@ def _stored_config(dag_id: int, operator: str) -> dict:
         return node["config"]
 
 
-def test_sftp_put_overwrites_and_hides_the_secret(client, tmp_path, monkeypatch):
+def test_sftp_put_overwrites_and_hides_the_secret(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
     server = FakeSftp()
     server.files["/incoming/orders.csv"] = _OLD
     _patch(monkeypatch, server)
-    _source(client, tmp_path / "warehouse.db", "warehouse")
+    _source(client, pg_target, "warehouse")
     host_name = "box-{{ input.region }}"
     _host(client, host_name)
     dag_id = _publish(
@@ -615,12 +621,12 @@ def test_sftp_put_overwrites_and_hides_the_secret(client, tmp_path, monkeypatch)
     assert "{{" not in next(message for message in messages if message.startswith("running sftp:"))
 
 
-def test_sftp_get_overwrites_a_local_file(client, tmp_path, monkeypatch):
+def test_sftp_get_overwrites_a_local_file(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
     server = FakeSftp()
     server.files["/incoming/fresh.csv"] = b"NEW-BYTES-9f3"
     _patch(monkeypatch, server)
-    _source(client, tmp_path / "warehouse.db", "warehouse")
+    _source(client, pg_target, "warehouse")
     _host(client, "dropbox")
     dag_id = _publish(
         client,
@@ -726,13 +732,13 @@ def test_sftp_credential_failure_hides_the_password(client, monkeypatch):
     assert "not-a-fernet-token" not in content
 
 
-def test_sftp_timeout_leaves_the_remote_file(client, tmp_path, monkeypatch):
+def test_sftp_timeout_leaves_the_remote_file(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
     server = FakeSftp()
     server.files["/incoming/orders.csv"] = _OLD
     server.delay_open = 5
     _patch(monkeypatch, server)
-    _source(client, tmp_path / "warehouse.db", "warehouse")
+    _source(client, pg_target, "warehouse")
     _host(client, "dropbox")
     dag_id = _publish(
         client,

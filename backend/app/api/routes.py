@@ -1619,10 +1619,10 @@ def _transition(session: Session, run_id: int, target: RunStatus) -> dict:
     """Run one transition under a short write-lock transaction.
 
     Cancel and complete used to upgrade the request's deferred transaction on
-    the first UPDATE, so a competing writer made SQLite wait for its 30-second
-    busy timeout and then return 500. Release the request's read transaction,
-    take the write reservation up front, and fail fast with 503 if another
-    critical section holds it.
+    the first UPDATE, so a competing writer could stall the request on a lock
+    and then return 500. Release the request's read transaction, take the
+    advisory lock up front, and fail fast with 503 if another critical section
+    holds it.
     """
     session.rollback()
     try:

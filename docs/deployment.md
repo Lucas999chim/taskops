@@ -60,11 +60,11 @@ Publish container ports on private interfaces only. If the app runs under Docker
 | `pgdata` | `/var/lib/postgresql/16/main` | PostgreSQL data directory; put it on local NVMe |
 | `pgwal` (optional) | separate disk mounted at `pg_wal` | Keeps WAL I/O away from data; otherwise leave `pg_wal` inside `pgdata` |
 | archive target | off-site object storage or a mounted archive gateway | WAL archive for PITR; must be reachable from both sites |
-| `sqlite-data` | `/app/data` | API and worker state that must survive a restart; in PostgreSQL mode this holds `credential.key` when `CREDENTIAL_KEY` is not set. The repository compose file still uses the legacy volume name `sqlite-data` |
+| `app-data` | `/app/data` | API and worker state that must survive a restart; holds `credential.key` when `CREDENTIAL_KEY` is not set. The repository compose file uses the `app-data` volume |
 | `attempt-logs` | `/app/logs` | Attempt log files; shared by API and worker |
 | frontend | none | Stateless; rebuild from the image |
 
-`api` and `worker` must share the same `/app/data` volume (`sqlite-data` in the repository compose file) when `CREDENTIAL_KEY` is empty. The first process generates `/app/data/credential.key`; the other must read the same file. In production, set `CREDENTIAL_KEY` from a secret manager instead and keep the volume for logs and any future local state.
+`api` and `worker` must share the same `/app/data` volume (`app-data` in the repository compose file) when `CREDENTIAL_KEY` is empty. The first process generates `/app/data/credential.key`; the other must read the same file. In production, set `CREDENTIAL_KEY` from a secret manager instead and keep the volume for logs and any future local state.
 
 ### Database and application role
 
@@ -504,7 +504,7 @@ Everything else — the replication role, `pg_hba.conf`, slot creation, `pg_base
 
 With a single standby, `synchronous_standby_names = 'standby_b'` means every commit waits for that standby to flush. If the standby dies, **writes block**. They do not silently continue.
 
-`standby_b` here is the standby's `application_name`, not the slot name or the hostname. Section B sets it in the `pg_basebackup` connection string and keeps it in `primary_conninfo`; if those names differ, `sync_state` stays `potential` and every commit waits forever.
+`standby_b` here is the standby's `application_name`, not the slot name or the hostname. Section B sets it in the `pg_basebackup` connection string and keeps it in `primary_conninfo`; if those names differ, `sync_state` stays `async` and every commit waits forever.
 
 - Alert immediately when `pg_stat_replication` is empty, when `sync_state` is not `sync`, or when `SyncRep` waits appear.
 - Do not silently set `synchronous_standby_names = ''` to "fix" the outage. Degrading to async is a durability decision: open an incident, record who made the change and why, alert, and set a reminder to restore sync.
@@ -843,7 +843,7 @@ sudo -u postgres pg_rewind \
   --source-server="host=10.0.0.12 port=5432 user=postgres dbname=postgres"
 ```
 
-Use a maintenance superuser for the source connection; a replication-only role may not have enough privileges. Then ensure `standby.signal` exists, set `primary_conninfo` to the new primary and `primary_slot_name = 'standby_a'`, and start PostgreSQL. `pg_rewind` requires `wal_log_hints = on` or data checksums.
+Use a maintenance superuser for the source connection; a replication-only role may not have enough privileges. Then ensure `standby.signal` exists, set `primary_conninfo` to the new primary with `application_name=standby_a` and `primary_slot_name = 'standby_a'`, and start PostgreSQL. `pg_rewind` requires `wal_log_hints = on` or data checksums.
 
 **Option B: fresh base backup**
 
@@ -1122,7 +1122,7 @@ This guide intentionally does not cover:
 
 - Automatic failover orchestration, leader election, or a self-healing cluster manager.
 - Active-active or multi-primary writes.
-- The embedded SQLite path; it is planned for removal in Phase 0 and is not retired yet. This guide assumes PostgreSQL 16 for production.
+- A SQLite metadata database. PostgreSQL 16 is the only supported database.
 - Celery, Redis, a Kubernetes executor, or another queue implementation.
 - Packaging nginx into the application compose file.
 - Operator-level idempotency keys. Their absence is the documented accepted risk for async failover and for re-running a run whose success record was lost.
