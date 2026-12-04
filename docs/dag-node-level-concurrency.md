@@ -22,10 +22,11 @@ run-level claim and sequential executor remain the only path. When on, new runs 
 
 Two requirements drive the design:
 
-1. **Hard timeout and hard cancel.** A node that exceeds its execution timeout, or whose run is
-   cancelled, is actually terminated: `SIGTERM` to the whole process group, a grace period
-   (default 5 seconds), then `SIGKILL` to the whole group. Waiting for the operator to finish on
-   its own is not acceptable.
+1. **Hard timeout and hard cancel.** A node that exceeds its configured execution timeout, or
+   whose run is cancelled, is actually terminated: `SIGTERM` to the whole process group, a grace period
+   (5 seconds for timeout, 2 seconds for cancel), then `SIGKILL` to the whole group. Waiting for
+   the operator to finish on its own is not acceptable. Timeout is **opt-in**: the default is no
+   deadline, not 60 seconds.
 2. **Only the worker can kill the process.** The API process does not own the worker's child
    processes. The API writes a cancel flag/state to PostgreSQL; the worker watches it with low
    latency and performs the kill itself.
@@ -84,8 +85,10 @@ other runs. This reduces the blast radius but does not remove it:
 ### Why this ADR is PostgreSQL-only
 
 Lucas has decided that SQLite is no longer supported: PostgreSQL is the default and the only
-supported metadata database. Node-level scheduling wants features that are natural in
-PostgreSQL and awkward to emulate:
+supported metadata database. It is a stable open-source database that matches the product's
+needs — row locks, `SKIP LOCKED`, `LISTEN/NOTIFY`, `JSONB` — and maintaining a second dialect
+adds no product value. Node-level scheduling wants features that are natural in PostgreSQL and
+awkward to emulate:
 
 - `SELECT ... FOR UPDATE SKIP LOCKED` for concurrent claims without a global lock;
 - `LISTEN/NOTIFY` as an optional low-latency cancel channel;
@@ -104,10 +107,11 @@ Adopt **node-level scheduling** behind a feature flag:
    node, spawns a **node runner child process** in its own session/process group, monitors it,
    and writes the terminal status with a lease-guarded compare-and-set.
 3. The node runner executes the operator and any operator subprocesses inside its process group.
-   Timeout and cancel kill the whole group with `SIGTERM` → grace → `SIGKILL`.
+   Timeout and cancel kill the whole group with `SIGTERM` → grace (2s cancel / 5s timeout) →
+   `SIGKILL`.
 4. The API never kills a worker process. Cancel writes `runs.status='cancelled'` and
-   `attempts.cancel_requested_at`; the worker slot polls (default every 1 second) and performs
-   the kill.
+   `attempts.cancel_requested_at`; the worker slot polls every 200 ms by default (optionally
+   woken by `LISTEN/NOTIFY`) and performs the kill.
 5. Readiness is derived from a materialized `run_node_deps` table, not by parsing the DAG JSON
    on every poll.
 6. Per-run, per-worker, and global caps are enforced in the short claim transaction. PostgreSQL
@@ -133,7 +137,7 @@ Adopt **node-level scheduling** behind a feature flag:
 | Readiness | In-memory `_pick()` over attempts | SQL anti-join over `run_node_deps` |
 | Branch decisions | In-memory `decisions` dict | Persisted `attempts.selected_edge` |
 | Stale handling | Whole run failed | Node failed, then run fails fast |
-| Timeout | Best-effort, no guaranteed tree kill | `SIGTERM` → 5s grace → `SIGKILL` to `-pgid` |
+| Timeout | Best-effort, no guaranteed tree kill | Opt-in deadline; `SIGTERM` → 5s grace → `SIGKILL` to `-pgid` |
 | Cancel | Best-effort `CancelWatch` | DB flag + worker watcher + group kill |
 | Connection slots | One held slot per run | One held slot per attempt |
 | Retry | Clear only | Optional per-node `max_retries`, then fail-fast |
@@ -202,7 +206,7 @@ slot thread:
   record pgid = child.pid
   loop:
     reap child / wait timeout
-    every NODE_CANCEL_POLL_SECONDS: check run status, attempt cancel flag, lease ownership
+    every NODE_CANCEL_POLL_MS: check run status, attempt cancel flag, lease ownership
   on exit: read result JSON from the pipe
   on timeout/cancel/lost lease: terminate_process_group(pgid)
   apply status CAS; publish XCom from the attempt log
@@ -226,9 +230,9 @@ parent lost the lease, the parent discards the result and logs `lease lost` (§6
 The only supported kill sequence is:
 
 ```
-terminate_process_group(pgid):
+terminate_process_group(pgid, grace_seconds):
   os.killpg(pgid, SIGTERM)
-  wait up to OPERATOR_KILL_GRACE_SECONDS (default 5) for the group to exit
+  wait up to grace_seconds for the group to exit
   if still alive:
     os.killpg(pgid, SIGKILL)
   reap the leader and any remaining group members
@@ -236,6 +240,9 @@ terminate_process_group(pgid):
 
 Details:
 
+- `grace_seconds` is `CANCEL_KILL_GRACE_SECONDS` (default 2) for a user cancel and
+  `TIMEOUT_KILL_GRACE_SECONDS` (default 5) for a timeout. Cancel is deliberately more
+  aggressive; timeout keeps a little longer for a graceful flush.
 - `pgid` is the node runner's pid because it called `start_new_session=True`.
 - Operator subprocesses must **not** call `start_new_session=True` in node mode. They inherit the
   node runner's process group, so one `killpg` reaches the whole tree. The existing bash, python,
@@ -275,18 +282,34 @@ effects.
 
 ### 2.6 Timeout
 
-- Every node has an execution timeout: `config.timeout_seconds` when set, otherwise
-  `OPERATOR_TIMEOUT_SECONDS` (default 60), clamped to `OPERATOR_TIMEOUT_MAX_SECONDS` (default
-  3600). This reuses the existing `_timeout()` rules.
+- **Default: none.** `NODE_DEFAULT_TIMEOUT_SECONDS` defaults to `0`, meaning no deadline. A node
+  with no explicit timeout may run for as long as it needs. This matches the product reality
+  that tasks are not always short.
+- **Per-node opt-in.** A node may set `config.timeout_seconds`. When it is greater than zero, it
+  is the node's deadline, clamped to `OPERATOR_TIMEOUT_MAX_SECONDS` (default `86400`, raised
+  from `3600`). Setting a timeout is a deliberate per-node decision.
+- **Precedence:** node `config.timeout_seconds` > `NODE_DEFAULT_TIMEOUT_SECONDS` >
+  `OPERATOR_TIMEOUT_SECONDS` > no deadline. `OPERATOR_TIMEOUT_SECONDS` is the legacy default:
+  its default changes from `60` to `0` (disabled), so it no longer silently cuts long tasks. If
+  an existing deployment explicitly sets it above zero, it acts as a fallback until it is removed
+  in a later cleanup. Any non-zero value is clamped to `OPERATOR_TIMEOUT_MAX_SECONDS`.
 - The timeout starts when the node transitions to `running` (after claim), so connection-seat
-  waiting counts against it. If Lucas wants seat wait excluded, add a separate
-  `NODE_CONNECTION_WAIT_TIMEOUT_SECONDS`; Phase 1 does not.
-- On expiry, the slot calls `terminate_process_group`: `SIGTERM`, grace, `SIGKILL`.
+  waiting counts against it when a deadline exists. With no deadline, there is no clock at all.
+- **Implementation note:** `_timeout()` currently returns a float and treats `0` as "fall back to
+  the setting"; it must become `float | None`, with `None` meaning unbounded. `Budget` and the
+  process-group wait must accept an unbounded mode; `Budget.start(0)` would otherwise mark every
+  node as already expired.
+- On expiry, the slot calls `terminate_process_group(pgid, TIMEOUT_KILL_GRACE_SECONDS)`:
+  `SIGTERM`, 5-second grace, `SIGKILL`.
 - The attempt is marked `failed` with `failure_cause='timeout'`, and fail-fast runs (§5.1).
 - Timeouts do **not** consume `max_retries` in Phase 1. Lucas's instruction is timeout → failed
   cause=timeout → fail-fast; a future phase may make timeout retryable.
-- Log lines record the deadline, the `SIGTERM`, the grace period, and the `SIGKILL` so an
-  operator author can see why the process died.
+- Log lines record the deadline (or `no deadline`), the `SIGTERM`, the grace period, and the
+  `SIGKILL` so an operator author can see why the process died.
+- **No-deadline risk:** a hung node can occupy a slot indefinitely. This is observable through
+  slot occupancy and running-duration metrics; operators that need a bound opt in per node. The
+  design does not add a hidden default to protect against this — that would recreate the 60-second
+  surprise Lucas rejected.
 
 ### 2.7 Cancel control channel
 
@@ -297,31 +320,38 @@ The API cannot kill a worker's child. The control channel is PostgreSQL:
    - set every queued current attempt to `cancelled`;
    - set `attempts.cancel_requested_at=now()` on every running attempt.
 2. Commit, then return immediately. The API does not wait for processes.
-3. Each worker slot polls every `NODE_CANCEL_POLL_SECONDS` (default 1):
+3. Each worker slot polls every `NODE_CANCEL_POLL_MS` (default **200 ms**, range 50–2000):
    - `runs.status` for its run;
    - `attempts.cancel_requested_at` for its attempt;
    - its own lease ownership (`lease_owner`, `lease_expires_at`).
-4. On cancel, the slot calls `terminate_process_group` and marks the attempt `cancelled` with
-   `failure_cause='cancelled'`. The run is already `cancelled`.
+4. On cancel, the slot calls `terminate_process_group(pgid, CANCEL_KILL_GRACE_SECONDS)` and marks
+   the attempt `cancelled` with `failure_cause='cancelled'`. The run is already `cancelled`.
 5. If the slot lost its lease (stale sweep or another worker), it kills the child but does not
    write a terminal status; the new owner/sweeper owns the row.
+
+**Optional push.** The same transaction may `NOTIFY node_cancel, '<run_id>'`. Each worker keeps
+one dedicated session connection with `LISTEN node_cancel`; a notification wakes the slot
+immediately instead of waiting for the next 200 ms poll. The 200 ms poll **remains mandatory**:
+`LISTEN` needs a dedicated connection, transaction-mode PgBouncer breaks it, and a dropped
+connection misses notifications. Push only removes the poll wait; it is never the sole cancel
+mechanism.
 
 ### 2.8 Worst-case latency and failure modes
 
 | Event | Path | Worst-case latency |
 | --- | --- | --- |
-| Timeout | Slot deadline → `SIGTERM` → grace → `SIGKILL` | deadline + 5s grace + scheduling |
-| Cancel (polling) | API commit → next 1s poll → `SIGTERM` → grace → `SIGKILL` | ~1s + 5s grace + scheduling |
-| Cancel (LISTEN/NOTIFY) | API commit + `NOTIFY` → listener → `SIGTERM` → grace → `SIGKILL` | ~100ms + 5s grace |
+| Timeout | Slot deadline → `SIGTERM` → 5s grace → `SIGKILL` | deadline + 5s + scheduling |
+| Cancel (polling) | API commit → next 200 ms poll → `SIGTERM` → 2s grace → `SIGKILL` | ~0.2s + 2s + scheduling |
+| Cancel (`LISTEN/NOTIFY`) | API commit + `NOTIFY` → listener → `SIGTERM` → 2s grace → `SIGKILL` | ~10–50 ms + 2s + scheduling |
 | Worker killed | `PR_SET_PDEATHSIG` kills runner/children | immediate on parent death |
 | API killed | Cancel state is either committed or not; worker acts on committed state | as above |
 | PostgreSQL down | Worker cannot read cancel; heartbeat fails; process may continue | degraded; see below |
 | Worker killed before PDEATHSIG is set | Small race window; stale lease sweep fails the node | lease TTL |
 
-`LISTEN/NOTIFY` is an optional Phase 2 optimization, not the baseline. Polling is simple, needs
-no dedicated connection, and survives missed notifications. If sub-second cancel is required,
-add `NOTIFY run_cancel, '<run_id>'` after commit and a listener that still falls back to the 1s
-poll. A missed notification is therefore only a latency regression, not a correctness bug.
+Most subprocesses die on `SIGTERM` immediately, so the perceived cancel latency is usually close
+to the poll interval, not the full grace period. The 200 ms poll is the baseline; `NOTIFY` is an
+optional accelerator. A missed notification is a latency regression, never a correctness bug,
+because the poll still sees the committed cancel state.
 
 If PostgreSQL is unavailable, the worker cannot see a cancel or refresh its lease. The child may
 continue until the database returns; then the lease is stale and the node is failed. This is a
@@ -646,8 +676,12 @@ directory, and reconcile the counter, without changing the run status.
 | `NODE_MAX_PARALLEL_GLOBAL` | `16` | 1–1024 | Maximum running nodes across all runs |
 | `NODE_LEASE_TTL_SECONDS` | `60` | 5–3600 | Lease lifetime; must exceed the heartbeat interval |
 | `NODE_HEARTBEAT_INTERVAL_SECONDS` | `5` | 1–300 | Lease refresh interval |
-| `NODE_CANCEL_POLL_SECONDS` | `1` | 0.1–10 | Cancel/lease watcher poll interval |
-| `OPERATOR_KILL_GRACE_SECONDS` | `5` | 0–60 | `SIGTERM` → `SIGKILL` grace period |
+| `NODE_CANCEL_POLL_MS` | `200` | 50–2000 | Cancel/lease watcher poll interval, in milliseconds |
+| `CANCEL_KILL_GRACE_SECONDS` | `2` | 0–60 | Cancel `SIGTERM` → `SIGKILL` grace period |
+| `TIMEOUT_KILL_GRACE_SECONDS` | `5` | 0–60 | Timeout `SIGTERM` → `SIGKILL` grace period |
+| `NODE_DEFAULT_TIMEOUT_SECONDS` | `0` | 0–86400 | Default node deadline; `0` means no deadline |
+| `OPERATOR_TIMEOUT_SECONDS` | `0` | 0–86400 | Legacy fallback; default changes from 60 to disabled |
+| `OPERATOR_TIMEOUT_MAX_SECONDS` | `86400` | 1–86400 | Upper clamp for any non-zero deadline |
 | `NODE_DEFAULT_MAX_RETRIES` | `0` | 0–5 | Fallback node retry count when the node sets none |
 | `NODE_RUN_STALL_SECONDS` | `300` | 30–86400 | No-progress guard for a run with no running nodes |
 
@@ -735,8 +769,9 @@ the stop asynchronous and hard.
 
 ### 5.2 Timeout
 
-See §2.6. Timeout is a failure: attempt `failed`, `failure_cause='timeout'`, then fail-fast. It
-does not consume `max_retries` in Phase 1.
+See §2.6. There is no default deadline; a node opts in with `timeout_seconds`. When a deadline
+expires, it is a failure: attempt `failed`, `failure_cause='timeout'`, then fail-fast. It does
+not consume `max_retries` in Phase 1.
 
 ### 5.3 Cancel
 
@@ -865,7 +900,7 @@ by the API.
 - The route uses a node-mode transition that sets the run to `cancelled`, marks queued attempts
   `cancelled`, and sets `cancel_requested_at` on running attempts. It must not use the existing
   bulk attempt sync that would mark running attempts terminal before they stop.
-- Each worker slot polls the run status and attempt flag every `NODE_CANCEL_POLL_SECONDS`,
+- Each worker slot polls the run status and attempt flag every `NODE_CANCEL_POLL_MS`,
   performs `terminate_process_group`, and marks the attempt `cancelled`.
 - The API returns immediately; it does not wait for operators to die.
 - If the worker itself dies, `PR_SET_PDEATHSIG` kills the child; the stale-lease sweep fails or
@@ -988,15 +1023,23 @@ cap until the next reconciliation.
 
 ### 7.5 `LISTEN/NOTIFY` (optional)
 
-Baseline cancel uses a 1-second poll. If Lucas wants lower latency, add:
+Baseline cancel uses a 200 ms poll. For near-instant cancel, add:
 
-- `NOTIFY run_cancel, '<run_id>'` in the cancel transaction after commit;
-- a dedicated listener connection per worker;
+- `NOTIFY node_cancel, '<run_id>'` in the cancel transaction after commit;
+- one dedicated session connection per worker running `LISTEN node_cancel`;
 - the listener signals the slot for that run;
-- the 1-second poll remains as a fallback for missed notifications and reconnects.
+- the 200 ms poll remains as a fallback for missed notifications and reconnects.
 
 `NOTIFY` is delivered after commit and is not durable; a worker that is disconnected misses it.
-The poll fallback is therefore mandatory. Do not use `NOTIFY` as the only cancel mechanism.
+The listener needs a dedicated connection that stays out of transaction pooling:
+**transaction-mode PgBouncer breaks `LISTEN`**, and a dropped listener must reconnect and rely on
+the poll until it does. Therefore `NOTIFY` is an accelerator only; it is never the sole cancel
+mechanism.
+
+Cost/benefit: `LISTEN/NOTIFY` cuts the signal path from up to ~200 ms to roughly 10–50 ms, at the
+cost of one long-lived connection per worker, a reconnect path, and a deployment constraint on
+PgBouncer mode. The 200 ms poll alone is already near-instant for a human cancel; enable push only
+if the measured cancel latency matters.
 
 ### 7.6 Connection gate
 
@@ -1195,10 +1238,11 @@ must not add a SQLite path.
 | Global cap | Several runs claim concurrently; `runtime_counters` and the real running count never exceed the cap |
 | Counter recovery | Kill a worker mid-node; reconcile restores the correct count; capacity is not leaked |
 | Idempotency | Duplicate claim after success/failure is a no-op; retry creates a new row, not a status reset |
-| Timeout | A node that ignores `SIGTERM` is `SIGKILL`ed after grace; attempt `failed` cause `timeout`; run fails fast |
+| Timeout default | A node with no `timeout_seconds` has no deadline and is not killed by a timer; `NODE_DEFAULT_TIMEOUT_SECONDS=0` |
+| Timeout | A node with an opted-in timeout that ignores `SIGTERM` is `SIGKILL`ed after the 5s grace; attempt `failed` cause `timeout`; run fails fast |
 | Process tree kill | `bash -c 'sleep 100 & wait'` and a nested child are all gone after timeout/cancel |
 | Cancel | Cancel with several running nodes; run `cancelled`, queued `cancelled`, running killed, attempt `cancelled`; no success after cancel |
-| Cancel latency | Assert the group receives `SIGTERM` within the poll interval plus a margin, and is dead within grace |
+| Cancel latency | With the 200 ms poll, assert `SIGTERM` arrives within ~200 ms plus margin; with `LISTEN/NOTIFY`, assert ~10–50 ms; dead within the 2s cancel grace |
 | Worker death | Kill the worker; `PR_SET_PDEATHSIG` kills the runner and children; stale sweep fails the node |
 | Stale lease | Age `lease_expires_at`; sweep marks the node failed and the run fails fast; a live heartbeat prevents it |
 | Lost lease | A worker that lost its lease cannot write success; its result is discarded |
@@ -1252,7 +1296,7 @@ phase requires a big-bang cutover.
 | 0 | Prerequisite: remove SQLite; PostgreSQL-only code, tests, CI, compose, docs | 3–5 days | One PostgreSQL backend suite green; compose/docs say PostgreSQL only |
 | 1 | This ADR (docs only) | 1 day | Decision from Lucas; no code changed |
 | 2 | Schema and readiness foundation: columns/indexes, `run_node_deps`, `runtime_counters`, materialization, ready query, property tests; flag off | 3–4 days | PostgreSQL suite green; property test green; `init_db` idempotent |
-| 3 | Node runner process, timeout/kill flow, cancel channel, claim/lease, activation, finalizer; per-run cap fixed at 1 first | 7–9 days | `NODE_MAX_PARALLEL_PER_RUN=1` produces the same run results as the sequential executor; timeout/cancel/worker-death tests green |
+| 3 | Node runner process, opt-in timeout/kill flow, 200 ms cancel channel, claim/lease, activation, finalizer; per-run cap fixed at 1 first | 7–9 days | `NODE_MAX_PARALLEL_PER_RUN=1` produces the same run results as the sequential executor; no-deadline, timeout, cancel, and worker-death tests green |
 | 4 | Parallel caps, `SKIP LOCKED` claims, global counter, fail-fast, connection gate, XCom reload, redaction scope, run-directory lifecycle; race tests | 4–6 days | Caps never exceeded under race; cancel/fail-fast tests green; process-tree kill proven |
 | 5 | API/UI fields and counts, retries, env/docs, rollout runbook; enable in staging, then production | 3–4 days | E2E parallel DAG green; timeout/cancel latency and claim metrics reviewed; flag flipped |
 
@@ -1294,8 +1338,12 @@ validated with `per-run=1` before Phase 4 turns on real parallelism.
   weaker kill guarantee.
 - **`PR_SET_PDEATHSIG` is Linux-only.** The deployment is Linux containers; confirm no supported
   non-Linux worker is planned.
-- **Cancel latency target.** The baseline is a 1-second poll plus 5-second grace. If Lucas wants
-  sub-second cancel, `LISTEN/NOTIFY` is the next step; it still needs the poll fallback.
+- **Cancel latency target.** The baseline is a 200 ms poll plus a 2-second grace. If measured
+  latency is not good enough, `LISTEN/NOTIFY` cuts the signal path to ~10–50 ms; it still needs
+  the poll fallback and a dedicated listener connection.
+- **No default deadline.** A hung node can occupy a slot indefinitely by design. This is visible
+  through slot occupancy and running-duration metrics; opt in per node when a bound is needed.
+  Do not add a hidden default later without an explicit product decision.
 - **Global counter drift.** Reconciliation is periodic; a crash can temporarily over-count and
   reduce throughput, not exceed the cap. Confirm the reconcile interval.
 - **Fairness.** Oldest-ready ordering can let a large backlog of one run delay another run's
