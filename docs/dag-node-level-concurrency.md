@@ -453,7 +453,7 @@ Rules:
   failed; Clear creates a new attempt generation if the operator is retried. The one exception
   is the explicit busy-seat release in §7.6, which returns an unstarted claim to `queued`
   without recording a failure.
-- `read_only=1` rows never change, matching today's Clear history rule.
+- `read_only=true` rows never change, matching today's Clear history rule.
 
 Run status transitions stay `queued → running → success|failed|cancelled`. In node mode the
 finalizer performs the run transition; the existing bulk attempt sync in
@@ -465,7 +465,7 @@ they are still executing (see §7.7).
 A node is ready when all of the following hold:
 
 1. Its run is `running` and `node_mode=1`.
-2. Its **current** attempt is `queued`, `read_only=0`.
+2. Its **current** attempt is `queued`, `read_only=false`.
 3. Every direct parent that has a **current** attempt has `success`. A parent with no current
    attempt is ignored: this is the Clear-subset case, where the parent was already successful in
    a previous generation and was not selected for re-run. Initial materialization creates a
@@ -483,13 +483,13 @@ The candidate query is a portable anti-join over current attempts:
 WITH current_attempt AS (
   SELECT a.*
   FROM attempts a
-  WHERE a.read_only = 0
+  WHERE a.read_only = false
     AND NOT EXISTS (
       SELECT 1
       FROM attempts newer
       WHERE newer.run_id = a.run_id
         AND newer.node_id = a.node_id
-        AND newer.read_only = 0
+        AND newer.read_only = false
         AND (newer.attempt_number > a.attempt_number
           OR (newer.attempt_number = a.attempt_number
               AND newer.retry_index > a.retry_index))
@@ -499,7 +499,7 @@ SELECT a.id
 FROM current_attempt a
 JOIN runs r ON r.id = a.run_id
 WHERE r.status = 'running'
-  AND r.node_mode = 1
+  AND r.node_mode = true
   AND a.status = 'queued'
   AND a.node_id IS NOT NULL
   AND NOT EXISTS (
@@ -507,14 +507,14 @@ WHERE r.status = 'running'
     FROM run_node_deps d
     WHERE d.run_id = a.run_id
       AND d.node_id = a.node_id
-      AND NOT EXISTS (
+      AND EXISTS (
         SELECT 1
         FROM current_attempt p
         WHERE p.run_id = a.run_id
           AND p.node_id = d.parent_node_id
           AND (
             p.status <> 'success'
-            OR (d.parent_is_branch = 1
+            OR (d.parent_is_branch = true
                 AND p.selected_edge IS DISTINCT FROM d.edge_label)
           )
       )
@@ -539,7 +539,7 @@ SET status = 'running',
     lease_expires_at = now() + make_interval(secs => :ttl)
 WHERE id = :attempt_id
   AND status = 'queued'
-  AND read_only = 0
+  AND read_only = false
   AND EXISTS (
     SELECT 1 FROM runs
     WHERE runs.id = attempts.run_id AND runs.status = 'running'
@@ -575,7 +575,7 @@ Add one activation step before node claims:
 ```
 activate_queued_node_run():
   begin
-  select the oldest queued run where node_mode = 1
+  select the oldest queued run where node_mode = true
     for update skip locked
   CAS queued -> running (set started_at, worker_id = activating worker)
   materialize one Attempt per graph node in topological order
@@ -770,7 +770,7 @@ state that the UI cannot explain.
 
 Clear remains terminal-only and unchanged:
 
-- old attempts become `read_only=1`;
+- old attempts become `read_only=true`;
 - a new attempt generation is appended for the selected nodes;
 - `retry_index` resets to 0 for the new generation;
 - branch decisions on re-run branch nodes are new attempt rows, so downstream readiness uses the
@@ -795,7 +795,7 @@ SET heartbeat_at = now(),
     lease_expires_at = now() + make_interval(secs => :ttl)
 WHERE lease_owner = :worker
   AND status = 'running'
-  AND read_only = 0;
+  AND read_only = false;
 ```
 
 One thread per worker, not one thread per node, keeps the thread count bounded by
@@ -849,7 +849,7 @@ SET status = :target,
 WHERE id = :attempt_id
   AND status = 'running'
   AND lease_owner = :worker
-  AND read_only = 0;
+  AND read_only = false;
 ```
 
 `rowcount = 0` means the lease was lost (stale sweep, cancel, or another worker). The worker logs
@@ -957,7 +957,7 @@ Reconcile at startup and periodically:
 UPDATE runtime_counters
 SET running_nodes = (
   SELECT count(*) FROM attempts
-  WHERE status = 'running' AND read_only = 0
+  WHERE status = 'running' AND read_only = false
 ),
 updated_at = now()
 WHERE id = 1;
