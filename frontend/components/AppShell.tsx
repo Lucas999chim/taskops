@@ -13,7 +13,7 @@ import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { apiFetch } from "@/lib/api";
 import { LeaveGuard, useLeaveGuard } from "@/components/LeaveGuard";
-import { clearSession, type RoleName } from "@/lib/session";
+import type { RoleName } from "@/lib/session";
 import { useSession } from "@/components/SessionGate";
 
 const NAV_ITEMS: MenuProps["items"] = [
@@ -161,7 +161,6 @@ function AppShellFrame({ children }: { children: ReactNode }) {
 
 async function finishLogout(router: ReturnType<typeof useRouter>) {
   await apiFetch("/auth/logout", { method: "POST" });
-  clearSession();
   router.push("/login");
   router.refresh();
 }
