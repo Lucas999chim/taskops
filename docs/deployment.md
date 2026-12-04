@@ -2,9 +2,9 @@
 
 This guide covers production deployment of `task-orchestrator` on PostgreSQL 16. It has one section per supported topology:
 
-- **Single node** — one PostgreSQL instance and one application site. Disaster recovery is backup and PITR, not a standby.
-- **Async DR (default)** — two sites, one primary and one streaming standby, asynchronous replication.
-- **Sync DR** — the same two-site shape, but commits wait for a standby.
+- **Single node (default)** — one PostgreSQL instance and one application site. Disaster recovery is backup and PITR, not a standby. Start here.
+- **Async DR (upgrade path)** — two sites, one primary and one streaming standby, asynchronous replication. Add this when you need higher availability.
+- **Sync DR (advanced)** — the same two-site shape, but commits wait for a standby. Use only after async latency is measured.
 
 Read [Choosing a mode](#choosing-a-mode) first, then read only the section for the mode you picked plus the shared [Common prerequisites](#common-prerequisites), [Backup and restore](#backup-and-restore-all-modes), [Runbooks](#runbooks), and [Verification checklist](#verification-checklist).
 
@@ -14,18 +14,18 @@ This guide deliberately describes **manual, fenced** failover. It does not descr
 
 ## Choosing a mode
 
-| | Single node | Async DR (default) | Sync DR |
+| | Single node (default) | Async DR (upgrade path) | Sync DR (advanced) |
 | --- | --- | --- | --- |
 | **PostgreSQL instances** | 1 | 2 (primary + standby) | 2 with one standby; 3 with two standbys and `ANY 1` |
-| **RPO for committed transactions** | Time since the last restorable backup or PITR point — typically minutes to hours | Same region/zone: under 1 second. Cross-region: 1–5 seconds. Sustained write bursts can be larger; there is no hard upper bound | 0 for committed transactions |
+| **RPO for committed transactions** | Time since the last archived WAL (seconds to minutes with continuous archiving) or the last VM image (hours) | Same region/zone: under 1 second. Cross-region: 1–5 seconds. Sustained write bursts can be larger; there is no hard upper bound | 0 for committed transactions |
 | **Behaviour when the standby dies** | No standby to die | Writes continue; replication stops; alert and repair | Writes block until the standby returns or an operator deliberately degrades to async |
 | **Planned upgrade/switchover downtime** | Database restart plus application restart; full write outage | Write pause while the standby catches up, then promote and restart the app; seconds to minutes | Same as async, plus confirmation that the sync standby is connected |
 | **Unplanned failure impact** | Site or host loss means restore from backup; data loss up to the recovery point | Promote the standby; lose the last unreplicated transactions; minutes of write outage | Promote the standby; no committed transaction loss; writes are unavailable while the standby is down |
 | **Operational complexity** | Low | Medium to high: slots, fencing, lag monitoring, regular drills | High: replication plus commit-latency and availability coupling, and a third database for `ANY 1` |
 
-**Default recommendation: use Async DR with two databases — one primary and one standby — as recorded in the current ADR.** A standby failure does not stop production writes, the RPO is measured in seconds, and sync can be enabled later at runtime after latency is measured.
+**Default recommendation: start with Single node.** Run one PostgreSQL 16 instance with continuous WAL archiving, PITR, an off-site copy, and VM image backups. This is the simplest path to production and gives a working restore story without replication. When availability or a smaller RPO becomes a requirement, follow Section B to add a streaming standby; you do not need to rebuild the existing database.
 
-Async replication is not a backup. Every mode in this guide still needs PITR and an off-site copy.
+Async DR is the first upgrade when a standby is needed: a standby failure does not stop production writes, and the RPO is measured in seconds. Sync DR is a later, advanced option after commit latency has been measured. Replication is not a backup in any mode; every mode still needs PITR and an off-site copy.
 
 ---
 
@@ -142,11 +142,18 @@ curl -fsS http://127.0.0.1:8765/health
 
 ---
 
-## Section A — Single node
+## Section A — Single node (default)
 
 ### What this mode is
 
-One PostgreSQL instance, one application site. There is no standby and no streaming replication.
+This is the default starting path: one PostgreSQL instance, one application site, no standby, and no streaming replication. Follow this section end to end for a first production deployment. Section B and Section C are later upgrades, not prerequisites.
+
+First deployment order:
+
+1. Provision the database host and PostgreSQL 16, then apply the configuration below.
+2. Restart PostgreSQL, create the application role and database, and confirm `pg_isready`.
+3. Configure WAL archiving and take the first base backup.
+4. Deploy the app with the [Common bring-up order](#common-bring-up-order), then run the [Single node checklist](#single-node).
 
 - `synchronous_standby_names = ''` — no synchronous standby. This is equivalent to async replication with zero replicas.
 - `synchronous_commit = on` — each commit waits for the **local** WAL flush to disk. It does not wait for another host.
@@ -154,7 +161,7 @@ One PostgreSQL instance, one application site. There is no standby and no stream
 
 A single-node deployment can be upgraded later to Async DR without rebuilding the database. Because `wal_level = replica` and `max_wal_senders` are already set, you can take a base backup, create a slot, and start a standby against the existing primary. No primary re-initialization is needed.
 
-### Default machine
+### Reference machine
 
 The values below assume the reference machine:
 
@@ -220,7 +227,7 @@ tcp_keepalives_idle = 60              # detect dead clients on long-lived connec
 After editing, validate and reload:
 
 ```bash
-sudo -u postgres /usr/lib/postgresql/16/bin/postgres --describe-config >/dev/null
+sudo -u postgres /usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main --describe-config >/dev/null
 sudo systemctl reload postgresql
 sudo -u postgres psql -c "SHOW shared_buffers; SHOW synchronous_standby_names; SHOW archive_mode;"
 ```
@@ -275,9 +282,11 @@ To upgrade to Async DR later: keep the primary running, create a replication rol
 
 ---
 
-## Section B — Async DR (default)
+## Section B — Async DR (upgrade path)
 
 ### Topology
+
+Use this section when the single-node setup is no longer enough and you need a standby for availability or a smaller RPO. It is an upgrade of Section A, not a replacement for its backup rules.
 
 Two sites, each with its own PostgreSQL 16 instance. Site A runs the application and the primary; site B runs a warm standby and no application until failover.
 
@@ -294,7 +303,7 @@ db-primary.internal  ->  site A primary
 
 - **2 databases**, one per site.
 - **Active-passive**: only site A serves traffic.
-- **Streaming replication**, asynchronous by default.
+- **Streaming replication**, asynchronous.
 - **RPO**: same region or availability zone under 1 second; cross-region 1–5 seconds; sustained write bursts can be larger, and there is no hard upper bound.
 - **No automatic failover.** Promotion is a human decision after fencing.
 
@@ -452,7 +461,7 @@ The full command sequence is Runbook R1. The semantics are:
 4. Wait until the standby's `pg_last_wal_replay_lsn()` is at least the recorded primary LSN. This is the "replay lag = 0" checkpoint.
 5. Promote the standby and verify `pg_is_in_recovery()` is `false`.
 6. Repoint `db-primary.internal` at site B.
-7. Start one `api` process so `init_db` applies any migration, wait for `/health`, then start the remaining API processes, workers, and frontend.
+7. Deploy the same release to site B if it is not already there. Start one `api` process so `init_db` applies any migration, wait for `/health`, then start the remaining API processes, workers, and frontend.
 8. Rebuild the old primary as a standby (Runbook R3) and verify the replication direction and lag.
 9. Update monitoring, backup jobs, and the on-call notes to the new primary.
 
@@ -471,9 +480,11 @@ The full command sequence is Runbook R1. The semantics are:
 
 ---
 
-## Section C — Sync DR
+## Section C — Sync DR (advanced)
 
 ### What changes from Async DR
+
+Use this only after Async DR is running and commit latency has been measured. It is the highest-complexity option and is not the starting point.
 
 Only two primary settings change:
 
@@ -694,7 +705,7 @@ SELECT pg_backup_stop();
 
 ## Runbooks
 
-The commands use the repository's compose file for the application tier. If the three roles run under systemd, substitute the equivalent `systemctl stop|start` commands. PostgreSQL commands assume the Debian/Ubuntu layout: service `postgresql`, data directory `/var/lib/postgresql/16/main`.
+The commands use the repository's compose file for the application tier. If the three roles run under systemd, substitute the equivalent `systemctl stop|start` commands. PostgreSQL commands assume the Debian/Ubuntu layout: service `postgresql`, data directory `/var/lib/postgresql/16/main`. On Debian/Ubuntu, add `/usr/lib/postgresql/16/bin` to the `postgres` user's `PATH`, or prefix the PostgreSQL binaries in the commands below.
 
 ### R1 — Planned switchover (site A to site B)
 
