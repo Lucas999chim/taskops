@@ -621,6 +621,10 @@ A **control node** uses a different claim: one short transaction selects the rea
 and status check are in the same transaction; a crash rolls the transaction back and the node
 stays queued. This is why control nodes need no heartbeat or kill path.
 
+The executable claim and the control lane are disjoint by operator class: the executable path
+filters `operator NOT IN ('start', 'branch')`; the control lane selects only those two. A row
+cannot be claimed by both.
+
 ### 3.7 Branch decisions
 
 The `branch` control node computes `selected_edge="true"|"false"` inline. That value is written
