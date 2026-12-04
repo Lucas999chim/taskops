@@ -310,17 +310,17 @@ transaction rolls back and the node stays queued for another worker.
 - **Control nodes reject a timeout.** `start` and `branch` have no execution time to bound;
   validation fails with a clear error if a control node sets `timeout_seconds`. `max_retries`
   is likewise not applicable to control nodes.
-- **Executable nodes default to none.** `NODE_DEFAULT_TIMEOUT_SECONDS` defaults to `0`, meaning no deadline. A node
-  with no explicit timeout may run for as long as it needs. This matches the product reality
-  that tasks are not always short.
+- **Executable nodes default to none.** `NODE_DEFAULT_TIMEOUT_SECONDS` defaults to `0`, meaning
+  no deadline. A node with no explicit timeout may run for as long as it needs. This matches the
+  product reality that tasks are not always short.
 - **Per-node opt-in.** A node may set `config.timeout_seconds`. When it is greater than zero, it
   is the node's deadline, clamped to `OPERATOR_TIMEOUT_MAX_SECONDS` (default `86400`, raised
   from `3600`). Setting a timeout is a deliberate per-node decision.
-- **Precedence in node mode:** node `config.timeout_seconds` > `NODE_DEFAULT_TIMEOUT_SECONDS`
-  > no deadline. `OPERATOR_TIMEOUT_SECONDS` is the legacy sequential-path setting: its default
-  changes from `60` to `0`, and **node mode ignores it entirely** so an old environment value
-  cannot silently cut a long node. It remains only for `node_mode=0` runs until that path is
-  removed. Any non-zero node/default deadline is clamped to `OPERATOR_TIMEOUT_MAX_SECONDS`.
+- **Precedence (all modes):** node `config.timeout_seconds` > `NODE_DEFAULT_TIMEOUT_SECONDS`
+  > `OPERATOR_TIMEOUT_SECONDS` > no deadline. `OPERATOR_TIMEOUT_SECONDS` defaults to `0` in
+  **both** node mode and legacy mode, so neither path cuts a long task by default. If an
+  existing deployment explicitly sets it above zero, it is only a fallback; any non-zero
+  node/default/legacy deadline is clamped to `OPERATOR_TIMEOUT_MAX_SECONDS`.
 - For an executable node, the timeout starts when the node transitions to `running` (after
   claim), so connection-seat waiting counts against it when a deadline exists. With no deadline,
   there is no clock at all. Control nodes have no clock.
@@ -723,7 +723,7 @@ directory, and reconcile the counter, without changing the run status.
 | `CANCEL_KILL_GRACE_SECONDS` | `2` | 0–60 | Cancel `SIGTERM` → `SIGKILL` grace period |
 | `TIMEOUT_KILL_GRACE_SECONDS` | `5` | 0–60 | Timeout `SIGTERM` → `SIGKILL` grace period |
 | `NODE_DEFAULT_TIMEOUT_SECONDS` | `0` | 0–86400 | Default node deadline; `0` means no deadline |
-| `OPERATOR_TIMEOUT_SECONDS` | `0` | 0–86400 | Legacy sequential path only; node mode ignores it |
+| `OPERATOR_TIMEOUT_SECONDS` | `0` | 0–86400 | Default fallback in all modes; `0` means no deadline |
 | `OPERATOR_TIMEOUT_MAX_SECONDS` | `86400` | 1–86400 | Upper clamp for any non-zero deadline |
 | `NODE_DEFAULT_MAX_RETRIES` | `0` | 0–5 | Fallback node retry count when the node sets none |
 | `NODE_RUN_STALL_SECONDS` | `300` | 30–86400 | No-progress guard for a run with no running nodes |
@@ -1228,6 +1228,9 @@ fields (`node_mode=false`, `retry_index=0`) but no behaviour change.
   node-mode work, set the flag to 0 and restart workers; in-flight node-mode runs continue until
   they finish or are cancelled.
 - Debug/try/dry stay `node_mode=0` regardless of the flag in Phase 1.
+- `NODE_LEVEL_CONCURRENCY` is a **temporary rollout flag**, not a permanent product option.
+  Remove it once node mode has been stable for a release, old runs have drained, and the
+  sequential executor is deleted. At that point node mode is the only path.
 
 ### 9.2 Schema migration
 
@@ -1240,47 +1243,47 @@ fields (`node_mode=false`, `retry_index=0`) but no behaviour change.
 - `run_node_deps` (created by `create_all`);
 - drop `uq_connection_slots_one_held_per_run` and add `ix_connection_slots_run_state`.
 
-No existing row is rewritten; new columns are nullable or defaulted. A second start is a no-op.
-`run_node_deps` is materialized lazily when a run first creates attempts. Old terminal runs do
-not need it. If a `node_mode=1` run somehow has no dependency rows, the claim path materializes
-them from the version definition before the first claim.
+The application has not been released to production users, so there is **no backward-compatibility
+burden**: the schema may change in one step rather than using an expand/contract sequence. A
+migration and a backup are still mandatory before applying it. `init_db` remains idempotent, and
+`run_node_deps` is materialized lazily when a run first creates attempts.
 
-### 9.3 In-flight runs and old databases
+### 9.3 In-flight runs
 
-- Old runs have `node_mode=false` and keep the sequential executor. The worker runs both code
-  paths while old runs drain.
-- The schema changes are additive; a downgrade is safe because old code ignores the new columns,
-  table, and counter. The dropped unique index only enforced an invariant that sequential
-  execution already provided, so old code remains correct with the index absent.
-- PostgreSQL is the only supported database after the prerequisite; there is no SQLite upgrade
-  path to design.
+- New runs created after the code deploy use node mode directly; there is no legacy database to
+  keep compatible and no SQLite upgrade path.
+- During the rollout window the worker can still run `node_mode=0` runs while they drain, but this
+  is a short-lived transition, not a supported compatibility mode.
+- The dropped `uq_connection_slots_one_held_per_run` index is not recreated: the new
+  per-attempt model is the only supported shape.
 
-### 9.4 Prerequisite: remove SQLite (separate implementation)
+### 9.4 Remove SQLite outright (separate implementation)
 
-This is **not** part of this docs-only PR. It is a prerequisite implementation before any
-node-level code:
+This is **not** part of this docs-only PR. The application has not shipped, so SQLite is removed
+**outright** in the prerequisite implementation — no compatibility layer, no dual-dialect
+migration, and no dual-dialect tests:
 
-- remove SQLite branches from `backend/app/database.py` (`_sqlite_transaction`,
+- delete SQLite branches from `backend/app/database.py` (`_sqlite_transaction`,
   `BEGIN IMMEDIATE`, SQLite triggers, the SQLite startup transaction);
-- remove SQLite-specific branches from `backend/app/services/cancel_watch.py`,
+- delete SQLite-specific branches from `backend/app/services/cancel_watch.py`,
   `backend/app/services/sql_driver.py`, `sql_execute`, `sql_export`, and the operator tests;
-- remove the SQLite test fixture and dual-dialect parameterization from
-  `backend/tests/conftest.py`; keep one PostgreSQL suite;
+- delete the SQLite test fixture and parameterization from `backend/tests/conftest.py`; keep one
+  PostgreSQL suite;
 - collapse the CI `backend` (SQLite) and `backend-postgres` jobs into one PostgreSQL backend
   job; keep `frontend` and `e2e`;
-- make PostgreSQL the default in `docker-compose.yml`; remove the SQLite data volume and
+- make PostgreSQL the default in `docker-compose.yml`; delete the SQLite data volume and
   SQLite-specific environment/docs;
 - update `docs/ARCHITECTURE-LOCK.md`, `README.md`, `README.zh-Hant.md`, and `.env.example` to say
   PostgreSQL only;
 - keep `docker-compose.live-sql.yml` for external SQL operator tests, not for the metadata DB.
 
-Until this lands, the current four CI jobs remain. Node-level PRs must not add new SQLite code
-or tests.
+This docs-only PR does not change CI: its four existing jobs still run. The implementation PR
+that removes SQLite deletes the SQLite job and the dual-dialect path entirely.
 
 ### 9.5 Rollout
 
-1. Land the SQLite-removal prerequisite; confirm the PostgreSQL-only suite and compose are
-   green.
+1. Land the SQLite-removal implementation (outright); confirm the PostgreSQL-only suite and
+   compose are green.
 2. Merge this ADR with the flag off; no behaviour change.
 3. Land schema/readiness (Phase 2) with the flag off.
 4. Enable node mode on staging with `WORKER_NODE_SLOTS=2`,
@@ -1290,46 +1293,62 @@ or tests.
    timeout/cancel latency, and run wall-clock metrics look healthy.
 6. Keep the sequential executor for `node_mode=0` runs until they drain, then remove it in a
    later cleanup PR.
+7. Before go-live, provision the primary plus synchronous standby(s) from §9.6. For later
+   application upgrades, use the planned switchover procedure in §9.6 instead of upgrading the
+   live primary in place.
 
 ### 9.6 Multi-site deployment (active-passive DR)
 
-The supported two-site topology is **active-passive**. Each site runs its own PostgreSQL
-instance; the primary streams WAL to the standby; the application is deployed in both sites, but
+The supported two-site topology is **active-passive**: two sites, each with its own PostgreSQL
+instance. The primary streams WAL to the standby; the application is deployed in both sites, but
 the standby does not accept writes (it may serve read-only traffic or stay idle). Workers in the
 standby do not claim nodes; only the primary site's workers claim. Put the site in `worker_id`
 (for example `site-a:host:pid`) so leases and drains are observable.
 
-**What “service unaffected” means.** New requests can be served by the surviving site after
-promotion. A run that was executing on the failed site is **not** resumed seamlessly: its node
-leases stop heartbeating, and after `NODE_LEASE_TTL_SECONDS` the stale sweep marks the node
-failed (and fail-fast fails the run). The operator uses Clear/retry to re-run the selected nodes.
-Seamless resume would require durable node checkpoints plus idempotent operators; that is a
-non-goal here.
+**Synchronous replication, RPO=0.** Use synchronous commit: a write is acknowledged only after a
+standby confirms it, so RPO is zero. The trade-off is that a standby failure blocks writes. Two
+options are acceptable:
 
-**RPO/RTO.** Asynchronous streaming replication gives an RPO of seconds — the last committed
-transactions can be lost. Synchronous replication can give RPO=0 at the cost of write latency.
-Manual promotion gives an RTO of minutes; automated failover orchestration is a separate project.
-The exact RPO/RTO targets must be agreed with the product.
+- **Recommended where a second standby is affordable: two standbys +**
+  `synchronous_standby_names='ANY 1 (site_b, site_c)'` (for example a third PostgreSQL instance,
+  or a second standby in the DR site). One standby may fail while the other keeps the primary
+  writable, still at RPO=0.
+- **Single standby:** if it dies, writes block and alert. Do **not** silently downgrade to
+  asynchronous commit; blocking is the correct behaviour when RPO=0 is the requirement.
 
-**Failover steps.**
+**Fencing is mandatory.** Before promoting a standby, fence the old primary (STONITH, power
+fence, or a quorum/witness decision that makes it read-only). Without fencing, a network
+partition can produce two primaries and duplicate execution — exactly the failure this design
+is trying to prevent.
 
-1. Confirm the primary is really down (witness/quorum or operator confirmation) before promoting.
-   Never auto-promote on an ambiguous network partition — split-brain is worse than a longer
-   outage.
-2. Promote the standby to primary.
-3. Point the application's `DATABASE_URL` / DNS / load balancer at the new primary.
-4. Start the workers in the surviving site; keep the failed site's workers stopped.
-5. Verify `/health`, then resume claiming. Runs from the failed site are failed by lease expiry
-   and are visible for Clear/retry.
+**Planned switchover for upgrades.** Do not upgrade the live primary in place:
 
-**Migrations.** Run migrations only on the primary; streaming replication carries them to the
-standby. Use the expand/contract pattern — deploy additive schema first, then code, then remove
-old columns in a later release — so a promoted standby remains compatible with the app version
-that is actually running.
+1. Confirm replication lag is zero (and that the synchronous standby is healthy).
+2. Stop writes on the old primary and fence it.
+3. Promote the standby to primary.
+4. Run the migration and deploy the new application version on the new primary.
+5. Point the application's `DATABASE_URL` / DNS / load balancer at the new primary, start the
+   workers, and verify `/health`.
+6. Rebuild/reattach the old site as a standby; optionally switch back in a later window.
 
-**Out of scope:** active-active, multi-primary, conflict resolution, and automatic failover
-orchestration. Those require a different design (consensus, multi-primary replication, global
-routing) and are not part of this ADR.
+RTO is a manual, minutes-level operation. Automated failover orchestration is out of scope.
+
+**Unplanned site death.** New requests continue from the surviving site after the same
+confirm-and-promote sequence. A run that was executing on the dead site is **not** resumed
+seamlessly: its node leases stop heartbeating, and after `NODE_LEASE_TTL_SECONDS` the stale sweep
+marks the node failed (and fail-fast fails the run). The operator uses Clear/retry to re-run the
+selected nodes. Seamless resume would require durable node checkpoints plus idempotent operators;
+that remains a non-goal.
+
+**Migrations.** Run migrations only on the primary; synchronous replication carries them to the
+standby. Because the application has not shipped, a single-step schema change is acceptable — no
+expand/contract sequence is required — but a migration and a backup are still mandatory before
+applying it. Deploy the matching application version with the migration so the promoted primary
+and the app are compatible.
+
+**Out of scope:** active-active, multi-primary, automatic failover orchestration, and seamless
+resume of in-flight runs. Those require a different design (consensus, multi-primary replication,
+global routing, and checkpoint/idempotency) and are not part of this ADR.
 
 ## 10. Test strategy (PostgreSQL only)
 
@@ -1464,6 +1483,11 @@ validated with `per-run=1` before Phase 4 turns on real parallelism.
   can leave an external effect without a recorded success. The design fails the node and the
   run; it does not retry automatically. Operators that must be retried need an idempotency key
   or an explicit `requeue_on_stale` opt-in in a later phase.
+- **Synchronous DR availability.** RPO=0 means every write waits for a standby. With a single
+  standby, losing it blocks writes until it returns or is replaced; that is deliberate, not an
+  error to hide by falling back to async. Use two standbys with `ANY 1` if write availability
+  through one standby failure is required. Fencing is mandatory; cross-site latency directly
+  adds to commit latency.
 - **Process-per-executable-node overhead.** Each executable node pays fork/exec and IPC; control
   nodes are inline and pay none. Confirm the cost is acceptable for very short executable nodes
   (for example a one-statement SQL check); if not, a later optimization may batch or reuse a
