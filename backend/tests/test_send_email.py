@@ -417,12 +417,18 @@ def test_empty_to_is_rejected_and_cc_and_bcc_may_be_omitted(client):
     assert sink.sessions == 1
 
 
-def test_attachment_xcom_expands_and_the_connection_key_does_not(client, monkeypatch, tmp_path):
+def test_attachment_xcom_expands_and_the_connection_key_does_not(client, monkeypatch, tmp_path, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "export.db"
+    database = pg_target
     client.post(
         "/data-sources",
-        json={"name": "warehouse", "jdbc_url": f"jdbc:sqlite:{database}", "password": "pw"},
+        json={
+            "name": "warehouse",
+            "jdbc_url": database.jdbc_url,
+            "driver": "postgresql",
+            "username": database.username,
+            "password": database.password,
+        },
     )
     sink = SmtpSink()
     try:

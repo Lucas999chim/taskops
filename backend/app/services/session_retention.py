@@ -4,7 +4,7 @@ A session is invalid when it is revoked, when its absolute expiry has passed,
 when it has been idle past the timeout, or when it predates the lifetime
 columns (NULL). A valid session is never deleted.
 
-Deletes go in batches of about 500 so one sweep cannot hold the SQLite write
+Deletes go in batches of about 500 so one sweep cannot hold the database write
 lock for the whole table. The API sweeps once at startup and then at most once
 every 24 hours per process, triggered by a login; ``SESSION_PURGE_GRACE_DAYS``
 defaults to 7 and 0 deletes as soon as a session is invalid.
@@ -133,9 +133,7 @@ def _due_predicate(
     version that another transaction committed while the DELETE waited for its
     lock. Keeping the "still due" test in the DELETE therefore closes the
     window between the re-read and the DELETE: a session refreshed in that
-    window no longer matches and is never removed. SQLite has no such window
-    because ``BEGIN IMMEDIATE`` already holds the write lock, but the same
-    predicate is correct there too.
+    window no longer matches and is never removed.
 
     Every applicable age is compared against ``now - grace``. A row is due only
     when at least one invalid condition holds and no applicable timestamp is

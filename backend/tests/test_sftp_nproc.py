@@ -266,7 +266,7 @@ def test_sensor_stable_zero_growing_and_timeout(client, tmp_path: Path, monkeypa
         server.close()
 
 
-def test_operator_transfer_log_omits_the_password(client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_operator_transfer_log_omits_the_password(client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pg_target):
     monkeypatch.setattr("app.services.execution.remove_run_directory", lambda dag_id, run_id: None)
     root = tmp_path / "remote"
     incoming = root / "incoming"
@@ -276,7 +276,7 @@ def test_operator_transfer_log_omits_the_password(client, tmp_path: Path, monkey
     server = _Server(root, set())
     try:
         _host(client, "qa-log", server.port)
-        _source(client, tmp_path / "warehouse.db")
+        _source(client, pg_target)
         dag_id = _publish(client)
         body = _run(client, dag_id)
         assert body["status"] == "success", body
@@ -298,10 +298,16 @@ def test_operator_transfer_log_omits_the_password(client, tmp_path: Path, monkey
         server.close()
 
 
-def _source(client, database: Path) -> None:
+def _source(client, database) -> None:
     created = client.post(
         "/data-sources",
-        json={"name": "warehouse", "jdbc_url": f"jdbc:sqlite:{database}", "driver": "sqlite", "password": "pw"},
+        json={
+            "name": "warehouse",
+            "jdbc_url": database.jdbc_url,
+            "driver": "postgresql",
+            "username": database.username,
+            "password": database.password,
+        },
     )
     assert created.status_code == 201, created.text
 

@@ -1,16 +1,12 @@
-export type SqlDriverId = "sqlite" | "mysql" | "postgresql" | "oracle";
+export type SqlDriverId = "mysql" | "postgresql" | "oracle";
 
 export const SQL_DRIVER_OPTIONS: { value: SqlDriverId; label: string }[] = [
-  { value: "sqlite", label: "sqlite" },
   { value: "mysql", label: "MySQL" },
   { value: "postgresql", label: "PostgreSQL" },
   { value: "oracle", label: "Oracle" },
 ];
 
 const ALIASES: Record<string, SqlDriverId> = {
-  sqlite: "sqlite",
-  sqlite3: "sqlite",
-  "org.sqlite.jdbc": "sqlite",
   mysql: "mysql",
   pymysql: "mysql",
   "com.mysql.cj.jdbc.driver": "mysql",
@@ -26,7 +22,6 @@ const ALIASES: Record<string, SqlDriverId> = {
 };
 
 const SUBPROTOCOL: Record<string, SqlDriverId> = {
-  sqlite: "sqlite",
   mysql: "mysql",
   postgresql: "postgresql",
   postgres: "postgresql",
@@ -34,14 +29,12 @@ const SUBPROTOCOL: Record<string, SqlDriverId> = {
 };
 
 const PLACEHOLDER: Record<SqlDriverId, string> = {
-  sqlite: "jdbc:sqlite:/path/to.db",
   mysql: "jdbc:mysql://127.0.0.1:3306/orchestrator",
   postgresql: "jdbc:postgresql://127.0.0.1:5432/orchestrator",
   oracle: "jdbc:oracle:thin:@//host:1521/service",
 };
 
 const HELP: Record<SqlDriverId, string> = {
-  sqlite: "Example: jdbc:sqlite:/path/to.db or jdbc:sqlite::memory:",
   mysql:
     "Local Compose from this machine: jdbc:mysql://127.0.0.1:3306/orchestrator, user orchestrator, password live-sql-secret. When the API and worker run in Compose, use host mysql instead of 127.0.0.1.",
   postgresql:
@@ -63,7 +56,7 @@ export function initialDriver(driver: string | null, jdbcUrl: string | null): st
   const canonical = canonicalSqlDriver(driver);
   if (canonical) return canonical;
   if (driver && driver.trim()) return driver.trim();
-  return driverFromJdbcUrl(jdbcUrl) ?? "sqlite";
+  return driverFromJdbcUrl(jdbcUrl) ?? "postgresql";
 }
 
 export function driverSelectOptions(current: string): { value: string; label: string }[] {
@@ -88,7 +81,7 @@ export function jdbcPlaceholder(driver: string): string {
 export function jdbcHelp(driver: string): string {
   const canonical = canonicalSqlDriver(driver);
   if (!canonical) {
-    return "This stored driver is not sqlite, MySQL, PostgreSQL, or Oracle. Choose one of those to open a connection.";
+    return "This stored driver is not MySQL, PostgreSQL, or Oracle. Choose one of those to open a connection.";
   }
   return HELP[canonical];
 }

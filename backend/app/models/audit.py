@@ -1,7 +1,7 @@
 """Audit record.
 
 Business writes are append-only. The ORM before_update / before_delete listeners reject changes,
-and init_db also installs SQLite triggers, so ordinary SQL UPDATE and DELETE fail as well.
+and init_db also installs PostgreSQL triggers, so ordinary SQL UPDATE and DELETE fail as well.
 Writes go through app.services.audit_log.append_audit. Admin purge goes through
 app.services.audit_purge, which sets audit_purge_guard.flag to 1 only for the current transaction.
 """

@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 import time
 from datetime import timedelta
 
 from sqlalchemy import select, text
 
 from app.config import get_settings
-from app.database import get_engine, get_session_factory, init_db, reset_engine
+from app.database import get_engine, get_session_factory
 from app.main import app, lifespan
 from app.models.attempt import Attempt
 from app.models.run import CLEAR_CONFIRM_TEXT, Run, RunStatus
@@ -296,63 +295,3 @@ async def _boot() -> None:
     async with lifespan(app):
         return None
 
-
-def test_legacy_runs_table_gains_heartbeat_columns(tmp_path, monkeypatch):
-    database = tmp_path / "legacy.db"
-    raw = sqlite3.connect(database)
-    raw.execute(
-        """
-        CREATE TABLE runs (
-            id INTEGER PRIMARY KEY,
-            dag_id INTEGER NOT NULL,
-            dag_version_id INTEGER NOT NULL,
-            status VARCHAR(32) NOT NULL,
-            triggered_by VARCHAR(255),
-            debug BOOLEAN NOT NULL DEFAULT 0,
-            try_node_id VARCHAR(255),
-            dry_run BOOLEAN NOT NULL DEFAULT 0,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
-            started_at DATETIME,
-            finished_at DATETIME
-        )
-        """
-    )
-    raw.execute(
-        "INSERT INTO runs (dag_id, dag_version_id, status) VALUES (1, 1, 'running')"
-    )
-    raw.commit()
-    raw.close()
-
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{database}")
-    get_settings.cache_clear()
-    reset_engine()
-    try:
-        init_db()
-        with get_engine().connect() as connection:
-            columns = {
-                row[1] for row in connection.execute(text("PRAGMA table_info(runs)"))
-            }
-            assert {"worker_id", "heartbeat_at", "requeue_count"} <= columns
-            tables = {
-                row[0]
-                for row in connection.execute(
-                    text("SELECT name FROM sqlite_master WHERE type = 'table'")
-                )
-            }
-            assert "attempt_xcom" in tables
-            stored = connection.execute(
-                text("SELECT status, worker_id, heartbeat_at, requeue_count FROM runs")
-            ).one()
-        assert stored[0] == "running"
-        assert stored[1] is None
-        assert stored[2] is None
-        assert stored[3] == 0
-        init_db()
-        with get_engine().connect() as connection:
-            again = {
-                row[1] for row in connection.execute(text("PRAGMA table_info(runs)"))
-            }
-        assert {"worker_id", "heartbeat_at", "requeue_count"} <= again
-    finally:
-        reset_engine()
-        get_settings.cache_clear()

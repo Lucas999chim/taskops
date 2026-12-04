@@ -2,6 +2,26 @@
 # No nginx service. docs/nginx.example.conf stays outside this stack.
 
 services:
+  postgres:
+    image: postgres:16
+    init: true
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-orchestrator}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      POSTGRES_DB: ${POSTGRES_DB:-orchestrator}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\"",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
   api:
     build:
       context: ./backend
@@ -9,7 +29,7 @@ services:
     ports:
       - "127.0.0.1:8765:8765"
     environment:
-      DATABASE_URL: ${DATABASE_URL:-sqlite:///./data/task_orchestrator.db}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://orchestrator:change-me@postgres:5432/orchestrator}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
       DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
       DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}
@@ -42,8 +62,11 @@ services:
       WORKER_HEARTBEAT_INTERVAL_SECONDS: ${WORKER_HEARTBEAT_INTERVAL_SECONDS:-5}
       WORKER_STALE_TIMEOUT_SECONDS: ${WORKER_STALE_TIMEOUT_SECONDS:-60}
     volumes:
-      - sqlite-data:/app/data
+      - app-data:/app/data
       - attempt-logs:/app/logs
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   worker:
     build:
@@ -51,7 +74,7 @@ services:
     init: true
     command: ["python", "-m", "app.worker"]
     environment:
-      DATABASE_URL: ${DATABASE_URL:-sqlite:///./data/task_orchestrator.db}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://orchestrator:change-me@postgres:5432/orchestrator}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
       DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
       DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}
@@ -74,10 +97,12 @@ services:
       ATTEMPT_XCOM_RETENTION_DAYS: ${ATTEMPT_XCOM_RETENTION_DAYS:-30}
       ATTEMPT_LOG_RETENTION_DAYS: ${ATTEMPT_LOG_RETENTION_DAYS:-30}
     volumes:
-      - sqlite-data:/app/data
+      - app-data:/app/data
       - attempt-logs:/app/logs
     depends_on:
       api:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
     healthcheck:
       disable: true
@@ -100,5 +125,6 @@ services:
         condition: service_healthy
 
 volumes:
-  sqlite-data:
+  postgres-data:
+  app-data:
   attempt-logs:

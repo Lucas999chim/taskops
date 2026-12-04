@@ -4,24 +4,25 @@ From backend/:
 
     python scripts/exercise_concurrency.py
 
-Uses a temporary SQLite file and the FastAPI test client, so the API process
-does not need to be running. The worker claim is the in-process job-claim lock,
-not the trigger lock.
+Uses an isolated PostgreSQL schema and the FastAPI test client, so the API
+process does not need to be running. The worker claim is the in-process
+job-claim lock, not the trigger lock.
 """
 
 from __future__ import annotations
 
 import os
 import sys
-import tempfile
 from pathlib import Path
 
 
 def main() -> None:
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root))
-    database = Path(tempfile.mkdtemp()) / "exercise.db"
-    os.environ["DATABASE_URL"] = f"sqlite:///{database}"
+    sys.path.insert(0, str(root / "scripts"))
+    from _postgres import use_isolated_schema
+
+    use_isolated_schema()
     os.environ["SECRET_KEY"] = "exercise-secret"
     os.environ["LOCAL_ADMIN_USERNAME"] = "local-admin"
     os.environ["LOCAL_ADMIN_PASSWORD"] = "exercise-password"

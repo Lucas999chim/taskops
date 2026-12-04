@@ -1,6 +1,6 @@
 """Append-only audit writes.
 
-Updates and deletes are rejected by ORM events and by SQLite triggers created
+Updates and deletes are rejected by ORM events and by PostgreSQL triggers created
 in ``init_db``. This module only inserts.
 """
 

@@ -2,14 +2,12 @@
 
 ``execute`` asks credentials to open the connection. This module does not
 read DataSource rows, ciphertext, or plaintext passwords.
-Cancel interrupts a sqlite connection. MySQL, PostgreSQL, and Oracle use a
-driver statement timeout and, when the connection has ``cancel()``, that call.
-Both are best effort.
+Cancel uses a driver statement timeout and, when the connection has
+``cancel()``, that call. Both are best effort.
 """
 
 from __future__ import annotations
 
-import sqlite3
 import time
 from pathlib import Path
 from typing import Any
@@ -34,7 +32,7 @@ from app.services.sql_statement import SqlStatementError, split_statements
 
 def run_sql_execute(
     *,
-    connection: sqlite3.Connection | object,
+    connection: object,
     sql: str,
     log_path: Path,
     cancel: CancelWatch,
@@ -58,15 +56,6 @@ def run_sql_execute(
         )
     statements = [parsed[0]]
     visible = [_visible_statement(parsed[0], shown)]
-    if isinstance(connection, sqlite3.Connection):
-        return _run_sqlite(
-            connection,
-            statements,
-            visible,
-            log_path=log_path,
-            cancel=cancel,
-            timeout_seconds=timeout_seconds,
-        )
     return _run_dbapi(
         connection,
         statements,
@@ -88,56 +77,6 @@ def _visible_statement(statement: str, masked_sql: str | None) -> str:
     if len(masked) == 1:
         return masked[0]
     return masked_sql.strip()
-
-
-def _run_sqlite(
-    connection: sqlite3.Connection,
-    statements: list[str],
-    visible: list[str],
-    *,
-    log_path: Path,
-    cancel: CancelWatch,
-    timeout_seconds: float,
-) -> OperatorOutcome:
-    cancel.bind_sql(connection)
-    started = time.monotonic()
-    timed_out = False
-
-    def _progress() -> int:
-        nonlocal timed_out
-        if cancel.cancelled:
-            return 1
-        if time.monotonic() - started >= timeout_seconds:
-            timed_out = True
-            return 1
-        return 0
-
-    connection.set_progress_handler(_progress, 10_000)
-    cursor = connection.cursor()
-    try:
-        for statement, logged in zip(statements, visible, strict=True):
-            if cancel.cancelled:
-                connection.rollback()
-                return _cancel(log_path)
-            append_log(log_path, running_message("sql_execute", logged), level="INFO")
-            cursor.execute(statement)
-            _log_result(log_path, cursor, logged)
-        connection.commit()
-    except sqlite3.OperationalError as exc:
-        connection.rollback()
-        if cancel.cancelled:
-            return _cancel(log_path)
-        if timed_out:
-            return _fail(log_path, "timeout", "timeout")
-        return _fail(log_path, str(exc), "sql failed")
-    except sqlite3.Error as exc:
-        connection.rollback()
-        return _fail(log_path, str(exc), "sql failed")
-    finally:
-        connection.set_progress_handler(None, 0)
-    if cancel.cancelled:
-        return _cancel(log_path)
-    return OperatorOutcome("success", "completed")
 
 
 def _run_dbapi(

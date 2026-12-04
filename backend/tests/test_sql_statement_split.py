@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import sqlite3
 
 import psycopg
 import pytest
@@ -74,40 +73,6 @@ def test_split_statements(sql, expected):
 def test_unterminated_text_is_rejected(sql):
     with pytest.raises(SqlStatementError):
         split_statements(sql)
-
-
-def test_sqlite_accepts_one_statement_and_rejects_two(tmp_path):
-    connection = sqlite3.connect(":memory:")
-    try:
-        assert _run(connection, "CREATE TABLE t(n integer)", tmp_path / "ok.log").status == "success"
-        for sql in (
-            "INSERT INTO t(n) VALUES (1)",
-            "INSERT INTO t(n) VALUES (2);",
-            "INSERT INTO t(n) VALUES (3) -- trailing; comment",
-            "INSERT INTO t(n) VALUES (4) /* block; comment */",
-            "INSERT INTO t(n) VALUES (5) ",
-        ):
-            assert _run(connection, sql, tmp_path / "ok.log").status == "success", sql
-        assert connection.execute("SELECT count(*) FROM t").fetchone() == (5,)
-
-        rejected = _run(
-            connection,
-            "INSERT INTO t(n) VALUES (9); INSERT INTO t(n) VALUES (10)",
-            tmp_path / "rejected.log",
-        )
-        assert rejected.status == "failed"
-        assert "single statement" in (tmp_path / "rejected.log").read_text()
-        assert connection.execute("SELECT count(*) FROM t").fetchone() == (5,)
-
-        quoted = _run(
-            connection,
-            "INSERT INTO t(n) VALUES (11); -- not a second statement",
-            tmp_path / "quoted.log",
-        )
-        assert quoted.status == "success"
-        assert connection.execute("SELECT count(*) FROM t").fetchone() == (6,)
-    finally:
-        connection.close()
 
 
 def _postgres_connection():

@@ -127,29 +127,25 @@ def _postgres_url(base: str, schema: str) -> str:
     return f"{base}{separator}options=-csearch_path%3D{schema}"
 
 
-@pytest.fixture(params=["sqlite", "postgresql"])
-def database(request, tmp_path):
-    """A factory for isolated databases on the parametrised dialect."""
-    dialect = request.param
+@pytest.fixture()
+def database():
+    """A factory for isolated PostgreSQL schemas."""
     base = _postgres_base()
-    if dialect == "postgresql" and not base:
-        pytest.skip("TEST_POSTGRES_URL is not set")
+    if not base:
+        pytest.fail("TEST_POSTGRES_URL is required; SQLite support was removed")
     schemas: list[str] = []
 
     def make_url() -> str:
-        if dialect == "sqlite":
-            return f"sqlite:///{tmp_path / (uuid.uuid4().hex + '.db')}"
         schema = f"init_atomic_{uuid.uuid4().hex[:12]}"
         _create_postgres_schema(base, schema)
         schemas.append(schema)
         return _postgres_url(base, schema)
 
     try:
-        yield dialect, make_url
+        yield "postgresql", make_url
     finally:
-        if dialect == "postgresql":
-            for schema in schemas:
-                _drop_postgres_schema(base, schema)
+        for schema in schemas:
+            _drop_postgres_schema(base, schema)
 
 
 @pytest.fixture()

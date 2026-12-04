@@ -6,7 +6,7 @@ Skeleton for a JDBC task orchestration platform. It has a FastAPI process, a sep
 
 The worker executes `bash`, `sql_execute`, `ssh`, `python`, `timedelta`, and `branch`. Login is a local emergency admin plus LDAP group mappings.
 
-SQLite is the database. There is no Celery.
+PostgreSQL 16 is the database. There is no Celery.
 
 ## Layout
 
@@ -27,11 +27,11 @@ docker compose up --build
 
 Open [http://127.0.0.1:43123](http://127.0.0.1:43123) in a browser. The API is at [http://127.0.0.1:8765/health](http://127.0.0.1:8765/health); its expected body is `{"status":"ok"}`.
 
-`api` and `worker` share one `DATABASE_URL` and one log directory. SQLite and `credential.key` live on the `sqlite-data` named volume; attempt logs live on `attempt-logs`. When `CREDENTIAL_KEY` is empty, the api generates the key on its first boot into the data volume, and the worker shares it. The compose stack has no nginx container. `docs/nginx.example.conf` remains only an optional example; compose does not start it.
+`api` and `worker` share one `DATABASE_URL` (PostgreSQL 16) and one log directory. The database lives on the `postgres-data` named volume, `credential.key` lives on the `app-data` named volume, and attempt logs live on `attempt-logs`. When `CREDENTIAL_KEY` is empty, the api generates the key on its first boot into the data volume, and the worker shares it. The compose stack has no nginx container. `docs/nginx.example.conf` remains only an optional example; compose does not start it.
 
 ## Production PostgreSQL
 
-The app database is SQLite by default and PostgreSQL 16 for production; both use the same `DATABASE_URL`. Point it at PostgreSQL, for example `postgresql+psycopg://orchestrator:change-me@db:5432/orchestrator`, and start the api and worker. On startup `init_db` creates the schema and applies idempotent column and index migrations in place, so an existing database is upgraded without a reset. SQLite keeps `BEGIN IMMEDIATE`; PostgreSQL serialises the same critical sections (claim, trigger, heartbeat, clear, design lock, retention, schedule) with a transaction-scoped advisory lock. PostgreSQL uses `DB_POOL_SIZE` (default 5), `DB_MAX_OVERFLOW` (10), `DB_POOL_TIMEOUT` (30 seconds), and `DB_POOL_RECYCLE_SECONDS` (1800); SQLite ignores them.
+The app database is PostgreSQL 16, set by `DATABASE_URL`, for example `postgresql+psycopg://orchestrator:change-me@db:5432/orchestrator`. On startup `init_db` creates the schema and applies idempotent column and index migrations in place, so an existing database is upgraded without a reset. A transaction-scoped advisory lock serialises the critical sections (claim, trigger, heartbeat, clear, design lock, retention, schedule). The pool uses `DB_POOL_SIZE` (default 5), `DB_MAX_OVERFLOW` (10), `DB_POOL_TIMEOUT` (30 seconds), and `DB_POOL_RECYCLE_SECONDS` (1800).
 
 Stop and keep the database and logs:
 
@@ -39,7 +39,7 @@ Stop and keep the database and logs:
 docker compose down
 ```
 
-Remove the SQLite and log volumes as well:
+Remove the PostgreSQL, app-data, and log volumes as well:
 
 ```bash
 docker compose down -v
@@ -49,7 +49,7 @@ To change a port or a key, copy the root `.env.example` to `.env` and edit it. `
 
 ## Live MySQL and PostgreSQL
 
-The app database is SQLite by default and PostgreSQL 16 in production. MySQL and PostgreSQL in this section are optional servers for a real connectivity test and `sql_execute`. Oracle is out of scope for this smoke. CI starts MySQL 8.4 and PostgreSQL 16 from `docker-compose.live-sql.yml`; the backend job runs pytest with `LIVE_SQL=1` on SQLite, and the `backend-postgres` job runs the whole suite against PostgreSQL with `TEST_POSTGRES_URL`. `docker compose up --build` does not start those servers.
+The app database is PostgreSQL 16. MySQL and PostgreSQL in this section are optional servers for a real connectivity test and `sql_execute`. Oracle is out of scope for this smoke. CI starts MySQL 8.4 and PostgreSQL 16 from `docker-compose.live-sql.yml`; the `backend-postgres` job runs the whole suite against PostgreSQL with `TEST_POSTGRES_URL` and `LIVE_SQL=1`. `docker compose up --build` does not start those servers.
 
 From the repo root:
 
@@ -103,7 +103,7 @@ LIVE_SQL=1 pytest -m live_sql
 LIVE_SQL=0 pytest
 ```
 
-`pytest` runs the sqlite tests and the mocked MySQL, PostgreSQL, and Oracle driver tests with no live server. Tests marked `live_sql` open real PyMySQL and psycopg connections. With `LIVE_SQL` unset, they skip when nothing accepts TCP on the configured ports. `LIVE_SQL=1` fails those tests instead of skipping when a server is down. CI sets `LIVE_SQL=1` after starting the test compose, so a database that does not come up fails the job. `LIVE_SQL=0` skips them even when a server is listening. A listening port is exercised for real: those tests do not mock `connect`.
+`pytest` requires `TEST_POSTGRES_URL` and runs the whole suite against PostgreSQL 16, together with the mocked MySQL, PostgreSQL, and Oracle driver tests. Tests marked `live_sql` open real PyMySQL and psycopg connections. With `LIVE_SQL` unset, they skip when nothing accepts TCP on the configured ports. `LIVE_SQL=1` fails those tests instead of skipping when a server is down. CI sets `LIVE_SQL=1` after starting the test compose, so a database that does not come up fails the job. `LIVE_SQL=0` skips them even when a server is listening. A listening port is exercised for real: those tests do not mock `connect`.
 
 ## API
 
@@ -125,7 +125,7 @@ curl -s http://127.0.0.1:8765/health
 
 Expected body: `{"status":"ok"}`.
 
-A relative `DATABASE_URL` such as `sqlite:///./data/task_orchestrator.db` is resolved against the `backend/` directory. Copying `.env.example` is optional; the defaults match that file.
+`DATABASE_URL` must be a PostgreSQL URL. Copying `.env.example` is optional; the defaults match that file.
 
 ## Worker
 
@@ -139,11 +139,11 @@ The default poll interval is 2 seconds (`WORKER_POLL_INTERVAL_SECONDS`), the con
 
 Each poll claims at most one `queued` run and moves that run and its current attempts to `running`. It then executes `bash`, `sql_execute`, `ssh`, `python`, `timedelta`, and `branch` attempts in topological order and finishes the run as `success` or `failed`. A branch node runs only the outgoing edge labeled `true` or `false` that matches its comparison. On failure it logs and retries. Stop it with Ctrl+C.
 
-That claim is the worker job-claim lock. It is not the API `concurrency` lock: the worker does not return 409 and does not write `trigger_rejected`. Claim stores `worker_id` and `heartbeat_at`. While the run executes, the worker refreshes `heartbeat_at`. On API startup and each poll, a `running` run whose heartbeat is missing or older than `WORKER_STALE_TIMEOUT_SECONDS` is marked `failed` with `cause=stale_heartbeat`. There is no automatic requeue: a node that already succeeded is not run again. `WORKER_STALE_REQUEUE` is ignored; old `.env` files that still set it keep loading. Use Clear to choose the nodes to retry. The queue stays in SQLite. There is no Celery or Redis.
+That claim is the worker job-claim lock. It is not the API `concurrency` lock: the worker does not return 409 and does not write `trigger_rejected`. Claim stores `worker_id` and `heartbeat_at`. While the run executes, the worker refreshes `heartbeat_at`. On API startup and each poll, a `running` run whose heartbeat is missing or older than `WORKER_STALE_TIMEOUT_SECONDS` is marked `failed` with `cause=stale_heartbeat`. There is no automatic requeue: a node that already succeeded is not run again. `WORKER_STALE_REQUEUE` is ignored; old `.env` files that still set it keep loading. Use Clear to choose the nodes to retry. The queue stays in PostgreSQL. There is no Celery or Redis.
 
 An empty graph cannot be published, and a run whose graph has no nodes fails instead of staying `running`. A node with `"operator": "start"` succeeds immediately and runs first when it has no upstream. `pass_output_to_downstream` defaults to false. When the dag flag or the node flag is true, a successful node publishes log lines that start with `XCOM ` and are a JSON object. A direct downstream node reads one key with `{{ xcom.<node_id>.<key> }}` inside `command`, `code`, or `sql`. See [XCom](#xcom).
 
-Cancel while a node is running is best-effort via `CancelWatch`: it SIGTERMs the bash, python, ssh, or timedelta process group, and interrupts a running `sql_execute`. sqlite uses `interrupt()`. MySQL, PostgreSQL, and Oracle use a driver statement timeout and `cancel()` when the connection provides it.
+Cancel while a node is running is best-effort via `CancelWatch`: it SIGTERMs the bash, python, ssh, or timedelta process group, and interrupts a running `sql_execute`. MySQL, PostgreSQL, and Oracle use a driver statement timeout and `cancel()` when the connection provides it.
 
 Claim once, execute, and exit:
 
@@ -202,9 +202,9 @@ queued → running → success | failed | cancelled
 queued → cancelled
 ```
 
-Success and failure are only reachable from `running`. Cancel is allowed only from `queued` or `running`, and that request sets the run to `cancelled`. The status set is `queued`, `running`, `success`, `failed`, and `cancelled`. `cancelling`, `cancel_requested`, `try_cancel`, and `cancel_failed` are not statuses. Cancel from `queued` releases a concurrency slot the worker has not claimed. Cancel from `running` is the same direct transition. `CancelWatch` notices the run is no longer `running` and stops in-flight work on a best-effort basis: SIGTERM to the operator process group for bash, python, ssh, and timedelta, and `interrupt()` on a sqlite connection for `sql_execute`. Other SQL drivers use `cancel()` when the connection provides it. The run-detail Cancel button is shown only while the status is `queued` or `running`. Its loading spinner tracks that HTTP request.
+Success and failure are only reachable from `running`. Cancel is allowed only from `queued` or `running`, and that request sets the run to `cancelled`. The status set is `queued`, `running`, `success`, `failed`, and `cancelled`. `cancelling`, `cancel_requested`, `try_cancel`, and `cancel_failed` are not statuses. Cancel from `queued` releases a concurrency slot the worker has not claimed. Cancel from `running` is the same direct transition. `CancelWatch` notices the run is no longer `running` and stops in-flight work on a best-effort basis: SIGTERM to the operator process group for bash, python, ssh, and timedelta, and `cancel()` on the SQL connection for `sql_execute` when the driver provides it. The run-detail Cancel button is shown only while the status is `queued` or `running`. Its loading spinner tracks that HTTP request.
 
-`concurrency` on a task is the maximum number of simultaneous formal runs. New tasks default to `1`. `POST /dags/{id}/trigger` takes a SQLite `BEGIN IMMEDIATE` transaction. When queued or running formal runs already reach that limit, the handler commits an append-only audit row `trigger_rejected` (`reason` is `concurrency`) and responds `409`:
+`concurrency` on a task is the maximum number of simultaneous formal runs. New tasks default to `1`. `POST /dags/{id}/trigger` takes a transaction-scoped PostgreSQL advisory lock. When queued or running formal runs already reach that limit, the handler commits an append-only audit row `trigger_rejected` (`reason` is `concurrency`) and responds `409`:
 
 ```json
 {
@@ -219,7 +219,7 @@ Debug, try-run, and dry-run do not count toward `concurrency`. `PATCH /dags/{id}
 
 Roles stay four values: `viewer`, `operator`, `developer`, and `admin`. The name `developer` replaces the former `editor`. `LOCAL_ADMIN_USERNAME` is the single local emergency admin and is not a fifth role. LDAP groups map onto those four roles. A group with no mapping is denied.
 
-Business audit writes stay insert-only. ORM events and SQLite triggers reject `UPDATE` and `DELETE`. An admin can `DELETE /audits/{id}` or `POST /audits/purge` with `{"before": "<iso timestamp>"}`. That path sets `audit_purge_guard.flag` for the statement, then clears it. Other roles receive 403.
+Business audit writes stay insert-only. ORM events and PostgreSQL triggers reject `UPDATE` and `DELETE`. An admin can `DELETE /audits/{id}` or `POST /audits/purge` with `{"before": "<iso timestamp>"}`. That path sets `audit_purge_guard.flag` for the statement, then clears it. Other roles receive 403.
 
 ## List pages
 
@@ -240,7 +240,7 @@ On these list routes `offset` is a row skip. `GET /runs/{id}/attempts/{attempt_i
 
 Clear is refused while status is `queued` or `running`. The dialog defaults to cascading downstream, and that choice can be turned off. The confirm text must be exactly `I understand there is no automatic rollback, and I confirm.`
 
-`POST /runs/{id}/clear` keeps the same `run_id`. It marks every current attempt read-only, appends new `queued` attempts, and reopens the run to `queued` so the worker claim lock can take it. `transition_run` still cannot move a terminal status back to `queued`. Old attempts keep the status they had; ORM events and a SQLite trigger reject later updates. The audit action is `clear`. A refused clear commits `clear_rejected` and leaves the run unchanged.
+`POST /runs/{id}/clear` keeps the same `run_id`. It marks every current attempt read-only, appends new `queued` attempts, and reopens the run to `queued` so the worker claim lock can take it. `transition_run` still cannot move a terminal status back to `queued`. Old attempts keep the status they had; ORM events and a PostgreSQL trigger reject later updates. The audit action is `clear`. A refused clear commits `clear_rejected` and leaves the run unchanged.
 
 The cascade walks `nodes[].id` and edge `source` / `target` on that run's dag version. With the switch on (the default), the start node and every topological descendant are re-attempted. The switch off re-attempts only the start. Omit `node_id` and the start is every root. A cycle, a missing endpoint, or a graph with nodes but no root rejects the whole clear.
 
@@ -255,7 +255,7 @@ python scripts/exercise_clear.py
 python scripts/exercise_operators.py
 ```
 
-`exercise_concurrency.py` prints the happy path and the 409 conflict against a temporary database. `exercise_clear.py` prints a cascaded clear, a confirm-text refusal, a queued refusal, and a cycle that rejects the whole clear. `exercise_operators.py` prints a bash then sql_execute success, a bash failure that cancels the downstream node, a python then ssh success, a timedelta wait that lets the downstream node run, and a cancel that interrupts a timedelta before the downstream node runs.
+`exercise_concurrency.py` prints the happy path and the 409 conflict against an isolated PostgreSQL schema. The exercise scripts use the PostgreSQL server from `docker-compose.live-sql.yml` by default; set `EXERCISE_DATABASE_URL` to point them elsewhere. `exercise_clear.py` prints a cascaded clear, a confirm-text refusal, a queued refusal, and a cycle that rejects the whole clear. `exercise_operators.py` prints a bash then sql_execute success, a bash failure that cancels the downstream node, a python then ssh success, a timedelta wait that lets the downstream node run, and a cancel that interrupts a timedelta before the downstream node runs.
 
 Against a live API on port 8765, log in first. Set `LOCAL_ADMIN_PASSWORD` before the first boot so the API hashes one local admin. A later change to that variable does not reset the hash. With an empty database the first dag and run are id 1:
 
@@ -330,7 +330,7 @@ A node looks like this:
 
 `bash` config is `{"command": "echo hello"}`. Optional `env`, `timeout_seconds`, and `keep_working_directory` apply to bash. A timeout above `OPERATOR_TIMEOUT_MAX_SECONDS` runs with that maximum. bash and python run with only `PATH`, `HOME`, `LANG`, `LC_ALL`, `TMPDIR`, `TZ`, `USER`, and the node `env`, under `OPERATOR_RLIMIT_AS_BYTES`, `OPERATOR_RLIMIT_NOFILE`, and `OPERATOR_RLIMIT_FSIZE_BYTES`, plus a CPU limit from the node timeout. A process over one of those limits fails with `resource limit exceeded`. This build does not cap how many processes an operator may fork. That protection is deferred. Without `keep_working_directory`, the process runs in a temporary folder under `OPERATOR_WORKDIR_ROOT` that is deleted when the attempt ends. With it, the folder is `{root}/{task id}/{node id}` and is kept. A saved `cwd` is ignored. This is not a filesystem jail: an absolute path outside the root still works. `sql_execute` also accepts `timeout_seconds`. The data source is created with `POST /data-sources`. The password is encrypted with `CREDENTIAL_KEY` before it is stored. The API never returns it. Only the backend decrypts it, and only while opening the connection. Operators do not read the ciphertext or a plaintext password.
 
-`sql_execute` opens sqlite, MySQL, PostgreSQL, or Oracle. A real MySQL or PostgreSQL `SELECT 1` against the optional Compose servers is described in [Live MySQL and PostgreSQL](#live-mysql-and-postgresql). CI starts those servers from `docker-compose.live-sql.yml` and runs pytest with `LIVE_SQL=1`. Oracle is out of scope for that smoke. The data source `driver` selects the client: sqlite (`sqlite3`), MySQL (PyMySQL), PostgreSQL (psycopg), and Oracle (python-oracledb, thin mode). An empty driver is inferred from the JDBC subprotocol, so an existing sqlite row with no driver still opens. The URL subprotocol must match the selected driver. `jdbc:postgres:` is accepted for PostgreSQL. Examples: `jdbc:sqlite:/path/to.db`, `jdbc:mysql://host:3306/database`, `jdbc:postgresql://host:5432/database`, `jdbc:oracle:thin:@//host:1521/service`, and `jdbc:oracle:thin:@host:1521:ORCL`. An unsupported driver or subprotocol fails the attempt and the connectivity test with a clear English error. A mismatch is rejected with HTTP 422 when the driver is saved. `POST /data-sources` rejects a URL that is not `jdbc:<subprotocol>:<subname>`. `POST /data-sources/{id}/test` and `POST /hosts/{id}/test` check connectivity for developer and admin. The body is `{"ok": true}` or `{"ok": false, "error": "..."}` and does not include a password or private key. `DELETE /data-sources/{id}` and `DELETE /hosts/{id}` remove a connection when no non-archived task version still names it. A version names a data source through any `data_source` config field and a host through any `host` config field, on any operator, including a nested field. An unpublished debug snapshot is not archived, so it still blocks delete. Archived versions do not. If a version names the connection, the response is HTTP 409 and `detail.tasks` lists each referencing task `id` and `name`. The row stays.
+`sql_execute` opens MySQL, PostgreSQL, or Oracle. A real MySQL or PostgreSQL `SELECT 1` against the optional Compose servers is described in [Live MySQL and PostgreSQL](#live-mysql-and-postgresql). CI starts those servers from `docker-compose.live-sql.yml` and runs pytest with `LIVE_SQL=1`. Oracle is out of scope for that smoke. The data source `driver` selects the client: MySQL (PyMySQL), PostgreSQL (psycopg), and Oracle (python-oracledb, thin mode). An empty driver is inferred from the JDBC subprotocol. The URL subprotocol must match the selected driver. `jdbc:postgres:` is accepted for PostgreSQL. Examples: `jdbc:mysql://host:3306/database`, `jdbc:postgresql://host:5432/database`, `jdbc:oracle:thin:@//host:1521/service`, and `jdbc:oracle:thin:@host:1521:ORCL`. An unsupported driver or subprotocol fails the attempt and the connectivity test with a clear English error. A mismatch is rejected with HTTP 422 when the driver is saved. `POST /data-sources` rejects a URL that is not `jdbc:<subprotocol>:<subname>`. `POST /data-sources/{id}/test` and `POST /hosts/{id}/test` check connectivity for developer and admin. The body is `{"ok": true}` or `{"ok": false, "error": "..."}` and does not include a password or private key. `DELETE /data-sources/{id}` and `DELETE /hosts/{id}` remove a connection when no non-archived task version still names it. A version names a data source through any `data_source` config field and a host through any `host` config field, on any operator, including a nested field. An unpublished debug snapshot is not archived, so it still blocks delete. Archived versions do not. If a version names the connection, the response is HTTP 409 and `detail.tasks` lists each referencing task `id` and `name`. The row stays.
 
 `python` config is `{"code": "print(1)"}`. That source is the whole program. `path`, `file`, `script`, `script_path`, and `filename` are refused. The worker starts a separate isolated interpreter (`python -I`) and writes the source to its stdin. Optional `env`, `timeout_seconds`, and `keep_working_directory` apply as for bash. Cancel kills the process group.
 
@@ -340,19 +340,19 @@ A node looks like this:
 
 Wired keys are read when a worker or connectivity test opens the connection. Other keys are only persisted.
 
-| Key | sqlite | MySQL | PostgreSQL | Oracle | SSH |
-| --- | --- | --- | --- | --- | --- |
-| `connect_timeout` | Busy timeout in seconds, 1–3600. Default 30. | PyMySQL `connect_timeout`. Default 30. | psycopg `connect_timeout`. Default 30. Values below 2 seconds are raised to 2 by the driver. | python-oracledb `tcp_connect_timeout`. Default 30. | `ssh -o ConnectTimeout`. If absent, `timeout` is used. If both are absent, a test waits 5 seconds and a task run leaves ConnectTimeout unset. |
-| `timeout` | Same as `connect_timeout` when that key is absent. | Same as `connect_timeout` when that key is absent. | Same as `connect_timeout` when that key is absent. | Same as `connect_timeout` when that key is absent. | Same as `connect_timeout` when that key is absent. |
-| `ssl` | Stored only. SQLite has no TLS. | Boolean. `true` requires TLS and does not verify a certificate. `false` disables TLS. Absent leaves preferred mode. Certificate paths are stored only. | Boolean. `true` sets `sslmode=require`. `false` sets `sslmode=disable`. Absent leaves the driver default. | Boolean. `true` passes a default TLS context. `false` and absent use plain TCP. Wallet paths are stored only. | Boolean. Default and `true` keep `StrictHostKeyChecking=accept-new`. `false` sets `StrictHostKeyChecking=no`. SSH has no TLS. |
-| `proxy_jump` | Stored only. | Stored only. | Stored only. | Stored only. | OpenSSH jump host (`host`, `user@host`, or `host:port`) passed as `ssh -J`. Absent means a direct connection. |
-| `proxy` | Stored only. | Stored only. | Stored only. | Stored only. python-oracledb has `https_proxy`, and this free-form string is not passed through. | Used as the jump host only when it is a host string and `proxy_jump` is absent. Any other shape is stored and not applied. |
+| Key | MySQL | PostgreSQL | Oracle | SSH |
+| --- | --- | --- | --- | --- |
+| `connect_timeout` | PyMySQL `connect_timeout`. Default 30. | psycopg `connect_timeout`. Default 30. Values below 2 seconds are raised to 2 by the driver. | python-oracledb `tcp_connect_timeout`. Default 30. | `ssh -o ConnectTimeout`. If absent, `timeout` is used. If both are absent, a test waits 5 seconds and a task run leaves ConnectTimeout unset. |
+| `timeout` | Same as `connect_timeout` when that key is absent. | Same as `connect_timeout` when that key is absent. | Same as `connect_timeout` when that key is absent. | Same as `connect_timeout` when that key is absent. |
+| `ssl` | Boolean. `true` requires TLS and does not verify a certificate. `false` disables TLS. Absent leaves preferred mode. Certificate paths are stored only. | Boolean. `true` sets `sslmode=require`. `false` sets `sslmode=disable`. Absent leaves the driver default. | Boolean. `true` passes a default TLS context. `false` and absent use plain TCP. Wallet paths are stored only. | Boolean. Default and `true` keep `StrictHostKeyChecking=accept-new`. `false` sets `StrictHostKeyChecking=no`. SSH has no TLS. |
+| `proxy_jump` | Stored only. | Stored only. | Stored only. | OpenSSH jump host (`host`, `user@host`, or `host:port`) passed as `ssh -J`. Absent means a direct connection. |
+| `proxy` | Stored only. | Stored only. | Stored only. python-oracledb has `https_proxy`, and this free-form string is not passed through. | Used as the jump host only when it is a host string and `proxy_jump` is absent. Any other shape is stored and not applied. |
 
 Each Data Source and each Host has **Max concurrency** (`max_concurrency`), an integer of at least 1. Leave it empty to use the platform default (`CONNECTION_MAX_CONCURRENCY_DEFAULT`, 10). A `sql_execute` node takes one seat on its Data Source. An `ssh` node with a non-blank command takes one seat on its Host. Seats count across every run kind that really opens a connection: formal, debug, and try-run. Dry-runs, connectivity tests, and queued runs take no seat.
 
 When every seat is taken, the node waits with no timeout. Run detail and the Design canvas show **Waiting for connection** on the node, plus `Connection "warehouse" is busy (10/10), waiting for a free slot…`. `GET /runs/{id}` carries the same sentence in `attempts[].connection_wait.message`, and the attempt log records it. Other nodes in the run whose upstream is finished keep running. Waiting nodes are served oldest first. A debug request whose node starts waiting replies with the run still `running`, and the canvas keeps polling.
 
-JDBC query parameters on the URL are stored as part of the URL and are not applied as driver options. A non-boolean `ssl` value is stored and not applied. Operator `timeout_seconds` still bounds sqlite with a progress handler. MySQL sets `max_execution_time`, PostgreSQL sets `statement_timeout`, and Oracle sets `call_timeout` when `sql_execute` runs. PyMySQL has no connection `cancel()`, so cancelling an in-flight MySQL statement depends on that session limit.
+JDBC query parameters on the URL are stored as part of the URL and are not applied as driver options. A non-boolean `ssl` value is stored and not applied. MySQL sets `max_execution_time`, PostgreSQL sets `statement_timeout`, and Oracle sets `call_timeout` when `sql_execute` runs. PyMySQL has no connection `cancel()`, so cancelling an in-flight MySQL statement depends on that session limit.
 
 `timedelta` config is `{"seconds": 1}`. `seconds` is a number greater than or equal to zero. The worker sleeps for that long in its own process group, then marks the attempt success. Optional `timeout_seconds` applies: a wait longer than the timeout is killed and the attempt fails. Cancel kills the process group and does not let the rest of the wait finish. A missing, negative, or non-numeric `seconds` fails the attempt.
 

@@ -6,7 +6,6 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
 
 from app.database import _ensure_slot_kind_http, get_engine, get_session_factory
@@ -275,98 +274,12 @@ def test_http_connection_seat_limit_is_not_a_host_limit(client):
 
 def test_fresh_slot_check_includes_http_connection(client):
     engine = get_engine()
-    if engine.dialect.name == "sqlite":
-        with engine.connect() as connection:
-            sql = connection.execute(
-                text(
-                    "SELECT sql FROM sqlite_master "
-                    "WHERE type = 'table' AND name = 'connection_slots'"
-                )
-            ).scalar()
-    else:
-        from sqlalchemy import inspect
+    from sqlalchemy import inspect
 
-        sql = " ".join(
-            constraint.get("sqltext") or ""
-            for constraint in inspect(engine).get_check_constraints("connection_slots")
-        )
+    sql = " ".join(
+        constraint.get("sqltext") or ""
+        for constraint in inspect(engine).get_check_constraints("connection_slots")
+    )
     assert isinstance(sql, str)
     assert "http_connection" in sql
 
-
-def test_old_slot_check_is_rebuilt_to_allow_http_connection(tmp_path):
-    engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
-    with engine.begin() as connection:
-        connection.execute(text("CREATE TABLE runs (id INTEGER PRIMARY KEY)"))
-        connection.execute(text("CREATE TABLE attempts (id INTEGER PRIMARY KEY)"))
-        connection.execute(text("INSERT INTO runs (id) VALUES (1)"))
-        connection.execute(text("INSERT INTO attempts (id) VALUES (1), (2)"))
-        connection.execute(
-            text(
-                """
-                CREATE TABLE connection_slots (
-                    id INTEGER NOT NULL PRIMARY KEY,
-                    attempt_id INTEGER NOT NULL UNIQUE,
-                    run_id INTEGER NOT NULL,
-                    worker_id VARCHAR(255) NOT NULL,
-                    connection_kind VARCHAR(16) NOT NULL,
-                    connection_id INTEGER NOT NULL,
-                    state VARCHAR(8) NOT NULL,
-                    polled_at DATETIME NOT NULL,
-                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
-                    CONSTRAINT ck_connection_slots_kind CHECK (
-                        connection_kind IN ('data_source', 'host')
-                    )
-                )
-                """
-            )
-        )
-        connection.execute(
-            text(
-                """
-                INSERT INTO connection_slots (
-                    id, attempt_id, run_id, worker_id, connection_kind,
-                    connection_id, state, polled_at
-                ) VALUES (1, 1, 1, 'worker', 'data_source', 4, 'held', '2020-01-01')
-                """
-            )
-        )
-        with pytest.raises(IntegrityError):
-            connection.execute(
-                text(
-                    """
-                    INSERT INTO connection_slots (
-                        id, attempt_id, run_id, worker_id, connection_kind,
-                        connection_id, state, polled_at
-                    ) VALUES (2, 2, 1, 'worker', 'http_connection', 9, 'waiting', '2020-01-01')
-                    """
-                )
-            )
-        _ensure_slot_kind_http(connection)
-        connection.execute(
-            text(
-                """
-                INSERT INTO connection_slots (
-                    id, attempt_id, run_id, worker_id, connection_kind,
-                    connection_id, state, polled_at
-                ) VALUES (2, 2, 1, 'worker', 'http_connection', 9, 'waiting', '2020-01-01')
-                """
-            )
-        )
-        sql = connection.execute(
-            text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'connection_slots'")
-        ).scalar()
-        indexes = set(
-            connection.execute(
-                text("SELECT name FROM sqlite_master WHERE type = 'index'")
-            ).scalars()
-        )
-        count = connection.execute(text("SELECT COUNT(*) FROM connection_slots")).scalar()
-    assert isinstance(sql, str)
-    assert "http_connection" in sql
-    assert "uq_connection_slots_one_held_per_run" in indexes
-    assert "ix_connection_slots_target" in indexes
-    assert count == 2
-    with engine.begin() as connection:
-        _ensure_slot_kind_http(connection)
-        assert connection.execute(text("SELECT COUNT(*) FROM connection_slots")).scalar() == 2

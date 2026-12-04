@@ -232,12 +232,18 @@ def test_text_body_is_sent_and_the_response_is_a_file(client, monkeypatch):
     _hidden(client.get(f"/runs/{body['id']}/xcom").text)
 
 
-def test_file_body_is_the_upstream_file(client, tmp_path, monkeypatch):
+def test_file_body_is_the_upstream_file(client, tmp_path, monkeypatch, pg_target):
     _keep(monkeypatch)
-    database = tmp_path / "export.db"
+    database = pg_target
     client.post(
         "/data-sources",
-        json={"name": "warehouse", "jdbc_url": f"jdbc:sqlite:{database}", "password": "pw"},
+        json={
+            "name": "warehouse",
+            "jdbc_url": database.jdbc_url,
+            "driver": "postgresql",
+            "username": database.username,
+            "password": database.password,
+        },
     )
     httpd, seen = _server()
     try:
