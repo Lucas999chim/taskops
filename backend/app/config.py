@@ -72,6 +72,10 @@ class Settings(BaseSettings):
     db_max_overflow: int = Field(default=10, ge=0)
     db_pool_timeout: int = Field(default=30, gt=0)
     db_pool_recycle_seconds: int = Field(default=1800, ge=0)
+    # PostgreSQL advisory-lock observability: log one WARN per critical
+    # section whose lock wait reaches this many milliseconds. 0 logs every
+    # acquisition. SQLite ignores it.
+    db_lock_wait_warn_ms: int = Field(default=1000, ge=0)
     # Exactly one local emergency admin. The password is hashed on first boot.
     local_admin_username: str = "admin"
     local_admin_password: str = ""
