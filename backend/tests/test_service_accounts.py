@@ -3,6 +3,8 @@ from __future__ import annotations
 from app.database import get_session_factory
 from app.models.dag_version import DagVersion
 from app.models.run import CLEAR_CONFIRM_TEXT
+from app.models.service_account import ServiceAccountSecret
+from app.services.lifecycle import utcnow
 
 _OPERATIONS = {
     ("post", "/auth/token"),
@@ -415,6 +417,56 @@ def test_disable_blocks_exchange_and_live_tokens_until_enabled(client):
     assert restored.status_code == 200, restored.text
     fresh = client.get("/auth/permissions", headers=_bearer(again.json()["access_token"]))
     assert fresh.status_code == 200, fresh.text
+
+
+def test_revoking_a_secret_revokes_its_issued_tokens(client):
+    dag_id = _dag(client, "revoke-token-task")
+    _publish(client, dag_id)
+    created = _create_account(client, "revoke-token-bot", [dag_id])
+    first = _exchange(client, created["client_id"], created["client_secret"])
+    assert first.status_code == 200, first.text
+    first_token = first.json()["access_token"]
+    minted = client.post(f"/service-accounts/{created['id']}/secrets")
+    assert minted.status_code == 201, minted.text
+    second_secret = minted.json()["client_secret"]
+    second = _exchange(client, created["client_id"], second_secret)
+    assert second.status_code == 200, second.text
+    second_token = second.json()["access_token"]
+
+    assert client.get("/auth/permissions", headers=_bearer(first_token)).status_code == 200
+    assert client.get("/auth/permissions", headers=_bearer(second_token)).status_code == 200
+
+    revoked = client.post(
+        f"/service-accounts/{created['id']}/secrets/{created['secrets'][0]['id']}/revoke"
+    )
+    assert revoked.status_code == 200, revoked.text
+
+    assert client.get("/auth/permissions", headers=_bearer(first_token)).status_code == 401
+    assert client.get("/auth/permissions", headers=_bearer(second_token)).status_code == 200
+    assert _exchange(client, created["client_id"], created["client_secret"]).status_code == 401
+    still = _exchange(client, created["client_id"], second_secret)
+    assert still.status_code == 200, still.text
+
+
+def test_revoked_secret_rejects_token_even_if_row_remains(client):
+    dag_id = _dag(client, "revoke-race-task")
+    _publish(client, dag_id)
+    created = _create_account(client, "revoke-race-bot", [dag_id])
+    token = _exchange(client, created["client_id"], created["client_secret"]).json()[
+        "access_token"
+    ]
+    assert client.get("/auth/permissions", headers=_bearer(token)).status_code == 200
+
+    # Simulate a token exchange that won the race and inserted its row after
+    # the revoke transaction deleted the known rows. Authentication must still
+    # reject it because the issuing secret is revoked.
+    with get_session_factory()() as session:
+        secret = session.get(ServiceAccountSecret, created["secrets"][0]["id"])
+        assert secret is not None
+        secret.revoked_at = utcnow()
+        session.commit()
+
+    assert client.get("/auth/permissions", headers=_bearer(token)).status_code == 401
 
 
 def test_delete_removes_the_identity_and_leaves_the_run(client):
