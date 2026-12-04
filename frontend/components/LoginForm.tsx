@@ -4,7 +4,6 @@ import { App, Button, Card, Form, Input, Typography, type InputRef } from "antd"
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
-import { saveSession } from "@/lib/session";
 
 const DENIAL_MESSAGES = new Map<string, string>([
   ["invalid credentials", "Username or password is incorrect"],
@@ -60,15 +59,6 @@ export function LoginForm() {
         message.error(DENIAL_MESSAGES.get(detail) ?? detail);
         return;
       }
-      const token =
-        body && typeof body === "object" && "token" in body && typeof body.token === "string"
-          ? body.token
-          : "";
-      if (!token) {
-        message.error("Sign-in failed");
-        return;
-      }
-      saveSession(token);
       router.push("/tasks");
       router.refresh();
     } catch (cause: unknown) {
