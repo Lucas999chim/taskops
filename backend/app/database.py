@@ -9,6 +9,8 @@ by callers that must not interleave. It is not itself a business lock:
 
 from __future__ import annotations
 
+import logging
+import time
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -20,6 +22,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import get_settings
 from app.models import Base
+
+logger = logging.getLogger("task_orchestrator.db")
 
 _engine: Engine | None = None
 _Session: sessionmaker[Session] | None = None
@@ -211,16 +215,23 @@ class ImmediateTransaction:
 
 
 @contextmanager
-def immediate_transaction(timeout_ms: int | None = None) -> Iterator[ImmediateTransaction]:
+def immediate_transaction(
+    timeout_ms: int | None = None,
+    operation: str | None = None,
+) -> Iterator[ImmediateTransaction]:
     """Open one critical-section transaction; SQLite takes a write reservation.
 
     ``timeout_ms`` makes a contended lock fail quickly instead of waiting for
     the connection's default busy/lock timeout. Callers that must surface a
     conflict to a request use it; background workers keep the default wait.
+
+    ``operation`` is an optional label for the PostgreSQL lock-wait WARN, such
+    as ``"claim"``; it never changes locking behaviour. SQLite ignores both the
+    label and ``DB_LOCK_WAIT_WARN_MS``.
     """
     connection = get_engine().connect()
     if connection.dialect.name == "postgresql":
-        tx = _postgres_transaction(connection, timeout_ms)
+        tx = _postgres_transaction(connection, timeout_ms, operation)
     else:
         tx = _sqlite_transaction(connection, timeout_ms)
     try:
@@ -269,21 +280,41 @@ def _sqlite_transaction(
 
 
 def _postgres_transaction(
-    connection: Connection, timeout_ms: int | None = None
+    connection: Connection,
+    timeout_ms: int | None = None,
+    operation: str | None = None,
 ) -> ImmediateTransaction:
     """Serialise the critical section with a transaction-scoped advisory lock.
 
     The lock is released by the outer commit or rollback, so a crash cannot
     leave it held. It mirrors SQLite's single-writer reservation and keeps
     every caller's claim/trigger/clear semantics unchanged.
+
+    The wait is measured without changing it. When it reaches
+    ``DB_LOCK_WAIT_WARN_MS`` (default 1000 ms, 0 means every acquisition), one
+    machine-readable WARN line is logged with ``elapsed_ms``, ``threshold_ms``
+    and ``lock_key``; ``operation`` is appended when the caller supplied one.
     """
     try:
         if timeout_ms is not None:
             connection.execute(text(f"SET LOCAL lock_timeout = {int(timeout_ms)}"))
+        warn_ms = get_settings().db_lock_wait_warn_ms
+        started = time.monotonic()
         connection.execute(
             text("SELECT pg_advisory_xact_lock(:key)"),
             {"key": _POSTGRES_TRANSACTION_LOCK_KEY},
         )
+        elapsed_ms = (time.monotonic() - started) * 1000.0
+        if elapsed_ms >= warn_ms:
+            message = (
+                "db_lock_wait_exceeded"
+                f" elapsed_ms={elapsed_ms:.3f}"
+                f" threshold_ms={warn_ms}"
+                f" lock_key={_POSTGRES_TRANSACTION_LOCK_KEY}"
+            )
+            if operation:
+                message += f" operation={operation}"
+            logger.warning(message)
         session = Session(
             bind=connection,
             autoflush=False,
