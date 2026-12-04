@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, event, func, inspect
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, event, func, inspect
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, enum_column
@@ -50,10 +50,41 @@ class Attempt(Base):
         default=False,
         server_default="0",
     )
+    # Node-mode lease. Nullable: sequential attempts never hold one.
+    lease_owner: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    heartbeat_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    # Node retries. attempt_number stays the Clear generation.
+    retry_index: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+    # Branch decision written by a branch control node: "true" or "false".
+    selected_edge: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # operator_failed, timeout, cancelled, stale_lease, ...
+    failure_cause: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
         server_default=func.now(),
         nullable=False,
+    )
+
+    __table_args__ = (
+        Index("ix_attempts_ready", "run_id", "status", "read_only"),
+        Index("ix_attempts_lease", "status", "lease_expires_at"),
+        Index("ix_attempts_owner", "lease_owner", "status"),
     )
 
 
