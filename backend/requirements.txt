@@ -13,3 +13,8 @@ pytest-timeout>=2.3,<3
 httpx>=0.27
 tzdata>=2026.6
 nh3==0.3.8
+
+# FastAPI 0.165's telemetry adapter calls the logging provider with
+# positional arguments. opentelemetry-api 1.46 removed that signature, so
+# keep the last compatible release until FastAPI catches up.
+opentelemetry-api<1.46
