@@ -60,11 +60,11 @@ Publish container ports on private interfaces only. If the app runs under Docker
 | `pgdata` | `/var/lib/postgresql/16/main` | PostgreSQL data directory; put it on local NVMe |
 | `pgwal` (optional) | separate disk mounted at `pg_wal` | Keeps WAL I/O away from data; otherwise leave `pg_wal` inside `pgdata` |
 | archive target | off-site object storage or a mounted archive gateway | WAL archive for PITR; must be reachable from both sites |
-| `app-data` | `/app/data` | API and worker state that must survive a restart; in PostgreSQL mode this holds `credential.key` when `CREDENTIAL_KEY` is not set |
+| `sqlite-data` | `/app/data` | API and worker state that must survive a restart; in PostgreSQL mode this holds `credential.key` when `CREDENTIAL_KEY` is not set. The repository compose file still uses the legacy volume name `sqlite-data` |
 | `attempt-logs` | `/app/logs` | Attempt log files; shared by API and worker |
 | frontend | none | Stateless; rebuild from the image |
 
-`api` and `worker` must share the same `app-data` volume when `CREDENTIAL_KEY` is empty. The first process generates `/app/data/credential.key`; the other must read the same file. In production, set `CREDENTIAL_KEY` from a secret manager instead and keep the volume for logs and any future local state.
+`api` and `worker` must share the same `/app/data` volume (`sqlite-data` in the repository compose file) when `CREDENTIAL_KEY` is empty. The first process generates `/app/data/credential.key`; the other must read the same file. In production, set `CREDENTIAL_KEY` from a secret manager instead and keep the volume for logs and any future local state.
 
 ### Database and application role
 
@@ -110,6 +110,10 @@ Use placeholders in documentation and inject real values from a secret manager o
 | `API_BASE_URL` | frontend | `http://api.internal:8765`; server-side BFF target |
 | `NEXT_PUBLIC_API_BASE_URL` | frontend build arg | `https://orchestrator.example.com`; the browser uses same-origin `/api`, but keep the build arg aligned with the public origin |
 | `SESSION_ABSOLUTE_TTL_HOURS` | api, frontend | `12` |
+| `SESSION_IDLE_TIMEOUT_MINUTES` | api | `60`; a session is rejected after this much inactivity |
+| `SESSION_PURGE_GRACE_DAYS` | api | `7`; invalid sessions are deleted after this many days; `0` deletes at the next sweep |
+| `LOGIN_FAILURE_LIMIT` | api | `5`; failures per username or client IP inside the window before the next attempt returns `429` |
+| `LOGIN_FAILURE_WINDOW_MINUTES` | api | `15`; window for the login failure counter |
 
 `DATABASE_URL` must point at a stable DNS name such as `db-primary.internal`, not at a hard-coded site address. Failover and switchback change that name's target; the app configuration does not change.
 
@@ -175,14 +179,14 @@ Adjust `shared_buffers` and `effective_cache_size` if the machine differs; use t
 
 ```conf
 # --- Network and connections -------------------------------------------------
-listen_addresses = '10.0.0.10'        # private database address; add 'localhost' if api/worker run on this host
+listen_addresses = '10.0.0.11'        # site A private database address (same address used in Section B); replace it with this host's actual private IP
 port = 5432                           # standard PostgreSQL port; keep private
 max_connections = 100                 # hard ceiling; reserve 20 for operations, see the pool budget below
 password_encryption = scram-sha-256   # do not allow md5 password hashes
 # ssl = on                            # enable only after server.crt/server.key exist; PostgreSQL will not start without them
 
 # --- Memory ------------------------------------------------------------------
-shared_buffers = 2GB                  # about 25% of 8-14 GiB RAM; PostgreSQL's own cache
+shared_buffers = 2GB                  # about 14% of the 14 GiB reference machine; PostgreSQL's own cache
 effective_cache_size = 6GB            # planner estimate of OS cache plus shared_buffers; not an allocation
 work_mem = 16MB                       # per sort/hash operation; multiply by concurrent operations when sizing
 maintenance_work_mem = 512MB          # per maintenance operation such as VACUUM or CREATE INDEX
@@ -227,12 +231,12 @@ tcp_keepalives_idle = 60              # detect dead clients on long-lived connec
 After editing, validate and reload:
 
 ```bash
-sudo -u postgres /usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main --describe-config >/dev/null
+sudo -u postgres /usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main -C shared_buffers
 sudo systemctl reload postgresql
 sudo -u postgres psql -c "SHOW shared_buffers; SHOW synchronous_standby_names; SHOW archive_mode;"
 ```
 
-`--describe-config` catches syntax errors and unknown parameters without starting a second server. Postmaster-context settings such as `shared_buffers`, `max_connections`, `wal_level`, `max_wal_senders`, `max_replication_slots`, `wal_log_hints`, `archive_mode`, and `ssl` need a restart; the rest can be applied with a reload. Plan the restart for a maintenance window.
+`postgres -C shared_buffers` reads `postgresql.conf`, rejects syntax errors and unknown parameters, and prints the effective `shared_buffers` value. It exits without starting a server. It is a configuration-parse check, not a full validation of every value. After it succeeds, `systemctl reload` applies reloadable settings; postmaster-context settings such as `shared_buffers`, `max_connections`, `wal_level`, `max_wal_senders`, `max_replication_slots`, `wal_log_hints`, `archive_mode`, and `ssl` need a restart. Plan the restart for a maintenance window.
 
 ### Sizing by RAM
 
@@ -345,11 +349,13 @@ Reload PostgreSQL after editing `pg_hba.conf`:
 sudo systemctl reload postgresql
 ```
 
-Create one physical slot per standby **before** the base backup, so WAL is retained from the start:
+Create one physical slot per standby **before** the base backup. Pass `true` as `immediately_reserve` so PostgreSQL records a `restart_lsn` at creation and starts retaining WAL right away:
 
 ```sql
-SELECT pg_create_physical_replication_slot('standby_b');
+SELECT pg_create_physical_replication_slot('standby_b', true);
 ```
+
+PostgreSQL 16 defaults `immediately_reserve` to `false`, which leaves `restart_lsn` as `NULL` until the first standby connects; WAL written in that interval is not protected by the slot.
 
 A slot is not free: if the standby is down, WAL accumulates until `max_slot_wal_keep_size` is reached. Monitor it and rebuild the standby if the slot is invalidated.
 
@@ -361,12 +367,12 @@ On site B, stop PostgreSQL and take a base backup directly from the primary. Onl
 sudo systemctl stop postgresql
 sudo rm -rf /var/lib/postgresql/16/main/*
 sudo -u postgres pg_basebackup \
-  -h 10.0.0.11 -p 5432 -U replicator \
+  -d "host=10.0.0.11 port=5432 user=replicator application_name=standby_b" \
   -D /var/lib/postgresql/16/main \
   -Fp -Xs -P -R -S standby_b
 ```
 
-`-R` writes `standby.signal` and a working `primary_conninfo`; `-S` sets `primary_slot_name`. Replace the generated connection string in `postgresql.auto.conf` with the explicit block below when you need a `passfile` and a stable `application_name`. `postgresql.auto.conf` is read after `postgresql.conf`, so leaving both copies would make the generated one win.
+`-R` writes `standby.signal` and a `primary_conninfo` that copies the connection settings, including `application_name`; without the explicit `application_name`, libpq defaults it to `walreceiver`. `-S` sets `primary_slot_name`. After the backup, confirm that `postgresql.auto.conf` contains `application_name=standby_b`. The explicit block below is the authoritative value and is required when you use a `passfile`. `postgresql.auto.conf` is read after `postgresql.conf`, so leaving a different generated copy in place would make it win.
 
 ```conf
 # /var/lib/postgresql/16/main/postgresql.auto.conf on the standby
@@ -457,8 +463,8 @@ The full command sequence is Runbook R1. The semantics are:
 
 1. **Stop writes first.** Stop the API and worker, or put the app in maintenance. Do not keep writing while you wait for the standby to catch up — the target moves and the standby never reaches it.
 2. Record the primary's current LSN and switch the WAL segment so the last records are archived.
-3. **Fence the old primary** with STONITH, power control, or network isolation. A clean `pg_ctl stop` alone is not enough if the host could restart and accept writes.
-4. Wait until the standby's `pg_last_wal_replay_lsn()` is at least the recorded primary LSN. This is the "replay lag = 0" checkpoint.
+3. Wait until the standby's `pg_last_wal_replay_lsn()` is at least the recorded primary LSN. This is the "replay lag = 0" checkpoint.
+4. **Fence the old primary** with STONITH, power control, or network isolation. A clean `pg_ctl stop` alone is not enough if the host could restart and accept writes.
 5. Promote the standby and verify `pg_is_in_recovery()` is `false`.
 6. Repoint `db-primary.internal` at site B.
 7. Deploy the same release to site B if it is not already there. Start one `api` process so `init_db` applies any migration, wait for `/health`, then start the remaining API processes, workers, and frontend.
@@ -486,10 +492,9 @@ The full command sequence is Runbook R1. The semantics are:
 
 Use this only after Async DR is running and commit latency has been measured. It is the highest-complexity option and is not the starting point.
 
-Only two primary settings change:
+Only one primary setting changes; `synchronous_commit` is already `on` in Section B and stays `on`:
 
 ```conf
-synchronous_commit = on                       # wait for the standby to flush the commit
 synchronous_standby_names = 'standby_b'       # the named standby must acknowledge
 ```
 
@@ -498,6 +503,8 @@ Everything else — the replication role, `pg_hba.conf`, slot creation, `pg_base
 ### One standby: availability is coupled
 
 With a single standby, `synchronous_standby_names = 'standby_b'` means every commit waits for that standby to flush. If the standby dies, **writes block**. They do not silently continue.
+
+`standby_b` here is the standby's `application_name`, not the slot name or the hostname. Section B sets it in the `pg_basebackup` connection string and keeps it in `primary_conninfo`; if those names differ, `sync_state` stays `potential` and every commit waits forever.
 
 - Alert immediately when `pg_stat_replication` is empty, when `sync_state` is not `sync`, or when `SyncRep` waits appear.
 - Do not silently set `synchronous_standby_names = ''` to "fix" the outage. Degrading to async is a durability decision: open an incident, record who made the change and why, alert, and set a reminder to restore sync.
@@ -553,13 +560,12 @@ Then follow [Switching between async and sync at runtime](#switching-between-asy
 
 ## Switching between async and sync at runtime
 
-You can change durability without changing code, restarting PostgreSQL, or running a migration. `synchronous_standby_names` and `synchronous_commit` are reloadable settings.
+You can change durability without changing code, restarting PostgreSQL, or running a migration. `synchronous_standby_names` is reloadable; `synchronous_commit` is already `on` in Section B and stays `on`.
 
 ### Async to sync, one standby
 
 ```sql
 ALTER SYSTEM SET synchronous_standby_names = 'standby_b';
-ALTER SYSTEM SET synchronous_commit = on;
 SELECT pg_reload_conf();
 ```
 
@@ -567,7 +573,6 @@ SELECT pg_reload_conf();
 
 ```sql
 ALTER SYSTEM SET synchronous_standby_names = 'ANY 1 (standby_b, standby_c)';
-ALTER SYSTEM SET synchronous_commit = on;
 SELECT pg_reload_conf();
 ```
 
@@ -739,15 +744,15 @@ PRIMARY_LSN=$(psql -h db-primary.internal -U postgres -Atc "SELECT pg_current_wa
 psql -h db-primary.internal -U postgres -c "SELECT pg_switch_wal();"
 ```
 
-3. Fence the old primary with STONITH, power control, or network isolation. Keep it offline for the rest of the switchover.
-
-4. On site B, wait until replay reaches the target. This is why writes were stopped first:
+3. On site B, wait until replay reaches the target. This is why writes were stopped first:
 
 ```bash
 watch -n 1 "psql -h 10.0.0.12 -U postgres -Atc \
   \"SELECT pg_last_wal_replay_lsn() >= '$PRIMARY_LSN'::pg_lsn;\""
 # wait for: t
 ```
+
+4. Fence the old primary with STONITH, power control, or network isolation. Keep it offline for the rest of the switchover. Fence only after the standby has replayed the recorded LSN, so fencing cannot cut off WAL that the standby still needs.
 
 5. Promote:
 
@@ -821,10 +826,10 @@ docker compose up -d worker frontend
 
 Use `pg_rewind` when the old primary diverged but is otherwise healthy, and `pg_basebackup` when rewind fails, the timeline history is complex, or you want a guaranteed clean copy.
 
-First create the standby's slot on the **new** primary so the rebuilt standby can stream:
+First create the standby's slot on the **new** primary so the rebuilt standby can stream. Pass `true` so the slot reserves WAL immediately:
 
 ```sql
-SELECT pg_create_physical_replication_slot('standby_a');
+SELECT pg_create_physical_replication_slot('standby_a', true);
 ```
 
 Use a name that matches the site being rebuilt (`standby_a` when rebuilding site A, `standby_b` when rebuilding site B).
@@ -846,7 +851,7 @@ Use a maintenance superuser for the source connection; a replication-only role m
 sudo systemctl stop postgresql
 sudo rm -rf /var/lib/postgresql/16/main/*
 sudo -u postgres pg_basebackup \
-  -h 10.0.0.12 -p 5432 -U replicator \
+  -d "host=10.0.0.12 port=5432 user=replicator application_name=standby_a" \
   -D /var/lib/postgresql/16/main \
   -Fp -Xs -P -R -S standby_a
 sudo systemctl start postgresql
@@ -875,7 +880,7 @@ After switching back, rebuild the other site as a standby and verify replication
 1. Stop the worker first so it stops claiming new runs, then stop the API.
 2. Deploy the previous immutable image tag with the same environment and volumes.
 3. Start one API, wait for `/health`, then start the remaining API and worker processes and the frontend.
-4. `init_db` migrations are idempotent and additive in this repository, so an older application image normally tolerates a newer schema. If a release contained a destructive migration, **do not roll back in place**: restore the pre-deploy base backup plus WAL to a separate instance, verify it, then repoint the app.
+4. `init_db` migrations are idempotent, but they are **not purely additive** in this repository: some releases include `DROP COLUMN`. Do not assume that an older application image tolerates a newer schema. If a release contained a destructive or otherwise incompatible migration, **do not roll back in place**: restore the pre-deploy base backup plus WAL to a separate instance, verify it, then repoint the app.
 5. Check replication is still streaming and lag is normal after the rollback.
 
 **Checkpoints**
@@ -1117,7 +1122,7 @@ This guide intentionally does not cover:
 
 - Automatic failover orchestration, leader election, or a self-healing cluster manager.
 - Active-active or multi-primary writes.
-- The retired embedded database path; this guide assumes PostgreSQL 16 only.
+- The embedded SQLite path; it is planned for removal in Phase 0 and is not retired yet. This guide assumes PostgreSQL 16 for production.
 - Celery, Redis, a Kubernetes executor, or another queue implementation.
 - Packaging nginx into the application compose file.
 - Operator-level idempotency keys. Their absence is the documented accepted risk for async failover and for re-running a run whose success record was lost.
