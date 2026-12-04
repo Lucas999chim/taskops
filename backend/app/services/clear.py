@@ -37,6 +37,7 @@ from app.services.cascade import TraversalError, plan_clear_nodes
 from app.services.clear_policy import evaluate_clear
 from app.services.connection_gate import connection_waits
 from app.services.lifecycle import active_formal_runs, as_status, load_attempts, status_value, utcnow
+from app.services.node_runs import materialize_run_node_deps
 from app.services.serialization import run_payload
 
 
@@ -164,7 +165,7 @@ def _clear_locked(
                 AttemptXcom.node_id.in_(plan),
             )
         )
-    created = _append_attempts(session, run, plan)
+    created = _append_attempts(session, run, plan, version.definition)
     result = session.execute(
         update(Run)
         .where(Run.id == run.id, Run.status == current)
@@ -244,7 +245,9 @@ def _resolve_plan(
     return [name for name in allowed if name in seen]
 
 
-def _append_attempts(session: Session, run: Run, plan: list[str]) -> list[Attempt]:
+def _append_attempts(
+    session: Session, run: Run, plan: list[str], definition: object
+) -> list[Attempt]:
     targets: list[str | None] = list(plan) if plan else [None]
     created: list[Attempt] = []
     for name in targets:
@@ -266,6 +269,9 @@ def _append_attempts(session: Session, run: Run, plan: list[str]) -> list[Attemp
             attempt_id=attempt.id,
         )
     session.flush()
+    # The graph snapshot is immutable, so Clear reuses dependency rows and
+    # only appends the new attempt generation.
+    materialize_run_node_deps(session, run.id, definition)
     return created
 
 
