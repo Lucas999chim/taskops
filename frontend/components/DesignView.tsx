@@ -2,11 +2,17 @@
 
 import { apiFetch } from "@/lib/api";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { addEdge, useEdgesState, useNodesState, type Connection, type Edge } from "@xyflow/react";
-import { Alert, App, Breadcrumb, Button, Popconfirm, Select, Tag, Typography } from "antd";
+import { addEdge, useEdgesState, useNodesState, type Connection, type Edge, type EdgeChange } from "@xyflow/react";
+import { Alert, App, Breadcrumb, Button, Drawer, Dropdown, Input, InputNumber, Popconfirm, Select, Space, Tag, Typography } from "antd";
+import type { MenuProps } from "antd";
+import {
+  DownOutlined,
+  PlayCircleOutlined,
+  SettingOutlined,
+} from "@ant-design/icons";
 import Link from "next/link";
 import { CanvasRunBanner, CanvasRunProvider, useCanvasRun } from "@/components/CanvasRunWatch";
-import { DesignCanvas, type CanvasHint, type NodeFocus } from "@/components/DesignCanvas";
+import { DesignCanvas, type CanvasHint } from "@/components/DesignCanvas";
 import { DesignLeaseBanner, useDesignLease } from "@/components/DesignLease";
 import { DesignLeaveGuard } from "@/components/DesignLeaveGuard";
 import { Forbidden } from "@/components/Forbidden";
@@ -23,6 +29,7 @@ import { canConfigure } from "@/lib/session";
 import {
   OPERATORS,
   operatorLabel,
+  parseDefinition,
   serializeDefinition,
   type OperatorConfig,
   type OperatorName,
@@ -38,7 +45,9 @@ import {
   publishError,
   type OperatorFlowNode,
 } from "@/lib/dagFlow";
+import { autoLayout } from "@/lib/autoLayout";
 import { buildPlaceholderCatalog } from "@/lib/placeholderCatalog";
+import { ScheduleSettings } from "@/components/ScheduleSettings";
 
 
 const CANVAS_VERSION = "canvas";
@@ -53,6 +62,14 @@ const EMPTY_CANVAS_HINT: CanvasHint = {
 };
 
 type VersionChoice = number | typeof CANVAS_VERSION;
+
+type PublishNotice = { version: number; id: number | null };
+
+type CanvasSnapshot = {
+  nodes: OperatorFlowNode[];
+  edges: Edge[];
+  variables: TaskVariable[];
+};
 
 type VersionRow = {
   id: number;
@@ -116,9 +133,20 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [trying, setTrying] = useState(false);
   const [archivingId, setArchivingId] = useState<number | null>(null);
   const [fitToken, setFitToken] = useState(0);
-  const [nodeFocus, setNodeFocus] = useState<NodeFocus | null>(null);
-  const [publishNotice, setPublishNotice] = useState<number | null | false>(false);
+  const [publishNotice, setPublishNotice] = useState<PublishNotice | null | false>(false);
   const [watched, setWatched] = useState<{ dagId: string; runId: number } | null>(null);
+  const [past, setPast] = useState<CanvasSnapshot[]>([]);
+  const [future, setFuture] = useState<CanvasSnapshot[]>([]);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [taskDescription, setTaskDescription] = useState("");
+  const [concurrency, setConcurrency] = useState(1);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [triggering, setTriggering] = useState(false);
+  const draftDefinitionRef = useRef<unknown>(null);
+  const insertPointRef = useRef<(() => { x: number; y: number }) | null>(null);
+  const registerInsertPoint = useCallback((getPoint: () => { x: number; y: number }) => {
+    insertPointRef.current = getPoint;
+  }, []);
   const watchedRunId = watched?.dagId === dagId ? watched.runId : null;
 
   const applyDefinition = useCallback((definition: unknown) => {
@@ -155,8 +183,12 @@ export function DesignView({ dagId }: { dagId: string }) {
         setError(explain(draftBody, draftResponse.status));
         return false;
       }
-      if (taskBody && typeof taskBody === "object" && "name" in taskBody && typeof taskBody.name === "string") {
-        setTaskName(taskBody.name);
+      if (taskBody && typeof taskBody === "object") {
+        const task = taskBody as { name?: unknown; description?: unknown; concurrency?: unknown };
+        if (typeof task.name === "string") setTaskName(task.name);
+        if (typeof task.description === "string") setTaskDescription(task.description);
+        else setTaskDescription("");
+        if (typeof task.concurrency === "number") setConcurrency(task.concurrency);
       }
       const rows = parseVersionRows(versionBody);
       if (!rows) {
@@ -168,15 +200,13 @@ export function DesignView({ dagId }: { dagId: string }) {
       setWorkdirRoot(parseWorkdirRoot(draftBody));
       setVersions(rows);
       setVersion(latest ? latest.version : null);
-      if (draft) {
-        setDraftSignature(signatureOf(draft));
-        setVersionChoice(CANVAS_VERSION);
-        applyDefinition(draft);
-      } else {
-        setDraftSignature(canvasSignature([], [], []));
-        setVersionChoice(latest ? latest.id : CANVAS_VERSION);
-        applyDefinition(latest?.definition);
-      }
+      const base = draft ?? latest?.definition ?? null;
+      draftDefinitionRef.current = base;
+      setDraftSignature(base ? signatureOf(base) : canvasSignature([], [], []));
+      setVersionChoice(CANVAS_VERSION);
+      applyDefinition(base);
+      setPast([]);
+      setFuture([]);
       setHasLoaded(true);
       return true;
     } catch (cause: unknown) {
@@ -208,24 +238,151 @@ export function DesignView({ dagId }: { dagId: string }) {
     });
   }, [selectedId, setNodes]);
 
-  function viewingArchived(): boolean {
-    if (versionChoice === CANVAS_VERSION) return false;
-    return versions.some((row) => row.id === versionChoice && row.archived === true);
+  function viewingVersionRow(): VersionRow | null {
+    if (versionChoice === CANVAS_VERSION) return null;
+    return versions.find((row) => row.id === versionChoice) ?? null;
   }
 
+  /** Draft is the only editable surface; a version is always a read-only view. */
   function editingBlocked(): boolean {
-    return viewingArchived() || !lease.editable;
+    return versionChoice !== CANVAS_VERSION || !lease.editable;
+  }
+
+  function snapshot(): CanvasSnapshot {
+    return { nodes, edges, variables };
+  }
+
+  function pushHistory() {
+    setPast((current) => [...current.slice(-49), snapshot()]);
+    setFuture([]);
+  }
+
+  function applySnapshot(next: CanvasSnapshot) {
+    setNodes(next.nodes);
+    setEdges(next.edges);
+    setVariables(next.variables);
+    setSelectedId(null);
+  }
+
+  function undo() {
+    if (editingBlocked() || past.length === 0) return;
+    const previous = past[past.length - 1];
+    setPast(past.slice(0, -1));
+    setFuture([snapshot(), ...future].slice(0, 50));
+    applySnapshot(previous);
+  }
+
+  function redo() {
+    if (editingBlocked() || future.length === 0) return;
+    const next = future[0];
+    setFuture(future.slice(1));
+    setPast([...past.slice(-49), snapshot()]);
+    applySnapshot(next);
   }
 
   function addOperator(operator: OperatorName) {
     if (editingBlocked()) return;
+    pushHistory();
     const id = nextNodeId(nodes);
     const index = Number(id.slice(1));
     const node = freshNode(operator, Number.isFinite(index) ? index : nodes.length + 1);
     node.id = id;
+    const center = insertPointRef.current?.();
+    if (center) {
+      // Drop new steps into the visible canvas instead of an off-screen grid.
+      // Pick the first nearby slot that does not overlap an existing node.
+      const candidates = [
+        [0, 0],
+        [0, 150],
+        [240, 0],
+        [0, -150],
+        [-240, 0],
+        [240, 150],
+        [-240, 150],
+        [240, -150],
+        [-240, -150],
+      ];
+      const spot =
+        candidates
+          .map(([dx, dy]) => ({ x: center.x - 90 + dx, y: center.y - 20 + dy }))
+          .find(
+            (point) =>
+              !nodes.some(
+                (item) =>
+                  Math.abs(item.position.x - point.x) < 200 &&
+                  Math.abs(item.position.y - point.y) < 110,
+              ),
+          ) ?? { x: center.x - 90, y: center.y - 20 };
+      node.position = spot;
+    }
     setNodes((current) => [...current, node]);
     setSelectedId(id);
-    setNodeFocus((current) => ({ id, seq: (current?.seq ?? 0) + 1 }));
+  }
+
+  function quickAddOperator(
+    operator: OperatorName,
+    position: { x: number; y: number },
+    sourceId: string,
+    sourceHandle: string | null,
+  ) {
+    if (editingBlocked()) return;
+    const source = nodes.find((node) => node.id === sourceId);
+    if (!source) return;
+    const handle = sourceHandle === "true" || sourceHandle === "false" ? sourceHandle : null;
+    if (source.data.operator === "branch" && handle === null) return;
+    pushHistory();
+    const id = nextNodeId(nodes);
+    const index = Number(id.slice(1));
+    const node = freshNode(operator, Number.isFinite(index) ? index : nodes.length + 1);
+    node.id = id;
+    node.position = position;
+    setNodes((current) => [...current, node]);
+    setEdges((current) =>
+      addEdge(
+        {
+          id: edgeId(sourceId, id),
+          source: sourceId,
+          target: id,
+          ...(handle ? { label: handle, sourceHandle: handle } : {}),
+        },
+        current,
+      ),
+    );
+    setSelectedId(id);
+  }
+
+  function layoutCanvas() {
+    if (editingBlocked()) return;
+    const positions = autoLayout(nodes, edges);
+    if (positions.size === 0) return;
+    pushHistory();
+    setNodes((current) =>
+      current.map((node) => {
+        const position = positions.get(node.id);
+        return position ? { ...node, position } : node;
+      }),
+    );
+    setFitToken((value) => value + 1);
+  }
+
+  function backToDraft() {
+    const base = draftDefinitionRef.current;
+    setVersionChoice(CANVAS_VERSION);
+    applyDefinition(base);
+    setSavedSignature(draftSignature);
+    setPast([]);
+    setFuture([]);
+  }
+
+  function restoreVersionToDraft(row: VersionRow) {
+    if (!lease.editable) return;
+    setVersionChoice(CANVAS_VERSION);
+    applyDefinition(row.definition);
+    setSavedSignature(draftSignature);
+    setSelectedId(null);
+    setPast([]);
+    setFuture([]);
+    message.success(`v${row.version} copied to the draft. Save the draft to keep it.`);
   }
 
   function onConnect(connection: Connection) {
@@ -237,6 +394,7 @@ export function DesignView({ dagId }: { dagId: string }) {
       sourceNode?.data.operator === "branch" && (handle === "true" || handle === "false")
         ? handle
         : undefined;
+    pushHistory();
     setEdges((current) =>
       addEdge(
         {
@@ -294,6 +452,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   function deleteSelected() {
     if (editingBlocked() || !selectedId) return;
     if (nodes.some((node) => node.id === selectedId && node.data.operator === "start")) return;
+    pushHistory();
     const id = selectedId;
     setNodes((current) => current.filter((node) => node.id !== id));
     setEdges((current) => current.filter((edge) => edge.source !== id && edge.target !== id));
@@ -304,12 +463,14 @@ export function DesignView({ dagId }: { dagId: string }) {
     if (editingBlocked() || !selectedId) return;
     const source = nodes.find((node) => node.id === selectedId);
     if (!source || source.data.operator === "start") return;
+    pushHistory();
     const id = nextNodeId(nodes);
     const index = Number(id.slice(1));
     const placed = freshNode(source.data.operator, Number.isFinite(index) ? index : nodes.length + 1);
     const node: OperatorFlowNode = {
       ...placed,
       id,
+      position: { x: source.position.x + 48, y: source.position.y + 72 },
       data: {
         operator: source.data.operator,
         config: {
@@ -324,7 +485,6 @@ export function DesignView({ dagId }: { dagId: string }) {
     };
     setNodes((current) => [...current, node]);
     setSelectedId(id);
-    setNodeFocus((current) => ({ id, seq: (current?.seq ?? 0) + 1 }));
   }
 
   async function debugRun() {
@@ -402,6 +562,69 @@ export function DesignView({ dagId }: { dagId: string }) {
       });
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
+    }
+  }
+
+  async function runPublished(row: VersionRow | null) {
+    if (!row) {
+      message.error("Publish a version before a formal run");
+      return;
+    }
+    if (dirty) {
+      message.error("Save the draft before running a published version");
+      return;
+    }
+    try {
+      const definition = parseDefinition(row.definition);
+      await runWithInputs({
+        fields: startFields(definition),
+        okText: "Run",
+        submit: (inputs) => {
+          setTriggering(true);
+          return apiFetch(`/dags/${dagId}/trigger`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ dag_version_id: row.id, inputs }),
+          }).finally(() => setTriggering(false));
+        },
+        onAccepted: (run) => {
+          if (run.id !== null) setWatched({ dagId, runId: run.id });
+          announceRun(message, `Published v${row.version} run`, run.id);
+        },
+        onError: (body, status) => message.error(explain(body, status)),
+      });
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    }
+  }
+
+  async function saveTaskSettings() {
+    if (!Number.isInteger(concurrency) || concurrency < 1) {
+      message.error("Concurrency must be a whole number of at least 1");
+      return;
+    }
+    setSavingSettings(true);
+    try {
+      const response = await apiFetch(`/dags/${dagId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: taskName.trim() || undefined,
+          description: taskDescription.trim() || null,
+          concurrency,
+        }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      message.success("Task settings saved");
+      setSettingsOpen(false);
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setSavingSettings(false);
     }
   }
 
@@ -506,6 +729,7 @@ export function DesignView({ dagId }: { dagId: string }) {
         return;
       }
       const signature = canvasSignature(nodes, edges, variables);
+      draftDefinitionRef.current = definition;
       setSavedSignature(signature);
       setDraftSignature(signature);
       setVersionChoice(CANVAS_VERSION);
@@ -518,7 +742,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   }
 
   async function publish(): Promise<boolean> {
-    if (viewingArchived()) return false;
+    if (archivedView) return false;
     const problem = publishError(nodes, edges, variables);
     if (problem) {
       message.error(problem);
@@ -541,7 +765,11 @@ export function DesignView({ dagId }: { dagId: string }) {
         body && typeof body === "object" && "version" in body && typeof body.version === "number"
           ? body.version
           : null;
-      setPublishNotice(published);
+      const publishedId =
+        body && typeof body === "object" && "id" in body && typeof body.id === "number"
+          ? body.id
+          : null;
+      setPublishNotice(published === null ? null : { version: published, id: publishedId });
       await load();
       return true;
     } catch (cause: unknown) {
@@ -554,35 +782,83 @@ export function DesignView({ dagId }: { dagId: string }) {
 
   const selected = nodes.find((node) => node.id === selectedId) ?? null;
   const dirty = canvasSignature(nodes, edges, variables) !== savedSignature;
-  if (dirty && versionChoice !== CANVAS_VERSION) {
-    setVersionChoice(CANVAS_VERSION);
-  }
   const workCount = nodes.filter((node) => node.data.operator !== "start").length;
   const runsCanvas = runsCurrentCanvas(dirty, versionChoice);
   const chosenVersion = runsCanvas
     ? null
     : versions.find((row) => row.id === versionChoice && row.archived !== true) ?? null;
-  const tryHint = chosenVersion
-    ? `Runs this operator with the configuration in v${chosenVersion.version}. The result is stored on a debug run.`
-    : dirty
-      ? "Unsaved edits. Runs this operator with the configuration on the canvas. The result is stored on a debug run."
-      : "Runs this operator with the configuration on the canvas. The result is stored on a debug run.";
+  const tryHint = dirty
+    ? "Unsaved edits. Tests this step with the configuration on the canvas. The result is stored on a debug run."
+    : "Tests this step with the configuration on the canvas. The result is stored on a debug run.";
   const protectedIds = new Set(
     nodes.filter((node) => node.data.operator === "start").map((node) => node.id),
   );
   const archivedView =
-    !runsCanvas && versions.some((row) => row.id === versionChoice && row.archived === true);
+    versionChoice !== CANVAS_VERSION &&
+    versions.some((row) => row.id === versionChoice && row.archived === true);
   const lease = useDesignLease({
     dagId,
     inScope: allowed && hasLoaded,
     archived: archivedView,
-    onTenureStart: load,
+    // The initial load already ran before the lease can be claimed. Reloading
+    // here would race a version selection and snap the canvas back to Draft.
+    onTenureStart: async () => {
+      if (!hasLoaded) await load();
+      return true;
+    },
   });
-  const readOnly = archivedView || !lease.editable;
+  const viewingRow = viewingVersionRow();
+  const readOnly = versionChoice !== CANVAS_VERSION || !lease.editable;
   const latestLive = latestLiveVersion(versions);
+  const publishedNoticeRow =
+    publishNotice && publishNotice !== null
+      ? versions.find((row) => row.id === publishNotice.id) ??
+        (latestLive?.version === publishNotice.version ? latestLive : null)
+      : null;
   const archiveTarget =
     chosenVersion && latestLive && chosenVersion.id !== latestLive.id ? chosenVersion : null;
   const canvasHint = !loading && workCount === 0 ? EMPTY_CANVAS_HINT : null;
+
+  const runMenuItems: MenuProps["items"] = [
+    {
+      key: "test-draft",
+      label: "Test Draft (unsaved)",
+      disabled: archivedView || versionChoice !== CANVAS_VERSION,
+      onClick: () => void debugRun(),
+    },
+    {
+      key: "dry-run",
+      label: "Dry Run (no-op)",
+      disabled: archivedView,
+      onClick: () => void dryRun(),
+    },
+    { type: "divider" },
+    {
+      key: "run-published",
+      label: latestLive ? `Run Published v${latestLive.version}` : "Run Published (none yet)",
+      disabled: !latestLive || dirty || archivedView,
+      onClick: () => void runPublished(latestLive),
+    },
+  ];
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === "s") {
+        event.preventDefault();
+        if (!readOnly) void saveDraft();
+        return;
+      }
+      if (key === "z" && !readOnly) {
+        event.preventDefault();
+        if (event.shiftKey) redo();
+        else undo();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
 
   if (ready && !allowed) return <Forbidden />;
 
@@ -622,31 +898,32 @@ export function DesignView({ dagId }: { dagId: string }) {
             <span className="design-target-label">Version</span>
             <Select<VersionChoice>
               aria-label="Version"
-              style={{ width: 208 }}
-              value={runsCanvas ? CANVAS_VERSION : versionChoice}
+              style={{ width: 216 }}
+              value={versionChoice}
               onChange={(value) => {
-                if (dirty && value !== CANVAS_VERSION) return;
                 if (value === CANVAS_VERSION) {
-                  if (viewingArchived()) setSavedSignature(draftSignature);
-                  setVersionChoice(CANVAS_VERSION);
+                  backToDraft();
                   return;
                 }
+                if (dirty) return;
                 const row = versions.find((item) => item.id === value);
                 if (!row) return;
                 setVersionChoice(row.id);
                 applyDefinition(row.definition);
+                setSavedSignature(signatureOf(row.definition));
+                setSelectedId(null);
               }}
               options={[
+                { value: CANVAS_VERSION, label: "Draft (editable)" },
                 ...versions.map((row) => ({
                   value: row.id,
                   label: versionMenuLabel(row),
                   disabled: dirty,
                 })),
-                { value: CANVAS_VERSION, label: "Draft" },
               ]}
             />
-            {dirty ? <Tag>Unsaved</Tag> : null}
-            {dirty && !readOnly ? (
+            {dirty ? <Tag color="orange">Unsaved</Tag> : null}
+            {!readOnly ? (
               <Button loading={savingDraft} onClick={() => void saveDraft()}>
                 Save draft
               </Button>
@@ -665,16 +942,18 @@ export function DesignView({ dagId }: { dagId: string }) {
                 </Button>
               </Popconfirm>
             ) : null}
-            {archivedView ? null : (
-              <Button loading={debugging} onClick={() => void debugRun()}>
-                Debug
+            <Button aria-label="Task settings" icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)}>
+              Settings
+            </Button>
+            <Dropdown menu={{ items: runMenuItems }} trigger={["click"]}>
+              <Button
+                aria-label="Run options"
+                icon={<PlayCircleOutlined />}
+                loading={debugging || drying || triggering}
+              >
+                Run <DownOutlined />
               </Button>
-            )}
-            {archivedView ? null : (
-              <Button loading={drying} onClick={() => void dryRun()}>
-                Dry run
-              </Button>
-            )}
+            </Dropdown>
             {archivedView ? null : (
               <Button type="primary" loading={publishing} onClick={() => void publish()}>
                 Publish version
@@ -684,18 +963,63 @@ export function DesignView({ dagId }: { dagId: string }) {
         }
       />
       <DesignLeaseBanner lease={lease} onExit={() => requestNavigate(`/tasks/${dagId}`)} />
+      {viewingRow ? (
+        <Alert
+          type="warning"
+          showIcon
+          className="read-only-banner"
+          style={{ marginBottom: 12 }}
+          title={`Viewing v${viewingRow.version}${viewingRow.archived ? " (archived)" : ""} (Read-only)`}
+          description={
+            viewingRow.archived
+              ? "This version is archived. The canvas is locked. Go back to the draft to keep editing."
+              : "This is a published snapshot. The canvas is locked. Go back to the draft to keep editing."
+          }
+          action={
+            <Space>
+              <Button size="small" onClick={backToDraft}>
+                Back to Draft
+              </Button>
+              <Button
+                size="small"
+                type="primary"
+                disabled={!lease.editable}
+                onClick={() => restoreVersionToDraft(viewingRow)}
+              >
+                Restore to Draft
+              </Button>
+            </Space>
+          }
+        />
+      ) : null}
       {publishNotice !== false && !dirty ? (
         <Alert
           type="success"
           showIcon
           closable={{ onClose: () => setPublishNotice(false) }}
           style={{ marginBottom: 12 }}
-          title={publishNotice === null ? "Version published" : `Published v${publishNotice}`}
-          description="Open the task to run this version. Concurrency and schedule are in Settings on that page."
+          title={
+            publishNotice === null
+              ? "Version published"
+              : `Published v${publishNotice.version}`
+          }
+          description="The task now runs this snapshot. Save any further draft edits separately."
           action={
-            <Button size="small" type="primary" onClick={() => requestNavigate(`/tasks/${dagId}`)}>
-              Open task
-            </Button>
+            <Space>
+              <Button
+                size="small"
+                type="primary"
+                disabled={publishedNoticeRow === null || triggering}
+                onClick={() => void runPublished(publishedNoticeRow)}
+              >
+                {publishNotice === null
+                  ? "Run now"
+                  : `Run v${publishNotice.version} now`}
+              </Button>
+              <Button size="small" onClick={() => requestNavigate(`/tasks/${dagId}`)}>
+                Open task
+              </Button>
+            </Space>
           }
         />
       ) : null}
@@ -723,7 +1047,7 @@ export function DesignView({ dagId }: { dagId: string }) {
             gap: 8,
             minHeight: 0,
             position: "relative",
-            overflow: "hidden",
+            overflow: "visible",
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -762,11 +1086,22 @@ export function DesignView({ dagId }: { dagId: string }) {
                       }),
                     );
                   }}
-                  onEdgesChange={onEdgesChange}
+                  onEdgesChange={(changes: EdgeChange[]) => {
+                    if (changes.some((change) => change.type === "remove")) pushHistory();
+                    onEdgesChange(changes);
+                  }}
                   onConnect={onConnect}
+                  onQuickAdd={quickAddOperator}
+                  onAutoLayout={layoutCanvas}
+                  onUndo={undo}
+                  onRedo={redo}
+                  onSaveDraft={() => void saveDraft()}
+                  onRegisterInsertPoint={registerInsertPoint}
+                  canUndo={past.length > 0}
+                  canRedo={future.length > 0}
+                  savingDraft={savingDraft}
                   onSelect={setSelectedId}
                   fitToken={fitToken}
-                  nodeFocus={nodeFocus}
                   hint={canvasHint}
                   readOnly={readOnly}
                 />
@@ -777,8 +1112,8 @@ export function DesignView({ dagId }: { dagId: string }) {
         <aside
           ref={sidebarRef}
           style={{
-            width: 320,
-            flex: "0 0 320px",
+            width: 360,
+            flex: "0 0 360px",
             position: "relative",
             zIndex: 1,
             background: "var(--surface)",
@@ -790,9 +1125,9 @@ export function DesignView({ dagId }: { dagId: string }) {
             minHeight: 0,
           }}
         >
-          {archivedView ? (
+          {viewingRow ? (
             <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
-              This archived version is read-only.
+              {`v${viewingRow.version} is read-only. Use Back to Draft in the banner to edit.`}
             </Typography.Paragraph>
           ) : null}
           {selected ? (
@@ -814,7 +1149,7 @@ export function DesignView({ dagId }: { dagId: string }) {
               onDelete={deleteSelected}
               onCopy={selected.data.operator === "start" ? undefined : copySelected}
               onTryRun={
-                archivedView || selected.data.operator === "start"
+                versionChoice !== CANVAS_VERSION || selected.data.operator === "start"
                   ? undefined
                   : () => void tryRunNode()
               }
@@ -824,7 +1159,7 @@ export function DesignView({ dagId }: { dagId: string }) {
             />
           ) : (
             <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
-              {archivedView
+              {viewingRow
                 ? "Select a node to view its configuration."
                 : "Select a node to edit its configuration. Add an operator from the row above the canvas."}
             </Typography.Paragraph>
@@ -839,6 +1174,58 @@ export function DesignView({ dagId }: { dagId: string }) {
           </div>
         </aside>
       </div>
+      <Drawer
+        title="Task settings"
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        width={480}
+        footer={
+          <div className="settings-drawer__footer">
+            <Button onClick={() => setSettingsOpen(false)}>Cancel</Button>
+            <Button type="primary" loading={savingSettings} onClick={() => void saveTaskSettings()}>
+              Save settings
+            </Button>
+          </div>
+        }
+      >
+        <div className="settings-drawer">
+          <label className="inspector-field">
+            <span className="inspector-label">Task name</span>
+            <Input value={taskName} onChange={(event) => setTaskName(event.target.value)} />
+          </label>
+          <label className="inspector-field">
+            <span className="inspector-label">Description</span>
+            <Input.TextArea
+              value={taskDescription}
+              autoSize={{ minRows: 2, maxRows: 5 }}
+              onChange={(event) => setTaskDescription(event.target.value)}
+            />
+          </label>
+          <label className="inspector-field">
+            <span className="inspector-label">Concurrency</span>
+            <InputNumber
+              min={1}
+              precision={0}
+              value={concurrency}
+              onChange={(value) => setConcurrency(typeof value === "number" ? value : 1)}
+              style={{ width: "100%" }}
+            />
+            <span className="inspector-hint">
+              Maximum simultaneous formal runs. Debug, dry runs, and single-node tests do not count.
+            </span>
+          </label>
+          {latestLive ? (
+            <ScheduleSettings taskId={dagId} published allowConfigure />
+          ) : (
+            <Alert
+              type="info"
+              showIcon
+              title="Schedule needs a published version"
+              description="Publish a version first, then the schedule becomes available here and on the task page."
+            />
+          )}
+        </div>
+      </Drawer>
     </div>
   );
 }
@@ -894,12 +1281,12 @@ function designDescription(
   if (loading) return "Loading the canvas.";
   if (failed && version === null) return "The canvas could not be loaded.";
   if (dirty) {
-    return "Unsaved edits. Debug, Dry run, and Try run use the current canvas, not a published version.";
+    return "Draft has unsaved edits. Test Draft and Dry Run use this canvas, not a published version.";
   }
   if (version === null) {
-    return "Nothing published yet. Debug and Dry run use the canvas. Publish before a formal run.";
+    return "Draft only. Publish a version before a formal run or a schedule.";
   }
-  return `Latest v${version}. Debug and Dry run follow the version menu. Settings and formal runs are on the task page.`;
+  return `Draft is saved. Latest published is v${version}. Pick a version above to view it read-only.`;
 }
 
 function signatureOf(definition: unknown): string {
