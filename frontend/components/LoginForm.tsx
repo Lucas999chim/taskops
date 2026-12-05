@@ -1,9 +1,15 @@
 "use client";
 
-import { App, Button, Card, Form, Input, Typography, type InputRef } from "antd";
+import { Loader2, LockKeyhole, ShieldCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+
+import { ThemeToggle } from "@/components/theme-toggle";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { apiFetch } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 const DENIAL_MESSAGES = new Map<string, string>([
   ["invalid credentials", "Username or password is incorrect"],
@@ -14,41 +20,37 @@ const DENIAL_MESSAGES = new Map<string, string>([
 const EMPTY_CREDENTIALS = "Enter a username and password";
 
 export function LoginForm() {
-  const { message } = App.useApp();
   const router = useRouter();
-  const usernameRef = useRef<InputRef>(null);
-  const passwordRef = useRef<InputRef>(null);
-  const focusField = useRef<"username" | "password" | null>(null);
+  const usernameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [usernameError, setUsernameError] = useState(false);
   const [passwordError, setPasswordError] = useState(false);
-  const [submitAttempt, setSubmitAttempt] = useState(0);
+  const [formError, setFormError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (submitAttempt === 0) return;
-    if (focusField.current === "username") usernameRef.current?.focus();
-    else if (focusField.current === "password") passwordRef.current?.focus();
-  }, [submitAttempt]);
-
-  async function onFinish(values: { username?: string; password?: string }) {
-    const username = values.username?.trim() ?? "";
-    const password = values.password ?? "";
-    const usernameMissing = username === "";
+  async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting) return;
+    const trimmed = username.trim();
+    const usernameMissing = trimmed === "";
     const passwordMissing = password === "";
     setUsernameError(usernameMissing);
     setPasswordError(passwordMissing);
+    setFormError(null);
     if (usernameMissing || passwordMissing) {
-      focusField.current = usernameMissing ? "username" : "password";
-      setSubmitAttempt((attempt) => attempt + 1);
-      message.error(EMPTY_CREDENTIALS);
+      setFormError(EMPTY_CREDENTIALS);
+      (usernameMissing ? usernameRef : passwordRef).current?.focus();
       return;
     }
+
     setSubmitting(true);
     try {
       const response = await apiFetch("/auth/login", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username: trimmed, password }),
       });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
@@ -56,85 +58,137 @@ export function LoginForm() {
           body && typeof body === "object" && "detail" in body && typeof body.detail === "string"
             ? body.detail
             : "Sign-in failed";
-        message.error(DENIAL_MESSAGES.get(detail) ?? detail);
+        setFormError(DENIAL_MESSAGES.get(detail) ?? detail);
         return;
       }
       router.push("/tasks");
       router.refresh();
     } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "Sign-in failed");
+      setFormError(cause instanceof Error ? cause.message : "Sign-in failed");
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "grid",
-        placeItems: "center",
-        padding: 24,
-        background: "#F9FAFB",
-      }}
-    >
-      <Card style={{ width: "min(420px, 100%)" }} styles={{ body: { padding: 28 } }}>
-        <Typography.Title level={3} style={{ marginTop: 0 }}>
-          Sign in
-        </Typography.Title>
-        <Typography.Paragraph type="secondary">
-          LDAP users must be on the login whitelist and are mapped by group to viewer, operator, developer, and admin. Unmapped groups cannot sign in. There is also one local break-glass admin.
-        </Typography.Paragraph>
-        <Form
-          layout="vertical"
-          requiredMark={false}
-          noValidate
-          onValuesChange={(changed: { username?: string; password?: string }) => {
-            if ("username" in changed) setUsernameError(false);
-            if ("password" in changed) setPasswordError(false);
-          }}
-          onFinish={(values) => void onFinish(values)}
-        >
-          <Form.Item
-            label="Username"
-            name="username"
-            validateStatus={usernameError ? "error" : undefined}
-            help={usernameError ? EMPTY_CREDENTIALS : undefined}
-          >
-            <Input
-              ref={usernameRef}
-              required
-              aria-required
-              aria-invalid={usernameError}
-              autoComplete="username"
-              placeholder="LDAP user or local admin"
-              onBlur={(event) => {
-                if (event.currentTarget.value.trim() === "") setUsernameError(true);
-              }}
-            />
-          </Form.Item>
-          <Form.Item
-            label="Password"
-            name="password"
-            validateStatus={passwordError ? "error" : undefined}
-            help={passwordError ? EMPTY_CREDENTIALS : undefined}
-          >
-            <Input.Password
-              ref={passwordRef}
-              required
-              aria-required
-              aria-invalid={passwordError}
-              autoComplete="current-password"
-              onBlur={(event) => {
-                if (event.currentTarget.value === "") setPasswordError(true);
-              }}
-            />
-          </Form.Item>
-          <Button type="primary" htmlType="submit" block loading={submitting}>
-            Sign in
-          </Button>
-        </Form>
-      </Card>
+    <div className="relative flex min-h-screen flex-col bg-background text-foreground">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(60rem_32rem_at_50%_-10%,color-mix(in_srgb,var(--primary)_10%,transparent),transparent)]"
+      />
+      <div className="absolute right-4 top-4 z-10">
+        <ThemeToggle />
+      </div>
+
+      <main className="relative flex flex-1 items-center justify-center px-4 py-12">
+        <div className="w-full max-w-[404px]">
+          <div className="mb-7 flex items-center gap-3">
+            <span className="grid size-10 place-items-center rounded-xl bg-primary text-xs font-bold tracking-tight text-primary-foreground shadow-sm">
+              TO
+            </span>
+            <div>
+              <div className="text-sm font-semibold leading-5 text-foreground">Orchestrator</div>
+              <div className="text-xs leading-4 text-fg-muted">Task control plane</div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-border bg-card p-6 shadow-[0_1px_2px_rgba(9,9,11,0.04),0_12px_32px_-16px_rgba(9,9,11,0.18)] sm:p-7">
+            <div className="mb-6">
+              <h1 className="text-xl font-semibold tracking-tight">Sign in</h1>
+              <p className="mt-1.5 text-sm leading-6 text-fg-muted">
+                Use your LDAP account. Access follows the role mapped to your group.
+              </p>
+            </div>
+
+            <form onSubmit={(event) => void onSubmit(event)} noValidate className="space-y-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="username">Username</Label>
+                <Input
+                  id="username"
+                  ref={usernameRef}
+                  required
+                  aria-required="true"
+                  aria-invalid={usernameError}
+                  aria-describedby={usernameError ? "username-error" : undefined}
+                  autoComplete="username"
+                  placeholder="LDAP user or local admin"
+                  value={username}
+                  onChange={(event) => {
+                    setUsername(event.target.value);
+                    setUsernameError(false);
+                    setFormError(null);
+                  }}
+                  onBlur={(event) => {
+                    if (event.currentTarget.value.trim() === "") setUsernameError(true);
+                  }}
+                  className={cn(usernameError && "border-destructive focus-visible:border-destructive")}
+                />
+                {usernameError ? (
+                  <p id="username-error" className="text-xs text-destructive">
+                    Enter a username
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="password">Password</Label>
+                <Input
+                  id="password"
+                  ref={passwordRef}
+                  type="password"
+                  required
+                  aria-required="true"
+                  aria-invalid={passwordError}
+                  aria-describedby={passwordError ? "password-error" : undefined}
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(event) => {
+                    setPassword(event.target.value);
+                    setPasswordError(false);
+                    setFormError(null);
+                  }}
+                  onBlur={(event) => {
+                    if (event.currentTarget.value === "") setPasswordError(true);
+                  }}
+                  className={cn(passwordError && "border-destructive focus-visible:border-destructive")}
+                />
+                {passwordError ? (
+                  <p id="password-error" className="text-xs text-destructive">
+                    Enter a password
+                  </p>
+                ) : null}
+              </div>
+
+              {formError ? (
+                <div
+                  role="alert"
+                  className="rounded-md border border-destructive/30 bg-destructive/8 px-3 py-2 text-sm text-destructive"
+                >
+                  {formError}
+                </div>
+              ) : null}
+
+              <Button type="submit" disabled={submitting} className="w-full">
+                {submitting ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+                Sign in
+              </Button>
+            </form>
+
+            <div className="mt-5 flex items-start gap-2 border-t border-border pt-4 text-xs leading-5 text-fg-muted">
+              <LockKeyhole className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                Unmapped LDAP groups cannot sign in. One local break-glass admin account remains
+                available.
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-5 flex items-center justify-center gap-1.5 text-[11px] text-fg-muted">
+            <ShieldCheck className="size-3.5" aria-hidden="true" />
+            <span>Session cookies are HttpOnly and expire after 12 hours.</span>
+          </div>
+        </div>
+      </main>
     </div>
   );
 }

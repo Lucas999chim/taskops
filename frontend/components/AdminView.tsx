@@ -663,7 +663,7 @@ function ServiceAccounts() {
       {revealed ? (
         <Typography.Paragraph
           style={{
-            background: "#EFF6FF",
+            background: "var(--accent-soft)",
             border: "1px solid #BFDBFE",
             borderRadius: 8,
             padding: 12,
@@ -787,8 +787,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       </Typography.Title>
       <div
         style={{
-          background: "#FFFFFF",
-          border: "1px solid #E5E7EB",
+          background: "var(--surface)",
+          border: "1px solid var(--border)",
           borderRadius: 8,
           overflow: "hidden",
         }}

@@ -7,11 +7,11 @@ import {
   backendBase,
   clearedSessionCookieOptions,
   clientIp,
+  forwardedBrowserHeaders,
   isSameOrigin,
   isStateChanging,
 } from "@/lib/bff";
 
-const FORWARDED_REQUEST_HEADERS = ["accept", "accept-language", "content-type"];
 const FORWARDED_RESPONSE_HEADERS = [
   "content-disposition",
   "content-length",
@@ -39,13 +39,9 @@ async function proxy(request: Request): Promise<NextResponse> {
   const url = new URL(request.url);
   // /api is a BFF prefix; the backend sees the path without it.
   const target = `${backendBase()}${url.pathname.slice(4)}${url.search}`;
-  const headers = new Headers();
+  const headers = forwardedBrowserHeaders(request);
   headers.set("authorization", `Bearer ${token}`);
   headers.set("x-real-ip", clientIp(request));
-  for (const name of FORWARDED_REQUEST_HEADERS) {
-    const value = request.headers.get(name);
-    if (value) headers.set(name, value);
-  }
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
   const upstream = await fetch(target, {
     method: request.method,

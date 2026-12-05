@@ -130,7 +130,7 @@ function CanvasInner({
       fitView
       proOptions={{ hideAttribution: false }}
     >
-      <Background gap={20} color="#E5E7EB" />
+      <Background gap={20} color="var(--border)" />
       <Controls showInteractive={false} />
       {hint ? (
         <Panel position="top-left">

@@ -44,7 +44,7 @@ export function IntegrationApiReference() {
   return (
     <main style={{ maxWidth: 880, margin: "0 auto", padding: "32px 20px 64px" }}>
       <h1 style={{ fontSize: 28, fontWeight: 600, margin: "0 0 8px" }}>Integration API</h1>
-      <p style={{ color: "#4B5563", marginTop: 0 }}>
+      <p style={{ color: "var(--fg-secondary)", marginTop: 0 }}>
         Operations an external system can call with a service account token.
       </p>
       {state.status === "loading" ? <p>Loading the Integration API reference.</p> : null}
@@ -54,8 +54,8 @@ export function IntegrationApiReference() {
             <section
               key={`${operation.method} ${operation.path}`}
               style={{
-                background: "#FFFFFF",
-                border: "1px solid #E5E7EB",
+                background: "var(--surface)",
+                border: "1px solid var(--border)",
                 borderRadius: 8,
                 padding: 16,
                 marginBottom: 12,
@@ -76,7 +76,7 @@ export function IntegrationApiReference() {
                   ))}
                 </ul>
               ) : (
-                <p style={{ margin: 0, color: "#6B7280" }}>No parameters.</p>
+                <p style={{ margin: 0, color: "var(--fg-muted)" }}>No parameters.</p>
               )}
             </section>
           ))

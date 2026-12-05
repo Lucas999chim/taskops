@@ -84,9 +84,9 @@ const editorTheme = EditorView.theme({
 const sidebarHostStyle = {
   height: 200,
   overflow: "hidden",
-  border: "1px solid #E5E7EB",
+  border: "1px solid var(--border)",
   borderRadius: 6,
-  background: "#FFFFFF",
+  background: "var(--surface)",
 } as const;
 
 const overlayHostStyle = { flex: 1, minHeight: 0, overflow: "hidden" } as const;
@@ -122,7 +122,7 @@ const resizeHandleStyle = {
   cursor: "nwse-resize",
   touchAction: "none",
   background:
-    "linear-gradient(135deg, transparent 0 42%, #4B5563 42% 54%, transparent 54% 64%, #4B5563 64% 76%, transparent 76%)",
+    "linear-gradient(135deg, transparent 0 42%, var(--fg-secondary) 42% 54%, transparent 54% 64%, var(--fg-secondary) 64% 76%, transparent 76%)",
 } as const;
 
 function viewportSize(): ViewportSize {
@@ -175,8 +175,8 @@ function dialogStyle(frame: DialogFrame) {
     width: frame.width,
     height: frame.height,
     boxSizing: "border-box" as const,
-    background: "#FFFFFF",
-    border: "1px solid #E5E7EB",
+    background: "var(--surface)",
+    border: "1px solid var(--border)",
     borderRadius: 6,
     padding: 16,
     display: "flex" as const,
@@ -186,13 +186,13 @@ function dialogStyle(frame: DialogFrame) {
 }
 
 const controlButtonStyle = {
-  border: "1px solid #E5E7EB",
-  background: "#FFFFFF",
+  border: "1px solid var(--border)",
+  background: "var(--surface)",
   borderRadius: 6,
   padding: "2px 8px",
   fontSize: 12,
   lineHeight: "20px",
-  color: "#111827",
+  color: "var(--foreground)",
   cursor: "pointer",
 } as const;
 
@@ -448,7 +448,7 @@ export function SourceEditor({
       onClick={() => reveal(hint.line)}
       style={{
         textAlign: "left",
-        background: "#FEF2F2",
+        background: "var(--tone-failed-bg)",
         color: "#991B1B",
         border: "1px solid #FECACA",
         borderRadius: 6,
@@ -465,7 +465,7 @@ export function SourceEditor({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>{fieldLabel(field)}</span>
+        <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>{fieldLabel(field)}</span>
         <button type="button" aria-label="Expand" onClick={openDialog} style={controlButtonStyle}>
           Expand
         </button>
