@@ -223,12 +223,13 @@ def test_global_cap_spans_runs_and_counter_never_leaks(client, node_env):
         assert counter.running_nodes == 0
 
 
-def test_fail_fast_cancels_running_siblings(client, node_env):
+def test_fail_fast_cancels_running_siblings(client, node_env, tmp_path):
     node_env(
         NODE_MAX_PARALLEL_PER_RUN="2",
         WORKER_NODE_SLOTS="2",
         NODE_MAX_PARALLEL_GLOBAL="4",
     )
+    started = tmp_path / "slow.started"
     definition = {
         "nodes": [
             {"id": "start", "display_name": "start", "operator": "start", "config": {}},
@@ -236,13 +237,14 @@ def test_fail_fast_cancels_running_siblings(client, node_env):
                 "id": "fail",
                 "display_name": "fail",
                 "operator": "bash",
-                "config": {"command": "exit 3"},
+                # Delay the failure so the slow sibling is already running.
+                "config": {"command": "sleep 1; exit 3"},
             },
             {
                 "id": "slow",
                 "display_name": "slow",
                 "operator": "bash",
-                "config": {"command": "sleep 30"},
+                "config": {"command": f"touch {started}; sleep 30"},
             },
             {
                 "id": "after",
@@ -260,9 +262,7 @@ def test_fail_fast_cancels_running_siblings(client, node_env):
     dag_id = _version(client, "phase4-fail-fast", definition)
     run_id = _trigger(client, dag_id)
     thread, errors = _run_in_thread(poll_once)
-    assert _wait_until(
-        lambda: _attempt_status(client, run_id, "slow") == "running", timeout=10
-    )
+    assert _wait_until(lambda: started.exists(), timeout=10), "slow sibling never started"
     observed = time.monotonic()
     assert _wait_until(
         lambda: client.get(f"/runs/{run_id}").json()["status"] == "failed",
