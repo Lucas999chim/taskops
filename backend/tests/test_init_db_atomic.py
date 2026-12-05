@@ -28,6 +28,13 @@ _DROPPED_COLUMNS = (
     ("auth_sessions", "expires_at"),
     ("auth_sessions", "last_used_at"),
     ("attempts", "read_only"),
+    ("attempts", "lease_owner"),
+    ("attempts", "lease_expires_at"),
+    ("attempts", "heartbeat_at"),
+    ("attempts", "retry_index"),
+    ("attempts", "selected_edge"),
+    ("attempts", "failure_cause"),
+    ("attempts", "cancel_requested_at"),
     ("dag_versions", "published"),
     ("dag_versions", "archived"),
     ("runs", "debug"),
@@ -38,6 +45,9 @@ _DROPPED_COLUMNS = (
     ("runs", "heartbeat_at"),
     ("runs", "requeue_count"),
     ("runs", "inputs"),
+    ("runs", "node_mode"),
+    ("runs", "node_max_parallel"),
+    ("runs", "last_progress_at"),
     ("dags", "schedule_enabled"),
     ("dags", "schedule_cron"),
     ("dags", "schedule_daily_time"),
@@ -58,6 +68,11 @@ _DROPPED_COLUMNS = (
 _DROPPED_INDEXES = (
     "ix_auth_sessions_expires_at",
     "ix_auth_sessions_last_used_at",
+    "ix_attempts_ready",
+    "ix_attempts_lease",
+    "ix_attempts_owner",
+    "ix_runs_node_mode",
+    "ix_connection_slots_run_state",
 )
 
 # Older PostgreSQL schema with no foreign keys on connection_slots. The orphan
@@ -200,6 +215,10 @@ def _create_legacy_schema(url: str) -> None:
             Base.metadata.create_all(bind=connection)
             # A leaf table so create_all has something to recreate on startup.
             connection.execute(text("DROP TABLE run_input_files"))
+            # Phase 2 tables must be absent so the legacy start proves they are
+            # created by init_db.
+            connection.execute(text("DROP TABLE IF EXISTS run_node_deps"))
+            connection.execute(text("DROP TABLE IF EXISTS runtime_counters"))
             for index in _DROPPED_INDEXES:
                 connection.execute(text(f"DROP INDEX IF EXISTS {index}"))
             for table, column in _DROPPED_COLUMNS:
@@ -289,6 +308,41 @@ def test_failed_migration_rolls_back_create_all(database, monkeypatch):
     assert _schema_columns(legacy_url) == fresh
 
 
+def test_failed_node_migration_rolls_back_its_columns_and_tables(database, monkeypatch):
+    """A failure inside the Phase 2 migration leaves no partial node schema."""
+    import app.database as database_module
+    from app.database import init_db, reset_engine
+
+    _, make_url = database
+    legacy_url = make_url()
+    _create_legacy_schema(legacy_url)
+    _activate(monkeypatch, legacy_url)
+    before = _schema_columns(legacy_url)
+
+    original = database_module._ensure_node_level_concurrency
+
+    def flaky_migration(connection):
+        original(connection)
+        raise RuntimeError("injected node migration failure")
+
+    monkeypatch.setattr(database_module, "_ensure_node_level_concurrency", flaky_migration)
+
+    with pytest.raises(RuntimeError, match="injected node migration failure"):
+        init_db()
+
+    reset_engine()
+    after_failure = _schema_columns(legacy_url)
+    assert after_failure == before
+    assert "lease_owner" not in after_failure["attempts"]
+    assert "node_mode" not in after_failure["runs"]
+    assert {"run_node_deps", "runtime_counters"}.isdisjoint(after_failure)
+
+    monkeypatch.setattr(database_module, "_ensure_node_level_concurrency", original)
+    _activate(monkeypatch, legacy_url)
+    init_db()
+    assert _schema_columns(legacy_url) == _fresh_schema(make_url, monkeypatch)
+
+
 def test_postgres_orphan_rows_abort_without_partial_schema(postgres_database, monkeypatch):
     from app.database import init_db, reset_engine
 
@@ -333,3 +387,15 @@ def test_postgres_orphan_rows_abort_without_partial_schema(postgres_database, mo
     assert "single_run" not in migrated["dags"]
     assert {"expires_at", "last_used_at"} <= migrated["auth_sessions"]
     assert "read_only" in migrated["attempts"]
+    assert {"lease_owner", "retry_index", "selected_edge"} <= migrated["attempts"]
+    assert {"node_mode", "node_max_parallel", "last_progress_at"} <= migrated["runs"]
+    assert {"run_node_deps", "runtime_counters"} <= set(migrated)
+
+    engine = create_engine(legacy_url)
+    try:
+        with engine.connect() as connection:
+            assert connection.execute(
+                text("SELECT id, running_nodes FROM runtime_counters")
+            ).all() == [(1, 0)]
+    finally:
+        engine.dispose()

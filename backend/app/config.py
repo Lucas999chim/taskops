@@ -10,7 +10,7 @@ import os
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +49,22 @@ class Settings(BaseSettings):
     credential_key: str = ""
     operator_timeout_seconds: float = 60
     operator_timeout_max_seconds: float = Field(default=3600, gt=0)
+    # Node-level concurrency rollout flag. 0 keeps the sequential executor
+    # exactly as it is. 1 makes new formal/scheduled runs snapshot node_mode=1;
+    # Phase 2 only writes the schema and readiness foundation, so workers keep
+    # using the sequential path until Phase 3 lands.
+    node_level_concurrency: int = Field(default=0, ge=0, le=1)
+    node_max_parallel_per_run: int = Field(default=4, ge=1, le=64)
+    worker_node_slots: int = Field(default=4, ge=1, le=64)
+    node_max_parallel_global: int = Field(default=16, ge=1, le=1024)
+    node_lease_ttl_seconds: int = Field(default=60, ge=5, le=3600)
+    node_heartbeat_interval_seconds: int = Field(default=5, ge=1, le=300)
+    node_cancel_poll_ms: int = Field(default=200, ge=50, le=2000)
+    cancel_kill_grace_seconds: int = Field(default=2, ge=0, le=60)
+    timeout_kill_grace_seconds: int = Field(default=5, ge=0, le=60)
+    node_default_timeout_seconds: int = Field(default=0, ge=0, le=86400)
+    node_default_max_retries: int = Field(default=0, ge=0, le=5)
+    node_run_stall_seconds: int = Field(default=300, ge=30, le=86400)
     operator_rlimit_as_bytes: int = Field(default=1073741824, gt=0)
     operator_rlimit_nofile: int = Field(default=256, gt=0)
     operator_rlimit_fsize_bytes: int = Field(default=33554432, gt=0)
@@ -85,6 +101,27 @@ class Settings(BaseSettings):
     ldap_group_attribute: str = "memberOf"
     ldap_bind_dn: str = ""
     ldap_bind_password: str = ""
+
+    @model_validator(mode="after")
+    def validate_node_concurrency(self) -> "Settings":
+        """Reject combinations the node executor cannot honour.
+
+        Values outside their individual ranges are already rejected by
+        ``Field``. These two cross-field checks are the ADR's startup rules.
+        """
+        if self.node_heartbeat_interval_seconds >= self.node_lease_ttl_seconds:
+            raise ValueError(
+                "NODE_HEARTBEAT_INTERVAL_SECONDS must be less than NODE_LEASE_TTL_SECONDS"
+            )
+        if self.node_max_parallel_per_run > self.node_max_parallel_global:
+            raise ValueError(
+                "NODE_MAX_PARALLEL_PER_RUN must not exceed NODE_MAX_PARALLEL_GLOBAL"
+            )
+        return self
+
+    @property
+    def node_level_concurrency_enabled(self) -> bool:
+        return self.node_level_concurrency == 1
 
     def cors_origin_list(self) -> list[str]:
         return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
