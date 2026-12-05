@@ -3,11 +3,41 @@
 import { parseLogLines, type LogLevel } from "@/lib/logLines";
 import { theme } from "antd";
 
-export function AttemptLog({ text }: { text: string }) {
+type LogPalette = { timestamp: string; message: string; chip: (level: LogLevel) => { color: string; background: string; border: string } };
+
+const TERMINAL_PALETTE: LogPalette = {
+  timestamp: "#64748b",
+  message: "#e5e7eb",
+  chip: (level) => {
+    switch (level) {
+      case "DEBUG":
+        return { color: "#94a3b8", background: "rgba(148, 163, 184, 0.12)", border: "rgba(148, 163, 184, 0.35)" };
+      case "INFO":
+        return { color: "#7dd3fc", background: "rgba(56, 189, 248, 0.12)", border: "rgba(56, 189, 248, 0.35)" };
+      case "WARN":
+        return { color: "#fcd34d", background: "rgba(251, 191, 36, 0.12)", border: "rgba(251, 191, 36, 0.4)" };
+      case "ERROR":
+        return { color: "#fca5a5", background: "rgba(248, 113, 113, 0.14)", border: "rgba(248, 113, 113, 0.42)" };
+      default: {
+        const unexpected: never = level;
+        return unexpected;
+      }
+    }
+  },
+};
+
+export function AttemptLog({ text, terminal = false }: { text: string; terminal?: boolean }) {
   const { token } = theme.useToken();
   const rows = parseLogLines(text);
+  const palette: LogPalette = terminal
+    ? TERMINAL_PALETTE
+    : {
+        timestamp: token.colorTextTertiary,
+        message: token.colorText,
+        chip: (level) => antdChip(level, token),
+      };
   return (
-    <div style={{ minWidth: "max-content" }}>
+    <div className="attempt-log" data-variant={terminal ? "terminal" : "default"} style={{ minWidth: "max-content" }}>
       {rows.map((row) => (
         <div
           key={row.key}
@@ -23,17 +53,17 @@ export function AttemptLog({ text }: { text: string }) {
         >
           <span
             style={{
-              color: token.colorTextTertiary,
+              color: palette.timestamp,
               fontFamily: token.fontFamilyCode,
               whiteSpace: "pre",
             }}
           >
             {row.timestamp ?? ""}
           </span>
-          <LevelChip level={row.level} />
+          <LevelChip level={row.level} paint={palette.chip(row.level)} fontFamily={token.fontFamily} />
           <span
             style={{
-              color: token.colorText,
+              color: palette.message,
               fontFamily: token.fontFamilyCode,
               whiteSpace: "pre",
             }}
@@ -46,9 +76,15 @@ export function AttemptLog({ text }: { text: string }) {
   );
 }
 
-function LevelChip({ level }: { level: LogLevel }) {
-  const { token } = theme.useToken();
-  const paint = levelPaint(level, token);
+function LevelChip({
+  level,
+  paint,
+  fontFamily,
+}: {
+  level: LogLevel;
+  paint: { color: string; background: string; border: string };
+  fontFamily: string;
+}) {
   return (
     <span
       style={{
@@ -56,7 +92,7 @@ function LevelChip({ level }: { level: LogLevel }) {
         boxSizing: "border-box",
         width: 56,
         textAlign: "center",
-        fontFamily: token.fontFamily,
+        fontFamily,
         fontSize: 11,
         fontWeight: 600,
         lineHeight: "18px",
@@ -73,7 +109,7 @@ function LevelChip({ level }: { level: LogLevel }) {
 
 type ThemeToken = ReturnType<typeof theme.useToken>["token"];
 
-function levelPaint(level: LogLevel, token: ThemeToken): { color: string; background: string; border: string } {
+function antdChip(level: LogLevel, token: ThemeToken): { color: string; background: string; border: string } {
   switch (level) {
     case "DEBUG":
       return {

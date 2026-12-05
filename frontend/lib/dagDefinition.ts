@@ -50,6 +50,8 @@ export type OperatorConfig = {
   host?: string;
   seconds?: number;
   timeout_seconds?: number;
+  /** Automatic retries after a transient failure, 0-5. */
+  max_retries?: number;
   env?: Record<string, string>;
   left_node?: string;
   left_field?: string;
@@ -660,6 +662,9 @@ function compactConfig(operator: NodeOperator, config: OperatorConfig): Operator
   }
   if (config.timeout_seconds !== undefined && Number.isFinite(config.timeout_seconds)) {
     next.timeout_seconds = config.timeout_seconds;
+  }
+  if (typeof config.max_retries === "number" && Number.isFinite(config.max_retries)) {
+    next.max_retries = Math.max(0, Math.min(5, Math.trunc(config.max_retries)));
   }
   if ((operator === "bash" || operator === "python") && config.env && Object.keys(config.env).length > 0) {
     next.env = config.env;

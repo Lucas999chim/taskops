@@ -59,12 +59,16 @@ export function RunSnapshotDiagram({
   selectedNodeId,
   onSelectNode,
   onOpenAttempts,
+  className,
+  fitToken = 0,
 }: {
   definition: unknown;
   attempts: AttemptRef[];
   selectedNodeId: string | null;
   onSelectNode: (nodeId: string) => void;
   onOpenAttempts: (nodeId: string) => void;
+  className?: string;
+  fitToken?: number;
 }) {
   const flow = useMemo(
     () => snapshotFlow(definition, attempts, selectedNodeId),
@@ -78,8 +82,9 @@ export function RunSnapshotDiagram({
   return (
     <ReactFlowProvider>
       <SnapshotAttemptsContext.Provider value={onOpenAttempts}>
-        <div className="run-snapshot">
+        <div className={`run-snapshot${className ? ` ${className}` : ""}`}>
           <ReactFlow
+            key={fitToken}
             nodes={flow.nodes}
             edges={flow.edges}
             nodeTypes={nodeTypes}

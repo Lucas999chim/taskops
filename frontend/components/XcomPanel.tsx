@@ -2,6 +2,7 @@
 
 import { apiFetch } from "@/lib/api";
 import { App, Button, Typography, theme } from "antd";
+import { Check } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 const PREVIEW_CHARS = 2048;
@@ -35,6 +36,7 @@ export function XcomPanel({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [copied, setCopied] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -81,10 +83,11 @@ export function XcomPanel({
   const selected = attempts?.find((row) => row.attemptId === attemptId) ?? null;
   const notice = attempts === null ? null : noticeFor(selected?.xcom ?? null, attempts);
 
-  async function copyText(text: string) {
+  async function copyText(text: string, key: string) {
     try {
       await navigator.clipboard.writeText(text);
-      message.success("Copied");
+      setCopied(key);
+      window.setTimeout(() => setCopied((current) => (current === key ? null : current)), 1600);
     } catch {
       message.error("Copy failed");
     }
@@ -108,8 +111,9 @@ export function XcomPanel({
         : noticeBody(notice, selected, {
             expanded,
             token,
+            copied,
             onToggle: (key) => setExpanded((current) => ({ ...current, [key]: !current[key] })),
-            onCopy: (text) => void copyText(text),
+            onCopy: (text, key) => void copyText(text, key),
           })}
     </section>
   );
@@ -121,8 +125,9 @@ function noticeBody(
   actions: {
     expanded: Record<string, boolean>;
     token: ReturnType<typeof theme.useToken>["token"];
+    copied: string | null;
     onToggle: (key: string) => void;
-    onCopy: (text: string) => void;
+    onCopy: (text: string, key: string) => void;
   },
 ): ReactNode {
   switch (notice) {
@@ -148,6 +153,7 @@ function noticeBody(
           values={selected.xcom.values}
           expanded={actions.expanded}
           token={actions.token}
+          copied={actions.copied}
           onToggle={actions.onToggle}
           onCopy={actions.onCopy}
         />
@@ -165,40 +171,50 @@ function XcomValues({
   values,
   expanded,
   token,
+  copied,
   onToggle,
   onCopy,
 }: {
   values: Record<string, unknown>;
   expanded: Record<string, boolean>;
   token: ReturnType<typeof theme.useToken>["token"];
+  copied: string | null;
   onToggle: (key: string) => void;
-  onCopy: (text: string) => void;
+  onCopy: (text: string, key: string) => void;
 }) {
   const keys = Object.keys(values);
   return (
     <div style={{ marginTop: 8 }}>
-      <Button size="small" type="link" style={{ paddingInline: 0 }} onClick={() => onCopy(JSON.stringify(values))}>
-        Copy all
+      <Button
+        size="small"
+        type="link"
+        style={{ paddingInline: 0 }}
+        onClick={() => onCopy(JSON.stringify(values), "all")}
+      >
+        {copied === "all" ? <Check aria-hidden="true" /> : null}
+        {copied === "all" ? "Copied" : "Copy all"}
       </Button>
       {keys.map((key) => {
         const full = JSON.stringify(values[key], null, 2) ?? "null";
         const preview = previewOf(full);
         const open = expanded[key] === true;
         const shown = open ? full : preview.text;
+        const copyKey = `value:${key}`;
         return (
           <div key={key} style={{ marginTop: 8 }}>
             <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
               <Typography.Text code>{key}</Typography.Text>
-              <Button size="small" type="link" style={{ paddingInline: 0 }} onClick={() => onCopy(key)}>
+              <Button size="small" type="link" style={{ paddingInline: 0 }} onClick={() => onCopy(key, `key:${key}`)}>
                 Copy key
               </Button>
               <Button
                 size="small"
                 type="link"
                 style={{ paddingInline: 0 }}
-                onClick={() => onCopy(JSON.stringify(values[key]) ?? "null")}
+                onClick={() => onCopy(JSON.stringify(values[key]) ?? "null", copyKey)}
               >
-                Copy value
+                {copied === copyKey ? <Check aria-hidden="true" /> : null}
+                {copied === copyKey ? "Copied" : "Copy value"}
               </Button>
               {preview.truncated ? (
                 <Button size="small" type="link" style={{ paddingInline: 0 }} onClick={() => onToggle(key)}>
