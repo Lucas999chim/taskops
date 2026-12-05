@@ -16,7 +16,7 @@ from typing import TypeVar
 import paramiko
 
 from app.services.connection_extra import SshOptions
-from app.services.operators.process_group import kept_env
+from app.services.operators.process_group import kept_env, operator_new_session
 from app.services.sftp_session import RemoteEntry, SftpError
 
 _CHUNK = 32 * 1024
@@ -40,7 +40,7 @@ class _Jump(paramiko.ProxyCommand):
             stderr=subprocess.DEVNULL,
             env=env,
             bufsize=0,
-            start_new_session=True,
+            start_new_session=operator_new_session(),
         )
         self.timeout = None
 
@@ -55,7 +55,7 @@ class HostSftp:
         jump: _Jump | None,
         cleanup: Callable[[], None] | None,
         cancel: object | None,
-        deadline: float,
+        deadline: float | None,
     ) -> None:
         self.host_name = host_name
         self._client = client
@@ -174,7 +174,10 @@ class HostSftp:
         self._guard()
         channel = self._sftp.get_channel()
         if channel is not None:
-            channel.settimeout(max(0.01, self._deadline - time.monotonic()))
+            if self._deadline is None:
+                channel.settimeout(None)
+            else:
+                channel.settimeout(max(0.01, self._deadline - time.monotonic()))
         try:
             return fn()
         except socket.timeout:
@@ -192,7 +195,7 @@ class HostSftp:
         cancel = self._cancel
         if cancel is not None and bool(getattr(cancel, "cancelled", False)):
             raise SftpError("cancelled")
-        if time.monotonic() >= self._deadline:
+        if self._deadline is not None and time.monotonic() >= self._deadline:
             raise SftpError("timeout")
 
     def _allow_cleanup(self) -> None:
@@ -224,14 +227,15 @@ def open_host_sftp(
     password: str | None,
     options: SshOptions,
     cancel: object | None,
-    timeout_seconds: float,
+    timeout_seconds: float | None,
 ) -> HostSftp:
     if cancel is not None and bool(getattr(cancel, "cancelled", False)):
         raise SftpError("cancelled")
-    deadline = time.monotonic() + timeout_seconds
-    connect_cap = timeout_seconds
+    deadline = None if not timeout_seconds else time.monotonic() + timeout_seconds
+    connect_cap: float | None = timeout_seconds if timeout_seconds else None
     if options.connect_timeout is not None:
-        connect_cap = min(connect_cap, float(options.connect_timeout))
+        limit = float(options.connect_timeout)
+        connect_cap = limit if connect_cap is None else min(connect_cap, limit)
     pkey = _load_key(private_key)
     jump: _Jump | None = None
     cleanup: Callable[[], None] | None = None
@@ -300,7 +304,7 @@ def _open_jump(
     private_key: str | None,
     password: str | None,
     options: SshOptions,
-    connect_cap: float,
+    connect_cap: float | None,
 ) -> tuple[_Jump, Callable[[], None]]:
     assert options.proxy_jump is not None
     directory = Path(tempfile.mkdtemp(prefix="to-sftp-"))
@@ -372,7 +376,7 @@ def _jump_argv(
     verify_host_key: bool,
     known_hosts: Path,
     key_path: Path | None,
-    connect_cap: float,
+    connect_cap: float | None,
 ) -> list[str]:
     host_key_mode = "accept-new" if verify_host_key else "no"
     host_key_file = str(known_hosts) if verify_host_key else "/dev/null"
@@ -390,9 +394,9 @@ def _jump_argv(
         "GlobalKnownHostsFile=/dev/null",
         "-o",
         "LogLevel=ERROR",
-        "-o",
-        f"ConnectTimeout={max(1, int(connect_cap))}",
     ]
+    if connect_cap is not None:
+        argv.extend(["-o", f"ConnectTimeout={max(1, int(connect_cap))}"])
     if key_path is not None:
         argv.extend(["-i", str(key_path), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes"])
     else:

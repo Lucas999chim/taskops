@@ -365,7 +365,12 @@ def _open_oracle(
     return oracledb.connect(**kwargs)
 
 
-def apply_statement_timeout(connection: object, cursor: object, timeout_seconds: float) -> bool:
+def apply_statement_timeout(
+    connection: object, cursor: object, timeout_seconds: float | None
+) -> bool:
+    if timeout_seconds is None:
+        # Unbounded mode: leave the driver's own default in place.
+        return False
     milliseconds = int(timeout_seconds * 1000)
     if milliseconds < 1:
         milliseconds = 1

@@ -47,8 +47,11 @@ class Settings(BaseSettings):
     # Fernet key. Empty means the process creates backend/data/credential.key.
     # Operators never read this value.
     credential_key: str = ""
-    operator_timeout_seconds: float = 60
-    operator_timeout_max_seconds: float = Field(default=3600, gt=0)
+    # Legacy fallback deadline in all modes. 0 means no deadline: an operator
+    # runs until it finishes or its node sets ``config.timeout_seconds``.
+    operator_timeout_seconds: float = 0
+    # Upper clamp for any non-zero node/default/legacy deadline.
+    operator_timeout_max_seconds: float = Field(default=86400, gt=0, le=86400)
     # Node-level concurrency rollout flag. 0 keeps the sequential executor
     # exactly as it is. 1 makes new formal/scheduled runs snapshot node_mode=1;
     # Phase 2 only writes the schema and readiness foundation, so workers keep

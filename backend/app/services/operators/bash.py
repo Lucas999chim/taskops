@@ -16,6 +16,7 @@ from app.services.operators.log_text import failed_message, running_message, sta
 from app.services.operators.process_group import (
     Budget,
     kept_env,
+    operator_new_session,
     outcome_from_exit,
     rlimit_preexec,
     string_env,
@@ -30,7 +31,7 @@ def run_bash(
     command: str,
     log_path: Path,
     cancel: CancelWatch,
-    timeout_seconds: float,
+    timeout_seconds: float | None,
     cwd: str,
     extra_env: dict[str, str] | None = None,
     shown: str | None = None,
@@ -49,7 +50,7 @@ def run_bash(
             stderr=subprocess.STDOUT,
             cwd=cwd,
             env=kept_env(extra_env),
-            start_new_session=True,
+            start_new_session=operator_new_session(),
             preexec_fn=rlimit_preexec(budget),
         )
         cancel.bind_process_group(process.pid)

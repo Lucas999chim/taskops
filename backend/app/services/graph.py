@@ -83,6 +83,34 @@ def isolate_operator_node(definition: object, node_id: str) -> dict:
     raise TryNodeMissing(node_id)
 
 
+def control_timeout_error(definition: object) -> str | None:
+    """Refuse ``timeout_seconds`` on a control node.
+
+    ``start`` and ``branch`` are evaluated inline and have no execution time to
+    bound. A deadline there would be silently ignored, so validation rejects it
+    instead. An executable node keeps its per-node opt-in deadline.
+    """
+    if not isinstance(definition, dict):
+        return None
+    raw_nodes = definition.get("nodes")
+    if not isinstance(raw_nodes, list):
+        return None
+    for node in raw_nodes:
+        if not isinstance(node, dict):
+            continue
+        if node.get("operator") not in (START_OPERATOR, BRANCH_OPERATOR):
+            continue
+        config = node.get("config")
+        if not isinstance(config, dict) or "timeout_seconds" not in config:
+            continue
+        if config.get("timeout_seconds") is None:
+            continue
+        node_id = node.get("id")
+        label = node_id if isinstance(node_id, str) and node_id else "node"
+        return f"{label}: control nodes do not support timeout_seconds"
+    return None
+
+
 def branch_edge_error(definition: object) -> str | None:
     """Refuse a branch node whose outgoing labels are not exactly true and false."""
     if not isinstance(definition, dict):
@@ -183,3 +211,57 @@ def start_node_id(definition: object) -> str | None:
         ):
             return node["id"]
     return None
+
+
+def node_map(definition: object) -> dict[str, dict]:
+    """Node id -> node object for a well-formed definition; empty otherwise."""
+    if not isinstance(definition, dict):
+        return {}
+    raw = definition.get("nodes", [])
+    if not isinstance(raw, list):
+        return {}
+    nodes: dict[str, dict] = {}
+    for node in raw:
+        if isinstance(node, dict) and isinstance(node.get("id"), str):
+            nodes[node["id"]] = node
+    return nodes
+
+
+def operator_map(definition: object) -> dict[str, str]:
+    """Node id -> operator id. Missing or non-string operators map to ``""``."""
+    return {
+        node_id: operator if isinstance(operator := node.get("operator"), str) else ""
+        for node_id, node in node_map(definition).items()
+    }
+
+
+def direct_parents(definition: object, node_id: str) -> set[str]:
+    """Direct source nodes of every edge that targets ``node_id``."""
+    if not isinstance(definition, dict):
+        return set()
+    raw = definition.get("edges", [])
+    if not isinstance(raw, list):
+        return set()
+    parents: set[str] = set()
+    for edge in raw:
+        if (
+            isinstance(edge, dict)
+            and edge.get("target") == node_id
+            and isinstance(edge.get("source"), str)
+        ):
+            parents.add(edge["source"])
+    return parents
+
+
+def outgoing_labels(definition: object, node_id: str) -> list[object]:
+    """Labels of every outgoing edge of ``node_id``, in definition order."""
+    if not isinstance(definition, dict):
+        return []
+    raw = definition.get("edges", [])
+    if not isinstance(raw, list):
+        return []
+    labels: list[object] = []
+    for edge in raw:
+        if isinstance(edge, dict) and edge.get("source") == node_id:
+            labels.append(edge.get("label"))
+    return labels

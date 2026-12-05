@@ -26,7 +26,8 @@ class AttemptCtx:
     visible: dict
     log_path: Path
     cancel: CancelWatch
-    timeout_seconds: float
+    # None means no deadline. Node mode lets the slot own the only clock.
+    timeout_seconds: float | None
     run_dir: Path
     parents: set[str]
     typed: dict[str, dict[str, object]]

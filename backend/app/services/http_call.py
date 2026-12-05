@@ -90,7 +90,7 @@ class HttpCall:
         url: str,
         headers: tuple[tuple[str, str], ...],
         body: BinaryIO | None,
-        timeout_seconds: float,
+        timeout_seconds: float | None,
         sink: BinaryIO,
         cancel: _Cancel,
     ) -> HttpExchange:

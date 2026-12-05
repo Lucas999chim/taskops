@@ -155,7 +155,13 @@ def test_unpublished_snapshot_blocks_delete(client):
     """A debug snapshot is unpublished and not archived, so it still blocks delete."""
     host = _host(client)
     dag_id = _dag(client, "debug-me")
-    debugged = client.post(f"/dags/{dag_id}/debug", json={"definition": _ssh("edge")})
+    # Phase 3 removes the default operator deadline. A debug run must still be
+    # short-lived, so reference the host from a local bash node instead of
+    # opening an ssh connection to the documentation address (192.0.2.10).
+    debugged = client.post(
+        f"/dags/{dag_id}/debug",
+        json={"definition": _graph("bash", {"command": "true", "host": host["id"]})},
+    )
     assert debugged.status_code == 201, debugged.text
 
     refused = client.delete(f"/hosts/{host['id']}")

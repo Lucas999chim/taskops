@@ -44,6 +44,7 @@ from app.services.connection_gate import connection_waits
 from app.services.execution import execute_claimed_run
 from app.services.graph import (
     branch_edge_error,
+    control_timeout_error,
     display_name_error,
     is_empty_graph,
     isolate_operator_node,
@@ -130,6 +131,7 @@ def debug_dag(
         raise EmptyGraph()
     if definition is not None:
         _require_branch_edges(definition)
+        _require_control_timeouts(definition)
         _require_display_names(definition)
         _require_input_schema(definition)
     with immediate_transaction() as tx:
@@ -170,6 +172,7 @@ def dry_run_dag(
         raise EmptyGraph()
     if definition is not None:
         _require_branch_edges(definition)
+        _require_control_timeouts(definition)
         _require_display_names(definition)
         _require_input_schema(definition)
     with immediate_transaction() as tx:
@@ -235,6 +238,13 @@ def try_run_node(
 
 def _require_branch_edges(definition: object) -> None:
     problem = branch_edge_error(definition)
+    if problem:
+        raise BranchGraphError(problem)
+
+
+def _require_control_timeouts(definition: object) -> None:
+    """Control nodes are inline and cannot carry a deadline."""
+    problem = control_timeout_error(definition)
     if problem:
         raise BranchGraphError(problem)
 
@@ -352,6 +362,7 @@ def _trigger_locked(
     if dag is None:
         raise DagNotFound(dag_id)
     version = resolve_run_version(session, dag.id, dag_version_id, published_only=True)
+    _require_control_timeouts(version.definition)
     if is_empty_graph(version.definition):
         if dag_version_id is None:
             raise DagVersionMissing(dag_id)

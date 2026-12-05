@@ -7,6 +7,7 @@ group, not only the direct child.
 from __future__ import annotations
 
 import enum
+import ctypes
 import math
 import os
 import resource
@@ -27,20 +28,46 @@ from app.services.operators.types import OperatorOutcome
 KEPT_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TZ", "USER")
 _LIMIT_SIGNALS = frozenset({signal.SIGXCPU, signal.SIGXFSZ, signal.SIGKILL})
 
+# Loaded once before any fork. Calling ctypes.CDLL inside ``preexec_fn`` would
+# run the dynamic loader in a forked child of a multithreaded process.
+try:
+    import ctypes
+
+    _LIBC: object | None = ctypes.CDLL(None, use_errno=True)
+except (ImportError, OSError):
+    ctypes = None  # type: ignore[assignment]
+    _LIBC = None
+_PR_SET_PDEATHSIG = 1
+
 
 @dataclass(frozen=True)
 class Budget:
-    seconds: float
+    """A wall-clock budget. ``seconds=None`` means unbounded.
+
+    Node mode gives the process-group slot the only deadline: the runner and
+    its operator must not impose a second, hidden clock. Legacy mode still uses
+    a budget when a node or the environment opts in.
+    """
+
+    seconds: float | None
     started: float
 
     @classmethod
-    def start(cls, seconds: float) -> Budget:
+    def start(cls, seconds: float | None) -> Budget:
         return cls(seconds=seconds, started=time.monotonic())
 
+    @property
+    def bounded(self) -> bool:
+        return self.seconds is not None
+
     def spent(self) -> bool:
+        if self.seconds is None:
+            return False
         return time.monotonic() - self.started >= self.seconds
 
-    def cpu_seconds(self) -> int:
+    def cpu_seconds(self) -> int | None:
+        if self.seconds is None:
+            return None
         return max(1, math.ceil(self.seconds))
 
 
@@ -75,23 +102,57 @@ def string_env(raw: object) -> dict[str, str] | None:
     return env
 
 
+def operator_new_session() -> bool:
+    """Whether an operator subprocess should lead its own session.
+
+    Legacy execution starts every bash/python/ssh/timedelta child in a new
+    session so the worker can kill only that operator's group. A node runner is
+    already the leader of the executable node's process group: descendants must
+    stay in that group so one ``killpg`` reaches the whole tree.
+    """
+    return os.environ.get("NODE_RUNNER_PROCESS_GROUP") != "1"
+
+
 def rlimit_preexec(budget: Budget) -> Callable[[], None]:
     settings = get_settings()
-    wanted = (
-        (resource.RLIMIT_CPU, budget.cpu_seconds()),
-        (resource.RLIMIT_NOFILE, settings.operator_rlimit_nofile),
-        (resource.RLIMIT_FSIZE, settings.operator_rlimit_fsize_bytes),
-        # Last, so a tight address space cannot stop the calls before it.
-        (resource.RLIMIT_AS, settings.operator_rlimit_as_bytes),
+    wanted: list[tuple[int, int]] = []
+    cpu = budget.cpu_seconds()
+    if cpu is not None:
+        wanted.append((resource.RLIMIT_CPU, cpu))
+    wanted.extend(
+        (
+            (resource.RLIMIT_NOFILE, settings.operator_rlimit_nofile),
+            (resource.RLIMIT_FSIZE, settings.operator_rlimit_fsize_bytes),
+            # Last, so a tight address space cannot stop the calls before it.
+            (resource.RLIMIT_AS, settings.operator_rlimit_as_bytes),
+        )
     )
     limits = tuple((kind, _below_hard(kind, value)) for kind, value in wanted)
 
-    # Runs between fork and exec in a multithreaded worker, so it only calls setrlimit.
+    # Runs between fork and exec in a multithreaded worker, so it only calls
+    # setrlimit and prctl.
     def apply() -> None:
         for kind, value in limits:
             resource.setrlimit(kind, (value, value))
+        set_parent_death_signal()
 
     return apply
+
+
+def set_parent_death_signal() -> None:
+    """Ask Linux to kill this process when its parent dies.
+
+    Used by the node runner for itself and by every operator subprocess in
+    ``preexec_fn``. The signal is not inherited across ``fork``, so each child
+    sets it again. Platforms without ``prctl`` stay unsupported for orphan
+    safety, matching the ADR.
+    """
+    if _LIBC is None:
+        return
+    try:
+        _LIBC.prctl(_PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)
+    except (OSError, AttributeError):
+        return
 
 
 def _below_hard(kind: int, value: int) -> int:

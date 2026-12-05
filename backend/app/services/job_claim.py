@@ -56,7 +56,9 @@ def claim_next_job(worker_id: str | None = None) -> int | None:
     identity = current_worker_id() if worker_id is None else worker_id
     with Session(bind=get_engine()) as session:
         queued = session.scalar(
-            select(Run.id).where(Run.status == RunStatus.QUEUED).limit(1)
+            select(Run.id)
+            .where(Run.status == RunStatus.QUEUED, Run.node_mode.is_(False))
+            .limit(1)
         )
     if queued is None:
         return None
@@ -69,7 +71,7 @@ def claim_next_job(worker_id: str | None = None) -> int | None:
 def _claim_locked(session: Session, worker_id: str) -> int | None:
     run = session.scalar(
         select(Run)
-        .where(Run.status == RunStatus.QUEUED)
+        .where(Run.status == RunStatus.QUEUED, Run.node_mode.is_(False))
         .order_by(Run.id.asc())
         .limit(1)
     )

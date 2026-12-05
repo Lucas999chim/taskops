@@ -31,7 +31,12 @@ from app.services.connection_extra import (
     resolve_ssh_options,
     ssh_extra_note,
 )
-from app.services.operators.process_group import Budget, kept_env, rlimit_preexec
+from app.services.operators.process_group import (
+    Budget,
+    kept_env,
+    operator_new_session,
+    rlimit_preexec,
+)
 from app.services.mail_address import MailboxInvalid, require_mailbox
 from app.services.secrets import CredentialError, decrypt_secret
 from app.services.smtp_session import (
@@ -283,7 +288,7 @@ def open_ssh_launch(
             stdin=subprocess.DEVNULL,
             env=child_env(),
             cwd=directory,
-            start_new_session=True,
+            start_new_session=operator_new_session(),
             preexec_fn=rlimit_preexec(budget),
         )
 
@@ -326,7 +331,9 @@ def open_sftp_session(
         private_key, password = _plaintext_credentials(row)
         if cancel is not None and bool(getattr(cancel, "cancelled", False)):
             raise SftpError("cancelled")
-        seconds = timeout_seconds if timeout_seconds is not None else get_settings().operator_timeout_seconds
+        # None (or 0) means no deadline. The caller already resolved the
+        # node/default/legacy precedence.
+        seconds = timeout_seconds if timeout_seconds else None
         return open_host_sftp(
             host_name=row.name,
             hostname=row.hostname,
