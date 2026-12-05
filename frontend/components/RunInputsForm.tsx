@@ -31,7 +31,7 @@ export function RunInputsForm({
       {errors[""] ? <Typography.Text type="danger">{errors[""]}</Typography.Text> : null}
       {fields.map((field) => (
         <label key={field.name} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>{field.name}</span>
+          <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>{field.name}</span>
           {valueControl(field, values[field.name], (value) => onChange({ ...values, [field.name]: value }))}
           {errors[field.name] ? (
             <Typography.Text type="danger">{errors[field.name]}</Typography.Text>

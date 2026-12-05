@@ -1435,8 +1435,8 @@ function Panel({
       ) : null}
       <div
         style={{
-          background: "#FFFFFF",
-          border: "1px solid #E5E7EB",
+          background: "var(--surface)",
+          border: "1px solid var(--border)",
           borderRadius: 8,
           overflow: "hidden",
         }}
@@ -1450,14 +1450,14 @@ function Panel({
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>{label}</span>
+      <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>{label}</span>
       {children}
     </label>
   );
 }
 
 function FieldHint({ children }: { children: ReactNode }) {
-  return <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>{children}</span>;
+  return <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>{children}</span>;
 }
 
 function textOrDash(value: string | null | undefined) {

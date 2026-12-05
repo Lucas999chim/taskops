@@ -26,8 +26,8 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
   const handleStyle = {
     width: 8,
     height: 8,
-    border: "2px solid #FFFFFF",
-    background: selected ? "#2563EB" : "#6B7280",
+    border: "2px solid var(--surface)",
+    background: selected ? "#2563EB" : "var(--fg-muted)",
   };
 
   return (

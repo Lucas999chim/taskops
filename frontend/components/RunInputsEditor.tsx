@@ -37,7 +37,7 @@ export function InputFieldsTable({
           <div key={index} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <div style={{ display: "flex", gap: 8 }}>
               <label style={{ flex: 1, display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>Name</span>
+                <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>Name</span>
                 <Input
                   aria-label="Name"
                   placeholder="Required"
@@ -47,7 +47,7 @@ export function InputFieldsTable({
                 />
               </label>
               <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>Type</span>
+                <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>Type</span>
                 <Select
                   aria-label="Type"
                   style={{ width: 120 }}
@@ -80,7 +80,7 @@ export function InputFieldsTable({
             </div>
             {field.sensitive || field.type === "file" ? null : (
               <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>Default</span>
+                <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>Default</span>
                 {defaultControl(field, readOnly, (value) => update(index, { default: value }))}
               </label>
             )}
@@ -134,7 +134,7 @@ export function VariablesTable({
         variables.map((variable, index) => (
           <div key={index} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>Name</span>
+              <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>Name</span>
               <Input
                 aria-label="Name"
                 placeholder="Required"
@@ -144,7 +144,7 @@ export function VariablesTable({
               />
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>Value</span>
+              <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>Value</span>
               <Input
                 aria-label="Value"
                 placeholder="May be empty"

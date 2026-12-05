@@ -214,7 +214,7 @@ export function AuditView() {
       />
       {isAdmin ? (
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16 }}>
-          <span style={{ color: "#374151" }}>Purge entries before</span>
+          <span style={{ color: "var(--fg-secondary)" }}>Purge entries before</span>
           <Input
             value={before}
             placeholder="YYYY-MM-DD HH:mm"
@@ -223,7 +223,7 @@ export function AuditView() {
             style={{ width: 180 }}
             aria-label="Cutoff time"
           />
-          <span style={{ color: "#374151" }}>{MACAU_ZONE}</span>
+          <span style={{ color: "var(--fg-secondary)" }}>{MACAU_ZONE}</span>
           <Button danger loading={purging} onClick={confirmPurge}>
             Purge
           </Button>
@@ -245,8 +245,8 @@ export function AuditView() {
       ) : null}
       <div
         style={{
-          background: "#FFFFFF",
-          border: "1px solid #E5E7EB",
+          background: "var(--surface)",
+          border: "1px solid var(--border)",
           borderRadius: 8,
           overflow: "hidden",
         }}

@@ -1,25 +1,291 @@
-html,
-body {
-  margin: 0;
-  padding: 0;
-  min-height: 100%;
-  background: #f9fafb;
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --background: #f8f9fb;
+  --foreground: #09090b;
+  --card: #ffffff;
+  --card-foreground: #09090b;
+  --popover: #ffffff;
+  --popover-foreground: #09090b;
+  --primary: #2563eb;
+  --primary-foreground: #ffffff;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --accent: #f4f4f5;
+  --accent-foreground: #18181b;
+  --accent-soft: #eff6ff;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --ring: #2563eb;
+  --surface: #ffffff;
+  --surface-2: #f4f4f5;
+  --sidebar: #ffffff;
+  --fg-secondary: #52525b;
+  --fg-muted: #71717a;
+
+  --tone-success-bg: #ecfdf5;
+  --tone-success-border: #a7f3d0;
+  --tone-success-text: #047857;
+  --tone-success-dot: #10b981;
+  --tone-running-bg: #eff6ff;
+  --tone-running-border: #bfdbfe;
+  --tone-running-text: #1d4ed8;
+  --tone-running-dot: #3b82f6;
+  --tone-failed-bg: #fef2f2;
+  --tone-failed-border: #fecaca;
+  --tone-failed-text: #b91c1c;
+  --tone-failed-dot: #ef4444;
+  --tone-cancelled-bg: #fffbeb;
+  --tone-cancelled-border: #fde68a;
+  --tone-cancelled-text: #b45309;
+  --tone-cancelled-dot: #f59e0b;
+  --tone-queued-bg: #f4f4f5;
+  --tone-queued-border: #e4e4e7;
+  --tone-queued-text: #52525b;
+  --tone-queued-dot: #a1a1aa;
+
+  --radius: 0.5rem;
+  --ease-precision: cubic-bezier(0.2, 0, 0, 1);
 }
 
-body {
-  font-family: "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC",
-    "Microsoft YaHei", sans-serif;
-  color: #111827;
+.dark {
+  --background: #09090b;
+  --foreground: #fafafa;
+  --card: #111115;
+  --card-foreground: #fafafa;
+  --popover: #111115;
+  --popover-foreground: #fafafa;
+  --primary: #3b82f6;
+  --primary-foreground: #fafafa;
+  --secondary: #18181d;
+  --secondary-foreground: #fafafa;
+  --muted: #18181d;
+  --muted-foreground: #a1a1aa;
+  --accent: #18181d;
+  --accent-foreground: #fafafa;
+  --accent-soft: rgba(59, 130, 246, 0.14);
+  --destructive: #ef4444;
+  --destructive-foreground: #fafafa;
+  --border: rgba(255, 255, 255, 0.08);
+  --input: rgba(255, 255, 255, 0.14);
+  --ring: #3b82f6;
+  --surface: #111115;
+  --surface-2: #18181d;
+  --sidebar: #0c0c0f;
+  --fg-secondary: #a1a1aa;
+  --fg-muted: #71717a;
+
+  --tone-success-bg: rgba(16, 185, 129, 0.12);
+  --tone-success-border: rgba(16, 185, 129, 0.38);
+  --tone-success-text: #6ee7b7;
+  --tone-success-dot: #34d399;
+  --tone-running-bg: rgba(59, 130, 246, 0.14);
+  --tone-running-border: rgba(59, 130, 246, 0.4);
+  --tone-running-text: #93c5fd;
+  --tone-running-dot: #60a5fa;
+  --tone-failed-bg: rgba(239, 68, 68, 0.12);
+  --tone-failed-border: rgba(239, 68, 68, 0.4);
+  --tone-failed-text: #fca5a5;
+  --tone-failed-dot: #f87171;
+  --tone-cancelled-bg: rgba(245, 158, 11, 0.12);
+  --tone-cancelled-border: rgba(245, 158, 11, 0.4);
+  --tone-cancelled-text: #fcd34d;
+  --tone-cancelled-dot: #fbbf24;
+  --tone-queued-bg: rgba(255, 255, 255, 0.06);
+  --tone-queued-border: rgba(255, 255, 255, 0.12);
+  --tone-queued-text: #d4d4d8;
+  --tone-queued-dot: #71717a;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-sidebar: var(--sidebar);
+  --color-fg-secondary: var(--fg-secondary);
+  --color-fg-muted: var(--fg-muted);
+  --font-sans:
+    "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --font-mono:
+    "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono",
+    monospace;
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 2px);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  html {
+    background-color: var(--background);
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  html,
+  body {
+    min-height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--primary) 26%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 .design-canvas {
   position: relative;
   flex: 1 1 0;
   min-height: 0;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 8px;
   overflow: hidden;
-  background: #fff;
+  background: var(--surface);
+}
+
+.react-flow__controls {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: none;
+}
+
+.react-flow__controls-button {
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg-secondary);
+  fill: currentColor;
+}
+
+.react-flow__controls-button:hover {
+  background: var(--surface-2);
+}
+
+.react-flow__controls-button svg {
+  fill: currentColor;
+}
+
+.react-flow__minimap {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-2);
+}
+
+.react-flow__minimap-mask {
+  fill: color-mix(in srgb, var(--background) 70%, transparent);
+}
+
+.dark .react-flow__attribution {
+  background: transparent;
+  color: var(--fg-muted);
+}
+
+.react-flow__attribution a {
+  color: inherit;
+}
+
+.dark .react-flow__controls,
+.dark .react-flow__controls-button {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--fg-secondary);
+}
+
+.dark .react-flow__controls-button:hover {
+  background: var(--surface-2);
+}
+
+.dark .react-flow__minimap {
+  border-color: var(--border);
+  background: var(--surface-2);
+}
+
+.dark .cm-editor {
+  background: var(--surface);
+  color: var(--foreground);
+}
+
+.dark .cm-gutters {
+  border-right-color: var(--border);
+  background: var(--surface-2);
+  color: var(--fg-muted);
+}
+
+.dark .cm-activeLine {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.dark .cm-activeLineGutter {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.dark .cm-selectionBackground,
+.dark .cm-content ::selection {
+  background: rgba(59, 130, 246, 0.28) !important;
+}
+
+.dark .cm-cursor {
+  border-left-color: var(--foreground);
 }
 
 .operator-node {
@@ -28,8 +294,8 @@ body {
   max-width: 220px;
   padding: 7px 10px 8px;
   border-radius: 8px;
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
+  background: var(--surface);
+  border: 1px solid var(--border);
   box-shadow: none;
 }
 
@@ -44,34 +310,36 @@ body {
   transform: translateY(-50%);
   font-size: 10px;
   line-height: 12px;
-  color: #6b7280;
+  color: var(--fg-muted);
   pointer-events: none;
 }
 
 .operator-node.is-start {
-  background: #f0fdf4;
-  border-color: #86efac;
+  background: var(--tone-success-bg);
+  border-color: var(--tone-success-border);
 }
 
 .operator-node.is-selected {
-  border-color: #2563eb;
-  background: #eff6ff;
-  box-shadow: inset 3px 0 0 #2563eb, 0 0 0 3px rgba(37, 99, 235, 0.18);
+  border-color: var(--primary);
+  background: var(--accent-soft);
+  box-shadow:
+    inset 3px 0 0 var(--primary),
+    0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent);
 }
 
 .operator-node.is-start.is-selected {
-  background: #f0fdf4;
+  background: var(--tone-success-bg);
 }
 
 .react-flow__node:hover .operator-node:not(.is-selected) {
-  border-color: #93c5fd;
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
 }
 
 .operator-node__label {
   font-size: 13px;
   line-height: 18px;
   font-weight: 600;
-  color: #111827;
+  color: var(--foreground);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -81,7 +349,7 @@ body {
   margin-top: 1px;
   font-size: 11px;
   line-height: 16px;
-  color: #6b7280;
+  color: var(--fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -89,20 +357,20 @@ body {
 
 .run-snapshot {
   height: 360px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 8px;
   overflow: hidden;
-  background: #fff;
+  background: var(--surface);
 }
 
 .canvas-hint {
-  background: rgba(255, 255, 255, 0.94);
-  border: 1px solid #e5e7eb;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  border: 1px solid var(--border);
   border-radius: 6px;
   padding: 10px 12px;
   font-size: 13px;
   line-height: 20px;
-  color: #374151;
+  color: var(--fg-secondary);
   max-width: 280px;
 }
 
@@ -111,7 +379,7 @@ body {
   font-size: 13px;
   font-weight: 600;
   line-height: 20px;
-  color: #111827;
+  color: var(--foreground);
 }
 
 .canvas-hint ol {
@@ -128,83 +396,83 @@ body {
 }
 
 .react-flow__node .operator-node.is-run-queued {
-  border-color: #d1d5db;
+  border-color: var(--tone-queued-border);
 }
 
 .react-flow__node .operator-node.is-run-running,
 .react-flow__node .operator-node.is-run-checking,
 .react-flow__node:hover .operator-node.is-run-running,
 .react-flow__node:hover .operator-node.is-run-checking {
-  border-color: #2563eb;
+  border-color: var(--tone-running-border);
 }
 
 .react-flow__node .operator-node.is-run-success,
 .react-flow__node:hover .operator-node.is-run-success {
-  border-color: #16a34a;
+  border-color: var(--tone-success-border);
 }
 
 .react-flow__node .operator-node.is-run-failed,
 .react-flow__node .operator-node.is-run-check-failed,
 .react-flow__node:hover .operator-node.is-run-failed,
 .react-flow__node:hover .operator-node.is-run-check-failed {
-  border-color: #dc2626;
+  border-color: var(--tone-failed-border);
 }
 
 .react-flow__node .operator-node.is-run-cancelled,
 .react-flow__node:hover .operator-node.is-run-cancelled {
-  border-color: #d97706;
+  border-color: var(--tone-cancelled-border);
 }
 
 .react-flow__node .operator-node.is-run-checked,
 .react-flow__node:hover .operator-node.is-run-checked,
 .react-flow__node .operator-node.is-start.is-run-checked {
-  background: #f9fafb;
-  border-color: #4b5563;
+  background: var(--surface-2);
+  border-color: var(--fg-muted);
   border-style: dashed;
 }
 
 .react-flow__node .operator-node.is-start.is-run:not(.is-run-checked):not(.is-run-success):not(.is-selected) {
-  background: #ffffff;
+  background: var(--surface);
 }
 
 .react-flow__node .operator-node.is-selected.is-run-queued {
-  border-color: #d1d5db;
-  background: #ffffff;
-  box-shadow: 0 0 0 3px rgba(107, 114, 128, 0.2);
+  border-color: var(--tone-queued-border);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--fg-muted) 20%, transparent);
 }
 
 .react-flow__node .operator-node.is-selected.is-run-running,
 .react-flow__node .operator-node.is-selected.is-run-checking {
-  border-color: #2563eb;
-  background: #eff6ff;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+  border-color: var(--tone-running-border);
+  background: var(--tone-running-bg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent);
 }
 
 .react-flow__node .operator-node.is-selected.is-run-success {
-  border-color: #16a34a;
-  background: #f0fdf4;
-  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.18);
+  border-color: var(--tone-success-border);
+  background: var(--tone-success-bg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone-success-dot) 18%, transparent);
 }
 
 .react-flow__node .operator-node.is-selected.is-run-failed,
 .react-flow__node .operator-node.is-selected.is-run-check-failed {
-  border-color: #dc2626;
-  background: #fef2f2;
-  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.16);
+  border-color: var(--tone-failed-border);
+  background: var(--tone-failed-bg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone-failed-dot) 16%, transparent);
 }
 
 .react-flow__node .operator-node.is-selected.is-run-cancelled {
-  border-color: #d97706;
-  background: #fffbeb;
-  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.18);
+  border-color: var(--tone-cancelled-border);
+  background: var(--tone-cancelled-bg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone-cancelled-dot) 18%, transparent);
 }
 
 .react-flow__node .operator-node.is-selected.is-run-checked,
 .react-flow__node .operator-node.is-start.is-selected.is-run-checked {
-  background: #f9fafb;
-  border-color: #4b5563;
+  background: var(--surface-2);
+  border-color: var(--fg-muted);
   border-style: dashed;
-  box-shadow: 0 0 0 3px rgba(75, 85, 99, 0.16);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--fg-muted) 16%, transparent);
 }
 
 .operator-node__status {
@@ -213,7 +481,7 @@ body {
   margin-top: 4px;
   padding: 4px 0 0;
   border: 0;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid var(--border);
   background: transparent;
   text-align: left;
   font: inherit;
@@ -224,31 +492,31 @@ body {
 }
 
 .operator-node__status:focus-visible {
-  outline: 2px solid #2563eb;
+  outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 
 .operator-node__status.is-run-queued,
 .operator-node__status.is-run-checked {
-  color: #374151;
+  color: var(--fg-secondary);
 }
 
 .operator-node__status.is-run-running,
 .operator-node__status.is-run-checking {
-  color: #1d4ed8;
+  color: var(--tone-running-text);
 }
 
 .operator-node__status.is-run-success {
-  color: #15803d;
+  color: var(--tone-success-text);
 }
 
 .operator-node__status.is-run-failed,
 .operator-node__status.is-run-check-failed {
-  color: #b91c1c;
+  color: var(--tone-failed-text);
 }
 
 .operator-node__status.is-run-cancelled {
-  color: #b45309;
+  color: var(--tone-cancelled-text);
 }
 
 .design-page-header {
@@ -266,7 +534,7 @@ body {
 }
 
 .design-target-label {
-  color: #374151;
+  color: var(--fg-secondary);
   font-size: 14px;
   line-height: 22px;
   white-space: nowrap;

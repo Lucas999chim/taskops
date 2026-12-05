@@ -1,19 +1,61 @@
 "use client";
 
+import {
+  CalendarClock,
+  History,
+  Loader2,
+  MoreHorizontal,
+  PencilRuler,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings,
+} from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { App } from "antd";
+
 import { EmptyHint } from "@/components/EmptyHint";
 import { PageHeader } from "@/components/PageHeader";
-import { formatInMacau, formatInZone } from "@/lib/runDisplay";
+import { StatusTag } from "@/components/StatusTag";
 import { useSession } from "@/components/SessionGate";
 import { TaskDescriptionText } from "@/components/TaskDescriptionText";
 import { useTriggerRun } from "@/components/TriggerRunModal";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { apiFetch } from "@/lib/api";
+import { formatInMacau, formatInZone, formatRelativeTime } from "@/lib/runDisplay";
 import { canConfigure, canTrigger } from "@/lib/session";
-import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Empty, Input, InputNumber, Modal, Space, Table, Tag, Tooltip } from "antd";
-import type { TableColumnsType } from "antd";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { cn } from "@/lib/utils";
 
 type RunSummary = {
   id: number;
@@ -34,12 +76,26 @@ type TaskRow = {
   latest_run: RunSummary | null;
 };
 
+type QuickFilter = "all" | "scheduled" | "latest_failed";
+
+const QUICK_FILTERS: { label: string; value: QuickFilter }[] = [
+  { label: "All", value: "all" },
+  { label: "Scheduled", value: "scheduled" },
+  { label: "Latest failed", value: "latest_failed" },
+];
+
 function nextRunTitle(row: TaskRow): string {
   const when = row.schedule_next_run_at;
   if (!when) return "Schedule is on";
   const zone = row.schedule_timezone?.trim() ?? "";
   if (!zone) return `Next run ${when}`;
   return `Next run ${formatInZone(when, zone)}`;
+}
+
+function matchesQuickFilter(row: TaskRow, filter: QuickFilter): boolean {
+  if (filter === "scheduled") return row.published && row.schedule_enabled === true;
+  if (filter === "latest_failed") return row.latest_run?.status === "failed";
+  return true;
 }
 
 export function TasksView() {
@@ -49,6 +105,7 @@ export function TasksView() {
   const allowTrigger = me ? canTrigger(me.role) : false;
   const allowConfigure = me ? canConfigure(me.role) : false;
   const [keyword, setKeyword] = useState("");
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
   const [tasks, setTasks] = useState<TaskRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +114,7 @@ export function TasksView() {
   const [createDescription, setCreateDescription] = useState("");
   const [createConcurrency, setCreateConcurrency] = useState(1);
   const [creating, setCreating] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -75,6 +133,7 @@ export function TasksView() {
         return;
       }
       setTasks(body as TaskRow[]);
+      setNow(Date.now());
     } catch (cause: unknown) {
       setTasks([]);
       setError(cause instanceof Error ? cause.message : "Request failed");
@@ -89,6 +148,11 @@ export function TasksView() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [load]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const { openRun, triggeringId, modal: triggerModal } = useTriggerRun(load);
 
@@ -141,94 +205,37 @@ export function TasksView() {
   }
 
   const needle = keyword.trim().toLowerCase();
-  const rows = needle
-    ? tasks.filter((task) => task.name.toLowerCase().includes(needle) || String(task.id).includes(needle))
-    : tasks;
-  const emptyTitle = error ? "Tasks could not be loaded" : needle ? "No matching tasks" : "No tasks yet";
+  const rows = useMemo(
+    () =>
+      tasks.filter(
+        (task) =>
+          matchesQuickFilter(task, quickFilter) &&
+          (needle === "" ||
+            task.name.toLowerCase().includes(needle) ||
+            String(task.id).includes(needle)),
+      ),
+    [needle, quickFilter, tasks],
+  );
+
+  const counts = useMemo(
+    () => ({
+      all: tasks.length,
+      scheduled: tasks.filter((task) => task.published && task.schedule_enabled === true).length,
+      latest_failed: tasks.filter((task) => task.latest_run?.status === "failed").length,
+    }),
+    [tasks],
+  );
+
+  const emptyTitle = error
+    ? "Tasks could not be loaded"
+    : tasks.length > 0
+      ? "No tasks match these filters"
+      : "No tasks yet";
   const emptyHint = error
     ? "Use Retry above to load the list again."
-    : needle
-      ? "Try another name or id."
+    : tasks.length > 0
+      ? "Clear the search or quick filter to see more tasks."
       : "Create a task, then open Design and publish a version.";
-
-  const columns: TableColumnsType<TaskRow> = [
-    {
-      title: "Name",
-      dataIndex: "name",
-      render: (name: string, row) => (
-        <div>
-          <Link href={`/tasks/${row.id}`} style={{ color: "#2563EB", lineHeight: "22px" }}>
-            {name}
-          </Link>
-          {row.published ? null : (
-            <Tag style={{ marginLeft: 8 }}>Unpublished</Tag>
-          )}
-          {row.published && row.schedule_enabled ? (
-            <Tooltip
-              title={nextRunTitle(row)}
-            >
-              <Tag style={{ marginLeft: 8 }}>Schedule on</Tag>
-            </Tooltip>
-          ) : null}
-          <div style={{ color: "#4B5563", fontSize: 12, lineHeight: "20px" }}>{row.id}</div>
-        </div>
-      ),
-    },
-    {
-      title: "Description",
-      dataIndex: "description",
-      width: 280,
-      render: (value: string | null) => <TaskDescriptionText text={value ?? ""} maxWidth={260} />,
-    },
-    {
-      title: "Concurrency",
-      dataIndex: "concurrency",
-      width: 120,
-    },
-    {
-      title: "Latest run",
-      dataIndex: "latest_run",
-      render: (latest: RunSummary | null) =>
-        latest ? <Link href={`/runs/${latest.id}`}>{`Run ${latest.id}`}</Link> : "—",
-    },
-    {
-      title: "Updated",
-      dataIndex: "updated_at",
-      render: (value: string | null) => formatInMacau(value),
-    },
-    {
-      title: "Actions",
-      key: "actions",
-      render: (_value: unknown, row) => (
-        <Space size={12}>
-          {allowTrigger ? (
-            <Tooltip title={row.published ? undefined : "Not published yet. You can only edit, debug, and dry-run it."}>
-              <span>
-                <Button
-                  type="link"
-                  size="small"
-                  style={{ paddingInline: 0 }}
-                  disabled={!row.published}
-                  loading={triggeringId === row.id}
-                  onClick={() => void openRun(row.id)}
-                >
-                  Run
-                </Button>
-              </span>
-            </Tooltip>
-          ) : null}
-          {allowConfigure ? (
-            <Link href={`/tasks/${row.id}/design`} style={{ color: "#2563EB" }}>
-              Design
-            </Link>
-          ) : null}
-          <Link href={`/tasks/${row.id}#settings`} style={{ color: "#2563EB" }}>
-            Settings
-          </Link>
-        </Space>
-      ),
-    },
-  ];
 
   return (
     <>
@@ -238,128 +245,354 @@ export function TasksView() {
         extra={
           allowConfigure ? (
             <Button
-              type="primary"
               onClick={() => {
                 setCreateName("");
+                setCreateDescription("");
                 setCreateConcurrency(1);
                 setCreateOpen(true);
               }}
             >
+              <Plus className="size-4" aria-hidden="true" />
               New task
             </Button>
           ) : null
         }
       />
-      <Space style={{ marginBottom: 16 }} size={12}>
-        <Input.Search
-          allowClear
-          placeholder="Search tasks"
-          style={{ width: 280 }}
-          value={keyword}
-          onChange={(event) => setKeyword(event.target.value)}
-        />
-        <Button icon={<ReloadOutlined />} onClick={() => void load()}>
+
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="relative w-full sm:w-72">
+          <Search
+            className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-muted"
+            aria-hidden="true"
+          />
+          <Input
+            value={keyword}
+            onChange={(event) => setKeyword(event.target.value)}
+            placeholder="Search tasks"
+            aria-label="Search tasks"
+            className="h-8 pl-8 text-xs"
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Task filter">
+          {QUICK_FILTERS.map((filter) => (
+            <button
+              key={filter.value}
+              type="button"
+              aria-pressed={quickFilter === filter.value}
+              onClick={() => setQuickFilter(filter.value)}
+              className={cn(
+                "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/60",
+                quickFilter === filter.value
+                  ? "border-foreground/15 bg-foreground text-background"
+                  : "border-border bg-surface text-fg-secondary hover:bg-surface-2 hover:text-foreground",
+              )}
+            >
+              {filter.label}
+              <span
+                className={cn(
+                  "tabular-nums",
+                  quickFilter === filter.value ? "text-background/70" : "text-fg-muted",
+                )}
+              >
+                {counts[filter.value]}
+              </span>
+            </button>
+          ))}
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => void load()}
+          className="ml-auto"
+        >
+          <RefreshCw className={cn("size-4", loading && "animate-spin")} aria-hidden="true" />
           Refresh
         </Button>
-      </Space>
-      {error ? (
-        <Alert
-          type="error"
-          showIcon
-          style={{ marginBottom: 16 }}
-          title="Could not load tasks"
-          description={error}
-          action={
-            <Button size="small" onClick={() => void load()}>
-              Retry
-            </Button>
-          }
-        />
-      ) : null}
-      <div
-        style={{
-          background: "#FFFFFF",
-          border: "1px solid #E5E7EB",
-          borderRadius: 8,
-          overflow: "hidden",
-        }}
-      >
-        <Table<TaskRow>
-          size="middle"
-          rowKey="id"
-          columns={columns}
-          dataSource={rows}
-          loading={loading}
-          pagination={false}
-          onRow={(row) => ({
-            onClick: (event) => {
-              const target = event.target as HTMLElement;
-              if (target.closest("a, button")) return;
-              router.push(`/tasks/${row.id}`);
-            },
-            style: { cursor: "pointer" },
-          })}
-          locale={{
-            emptyText: (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={
-                  <EmptyHint title={emptyTitle} hint={emptyHint} />
-                }
-              />
-            ),
-          }}
-        />
       </div>
-      {triggerModal}
-      <Modal
-        title="New task"
-        open={createOpen}
-        okText="Create"
-        cancelText="Cancel"
-        confirmLoading={creating}
-        onCancel={() => {
-          if (!creating) setCreateOpen(false);
-        }}
-        onOk={() => void createTask()}
-      >
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <Input
-            autoFocus
-            placeholder="Task name"
-            maxLength={255}
-            value={createName}
-            onChange={(event) => setCreateName(event.target.value)}
-            onPressEnter={() => void createTask()}
-          />
-          <Input.TextArea
-            placeholder="Description"
-            autoSize={{ minRows: 2 }}
-            value={createDescription}
-            onChange={(event) => setCreateDescription(event.target.value)}
-          />
-          <div>
-            <label
-              htmlFor="new-task-concurrency"
-              style={{ display: "block", marginBottom: 4, color: "#374151" }}
-            >
-              Concurrency
-            </label>
-            <InputNumber
-              id="new-task-concurrency"
-              aria-label="Concurrency"
-              min={1}
-              precision={0}
-              value={createConcurrency}
-              onChange={(value) => setCreateConcurrency(typeof value === "number" ? value : 1)}
-              style={{ width: "100%" }}
-            />
-            <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4 }}>
-              Maximum simultaneous formal runs
-            </div>
-          </div>
+
+      {error ? (
+        <div
+          role="alert"
+          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/8 px-3.5 py-2.5 text-sm text-destructive"
+        >
+          <span>
+            <span className="font-medium">Could not load tasks.</span> {error}
+          </span>
+          <Button variant="outline" size="sm" onClick={() => void load()}>
+            Retry
+          </Button>
         </div>
-      </Modal>
+      ) : null}
+
+      <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+        <Table>
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead>Task</TableHead>
+              <TableHead className="w-[132px]">Schedule</TableHead>
+              <TableHead className="w-[188px]">Latest run</TableHead>
+              <TableHead className="w-[112px] text-right">Concurrency</TableHead>
+              <TableHead className="w-[128px]">Updated</TableHead>
+              <TableHead className="w-[214px] text-right">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {loading && tasks.length === 0
+              ? Array.from({ length: 5 }).map((_value, index) => (
+                  <TableRow key={`skeleton-${index}`} className="hover:bg-transparent">
+                    <TableCell><Skeleton className="h-4 w-48" /></TableCell>
+                    <TableCell><Skeleton className="h-5 w-20 rounded-full" /></TableCell>
+                    <TableCell><Skeleton className="h-4 w-28" /></TableCell>
+                    <TableCell><Skeleton className="ml-auto h-4 w-8" /></TableCell>
+                    <TableCell><Skeleton className="h-4 w-16" /></TableCell>
+                    <TableCell><Skeleton className="ml-auto h-8 w-36" /></TableCell>
+                  </TableRow>
+                ))
+              : rows.map((row) => (
+                  <TableRow
+                    key={row.id}
+                    onClick={(event) => {
+                      const target = event.target as HTMLElement;
+                      if (target.closest("a, button")) return;
+                      router.push(`/tasks/${row.id}`);
+                    }}
+                    className="cursor-pointer"
+                  >
+                    <TableCell>
+                      <div className="flex items-center gap-2">
+                        <Link
+                          href={`/tasks/${row.id}`}
+                          className="line-clamp-1 max-w-[24rem] text-sm font-medium text-foreground hover:text-primary hover:underline"
+                        >
+                          {row.name}
+                        </Link>
+                        {row.published ? null : (
+                          <Badge variant="outline" className="text-[11px]">Unpublished</Badge>
+                        )}
+                      </div>
+                      {row.description ? (
+                        <div className="mt-0.5 line-clamp-1 max-w-[30rem] text-xs text-fg-muted">
+                          <TaskDescriptionText text={row.description} />
+                        </div>
+                      ) : null}
+                      <div className="mt-0.5 font-mono text-[11px] tabular-nums text-fg-muted">
+                        task #{row.id}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      {row.published ? (
+                        row.schedule_enabled ? (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span className="inline-flex">
+                                <Badge
+                                  variant="outline"
+                                  style={{
+                                    borderColor: "var(--tone-running-border)",
+                                    backgroundColor: "var(--tone-running-bg)",
+                                    color: "var(--tone-running-text)",
+                                  }}
+                                  className="gap-1"
+                                >
+                                  <CalendarClock className="size-3" aria-hidden="true" />
+                                  Scheduled
+                                </Badge>
+                              </span>
+                            </TooltipTrigger>
+                            <TooltipContent>{nextRunTitle(row)}</TooltipContent>
+                          </Tooltip>
+                        ) : (
+                          <Badge variant="secondary">Off</Badge>
+                        )
+                      ) : (
+                        <span className="text-xs text-fg-muted">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      {row.latest_run ? (
+                        <div className="flex flex-col gap-1">
+                          <div className="flex items-center gap-2">
+                            <StatusTag status={row.latest_run.status} />
+                            <Link
+                              href={`/runs/${row.latest_run.id}`}
+                              className="font-mono text-xs tabular-nums text-primary hover:underline"
+                            >
+                              #{row.latest_run.id}
+                            </Link>
+                          </div>
+                          <span className="text-[11px] tabular-nums text-fg-muted">
+                            {formatRelativeTime(row.latest_run.created_at, now)}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-fg-muted">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <span className="font-mono text-sm tabular-nums text-fg-secondary">
+                        ×{row.concurrency}
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className="cursor-default text-xs tabular-nums text-fg-secondary">
+                            {formatRelativeTime(row.updated_at, now)}
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent>{formatInMacau(row.updated_at)}</TooltipContent>
+                      </Tooltip>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center justify-end gap-1.5">
+                        {allowTrigger ? (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span>
+                                <Button
+                                  size="sm"
+                                  disabled={!row.published || triggeringId === row.id}
+                                  onClick={() => void openRun(row.id)}
+                                >
+                                  {triggeringId === row.id ? (
+                                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <Play className="size-3.5" aria-hidden="true" />
+                                  )}
+                                  Run
+                                </Button>
+                              </span>
+                            </TooltipTrigger>
+                            {row.published ? null : (
+                              <TooltipContent>
+                                Not published yet. You can only edit, debug, and dry-run it.
+                              </TooltipContent>
+                            )}
+                          </Tooltip>
+                        ) : null}
+                        {allowConfigure ? (
+                          <Button variant="outline" size="sm" asChild>
+                            <Link href={`/tasks/${row.id}/design`}>
+                              <PencilRuler className="size-3.5" aria-hidden="true" />
+                              Design
+                            </Link>
+                          </Button>
+                        ) : null}
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-8"
+                              aria-label={`More actions for ${row.name}`}
+                            >
+                              <MoreHorizontal className="size-4" aria-hidden="true" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem
+                              onSelect={() => router.push(`/tasks/${row.id}?tab=runs`)}
+                            >
+                              <History className="size-4" aria-hidden="true" />
+                              History
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              onSelect={() => router.push(`/tasks/${row.id}#settings`)}
+                            >
+                              <Settings className="size-4" aria-hidden="true" />
+                              Settings
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+            {!loading && rows.length === 0 ? (
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={6}>
+                  <div className="flex flex-col items-center gap-1 py-12 text-center">
+                    <EmptyHint title={emptyTitle} hint={emptyHint} />
+                  </div>
+                </TableCell>
+              </TableRow>
+            ) : null}
+          </TableBody>
+        </Table>
+      </div>
+
+      {triggerModal}
+
+      <Dialog open={createOpen} onOpenChange={(open) => (!creating ? setCreateOpen(open) : null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>New task</DialogTitle>
+            <DialogDescription>
+              Create a workflow, then add steps in Design and publish a version.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            className="space-y-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void createTask();
+            }}
+          >
+            <div className="space-y-1.5">
+              <Label htmlFor="new-task-name">Name</Label>
+              <Input
+                id="new-task-name"
+                autoFocus
+                placeholder="Task name"
+                maxLength={255}
+                value={createName}
+                onChange={(event) => setCreateName(event.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="new-task-description">Description</Label>
+              <textarea
+                id="new-task-description"
+                placeholder="Description"
+                rows={2}
+                value={createDescription}
+                onChange={(event) => setCreateDescription(event.target.value)}
+                className="flex min-h-16 w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-foreground shadow-sm outline-none transition-[color,box-shadow,border-color] duration-150 placeholder:text-fg-muted focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="new-task-concurrency">Concurrency</Label>
+              <Input
+                id="new-task-concurrency"
+                type="number"
+                min={1}
+                step={1}
+                value={createConcurrency}
+                onChange={(event) => {
+                  const next = Number.parseInt(event.target.value, 10);
+                  setCreateConcurrency(Number.isNaN(next) ? 1 : next);
+                }}
+              />
+              <p className="text-xs text-fg-muted">Maximum simultaneous formal runs</p>
+            </div>
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setCreateOpen(false)}
+                disabled={creating}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={creating}>
+                {creating ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+                Create
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

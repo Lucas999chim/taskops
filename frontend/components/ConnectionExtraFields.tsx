@@ -226,7 +226,7 @@ function securityLabel(kind: ConnectionExtraKind): string {
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>{label}</span>
+      <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>{label}</span>
       {children}
     </label>
   );
