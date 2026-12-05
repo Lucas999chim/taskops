@@ -18,8 +18,10 @@ from sqlalchemy import select, update
 from app.config import get_settings
 from app.database import get_session_factory
 from app.models.attempt import Attempt
+from app.models.attempt_xcom import AttemptXcom
 from app.models.run import Run, RunStatus
 from app.services import node_executor
+from app.services.heartbeat import current_worker_id
 from app.services.lifecycle import as_status
 from app.services.node_executor import (
     activate_queued_node_run,
@@ -475,3 +477,126 @@ def test_cancel_reaches_a_running_executable_node_quickly(client, node_mode, tmp
     assert _wait_until(lambda: _gone(pid), timeout=5)
     # 50 ms poll + immediate SIGKILL in this fixture; generous CI margin.
     assert elapsed < 5
+
+
+# ---------------------------------------------------------------------------
+# QA regression: cancel during publish, and flag rollback
+# ---------------------------------------------------------------------------
+
+
+def test_finished_node_stays_success_when_cancel_lands_during_publish(
+    client, node_mode, monkeypatch, tmp_path
+):
+    """B1: a node already finished when publish sees a cancel keeps success.
+
+    Lucas's rule: the finished node settles ``success`` with its XCom; the run
+    and every downstream/unfinished node settle ``cancelled`` and no downstream
+    node is executed.
+    """
+    marker = tmp_path / "downstream-ran.txt"
+    dag_id = _version(
+        client,
+        "phase3-cancel-publish",
+        {
+            "nodes": [
+                {
+                    "id": "emit",
+                    "display_name": "emit",
+                    "operator": "bash",
+                    "config": {"command": "printf '%s\\n' 'XCOM {\"ok\": true}'"},
+                    "pass_output_to_downstream": True,
+                },
+                {
+                    "id": "after",
+                    "display_name": "after",
+                    "operator": "bash",
+                    "config": {"command": f"echo ran > {marker}"},
+                },
+            ],
+            "edges": [{"source": "emit", "target": "after"}],
+        },
+    )
+    run_id = _trigger(client, dag_id)
+    assert activate_queued_node_run() == run_id
+    claimed = claim_next_ready_executable_node()
+    assert claimed is not None
+    identity = current_worker_id()
+    real_publish = node_executor._publish_success
+
+    def publish_then_cancel(attempt_id: int, owner: str, context) -> bool:
+        assert owner == identity
+        assert real_publish(attempt_id, owner, context)
+        with get_session_factory()() as session:
+            run = session.get(Run, context.run_id)
+            assert run is not None
+            node_executor.cancel_node_mode_run(session, run)
+            session.commit()
+        return True
+
+    monkeypatch.setattr(node_executor, "_publish_success", publish_then_cancel)
+    result = node_executor.execute_claimed_node(claimed, identity)
+
+    assert result == "success"
+    emit = _db_attempt(claimed)
+    assert as_status(emit.status) is RunStatus.SUCCESS
+    assert emit.failure_cause is None
+    assert as_status(_db_run(run_id).status) is RunStatus.CANCELLED
+    downstream = _db_attempt(_attempt(client, run_id, "after")["id"])
+    assert as_status(downstream.status) is RunStatus.CANCELLED
+    assert marker.exists() is False
+    with get_session_factory()() as session:
+        published = session.scalars(
+            select(AttemptXcom).where(AttemptXcom.attempt_id == claimed)
+        ).all()
+    assert published, "the finished node's XCom output must survive"
+
+    # A later worker tick must not schedule the cancelled downstream node.
+    poll_once()
+    assert marker.exists() is False
+    assert as_status(_db_attempt(_attempt(client, run_id, "after")["id"]).status) is RunStatus.CANCELLED
+
+
+def test_flag_rollback_drains_existing_node_mode_runs(client, node_mode, monkeypatch):
+    """B2: turning the flag off must not strand in-flight node-mode runs.
+
+    One node-mode run is already running with a claimed attempt and one is
+    still queued. After the flag returns to 0, the worker tick must adopt the
+    running attempt, activate and finish the queued run, while a newly
+    triggered run snapshots ``node_mode=false`` and uses the sequential path.
+    """
+    dag_id = _version(
+        client,
+        "phase3-flag-rollback",
+        {
+            "nodes": [
+                {
+                    "id": "work",
+                    "display_name": "work",
+                    "operator": "bash",
+                    "config": {"command": "true"},
+                },
+            ],
+            "edges": [],
+        },
+    )
+    run_a = _trigger(client, dag_id)
+    assert activate_queued_node_run() == run_a
+    claimed = claim_next_ready_executable_node()
+    assert claimed is not None
+    run_b = _trigger(client, dag_id)
+    assert _db_run(run_b).node_mode is True
+
+    monkeypatch.setenv("NODE_LEVEL_CONCURRENCY", "0")
+    get_settings.cache_clear()
+
+    poll_once()
+    poll_once()
+
+    assert as_status(_db_run(run_a).status) is RunStatus.SUCCESS
+    assert as_status(_db_run(run_b).status) is RunStatus.SUCCESS
+    assert as_status(_db_attempt(claimed).status) is RunStatus.SUCCESS
+
+    run_c = _trigger(client, dag_id)
+    assert _db_run(run_c).node_mode is False
+    poll_once()
+    assert as_status(_db_run(run_c).status) is RunStatus.SUCCESS
