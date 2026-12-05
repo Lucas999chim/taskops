@@ -3,13 +3,9 @@
 import { apiFetch } from "@/lib/api";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { addEdge, useEdgesState, useNodesState, type Connection, type Edge, type EdgeChange } from "@xyflow/react";
-import { Alert, App, Breadcrumb, Button, Drawer, Dropdown, Input, InputNumber, Popconfirm, Select, Space, Tag, Typography } from "antd";
-import type { MenuProps } from "antd";
-import {
-  DownOutlined,
-  PlayCircleOutlined,
-  SettingOutlined,
-} from "@ant-design/icons";
+import { Alert, App, Breadcrumb, Button, Drawer, Dropdown, Input, InputNumber, Popconfirm, Select, Space, Tag, Typography } from "@/components/ui/kit";
+import type { MenuProps } from "@/components/ui/kit";
+import { ChevronDown, PlayCircle, Settings } from "lucide-react";
 import Link from "next/link";
 import { CanvasRunBanner, CanvasRunProvider, useCanvasRun } from "@/components/CanvasRunWatch";
 import { DesignCanvas, type CanvasHint } from "@/components/DesignCanvas";
@@ -942,16 +938,16 @@ export function DesignView({ dagId }: { dagId: string }) {
                 </Button>
               </Popconfirm>
             ) : null}
-            <Button aria-label="Task settings" icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)}>
+            <Button aria-label="Task settings" icon={<Settings />} onClick={() => setSettingsOpen(true)}>
               Settings
             </Button>
             <Dropdown menu={{ items: runMenuItems }} trigger={["click"]}>
               <Button
                 aria-label="Run options"
-                icon={<PlayCircleOutlined />}
+                icon={<PlayCircle />}
                 loading={debugging || drying || triggering}
               >
-                Run <DownOutlined />
+                Run <ChevronDown />
               </Button>
             </Dropdown>
             {archivedView ? null : (
