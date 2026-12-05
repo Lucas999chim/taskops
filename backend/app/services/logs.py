@@ -38,8 +38,11 @@ LOG_READ_LIMIT = 65536
 LogLevel = Literal["DEBUG", "INFO", "WARN", "ERROR"]
 _LEVELS: tuple[LogLevel, ...] = ("DEBUG", "INFO", "WARN", "ERROR")
 _WRITE_LOCK = threading.Lock()
-_REDACT_LOCK = threading.Lock()
-_REDACT: dict[int, frozenset[str]] = {}
+# Redaction is scoped to the thread that opened ``redacting``. Parallel node
+# runners are separate processes, but a worker may still evaluate control
+# nodes and spawn children from more than one slot thread; a thread-local
+# scope means one node's secret can never redact another node's log.
+_REDACT_LOCAL = threading.local()
 _REDACT_MIN = 4
 # Flush a child line that never sees a newline so one huge write cannot grow
 # without bound. The cut is on a UTF-8 boundary.
@@ -123,23 +126,29 @@ def log_message(line: str) -> str:
     return match.group("message")
 
 
+def _thread_redactions() -> frozenset[str]:
+    """Redaction values visible to the calling thread."""
+    return getattr(_REDACT_LOCAL, "values", frozenset())
+
+
 @contextmanager
 def redacting(values: Iterable[str]) -> Iterator[None]:
-    token = object()
-    key = id(token)
-    chosen = frozenset(value for value in values if value)
-    with _REDACT_LOCK:
-        _REDACT[key] = chosen
+    """Redact ``values`` for log lines written by this thread.
+
+    Nested scopes are additive and restored on exit. A thread that writes a
+    node's log inherits the scope it was started in (see ``logged_stdout``),
+    so concurrent slots never share or overwrite each other's secrets.
+    """
+    previous = _thread_redactions()
+    _REDACT_LOCAL.values = previous | frozenset(value for value in values if value)
     try:
         yield
     finally:
-        with _REDACT_LOCK:
-            _REDACT.pop(key, None)
+        _REDACT_LOCAL.values = previous
 
 
 def redact(text: str) -> str:
-    with _REDACT_LOCK:
-        secrets = {value for values in _REDACT.values() for value in values}
+    secrets = _thread_redactions()
     if not secrets or text == "":
         return text
     ordered = sorted((value for value in secrets if len(value) >= _REDACT_MIN), key=len, reverse=True)
@@ -228,20 +237,26 @@ def logged_stdout(path: Path, *, level: LogLevel = "INFO") -> Iterator[BinaryIO]
     written = path.stat().st_size if path.is_file() else 0
     quota = _Quota(left=get_settings().operator_log_max_bytes - written)
 
+    inherited = _thread_redactions()
+
     def drain() -> None:
-        try:
-            with os.fdopen(read_fd, "rb", buffering=0) as reader:
-                pending = bytearray()
-                while True:
-                    chunk = reader.read(8192)
-                    if not chunk:
-                        break
-                    pending.extend(chunk)
-                    pending = _emit_pending(path, pending, level, quota, flush=False)
-                if pending:
-                    _emit_pending(path, pending, level, quota, flush=True)
-        except BaseException as exc:
-            errors.append(exc)
+        # A new thread starts with an empty thread-local scope. Re-enter the
+        # scope captured when the pipe was opened so child output keeps the
+        # same redaction as the operator thread that spawned it.
+        with redacting(inherited):
+            try:
+                with os.fdopen(read_fd, "rb", buffering=0) as reader:
+                    pending = bytearray()
+                    while True:
+                        chunk = reader.read(8192)
+                        if not chunk:
+                            break
+                        pending.extend(chunk)
+                        pending = _emit_pending(path, pending, level, quota, flush=False)
+                    if pending:
+                        _emit_pending(path, pending, level, quota, flush=True)
+            except BaseException as exc:
+                errors.append(exc)
 
     thread = threading.Thread(target=drain, name="attempt-log", daemon=True)
     thread.start()
