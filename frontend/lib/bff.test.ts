@@ -4,6 +4,7 @@ import {
   backendBase,
   clearedSessionCookieOptions,
   clientIp,
+  forwardedBrowserHeaders,
   isSameOrigin,
   isSecureRequest,
   isStateChanging,
@@ -117,6 +118,25 @@ describe("client address forwarding", () => {
 
   it("reports unknown when neither header is present", () => {
     expect(clientIp(request("http://frontend.local/api/auth/login"))).toBe("unknown");
+  });
+});
+
+describe("browser header forwarding", () => {
+  it("forwards the design lease but never cookies or client authorization", () => {
+    const headers = forwardedBrowserHeaders(
+      request("http://frontend.local/api/dags/1/design-lock", {
+        accept: "application/json",
+        "content-type": "application/json",
+        "x-design-lease": "lease-key",
+        cookie: "session=stolen",
+        authorization: "Bearer client-token",
+      }),
+    );
+    expect(headers.get("accept")).toBe("application/json");
+    expect(headers.get("content-type")).toBe("application/json");
+    expect(headers.get("x-design-lease")).toBe("lease-key");
+    expect(headers.get("cookie")).toBeNull();
+    expect(headers.get("authorization")).toBeNull();
   });
 });
 

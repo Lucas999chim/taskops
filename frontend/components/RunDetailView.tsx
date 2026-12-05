@@ -504,8 +504,8 @@ export function RunDetailView({
       ) : null}
       <div
         style={{
-          background: "#FFFFFF",
-          border: "1px solid #E5E7EB",
+          background: "var(--surface)",
+          border: "1px solid var(--border)",
           borderRadius: 8,
           padding: 20,
           marginBottom: 16,
@@ -539,8 +539,8 @@ export function RunDetailView({
       {run && Array.isArray(run.inputs) && run.inputs.length > 0 ? (
         <div
           style={{
-            background: "#FFFFFF",
-            border: "1px solid #E5E7EB",
+            background: "var(--surface)",
+            border: "1px solid var(--border)",
             borderRadius: 8,
             padding: 20,
             marginBottom: 16,
@@ -566,8 +566,8 @@ export function RunDetailView({
       {run ? (
         <div
           style={{
-            background: "#FFFFFF",
-            border: "1px solid #E5E7EB",
+            background: "var(--surface)",
+            border: "1px solid var(--border)",
             borderRadius: 8,
             padding: 20,
             marginBottom: 16,
@@ -635,7 +635,7 @@ export function RunDetailView({
         size={800}
         open={drawerOpen}
         onClose={closeLog}
-        styles={{ body: { background: "#FFFFFF" } }}
+        styles={{ body: { background: "var(--surface)" } }}
       >
         <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
           <Select
@@ -698,8 +698,8 @@ export function RunDetailView({
               overflow: "auto",
               padding: 16,
               borderRadius: 8,
-              background: "#F3F4F6",
-              color: "#1F2937",
+              background: "var(--surface-2)",
+              color: "var(--foreground)",
             }}
           >
             {logLoading && logText === "" ? "Reading log" : <AttemptLog text={logText} />}

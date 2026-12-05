@@ -246,7 +246,7 @@ export function CanvasRunProvider({
           setDrawerOpen(false);
           setLogAttemptId(null);
         }}
-        styles={{ body: { background: "#FFFFFF" } }}
+        styles={{ body: { background: "var(--surface)" } }}
       >
         {dryRun ? (
           <Alert
@@ -305,8 +305,8 @@ export function CanvasRunProvider({
               overflow: "auto",
               padding: 16,
               borderRadius: 8,
-              background: "#F3F4F6",
-              color: "#1F2937",
+              background: "var(--surface-2)",
+              color: "var(--foreground)",
             }}
           >
             {logLoading && logText === "" ? "Reading log" : <AttemptLog text={logText} />}

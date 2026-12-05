@@ -83,3 +83,37 @@ function parseUtc(value: string): Date | null {
   if (Number.isNaN(date.getTime())) return null;
   return date;
 }
+
+export function parseRunTime(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  return parseUtc(value);
+}
+
+export function formatDurationMs(ms: number | null): string {
+  if (ms === null) return "—";
+  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
+  const seconds = ms / 1000;
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  const wholeMinutes = Math.floor(seconds / 60);
+  const restSeconds = Math.round(seconds % 60);
+  if (wholeMinutes < 60) return `${wholeMinutes}m ${restSeconds}s`;
+  const hours = Math.floor(wholeMinutes / 60);
+  return `${hours}h ${wholeMinutes % 60}m`;
+}
+
+export function formatRelativeTime(value: string | null | undefined, now: number): string {
+  const date = parseRunTime(value);
+  if (!date) return "—";
+  const diff = Math.max(0, now - date.getTime());
+  if (diff < 10_000) return "just now";
+  const minutes = Math.floor(diff / 60_000);
+  if (minutes < 1) return `${Math.floor(diff / 1000)}s ago`;
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days}d ago`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months}mo ago`;
+  return `${Math.floor(days / 365)}y ago`;
+}

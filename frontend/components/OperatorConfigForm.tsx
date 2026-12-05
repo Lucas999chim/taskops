@@ -155,7 +155,7 @@ export function OperatorConfigForm({
               </Checkbox>
               {workdirRoot ? (
                 <>
-                  <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>Allowed workdir root</span>
+                  <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>Allowed workdir root</span>
                   <Typography.Text code style={{ wordBreak: "break-all" }}>
                     {workdirRoot}
                   </Typography.Text>
@@ -308,7 +308,7 @@ function BranchConfig({
 function Block({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div style={{ fontSize: 13, lineHeight: "20px", fontWeight: 600, color: "#111827" }}>{title}</div>
+      <div style={{ fontSize: 13, lineHeight: "20px", fontWeight: 600, color: "var(--foreground)" }}>{title}</div>
       {children}
     </section>
   );
@@ -452,7 +452,7 @@ function DescriptionField({
 function NodeHeading({ id, operator }: { id: string; operator: OperatorFlowNode["data"]["operator"] }) {
   return (
     <div>
-      <div style={{ fontSize: 16, lineHeight: "24px", fontWeight: 600, color: "#111827" }}>
+      <div style={{ fontSize: 16, lineHeight: "24px", fontWeight: 600, color: "var(--foreground)" }}>
         {operatorLabel(operator)}
       </div>
       <Typography.Text type="secondary" style={{ fontSize: 12, lineHeight: "20px" }}>
@@ -813,7 +813,7 @@ function EmailFields({
         <Input value={config.subject ?? ""} onChange={(event) => patch({ subject: event.target.value })} />
       </Field>
       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>Body</span>
+        <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>Body</span>
         <HtmlMessageEditor value={config.body_html ?? ""} onChange={(body_html) => patch({ body_html })} />
       </div>
       <Field label="Attachments">
@@ -831,7 +831,7 @@ function EmailFields({
 }
 
 function FieldHint({ children }: { children: ReactNode }) {
-  return <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>{children}</span>;
+  return <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>{children}</span>;
 }
 
 function SftpFields({
@@ -1029,5 +1029,5 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function EditorCaption({ children }: { children: string }) {
-  return <span style={{ fontSize: 12, lineHeight: "20px", color: "#6B7280" }}>{children}</span>;
+  return <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>{children}</span>;
 }

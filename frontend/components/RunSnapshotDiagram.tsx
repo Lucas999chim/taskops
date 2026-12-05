@@ -96,7 +96,7 @@ export function RunSnapshotDiagram({
             fitView
             proOptions={{ hideAttribution: false }}
           >
-            <Background gap={20} color="#E5E7EB" />
+            <Background gap={20} color="var(--border)" />
             <Controls showInteractive={false} />
           </ReactFlow>
         </div>
@@ -137,9 +137,9 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
           minWidth: 148,
           padding: "8px 12px",
           borderRadius: 8,
-          background: "#FFFFFF",
+          background: "var(--surface)",
           border: `1px ${border.dashed ? "dashed" : "solid"} ${border.color}`,
-          boxShadow: data.selected ? "0 0 0 2px #111827" : undefined,
+          boxShadow: data.selected ? "0 0 0 2px var(--foreground)" : undefined,
           cursor: "pointer",
         }}
       >
@@ -152,7 +152,7 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
             fontSize: 14,
             lineHeight: "22px",
             fontWeight: 600,
-            color: "#111827",
+            color: "var(--foreground)",
           }}
         >
           <span>{data.label}</span>
@@ -238,8 +238,8 @@ function NodeHoverCard({
     <div style={{ minWidth: 220, maxWidth: 360 }}>
       {rows.map((row) => (
         <div key={row.label} style={{ display: "flex", gap: 8, fontSize: 12, lineHeight: "20px" }}>
-          <span style={{ width: 72, color: "#4B5563" }}>{row.label}</span>
-          <span style={{ color: "#111827" }}>{row.value}</span>
+          <span style={{ width: 72, color: "var(--fg-secondary)" }}>{row.label}</span>
+          <span style={{ color: "var(--foreground)" }}>{row.value}</span>
         </div>
       ))}
       <Button
