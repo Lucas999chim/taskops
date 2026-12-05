@@ -495,7 +495,7 @@ export function RunDetailView({
       <Breadcrumb
         style={{ marginBottom: 8 }}
         items={[
-          { title: <Link href="/runs">Runs</Link> },
+          { title: <Link href="/runs">Task Runs</Link> },
           { title: `Run ${runId}` },
         ]}
       />
@@ -621,7 +621,7 @@ export function RunDetailView({
             <div className="run-detail-canvas__bar">
               <span className="run-detail-canvas__hint">
                 {snapshotNodeCount(run.definition) === 0
-                  ? "This run has no graph snapshot"
+                  ? "This run has no DAG snapshot"
                   : "Click a node to open its logs and XCom below"}
               </span>
               <Space size={8}>
@@ -646,7 +646,7 @@ export function RunDetailView({
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description={
                   <EmptyHint
-                    title="This run has no graph snapshot"
+                    title="This run has no DAG snapshot"
                     hint="The snapshot is the graph captured when the run was queued."
                   />
                 }

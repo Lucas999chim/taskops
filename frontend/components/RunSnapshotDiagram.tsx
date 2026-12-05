@@ -6,13 +6,14 @@ import {
   connectionWaitTag,
   failureCauseLabel,
   retryLabel,
-  snapshotNodeBorder,
   snapshotNodeLabel,
   type AttemptRef,
 } from "@/lib/attemptStatus";
 import { parseDefinition } from "@/lib/dagDefinition";
 import { formatInMacau } from "@/lib/runDisplay";
 import { edgeId, labeledEdgeProps } from "@/lib/dagFlow";
+import { formatShortDuration, operatorAccent } from "@/lib/operatorVisuals";
+import { OperatorGlyph } from "@/components/OperatorGlyph";
 import {
   Background,
   Controls,
@@ -116,7 +117,28 @@ export function snapshotNodeCount(definition: unknown): number {
 
 function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
   const openAttempts = useContext(SnapshotAttemptsContext);
-  const border = snapshotNodeBorder(data.status);
+  const accent = operatorAccent(data.operator);
+  const tone = snapshotTone(data.status);
+  const statusLabel = snapshotStatusLabel(data.status);
+  const duration = snapshotDuration(data.startedAt, data.finishedAt);
+  const className = [
+    "operator-node",
+    "snapshot-node",
+    data.operator === "start" ? "is-start" : "",
+    data.operator === "branch" ? "is-branch" : "",
+    data.selected ? "is-selected" : "",
+    tone ? "is-run" : "",
+    tone ? `is-run-${tone}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const handleStyle = {
+    width: 9,
+    height: 9,
+    border: "2px solid var(--surface)",
+    background: "var(--fg-muted)",
+  };
+
   return (
     <Popover
       trigger="hover"
@@ -138,65 +160,141 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
     >
       <div
         aria-pressed={data.selected}
-        style={{
-          minWidth: 148,
-          padding: "8px 12px",
-          borderRadius: 8,
-          background: "var(--surface)",
-          border: `1px ${border.dashed ? "dashed" : "solid"} ${border.color}`,
-          boxShadow: data.selected ? "0 0 0 2px var(--foreground)" : undefined,
-          cursor: "pointer",
-        }}
+        className={className}
+        style={{ ["--operator-accent" as string]: accent }}
       >
-        <Handle type="target" position={Position.Left} isConnectable={false} />
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-            fontSize: 14,
-            lineHeight: "22px",
-            fontWeight: 600,
-            color: "var(--foreground)",
-          }}
-        >
-          <span>{data.label}</span>
-          {data.status === "running" && !data.control ? <Spin size="small" /> : null}
+        <span className="operator-node__accent" aria-hidden="true" />
+        <Handle type="target" position={Position.Left} isConnectable={false} style={handleStyle} />
+        <div className="operator-node__body">
+          <div className="operator-node__top">
+            <span className="operator-node__icon" aria-hidden="true">
+              <OperatorGlyph operator={data.operator} />
+            </span>
+            <div className="operator-node__titles">
+              <div className="operator-node__label" title={data.label}>
+                {data.label}
+              </div>
+              <div className="operator-node__type">
+                {data.label === data.operatorName ? "Operator" : data.operatorName}
+              </div>
+            </div>
+            {tone ? <span className={`operator-node__dot is-run-${tone}`} aria-hidden="true" /> : null}
+          </div>
+          {statusLabel && tone ? (
+            <div className={`operator-node__status is-run-${tone}`}>
+              <span>{statusLabel}</span>
+              {data.status === "running" && !data.control ? <Spin size="small" /> : null}
+              {duration ? <span className="operator-node__duration">{duration}</span> : null}
+            </div>
+          ) : null}
+          {data.control ? (
+            <Tag color="default" style={{ marginInlineEnd: 0 }}>
+              Control
+            </Tag>
+          ) : null}
+          {data.status === "queued" && data.ready ? (
+            <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+              Ready
+            </Tag>
+          ) : null}
+          {failureCauseLabel(data.failureCause) ? (
+            <Tag
+              color={data.failureCause === "timeout" ? "volcano" : "orange"}
+              style={{ marginInlineEnd: 0 }}
+            >
+              {failureCauseLabel(data.failureCause)}
+            </Tag>
+          ) : null}
+          {data.waitTag ? (
+            <Tag color="gold" style={{ marginInlineEnd: 0 }}>
+              {data.waitTag}
+            </Tag>
+          ) : null}
         </div>
-        {data.control ? (
-          <Tag color="default" style={{ marginTop: 4, marginInlineEnd: 0 }}>
-            Control
-          </Tag>
-        ) : null}
-        {data.status === "queued" && data.ready ? (
-          <Tag color="blue" style={{ marginTop: 4, marginInlineEnd: 0 }}>
-            Ready
-          </Tag>
-        ) : null}
-        {failureCauseLabel(data.failureCause) ? (
-          <Tag
-            color={data.failureCause === "timeout" ? "volcano" : "orange"}
-            style={{ marginTop: 4, marginInlineEnd: 0 }}
-          >
-            {failureCauseLabel(data.failureCause)}
-          </Tag>
-        ) : null}
-        {data.waitTag ? (
-          <Tag color="gold" style={{ marginTop: 4, marginInlineEnd: 0 }}>
-            {data.waitTag}
-          </Tag>
-        ) : null}
         {data.operator === "branch" ? (
           <>
-            <Handle type="source" id="true" position={Position.Right} style={{ top: "35%" }} isConnectable={false} />
-            <Handle type="source" id="false" position={Position.Right} style={{ top: "70%" }} isConnectable={false} />
+            <span className="operator-node__port is-true" style={{ top: "36%" }}>
+              true
+            </span>
+            <span className="operator-node__port is-false" style={{ top: "72%" }}>
+              false
+            </span>
+            <Handle
+              type="source"
+              id="true"
+              position={Position.Right}
+              style={{ ...handleStyle, top: "36%", background: "var(--tone-success-dot)" }}
+              isConnectable={false}
+            />
+            <Handle
+              type="source"
+              id="false"
+              position={Position.Right}
+              style={{ ...handleStyle, top: "72%", background: "var(--tone-failed-dot)" }}
+              isConnectable={false}
+            />
           </>
         ) : (
-          <Handle type="source" position={Position.Right} isConnectable={false} />
+          <Handle type="source" position={Position.Right} isConnectable={false} style={handleStyle} />
         )}
       </div>
     </Popover>
   );
+}
+
+type SnapshotTone =
+  | "queued"
+  | "running"
+  | "success"
+  | "failed"
+  | "cancelled"
+  | "checked";
+
+function snapshotTone(status: string | null): SnapshotTone | null {
+  switch (status) {
+    case "pending":
+    case "queued":
+      return "queued";
+    case "running":
+      return "running";
+    case "success":
+      return "success";
+    case "failed":
+      return "failed";
+    case "cancelled":
+      return "cancelled";
+    case "skipped":
+      return "checked";
+    default:
+      return null;
+  }
+}
+
+function snapshotStatusLabel(status: string | null): string | null {
+  switch (status) {
+    case "pending":
+    case "queued":
+      return "Queued";
+    case "running":
+      return "Running";
+    case "success":
+      return "Succeeded";
+    case "failed":
+      return "Failed";
+    case "cancelled":
+      return "Cancelled";
+    case "skipped":
+      return "Skipped";
+    default:
+      return null;
+  }
+}
+
+function snapshotDuration(start: string | null, end: string | null): string | null {
+  if (!start || !end) return null;
+  const ms = new Date(end).getTime() - new Date(start).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  return formatShortDuration(ms);
 }
 
 function NodeHoverCard({
