@@ -8,6 +8,27 @@ export function backendBase(): string {
   return base.replace(/\/+$/, "");
 }
 
+const FORWARDED_BROWSER_HEADERS = [
+  "accept",
+  "accept-language",
+  "content-type",
+  "x-design-lease",
+] as const;
+
+/**
+ * Forward only browser headers the API understands. Cookies, Host and any
+ * client-supplied Authorization stay behind: the BFF substitutes the session
+ * cookie for a Bearer token of its own.
+ */
+export function forwardedBrowserHeaders(request: Request): Headers {
+  const headers = new Headers();
+  for (const name of FORWARDED_BROWSER_HEADERS) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  return headers;
+}
+
 export function isStateChanging(method: string): boolean {
   return !SAFE_METHODS.has(method.toUpperCase());
 }
