@@ -36,7 +36,11 @@ from app.database import init_db
 from app.services.execution import execute_claimed_run
 from app.services.heartbeat import recover_stale_runs
 from app.services.job_claim import claim_next_job
-from app.services.node_executor import node_tick, recover_stale_nodes
+from app.services.node_executor import (
+    node_mode_work_pending,
+    node_tick,
+    recover_stale_nodes,
+)
 from app.services.retention import sweep_retention
 from app.services.run_files import sweep_idle_run_directories
 from app.services.schedule import tick_schedules
@@ -54,20 +58,23 @@ def poll_once() -> int | None:
     except Exception:
         logger.exception("schedule tick failed")
     node_work: int | None = None
-    if get_settings().node_level_concurrency_enabled:
-        # Node mode: lease sweep and activation replace the run-level stale
-        # recovery. Node-mode runs are skipped by recover_stale_runs, so both
-        # calls are safe while old sequential runs drain.
+    # The flag decides only whether *new* formal runs snapshot node_mode=1.
+    # Existing node-mode runs must drain even after it is turned back to 0.
+    flag_on = get_settings().node_level_concurrency_enabled
+    try:
+        drain_nodes = flag_on or node_mode_work_pending()
+    except Exception:
+        # A database error here must not stop the legacy lane; the loop retries.
+        logger.exception("could not check for pending node work")
+        drain_nodes = flag_on
+    if drain_nodes:
         try:
             recover_stale_nodes()
         except Exception:
             logger.exception("stale node lease sweep failed")
-        recover_stale_runs()
-        sweep_idle_run_directories()
         node_work = node_tick()
-    else:
-        recover_stale_runs()
-        sweep_idle_run_directories()
+    recover_stale_runs()
+    sweep_idle_run_directories()
     claimed = claim_next_job()
     if claimed is None:
         return node_work
