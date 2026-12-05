@@ -1233,11 +1233,12 @@ fields (`node_mode=false`, `retry_index=0`) but no behaviour change.
 - **Rolling back by restarting or recreating the containers changes every worker's identity.**
   A `running` attempt whose lease names the old worker stops heartbeating; after
   `NODE_LEASE_TTL_SECONDS` the stale-lease sweep marks it `failed` with
-  `failure_cause='stale_lease'` (and fail-fast fails that run). The remaining `queued`
-  attempts of that run are still drained by the restarted workers, so a flag rollback never
-  strands the queue. Stop and re-create workers one at a time if in-flight node-mode runs must
-  finish undisturbed; a full replacement is only safe when those runs may fail and be retried
-  with Clear.
+  `failure_cause='stale_lease'`. That is a fail-fast: the run becomes `failed` and its
+  remaining `queued` attempts are `cancelled`, not drained. **Other** runs that were still
+  `queued` are drained normally by the restarted workers, so a flag rollback does not strand
+  the global queue; a run interrupted this way must be retried with Clear. Stop and re-create
+  workers one at a time if in-flight node-mode runs must finish undisturbed; a full
+  replacement is only safe when those runs may fail and be retried with Clear.
 - Debug/try/dry stay `node_mode=0` regardless of the flag in Phase 1.
 - `NODE_LEVEL_CONCURRENCY` is a **temporary rollout flag**, not a permanent product option.
   Remove it once node mode has been stable for a release, old runs have drained, and the

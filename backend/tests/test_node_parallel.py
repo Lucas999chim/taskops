@@ -22,6 +22,7 @@ from app.models.connection_slot import SLOT_HELD, ConnectionSlot
 from app.models.data_source import DataSource
 from app.models.run import Run, RunStatus
 from app.models.runtime_counter import RUNTIME_COUNTER_ID, RuntimeCounter
+from app.services import node_executor
 from app.services.connection_gate import Busy, GateTarget, RunGate, Seat
 from app.services.heartbeat import current_worker_id
 from app.services.lifecycle import as_status
@@ -30,6 +31,7 @@ from app.services.node_executor import (
     activate_queued_node_run,
     claim_next_ready_executable_node,
     evaluate_ready_control_nodes,
+    execute_claimed_node,
     node_tick,
     reconcile_runtime_counter,
     recover_stale_nodes,
@@ -422,6 +424,83 @@ def test_xcom_from_parallel_nodes_is_preserved_and_reloaded(client, node_env):
     assert join_log
     log_text = client.get(f"/runs/{run_id}/attempts/{join_id}/log").text
     assert "got-left-right" in log_text
+
+
+def test_claimed_sibling_is_cancelled_when_fail_fast_wins_before_context_load(
+    client, node_env
+):
+    node_env(NODE_MAX_PARALLEL_PER_RUN="2", WORKER_NODE_SLOTS="2", NODE_MAX_PARALLEL_GLOBAL="4")
+    dag_id = _version(
+        client,
+        "phase4-race-claim",
+        _fan_out("race", {"one": "sleep 30", "two": "sleep 30"}),
+    )
+    run_id = _trigger(client, dag_id)
+    init_db()
+    assert activate_queued_node_run("worker-race") == run_id
+    evaluate_ready_control_nodes()
+    sibling = claim_next_ready_executable_node("worker-race")
+    assert sibling is not None
+    # Simulate a fail-fast from another node landing between the claim and the
+    # slot's context load.
+    with get_session_factory()() as session:
+        session.execute(
+            update(Run).where(Run.id == run_id).values(status=RunStatus.FAILED)
+        )
+        session.commit()
+    result = execute_claimed_node(sibling, "worker-race")
+    assert result == "cancelled"
+    with get_session_factory()() as session:
+        attempt = session.get(Attempt, sibling)
+        assert attempt is not None
+        assert as_status(attempt.status) is RunStatus.CANCELLED
+        assert attempt.failure_cause == "cancelled"
+    assert reconcile_runtime_counter() == 0
+
+
+def test_success_losing_the_fail_fast_race_settles_cancelled(
+    client, node_env, monkeypatch
+):
+    node_env(NODE_MAX_PARALLEL_PER_RUN="2", WORKER_NODE_SLOTS="2", NODE_MAX_PARALLEL_GLOBAL="4")
+    definition = {
+        "nodes": [
+            {"id": "start", "display_name": "start", "operator": "start", "config": {}},
+            {
+                "id": "only",
+                "display_name": "only",
+                "operator": "bash",
+                "config": {"command": "printf '%s\\n' 'XCOM {\"ok\": true}'"},
+                "pass_output_to_downstream": True,
+            },
+        ],
+        "edges": [{"source": "start", "target": "only"}],
+    }
+    dag_id = _version(client, "phase4-race-publish", definition)
+    run_id = _trigger(client, dag_id)
+    original_publish = node_executor._publish_success
+
+    def publish_then_fail(attempt_id, identity, context):
+        # The success path checked the run just before this call; make the run
+        # fail after that check and before the success compare-and-set.
+        with get_session_factory()() as session:
+            session.execute(
+                update(Run).where(Run.id == run_id).values(status=RunStatus.FAILED)
+            )
+            session.commit()
+        return original_publish(attempt_id, identity, context)
+
+    monkeypatch.setattr(node_executor, "_publish_success", publish_then_fail)
+    poll_once()
+    attempt = _attempt_status(client, run_id, "only")
+    assert attempt == "cancelled"
+    with get_session_factory()() as session:
+        row = session.scalar(
+            select(Attempt).where(Attempt.run_id == run_id, Attempt.node_id == "only")
+        )
+        assert row is not None
+        assert as_status(row.status) is RunStatus.CANCELLED
+        assert row.failure_cause == "cancelled"
+    assert reconcile_runtime_counter() == 0
 
 
 def test_redaction_scope_is_thread_local():
