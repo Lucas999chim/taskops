@@ -117,15 +117,25 @@ class ImmediateTransaction:
 
 
 @contextmanager
-def immediate_transaction(timeout_ms: int | None = None) -> Iterator[ImmediateTransaction]:
-    """Open one critical-section transaction under an advisory lock.
+def immediate_transaction(
+    timeout_ms: int | None = None,
+    *,
+    advisory_lock: bool = True,
+) -> Iterator[ImmediateTransaction]:
+    """Open one critical-section transaction.
 
-    ``timeout_ms`` makes a contended lock fail quickly instead of waiting for
-    the connection's default lock timeout. Callers that must surface a
-    conflict to a request use it; background workers keep the default wait.
+    By default the transaction takes the shared transaction-scoped advisory
+    lock that serialises claim, trigger, heartbeat, Clear, and retention.
+    ``advisory_lock=False`` is for the node-executor hot path, which uses row
+    locks, ``SKIP LOCKED``, and the atomic counter instead. ``timeout_ms``
+    makes a contended lock fail quickly instead of waiting for the connection's
+    default lock timeout.
+
+    The path never nests two non-advisory transactions in one thread; each
+    claim, completion, and finalization owns exactly one short transaction.
     """
     connection = get_engine().connect()
-    tx = _postgres_transaction(connection, timeout_ms)
+    tx = _postgres_transaction(connection, timeout_ms, advisory_lock=advisory_lock)
     try:
         yield tx
     finally:
@@ -133,21 +143,26 @@ def immediate_transaction(timeout_ms: int | None = None) -> Iterator[ImmediateTr
 
 
 def _postgres_transaction(
-    connection: Connection, timeout_ms: int | None = None
+    connection: Connection,
+    timeout_ms: int | None = None,
+    *,
+    advisory_lock: bool = True,
 ) -> ImmediateTransaction:
     """Serialise the critical section with a transaction-scoped advisory lock.
 
     The lock is released by the outer commit or rollback, so a crash cannot
     leave it held. It keeps every caller's claim/trigger/clear semantics
-    unchanged.
+    unchanged. Node-mode claims pass ``advisory_lock=False`` and rely on row
+    locks plus ``SKIP LOCKED`` so different runs can be claimed concurrently.
     """
     try:
         if timeout_ms is not None:
             connection.execute(text(f"SET LOCAL lock_timeout = {int(timeout_ms)}"))
-        connection.execute(
-            text("SELECT pg_advisory_xact_lock(:key)"),
-            {"key": _POSTGRES_TRANSACTION_LOCK_KEY},
-        )
+        if advisory_lock:
+            connection.execute(
+                text("SELECT pg_advisory_xact_lock(:key)"),
+                {"key": _POSTGRES_TRANSACTION_LOCK_KEY},
+            )
         session = Session(
             bind=connection,
             autoflush=False,
