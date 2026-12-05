@@ -27,7 +27,7 @@ import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
 import { canMutateRun } from "@/lib/session";
 import { DownloadOutlined } from "@ant-design/icons";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   Alert,
   App,
@@ -35,7 +35,6 @@ import {
   Button,
   Checkbox,
   Descriptions,
-  Drawer,
   Empty,
   Modal,
   Select,
@@ -43,9 +42,12 @@ import {
   Tag,
   Typography,
 } from "antd";
+import { Check, ChevronDown, ChevronUp, Copy, GripHorizontal } from "lucide-react";
 import Link from "next/link";
 
 const CLEAR_CONFIRM_TEXT = "I understand there is no automatic rollback, and I confirm.";
+const CONSOLE_MIN_HEIGHT = 160;
+const CONSOLE_DEFAULT_HEIGHT = 320;
 
 const REASON_TEXT: Record<string, string> = {
   clear_refused_while_queued_or_running: "Clear was refused because the status is queued or running.",
@@ -101,6 +103,8 @@ type RunBody = {
   control_nodes?: number;
 };
 
+type ConsoleTab = "logs" | "xcom";
+
 export function RunDetailView({
   runId,
   initialNode = null,
@@ -116,7 +120,9 @@ export function RunDetailView({
   const [run, setRun] = useState<RunBody | null>(null);
   const [forbidden, setForbidden] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(initialNode !== null);
+  const [consoleOpen, setConsoleOpen] = useState(initialNode !== null);
+  const [consoleHeight, setConsoleHeight] = useState(CONSOLE_DEFAULT_HEIGHT);
+  const [consoleTab, setConsoleTab] = useState<ConsoleTab>("logs");
   const [logAttemptId, setLogAttemptId] = useState<number | null>(initialAttempt);
   const [logText, setLogText] = useState("");
   const [logOffset, setLogOffset] = useState(0);
@@ -124,6 +130,7 @@ export function RunDetailView({
   const [logLoading, setLogLoading] = useState(initialAttempt !== null);
   const [logError, setLogError] = useState<string | null>(null);
   const [logNodeId, setLogNodeId] = useState<string | null>(initialNode);
+  const [copiedLog, setCopiedLog] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
   const [retryNodeId, setRetryNodeId] = useState<string | null>(null);
@@ -133,8 +140,10 @@ export function RunDetailView({
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [formalTotal, setFormalTotal] = useState<number | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [fitToken, setFitToken] = useState(0);
   const attemptsRef = useRef<AttemptRow[]>([]);
   const logBodyRef = useRef<HTMLDivElement>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
   const onLogScroll = usePinnedLogScroll(logBodyRef, logText, logAttemptId);
 
   useEffect(() => {
@@ -276,22 +285,18 @@ export function RunDetailView({
   }, [logAttemptId, runId]);
 
   function openLog(context: AttemptContext) {
-    setDrawerOpen(true);
+    if (!consoleOpen) setFitToken((value) => value + 1);
+    setConsoleOpen(true);
+    setConsoleTab("logs");
     setLogNodeId(context.nodeId);
     setLogAttemptId(context.attemptId);
     setLogText("");
     setLogOffset(0);
     setLogEof(false);
     setLogError(null);
+    setCopiedLog(false);
     setLogLoading(context.attemptId !== null);
     writeLogQuery(context);
-  }
-
-  function closeLog() {
-    setDrawerOpen(false);
-    setLogAttemptId(null);
-    setLogNodeId(null);
-    writeLogQuery(null);
   }
 
   function writeLogQuery(context: AttemptContext | null) {
@@ -308,6 +313,17 @@ export function RunDetailView({
     const current = window.location.search.replace(/^\?/, "");
     if (next === current) return;
     router.replace(next ? `/runs/${runId}?${next}` : `/runs/${runId}`, { scroll: false });
+  }
+
+  async function copyLog() {
+    if (logText === "") return;
+    try {
+      await navigator.clipboard.writeText(logText);
+      setCopiedLog(true);
+      window.setTimeout(() => setCopiedLog(false), 1600);
+    } catch {
+      message.error("Copy failed");
+    }
   }
 
   async function downloadLog() {
@@ -338,6 +354,25 @@ export function RunDetailView({
     }
   }
 
+  function beginResize(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!consoleOpen) return;
+    event.preventDefault();
+    const startY = event.clientY;
+    const startHeight = consoleHeight;
+    const maxHeight = Math.max(CONSOLE_MIN_HEIGHT + 80, window.innerHeight - 260);
+    function onMove(moveEvent: PointerEvent) {
+      const next = startHeight + (startY - moveEvent.clientY);
+      setConsoleHeight(Math.max(CONSOLE_MIN_HEIGHT, Math.min(maxHeight, next)));
+    }
+    function onUp() {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      setFitToken((value) => value + 1);
+    }
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }
+
   const inProgress = run?.status === "queued" || run?.status === "running";
   const allowMutate = Boolean(
     me && run && canMutateRun(me.role, me.username, run.triggered_by),
@@ -357,6 +392,7 @@ export function RunDetailView({
   const retrySelection = retryPlan.filter((id) => retryChecked.includes(id));
   const runningNodes = run?.running_nodes ?? 0;
   const stopping = Boolean(run) && (cancelling || run?.status === "cancelled") && runningNodes > 0;
+  const logNodeLabel = logNodeId ? canvasLabel(run?.definition, logNodeId) : "";
 
   async function performCancel() {
     setCancelling(true);
@@ -421,7 +457,7 @@ export function RunDetailView({
     modal.confirm({
       title: "Cancel this run?",
       content:
-        "The run becomes cancelled immediately. Queued work is released. Work already running stops on a best-effort basis.",
+        "Completed nodes keep their outputs. Running nodes will be terminated immediately, and queued downstream nodes will not start.",
       okText: "Cancel run",
       cancelText: "Back",
       okButtonProps: { danger: true },
@@ -435,12 +471,28 @@ export function RunDetailView({
 
   function selectNode(nodeId: string) {
     setSelectedNodeId(nodeId);
+    openNodeAttempts(nodeId);
+  }
+
+  function toggleConsole() {
+    setFitToken((value) => value + 1);
+    if (consoleOpen) {
+      setConsoleOpen(false);
+      return;
+    }
+    setConsoleOpen(true);
+    if (selectedNodeId && logNodeId !== selectedNodeId) openNodeAttempts(selectedNodeId);
+  }
+
+  function switchConsoleTab(tab: ConsoleTab) {
+    setConsoleTab(tab);
+    setConsoleOpen(true);
   }
 
   if (forbidden) return <Forbidden />;
 
   return (
-    <>
+    <div className="run-detail-page">
       <Breadcrumb
         style={{ marginBottom: 8 }}
         items={[
@@ -483,7 +535,7 @@ export function RunDetailView({
         <Alert
           type="info"
           showIcon
-          style={{ marginBottom: 16 }}
+          style={{ marginBottom: 12 }}
           title="This is a dry run"
           description="Only the graph, configuration, and whether connections resolve were checked. Operators were not executed, and downstream data was not changed. Failure reasons are in the node logs."
         />
@@ -492,7 +544,7 @@ export function RunDetailView({
         <Alert
           type="error"
           showIcon
-          style={{ marginBottom: 16 }}
+          style={{ marginBottom: 12 }}
           title="Could not load the run"
           description={loadError}
           action={
@@ -502,101 +554,58 @@ export function RunDetailView({
           }
         />
       ) : null}
-      <div
-        style={{
-          background: "var(--surface)",
-          border: "1px solid var(--border)",
-          borderRadius: 8,
-          padding: 20,
-          marginBottom: 16,
-        }}
-      >
-        <Descriptions
-          size="small"
-          column={3}
-          items={[
-            { key: "id", label: "ID", children: run ? String(run.id) : runId },
-            {
-              key: "task",
-              label: "Task",
-              children: taskLabel ? <Link href={taskHref}>{taskLabel}</Link> : "—",
-            },
-            { key: "actor", label: "Triggered by", children: run?.triggered_by ?? "—" },
-            {
-              key: "span",
-              label: "Span",
-              children: formatRange(run?.started_at ?? null, run?.finished_at ?? null),
-            },
-            {
-              key: "duration",
-              label: "Duration",
-              children: formatDuration(run?.started_at ?? null, run?.finished_at ?? null),
-            },
-            { key: "runs", label: "Runs", children: formalTotal === null ? "—" : String(formalTotal) },
-          ]}
-        />
-      </div>
-      {run && Array.isArray(run.inputs) && run.inputs.length > 0 ? (
-        <div
-          style={{
-            background: "var(--surface)",
-            border: "1px solid var(--border)",
-            borderRadius: 8,
-            padding: 20,
-            marginBottom: 16,
-          }}
-        >
-          <Typography.Title level={5} style={{ margin: 0, fontSize: 16, lineHeight: "24px" }}>
-            Inputs
-          </Typography.Title>
+      {run ? (
+        <div className="run-detail-meta">
           <Descriptions
             size="small"
-            column={1}
-            style={{ marginTop: 12 }}
-            items={run.inputs
-              .filter((row) => row && typeof row.name === "string" && row.name !== "")
-              .map((row) => ({
-                key: row.name,
-                label: row.name,
-                children: inputText(row),
-              }))}
+            column={{ xs: 1, sm: 2, lg: 3 }}
+            items={[
+              { key: "id", label: "ID", children: String(run.id) },
+              {
+                key: "task",
+                label: "Task",
+                children: taskLabel ? <Link href={taskHref}>{taskLabel}</Link> : "—",
+              },
+              { key: "actor", label: "Triggered by", children: run.triggered_by ?? "—" },
+              {
+                key: "span",
+                label: "Span",
+                children: formatRange(run.started_at ?? null, run.finished_at ?? null),
+              },
+              {
+                key: "duration",
+                label: "Duration",
+                children: formatDuration(run.started_at ?? null, run.finished_at ?? null),
+              },
+              { key: "runs", label: "Runs", children: formalTotal === null ? "—" : String(formalTotal) },
+            ]}
           />
+          {Array.isArray(run.inputs) && run.inputs.length > 0 ? (
+            <details className="run-detail-inputs">
+              <summary>{`Inputs (${run.inputs.length})`}</summary>
+              <Descriptions
+                size="small"
+                column={1}
+                style={{ marginTop: 8 }}
+                items={run.inputs
+                  .filter((row) => row && typeof row.name === "string" && row.name !== "")
+                  .map((row) => ({
+                    key: row.name,
+                    label: row.name,
+                    children: inputText(row),
+                  }))}
+              />
+            </details>
+          ) : null}
         </div>
       ) : null}
       {run ? (
-        <div
-          style={{
-            background: "var(--surface)",
-            border: "1px solid var(--border)",
-            borderRadius: 8,
-            padding: 20,
-            marginBottom: 16,
-          }}
-        >
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start" }}>
-            <div>
-              <Typography.Title level={5} style={{ margin: 0, fontSize: 16, lineHeight: "24px" }}>
-                Snapshot
-              </Typography.Title>
-            </div>
-            <Space>
-              <Button disabled={selectedNodeId === null} onClick={() => selectedNodeId && openNodeAttempts(selectedNodeId)}>
-                Logs
-              </Button>
-              <Button
-                disabled={selectedNodeId === null || !allowReopen}
-                onClick={() => selectedNodeId && openRetry(selectedNodeId)}
-              >
-                Retry selected
-              </Button>
-            </Space>
-          </div>
-          <div style={{ height: 12 }} />
+        <div className="run-detail-workspace" ref={workspaceRef}>
           {waiting.length > 0 ? (
             <Alert
               type="info"
               showIcon
-              style={{ marginBottom: 12 }}
+              className="run-detail-waiting"
               title={
                 <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                   {waiting.map((row) => (
@@ -609,108 +618,221 @@ export function RunDetailView({
               }
             />
           ) : null}
-          {snapshotNodeCount(run.definition) === 0 ? (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={
-                <EmptyHint
-                  title="This run has no graph snapshot"
-                  hint="The snapshot is the graph captured when the run was queued."
+          <div className="run-detail-canvas">
+            <div className="run-detail-canvas__bar">
+              <span className="run-detail-canvas__hint">
+                {snapshotNodeCount(run.definition) === 0
+                  ? "This run has no graph snapshot"
+                  : "Click a node to open its logs and XCom below"}
+              </span>
+              <Space size={8}>
+                <Button
+                  size="small"
+                  disabled={selectedNodeId === null}
+                  onClick={() => selectedNodeId && openNodeAttempts(selectedNodeId)}
+                >
+                  Logs
+                </Button>
+                <Button
+                  size="small"
+                  disabled={selectedNodeId === null || !allowReopen}
+                  onClick={() => selectedNodeId && openRetry(selectedNodeId)}
+                >
+                  Retry from node
+                </Button>
+              </Space>
+            </div>
+            {snapshotNodeCount(run.definition) === 0 ? (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={
+                  <EmptyHint
+                    title="This run has no graph snapshot"
+                    hint="The snapshot is the graph captured when the run was queued."
+                  />
+                }
+              />
+            ) : (
+              <RunSnapshotDiagram
+                definition={run.definition}
+                attempts={attempts}
+                selectedNodeId={selectedNodeId}
+                onSelectNode={selectNode}
+                onOpenAttempts={openNodeAttempts}
+                className="is-fill"
+                fitToken={fitToken}
+              />
+            )}
+          </div>
+          <section
+            className={`run-console${consoleOpen ? " is-open" : " is-collapsed"}`}
+            style={{ height: consoleOpen ? consoleHeight : 52 }}
+            aria-label="Run console"
+          >
+            <div
+              className="run-console__resize"
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="Resize console"
+              onPointerDown={beginResize}
+            >
+              <GripHorizontal aria-hidden="true" />
+            </div>
+            <div className="run-console__header">
+              <div className="run-console__tabs" role="tablist" aria-label="Run console tabs">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={consoleTab === "logs"}
+                  className={`run-console__tab${consoleTab === "logs" ? " is-active" : ""}`}
+                  onClick={() => switchConsoleTab("logs")}
+                >
+                  Attempt Logs
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={consoleTab === "xcom"}
+                  className={`run-console__tab${consoleTab === "xcom" ? " is-active" : ""}`}
+                  onClick={() => switchConsoleTab("xcom")}
+                >
+                  XCom Output
+                </button>
+              </div>
+              <div className="run-console__title">
+                {logNodeLabel ? (
+                  <>
+                    <span>{logNodeLabel}</span>
+                    {openAttempt ? (
+                      <span className="run-console__attempt">{`#${openAttempt.attempt_number}${
+                        retryLabel(openAttempt.retry_index ?? null)
+                          ? ` · ${retryLabel(openAttempt.retry_index ?? null)}`
+                          : ""
+                      }`}</span>
+                    ) : null}
+                  </>
+                ) : (
+                  <span className="run-console__attempt">No node selected</span>
+                )}
+              </div>
+              <div className="run-console__actions">
+                <Select
+                  size="small"
+                  style={{ width: 180 }}
+                  placeholder="Select an attempt"
+                  value={logAttemptId ?? undefined}
+                  disabled={logAttempts.length === 0}
+                  options={logAttempts.map((row) => {
+                    const retry = retryLabel(row.retry_index);
+                    const suffix = retry ? ` · ${retry}` : "";
+                    return {
+                      value: row.id,
+                      label: `#${row.attempt_number}${suffix}`,
+                    };
+                  })}
+                  onChange={(value: number) => {
+                    if (logNodeId === null) return;
+                    openLog({ nodeId: logNodeId, attemptId: value });
+                  }}
                 />
-              }
-            />
-          ) : (
-            <RunSnapshotDiagram
-              definition={run.definition}
-              attempts={attempts}
-              selectedNodeId={selectedNodeId}
-              onSelectNode={selectNode}
-              onOpenAttempts={openNodeAttempts}
-            />
-          )}
+                <Button
+                  size="small"
+                  icon={copiedLog ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+                  aria-label="Copy logs"
+                  disabled={logText === ""}
+                  onClick={() => void copyLog()}
+                >
+                  {copiedLog ? "Copied" : "Copy"}
+                </Button>
+                <Button
+                  size="small"
+                  icon={<DownloadOutlined />}
+                  disabled={logAttemptId === null}
+                  loading={downloading}
+                  onClick={() => void downloadLog()}
+                >
+                  Download
+                </Button>
+                <Button
+                  size="small"
+                  aria-label={consoleOpen ? "Collapse console" : "Expand console"}
+                  onClick={toggleConsole}
+                >
+                  {consoleOpen ? <ChevronDown aria-hidden="true" /> : <ChevronUp aria-hidden="true" />}
+                </Button>
+              </div>
+            </div>
+            {consoleOpen ? (
+              <div className="run-console__body">
+                {consoleTab === "logs" ? (
+                  <>
+                    {logError ? (
+                      <Alert type="error" showIcon style={{ marginBottom: 8 }} title={logError} />
+                    ) : null}
+                    {logNodeId === null ? (
+                      <Empty
+                        image={Empty.PRESENTED_IMAGE_SIMPLE}
+                        description={
+                          <EmptyHint
+                            title="Pick a node"
+                            hint="Select any node in the DAG to read its attempt logs here."
+                          />
+                        }
+                      />
+                    ) : logEmpty ? (
+                      <Empty
+                        image={Empty.PRESENTED_IMAGE_SIMPLE}
+                        description={
+                          <EmptyHint
+                            title="No log yet"
+                            hint="Log lines show up here after the attempt starts writing output."
+                          />
+                        }
+                      />
+                    ) : (
+                      <div
+                        ref={logBodyRef}
+                        onScroll={onLogScroll}
+                        className="run-console__log"
+                      >
+                        {logLoading && logText === "" ? (
+                          "Reading log"
+                        ) : (
+                          <AttemptLog text={logText} terminal />
+                        )}
+                      </div>
+                    )}
+                    {logEof && logText !== "" ? (
+                      <Typography.Paragraph type="secondary" className="run-console__eof">
+                        {`Read through the current end (${logOffset} bytes).`}
+                      </Typography.Paragraph>
+                    ) : null}
+                  </>
+                ) : logNodeId === null ? (
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description={
+                      <EmptyHint
+                        title="Pick a node"
+                        hint="Select any node in the DAG to read its XCom output here."
+                      />
+                    }
+                  />
+                ) : (
+                  <div className="run-console__xcom">
+                    <XcomPanel
+                      runId={runId}
+                      attemptId={logAttemptId}
+                      attemptStatus={openAttempt?.status ?? null}
+                      open={consoleOpen && consoleTab === "xcom"}
+                    />
+                  </div>
+                )}
+              </div>
+            ) : null}
+          </section>
         </div>
       ) : null}
-      <Drawer
-        title={logDrawerTitle(run?.definition, logNodeId, openAttempt?.attempt_number ?? null)}
-        size={800}
-        open={drawerOpen}
-        onClose={closeLog}
-        styles={{ body: { background: "var(--surface)" } }}
-      >
-        <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-          <Select
-            style={{ flex: 1, minWidth: 0 }}
-            placeholder="Select an attempt"
-            value={logAttemptId ?? undefined}
-            disabled={logAttempts.length === 0}
-            options={logAttempts.map((row) => {
-              const retry = retryLabel(row.retry_index);
-              const suffix = retry ? ` · ${retry}` : "";
-              return {
-                value: row.id,
-                label: logNodeId
-                  ? `${canvasLabel(run?.definition, logNodeId)} · #${row.attempt_number}${suffix}`
-                  : `#${row.attempt_number}${suffix}`,
-              };
-            })}
-            onChange={(value: number) => {
-              if (logNodeId === null) return;
-              openLog({ nodeId: logNodeId, attemptId: value });
-            }}
-          />
-          <Button
-            icon={<DownloadOutlined />}
-            disabled={logAttemptId === null}
-            loading={downloading}
-            onClick={() => void downloadLog()}
-          >
-            Download
-          </Button>
-        </div>
-        <XcomPanel
-          key={logAttemptId ?? "none"}
-          runId={runId}
-          attemptId={logAttemptId}
-          attemptStatus={openAttempt?.status ?? null}
-          open={drawerOpen}
-        />
-        {logError ? (
-          <Alert type="error" showIcon style={{ marginBottom: 12 }} title={logError} />
-        ) : null}
-        {logEmpty ? (
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={
-              <EmptyHint
-                title="No log yet"
-                hint="Log lines show up here after the attempt starts writing output."
-              />
-            }
-          />
-        ) : (
-          <div
-            ref={logBodyRef}
-            onScroll={onLogScroll}
-            style={{
-              margin: 0,
-              minHeight: 240,
-              maxHeight: "calc(100vh - 220px)",
-              overflow: "auto",
-              padding: 16,
-              borderRadius: 8,
-              background: "var(--surface-2)",
-              color: "var(--foreground)",
-            }}
-          >
-            {logLoading && logText === "" ? "Reading log" : <AttemptLog text={logText} />}
-          </div>
-        )}
-        {logEof && logText !== "" ? (
-          <Typography.Paragraph type="secondary" style={{ margin: "12px 0 0", fontSize: 12 }}>
-            {`Read through the current end (${logOffset} bytes).`}
-          </Typography.Paragraph>
-        ) : null}
-      </Drawer>
       <Modal
         title={retryNodeId ? `Retry from ${canvasLabel(run?.definition, retryNodeId)}` : "Retry"}
         open={retryNodeId !== null}
@@ -738,7 +860,7 @@ export function RunDetailView({
           ))}
         </Checkbox.Group>
       </Modal>
-    </>
+    </div>
   );
 }
 
@@ -783,17 +905,6 @@ function canvasLabel(definition: unknown, nodeId: string): string {
   const node = parseDefinition(definition).nodes.find((item) => item.id === nodeId);
   if (!node) return snapshotNodeLabel("", undefined);
   return snapshotNodeLabel(node.operator, node.display_name);
-}
-
-function logDrawerTitle(
-  definition: unknown,
-  nodeId: string | null,
-  attemptNumber: number | null,
-): string {
-  if (!nodeId) return "Log";
-  const label = canvasLabel(definition, nodeId);
-  if (attemptNumber === null) return `Log · ${label}`;
-  return `Log · ${label} · #${attemptNumber}`;
 }
 
 function formatRange(start: string | null, end: string | null): string {
