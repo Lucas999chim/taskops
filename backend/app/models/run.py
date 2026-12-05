@@ -33,6 +33,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     UniqueConstraint,
@@ -83,6 +84,7 @@ class Run(Base):
     __tablename__ = "runs"
     __table_args__ = (
         UniqueConstraint("schedule_fire_key", name="uq_runs_schedule_fire_key"),
+        Index("ix_runs_node_mode", "status", "node_mode"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -150,6 +152,22 @@ class Run(Base):
         nullable=False,
         default=dict,
         server_default=text("'{}'"),
+    )
+    # Node-mode snapshot. Set when a formal/scheduled run is queued; debug,
+    # try-run, and dry-run stay false. Phase 2 leaves this false unless the
+    # NODE_LEVEL_CONCURRENCY flag is explicitly enabled.
+    node_mode: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="0",
+    )
+    # Snapshot of NODE_MAX_PARALLEL_PER_RUN at activation.
+    node_max_parallel: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Claim/completion progress for the node-mode stall guard.
+    last_progress_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
     )
 
     @property

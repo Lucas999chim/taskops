@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, func, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -19,12 +19,7 @@ class ConnectionSlot(Base):
             "connection_kind IN ('data_source', 'host', 'http_connection', 'smtp_connection')",
             name="ck_connection_slots_kind",
         ),
-        Index(
-            "uq_connection_slots_one_held_per_run",
-            "run_id",
-            unique=True,
-            postgresql_where=text("state = 'held'"),
-        ),
+        Index("ix_connection_slots_run_state", "run_id", "state"),
         Index("ix_connection_slots_target", "connection_kind", "connection_id", "state"),
     )
 

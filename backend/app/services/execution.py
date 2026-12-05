@@ -56,6 +56,7 @@ from app.services.lifecycle import (
     transition_run,
 )
 from app.services.logs import append_log, attempt_log_file
+from app.services.node_runs import materialize_run_node_deps
 from app.services.run_files import remove_run_directory, run_dir_path
 from app.services.run_inputs import open_scope
 from app.services.operators.binding import AttemptCtx
@@ -141,7 +142,7 @@ def _execute(run_id: int) -> str:
                 RunStatus.FAILED,
                 _graph_failure(run_id, dag_id, exc.cause, dry_run=dry_run),
             )
-        existing = _materialize(run_id, dag_id, order)
+        existing = _materialize(run_id, dag_id, order, definition)
     else:
         try:
             order = _prefer_start(
@@ -540,7 +541,9 @@ def _direct_parents(definition: object, node_id: str) -> set[str]:
     return parents
 
 
-def _materialize(run_id: int, dag_id: int, order: list[str]) -> list[_NodeAttempt]:
+def _materialize(
+    run_id: int, dag_id: int, order: list[str], definition: object
+) -> list[_NodeAttempt]:
     created: list[_NodeAttempt] = []
     with get_session_factory()() as session:
         run = session.get(Run, run_id)
@@ -562,6 +565,9 @@ def _materialize(run_id: int, dag_id: int, order: list[str]) -> list[_NodeAttemp
                 attempt_id=attempt.id,
             )
             created.append(_NodeAttempt(id=attempt.id, node_id=node_id))
+        # The graph snapshot is immutable; dependency rows are written once
+        # when the first attempts exist, and reused by Clear.
+        materialize_run_node_deps(session, run.id, definition)
         session.commit()
     return created
 

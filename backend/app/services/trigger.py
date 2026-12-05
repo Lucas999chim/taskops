@@ -50,6 +50,7 @@ from app.services.graph import (
 )
 from app.services.job_claim import claim_queued_run
 from app.services.lifecycle import active_formal_runs, load_attempts, status_value, utcnow
+from app.services.node_runs import node_mode_enabled
 from app.services.run_inputs import PinnedInputs, accept_inputs, input_schema_error
 from app.services.serialization import run_payload
 
@@ -509,6 +510,10 @@ def _queue_run(
         dry_run=dry_run,
         scheduled=scheduled,
         schedule_fire_key=schedule_fire_key,
+        # Snapshot the flag when the run is queued. Debug, try-run, and
+        # dry-run stay sequential regardless of the flag. Default off keeps
+        # every existing run on the sequential executor.
+        node_mode=(not debug and not dry_run and node_mode_enabled()),
     )
     session.add(run)
     inputs.attach(session, run)
