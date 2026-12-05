@@ -48,44 +48,4 @@ def claim_queued_run(run_id: int, worker_id: str | None = None) -> int | None:
         return updated.id
 
 
-def claim_next_job(worker_id: str | None = None) -> int | None:
-    """Claim the oldest queued run. Returns its id, or None when the queue is empty.
-
-    ``worker_id`` defaults to this process. Tests can pass their own identity.
-    """
-    identity = current_worker_id() if worker_id is None else worker_id
-    with Session(bind=get_engine()) as session:
-        queued = session.scalar(
-            select(Run.id).where(Run.status == RunStatus.QUEUED).limit(1)
-        )
-    if queued is None:
-        return None
-    with immediate_transaction() as tx:
-        run_id = _claim_locked(tx.session, identity)
-        tx.commit()
-        return run_id
-
-
-def _claim_locked(session: Session, worker_id: str) -> int | None:
-    run = session.scalar(
-        select(Run)
-        .where(Run.status == RunStatus.QUEUED)
-        .order_by(Run.id.asc())
-        .limit(1)
-    )
-    if run is None:
-        return None
-    try:
-        updated = transition_run(session, run, RunStatus.RUNNING)
-    except InvalidTransition:
-        return None
-    result = session.execute(
-        update(Run)
-        .where(Run.id == updated.id, Run.status == RunStatus.RUNNING)
-        .values(worker_id=worker_id, heartbeat_at=utcnow())
-    )
-    if result.rowcount != 1:
-        # Roll the claim back. A running row without a heartbeat looks stale.
-        raise InvalidTransition(RunStatus.QUEUED, RunStatus.RUNNING, lost_update=True)
-    session.flush()
-    return updated.id
+def claim_next_job(worker_id: st…
