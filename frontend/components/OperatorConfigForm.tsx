@@ -1,7 +1,7 @@
 "use client";
 
 import { Button, Checkbox, Input, InputNumber, Select, Switch, Typography } from "@/components/ui/kit";
-import { useId, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Copy, Trash2, Zap } from "lucide-react";
 import { HtmlMessageEditor } from "@/components/HtmlMessageEditor";
 import { SourceEditor } from "@/components/SourceEditor";
@@ -110,7 +110,7 @@ export function OperatorConfigForm({
 
           {operator === "start" ? (
             <Typography.Paragraph type="secondary" className="inspector-note">
-              The Start step supplies the task inputs and opens every run.
+              The Start node supplies the task inputs and opens every run.
             </Typography.Paragraph>
           ) : operator === "branch" ? (
             <BranchFields node={node} nodes={nodes} onChange={onChange} readOnly={readOnly} />
@@ -234,7 +234,7 @@ export function OperatorConfigForm({
                         Share output with downstream nodes (XCom)
                       </span>
                       <span className="inspector-hint">
-                        Downstream steps can read the JSON this step writes with an XCOM line.
+                        Downstream nodes can read the JSON this node writes with an XCOM line.
                       </span>
                     </div>
                     <Switch
@@ -266,7 +266,7 @@ export function OperatorConfigForm({
           <div>
             <span className="inspector-danger__title">Danger zone</span>
             <span className="inspector-hint">
-              Deleting this step also removes its connections. This cannot be undone except with
+              Deleting this node also removes its connections. This cannot be undone except with
               Undo.
             </span>
           </div>
@@ -373,7 +373,10 @@ function BranchFields({
     <Block title="Condition">
       <div className="branch-condition" inert={readOnly ? true : undefined}>
         <span className="branch-condition__word">If</span>
-        <Field label="Value from">
+        <Field
+          label="Value from"
+          hint="Pick an upstream node, then the output field to read from its shared XCom JSON."
+        >
           <Select
             showSearch
             style={{ width: "100%" }}
@@ -389,7 +392,7 @@ function BranchFields({
             onChange={(event) => patch({ left_field: event.target.value })}
           />
         </Field>
-        <Field label="Condition">
+        <Field label="Condition" hint="How the value is compared with the target.">
           <Select
             style={{ width: "100%" }}
             value={config.op ?? "=="}
@@ -397,7 +400,7 @@ function BranchFields({
             onChange={(value: (typeof BRANCH_OPS)[number]) => patch({ op: value })}
           />
         </Field>
-        <Field label="Target">
+        <Field label="Target" hint="The value to compare against the upstream value.">
           <Select<RightKind>
             style={{ width: "100%" }}
             value={kind}
@@ -412,7 +415,8 @@ function BranchFields({
         </Field>
       </div>
       <p className="inspector-hint">
-        The true branch and false branch each get one outgoing connection.
+        When the condition is true the run follows the true branch; otherwise it follows the false
+        branch. Each branch needs one outgoing connection.
       </p>
     </Block>
   );
@@ -475,32 +479,16 @@ function DisplayNameField({
   value: string;
   onChange: (displayName: string) => void;
 }) {
-  const errorId = useId();
-  const [showError, setShowError] = useState(false);
-  const missing = showError && value.trim() === "";
   return (
-    <Field label="Node label">
+    <Field
+      label="Node label"
+      hint="Optional display name; defaults to the operator type."
+    >
       <Input
         value={value}
-        required
-        aria-required
-        aria-invalid={missing}
-        aria-describedby={missing ? errorId : undefined}
-        status={missing ? "error" : undefined}
-        placeholder="Required"
-        onChange={(event) => {
-          setShowError(false);
-          onChange(event.target.value);
-        }}
-        onBlur={(event) => {
-          if (event.target.value.trim() === "") setShowError(true);
-        }}
+        placeholder="Defaults to operator type"
+        onChange={(event) => onChange(event.target.value)}
       />
-      {missing ? (
-        <Typography.Paragraph id={errorId} type="danger" style={{ margin: "4px 0 0", fontSize: 12 }}>
-          A node label is required.
-        </Typography.Paragraph>
-      ) : null}
     </Field>
   );
 }
@@ -637,7 +625,10 @@ function operatorFields(
       );
     case "timedelta":
       return (
-        <Field label="Wait (seconds)">
+        <Field
+          label="Wait (seconds)"
+          hint="Pause execution before downstream nodes start."
+        >
           <InputNumber
             min={0}
             style={{ width: "100%" }}
@@ -687,7 +678,7 @@ function ExportFields({
         failed={connections.sourcesFailed}
         onPick={(id) => patch({ data_source: id })}
       />
-      <Field label="Format">
+      <Field label="Format" hint="CSV writes one table. Excel writes one worksheet per query.">
         <Select<ExportFormat>
           style={{ width: "100%" }}
           value={format}
@@ -705,7 +696,10 @@ function ExportFields({
         />
       </Field>
       {format === "csv" ? (
-        <Field label="Encoding">
+        <Field
+          label="Encoding"
+          hint="UTF-8 with BOM opens correctly in Excel for non-ASCII text."
+        >
           <Select
             style={{ width: "100%" }}
             value={config.encoding === "utf-8" ? "utf-8" : "utf-8-sig"}
@@ -717,7 +711,7 @@ function ExportFields({
           />
         </Field>
       ) : (
-        <Field label="Sheets">
+        <Field label="Sheets" hint="Each sheet runs its own SQL and becomes one worksheet.">
           <Button
             onClick={() => patch({ sheets: [...(config.sheets ?? []), { name: "", sql: "" }] })}
           >
@@ -725,7 +719,10 @@ function ExportFields({
           </Button>
         </Field>
       )}
-      <Field label="File name prefix">
+      <Field
+        label="File name prefix"
+        hint="Saved in the run working directory for downstream nodes. A timestamp is added to each file."
+      >
         <Input
           value={config.filename_prefix ?? ""}
           onChange={(event) => patch({ filename_prefix: event.target.value })}
@@ -755,7 +752,7 @@ function HttpFields({
         failed={connections.httpFailed}
         onPick={(id) => patch({ http_connection: id })}
       />
-      <Field label="Method">
+      <Field label="Method" hint="HTTP verb sent to the connection's Base URL plus Path.">
         <Select<HttpMethod>
           style={{ width: "100%" }}
           value={config.method ?? "GET"}
@@ -766,10 +763,16 @@ function HttpFields({
           onChange={(value) => patch({ method: value })}
         />
       </Field>
-      <Field label="Path">
+      <Field
+        label="Path"
+        hint="Appended to the connection's Base URL, for example /v1/orders."
+      >
         <Input value={config.path ?? ""} onChange={(event) => patch({ path: event.target.value })} />
       </Field>
-      <Field label="Headers">
+      <Field
+        label="Headers"
+        hint="Extra request headers. Values support {{...}} placeholders."
+      >
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {headers.map((header, index) => (
             <div key={index} style={{ display: "flex", gap: 8 }}>
@@ -812,7 +815,10 @@ function HttpFields({
           />
         </Field>
       ) : (
-        <Field label="Body">
+        <Field
+          label="Body"
+          hint="Request body. Supports {{...}} placeholders from upstream output."
+        >
           <Input.TextArea
             value={config.body ?? ""}
             autoSize={{ minRows: 3, maxRows: 8 }}
@@ -870,16 +876,19 @@ function EmailFields({
           onChange={(event) => patch({ bcc: event.target.value })}
         />
       </Field>
-      <Field label="Subject">
+      <Field label="Subject" hint="Supports {{...}} placeholders.">
         <Input value={config.subject ?? ""} onChange={(event) => patch({ subject: event.target.value })} />
       </Field>
       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
         <span className="inspector-label">Body</span>
         <HtmlMessageEditor value={config.body_html ?? ""} onChange={(body_html) => patch({ body_html })} />
+        <span className="inspector-hint">
+          HTML email body. Supports {"{{...}}"} placeholders from upstream output.
+        </span>
       </div>
       <Field
         label="Attachments"
-        hint="One path per line, from the task run folder or an upstream output. This step does not upload files."
+        hint="One path per line, from the run working directory or an upstream output. This node does not upload local files."
       >
         <Input.TextArea
           value={config.attachments ?? ""}
@@ -909,24 +918,27 @@ function SftpFields({
         failed={connections.hostsFailed}
         onPick={(id) => patch({ host: id })}
       />
-      <Field label="Direction">
+      <Field
+        label="Direction"
+        hint="Upload sends a local file to the server. Download fetches a remote file into the run folder."
+      >
         <Select<SftpDirection>
           style={{ width: "100%" }}
           value={config.direction === "get" ? "get" : "put"}
           options={[
-            { value: "put", label: "Upload (put)" },
-            { value: "get", label: "Download (get)" },
+            { value: "put", label: "Upload (Local → Remote)" },
+            { value: "get", label: "Download (Remote → Local)" },
           ]}
           onChange={(value) => patch({ direction: value })}
         />
       </Field>
-      <Field label="Local path">
+      <Field label="Local path" hint="Relative to the run working directory.">
         <Input
           value={config.local_path ?? ""}
           onChange={(event) => patch({ local_path: event.target.value })}
         />
       </Field>
-      <Field label="Remote path">
+      <Field label="Remote path" hint="Full path on the remote server.">
         <Input
           value={config.remote_path ?? ""}
           onChange={(event) => patch({ remote_path: event.target.value })}
@@ -954,7 +966,10 @@ function SensorFields({
         failed={connections.hostsFailed}
         onPick={(id) => patch({ host: id })}
       />
-      <Field label="Remote path">
+      <Field
+        label="Remote path"
+        hint="Directory on the remote server that the sensor polls for new files."
+      >
         <Input
           value={config.remote_path ?? ""}
           onChange={(event) => patch({ remote_path: event.target.value })}
@@ -962,7 +977,7 @@ function SensorFields({
       </Field>
       <Field
         label="Match pattern"
-        hint="A file name pattern such as orders-*.csv. The step waits until a match appears."
+        hint="The node waits until a matching file appears, for example orders-*.csv."
       >
         <Input
           value={config.match_pattern ?? ""}
@@ -994,7 +1009,7 @@ function sheetEditors({
   return sheets.map((sheet, index) => (
     <div key={`${nodeId}:sheet:${index}`} className="inspector-sheet">
       <Fields readOnly={readOnly}>
-        <Field label="Sheet name">
+        <Field label="Sheet name" hint="Worksheet name shown in the Excel file.">
           <Input
             value={sheet.name}
             onChange={(event) =>
@@ -1064,8 +1079,13 @@ function ResourceSelect({
   if (!failed && current && matched === null && !options.some((option) => option.value === current)) {
     options.unshift({ value: current, label: current });
   }
+  const hint = failed
+    ? "Saved connections could not be loaded. Check the Connections page."
+    : options.length === 0
+      ? "No connections yet. Add one on the Connections page."
+      : undefined;
   return (
-    <Field label={label}>
+    <Field label={label} hint={hint}>
       <Select
         showSearch
         optionFilterProp="label"

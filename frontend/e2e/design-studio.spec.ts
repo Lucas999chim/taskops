@@ -130,6 +130,76 @@ test("auto-layout then add still supports quick-add from a source handle", async
   await expect(page.locator(".react-flow__edge")).toHaveCount(2);
 });
 
+test("left operator palette adds nodes, collapses, and keyboard shortcuts fit and quick-add", async ({
+  page,
+}) => {
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E palette ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+
+  const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition: twoStepDefinition() },
+  });
+  expect(draft.status()).toBe(200);
+
+  await page.goto(`/tasks/${dagId}/design`);
+  const palette = page.getByTestId("operator-palette");
+  await expect(palette).toBeVisible();
+  await expect(palette.getByRole("button", { name: "Bash" })).toBeEnabled();
+  await expect(palette.getByText("Data & Files")).toBeVisible();
+  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+
+  // Click-to-add from the palette.
+  await palette.getByRole("button", { name: "Python" }).click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(3);
+
+  // Drag-and-drop from the palette lands a node on the canvas.
+  const beforeDrag = await page.locator(".react-flow__node").count();
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await palette.getByRole("button", { name: "SSH" }).dispatchEvent("dragstart", { dataTransfer });
+  const frame = page.locator(".design-canvas__frame");
+  const frameBox = await frame.boundingBox();
+  expect(frameBox).not.toBeNull();
+  if (frameBox) {
+    const dropPoint = {
+      clientX: frameBox.x + frameBox.width * 0.65,
+      clientY: frameBox.y + frameBox.height * 0.7,
+    };
+    await frame.dispatchEvent("dragover", { dataTransfer, ...dropPoint });
+    await frame.dispatchEvent("drop", { dataTransfer, ...dropPoint });
+  }
+  await expect(page.locator(".react-flow__node")).toHaveCount(beforeDrag + 1);
+
+  // The palette collapses to a slim rail and expands again.
+  const toggle = palette.locator(".operator-palette__toggle");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: "Expand operator palette" })).toBeVisible();
+  await expect(palette.getByText("Compute")).toBeHidden();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(palette.getByText("Compute")).toBeVisible();
+
+  // F fits the view after the canvas has been zoomed in.
+  await page.getByRole("button", { name: "Reset zoom to 100%" }).click();
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  const viewport = page.locator(".react-flow__viewport");
+  const beforeFit = await viewport.getAttribute("style");
+  await page.keyboard.press("f");
+  await expect.poll(() => viewport.getAttribute("style")).not.toBe(beforeFit);
+
+  // N opens the node picker at the canvas center.
+  await page.keyboard.press("n");
+  await expect(page.getByRole("menu", { name: "Quick add operator" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Bash" }).click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(5);
+});
+
 test("older published versions open read-only with a restore action", async ({ page }) => {
   await signIn(page);
   const created = await page.request.post("/api/dags", {
