@@ -13,6 +13,7 @@ import { DesignLeaseBanner, useDesignLease } from "@/components/DesignLease";
 import { DesignLeaveGuard } from "@/components/DesignLeaveGuard";
 import { Forbidden } from "@/components/Forbidden";
 import { OperatorConfigForm } from "@/components/OperatorConfigForm";
+import { OperatorPalette } from "@/components/OperatorPalette";
 import { InputFieldsTable, VariablesTable } from "@/components/RunInputsEditor";
 import { useRunInputsModal } from "@/components/RunInputsForm";
 import { FollowUp } from "@/components/FollowUp";
@@ -23,8 +24,6 @@ import { useConnectionLists } from "@/lib/connectionCatalog";
 import { designLockRejection } from "@/lib/designLease";
 import { canConfigure } from "@/lib/session";
 import {
-  OPERATORS,
-  operatorLabel,
   parseDefinition,
   serializeDefinition,
   type OperatorConfig,
@@ -51,7 +50,7 @@ const CANVAS_VERSION = "canvas";
 const EMPTY_CANVAS_HINT: CanvasHint = {
   title: "Start here",
   steps: [
-    "Click an operator above to add it",
+    "Click an operator in the left palette to add it",
     "Drag from Start to connect, then select a node to configure",
     "Publish, then open the task to run it or change settings",
   ],
@@ -129,6 +128,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [trying, setTrying] = useState(false);
   const [archivingId, setArchivingId] = useState<number | null>(null);
   const [fitToken, setFitToken] = useState(0);
+  const [quickAddToken, setQuickAddToken] = useState(0);
   const [publishNotice, setPublishNotice] = useState<PublishNotice | null | false>(false);
   const [watched, setWatched] = useState<{ dagId: string; runId: number } | null>(null);
   const [past, setPast] = useState<CanvasSnapshot[]>([]);
@@ -285,7 +285,7 @@ export function DesignView({ dagId }: { dagId: string }) {
     node.id = id;
     const center = insertPointRef.current?.();
     if (center) {
-      // Drop new steps into the visible canvas instead of an off-screen grid.
+      // Drop new nodes into the visible canvas instead of an off-screen grid.
       // Pick the first nearby slot that does not overlap an existing node.
       const candidates = [
         [0, 0],
@@ -311,6 +311,18 @@ export function DesignView({ dagId }: { dagId: string }) {
           ) ?? { x: center.x - 90, y: center.y - 20 };
       node.position = spot;
     }
+    setNodes((current) => [...current, node]);
+    setSelectedId(id);
+  }
+
+  function addOperatorAt(operator: OperatorName, position: { x: number; y: number }) {
+    if (editingBlocked()) return;
+    pushHistory();
+    const id = nextNodeId(nodes);
+    const index = Number(id.slice(1));
+    const node = freshNode(operator, Number.isFinite(index) ? index : nodes.length + 1);
+    node.id = id;
+    node.position = { x: position.x - 90, y: position.y - 24 };
     setNodes((current) => [...current, node]);
     setSelectedId(id);
   }
@@ -784,8 +796,8 @@ export function DesignView({ dagId }: { dagId: string }) {
     ? null
     : versions.find((row) => row.id === versionChoice && row.archived !== true) ?? null;
   const tryHint = dirty
-    ? "Unsaved edits. Tests this step with the configuration on the canvas. The result is stored on a debug run."
-    : "Tests this step with the configuration on the canvas. The result is stored on a debug run.";
+    ? "Unsaved edits. Tests this node with the configuration on the canvas. The result is stored on a debug run."
+    : "Tests this node with the configuration on the canvas. The result is stored on a debug run.";
   const protectedIds = new Set(
     nodes.filter((node) => node.data.operator === "start").map((node) => node.id),
   );
@@ -839,17 +851,29 @@ export function DesignView({ dagId }: { dagId: string }) {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (!(event.metaKey || event.ctrlKey)) return;
-      const key = event.key.toLowerCase();
-      if (key === "s") {
-        event.preventDefault();
-        if (!readOnly) void saveDraft();
+      if (event.metaKey || event.ctrlKey) {
+        const key = event.key.toLowerCase();
+        if (key === "s") {
+          event.preventDefault();
+          if (!readOnly) void saveDraft();
+          return;
+        }
+        if (key === "z" && !readOnly) {
+          event.preventDefault();
+          if (event.shiftKey) redo();
+          else undo();
+        }
         return;
       }
-      if (key === "z" && !readOnly) {
+      if (event.altKey || isTypingTarget(event.target)) return;
+      if (event.key.toLowerCase() === "f") {
         event.preventDefault();
-        if (event.shiftKey) redo();
-        else undo();
+        setFitToken((value) => value + 1);
+        return;
+      }
+      if (!readOnly && event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        setQuickAddToken((value) => value + 1);
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -1046,31 +1070,21 @@ export function DesignView({ dagId }: { dagId: string }) {
             overflow: "visible",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <Typography.Text type="secondary" style={{ fontSize: 13, lineHeight: "20px" }}>
-              Add
-            </Typography.Text>
-            {OPERATORS.map((operator) => (
-              <Button
-                key={operator}
-                size="small"
-                disabled={readOnly}
-                onClick={() => addOperator(operator)}
-              >
-                {operatorLabel(operator)}
-              </Button>
-            ))}
-            <Typography.Text type="secondary" style={{ marginLeft: "auto", fontSize: 13, lineHeight: "20px" }}>
-              {operatorCountLabel(workCount)}
-            </Typography.Text>
-          </div>
           <CanvasRunProvider key={watchedRunId ?? "none"} runId={watchedRunId}>
-            <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: 8 }}>
-              <CanvasRunBanner
-                nodeIds={nodes.map((node) => node.id)}
-                onDismiss={() => setWatched(null)}
+            <CanvasRunBanner
+              nodeIds={nodes.map((node) => node.id)}
+              onDismiss={() => setWatched(null)}
+            />
+            <div className="design-canvas-row">
+              <OperatorPalette
+                readOnly={readOnly}
+                nodeCount={workCount}
+                onAdd={addOperator}
               />
-              <div className="design-canvas" style={{ opacity: loading ? 0.6 : 1 }}>
+              <div
+                className="design-canvas"
+                style={{ opacity: loading ? 0.6 : 1, minWidth: 0 }}
+              >
                 <WatchedCanvas
                   nodes={nodes}
                   edges={edges}
@@ -1088,6 +1102,9 @@ export function DesignView({ dagId }: { dagId: string }) {
                   }}
                   onConnect={onConnect}
                   onQuickAdd={quickAddOperator}
+                  onAddAt={addOperatorAt}
+                  onDropOperator={addOperatorAt}
+                  quickAddToken={quickAddToken}
                   onAutoLayout={layoutCanvas}
                   onUndo={undo}
                   onRedo={redo}
@@ -1157,7 +1174,7 @@ export function DesignView({ dagId }: { dagId: string }) {
             <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
               {viewingRow
                 ? "Select a node to view its configuration."
-                : "Select a node to edit its configuration. Add an operator from the row above the canvas."}
+                : "Select a node to edit its configuration. Add an operator from the left Operator Palette."}
             </Typography.Paragraph>
           )}
           <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 16 }}>
@@ -1226,6 +1243,14 @@ export function DesignView({ dagId }: { dagId: string }) {
   );
 }
 
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  return target.closest(".cm-editor, [contenteditable='true'], [role='textbox']") !== null;
+}
+
 function pointerIsOver(element: HTMLElement, event: WheelEvent): boolean {
   const box = element.getBoundingClientRect();
   return (
@@ -1260,12 +1285,6 @@ function elementCanScroll(element: Element, deltaX: number, deltaY: number): boo
 function WatchedCanvas(props: Omit<Parameters<typeof DesignCanvas>[0], "onInspect">) {
   const watched = useCanvasRun();
   return <DesignCanvas {...props} onInspect={(nodeId) => watched?.openNode(nodeId)} />;
-}
-
-function operatorCountLabel(count: number): string {
-  if (count === 0) return "No operators";
-  if (count === 1) return "1 operator";
-  return `${count} operators`;
 }
 
 function designDescription(

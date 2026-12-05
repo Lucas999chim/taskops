@@ -18,7 +18,7 @@ export type OperatorNodeData = {
   operator: OperatorName | typeof START_OPERATOR;
   config: OperatorConfig;
   passOutput: boolean;
-  /** Required canvas label. Never used as an id. */
+  /** Optional canvas label; falls back to the operator type when blank. Never used as an id. */
   displayName?: string;
   /** Optional note. Blank is omitted when the canvas is saved. */
   description?: string;
@@ -99,7 +99,7 @@ export function definitionFromFlow(
     nodes: nodes.map((node) => ({
       id: node.id,
       operator: node.data.operator,
-      display_name: node.data.displayName,
+      display_name: node.data.displayName?.trim() || operatorLabel(node.data.operator),
       description: node.data.description,
       pass_output_to_downstream: node.data.passOutput,
       config: node.data.config,
