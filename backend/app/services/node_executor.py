@@ -1235,7 +1235,7 @@ def _fail_with_retry(attempt_id: int, identity: str, cause: str) -> str | None:
     cancel won, or the lease is no longer ours). The old failed row stays as
     history; the new row has the same ``attempt_number`` and ``retry_index+1``.
     """
-    old_log_path = attempt_log_file_path(attempt_id)
+    old_log_path: Path | None = None
     limit = 0
     new_index = 0
     with immediate_transaction(advisory_lock=False) as tx:
@@ -1261,6 +1261,7 @@ def _fail_with_retry(attempt_id: int, identity: str, cause: str) -> str | None:
         node = node_map(version.definition).get(attempt.node_id) if version is not None else None
         if node is None:
             return None
+        old_log_path = attempt_log_file(run.dag_id, run.id, attempt.id)
         limit = _retry_limit(node)
         current_index = int(attempt.retry_index or 0)
         if current_index >= limit:
@@ -1316,15 +1317,6 @@ def _fail_with_retry(attempt_id: int, identity: str, cause: str) -> str | None:
         level="WARN",
     )
     return "retry"
-
-
-def attempt_log_file_path(attempt_id: int) -> Path | None:
-    """The attempt's current log path, for a retry line after commit."""
-    with get_session_factory()() as session:
-        attempt = session.get(Attempt, attempt_id)
-        if attempt is None or attempt.log_path is None:
-            return None
-        return Path(attempt.log_path)
 
 
 def _apply_failure(
