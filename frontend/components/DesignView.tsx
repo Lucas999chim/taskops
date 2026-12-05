@@ -12,7 +12,7 @@ import {
 } from "@ant-design/icons";
 import Link from "next/link";
 import { CanvasRunBanner, CanvasRunProvider, useCanvasRun } from "@/components/CanvasRunWatch";
-import { DesignCanvas, type CanvasHint, type NodeFocus } from "@/components/DesignCanvas";
+import { DesignCanvas, type CanvasHint } from "@/components/DesignCanvas";
 import { DesignLeaseBanner, useDesignLease } from "@/components/DesignLease";
 import { DesignLeaveGuard } from "@/components/DesignLeaveGuard";
 import { Forbidden } from "@/components/Forbidden";
@@ -133,7 +133,6 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [trying, setTrying] = useState(false);
   const [archivingId, setArchivingId] = useState<number | null>(null);
   const [fitToken, setFitToken] = useState(0);
-  const [nodeFocus, setNodeFocus] = useState<NodeFocus | null>(null);
   const [publishNotice, setPublishNotice] = useState<PublishNotice | null | false>(false);
   const [watched, setWatched] = useState<{ dagId: string; runId: number } | null>(null);
   const [past, setPast] = useState<CanvasSnapshot[]>([]);
@@ -144,6 +143,10 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [savingSettings, setSavingSettings] = useState(false);
   const [triggering, setTriggering] = useState(false);
   const draftDefinitionRef = useRef<unknown>(null);
+  const insertPointRef = useRef<(() => { x: number; y: number }) | null>(null);
+  const registerInsertPoint = useCallback((getPoint: () => { x: number; y: number }) => {
+    insertPointRef.current = getPoint;
+  }, []);
   const watchedRunId = watched?.dagId === dagId ? watched.runId : null;
 
   const applyDefinition = useCallback((definition: unknown) => {
@@ -284,9 +287,36 @@ export function DesignView({ dagId }: { dagId: string }) {
     const index = Number(id.slice(1));
     const node = freshNode(operator, Number.isFinite(index) ? index : nodes.length + 1);
     node.id = id;
+    const center = insertPointRef.current?.();
+    if (center) {
+      // Drop new steps into the visible canvas instead of an off-screen grid.
+      // Pick the first nearby slot that does not overlap an existing node.
+      const candidates = [
+        [0, 0],
+        [0, 150],
+        [240, 0],
+        [0, -150],
+        [-240, 0],
+        [240, 150],
+        [-240, 150],
+        [240, -150],
+        [-240, -150],
+      ];
+      const spot =
+        candidates
+          .map(([dx, dy]) => ({ x: center.x - 90 + dx, y: center.y - 20 + dy }))
+          .find(
+            (point) =>
+              !nodes.some(
+                (item) =>
+                  Math.abs(item.position.x - point.x) < 200 &&
+                  Math.abs(item.position.y - point.y) < 110,
+              ),
+          ) ?? { x: center.x - 90, y: center.y - 20 };
+      node.position = spot;
+    }
     setNodes((current) => [...current, node]);
     setSelectedId(id);
-    setNodeFocus((current) => ({ id, seq: (current?.seq ?? 0) + 1 }));
   }
 
   function quickAddOperator(
@@ -319,7 +349,6 @@ export function DesignView({ dagId }: { dagId: string }) {
       ),
     );
     setSelectedId(id);
-    setNodeFocus((current) => ({ id, seq: (current?.seq ?? 0) + 1 }));
   }
 
   function layoutCanvas() {
@@ -441,6 +470,7 @@ export function DesignView({ dagId }: { dagId: string }) {
     const node: OperatorFlowNode = {
       ...placed,
       id,
+      position: { x: source.position.x + 48, y: source.position.y + 72 },
       data: {
         operator: source.data.operator,
         config: {
@@ -455,7 +485,6 @@ export function DesignView({ dagId }: { dagId: string }) {
     };
     setNodes((current) => [...current, node]);
     setSelectedId(id);
-    setNodeFocus((current) => ({ id, seq: (current?.seq ?? 0) + 1 }));
   }
 
   async function debugRun() {
@@ -771,7 +800,12 @@ export function DesignView({ dagId }: { dagId: string }) {
     dagId,
     inScope: allowed && hasLoaded,
     archived: archivedView,
-    onTenureStart: load,
+    // The initial load already ran before the lease can be claimed. Reloading
+    // here would race a version selection and snap the canvas back to Draft.
+    onTenureStart: async () => {
+      if (!hasLoaded) await load();
+      return true;
+    },
   });
   const viewingRow = viewingVersionRow();
   const readOnly = versionChoice !== CANVAS_VERSION || !lease.editable;
@@ -908,7 +942,7 @@ export function DesignView({ dagId }: { dagId: string }) {
                 </Button>
               </Popconfirm>
             ) : null}
-            <Button icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)}>
+            <Button aria-label="Task settings" icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)}>
               Settings
             </Button>
             <Dropdown menu={{ items: runMenuItems }} trigger={["click"]}>
@@ -1013,7 +1047,7 @@ export function DesignView({ dagId }: { dagId: string }) {
             gap: 8,
             minHeight: 0,
             position: "relative",
-            overflow: "hidden",
+            overflow: "visible",
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -1062,12 +1096,12 @@ export function DesignView({ dagId }: { dagId: string }) {
                   onUndo={undo}
                   onRedo={redo}
                   onSaveDraft={() => void saveDraft()}
+                  onRegisterInsertPoint={registerInsertPoint}
                   canUndo={past.length > 0}
                   canRedo={future.length > 0}
                   savingDraft={savingDraft}
                   onSelect={setSelectedId}
                   fitToken={fitToken}
-                  nodeFocus={nodeFocus}
                   hint={canvasHint}
                   readOnly={readOnly}
                 />

@@ -82,6 +82,54 @@ test("edge delete button, undo, and the 2-tab operator inspector", async ({ page
   await expect(page.getByText("Delete node")).toBeVisible();
 });
 
+test("auto-layout then add still supports quick-add from a source handle", async ({ page }) => {
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E phase2 quick add ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+
+  const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition: twoStepDefinition() },
+  });
+  expect(draft.status()).toBe(200);
+
+  await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  await expect(page.locator(".react-flow__edge")).toHaveCount(1);
+
+  // Regression: after Auto-layout and a new node, the source handle must still
+  // start a connection instead of dragging the node body.
+  await page.getByRole("button", { name: "Auto-layout" }).click();
+  await page.getByRole("button", { name: "Bash", exact: true }).click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(3);
+  await page.waitForTimeout(600);
+
+  const source = page
+    .locator('.react-flow__node[data-id="n2"]')
+    .locator(".react-flow__handle.source");
+  const handle = await source.boundingBox();
+  const canvas = await page.locator(".react-flow__pane").boundingBox();
+  expect(handle).not.toBeNull();
+  expect(canvas).not.toBeNull();
+  if (!handle || !canvas) return;
+
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.waitForTimeout(120);
+  await page.mouse.down();
+  await page.waitForTimeout(120);
+  await page.mouse.move(canvas.x + canvas.width * 0.55, canvas.y + canvas.height * 0.75, {
+    steps: 12,
+  });
+  await page.mouse.up();
+
+  await expect(page.getByRole("menu", { name: "Quick add operator" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Python" }).click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(4);
+  await expect(page.locator(".react-flow__edge")).toHaveCount(2);
+});
+
 test("older published versions open read-only with a restore action", async ({ page }) => {
   await signIn(page);
   const created = await page.request.post("/api/dags", {
@@ -104,8 +152,13 @@ test("older published versions open read-only with a restore action", async ({ p
   expect(second.status()).toBe(201);
 
   await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.getByText("You are editing")).toBeVisible();
   await page.locator(".design-toolbar .ant-select").click();
-  await page.locator(`.ant-select-item-option[title="v${firstBody.version}"]`).click();
+  const versionOption = page.locator(
+    `.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option[title="v${firstBody.version}"]`,
+  );
+  await expect(versionOption).toBeVisible();
+  await versionOption.click();
 
   await expect(page.getByText(`Viewing v${firstBody.version} (Read-only)`)).toBeVisible();
   await expect(page.getByRole("button", { name: "Back to Draft" })).toBeVisible();
