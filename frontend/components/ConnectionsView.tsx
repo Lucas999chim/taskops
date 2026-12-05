@@ -1568,10 +1568,6 @@ function FieldHint({ children }: { children: ReactNode }) {
   return <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>{children}</span>;
 }
 
-function textOrDash(value: string | null | undefined) {
-  return value ? value : "—";
-}
-
 function securityLabel(value: SmtpSecurity) {
   switch (value) {
     case "starttls":

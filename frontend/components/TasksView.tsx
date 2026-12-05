@@ -529,7 +529,7 @@ export function TasksView() {
           <DialogHeader>
             <DialogTitle>New task</DialogTitle>
             <DialogDescription>
-              Create a workflow, then add steps in Design and publish a version.
+              Create a task, then add nodes in Design and publish a version.
             </DialogDescription>
           </DialogHeader>
           <form
