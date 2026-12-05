@@ -16,6 +16,7 @@ from app.services.operators.log_text import failed_message, running_message, sta
 from app.services.operators.process_group import (
     Budget,
     kept_env,
+    operator_new_session,
     outcome_from_exit,
     rlimit_preexec,
     string_env,
@@ -30,7 +31,7 @@ def run_bash(
     command: str,
     log_path: Path,
     cancel: CancelWatch,
-    timeout_seconds: float,
+    timeout_seconds: float | None,
     cwd: str,
     extra_env: dict[str, str] | None = None,
     shown: str | None = None,
@@ -49,34 +50,8 @@ def run_bash(
             stderr=subprocess.STDOUT,
             cwd=cwd,
             env=kept_env(extra_env),
-            start_new_session=True,
+            start_new_session=operator_new_session(),
             preexec_fn=rlimit_preexec(budget),
         )
         cancel.bind_process_group(process.pid)
-        end = wait_process_group(process, cancel, budget)
-    return outcome_from_exit(log_path, end, operator="bash", detail=visible)
-
-
-def execute(ctx: AttemptCtx) -> OperatorOutcome:
-    keep = ctx.config.get("keep_working_directory") is True
-    try:
-        with attempt_dir(ctx.dag_id, ctx.attempt_id, ctx.node_id, keep=keep) as cwd:
-            return run_bash(
-                command=ctx.config.get("command", ""),
-                log_path=ctx.log_path,
-                cancel=ctx.cancel,
-                timeout_seconds=ctx.timeout_seconds,
-                cwd=cwd,
-                extra_env=string_env(ctx.config.get("env")),
-                shown=text_field(ctx.visible, "command"),
-            )
-    except OutsideWorkdir:
-        append_log(ctx.log_path, OUTSIDE_WORKDIR, level="ERROR")
-        return OperatorOutcome("failed", OUTSIDE_WORKDIR)
-
-
-def check(config: dict, _env: CheckEnv) -> str | None:
-    command = config.get("command")
-    if not isinstance(command, str) or command.strip() == "":
-        return "bash: command is required"
-    return None
+        end = wait_proce…
