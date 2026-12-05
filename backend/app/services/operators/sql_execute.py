@@ -60,4 +60,166 @@ def run_sql_execute(
         connection,
         statements,
         visible,
-        …
+        log_path=log_path,
+        cancel=cancel,
+        timeout_seconds=timeout_seconds,
+    )
+
+
+def _visible_statement(statement: str, masked_sql: str | None) -> str:
+    """Use the masked text when it is a single statement, else the real one."""
+    if masked_sql is None:
+        return statement
+    try:
+        masked = split_statements(masked_sql)
+    except SqlStatementError:
+        return masked_sql.strip()
+    if len(masked) == 1:
+        return masked[0]
+    return masked_sql.strip()
+
+
+def _run_dbapi(
+    connection: object,
+    statements: list[str],
+    visible: list[str],
+    *,
+    log_path: Path,
+    cancel: CancelWatch,
+    timeout_seconds: float | None,
+) -> OperatorOutcome:
+    cancel.bind_sql(connection)
+    cursor = connection.cursor()
+    try:
+        if not apply_statement_timeout(connection, cursor, timeout_seconds):
+            append_log(log_path, "sql_execute continued without a statement timeout", level="WARN")
+        for statement, logged in zip(statements, visible, strict=True):
+            if cancel.cancelled:
+                _rollback(connection)
+                return _cancel(log_path)
+            append_log(log_path, running_message("sql_execute", logged), level="INFO")
+            cursor.execute(statement)
+            _log_result(log_path, cursor, logged)
+        connection.commit()
+    except Exception as exc:
+        _rollback(connection)
+        if cancel.cancelled:
+            return _cancel(log_path)
+        return _fail(log_path, str(exc), "sql failed")
+    finally:
+        cursor.close()
+    if cancel.cancelled:
+        return _cancel(log_path)
+    return OperatorOutcome("success", "completed")
+
+
+def _rollback(connection: object) -> None:
+    try:
+        connection.rollback()
+    except Exception:
+        return
+
+
+# Count in batches and discard each batch. A large SELECT is not copied into
+# the attempt log.
+_COUNT_BATCH = 256
+
+
+_DML = frozenset({"INSERT", "UPDATE", "DELETE"})
+
+
+def _log_result(path: Path, cursor: Any, statement: str) -> None:
+    """One result line. Count only, or completed when the driver has no count."""
+    verb = statement_verb(statement)
+    if cursor.description is not None:
+        append_log(path, f"{verb} returned {_rows_noun(_count_rows(cursor))}", level="INFO")
+        return
+    count = cursor.rowcount
+    if verb in _DML and isinstance(count, int) and count >= 0:
+        append_log(path, f"{verb} affected {_rows_noun(count)}", level="INFO")
+        return
+    append_log(path, f"{verb} completed", level="INFO")
+
+
+def _fail(log_path: Path, reason: str, outcome: str) -> OperatorOutcome:
+    append_log(log_path, failed_message("sql_execute", reason), level="ERROR")
+    return OperatorOutcome("failed", outcome)
+
+
+def _cancel(log_path: Path) -> OperatorOutcome:
+    append_log(log_path, cancelled_message("sql_execute"), level="WARN")
+    return OperatorOutcome("cancelled", "sql interrupted")
+
+
+def _count_rows(cursor: Any) -> int:
+    total = 0
+    while True:
+        batch = cursor.fetchmany(_COUNT_BATCH)
+        if not batch:
+            return total
+        total += len(batch)
+
+
+def _rows_noun(count: int) -> str:
+    noun = "row" if count == 1 else "rows"
+    return f"{count} {noun}"
+
+
+def execute(ctx: AttemptCtx) -> OperatorOutcome:
+    ref = ctx.config.get("data_source")
+    if isinstance(ref, bool) or not isinstance(ref, (str, int)):
+        return refused(ctx.log_path, "sql_execute", "data_source is required")
+    try:
+        with get_session_factory()() as session:
+            connection = credentials.open_sql_connection(session, ref)
+    except credentials.DataSourceNotFound:
+        return refused(ctx.log_path, "sql_execute", "data source not found")
+    except SqlDriverError as exc:
+        return refused(ctx.log_path, "sql_execute", str(exc))
+    except credentials.CredentialError:
+        return refused(ctx.log_path, "sql_execute", "credential decrypt failed")
+    try:
+        return run_sql_execute(
+            connection=connection,
+            sql=ctx.config.get("sql", ""),
+            log_path=ctx.log_path,
+            cancel=ctx.cancel,
+            timeout_seconds=ctx.timeout_seconds,
+            shown=text_field(ctx.visible, "sql"),
+        )
+    finally:
+        connection.close()
+
+
+def check(config: dict, _env: CheckEnv) -> str | None:
+    problem = _sql_connection(config)
+    if problem:
+        return problem
+    sql = config.get("sql")
+    if not isinstance(sql, str) or not sql.strip():
+        return "sql_execute: sql is required"
+    try:
+        parsed = split_statements(sql)
+    except SqlStatementError as exc:
+        return f"sql_execute: {exc.reason}"
+    if not parsed:
+        return "sql_execute: sql is required"
+    if len(parsed) > 1:
+        return "sql_execute accepts a single statement"
+    return None
+
+
+def _sql_connection(config: dict) -> str | None:
+    ref = config.get("data_source")
+    if isinstance(ref, bool) or not isinstance(ref, (str, int)):
+        return "sql_execute: data_source is required"
+    try:
+        with get_session_factory()() as session:
+            credentials.resolve_data_source(session, ref)
+    except credentials.DataSourceNotFound:
+        return "sql_execute: data source not found"
+    except SqlDriverError as exc:
+        return f"sql_execute: {exc}"
+    except credentials.CredentialError:
+        return "sql_execute: credential decrypt failed"
+    return None
