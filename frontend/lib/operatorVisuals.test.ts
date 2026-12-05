@@ -1,0 +1,38 @@
+import { describe, expect, it } from "vitest";
+import { formatShortDuration, operatorAccent } from "@/lib/operatorVisuals";
+
+describe("operatorAccent", () => {
+  it("gives every operator a distinct semantic colour", () => {
+    const operators = [
+      "start",
+      "bash",
+      "python",
+      "ssh",
+      "sql_execute",
+      "sql_export",
+      "timedelta",
+      "branch",
+      "http",
+      "sftp",
+      "sftp_sensor",
+      "send_email",
+    ] as const;
+    const accents = operators.map((operator) => operatorAccent(operator));
+    expect(new Set(accents).size).toBe(operators.length);
+    for (const accent of accents) expect(accent).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+});
+
+describe("formatShortDuration", () => {
+  it("formats milliseconds, seconds and minutes compactly", () => {
+    expect(formatShortDuration(820)).toBe("820ms");
+    expect(formatShortDuration(4_200)).toBe("4.2s");
+    expect(formatShortDuration(42_000)).toBe("42s");
+    expect(formatShortDuration(128_000)).toBe("2m 08s");
+  });
+
+  it("refuses negative and non-finite values", () => {
+    expect(formatShortDuration(-1)).toBe("—");
+    expect(formatShortDuration(Number.NaN)).toBe("—");
+  });
+});
