@@ -6,9 +6,21 @@ import threading
 import time
 
 import pytest
+from sqlalchemy import select
 
 from app.config import get_settings
-from app.services.node_executor import node_tick
+from app.database import get_session_factory
+from app.models.attempt import Attempt
+from app.models.attempt_xcom import AttemptXcom
+from app.services.node_executor import (
+    activate_queued_node_run,
+    claim_next_ready_executable_node,
+    evaluate_ready_control_nodes,
+    execute_claimed_node,
+    node_tick,
+)
+from app.services.node_runs import ready_attempt_ids
+from app.services.xcom_store import load_run_xcom
 from app.worker import poll_once
 
 
@@ -263,3 +275,108 @@ def test_debug_payload_keeps_node_mode_off_and_retry_index_zero(client, node_env
     assert all(row["retry_index"] == 0 for row in body["attempts"])
     assert all(row["node_class"] in {"control", "executable"} for row in body["attempts"])
     assert "lease_owner" not in body["attempts"][0]
+
+
+def test_downstream_reads_the_retry_attempt_xcom_once_it_is_ready(
+    client, node_env, tmp_path
+):
+    """The retried attempt publishes XCom, and readiness follows that attempt.
+
+    The upstream fails once (``retry_index=0``), then succeeds on the automatic
+    retry (``retry_index=1``) and publishes ``token``. Until the retry has
+    succeeded the downstream node is not ready; afterwards it is ready, reads
+    the value stored for the retry attempt, and its log shows that value.
+    """
+    marker = tmp_path / "retry-xcom-marker"
+    command = (
+        f'if [ -f "{marker}" ]; then '
+        'printf \'%s\\n\' \'XCOM {"token": "retry-ok"}\'; '
+        f'else touch "{marker}"; exit 1; fi'
+    )
+    definition = _definition(
+        [
+            _node("start", "start"),
+            {
+                "id": "flaky",
+                "display_name": "flaky",
+                "operator": "bash",
+                "pass_output_to_downstream": True,
+                "config": {"command": command, "max_retries": 1},
+            },
+            _node(
+                "reader",
+                "bash",
+                {"command": "printf '%s' '{{ xcom.flaky.token }}'"},
+            ),
+        ],
+        [
+            {"source": "start", "target": "flaky"},
+            {"source": "flaky", "target": "reader"},
+        ],
+    )
+    dag_id = _publish(client, "phase5-retry-xcom-readiness", definition)
+    run_id = _trigger(client, dag_id)
+
+    assert activate_queued_node_run("retry-xcom") == run_id
+    evaluate_ready_control_nodes()
+    first = claim_next_ready_executable_node("retry-xcom")
+    assert first is not None
+    assert execute_claimed_node(first, "retry-xcom") == "retry"
+
+    with get_session_factory()() as session:
+        attempts = session.scalars(
+            select(Attempt).where(
+                Attempt.run_id == run_id, Attempt.node_id.is_not(None)
+            )
+        ).all()
+        flaky = sorted(
+            (row for row in attempts if row.node_id == "flaky"),
+            key=lambda row: row.retry_index,
+        )
+        assert [row.retry_index for row in flaky] == [0, 1]
+        assert [row.status for row in flaky] == ["failed", "queued"]
+        retry_id = flaky[1].id
+        reader = next(row for row in attempts if row.node_id == "reader")
+        # The retry attempt is the current one and is ready; the downstream is
+        # blocked because that current attempt has not succeeded yet.
+        ready = set(ready_attempt_ids(session, run_id=run_id))
+        assert retry_id in ready
+        assert reader.id not in ready
+
+    second = claim_next_ready_executable_node("retry-xcom")
+    assert second == retry_id
+    assert execute_claimed_node(second, "retry-xcom") == "success"
+
+    with get_session_factory()() as session:
+        # This attempt really published the value.
+        stored = session.scalars(
+            select(AttemptXcom).where(
+                AttemptXcom.run_id == run_id, AttemptXcom.node_id == "flaky"
+            )
+        ).all()
+        assert len(stored) == 1
+        assert stored[0].attempt_id == retry_id
+        assert stored[0].key == "token"
+        assert stored[0].value == "retry-ok"
+        # The run-level XCom view is the retry attempt's, not the failed one's.
+        _, typed = load_run_xcom(session, run_id)
+        assert typed["flaky"] == {"token": "retry-ok"}
+        # The retry success makes the downstream ready.
+        assert reader.id in set(ready_attempt_ids(session, run_id=run_id))
+
+    third = claim_next_ready_executable_node("retry-xcom")
+    assert third == reader.id
+    assert execute_claimed_node(third, "retry-xcom") == "success"
+
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success", body
+    reader_log = client.get(f"/runs/{run_id}/attempts/{reader.id}/log").text
+    assert "retry-ok" in reader_log
+
+    xcom_body = client.get(f"/runs/{run_id}/xcom").json()
+    by_attempt = {row["attempt_id"]: row["xcom"] for row in xcom_body["attempts"]}
+    assert by_attempt[retry_id] == {
+        "status": "ok",
+        "values": {"token": "retry-ok"},
+    }
+    assert by_attempt[first] == {"status": "ok", "values": {}}
