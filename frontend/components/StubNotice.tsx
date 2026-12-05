@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert } from "antd";
+import { Alert } from "@/components/ui/kit";
 import type { ReactNode } from "react";
 
 export function StubNotice({ children }: { children: ReactNode }) {

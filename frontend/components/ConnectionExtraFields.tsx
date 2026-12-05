@@ -15,7 +15,7 @@ import {
   type SslChoice,
 } from "@/lib/connectionExtra";
 import { classifySqlDriver, type SqlDriverId } from "@/lib/sqlDrivers";
-import { Input, InputNumber, Select, Typography } from "antd";
+import { Input, InputNumber, Select, Typography } from "@/components/ui/kit";
 import { useId, useState, type ReactNode } from "react";
 
 const SSL_OPTIONS: { value: SslChoice; label: string }[] = [

@@ -23,9 +23,9 @@ import {
   jdbcHelp,
   jdbcPlaceholder,
 } from "@/lib/sqlDrivers";
-import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Empty, Input, InputNumber, Modal, Select, Space, Table, Tabs } from "antd";
-import type { TableColumnsType } from "antd";
+import { Loader2, RefreshCw } from "lucide-react";
+import { Alert, App, Button, Drawer, Empty, Input, InputNumber, Select, Space, Table, Tabs, Tag } from "@/components/ui/kit";
+import type { TableColumnsType } from "@/components/ui/kit";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 
@@ -133,6 +133,14 @@ type ConnectionKind = "source" | "host" | "http" | "smtp";
 
 type ConnectionTab = "sources" | "hosts" | "http" | "smtp";
 
+type ProbeState = {
+  status: "idle" | "testing" | "ok" | "error";
+  latency: number | null;
+  error: string | null;
+};
+
+const IDLE_PROBE: ProbeState = { status: "idle", latency: null, error: null };
+
 const emptyHttp = (): HttpDraft => ({
   name: "",
   base_url: "",
@@ -179,10 +187,7 @@ export function ConnectionsView() {
   const [hostLoading, setHostLoading] = useState(true);
   const [httpLoading, setHttpLoading] = useState(true);
   const [smtpLoading, setSmtpLoading] = useState(true);
-  const [sourceOpen, setSourceOpen] = useState(false);
-  const [hostOpen, setHostOpen] = useState(false);
-  const [httpOpen, setHttpOpen] = useState(false);
-  const [smtpOpen, setSmtpOpen] = useState(false);
+  const [sheetKind, setSheetKind] = useState<ConnectionKind | null>(null);
   const [sourceDraft, setSourceDraft] = useState<SourceDraft>(emptySource);
   const [hostDraft, setHostDraft] = useState<HostDraft>(emptyHost);
   const [httpDraft, setHttpDraft] = useState<HttpDraft>(emptyHttp);
@@ -196,6 +201,7 @@ export function ConnectionsView() {
   const [httpEditingId, setHttpEditingId] = useState<number | null>(null);
   const [smtpEditingId, setSmtpEditingId] = useState<number | null>(null);
   const [testingKey, setTestingKey] = useState<string | null>(null);
+  const [probes, setProbes] = useState<Record<string, ProbeState>>({});
   const [sourceExtraRevealNonce, setSourceExtraRevealNonce] = useState(0);
   const [hostExtraRevealNonce, setHostExtraRevealNonce] = useState(0);
   const [tab, setTab] = useState<ConnectionTab>("sources");
@@ -324,7 +330,7 @@ export function ConnectionsView() {
   function openSource() {
     setSourceEditingId(null);
     setSourceDraft(emptySource());
-    setSourceOpen(true);
+    setSheetKind("source");
   }
 
   function openSourceEdit(row: DataSourceRow) {
@@ -338,13 +344,13 @@ export function ConnectionsView() {
       extraText: formatExtra(row.extra),
       maxConcurrency: row.max_concurrency,
     });
-    setSourceOpen(true);
+    setSheetKind("source");
   }
 
   function openHost() {
     setHostEditingId(null);
     setHostDraft(emptyHost());
-    setHostOpen(true);
+    setSheetKind("host");
   }
 
   function openHostEdit(row: HostRow) {
@@ -359,27 +365,27 @@ export function ConnectionsView() {
       extraText: formatExtra(row.extra),
       maxConcurrency: row.max_concurrency,
     });
-    setHostOpen(true);
+    setSheetKind("host");
   }
 
   function closeSource() {
     if (savingSource) return;
     setSourceDraft(emptySource());
     setSourceEditingId(null);
-    setSourceOpen(false);
+    setSheetKind(null);
   }
 
   function closeHost() {
     if (savingHost) return;
     setHostDraft(emptyHost());
     setHostEditingId(null);
-    setHostOpen(false);
+    setSheetKind(null);
   }
 
   function openHttp() {
     setHttpEditingId(null);
     setHttpDraft(emptyHttp());
-    setHttpOpen(true);
+    setSheetKind("http");
   }
 
   function openHttpEdit(row: HttpConnectionRow) {
@@ -391,20 +397,20 @@ export function ConnectionsView() {
       password: "",
       maxConcurrency: row.max_concurrency,
     });
-    setHttpOpen(true);
+    setSheetKind("http");
   }
 
   function closeHttp() {
     if (savingHttp) return;
     setHttpDraft(emptyHttp());
     setHttpEditingId(null);
-    setHttpOpen(false);
+    setSheetKind(null);
   }
 
   function openSmtp() {
     setSmtpEditingId(null);
     setSmtpDraft(emptySmtp());
-    setSmtpOpen(true);
+    setSheetKind("smtp");
   }
 
   function openSmtpEdit(row: SmtpConnectionRow) {
@@ -419,14 +425,14 @@ export function ConnectionsView() {
       fromAddress: row.from_address,
       maxConcurrency: row.max_concurrency,
     });
-    setSmtpOpen(true);
+    setSheetKind("smtp");
   }
 
   function closeSmtp() {
     if (savingSmtp) return;
     setSmtpDraft(emptySmtp());
     setSmtpEditingId(null);
-    setSmtpOpen(false);
+    setSheetKind(null);
   }
 
   async function saveSource() {
@@ -491,7 +497,7 @@ export function ConnectionsView() {
       }
       setSourceDraft(emptySource());
       setSourceEditingId(null);
-      setSourceOpen(false);
+      setSheetKind(null);
       message.success(editing ? "Data source updated" : "Data source created");
       await loadSources();
     } catch (cause: unknown) {
@@ -556,7 +562,7 @@ export function ConnectionsView() {
       }
       setHostDraft(emptyHost());
       setHostEditingId(null);
-      setHostOpen(false);
+      setSheetKind(null);
       message.success(editing ? "Host updated" : "Host created");
       await loadHosts();
     } catch (cause: unknown) {
@@ -608,7 +614,7 @@ export function ConnectionsView() {
       }
       setHttpDraft(emptyHttp());
       setHttpEditingId(null);
-      setHttpOpen(false);
+      setSheetKind(null);
       message.success(editing ? "HTTP connection updated" : "HTTP connection created");
       await loadHttp();
     } catch (cause: unknown) {
@@ -675,7 +681,7 @@ export function ConnectionsView() {
       }
       setSmtpDraft(emptySmtp());
       setSmtpEditingId(null);
-      setSmtpOpen(false);
+      setSheetKind(null);
       message.success(editing ? "SMTP connection updated" : "SMTP connection created");
       await loadSmtp();
     } catch (cause: unknown) {
@@ -734,29 +740,39 @@ export function ConnectionsView() {
     }
   }
 
+  async function runProbe(kind: ConnectionKind, id: number) {
+    const key = `${kind}:${id}`;
+    setProbes((current) => ({ ...current, [key]: { status: "testing", latency: null, error: null } }));
+    const started = performance.now();
+    try {
+      const response = await apiFetch(`${connectionPath(kind, id)}/test`, { method: "POST" });
+      const body: unknown = await response.json().catch(() => null);
+      const latency = Math.max(1, Math.round(performance.now() - started));
+      if (response.ok && body && typeof body === "object" && "ok" in body && body.ok === true) {
+        setProbes((current) => ({ ...current, [key]: { status: "ok", latency, error: null } }));
+        return { ok: true, latency, error: null as string | null };
+      }
+      const error =
+        response.ok && body && typeof body === "object" && "error" in body && typeof body.error === "string"
+          ? probeError(body.error)
+          : explain(body, response.status);
+      setProbes((current) => ({ ...current, [key]: { status: "error", latency, error } }));
+      return { ok: false, latency, error };
+    } catch (cause: unknown) {
+      const error = cause instanceof Error ? cause.message : "Request failed";
+      setProbes((current) => ({ ...current, [key]: { status: "error", latency: null, error } }));
+      return { ok: false, latency: null, error };
+    }
+  }
+
   async function testConnection(kind: ConnectionKind, id: number) {
     const key = `${kind}:${id}`;
     if (testingKey) return;
     setTestingKey(key);
-    const path = `${connectionPath(kind, id)}/test`;
     try {
-      const response = await apiFetch(path, { method: "POST" });
-      const body: unknown = await response.json().catch(() => null);
-      if (!response.ok) {
-        message.error(explain(body, response.status));
-        return;
-      }
-      if (body && typeof body === "object" && "ok" in body && body.ok === true) {
-        message.success("Connection succeeded");
-        return;
-      }
-      const error =
-        body && typeof body === "object" && "error" in body && typeof body.error === "string"
-          ? probeError(body.error)
-          : "Connection failed";
-      message.error(error);
-    } catch (cause: unknown) {
-      message.error(cause instanceof Error ? cause.message : "Request failed");
+      const result = await runProbe(kind, id);
+      if (result.ok) message.success(`Connection succeeded in ${result.latency} ms`);
+      else message.error(result.error ?? "Connection failed");
     } finally {
       setTestingKey(null);
     }
@@ -804,6 +820,76 @@ export function ConnectionsView() {
     }
   }
 
+  const activeEditingId =
+    sheetKind === "source"
+      ? sourceEditingId
+      : sheetKind === "host"
+        ? hostEditingId
+        : sheetKind === "http"
+          ? httpEditingId
+          : sheetKind === "smtp"
+            ? smtpEditingId
+            : null;
+  const activeSaving =
+    sheetKind === "source"
+      ? savingSource
+      : sheetKind === "host"
+        ? savingHost
+        : sheetKind === "http"
+          ? savingHttp
+          : sheetKind === "smtp"
+            ? savingSmtp
+            : false;
+  const activeProbe =
+    sheetKind !== null && activeEditingId !== null
+      ? probes[`${sheetKind}:${activeEditingId}`] ?? IDLE_PROBE
+      : IDLE_PROBE;
+
+  function closeSheet() {
+    switch (sheetKind) {
+      case "source":
+        closeSource();
+        return;
+      case "host":
+        closeHost();
+        return;
+      case "http":
+        closeHttp();
+        return;
+      case "smtp":
+        closeSmtp();
+        return;
+      default:
+        setSheetKind(null);
+    }
+  }
+
+  function saveSheet() {
+    switch (sheetKind) {
+      case "source":
+        void saveSource();
+        return;
+      case "host":
+        void saveHost();
+        return;
+      case "http":
+        void saveHttp();
+        return;
+      case "smtp":
+        void saveSmtp();
+        return;
+      default:
+        return;
+    }
+  }
+
+  async function testActive() {
+    if (sheetKind === null || activeEditingId === null) return;
+    const result = await runProbe(sheetKind, activeEditingId);
+    if (result.ok) message.success(`Connection succeeded in ${result.latency} ms`);
+    else message.error(result.error ?? "Connection failed");
+  }
+
   if (ready && !allowed) return <Forbidden />;
 
   return (
@@ -813,7 +899,7 @@ export function ConnectionsView() {
         description="JDBC data sources, SSH hosts, HTTP connections, and SMTP connections. Passwords and private keys are stored when you save a connection and are not shown again. Use Extra for timeout, SSL, and proxy on data sources and hosts."
         extra={
           <Space size={12}>
-            <Button icon={<ReloadOutlined />} onClick={() => refreshActive(tab)}>
+            <Button icon={<RefreshCw />} onClick={() => refreshActive(tab)}>
               Refresh
             </Button>
             <Button type="primary" onClick={() => openCreate(tab)}>
@@ -847,6 +933,7 @@ export function ConnectionsView() {
                     (row) => confirmDelete("source", row.id, row.name),
                     testingKey,
                     "source",
+                    probes,
                   )}
                   dataSource={sources}
                   loading={sourceLoading}
@@ -891,6 +978,7 @@ export function ConnectionsView() {
                     (row) => confirmDelete("host", row.id, row.name),
                     testingKey,
                     "host",
+                    probes,
                   )}
                   dataSource={hosts}
                   loading={hostLoading}
@@ -935,6 +1023,7 @@ export function ConnectionsView() {
                     (row) => confirmDelete("http", row.id, row.name),
                     testingKey,
                     "http",
+                    probes,
                   )}
                   dataSource={httpConnections}
                   loading={httpLoading}
@@ -979,6 +1068,7 @@ export function ConnectionsView() {
                     (row) => confirmDelete("smtp", row.id, row.name),
                     testingKey,
                     "smtp",
+                    probes,
                   )}
                   dataSource={smtpConnections}
                   loading={smtpLoading}
@@ -1006,388 +1096,406 @@ export function ConnectionsView() {
           },
         ]}
       />
-      {sourceOpen ? (
-      <Modal
-        title={sourceEditingId === null ? "New data source" : "Edit data source"}
-        open={sourceOpen}
-        okText={sourceEditingId === null ? "Create" : "Save"}
-        cancelText="Cancel"
-        confirmLoading={savingSource}
-        destroyOnHidden
+      <Drawer
+        title={sheetTitle(sheetKind, activeEditingId !== null)}
+        open={sheetKind !== null}
+        onClose={closeSheet}
         width={720}
-        onCancel={closeSource}
-        onOk={() => void saveSource()}
+        footer={
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                onClick={() => void testActive()}
+                loading={activeProbe.status === "testing"}
+                disabled={activeEditingId === null || activeSaving}
+              >
+                Test connection
+              </Button>
+              {activeEditingId === null ? (
+                <span className="text-xs text-fg-muted">Save the connection once to run a probe.</span>
+              ) : activeProbe.status !== "idle" ? (
+                <ProbeBadge probe={activeProbe} />
+              ) : (
+                <span className="text-xs text-fg-muted">Not tested</span>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <Button onClick={closeSheet} disabled={activeSaving}>
+                Cancel
+              </Button>
+              <Button type="primary" loading={activeSaving} onClick={saveSheet}>
+                {activeEditingId === null ? "Create" : "Save"}
+              </Button>
+            </div>
+          </div>
+        }
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: 12, maxHeight: "70vh", overflowY: "auto" }}>
-          <Field label="Name">
-            <Input
-              autoFocus
-              maxLength={255}
-              value={sourceDraft.name}
-              onChange={(event) => setSourceDraft((current) => ({ ...current, name: event.target.value }))}
+        {sheetKind === "source" ? (
+          <div className="flex flex-col gap-3">
+            <Field label="Name">
+              <Input
+                autoFocus
+                maxLength={255}
+                value={sourceDraft.name}
+                onChange={(event) => setSourceDraft((current) => ({ ...current, name: event.target.value }))}
+              />
+            </Field>
+            <Field label="Driver">
+              <Select<string>
+                style={{ width: "100%" }}
+                value={sourceDraft.driver}
+                options={driverSelectOptions(sourceDraft.driver)}
+                onChange={(driver) => setSourceDraft((current) => ({ ...current, driver }))}
+              />
+              <FieldHint>MySQL, PostgreSQL, and Oracle can be opened. The JDBC URL must use that driver.</FieldHint>
+            </Field>
+            <Field label="JDBC URL">
+              <Input
+                maxLength={1024}
+                placeholder={jdbcPlaceholder(sourceDraft.driver)}
+                value={sourceDraft.jdbc_url}
+                onChange={(event) => setSourceDraft((current) => ({ ...current, jdbc_url: event.target.value }))}
+              />
+              <FieldHint>{jdbcHelp(sourceDraft.driver)}</FieldHint>
+            </Field>
+            <Field label="Username">
+              <Input
+                maxLength={255}
+                value={sourceDraft.username}
+                onChange={(event) => setSourceDraft((current) => ({ ...current, username: event.target.value }))}
+              />
+            </Field>
+            <Field label="Password">
+              <Input.Password
+                autoComplete="new-password"
+                maxLength={1024}
+                placeholder={
+                  sourceEditingId === null
+                    ? "Optional. Not shown again after submit"
+                    : "Leave blank to keep the stored password"
+                }
+                value={sourceDraft.password}
+                onChange={(event) => setSourceDraft((current) => ({ ...current, password: event.target.value }))}
+              />
+            </Field>
+            <SeatLimitField
+              value={sourceDraft.maxConcurrency}
+              platformDefault={seatDefault}
+              onChange={(maxConcurrency) => setSourceDraft((current) => ({ ...current, maxConcurrency }))}
             />
-          </Field>
-          <Field label="Driver">
-            <Select<string>
-              style={{ width: "100%" }}
-              value={sourceDraft.driver}
-              options={driverSelectOptions(sourceDraft.driver)}
-              onChange={(driver) => setSourceDraft((current) => ({ ...current, driver }))}
+            <ConnectionExtraFields
+              kind="jdbc"
+              driver={sourceDraft.driver}
+              value={sourceDraft.extraText}
+              revealNonce={sourceExtraRevealNonce}
+              onChange={(extraText) => setSourceDraft((current) => ({ ...current, extraText }))}
             />
-            <FieldHint>
-              MySQL, PostgreSQL, and Oracle can be opened. The JDBC URL must use that driver.
-            </FieldHint>
-          </Field>
-          <Field label="JDBC URL">
-            <Input
-              maxLength={1024}
-              placeholder={jdbcPlaceholder(sourceDraft.driver)}
-              value={sourceDraft.jdbc_url}
-              onChange={(event) =>
-                setSourceDraft((current) => ({ ...current, jdbc_url: event.target.value }))
-              }
+          </div>
+        ) : null}
+        {sheetKind === "host" ? (
+          <div className="flex flex-col gap-3">
+            <Field label="Name">
+              <Input
+                autoFocus
+                maxLength={255}
+                value={hostDraft.name}
+                onChange={(event) => setHostDraft((current) => ({ ...current, name: event.target.value }))}
+              />
+            </Field>
+            <Field label="Host">
+              <Input
+                maxLength={255}
+                placeholder="Hostname or IP"
+                value={hostDraft.hostname}
+                onChange={(event) => setHostDraft((current) => ({ ...current, hostname: event.target.value }))}
+              />
+            </Field>
+            <Field label="Port">
+              <InputNumber
+                min={1}
+                max={65535}
+                precision={0}
+                style={{ width: "100%" }}
+                value={hostDraft.port}
+                onChange={(value) =>
+                  setHostDraft((current) => ({ ...current, port: typeof value === "number" ? value : null }))
+                }
+              />
+            </Field>
+            <Field label="Username">
+              <Input
+                maxLength={255}
+                value={hostDraft.username}
+                onChange={(event) => setHostDraft((current) => ({ ...current, username: event.target.value }))}
+              />
+            </Field>
+            <Field label="Password">
+              <Input.Password
+                autoComplete="new-password"
+                maxLength={8192}
+                placeholder={
+                  hostEditingId === null
+                    ? "Optional. Not shown again after submit"
+                    : "Leave blank to keep the stored password"
+                }
+                value={hostDraft.password}
+                onChange={(event) => setHostDraft((current) => ({ ...current, password: event.target.value }))}
+              />
+            </Field>
+            <Field label="Private key">
+              <Input.TextArea
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={65536}
+                autoSize={{ minRows: 4, maxRows: 8 }}
+                placeholder={
+                  hostEditingId === null
+                    ? "Optional. Not shown again after submit"
+                    : "Leave blank to keep the stored private key"
+                }
+                value={hostDraft.private_key}
+                onChange={(event) => setHostDraft((current) => ({ ...current, private_key: event.target.value }))}
+              />
+            </Field>
+            <SeatLimitField
+              value={hostDraft.maxConcurrency}
+              platformDefault={seatDefault}
+              onChange={(maxConcurrency) => setHostDraft((current) => ({ ...current, maxConcurrency }))}
             />
-            <FieldHint>{jdbcHelp(sourceDraft.driver)}</FieldHint>
-          </Field>
-          <Field label="Username">
-            <Input
-              maxLength={255}
-              value={sourceDraft.username}
-              onChange={(event) =>
-                setSourceDraft((current) => ({ ...current, username: event.target.value }))
-              }
+            <ConnectionExtraFields
+              kind="ssh"
+              value={hostDraft.extraText}
+              revealNonce={hostExtraRevealNonce}
+              onChange={(extraText) => setHostDraft((current) => ({ ...current, extraText }))}
             />
-          </Field>
-          <Field label="Password">
-            <Input.Password
-              autoComplete="new-password"
-              maxLength={1024}
-              placeholder={
-                sourceEditingId === null
-                  ? "Optional. Not shown again after submit"
-                  : "Leave blank to keep the stored password"
-              }
-              value={sourceDraft.password}
-              onChange={(event) =>
-                setSourceDraft((current) => ({ ...current, password: event.target.value }))
-              }
+          </div>
+        ) : null}
+        {sheetKind === "http" ? (
+          <div className="flex flex-col gap-3">
+            <Field label="Name">
+              <Input
+                autoFocus
+                maxLength={255}
+                value={httpDraft.name}
+                onChange={(event) => setHttpDraft((current) => ({ ...current, name: event.target.value }))}
+              />
+            </Field>
+            <Field label="Base URL">
+              <Input
+                maxLength={1024}
+                placeholder="https://example.test"
+                value={httpDraft.base_url}
+                onChange={(event) => setHttpDraft((current) => ({ ...current, base_url: event.target.value }))}
+              />
+            </Field>
+            <Field label="Username">
+              <Input
+                maxLength={255}
+                value={httpDraft.username}
+                onChange={(event) => setHttpDraft((current) => ({ ...current, username: event.target.value }))}
+              />
+            </Field>
+            <Field label="Password">
+              <Input.Password
+                autoComplete="new-password"
+                maxLength={8192}
+                placeholder={
+                  httpEditingId === null
+                    ? "Optional. Not shown again after submit"
+                    : "Leave blank to keep the stored password"
+                }
+                value={httpDraft.password}
+                onChange={(event) => setHttpDraft((current) => ({ ...current, password: event.target.value }))}
+              />
+              <FieldHint>
+                Username and password send Basic auth. Password alone sends Bearer. Leave both empty for a
+                presigned URL.
+              </FieldHint>
+            </Field>
+            <SeatLimitField
+              value={httpDraft.maxConcurrency}
+              platformDefault={seatDefault}
+              onChange={(maxConcurrency) => setHttpDraft((current) => ({ ...current, maxConcurrency }))}
             />
-          </Field>
-          <SeatLimitField
-            value={sourceDraft.maxConcurrency}
-            platformDefault={seatDefault}
-            onChange={(maxConcurrency) => setSourceDraft((current) => ({ ...current, maxConcurrency }))}
-          />
-          <ConnectionExtraFields
-            kind="jdbc"
-            driver={sourceDraft.driver}
-            value={sourceDraft.extraText}
-            revealNonce={sourceExtraRevealNonce}
-            onChange={(extraText) => setSourceDraft((current) => ({ ...current, extraText }))}
-          />
-        </div>
-      </Modal>
-      ) : null}
-      {hostOpen ? (
-      <Modal
-        title={hostEditingId === null ? "New host" : "Edit host"}
-        open={hostOpen}
-        okText={hostEditingId === null ? "Create" : "Save"}
-        cancelText="Cancel"
-        confirmLoading={savingHost}
-        destroyOnHidden
-        width={720}
-        onCancel={closeHost}
-        onOk={() => void saveHost()}
-      >
-        <div style={{ display: "flex", flexDirection: "column", gap: 12, maxHeight: "70vh", overflowY: "auto" }}>
-          <Field label="Name">
-            <Input
-              autoFocus
-              maxLength={255}
-              value={hostDraft.name}
-              onChange={(event) => setHostDraft((current) => ({ ...current, name: event.target.value }))}
+          </div>
+        ) : null}
+        {sheetKind === "smtp" ? (
+          <div className="flex flex-col gap-3">
+            <Field label="Name">
+              <Input
+                autoFocus
+                maxLength={255}
+                value={smtpDraft.name}
+                onChange={(event) => setSmtpDraft((current) => ({ ...current, name: event.target.value }))}
+              />
+            </Field>
+            <Field label="Host">
+              <Input
+                maxLength={255}
+                placeholder="smtp.example.com"
+                value={smtpDraft.host}
+                onChange={(event) => setSmtpDraft((current) => ({ ...current, host: event.target.value }))}
+              />
+            </Field>
+            <Field label="Port">
+              <InputNumber
+                min={1}
+                max={65535}
+                precision={0}
+                style={{ width: "100%" }}
+                value={smtpDraft.port}
+                onChange={(value) =>
+                  setSmtpDraft((current) => ({ ...current, port: typeof value === "number" ? value : null }))
+                }
+              />
+            </Field>
+            <Field label="Security">
+              <Select<SmtpSecurity>
+                style={{ width: "100%" }}
+                value={smtpDraft.security}
+                options={[
+                  { value: "starttls", label: "STARTTLS" },
+                  { value: "ssl", label: "SSL/TLS" },
+                  { value: "none", label: "None" },
+                ]}
+                onChange={(security) => setSmtpDraft((current) => ({ ...current, security }))}
+              />
+            </Field>
+            <Field label="Username">
+              <Input
+                maxLength={255}
+                value={smtpDraft.username}
+                onChange={(event) => setSmtpDraft((current) => ({ ...current, username: event.target.value }))}
+              />
+            </Field>
+            <Field label="Password">
+              <Input.Password
+                autoComplete="new-password"
+                maxLength={8192}
+                placeholder={
+                  smtpEditingId === null
+                    ? "Optional. Not shown again after submit"
+                    : "Leave blank to keep the stored password"
+                }
+                value={smtpDraft.password}
+                onChange={(event) => setSmtpDraft((current) => ({ ...current, password: event.target.value }))}
+              />
+            </Field>
+            <Field label="From">
+              <Input
+                maxLength={320}
+                placeholder="notices@example.com"
+                value={smtpDraft.fromAddress}
+                onChange={(event) => setSmtpDraft((current) => ({ ...current, fromAddress: event.target.value }))}
+              />
+            </Field>
+            <SeatLimitField
+              value={smtpDraft.maxConcurrency}
+              platformDefault={seatDefault}
+              onChange={(maxConcurrency) => setSmtpDraft((current) => ({ ...current, maxConcurrency }))}
             />
-          </Field>
-          <Field label="Host">
-            <Input
-              maxLength={255}
-              placeholder="Hostname or IP"
-              value={hostDraft.hostname}
-              onChange={(event) => setHostDraft((current) => ({ ...current, hostname: event.target.value }))}
-            />
-          </Field>
-          <Field label="Port">
-            <InputNumber
-              min={1}
-              max={65535}
-              precision={0}
-              style={{ width: "100%" }}
-              value={hostDraft.port}
-              onChange={(value) =>
-                setHostDraft((current) => ({
-                  ...current,
-                  port: typeof value === "number" ? value : null,
-                }))
-              }
-            />
-          </Field>
-          <Field label="Username">
-            <Input
-              maxLength={255}
-              value={hostDraft.username}
-              onChange={(event) => setHostDraft((current) => ({ ...current, username: event.target.value }))}
-            />
-          </Field>
-          <Field label="Password">
-            <Input.Password
-              autoComplete="new-password"
-              maxLength={8192}
-              placeholder={
-                hostEditingId === null
-                  ? "Optional. Not shown again after submit"
-                  : "Leave blank to keep the stored password"
-              }
-              value={hostDraft.password}
-              onChange={(event) => setHostDraft((current) => ({ ...current, password: event.target.value }))}
-            />
-          </Field>
-          <Field label="Private key">
-            <Input.TextArea
-              autoComplete="off"
-              spellCheck={false}
-              maxLength={65536}
-              autoSize={{ minRows: 4, maxRows: 8 }}
-              placeholder={
-                hostEditingId === null
-                  ? "Optional. Not shown again after submit"
-                  : "Leave blank to keep the stored private key"
-              }
-              value={hostDraft.private_key}
-              onChange={(event) =>
-                setHostDraft((current) => ({ ...current, private_key: event.target.value }))
-              }
-            />
-          </Field>
-          <SeatLimitField
-            value={hostDraft.maxConcurrency}
-            platformDefault={seatDefault}
-            onChange={(maxConcurrency) => setHostDraft((current) => ({ ...current, maxConcurrency }))}
-          />
-          <ConnectionExtraFields
-            kind="ssh"
-            value={hostDraft.extraText}
-            revealNonce={hostExtraRevealNonce}
-            onChange={(extraText) => setHostDraft((current) => ({ ...current, extraText }))}
-          />
-        </div>
-      </Modal>
-      ) : null}
-      {httpOpen ? (
-      <Modal
-        title={httpEditingId === null ? "New HTTP connection" : "Edit HTTP connection"}
-        open={httpOpen}
-        okText={httpEditingId === null ? "Create" : "Save"}
-        cancelText="Cancel"
-        confirmLoading={savingHttp}
-        destroyOnHidden
-        width={720}
-        onCancel={closeHttp}
-        onOk={() => void saveHttp()}
-      >
-        <div style={{ display: "flex", flexDirection: "column", gap: 12, maxHeight: "70vh", overflowY: "auto" }}>
-          <Field label="Name">
-            <Input
-              autoFocus
-              maxLength={255}
-              value={httpDraft.name}
-              onChange={(event) => setHttpDraft((current) => ({ ...current, name: event.target.value }))}
-            />
-          </Field>
-          <Field label="Base URL">
-            <Input
-              maxLength={1024}
-              placeholder="https://example.test"
-              value={httpDraft.base_url}
-              onChange={(event) => setHttpDraft((current) => ({ ...current, base_url: event.target.value }))}
-            />
-          </Field>
-          <Field label="Username">
-            <Input
-              maxLength={255}
-              value={httpDraft.username}
-              onChange={(event) => setHttpDraft((current) => ({ ...current, username: event.target.value }))}
-            />
-          </Field>
-          <Field label="Password">
-            <Input.Password
-              autoComplete="new-password"
-              maxLength={8192}
-              placeholder={
-                httpEditingId === null
-                  ? "Optional. Not shown again after submit"
-                  : "Leave blank to keep the stored password"
-              }
-              value={httpDraft.password}
-              onChange={(event) => setHttpDraft((current) => ({ ...current, password: event.target.value }))}
-            />
-            <FieldHint>
-              Username and password send Basic auth. Password alone sends Bearer. Leave both empty for a presigned URL.
-            </FieldHint>
-          </Field>
-          <SeatLimitField
-            value={httpDraft.maxConcurrency}
-            platformDefault={seatDefault}
-            onChange={(maxConcurrency) => setHttpDraft((current) => ({ ...current, maxConcurrency }))}
-          />
-        </div>
-      </Modal>
-      ) : null}
-      {smtpOpen ? (
-      <Modal
-        title={smtpEditingId === null ? "New SMTP connection" : "Edit SMTP connection"}
-        open={smtpOpen}
-        okText={smtpEditingId === null ? "Create" : "Save"}
-        cancelText="Cancel"
-        confirmLoading={savingSmtp}
-        destroyOnHidden
-        width={720}
-        onCancel={closeSmtp}
-        onOk={() => void saveSmtp()}
-      >
-        <div style={{ display: "flex", flexDirection: "column", gap: 12, maxHeight: "70vh", overflowY: "auto" }}>
-          <Field label="Name">
-            <Input
-              autoFocus
-              maxLength={255}
-              value={smtpDraft.name}
-              onChange={(event) => setSmtpDraft((current) => ({ ...current, name: event.target.value }))}
-            />
-          </Field>
-          <Field label="Host">
-            <Input
-              maxLength={255}
-              placeholder="smtp.example.com"
-              value={smtpDraft.host}
-              onChange={(event) => setSmtpDraft((current) => ({ ...current, host: event.target.value }))}
-            />
-          </Field>
-          <Field label="Port">
-            <InputNumber
-              min={1}
-              max={65535}
-              precision={0}
-              style={{ width: "100%" }}
-              value={smtpDraft.port}
-              onChange={(value) =>
-                setSmtpDraft((current) => ({
-                  ...current,
-                  port: typeof value === "number" ? value : null,
-                }))
-              }
-            />
-          </Field>
-          <Field label="Security">
-            <Select<SmtpSecurity>
-              style={{ width: "100%" }}
-              value={smtpDraft.security}
-              options={[
-                { value: "starttls", label: "STARTTLS" },
-                { value: "ssl", label: "SSL/TLS" },
-                { value: "none", label: "None" },
-              ]}
-              onChange={(security) => setSmtpDraft((current) => ({ ...current, security }))}
-            />
-          </Field>
-          <Field label="Username">
-            <Input
-              maxLength={255}
-              value={smtpDraft.username}
-              onChange={(event) => setSmtpDraft((current) => ({ ...current, username: event.target.value }))}
-            />
-          </Field>
-          <Field label="Password">
-            <Input.Password
-              autoComplete="new-password"
-              maxLength={8192}
-              placeholder={
-                smtpEditingId === null
-                  ? "Optional. Not shown again after submit"
-                  : "Leave blank to keep the stored password"
-              }
-              value={smtpDraft.password}
-              onChange={(event) => setSmtpDraft((current) => ({ ...current, password: event.target.value }))}
-            />
-          </Field>
-          <Field label="From">
-            <Input
-              maxLength={320}
-              placeholder="notices@example.com"
-              value={smtpDraft.fromAddress}
-              onChange={(event) => setSmtpDraft((current) => ({ ...current, fromAddress: event.target.value }))}
-            />
-          </Field>
-          <SeatLimitField
-            value={smtpDraft.maxConcurrency}
-            platformDefault={seatDefault}
-            onChange={(maxConcurrency) => setSmtpDraft((current) => ({ ...current, maxConcurrency }))}
-          />
-        </div>
-      </Modal>
-      ) : null}
+          </div>
+        ) : null}
+      </Drawer>
     </>
   );
 }
 
 const sourceColumns: TableColumnsType<DataSourceRow> = [
-  { title: "Name", dataIndex: "name" },
-  { title: "JDBC URL", dataIndex: "jdbc_url", ellipsis: true, render: textOrDash },
-  { title: "Driver", dataIndex: "driver", render: (value: string | null) => driverLabel(value) },
-  { title: "Username", dataIndex: "username", render: textOrDash },
-  { title: "Password", dataIndex: "has_password", render: secretLabel },
+  {
+    title: "Connection",
+    dataIndex: "name",
+    render: (value: string, row) =>
+      nameCell(value, [row.jdbc_url ?? "No JDBC URL", connectionAccess(row.username, row.has_password)]),
+  },
+  { title: "Driver", dataIndex: "driver", width: 120, render: (value: string | null) => driverLabel(value) },
   {
     title: "Extra",
     dataIndex: "extra",
+    width: 130,
     ellipsis: true,
     render: (value: Record<string, unknown>) => extraSummary(value, "jdbc"),
   },
-  { title: "Max concurrency", key: "max_concurrency", width: 104, render: (_value, row) => seatLimitLabel(row) },
+  { title: "Max concurrent", key: "max_concurrency", width: 110, render: (_value, row) => seatLimitLabel(row) },
 ];
 
 const hostColumns: TableColumnsType<HostRow> = [
-  { title: "Name", dataIndex: "name" },
-  { title: "Host", dataIndex: "hostname" },
-  { title: "Port", dataIndex: "port", width: 88 },
-  { title: "Username", dataIndex: "username", render: textOrDash },
-  { title: "Password", dataIndex: "has_password", render: secretLabel },
-  { title: "Private key", dataIndex: "has_private_key", render: secretLabel },
+  {
+    title: "Connection",
+    dataIndex: "name",
+    render: (value: string, row) =>
+      nameCell(value, [`${row.hostname}:${row.port}`, connectionAccess(row.username, row.has_password)]),
+  },
+  { title: "Password", dataIndex: "has_password", width: 100, render: secretLabel },
+  { title: "Private key", dataIndex: "has_private_key", width: 110, render: secretLabel },
   {
     title: "Extra",
     dataIndex: "extra",
+    width: 130,
     ellipsis: true,
     render: (value: Record<string, unknown>) => extraSummary(value, "ssh"),
   },
-  { title: "Max concurrency", key: "max_concurrency", width: 104, render: (_value, row) => seatLimitLabel(row) },
+  { title: "Max concurrent", key: "max_concurrency", width: 110, render: (_value, row) => seatLimitLabel(row) },
 ];
 
 const httpColumns: TableColumnsType<HttpConnectionRow> = [
-  { title: "Name", dataIndex: "name" },
-  { title: "Base URL", dataIndex: "base_url", ellipsis: true },
-  { title: "Username", dataIndex: "username", render: textOrDash },
-  { title: "Password", dataIndex: "has_password", render: secretLabel },
-  { title: "Max concurrency", key: "max_concurrency", width: 104, render: (_value, row) => seatLimitLabel(row) },
+  {
+    title: "Connection",
+    dataIndex: "name",
+    render: (value: string, row) =>
+      nameCell(value, [row.base_url, connectionAccess(row.username, row.has_password)]),
+  },
+  { title: "Password", dataIndex: "has_password", width: 100, render: secretLabel },
+  { title: "Max concurrent", key: "max_concurrency", width: 110, render: (_value, row) => seatLimitLabel(row) },
 ];
 
 const smtpColumns: TableColumnsType<SmtpConnectionRow> = [
-  { title: "Name", dataIndex: "name" },
-  { title: "Host", dataIndex: "host", ellipsis: true },
-  { title: "Port", dataIndex: "port", width: 88 },
+  {
+    title: "Connection",
+    dataIndex: "name",
+    render: (value: string, row) =>
+      nameCell(value, [`${row.host}:${row.port}`, `From ${row.from_address}`]),
+  },
   { title: "Security", dataIndex: "security", width: 110, render: securityLabel },
-  { title: "Username", dataIndex: "username", render: textOrDash },
-  { title: "Password", dataIndex: "has_password", render: secretLabel },
-  { title: "From", dataIndex: "from_address", ellipsis: true },
-  { title: "Max concurrency", key: "max_concurrency", width: 104, render: (_value, row) => seatLimitLabel(row) },
+  { title: "Password", dataIndex: "has_password", width: 100, render: secretLabel },
+  { title: "Max concurrent", key: "max_concurrency", width: 110, render: (_value, row) => seatLimitLabel(row) },
 ];
+
+function nameCell(name: string, lines: string[]) {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <span className="font-medium text-foreground">{name}</span>
+      {lines.filter(Boolean).map((line, index) => (
+        <span key={index} className="max-w-[28rem] truncate text-xs text-fg-muted">
+          {line}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function connectionAccess(username: string | null, hasPassword: boolean): string {
+  const user = username ? `User ${username}` : "No username";
+  return `${user} · ${hasPassword ? "password stored" : "no password"}`;
+}
+
+function sheetTitle(kind: ConnectionKind | null, editing: boolean): string {
+  if (kind === null) return "";
+  switch (kind) {
+    case "source":
+      return editing ? "Edit data source" : "New data source";
+    case "host":
+      return editing ? "Edit host" : "New host";
+    case "http":
+      return editing ? "Edit HTTP connection" : "New HTTP connection";
+    case "smtp":
+      return editing ? "Edit SMTP connection" : "New SMTP connection";
+    default: {
+      const unexpected: never = kind;
+      return unexpected;
+    }
+  }
+}
 
 function createLabel(tab: ConnectionTab): string {
   switch (tab) {
@@ -1769,9 +1877,18 @@ function withActions<Row extends { id: number }>(
   onDelete: (row: Row) => void,
   testingKey: string | null,
   kind: ConnectionKind,
+  probes: Record<string, ProbeState>,
 ): TableColumnsType<Row> {
   return [
     ...columns,
+    {
+      title: "Health",
+      key: "health",
+      width: 150,
+      render: (_value: unknown, row) => (
+        <ProbeBadge probe={probes[`${kind}:${row.id}`] ?? IDLE_PROBE} />
+      ),
+    },
     {
       title: "Actions",
       key: "actions",
@@ -1803,6 +1920,27 @@ function withActions<Row extends { id: number }>(
       ),
     },
   ];
+}
+
+function ProbeBadge({ probe }: { probe: ProbeState }) {
+  switch (probe.status) {
+    case "testing":
+      return (
+        <Tag color="blue">
+          <Loader2 className="size-3 animate-spin" /> Testing
+        </Tag>
+      );
+    case "ok":
+      return <Tag color="green">Healthy · {probe.latency} ms</Tag>;
+    case "error":
+      return (
+        <Tag color="red" title={probe.error ?? "Probe failed"}>
+          Failed{probe.latency !== null ? ` · ${probe.latency} ms` : ""}
+        </Tag>
+      );
+    default:
+      return <Tag>Not tested</Tag>;
+  }
 }
 
 function referencedTaskMessage(detail: unknown): string | null {

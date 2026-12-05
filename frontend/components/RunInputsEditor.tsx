@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Input, InputNumber, Select, Switch, Typography } from "antd";
+import { Button, Input, InputNumber, Select, Switch, Typography } from "@/components/ui/kit";
 import type { ReactNode } from "react";
 import {
   INPUT_TYPES,
