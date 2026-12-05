@@ -63,4 +63,182 @@ class Budget:
     def spent(self) -> bool:
         if self.seconds is None:
             return False
-        return time.monotonic() - self.started >= self.secon…
+        return time.monotonic() - self.started >= self.seconds
+
+    def cpu_seconds(self) -> int | None:
+        if self.seconds is None:
+            return None
+        return max(1, math.ceil(self.seconds))
+
+
+@dataclass(frozen=True)
+class Exited:
+    code: int
+
+
+class Stopped(enum.Enum):
+    TIMEOUT = "timeout"
+    LIMIT = "limit"
+    CANCELLED = "cancelled"
+
+
+ProcessEnd = Exited | Stopped
+
+
+def kept_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = {key: os.environ[key] for key in KEPT_ENV if key in os.environ}
+    if extra:
+        env.update(extra)
+    return env
+
+
+def string_env(raw: object) -> dict[str, str] | None:
+    if not isinstance(raw, dict):
+        return None
+    env: dict[str, str] = {}
+    for key, value in raw.items():
+        if isinstance(key, str) and isinstance(value, str):
+            env[key] = value
+    return env
+
+
+def operator_new_session() -> bool:
+    """Whether an operator subprocess should lead its own session.
+
+    Legacy execution starts every bash/python/ssh/timedelta child in a new
+    session so the worker can kill only that operator's group. A node runner is
+    already the leader of the executable node's process group: descendants must
+    stay in that group so one ``killpg`` reaches the whole tree.
+    """
+    return os.environ.get("NODE_RUNNER_PROCESS_GROUP") != "1"
+
+
+def rlimit_preexec(budget: Budget) -> Callable[[], None]:
+    settings = get_settings()
+    wanted: list[tuple[int, int]] = []
+    cpu = budget.cpu_seconds()
+    if cpu is not None:
+        wanted.append((resource.RLIMIT_CPU, cpu))
+    wanted.extend(
+        (
+            (resource.RLIMIT_NOFILE, settings.operator_rlimit_nofile),
+            (resource.RLIMIT_FSIZE, settings.operator_rlimit_fsize_bytes),
+            # Last, so a tight address space cannot stop the calls before it.
+            (resource.RLIMIT_AS, settings.operator_rlimit_as_bytes),
+        )
+    )
+    limits = tuple((kind, _below_hard(kind, value)) for kind, value in wanted)
+
+    # Runs between fork and exec in a multithreaded worker, so it only calls
+    # setrlimit and prctl.
+    def apply() -> None:
+        for kind, value in limits:
+            resource.setrlimit(kind, (value, value))
+        set_parent_death_signal()
+
+    return apply
+
+
+def set_parent_death_signal() -> None:
+    """Ask Linux to kill this process when its parent dies.
+
+    Used by the node runner for itself and by every operator subprocess in
+    ``preexec_fn``. The signal is not inherited across ``fork``, so each child
+    sets it again. Platforms without ``prctl`` stay unsupported for orphan
+    safety, matching the ADR.
+    """
+    if _LIBC is None:
+        return
+    try:
+        _LIBC.prctl(_PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)
+    except (OSError, AttributeError):
+        return
+
+
+def _below_hard(kind: int, value: int) -> int:
+    _soft, hard = resource.getrlimit(kind)
+    if hard == resource.RLIM_INFINITY:
+        return value
+    return min(value, hard)
+
+
+def killed_by_limit(code: int) -> bool:
+    return code < 0 and -code in _LIMIT_SIGNALS
+
+
+def wait_process_group(
+    process: subprocess.Popen[bytes],
+    cancel: CancelWatch,
+    budget: Budget,
+) -> ProcessEnd:
+    while True:
+        try:
+            code = process.wait(timeout=0.2)
+        except subprocess.TimeoutExpired:
+            if cancel.cancelled:
+                kill_process_group(process.pid)
+                return _ended(_reap(process), cancel, budget)
+            if budget.spent():
+                kill_process_group(process.pid)
+                _reap(process)
+                return Stopped.TIMEOUT
+            continue
+        return _ended(code, cancel, budget)
+
+
+def _ended(code: int, cancel: CancelWatch, budget: Budget) -> ProcessEnd:
+    if code != 0 and cancel.cancelled:
+        return Stopped.CANCELLED
+    if killed_by_limit(code):
+        # CPU seconds never outrun wall seconds for one thread, so a busy loop
+        # that hits RLIMIT_CPU has also spent its wall clock.
+        return Stopped.TIMEOUT if budget.spent() else Stopped.LIMIT
+    return Exited(code)
+
+
+def outcome_from_exit(
+    log_path: Path,
+    end: ProcessEnd,
+    *,
+    operator: str,
+    detail: str,
+) -> OperatorOutcome:
+    match end:
+        case Exited(code=0):
+            append_log(log_path, exited_message(operator, 0, detail), level="INFO")
+            return OperatorOutcome("success", "exit 0")
+        case Exited(code=code):
+            append_log(log_path, exited_message(operator, code, detail), level="ERROR")
+            return OperatorOutcome("failed", f"exit {code}")
+        case Stopped.TIMEOUT:
+            append_log(
+                log_path,
+                failed_message(operator, "timeout; process group killed"),
+                level="ERROR",
+            )
+            return OperatorOutcome("failed", "timeout")
+        case Stopped.LIMIT:
+            append_log(
+                log_path,
+                failed_message(operator, "resource limit exceeded"),
+                level="ERROR",
+            )
+            return OperatorOutcome("failed", "resource limit exceeded")
+        case Stopped.CANCELLED:
+            append_log(log_path, cancelled_message(operator), level="WARN")
+            return OperatorOutcome("cancelled", "process group killed")
+        case _ as unreachable:
+            _never: Never = unreachable
+            raise AssertionError(_never)
+
+
+def _reap(process: subprocess.Popen[bytes]) -> int:
+    try:
+        return process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        kill_process_group(process.pid)
+        try:
+            os.killpg(process.pid, 9)
+        except ProcessLookupError:
+            pass
+        return process.wait(timeout=5)
