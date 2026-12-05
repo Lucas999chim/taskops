@@ -74,9 +74,24 @@ def target_for(node: dict, *, dry_run: bool) -> GateTarget | None:
 
 
 class RunGate:
-    def __init__(self, run_id: int, worker_id: str | None) -> None:
+    """Claim and release connection seats.
+
+    The sequential executor creates one gate per run and releases its seats at
+    the end. In node mode, several executable nodes of one run may hold a seat
+    at the same time, so each slot creates a gate for its own attempt:
+    ``RunGate(run_id, worker_id, attempt_id=...)``. A per-attempt gate only
+    ever sweeps or closes its own row; it can never delete a sibling's seat.
+    """
+
+    def __init__(
+        self,
+        run_id: int,
+        worker_id: str | None,
+        attempt_id: int | None = None,
+    ) -> None:
         self._run_id = run_id
         self._worker = worker_id or ""
+        self._attempt_id = attempt_id
 
     def try_take(self, attempt_id: int, target: GateTarget) -> Seat | Busy:
         with immediate_transaction() as tx:
@@ -115,6 +130,14 @@ class RunGate:
         self._delete(ConnectionSlot.attempt_id == attempt_id)
 
     def close(self) -> None:
+        if self._attempt_id is not None:
+            self._delete(
+                and_(
+                    ConnectionSlot.attempt_id == self._attempt_id,
+                    ConnectionSlot.run_id == self._run_id,
+                )
+            )
+            return
         self._delete(ConnectionSlot.run_id == self._run_id)
 
     def _delete(self, condition: ColumnElement[bool]) -> None:
@@ -127,10 +150,20 @@ class RunGate:
             session.commit()
 
     def _sweep(self, session: Session, target: GateTarget) -> None:
+        if self._attempt_id is not None:
+            # Per-attempt scope: remove only this attempt's dead row. Another
+            # node of the same run owns its own row and must not be touched.
+            condition = and_(
+                ConnectionSlot.attempt_id == self._attempt_id,
+                ConnectionSlot.run_id == self._run_id,
+            )
+        else:
+            condition = or_(ConnectionSlot.run_id == self._run_id, _on(target))
         session.execute(
             delete(ConnectionSlot)
             .where(
-                or_(ConnectionSlot.run_id == self._run_id, _on(target)),
+                condition,
+                ConnectionSlot.worker_id == self._worker,
                 ConnectionSlot.id.not_in(_live_ids()),
             )
             .execution_options(synchronize_session=False)
@@ -160,13 +193,19 @@ def connection_waits(session: Session, run_id: int) -> Mapping[int, ConnectionWa
 
 
 def _live_ids():
+    """Seat rows that still belong to a live attempt.
+
+    Node mode can run several attempts of one run on different workers, so the
+    old ``Run.worker_id == ConnectionSlot.worker_id`` condition is wrong: the
+    activation worker owns the run row, while the slot that holds the seat may
+    be a different worker. Liveness is the attempt's own state.
+    """
     return (
         select(ConnectionSlot.id)
         .join(Run, Run.id == ConnectionSlot.run_id)
         .join(Attempt, Attempt.id == ConnectionSlot.attempt_id)
         .where(
             Run.status == RunStatus.RUNNING,
-            func.coalesce(Run.worker_id, "") == ConnectionSlot.worker_id,
             Attempt.read_only.is_(False),
             Attempt.status.in_((RunStatus.QUEUED, RunStatus.RUNNING)),
         )
