@@ -46,4 +46,199 @@ logger = logging.getLogger("task_orchestrator.node_runner")
 
 
 class _NoCancel:
-    """The slot owns…
+    """The slot owns cancel/timeout; the child must not self-cancel."""
+
+    cancelled = False
+
+    def wait(self, _timeout: float) -> bool:
+        return False
+
+    def bind_process_group(self, _pid: int) -> None:
+        return None
+
+    def bind_sql(self, _connection: object) -> None:
+        return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    set_parent_death_signal()
+    # The slot already died between fork and prctl: do not run the operator.
+    if os.getppid() == 1:
+        return 0
+    args = sys.argv[1:] if argv is None else argv
+    if not args:
+        return 2
+    try:
+        attempt_id = int(args[0])
+    except ValueError:
+        return 2
+    result_fd = _result_fd()
+    outcome = _run(attempt_id)
+    _write_result(result_fd, outcome)
+    return 0
+
+
+def _result_fd() -> int:
+    raw = os.environ.get("NODE_RESULT_FD", "")
+    try:
+        return int(raw)
+    except ValueError:
+        return -1
+
+
+def _run(attempt_id: int) -> OperatorOutcome:
+    loaded = _load(attempt_id)
+    if isinstance(loaded, OperatorOutcome):
+        return loaded
+    (
+        run_id,
+        dag_id,
+        node,
+        definition,
+        dag_pass,
+        parents,
+        outgoing,
+        xcom,
+        typed,
+        log_path,
+    ) = loaded
+    try:
+        with open_scope(run_id, definition, dry_run=False) as scope:
+            return _run_operator(
+                attempt_id=attempt_id,
+                run_id=run_id,
+                dag_id=dag_id,
+                node=node,
+                dag_pass=dag_pass,
+                parents=parents,
+                outgoing=outgoing,
+                xcom=xcom,
+                typed=typed,
+                log_path=log_path,
+                scope=scope,
+            )
+    except CredentialError:
+        append_log(log_path, "inputs decrypt failed", level="ERROR")
+        return OperatorOutcome("failed", "inputs_decrypt_failed")
+    except TemplateError as exc:
+        append_log(log_path, failed_message("node", exc.reason), level="ERROR")
+        return OperatorOutcome("failed", exc.reason)
+    except Exception:
+        logger.exception("node runner failed for attempt %s", attempt_id)
+        append_log(log_path, "node runner internal error", level="ERROR")
+        return OperatorOutcome("failed", "internal")
+
+
+def _load(attempt_id: int):
+    with get_session_factory()() as session:
+        attempt = session.get(Attempt, attempt_id)
+        if attempt is None or attempt.read_only or not attempt.node_id:
+            return OperatorOutcome("failed", "attempt is not an executable node")
+        if as_status(attempt.status) is not RunStatus.RUNNING:
+            return OperatorOutcome("failed", "attempt is not running")
+        run = session.get(Run, attempt.run_id)
+        if run is None or as_status(run.status) is not RunStatus.RUNNING or not run.node_mode:
+            return OperatorOutcome("failed", "run is not running in node mode")
+        version = session.get(DagVersion, run.dag_version_id)
+        dag = session.get(Dag, run.dag_id)
+        if version is None or dag is None:
+            return OperatorOutcome("failed", "missing version")
+        definition = version.definition
+        node = node_map(definition).get(attempt.node_id)
+        if node is None:
+            return OperatorOutcome("failed", "node_not_in_graph")
+        xcom, typed = load_run_xcom(session, run.id)
+        return (
+            run.id,
+            run.dag_id,
+            node,
+            definition,
+            bool(dag.pass_output_to_downstream),
+            direct_parents(definition, attempt.node_id),
+            outgoing_labels(definition, attempt.node_id),
+            xcom,
+            typed,
+            attempt_log_file(run.dag_id, run.id, attempt.id),
+        )
+
+
+def _run_operator(
+    *,
+    attempt_id: int,
+    run_id: int,
+    dag_id: int,
+    node: dict,
+    dag_pass: bool,
+    parents: set[str],
+    outgoing: list[object],
+    xcom: dict[str, dict[str, str]],
+    typed: dict[str, dict[str, object]],
+    log_path: Path,
+    scope,
+) -> OperatorOutcome:
+    operator = node.get("operator")
+    if operator in ("start", "branch"):
+        append_log(log_path, "control node reached the node runner", level="ERROR")
+        return OperatorOutcome("failed", "control node")
+    config = node.get("config") if isinstance(node.get("config"), dict) else {}
+    requested = dag_pass or bool(node.get("pass_output_to_downstream", False))
+    append_log(
+        log_path,
+        "pass_output_to_downstream is true" if requested else "pass_output_to_downstream is false",
+        level="INFO",
+    )
+    raw = dict(config)
+    try:
+        sites = expand_sites(operator)
+        rendered = render_templates(raw, sites=sites, parents=parents, xcom=xcom, scope=scope)
+        visible = render_templates(
+            raw, sites=sites, parents=parents, xcom=xcom, scope=scope.for_log()
+        )
+    except TemplateError as exc:
+        append_log(log_path, failed_message(str(operator), exc.reason), level="ERROR")
+        return OperatorOutcome("failed", exc.reason)
+    node_id = node.get("id") if isinstance(node.get("id"), str) else ""
+    append_log(log_path, f"operator {operator} node {node_id}", level="INFO")
+    return run_operator(
+        AttemptCtx(
+            operator=operator if isinstance(operator, str) else "",
+            run_id=run_id,
+            dag_id=dag_id,
+            attempt_id=attempt_id,
+            node_id=node_id,
+            config=rendered,
+            visible=visible,
+            log_path=log_path,
+            cancel=_NoCancel(),  # type: ignore[arg-type]
+            timeout_seconds=None,  # the slot owns the only clock
+            run_dir=run_dir_path(dag_id, run_id),
+            parents=parents,
+            typed=typed,
+            outgoing=tuple(outgoing),
+        )
+    )
+
+
+def _write_result(fd: int, outcome: OperatorOutcome) -> None:
+    if fd < 0:
+        return
+    payload = {
+        "status": outcome.status,
+        "message": outcome.message,
+        "selected_edge": outcome.selected_edge,
+        "failure_cause": None if outcome.status == "success" else "operator_failed",
+    }
+    try:
+        os.write(fd, json.dumps(payload).encode("utf-8"))
+    except OSError:
+        pass
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    raise SystemExit(main())
