@@ -1,22 +1,29 @@
-"""Phase 3 node-level execution: activation, claim, control lane, finalizer.
+"""Node-level execution: activation, claims, control lane, finalizer.
 
 The feature flag ``NODE_LEVEL_CONCURRENCY`` (default 0) decides which runs use
 this module. A formal/scheduled run snapshots ``node_mode=1`` when it is queued;
 debug, try-run, and dry-run stay on the sequential executor.
 
-Design boundaries for Phase 3:
+Phase 4 turns on real parallelism inside a run:
 
-* one executable node per run at a time (``node_max_parallel`` is clamped to 1);
+* up to ``NODE_MAX_PARALLEL_PER_RUN`` executable nodes of one run may run at
+  once, bounded by ``WORKER_NODE_SLOTS`` per worker and
+  ``NODE_MAX_PARALLEL_GLOBAL`` across all runs through the atomic
+  ``runtime_counters`` row;
 * control nodes (``start``, ``branch``) are evaluated inline in a short
   transaction and never take a lease, a slot, a child process, or a timeout;
-* executable nodes are claimed with a skippable row lock, written with a lease,
-  and executed in a child process group that owns the operator tree;
+* executable nodes are claimed with row locks and ``SKIP LOCKED`` (no global
+  advisory lock on the claim path), written with a lease, and executed in a
+  child process group that owns the operator tree;
 * the API writes ``runs.status='cancelled'`` and ``cancel_requested_at``; the
   slot polls every ``NODE_CANCEL_POLL_MS`` and kills the group itself;
+* fail-fast is the default: the first failed executable node (including a
+  timeout or stale lease) moves the run to ``failed``, cancels queued work, and
+  sets ``cancel_requested_at`` on every still-running sibling, whose slot kills
+  its group within one cancel poll;
 * a stale lease fails the node (no automatic requeue); the finalizer then
   advances the run;
-* global caps, fail-fast of running siblings, retries, and multi-slot per-run
-  parallelism are Phase 4 and deliberately absent here.
+* node retries and API/UI counters remain Phase 5 and are absent here.
 """
 
 from __future__ import annotations
@@ -30,10 +37,11 @@ import sys
 import threading
 import time
 from collections.abc import Mapping
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
 from app.config import BACKEND_ROOT, get_settings
@@ -43,6 +51,7 @@ from app.models.attempt import Attempt
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
+from app.models.runtime_counter import RUNTIME_COUNTER_ID, RuntimeCounter
 from app.services.audit_log import EXECUTE, append_audit
 from app.services.connection_gate import Busy, RunGate, target_for
 from app.services.graph import (
@@ -75,7 +84,6 @@ from app.services.xcom_store import load_run_xcom, store_attempt_xcom
 
 logger = logging.getLogger("task_orchestrator.worker")
 
-PHASE3_RUN_CAP = 1
 _CONTROL = frozenset({START_OPERATOR, BRANCH_OPERATOR})
 _TERMINAL = frozenset({RunStatus.SUCCESS, RunStatus.FAILED, RunStatus.CANCELLED})
 
@@ -102,6 +110,15 @@ def _naive(value: datetime | None) -> datetime | None:
 # ---------------------------------------------------------------------------
 
 
+def _activation_run_cap() -> int:
+    """Per-run cap snapshot taken when a node-mode run is activated."""
+    settings = get_settings()
+    return max(
+        1,
+        min(settings.node_max_parallel_per_run, settings.node_max_parallel_global),
+    )
+
+
 def activate_queued_node_run(worker_id: str | None = None) -> int | None:
     """Move one queued node-mode run to running and materialize its graph.
 
@@ -111,7 +128,7 @@ def activate_queued_node_run(worker_id: str | None = None) -> int | None:
     that follows the run into running.
     """
     identity = current_worker_id() if worker_id is None else worker_id
-    with immediate_transaction() as tx:
+    with immediate_transaction(advisory_lock=False) as tx:
         session = tx.session
         run = session.scalar(
             select(Run)
@@ -136,7 +153,7 @@ def activate_queued_node_run(worker_id: str | None = None) -> int | None:
                     worker_id=identity,
                     heartbeat_at=utcnow(),
                     last_progress_at=now,
-                    node_max_parallel=PHASE3_RUN_CAP,
+                    node_max_parallel=_activation_run_cap(),
                     requeue_count=0,
                 )
             )
@@ -192,7 +209,10 @@ def activate_queued_node_run(worker_id: str | None = None) -> int | None:
                 session.execute(
                     update(Run)
                     .where(Run.id == run.id)
-                    .values(last_progress_at=_aware_now(), node_max_parallel=PHASE3_RUN_CAP)
+                    .values(
+                        last_progress_at=_aware_now(),
+                        node_max_parallel=_activation_run_cap(),
+                    )
                 )
         tx.commit()
         return run.id if not has_nodes else None
@@ -250,7 +270,8 @@ def _next_ready_of_class(wanted: frozenset[str]) -> int | None:
 
 
 def _evaluate_control(attempt_id: int) -> bool:
-    with immediate_transaction() as tx:
+    run_id: int | None = None
+    with immediate_transaction(advisory_lock=False) as tx:
         session = tx.session
         attempt = session.scalar(
             select(Attempt)
@@ -269,6 +290,7 @@ def _evaluate_control(attempt_id: int) -> bool:
         if run is None or as_status(run.status) is not RunStatus.RUNNING or not run.node_mode:
             tx.commit()
             return False
+        run_id = run.id
         version = session.get(DagVersion, run.dag_version_id)
         if version is None:
             tx.commit()
@@ -325,13 +347,15 @@ def _evaluate_control(attempt_id: int) -> bool:
             tx.rollback()
             return False
         session.expire_all()
-        session.execute(
-            update(Run).where(Run.id == run.id).values(last_progress_at=_aware_now())
-        )
         if target is RunStatus.SUCCESS and selected_edge in {"true", "false"}:
             _prune_unreachable(session, run, definition)
         tx.commit()
-        return True
+    # Progress is touched after the attempt transaction commits so the control
+    # lane never holds an attempt lock while waiting for the run row (claim and
+    # finalizer lock run → attempt).
+    if run_id is not None:
+        _touch_run_progress(run_id)
+    return True
 
 
 def _prune_unreachable(session: Session, run: Run, definition: object) -> None:
@@ -364,15 +388,18 @@ def _prune_unreachable(session: Session, run: Run, definition: object) -> None:
 def claim_next_ready_executable_node(worker_id: str | None = None) -> int | None:
     """Claim one ready executable attempt, or return ``None``.
 
-    The run row is locked first, matching the finalizer's lock order, then the
-    attempt row is locked with ``SKIP LOCKED``. The per-run cap is fixed at 1 for
-    Phase 3; two workers can never run two executable nodes of one run.
+    Lock order is run row (``FOR UPDATE SKIP LOCKED``) → attempt row
+    (``SKIP LOCKED``) → the atomic counter update. The per-run count is taken
+    under the run lock, so two workers cannot exceed ``node_max_parallel`` for
+    the same run. The global increment only succeeds below
+    ``NODE_MAX_PARALLEL_GLOBAL``; a rolled-back claim also rolls the increment
+    back, so a failed claim never leaks capacity.
     """
     identity = current_worker_id() if worker_id is None else worker_id
     candidate = _next_ready_executable()
     if candidate is None:
         return None
-    with immediate_transaction() as tx:
+    with immediate_transaction(advisory_lock=False) as tx:
         session = tx.session
         row = session.execute(
             select(Attempt.run_id).where(Attempt.id == candidate)
@@ -381,7 +408,9 @@ def claim_next_ready_executable_node(worker_id: str | None = None) -> int | None
             tx.commit()
             return None
         run = session.scalar(
-            select(Run).where(Run.id == row[0]).with_for_update()
+            select(Run)
+            .where(Run.id == row[0])
+            .with_for_update(skip_locked=True)
         )
         if run is None or as_status(run.status) is not RunStatus.RUNNING or not run.node_mode:
             tx.commit()
@@ -404,8 +433,15 @@ def claim_next_ready_executable_node(worker_id: str | None = None) -> int | None
         if (
             attempt is None
             or attempt.read_only
+            or attempt.node_id is None
             or as_status(attempt.status) is not RunStatus.QUEUED
         ):
+            tx.commit()
+            return None
+        if not _is_executable_node(session, run, attempt.node_id):
+            tx.commit()
+            return None
+        if not _take_global_slot(session):
             tx.commit()
             return None
         now = _aware_now()
@@ -444,10 +480,96 @@ def _next_ready_executable() -> int | None:
     return None
 
 
+def _is_executable_node(session: Session, run: Run, node_id: str) -> bool:
+    version = session.get(DagVersion, run.dag_version_id)
+    if version is None:
+        return False
+    return operator_map(version.definition).get(node_id, "") not in _CONTROL
+
+
 def _run_cap(run: Run) -> int:
-    if not run.node_max_parallel:
-        return PHASE3_RUN_CAP
-    return min(int(run.node_max_parallel), PHASE3_RUN_CAP)
+    """The run's snapshot cap, clamped to the process-wide global cap."""
+    settings = get_settings()
+    snapshot = int(run.node_max_parallel or settings.node_max_parallel_per_run)
+    return max(1, min(snapshot, settings.node_max_parallel_global))
+
+
+def _ensure_counter_row(session: Session) -> None:
+    session.execute(
+        text(
+            "INSERT INTO runtime_counters (id, running_nodes) VALUES "
+            "(:id, 0) ON CONFLICT (id) DO NOTHING"
+        ),
+        {"id": RUNTIME_COUNTER_ID},
+    )
+
+
+def _take_global_slot(session: Session) -> bool:
+    """Atomically reserve one global executable slot, or return False."""
+    _ensure_counter_row(session)
+    row = session.execute(
+        update(RuntimeCounter)
+        .where(
+            RuntimeCounter.id == RUNTIME_COUNTER_ID,
+            RuntimeCounter.running_nodes < get_settings().node_max_parallel_global,
+        )
+        .values(
+            running_nodes=RuntimeCounter.running_nodes + 1,
+            updated_at=_aware_now(),
+        )
+        .returning(RuntimeCounter.running_nodes)
+    ).first()
+    return row is not None
+
+
+def _release_global_slot(session: Session) -> None:
+    """Release one global slot; never let the counter go negative."""
+    session.execute(
+        update(RuntimeCounter)
+        .where(RuntimeCounter.id == RUNTIME_COUNTER_ID)
+        .values(
+            running_nodes=func.greatest(RuntimeCounter.running_nodes - 1, 0),
+            updated_at=_aware_now(),
+        )
+    )
+
+
+def reconcile_runtime_counter() -> int:
+    """Reconcile the global counter with the real running executable count.
+
+    The attempts table is the source of truth. Locking the counter row before
+    counting keeps a concurrent claim's increment from being lost.
+    """
+    with immediate_transaction(advisory_lock=False) as tx:
+        session = tx.session
+        _ensure_counter_row(session)
+        session.execute(
+            select(RuntimeCounter)
+            .where(RuntimeCounter.id == RUNTIME_COUNTER_ID)
+            .with_for_update()
+        ).first()
+        actual = int(
+            session.scalar(
+                select(func.count())
+                .select_from(Attempt)
+                .join(Run, Run.id == Attempt.run_id)
+                .where(
+                    Run.node_mode.is_(True),
+                    Attempt.node_id.is_not(None),
+                    Attempt.read_only.is_(False),
+                    Attempt.status == RunStatus.RUNNING,
+                    Attempt.lease_owner.is_not(None),
+                )
+            )
+            or 0
+        )
+        session.execute(
+            update(RuntimeCounter)
+            .where(RuntimeCounter.id == RUNTIME_COUNTER_ID)
+            .values(running_nodes=actual, updated_at=_aware_now())
+        )
+        tx.commit()
+    return actual
 
 
 def _running_executable_count(session: Session, run_id: int) -> int:
@@ -498,14 +620,17 @@ def node_mode_work_pending() -> bool:
         return bool(running_claim)
 
 
-def _next_owned_running(exclude: set[int]) -> int | None:
-    """An executable attempt this process already owns but is not monitoring.
+def _next_owned_running(
+    exclude: set[int],
+    worker_id: str | None = None,
+) -> int | None:
+    """An executable attempt this identity owns but is not monitoring.
 
     This is the flag-flip/restart recovery path: the lease owner is this exact
     worker identity, so re-adopting it is safe. A lease owned by another worker
     or an old pid is never adopted; the stale sweep owns that case.
     """
-    identity = current_worker_id()
+    identity = current_worker_id() if worker_id is None else worker_id
     now = _aware_now()
     with get_session_factory()() as session:
         ids = list(
@@ -567,6 +692,9 @@ def _execute_claimed_node(attempt_id: int, worker_id: str | None = None) -> str:
         return target.value
 
     gate: RunGate | None = None
+    # Node mode is per-attempt: several executable nodes of one run may hold a
+    # seat at the same time. Passing attempt_id keeps sweep/close scoped to this
+    # node and never deletes a sibling's held seat.
     target = target_for(context.node, dry_run=False)
     timeout = effective_timeout(
         context.node.get("config") if isinstance(context.node.get("config"), dict) else {}
@@ -575,7 +703,7 @@ def _execute_claimed_node(attempt_id: int, worker_id: str | None = None) -> str:
     # counts against an opted-in timeout (ADR §2.6).
     deadline = None if timeout is None else time.monotonic() + timeout
     if target is not None:
-        gate = RunGate(context.run_id, identity)
+        gate = RunGate(context.run_id, identity, attempt_id=attempt_id)
         noted = False
         while True:
             seat = gate.try_take(attempt_id, target)
@@ -815,11 +943,16 @@ def _execute_in_child(
         return _apply_failure(attempt_id, identity, "operator_failed")
     status = payload.get("status")
     if status == "success":
-        # A finished node may still settle success when the cancel arrived while
-        # its result was being published. A lost lease is still fatal.
+        # A finished node may still settle success when a user cancel arrived
+        # while its result was being published. A fail-fast (the run is already
+        # failed) is different: the sibling must end cancelled, never success.
+        # A lost lease is still fatal.
         final = _watch_attempt(context.run_id, attempt_id, identity)
         if final is None:
             return "lost_lease"
+        if _run_status(context.run_id) is RunStatus.FAILED:
+            _terminal_attempt(attempt_id, identity, RunStatus.CANCELLED, "cancelled")
+            return "cancelled"
         if not _publish_success(attempt_id, identity, context):
             return _apply_failure(attempt_id, identity, "operator_failed")
         # The run may be cancelled at this point; its queued attempts were
@@ -936,6 +1069,12 @@ def _watch_attempt(run_id: int, attempt_id: int, identity: str) -> str | None:
     return "healthy"
 
 
+def _run_status(run_id: int) -> RunStatus | None:
+    with get_session_factory()() as session:
+        status = session.scalar(select(Run.status).where(Run.id == run_id))
+    return as_status(status) if status is not None else None
+
+
 def _aware(value: datetime | None) -> datetime | None:
     if value is None:
         return None
@@ -1017,6 +1156,11 @@ def _terminal_attempt(
         )
     with get_session_factory()() as session:
         result = session.execute(statement.values(**values))
+        if result.rowcount == 1:
+            # The winning terminal transition owns exactly one decrement. A
+            # lost CAS must not decrement: the winner (or the stale sweep)
+            # already did.
+            _release_global_slot(session)
         session.commit()
         return result.rowcount == 1
 
@@ -1153,7 +1297,7 @@ def recover_stale_nodes(actor: str = "worker") -> list[int]:
     """
     now = _aware_now()
     touched: set[int] = set()
-    with immediate_transaction() as tx:
+    with immediate_transaction(advisory_lock=False) as tx:
         session = tx.session
         rows = session.scalars(
             select(Attempt)
@@ -1175,7 +1319,7 @@ def recover_stale_nodes(actor: str = "worker") -> list[int]:
             if run is None:
                 continue
             if as_status(run.status) is RunStatus.RUNNING:
-                session.execute(
+                released = session.execute(
                     update(Attempt)
                     .where(Attempt.id == attempt.id, Attempt.status == RunStatus.RUNNING)
                     .values(
@@ -1186,14 +1330,11 @@ def recover_stale_nodes(actor: str = "worker") -> list[int]:
                         heartbeat_at=None,
                     )
                 )
-                session.execute(
-                    update(Run)
-                    .where(Run.id == run.id)
-                    .values(last_progress_at=now)
-                )
+                if released.rowcount == 1:
+                    _release_global_slot(session)
                 touched.add(run.id)
             elif as_status(run.status) is RunStatus.CANCELLED:
-                session.execute(
+                released = session.execute(
                     update(Attempt)
                     .where(Attempt.id == attempt.id, Attempt.status == RunStatus.RUNNING)
                     .values(
@@ -1204,8 +1345,10 @@ def recover_stale_nodes(actor: str = "worker") -> list[int]:
                         heartbeat_at=None,
                     )
                 )
+                if released.rowcount == 1:
+                    _release_global_slot(session)
             else:
-                session.execute(
+                released = session.execute(
                     update(Attempt)
                     .where(Attempt.id == attempt.id, Attempt.status == RunStatus.RUNNING)
                     .values(
@@ -1216,6 +1359,8 @@ def recover_stale_nodes(actor: str = "worker") -> list[int]:
                         heartbeat_at=None,
                     )
                 )
+                if released.rowcount == 1:
+                    _release_global_slot(session)
         tx.commit()
     for run_id in sorted(touched):
         finalize_run_if_done(run_id)
@@ -1230,8 +1375,15 @@ def recover_stale_nodes(actor: str = "worker") -> list[int]:
 
 
 def finalize_run_if_done(run_id: int) -> str | None:
-    """Advance a node-mode run once its current attempt graph is terminal."""
-    with immediate_transaction() as tx:
+    """Advance a node-mode run once its current attempt graph is terminal.
+
+    A failed run is finalised as soon as one current attempt has failed, even
+    while siblings still run. That same transaction is the fail-fast signal:
+    queued work becomes ``cancelled`` and every running sibling gets
+    ``cancel_requested_at``, which its slot notices within one cancel poll and
+    turns into a process-group kill.
+    """
+    with immediate_transaction(advisory_lock=False) as tx:
         session = tx.session
         run = session.scalar(
             select(Run).where(Run.id == run_id).with_for_update()
@@ -1275,6 +1427,19 @@ def finalize_run_if_done(run_id: int) -> str | None:
             )
             .values(status=RunStatus.CANCELLED)
         )
+        if target is RunStatus.FAILED:
+            # Fail-fast: stop siblings that are still executing. The slot owns
+            # the kill; the database only records the request.
+            session.execute(
+                update(Attempt)
+                .where(
+                    Attempt.run_id == run.id,
+                    Attempt.read_only.is_(False),
+                    Attempt.node_id.is_not(None),
+                    Attempt.status == RunStatus.RUNNING,
+                )
+                .values(cancel_requested_at=utcnow())
+            )
         result = session.execute(
             update(Run)
             .where(Run.id == run.id, Run.status == RunStatus.RUNNING)
@@ -1472,36 +1637,69 @@ def cancel_node_mode_run(session: Session, run: Run) -> Run:
 # ---------------------------------------------------------------------------
 
 
-def node_tick() -> int | None:
-    """One node-mode maintenance pass.
+def node_tick(worker_id: str | None = None) -> int | None:
+    """One node-mode maintenance pass with ``WORKER_NODE_SLOTS`` slots.
 
-    Activates at most one queued run, evaluates every ready control node
-    inline, then drains executable nodes one at a time (Phase 3 per-run cap 1).
-    Returns the last attempt id it executed, for the worker log line.
+    Activates queued node runs, evaluates ready control nodes inline, then
+    keeps up to ``WORKER_NODE_SLOTS`` executable node groups running in
+    parallel. A slot claims the next ready node (any run) when it frees, so
+    independent nodes of one DAG overlap and a wide DAG cannot exceed the
+    per-run or global cap. The call returns after no ready or owned node is
+    left, which keeps ``poll_once`` and ``--once`` deterministic; the long
+    operator itself still blocks this worker's later polls, exactly as a
+    saturated slot pool does in the ADR.
+
+    ``worker_id`` is for tests that simulate more than one worker; production
+    uses this process's identity.
     """
-    started = activate_queued_node_run()
-    last: int | None = None
-    attempted: set[int] = set()
-    # Phase 3 deliberately runs one executable node at a time: the per-run cap
-    # is fixed at 1 and WORKER_NODE_SLOTS is validated for the Phase 4 slot
-    # pool but not started yet.
-    while True:
-        evaluate_ready_control_nodes()
-        resumed = _next_owned_running(attempted)
-        if resumed is not None:
-            attempted.add(resumed)
-            last = resumed
-            execute_claimed_node(resumed)
-            continue
-        attempt_id = claim_next_ready_executable_node()
-        if attempt_id is None:
+    identity = current_worker_id() if worker_id is None else worker_id
+    slots = max(1, int(get_settings().worker_node_slots))
+    try:
+        # A crashed worker can leave the advisory counter high; reconcile before
+        # claiming so capacity is never permanently lost.
+        reconcile_runtime_counter()
+    except Exception:
+        logger.exception("runtime counter reconciliation failed")
+    started: int | None = None
+    for _ in range(slots):
+        activated = activate_queued_node_run(identity)
+        if activated is None:
             break
-        last = attempt_id
-        execute_claimed_node(attempt_id)
+        if started is None:
+            started = activated
+    last: int | None = started
+    attempted: set[int] = set()
+    pending: set[Future[str]] = set()
+    with ThreadPoolExecutor(
+        max_workers=slots,
+        thread_name_prefix="node-slot",
+    ) as executor:
+        while True:
+            evaluate_ready_control_nodes()
+            while len(pending) < slots:
+                attempt_id = _next_owned_running(attempted, identity)
+                if attempt_id is None:
+                    attempt_id = claim_next_ready_executable_node(identity)
+                if attempt_id is None:
+                    break
+                attempted.add(attempt_id)
+                last = attempt_id
+                pending.add(executor.submit(execute_claimed_node, attempt_id, identity))
+            if not pending:
+                break
+            done, pending = wait(pending, return_when=FIRST_COMPLETED)
+            for future in done:
+                try:
+                    future.result()
+                except Exception:
+                    logger.exception("node slot failed")
+            evaluate_ready_control_nodes()
     finalize_completed_node_runs()
-    if last is not None:
-        return last
-    return started
+    try:
+        reconcile_runtime_counter()
+    except Exception:
+        logger.exception("runtime counter reconciliation failed")
+    return last
 
 
 # ---------------------------------------------------------------------------
