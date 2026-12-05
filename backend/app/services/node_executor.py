@@ -355,6 +355,11 @@ def _evaluate_control(attempt_id: int) -> bool:
     # finalizer lock run → attempt).
     if run_id is not None:
         _touch_run_progress(run_id)
+        if target is RunStatus.FAILED:
+            # A failed branch has no child process, but running executable
+            # siblings must still be stopped: the finalizer writes their
+            # cancel_requested_at and fails the run immediately.
+            _finalize_quietly(run_id)
     return True
 
 
