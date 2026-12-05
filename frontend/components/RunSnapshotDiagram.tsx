@@ -24,7 +24,7 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Button, Popover, Spin, Tag } from "antd";
+import { Button, Popover, Spin, Tag } from "@/components/ui/kit";
 import { createContext, useContext, useMemo } from "react";
 
 type SnapshotNodeData = {

@@ -25,7 +25,6 @@ import { parseDefinition } from "@/lib/dagDefinition";
 import { downstreamInOrder } from "@/lib/retryPlan";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
 import { canMutateRun } from "@/lib/session";
-import { DownloadOutlined } from "@ant-design/icons";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
@@ -41,8 +40,8 @@ import {
   Space,
   Tag,
   Typography,
-} from "antd";
-import { Check, ChevronDown, ChevronUp, Copy, GripHorizontal } from "lucide-react";
+} from "@/components/ui/kit";
+import { Check, ChevronDown, ChevronUp, Copy, Download, GripHorizontal } from "lucide-react";
 import Link from "next/link";
 
 const CLEAR_CONFIRM_TEXT = "I understand there is no automatic rollback, and I confirm.";
@@ -746,7 +745,7 @@ export function RunDetailView({
                 </Button>
                 <Button
                   size="small"
-                  icon={<DownloadOutlined />}
+                  icon={<Download />}
                   disabled={logAttemptId === null}
                   loading={downloading}
                   onClick={() => void downloadLog()}
