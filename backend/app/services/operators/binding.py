@@ -26,7 +26,8 @@ class AttemptCtx:
     visible: dict
     log_path: Path
     cancel: CancelWatch
-    timeout_seconds: float
+    # None means no deadline. Node mode lets the slot own the only clock.
+    timeout_seconds: float | None
     run_dir: Path
     parents: set[str]
     typed: dict[str, dict[str, object]]
@@ -65,60 +66,4 @@ class HostSeat(Seat):
     def resolve(self, config: Mapping[str, object]) -> GateTarget | None:
         if self.skip_without_command:
             command = config.get("command")
-            if not isinstance(command, str) or command.strip() == "":
-                return None
-        ref = _connection_ref(config, "host")
-        if ref is None:
-            return None
-        with get_session_factory()() as session:
-            row = find_host(session, ref)
-            if row is None:
-                return None
-            return GateTarget(kind="host", connection_id=row.id, name=row.name)
-
-
-@dataclass(frozen=True)
-class HttpSeat(Seat):
-    def resolve(self, config: Mapping[str, object]) -> GateTarget | None:
-        ref = _connection_ref(config, "http_connection")
-        if ref is None:
-            return None
-        with get_session_factory()() as session:
-            row = find_http_connection(session, ref)
-            if row is None:
-                return None
-            return GateTarget(kind="http_connection", connection_id=row.id, name=row.name)
-
-
-@dataclass(frozen=True)
-class SmtpSeat(Seat):
-    def resolve(self, config: Mapping[str, object]) -> GateTarget | None:
-        ref = _connection_ref(config, "smtp_connection")
-        if ref is None:
-            return None
-        with get_session_factory()() as session:
-            row = find_smtp_connection(session, ref)
-            if row is None:
-                return None
-            return GateTarget(kind="smtp_connection", connection_id=row.id, name=row.name)
-
-
-@dataclass(frozen=True)
-class Operator:
-    id: str
-    expand: tuple[ExpandSite, ...]
-    seat: Seat | None
-    check: Callable[[dict, CheckEnv], str | None]
-    run: Callable[[AttemptCtx], OperatorOutcome]
-
-
-def text_field(config: Mapping[str, object], key: str) -> str:
-    value = config.get(key)
-    return value if isinstance(value, str) else ""
-
-
-def _connection_ref(config: Mapping[str, object], key: str) -> str | int | None:
-    ref = config.get(key)
-    if isinstance(ref, bool) or not isinstance(ref, (str, int)):
-        return None
-    return ref
+            if not isinstance(command, s…

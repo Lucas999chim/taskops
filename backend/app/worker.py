@@ -36,6 +36,7 @@ from app.database import init_db
 from app.services.execution import execute_claimed_run
 from app.services.heartbeat import recover_stale_runs
 from app.services.job_claim import claim_next_job
+from app.services.node_executor import node_tick, recover_stale_nodes
 from app.services.retention import sweep_retention
 from app.services.run_files import sweep_idle_run_directories
 from app.services.schedule import tick_schedules
@@ -46,103 +47,4 @@ logger = logging.getLogger("task_orchestrator.worker")
 SWEEP_INTERVAL_SECONDS = 3600.0
 
 
-def poll_once() -> int | None:
-    init_db()
-    try:
-        tick_schedules()
-    except Exception:
-        logger.exception("schedule tick failed")
-    recover_stale_runs()
-    sweep_idle_run_directories()
-    claimed = claim_next_job()
-    if claimed is None:
-        return None
-    execute_claimed_run(claimed)
-    return claimed
-
-
-def sweep_retention_logged() -> dict:
-    """One retention sweep; a failure is logged and never kills the loop."""
-    init_db()
-    swept = sweep_retention()
-    if swept["xcom_rows"] or swept["log_files"]:
-        logger.info(
-            "retention sweep removed %s xcom rows and %s log files",
-            swept["xcom_rows"],
-            swept["log_files"],
-        )
-    return swept
-
-
-def run_loop() -> None:
-    settings = get_settings()
-    logger.info(
-        "worker starting (poll=%ss, retry=%ss)",
-        settings.worker_poll_interval_seconds,
-        settings.worker_retry_seconds,
-    )
-    if settings.worker_stale_timeout_seconds <= settings.worker_heartbeat_interval_seconds:
-        logger.warning(
-            "WORKER_STALE_TIMEOUT_SECONDS (%s) should be greater than "
-            "WORKER_HEARTBEAT_INTERVAL_SECONDS (%s)",
-            settings.worker_stale_timeout_seconds,
-            settings.worker_heartbeat_interval_seconds,
-        )
-    logger.info(
-        "heartbeat every %ss; stale after %ss; stale runs always fail",
-        settings.worker_heartbeat_interval_seconds,
-        settings.worker_stale_timeout_seconds,
-    )
-    try:
-        sweep_retention_logged()
-    except Exception:
-        logger.exception("retention sweep failed")
-    next_sweep = time.monotonic() + SWEEP_INTERVAL_SECONDS
-    while True:
-        try:
-            claimed = poll_once()
-            if claimed is None:
-                logger.info("no queued run to claim")
-            else:
-                logger.info("claimed run %s", claimed)
-            if time.monotonic() >= next_sweep:
-                try:
-                    sweep_retention_logged()
-                except Exception:
-                    logger.exception("retention sweep failed")
-                next_sweep = time.monotonic() + SWEEP_INTERVAL_SECONDS
-            time.sleep(settings.worker_poll_interval_seconds)
-        except Exception:
-            logger.exception("worker loop failed; retrying")
-            time.sleep(settings.worker_retry_seconds)
-
-
-def main(argv: list[str] | None = None) -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
-    args = sys.argv[1:] if argv is None else argv
-    try:
-        if "--sweep-retention" in args:
-            swept = sweep_retention_logged()
-            logger.info(
-                "retention sweep done: %s xcom rows, %s log files removed",
-                swept["xcom_rows"],
-                swept["log_files"],
-            )
-            return
-        if "--once" in args:
-            claimed = poll_once()
-            if claimed is None:
-                logger.info("no queued run to claim")
-            else:
-                logger.info("claimed run %s", claimed)
-            return
-        run_loop()
-    except KeyboardInterrupt:
-        logger.info("worker stopped")
-
-
-if __name__ == "__main__":
-    main()
+def poll_on…
