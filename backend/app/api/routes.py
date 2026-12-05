@@ -176,14 +176,22 @@ def create_dag(body: DagCreate, request: Request, session: Session = Depends(get
     session.add(dag)
     try:
         session.flush()
+        payload = {
+            "id": dag.id,
+            "name": dag.name,
+            "concurrency": dag.concurrency,
+            "pass_output_to_downstream": dag.pass_output_to_downstream,
+        }
+        # FastAPI sends the response before it closes the ``get_db`` dependency,
+        # so a flush alone would let the client request the new DAG (for example
+        # POST /dags/{id}/versions) while the row is still uncommitted and
+        # invisible to the next connection. Commit while the request is still
+        # inside the handler so creation is read-after-write safe.
+        session.commit()
     except IntegrityError:
+        session.rollback()
         raise HTTPException(status_code=409, detail="dag name already exists") from None
-    return {
-        "id": dag.id,
-        "name": dag.name,
-        "concurrency": dag.concurrency,
-        "pass_output_to_downstream": dag.pass_output_to_downstream,
-    }
+    return payload
 
 
 @router.get("/dags")
