@@ -492,7 +492,11 @@ def _reload_run_payload(run_id: int) -> dict:
             raise RunNotFound(run_id)
         version = session.get(DagVersion, run.dag_version_id)
         return run_payload(
-            run, load_attempts(session, run.id), version, connection_waits(session, run.id)
+            run,
+            load_attempts(session, run.id),
+            version,
+            connection_waits(session, run.id),
+            session=session,
         )
 
 
@@ -572,5 +576,9 @@ def _queue_run(
         detail=detail,
     )
     return run_payload(
-        run, load_attempts(session, run.id), version, connection_waits(session, run.id)
+        run,
+        load_attempts(session, run.id),
+        version,
+        connection_waits(session, run.id),
+        session=session,
     )

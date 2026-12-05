@@ -58,6 +58,11 @@ jobs:
         env:
           LOCAL_ADMIN_PASSWORD: change-me
           SECRET_KEY: e2e-secret
+          # Phase 5 exit criterion: exercise a real parallel DAG end to end.
+          NODE_LEVEL_CONCURRENCY: "1"
+          NODE_MAX_PARALLEL_PER_RUN: "4"
+          WORKER_NODE_SLOTS: "4"
+          NODE_MAX_PARALLEL_GLOBAL: "16"
       - name: Wait for the API and frontend
         run: |
           for attempt in $(seq 1 60); do

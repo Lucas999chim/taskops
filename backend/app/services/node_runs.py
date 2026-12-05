@@ -14,7 +14,7 @@ loop. With ``NODE_LEVEL_CONCURRENCY=0`` the sequential executor is unchanged.
 
 from __future__ import annotations
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -22,7 +22,7 @@ from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
 from app.models.run import Run, RunStatus
 from app.models.run_node_dep import RunNodeDep
 from app.services.cascade import TraversalError, plan_clear_nodes
-from app.services.graph import BRANCH_OPERATOR
+from app.services.graph import BRANCH_OPERATOR, CONTROL_OPERATORS, operator_map
 from app.services.lifecycle import utcnow
 
 _READY_SQL = """
@@ -201,6 +201,63 @@ def ready_attempt_ids(
 def count_ready_nodes(session: Session, *, run_id: int) -> int:
     """Count ready current attempts for one run."""
     return len(ready_attempt_ids(session, run_id=run_id))
+
+
+def current_attempts_for_run(session: Session, run_id: int) -> dict[str, Attempt]:
+    """The writable attempt with the highest ``(attempt_number, retry_index)``.
+
+    A retried node therefore exposes only its newest row as current, while the
+    failed attempt stays in history for the attempt picker.
+    """
+    rows = session.scalars(
+        select(Attempt).where(
+            Attempt.run_id == run_id,
+            Attempt.read_only.is_(False),
+            Attempt.node_id.is_not(None),
+        )
+    ).all()
+    best: dict[str, Attempt] = {}
+    for attempt in rows:
+        key = (attempt.attempt_number or 0, attempt.retry_index or 0)
+        current = best.get(attempt.node_id or "")
+        if current is None or key > (
+            current.attempt_number or 0,
+            current.retry_index or 0,
+        ):
+            best[attempt.node_id or ""] = attempt
+    return best
+
+
+def run_node_counts(
+    session: Session,
+    run: Run,
+    definition: object,
+) -> dict[str, int]:
+    """Executable-only counters for ``GET /runs/{id}`` (ADR §8.1).
+
+    Control nodes are counted separately and never contribute to
+    ``running_nodes`` or ``ready_nodes``.
+    """
+    operators = operator_map(definition)
+    current = current_attempts_for_run(session, run.id)
+    running = 0
+    control = 0
+    for node_id, attempt in current.items():
+        if operators.get(node_id) in CONTROL_OPERATORS:
+            control += 1
+        elif attempt.status == RunStatus.RUNNING:
+            running += 1
+    node_by_attempt_id = {attempt.id: node_id for node_id, attempt in current.items()}
+    ready = sum(
+        1
+        for attempt_id in ready_attempt_ids(session, run_id=run.id)
+        if operators.get(node_by_attempt_id.get(attempt_id, "")) not in CONTROL_OPERATORS
+    )
+    return {
+        "running_nodes": running,
+        "ready_nodes": ready,
+        "control_nodes": control,
+    }
 
 
 def _parse_nodes_and_edges(
