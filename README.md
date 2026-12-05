@@ -151,6 +151,16 @@ Claim once, execute, and exit:
 python -m app.worker --once
 ```
 
+## Node-level concurrency and retries
+
+The default executor is sequential. Set `NODE_LEVEL_CONCURRENCY=1` to make new formal and scheduled runs use node mode: independent nodes of one DAG run in separate process groups, bounded by `NODE_MAX_PARALLEL_PER_RUN` (default 4), `WORKER_NODE_SLOTS` (default 4), and the global `NODE_MAX_PARALLEL_GLOBAL` (default 16). Control nodes (`start`, `branch`) are evaluated inline and never take a slot. Cancel and timeout kill the whole process group; fail-fast fails the run and cancels its running siblings.
+
+`GET /runs/{id}` adds `node_mode`, `node_max_parallel`, `running_nodes`, `ready_nodes`, and `control_nodes`. Each attempt adds `node_class`, `retry_index`, `ready`, `selected_edge`, `failure_cause`, and `lease_expires_at`; `lease_owner` stays internal. The run-detail header shows `Running N / M` for executable nodes, a control node shows a `Control` badge, a queued node that is ready shows `Ready`, and a cancel in progress shows `Stopping N running nodes`. Failure causes render as `Timed out` or `Cancelled` without adding a new status.
+
+A node may set `config.max_retries` (capped at 5); `NODE_DEFAULT_MAX_RETRIES` is the fallback, default 0. Only a transient executable failure is retried. Timeout, cancel, stale lease, template or graph validation errors, and a refused operator are not retried. A retry creates a new attempt row with the same `attempt_number`, `retry_index + 1`, its own log file, and stays compatible with XCom and readiness. Retries are immediate; when they are exhausted the run fails fast.
+
+Rollout is covered in `docs/deployment.md` under "Node-level concurrency rollout". Keep the flag off until the staging checks pass, then raise the caps gradually.
+
 ## Retention
 
 Only two kinds of data are cleaned, and only for finished runs (`success`, `failed`, `cancelled`): `attempt_xcom` rows and attempt log files under `logs/{dag_id}/{run_id}/{attempt_id}.log`. Queued and running runs are never touched. Each cutoff is its own setting in days, default 30, and `0` keeps that side forever:

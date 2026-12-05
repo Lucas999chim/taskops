@@ -26,6 +26,13 @@ export type AttemptRef = {
   started_at?: string | null;
   finished_at?: string | null;
   connection_wait?: ConnectionWaitRef | null;
+  // Node-level fields (ADR §8.1). Older payloads may omit them.
+  node_class?: "control" | "executable";
+  retry_index?: number;
+  ready?: boolean;
+  selected_edge?: string | null;
+  failure_cause?: string | null;
+  lease_expires_at?: string | null;
 };
 
 export const CONNECTION_WAIT_TAG = "Waiting for connection";
@@ -201,7 +208,33 @@ function currentAttempt(attempts: AttemptRef[], nodeId: string): AttemptRef | nu
 function preferAttempt(candidate: AttemptRef, current: AttemptRef): boolean {
   if (!candidate.read_only && current.read_only) return true;
   if (candidate.read_only && !current.read_only) return false;
-  return candidate.attempt_number >= current.attempt_number;
+  if (candidate.attempt_number !== current.attempt_number) {
+    return candidate.attempt_number > current.attempt_number;
+  }
+  // A node retry keeps the Clear generation and increments retry_index, so
+  // the newest retry row must win over the failed original.
+  return (candidate.retry_index ?? 0) >= (current.retry_index ?? 0);
+}
+
+export function isControlAttempt(attempt: AttemptRef | null): boolean {
+  return attempt?.node_class === "control";
+}
+
+/** Human label for a failure cause; no new attempt status is introduced. */
+export function failureCauseLabel(cause: string | null | undefined): string | null {
+  switch (cause) {
+    case "timeout":
+      return "Timed out";
+    case "cancelled":
+      return "Cancelled";
+    default:
+      return null;
+  }
+}
+
+export function retryLabel(retryIndex: number | null | undefined): string | null {
+  const value = retryIndex ?? 0;
+  return value > 0 ? `retry ${value}` : null;
 }
 
 function asAttemptStatus(status: string): AttemptStatus | null {

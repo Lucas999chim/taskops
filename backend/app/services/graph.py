@@ -19,6 +19,9 @@ from app.models.dag_version import OPERATORS
 
 START_OPERATOR = "start"
 BRANCH_OPERATOR = "branch"
+# Control nodes are evaluated inline without a lease, slot, child process, or
+# timeout. Every other operator is an executable node.
+CONTROL_OPERATORS = frozenset({START_OPERATOR, BRANCH_OPERATOR})
 
 
 def display_name_error(definition: object) -> str | None:

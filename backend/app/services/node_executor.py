@@ -47,7 +47,7 @@ from sqlalchemy.orm import Session
 from app.config import BACKEND_ROOT, get_settings
 from app.database import get_session_factory, immediate_transaction
 from app.errors import InvalidTransition, RunNotFound
-from app.models.attempt import Attempt
+from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
@@ -56,6 +56,7 @@ from app.services.audit_log import EXECUTE, append_audit
 from app.services.connection_gate import Busy, RunGate, target_for
 from app.services.graph import (
     BRANCH_OPERATOR,
+    CONTROL_OPERATORS,
     START_OPERATOR,
     direct_parents,
     node_map,
@@ -84,7 +85,7 @@ from app.services.xcom_store import load_run_xcom, store_attempt_xcom
 
 logger = logging.getLogger("task_orchestrator.worker")
 
-_CONTROL = frozenset({START_OPERATOR, BRANCH_OPERATOR})
+_CONTROL = CONTROL_OPERATORS
 _TERMINAL = frozenset({RunStatus.SUCCESS, RunStatus.FAILED, RunStatus.CANCELLED})
 
 # Attempts this process is currently monitoring. A resumed/owned attempt is
@@ -1005,6 +1006,7 @@ def _execute_in_child(
         attempt_id,
         identity,
         cause if isinstance(cause, str) and cause else "operator_failed",
+        retryable=payload.get("retryable") is True,
     )
 
 
@@ -1207,11 +1209,133 @@ def _cancel_pending(attempt_id: int, identity: str) -> bool:
     return cancel_at is not None or as_status(run_status) is not RunStatus.RUNNING
 
 
-def _apply_failure(attempt_id: int, identity: str, cause: str) -> str:
+def _retry_limit(node: dict | None) -> int:
+    """Node retry budget: config ``max_retries``, then the env default, capped at 5."""
+    raw = None
+    if isinstance(node, dict):
+        config = node.get("config")
+        if isinstance(config, dict):
+            raw = config.get("max_retries")
+    if isinstance(raw, bool):
+        value = int(raw)
+    elif isinstance(raw, int):
+        value = raw
+    elif isinstance(raw, str) and raw.strip().lstrip("-").isdigit():
+        value = int(raw.strip())
+    else:
+        value = int(get_settings().node_default_max_retries)
+    return max(0, min(value, 5))
+
+
+def _fail_with_retry(attempt_id: int, identity: str, cause: str) -> str | None:
+    """Terminalize a failed attempt and queue its retry in one transaction.
+
+    Returns ``"retry"`` when a new queued attempt row was created, or ``None``
+    when the caller should take the normal failure path (retries exhausted, a
+    cancel won, or the lease is no longer ours). The old failed row stays as
+    history; the new row has the same ``attempt_number`` and ``retry_index+1``.
+    """
+    old_log_path: Path | None = None
+    limit = 0
+    new_index = 0
+    with immediate_transaction(advisory_lock=False) as tx:
+        session = tx.session
+        attempt = session.scalar(
+            select(Attempt)
+            .where(Attempt.id == attempt_id)
+            .with_for_update(skip_locked=True)
+        )
+        if (
+            attempt is None
+            or attempt.read_only
+            or attempt.node_id is None
+            or as_status(attempt.status) is not RunStatus.RUNNING
+            or attempt.lease_owner != identity
+            or attempt.cancel_requested_at is not None
+        ):
+            return None
+        run = session.get(Run, attempt.run_id)
+        if run is None or as_status(run.status) is not RunStatus.RUNNING or not run.node_mode:
+            return None
+        version = session.get(DagVersion, run.dag_version_id)
+        node = node_map(version.definition).get(attempt.node_id) if version is not None else None
+        if node is None:
+            return None
+        old_log_path = attempt_log_file(run.dag_id, run.id, attempt.id)
+        limit = _retry_limit(node)
+        current_index = int(attempt.retry_index or 0)
+        if current_index >= limit:
+            # Exhausted: leave the row running so the normal guarded failure
+            # path settles it and fail-fast sees one failed current attempt.
+            return None
+        new_index = current_index + 1
+        now = _aware_now()
+        result = session.execute(
+            update(Attempt)
+            .where(
+                Attempt.id == attempt.id,
+                Attempt.read_only.is_(False),
+                Attempt.status == RunStatus.RUNNING,
+                Attempt.lease_owner == identity,
+            )
+            .values(
+                status=RunStatus.FAILED,
+                failure_cause=cause,
+                lease_owner=None,
+                lease_expires_at=None,
+                heartbeat_at=None,
+            )
+        )
+        if result.rowcount != 1:
+            return None
+        _release_global_slot(session)
+        retry = Attempt(
+            run_id=run.id,
+            node_id=attempt.node_id,
+            attempt_number=attempt.attempt_number,
+            retry_index=new_index,
+            status=RunStatus.QUEUED,
+            read_only=False,
+            created_at=utcnow(),
+        )
+        session.add(retry)
+        session.flush()
+        retry.log_path = LOG_PATH_TEMPLATE.format(
+            dag_id=run.dag_id,
+            run_id=run.id,
+            attempt_id=retry.id,
+        )
+        session.execute(
+            update(Run).where(Run.id == run.id).values(last_progress_at=now)
+        )
+        tx.commit()
+    if old_log_path is None:
+        return "retry"
+    append_log(
+        old_log_path,
+        f"retry {new_index}/{limit} queued",
+        level="WARN",
+    )
+    return "retry"
+
+
+def _apply_failure(
+    attempt_id: int,
+    identity: str,
+    cause: str,
+    *,
+    retryable: bool = False,
+) -> str:
     """Finish a failed node, letting a concurrent cancel win.
 
-    Returns ``"failed"``, ``"cancelled"``, or ``"lost_lease"``.
+    A transient operator failure with retries left creates a new queued
+    attempt row instead of failing the run. Returns ``"retry"``, ``"failed"``,
+    ``"cancelled"``, or ``"lost_lease"``.
     """
+    if retryable:
+        retried = _fail_with_retry(attempt_id, identity, cause)
+        if retried is not None:
+            return retried
     if _terminal_attempt(
         attempt_id,
         identity,

@@ -151,6 +151,16 @@ node 執行期間的 cancel 為 best-effort，依賴 `CancelWatch`：對 bash、
 python -m app.worker --once
 ```
 
+## 節點層級並行與重試
+
+預設執行器為循序執行。將 `NODE_LEVEL_CONCURRENCY` 設為 `1` 後，新建立的正規執行與排程執行會採用節點模式：同一張 DAG 中彼此獨立的節點會分別在獨立的行程群組中執行，並受 `NODE_MAX_PARALLEL_PER_RUN`（預設 4）、`WORKER_NODE_SLOTS`（預設 4）與全域上限 `NODE_MAX_PARALLEL_GLOBAL`（預設 16）共同限制。控制節點（`start`、`branch`）由工作流程內聯評估，不佔用執行插槽。取消與逾時會終止整個行程群組；快速失敗機制會將執行標記為失敗，並取消仍在執行的同層節點。
+
+`GET /runs/{id}` 新增 `node_mode`、`node_max_parallel`、`running_nodes`、`ready_nodes` 與 `control_nodes` 等欄位。每個 attempt 新增 `node_class`、`retry_index`、`ready`、`selected_edge`、`failure_cause` 與 `lease_expires_at`；`lease_owner` 僅供內部使用，不會對外揭露。執行詳情頁首會顯示可執行節點的 `Running N / M` 計數；控制節點顯示 `Control` 標籤；已就緒但仍在排隊的節點顯示 `Ready`；取消進行中則顯示 `Stopping N running nodes`。失敗原因會以 `Timed out` 或 `Cancelled` 呈現，不新增任何狀態列舉值。
+
+節點可設定 `config.max_retries`（上限為 5），未設定時採用 `NODE_DEFAULT_MAX_RETRIES`（預設 0）。僅暫時性的可執行節點失敗會重試；逾時、取消、租約過期、樣板或圖形驗證錯誤，以及遭拒絕的算子，均不會重試。每次重試會建立新的 attempt 資料列，沿用相同的 `attempt_number`、`retry_index` 加一，並使用獨立的日誌檔，且與 XCom 及就緒判定相容。重試會立即執行；重試次數用盡後，執行會快速失敗。
+
+上線流程詳見 `docs/deployment.md` 的「Node-level concurrency rollout」一節。在階段環境檢查通過之前，應維持旗標關閉，之後再逐步提高並行上限。
+
 ## Retention
 
 只有兩類資料會被清理，而且僅限已完結的 run（`success`、`failed`、`cancelled`）：`attempt_xcom` 行，以及 `logs/{dag_id}/{run_id}/{attempt_id}.log` 下的 attempt log 檔案。queued 與 running 的 run 一律不會被觸及。每個截止期都是獨立設定，以日為單位，預設 30，`0` 代表永久保留：

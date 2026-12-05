@@ -15,6 +15,7 @@ import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
 import {
   connectionWaitTag,
+  retryLabel,
   snapshotNodeLabel,
   type AttemptContext,
   type ConnectionWaitRef,
@@ -67,6 +68,12 @@ type AttemptRow = {
   started_at?: string | null;
   finished_at?: string | null;
   connection_wait?: ConnectionWaitRef | null;
+  node_class?: "control" | "executable";
+  retry_index?: number;
+  ready?: boolean;
+  selected_edge?: string | null;
+  failure_cause?: string | null;
+  lease_expires_at?: string | null;
 };
 
 type RunBody = {
@@ -87,6 +94,11 @@ type RunBody = {
   scheduled?: boolean;
   definition?: unknown;
   inputs?: RunInputRow[];
+  node_mode?: boolean;
+  node_max_parallel?: number | null;
+  running_nodes?: number;
+  ready_nodes?: number;
+  control_nodes?: number;
 };
 
 export function RunDetailView({
@@ -343,6 +355,8 @@ export function RunDetailView({
   const waiting = attempts.filter((row) => row.node_id !== null && connectionWaitTag(row) !== null);
   const logEmpty = !logLoading && !logError && logText === "";
   const retrySelection = retryPlan.filter((id) => retryChecked.includes(id));
+  const runningNodes = run?.running_nodes ?? 0;
+  const stopping = Boolean(run) && (cancelling || run?.status === "cancelled") && runningNodes > 0;
 
   async function performCancel() {
     setCancelling(true);
@@ -443,6 +457,14 @@ export function RunDetailView({
           run ? (
             <Space size={8}>
               <StatusTag status={run.status} />
+              {run.node_mode && inProgress && !stopping ? (
+                <Tag color="blue">
+                  {`Running ${runningNodes} / ${run.node_max_parallel ?? 0}`}
+                </Tag>
+              ) : null}
+              {stopping ? (
+                <Tag color="orange">{`Stopping ${runningNodes} running nodes`}</Tag>
+              ) : null}
               {run.scheduled ? <Tag>Scheduled</Tag> : null}
               {run.kind ? <KindBadge kind={run.kind} /> : null}
               {typeof run.version === "number" ? <Tag>{`v${run.version}`}</Tag> : null}
@@ -621,12 +643,16 @@ export function RunDetailView({
             placeholder="Select an attempt"
             value={logAttemptId ?? undefined}
             disabled={logAttempts.length === 0}
-            options={logAttempts.map((row) => ({
-              value: row.id,
-              label: logNodeId
-                ? `${canvasLabel(run?.definition, logNodeId)} · #${row.attempt_number}`
-                : `#${row.attempt_number}`,
-            }))}
+            options={logAttempts.map((row) => {
+              const retry = retryLabel(row.retry_index);
+              const suffix = retry ? ` · ${retry}` : "";
+              return {
+                value: row.id,
+                label: logNodeId
+                  ? `${canvasLabel(run?.definition, logNodeId)} · #${row.attempt_number}${suffix}`
+                  : `#${row.attempt_number}${suffix}`,
+              };
+            })}
             onChange={(value: number) => {
               if (logNodeId === null) return;
               openLog({ nodeId: logNodeId, attemptId: value });
