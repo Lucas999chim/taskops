@@ -1133,7 +1133,7 @@
   }
 }
 
-.read-only-banner .ant-alert-action {
+.read-only-banner [data-slot="alert-action"] {
   margin-inline-start: 12px;
 }
 
