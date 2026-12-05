@@ -59,7 +59,313 @@ def _trigger(client, dag_id: int) -> int:
 
 
 def _attempt(client, run_id: int, node_id: str) -> dict:
-    …t body["status"] == "success", body
+    body = client.get(f"/runs/{run_id}").json()
+    return next(row for row in body["attempts"] if row["node_id"] == node_id)
+
+
+def _db_attempt(attempt_id: int) -> Attempt:
+    with get_session_factory()() as session:
+        row = session.get(Attempt, attempt_id)
+        assert row is not None
+        session.expunge(row)
+        return row
+
+
+def _db_run(run_id: int) -> Run:
+    with get_session_factory()() as session:
+        row = session.get(Run, run_id)
+        assert row is not None
+        session.expunge(row)
+        return row
+
+
+def _wait_until(check, timeout: float = 8.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def _gone(pid: int) -> bool:
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as handle:
+            state = handle.read().split(") ", 1)[1].split()[0]
+    except (FileNotFoundError, ProcessLookupError, IndexError):
+        return True
+    return state == "Z"
+
+
+def _start(poll_target, *args):
+    thread = threading.Thread(target=poll_target, args=args, daemon=True)
+    thread.start()
+    return thread
+
+
+# ---------------------------------------------------------------------------
+# Control lane
+# ---------------------------------------------------------------------------
+
+
+def test_start_control_node_is_inline_and_spawns_no_child(client, node_mode, monkeypatch):
+    def _forbidden(*_args, **_kwargs):
+        raise AssertionError("a control node must not spawn a child")
+
+    monkeypatch.setattr(node_executor, "_spawn_node_runner", _forbidden)
+    dag_id = _version(
+        client,
+        "phase3-inline-start",
+        {
+            "nodes": [
+                {"id": "start", "display_name": "start", "operator": "start", "config": {}},
+            ],
+            "edges": [],
+        },
+    )
+    run_id = _trigger(client, dag_id)
+    poll_once()
+
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success"
+    row = _db_attempt(_attempt(client, run_id, "start")["id"])
+    assert as_status(row.status) is RunStatus.SUCCESS
+    assert row.lease_owner is None
+    assert row.lease_expires_at is None
+    assert row.cancel_requested_at is None
+
+
+def test_control_node_timeout_is_refused_at_publish(client, node_mode):
+    created = client.post("/dags", json={"name": "phase3-control-timeout", "concurrency": 5})
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+    response = client.post(
+        f"/dags/{dag_id}/versions",
+        json={
+            "definition": {
+                "nodes": [
+                    {
+                        "id": "start",
+                        "display_name": "start",
+                        "operator": "start",
+                        "config": {"timeout_seconds": 5},
+                    }
+                ],
+                "edges": [],
+            }
+        },
+    )
+    assert response.status_code == 400, response.text
+    assert "timeout_seconds" in response.text
+
+
+def test_branch_control_node_persists_edge_and_prunes_the_other_side(client, node_mode):
+    dag_id = _version(
+        client,
+        "phase3-branch",
+        {
+            "nodes": [
+                {"id": "start", "display_name": "start", "operator": "start", "config": {}},
+                {
+                    "id": "produce",
+                    "display_name": "produce",
+                    "operator": "bash",
+                    "config": {
+                        "command": "printf '%s\\n' 'XCOM {\"ok\": true}'",
+                    },
+                    "pass_output_to_downstream": True,
+                },
+                {
+                    "id": "gate",
+                    "display_name": "gate",
+                    "operator": "branch",
+                    "config": {
+                        "left_node": "produce",
+                        "left_field": "ok",
+                        "op": "==",
+                        "right": True,
+                    },
+                },
+                {
+                    "id": "yes",
+                    "display_name": "yes",
+                    "operator": "bash",
+                    "config": {"command": "true"},
+                },
+                {
+                    "id": "no",
+                    "display_name": "no",
+                    "operator": "bash",
+                    "config": {"command": "true"},
+                },
+            ],
+            "edges": [
+                {"source": "start", "target": "produce"},
+                {"source": "produce", "target": "gate"},
+                {"source": "gate", "target": "yes", "label": "true"},
+                {"source": "gate", "target": "no", "label": "false"},
+            ],
+        },
+    )
+    run_id = _trigger(client, dag_id)
+    poll_once()
+
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success", body
+    gate = _db_attempt(_attempt(client, run_id, "gate")["id"])
+    assert as_status(gate.status) is RunStatus.SUCCESS
+    assert gate.selected_edge == "true"
+    no = _db_attempt(_attempt(client, run_id, "no")["id"])
+    assert as_status(no.status) is RunStatus.CANCELLED
+    yes = _db_attempt(_attempt(client, run_id, "yes")["id"])
+    assert as_status(yes.status) is RunStatus.SUCCESS
+
+
+def test_control_node_cancel_marks_it_cancelled_without_a_process(client, node_mode):
+    dag_id = _version(
+        client,
+        "phase3-control-cancel",
+        {
+            "nodes": [
+                {"id": "start", "display_name": "start", "operator": "start", "config": {}},
+            ],
+            "edges": [],
+        },
+    )
+    run_id = _trigger(client, dag_id)
+    assert activate_queued_node_run("worker-a") == run_id
+    response = client.post(f"/runs/{run_id}/cancel")
+    assert response.status_code == 200, response.text
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "cancelled"
+    row = _db_attempt(_attempt(client, run_id, "start")["id"])
+    assert as_status(row.status) is RunStatus.CANCELLED
+    assert row.lease_owner is None
+    assert row.cancel_requested_at is None
+
+
+# ---------------------------------------------------------------------------
+# Claim and lease
+# ---------------------------------------------------------------------------
+
+
+def test_two_workers_racing_for_one_node_have_exactly_one_winner(client, node_mode):
+    dag_id = _version(
+        client,
+        "phase3-claim-race",
+        {
+            "nodes": [
+                {
+                    "id": "work",
+                    "display_name": "work",
+                    "operator": "bash",
+                    "config": {"command": "true"},
+                },
+            ],
+            "edges": [],
+        },
+    )
+    run_id = _trigger(client, dag_id)
+    assert activate_queued_node_run("activator") == run_id
+
+    barrier = threading.Barrier(2)
+    results: list[int | None] = []
+
+    def claim(identity: str) -> None:
+        barrier.wait()
+        results.append(claim_next_ready_executable_node(identity))
+
+    threads = [threading.Thread(target=claim, args=(name,)) for name in ("w1", "w2")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+
+    winners = [value for value in results if value is not None]
+    assert len(winners) == 1, results
+    with get_session_factory()() as session:
+        running = session.scalars(
+            select(Attempt).where(
+                Attempt.run_id == run_id,
+                Attempt.status == RunStatus.RUNNING,
+                Attempt.node_id.is_not(None),
+            )
+        ).all()
+    assert len(running) == 1
+    assert running[0].lease_owner in {"w1", "w2"}
+    assert running[0].lease_expires_at is not None
+
+
+def test_stale_lease_fails_the_node_and_the_run(client, node_mode):
+    dag_id = _version(
+        client,
+        "phase3-stale-lease",
+        {
+            "nodes": [
+                {
+                    "id": "work",
+                    "display_name": "work",
+                    "operator": "bash",
+                    "config": {"command": "true"},
+                },
+            ],
+            "edges": [],
+        },
+    )
+    run_id = _trigger(client, dag_id)
+    assert activate_queued_node_run("worker-a") == run_id
+    claimed = claim_next_ready_executable_node("worker-a")
+    assert claimed is not None
+    with get_session_factory()() as session:
+        session.execute(
+            update(Attempt)
+            .where(Attempt.id == claimed)
+            .values(lease_expires_at=None)
+        )
+        session.commit()
+
+    changed = recover_stale_nodes()
+    assert run_id in changed
+    row = _db_attempt(claimed)
+    assert as_status(row.status) is RunStatus.FAILED
+    assert row.failure_cause == "stale_lease"
+    assert as_status(_db_run(run_id).status) is RunStatus.FAILED
+
+
+# ---------------------------------------------------------------------------
+# Timeout and process group
+# ---------------------------------------------------------------------------
+
+
+def test_effective_timeout_is_unbounded_by_default():
+    assert effective_timeout({}) is None
+    assert effective_timeout({"timeout_seconds": 0}) is None
+    assert effective_timeout({"timeout_seconds": 12}) == 12
+    assert effective_timeout({"timeout_seconds": 10**9}) == 86400
+
+
+def test_no_deadline_does_not_cut_a_short_node(client, node_mode):
+    dag_id = _version(
+        client,
+        "phase3-no-deadline",
+        {
+            "nodes": [
+                {
+                    "id": "wait",
+                    "display_name": "wait",
+                    "operator": "bash",
+                    "config": {"command": "sleep 1.2"},
+                },
+            ],
+            "edges": [],
+        },
+    )
+    run_id = _trigger(client, dag_id)
+    started = time.monotonic()
+    poll_once()
+    elapsed = time.monotonic() - started
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success", body
     assert elapsed >= 1.1
 
 
@@ -116,4 +422,56 @@ def test_terminate_process_group_kills_descendants(tmp_path):
         assert process.poll() is not None
         assert _wait_until(lambda: _gone(child_pid), timeout=5)
         with pytest.raises(ProcessLookupError):
-            os.killpg(process.pi…
+            os.killpg(process.pid, 0)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+
+
+# ---------------------------------------------------------------------------
+# 200 ms cancel channel
+# ---------------------------------------------------------------------------
+
+
+def test_cancel_reaches_a_running_executable_node_quickly(client, node_mode, tmp_path):
+    marker = tmp_path / "cancel.pid"
+    dag_id = _version(
+        client,
+        "phase3-cancel",
+        {
+            "nodes": [
+                {
+                    "id": "slow",
+                    "display_name": "slow",
+                    "operator": "bash",
+                    "config": {"command": f"echo $$ > {marker}; sleep 30"},
+                },
+            ],
+            "edges": [],
+        },
+    )
+    run_id = _trigger(client, dag_id)
+    thread = _start(poll_once)
+    assert _wait_until(
+        lambda: marker.exists()
+        and marker.read_text().strip().isdigit()
+        and _db_attempt(_attempt(client, run_id, "slow")["id"]).lease_owner is not None
+    )
+    pid = int(marker.read_text().strip())
+
+    started = time.monotonic()
+    cancelled = client.post(f"/runs/{run_id}/cancel")
+    assert cancelled.status_code == 200, cancelled.text
+    thread.join(timeout=15)
+    elapsed = time.monotonic() - started
+    assert not thread.is_alive()
+
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "cancelled"
+    attempt = _db_attempt(_attempt(client, run_id, "slow")["id"])
+    assert as_status(attempt.status) is RunStatus.CANCELLED
+    assert attempt.failure_cause == "cancelled"
+    assert _wait_until(lambda: _gone(pid), timeout=5)
+    # 50 ms poll + immediate SIGKILL in this fixture; generous CI margin.
+    assert elapsed < 5
