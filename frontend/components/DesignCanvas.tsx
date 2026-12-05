@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Background,
   Panel,
@@ -38,11 +38,6 @@ export type CanvasHint = {
   steps: readonly string[];
 };
 
-export type NodeFocus = {
-  id: string;
-  seq: number;
-};
-
 type CanvasProps = {
   nodes: OperatorFlowNode[];
   edges: Edge[];
@@ -61,18 +56,16 @@ type CanvasProps = {
   onUndo: () => void;
   onRedo: () => void;
   onSaveDraft: () => void;
+  onRegisterInsertPoint?: (getPoint: () => { x: number; y: number }) => void;
   canUndo: boolean;
   canRedo: boolean;
   savingDraft?: boolean;
   fitToken: number;
-  nodeFocus?: NodeFocus | null;
   hint?: CanvasHint | null;
   readOnly?: boolean;
 };
 
-const READABLE_ZOOM = 0.85;
-const FOCUS_NODE_WIDTH = 180;
-const FOCUS_NODE_HEIGHT = 44;
+const CANVAS_FIT_PADDING = { top: "10%", right: "10%", bottom: "10%", left: "10%" } as const;
 
 type QuickAddState = {
   x: number;
@@ -103,47 +96,39 @@ function CanvasInner({
   onUndo,
   onRedo,
   onSaveDraft,
+  onRegisterInsertPoint,
   canUndo,
   canRedo,
   savingDraft = false,
   fitToken,
-  nodeFocus = null,
   hint,
   readOnly = false,
 }: CanvasProps) {
   const flow = useReactFlow<OperatorFlowNode>();
   const viewport = useViewport();
-  const appliedFocus = useRef<number | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
   const [quickAdd, setQuickAdd] = useState<QuickAddState | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void flow.fitView({ padding: 0.2 });
+      void flow.fitView({ padding: CANVAS_FIT_PADDING });
     }, 0);
     return () => window.clearTimeout(timer);
   }, [flow, fitToken]);
 
+
+  const getInsertPoint = useCallback(() => {
+    const rect = wrapperRef.current?.getBoundingClientRect();
+    const center = rect
+      ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+      : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    return flow.screenToFlowPosition(center);
+  }, [flow]);
+
   useEffect(() => {
-    if (!nodeFocus || appliedFocus.current === nodeFocus.seq) return;
-    const id = nodeFocus.id;
-    const seq = nodeFocus.seq;
-    const node = nodes.find((item) => item.id === id);
-    if (!node) return;
-    const timer = window.setTimeout(() => {
-      appliedFocus.current = seq;
-      const live = flow.getNode(id);
-      const width = positiveSize(live?.measured?.width) ?? FOCUS_NODE_WIDTH;
-      const height = positiveSize(live?.measured?.height) ?? FOCUS_NODE_HEIGHT;
-      const zoom = flow.getZoom();
-      void flow.setCenter(node.position.x + width / 2, node.position.y + height / 2, {
-        zoom: zoom < READABLE_ZOOM ? READABLE_ZOOM : zoom,
-        duration: 200,
-      });
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [flow, nodeFocus, nodes]);
+    onRegisterInsertPoint?.(getInsertPoint);
+  }, [getInsertPoint, onRegisterInsertPoint]);
 
   const deleteEdge = useCallback(
     (edgeId: string) => {
@@ -178,6 +163,7 @@ function CanvasInner({
   return (
     <div className="design-canvas__frame" ref={wrapperRef}>
       <EdgeUiContext.Provider value={{ hoveredEdgeId, readOnly, deleteEdge }}>
+      <div className="design-canvas__flow">
       <ReactFlow
         nodes={nodes}
         edges={edges.map((edge) => ({
@@ -226,88 +212,7 @@ function CanvasInner({
         proOptions={{ hideAttribution: false }}
       >
         <Background gap={20} color="var(--border)" />
-        <Panel position="bottom-center" className="canvas-toolbar-panel">
-          <div className="canvas-toolbar" role="toolbar" aria-label="Canvas tools">
-            <button
-              type="button"
-              className="canvas-tool"
-              aria-label="Zoom out"
-              title="Zoom out"
-              onClick={() => void flow.zoomOut({ duration: 150 })}
-            >
-              <Minus aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="canvas-tool canvas-tool--zoom"
-              aria-label="Reset zoom to 100%"
-              title="Reset to 100%"
-              onClick={() => void flow.zoomTo(1, { duration: 150 })}
-            >
-              {Math.round(viewport.zoom * 100)}%
-            </button>
-            <button
-              type="button"
-              className="canvas-tool"
-              aria-label="Zoom in"
-              title="Zoom in"
-              onClick={() => void flow.zoomIn({ duration: 150 })}
-            >
-              <Plus aria-hidden="true" />
-            </button>
-            <span className="canvas-tool-divider" aria-hidden="true" />
-            <button
-              type="button"
-              className="canvas-tool"
-              aria-label="Fit view"
-              title="Fit view"
-              onClick={() => void flow.fitView({ padding: 0.2, duration: 200 })}
-            >
-              <CornerDownLeft aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="canvas-tool"
-              aria-label="Auto-layout"
-              title="Auto-layout"
-              disabled={readOnly}
-              onClick={onAutoLayout}
-            >
-              <LayoutDashboard aria-hidden="true" />
-            </button>
-            <span className="canvas-tool-divider" aria-hidden="true" />
-            <button
-              type="button"
-              className="canvas-tool"
-              aria-label="Undo"
-              title="Undo (Ctrl/Cmd+Z)"
-              disabled={readOnly || !canUndo}
-              onClick={onUndo}
-            >
-              <Undo2 aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="canvas-tool"
-              aria-label="Redo"
-              title="Redo (Ctrl/Cmd+Shift+Z)"
-              disabled={readOnly || !canRedo}
-              onClick={onRedo}
-            >
-              <Redo2 aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="canvas-tool"
-              aria-label="Save draft"
-              title="Save draft (Ctrl/Cmd+S)"
-              disabled={readOnly || savingDraft}
-              onClick={onSaveDraft}
-            >
-              <Save aria-hidden="true" />
-            </button>
-          </div>
-        </Panel>
+
         {hint ? (
           <Panel position="top-left">
             <div className="canvas-hint">
@@ -321,6 +226,89 @@ function CanvasInner({
           </Panel>
         ) : null}
       </ReactFlow>
+      </div>
+        <div className="canvas-toolbar-dock">
+  <div className="canvas-toolbar" role="toolbar" aria-label="Canvas tools">
+              <button
+                type="button"
+                className="canvas-tool"
+                aria-label="Zoom out"
+                title="Zoom out"
+                onClick={() => void flow.zoomOut({ duration: 150 })}
+              >
+                <Minus aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="canvas-tool canvas-tool--zoom"
+                aria-label="Reset zoom to 100%"
+                title="Reset to 100%"
+                onClick={() => void flow.zoomTo(1, { duration: 150 })}
+              >
+                {Math.round(viewport.zoom * 100)}%
+              </button>
+              <button
+                type="button"
+                className="canvas-tool"
+                aria-label="Zoom in"
+                title="Zoom in"
+                onClick={() => void flow.zoomIn({ duration: 150 })}
+              >
+                <Plus aria-hidden="true" />
+              </button>
+              <span className="canvas-tool-divider" aria-hidden="true" />
+              <button
+                type="button"
+                className="canvas-tool"
+                aria-label="Fit view"
+                title="Fit view"
+                onClick={() => void flow.fitView({ padding: CANVAS_FIT_PADDING, duration: 200 })}
+              >
+                <CornerDownLeft aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="canvas-tool"
+                aria-label="Auto-layout"
+                title="Auto-layout"
+                disabled={readOnly}
+                onClick={onAutoLayout}
+              >
+                <LayoutDashboard aria-hidden="true" />
+              </button>
+              <span className="canvas-tool-divider" aria-hidden="true" />
+              <button
+                type="button"
+                className="canvas-tool"
+                aria-label="Undo"
+                title="Undo (Ctrl/Cmd+Z)"
+                disabled={readOnly || !canUndo}
+                onClick={onUndo}
+              >
+                <Undo2 aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="canvas-tool"
+                aria-label="Redo"
+                title="Redo (Ctrl/Cmd+Shift+Z)"
+                disabled={readOnly || !canRedo}
+                onClick={onRedo}
+              >
+                <Redo2 aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="canvas-tool"
+                aria-label="Save draft"
+                title="Save draft (Ctrl/Cmd+S)"
+                disabled={readOnly || savingDraft}
+                onClick={onSaveDraft}
+              >
+                <Save aria-hidden="true" />
+              </button>
+            </div>
+        </div>
       </EdgeUiContext.Provider>
       {quickAdd ? (
         <QuickAddMenu
@@ -346,6 +334,25 @@ function QuickAddMenu({
   onClose: () => void;
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState({ left: state.x, top: state.y });
+
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    const parent = menu?.offsetParent as HTMLElement | null;
+    if (!menu || !parent) return;
+    const menuWidth = menu.offsetWidth;
+    const menuHeight = menu.offsetHeight;
+    const maxLeft = Math.max(8, parent.clientWidth - menuWidth - 8);
+    const left = Math.min(Math.max(8, state.x), maxLeft);
+    // The docked toolbar sits at the bottom; prefer opening upward when the
+    // drop point is too low for the full menu.
+    const bottomLimit = parent.clientHeight - 56;
+    const top =
+      state.y + menuHeight > bottomLimit
+        ? Math.max(8, state.y - menuHeight - 16)
+        : state.y;
+    setPosition({ left, top });
+  }, [state.x, state.y]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -370,7 +377,7 @@ function QuickAddMenu({
       className="quick-add-menu"
       role="menu"
       aria-label="Quick add operator"
-      style={{ left: state.x, top: state.y }}
+      style={{ left: position.left, top: position.top }}
     >
       <p className="quick-add-menu__title">Add a step here</p>
       <div className="quick-add-menu__grid">
@@ -404,10 +411,6 @@ function eventPoint(event: MouseEvent | TouchEvent): { x: number; y: number } | 
   return { x: event.clientX, y: event.clientY };
 }
 
-function positiveSize(value: number | undefined): number | undefined {
-  if (typeof value !== "number" || value <= 0) return undefined;
-  return value;
-}
 
 /** Branch labels live on the edge for the default renderer; mirror them into data for ours. */
 function withEdgeLabel(edge: Edge): Record<string, unknown> | undefined {
