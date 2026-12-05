@@ -780,7 +780,14 @@ def _context_failure(attempt_id: int, cause: str) -> tuple[RunStatus, str]:
             if run_id is not None
             else None
         )
-    if status is not None and as_status(status) is RunStatus.CANCELLED:
+    if status is not None and as_status(status) in (
+        RunStatus.CANCELLED,
+        RunStatus.FAILED,
+    ):
+        # The run was cancelled, or a sibling failed fast while this attempt was
+        # claimed but before its operator started. A claimed sibling is part of
+        # the fail-fast set: it ends cancelled, not failed, and releases its
+        # global slot through the same terminal transition.
         return RunStatus.CANCELLED, "cancelled"
     return RunStatus.FAILED, cause
 
@@ -973,6 +980,16 @@ def _execute_in_child(
         ):
             append_log(context.log_path, "node succeeded", level="INFO")
             return "success"
+        # The success CAS can lose to a fail-fast that landed after the
+        # ``_run_status`` check above. The lease is still ours, so settle the
+        # sibling as cancelled and release its global slot now instead of
+        # leaving it ``running`` until the lease TTL.
+        if _run_status(context.run_id) is RunStatus.FAILED:
+            if _terminal_attempt(
+                attempt_id, identity, RunStatus.CANCELLED, "cancelled"
+            ):
+                append_log(context.log_path, cancelled_message("node"), level="WARN")
+                return "cancelled"
         return "lost_lease"
     if status == "cancelled":
         _terminal_attempt(attempt_id, identity, RunStatus.CANCELLED, "cancelled")
