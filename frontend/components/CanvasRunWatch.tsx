@@ -31,7 +31,11 @@ import {
   type ReactNode,
 } from "react";
 
-type WatchedAttempt = AttemptRef & { operator: string | null };
+type WatchedAttempt = AttemptRef & {
+  operator: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+};
 
 type WatchedRun = {
   id: number;
@@ -544,6 +548,8 @@ function readAttempt(body: unknown): WatchedAttempt | null {
     read_only: row.read_only,
     operator: typeof row.operator === "string" ? row.operator : null,
     connection_wait: readConnectionWait(row.connection_wait),
+    started_at: typeof row.started_at === "string" ? row.started_at : null,
+    finished_at: typeof row.finished_at === "string" ? row.finished_at : null,
   };
 }
 

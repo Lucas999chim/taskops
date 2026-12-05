@@ -44,7 +44,7 @@ export function RunInputsForm({
 
 export type RunWithInputs = (request: {
   fields: InputField[];
-  okText: "Debug" | "Dry run" | "Try run";
+  okText: "Debug" | "Dry run" | "Try run" | "Run";
   submit: (inputs: Record<string, unknown>) => Promise<Response>;
   onAccepted: (run: { id: number | null }) => void | Promise<void>;
   onError: (body: unknown, status: number) => void;
@@ -56,7 +56,7 @@ export function useRunInputsModal(): { runWithInputs: RunWithInputs; modal: Reac
   const [fields, setFields] = useState<InputField[]>([]);
   const [values, setValues] = useState<InputFormValues>({});
   const [errors, setErrors] = useState<InputFieldErrors>({});
-  const [okText, setOkText] = useState<"Debug" | "Dry run" | "Try run">("Debug");
+  const [okText, setOkText] = useState<"Debug" | "Dry run" | "Try run" | "Run">("Debug");
   const [submitting, setSubmitting] = useState(false);
   const requestRef = useRef<Parameters<RunWithInputs>[0] | null>(null);
 
