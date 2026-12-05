@@ -3,7 +3,7 @@
 import { apiFetch } from "@/lib/api";
 import timeZones from "@/lib/ianaTimeZones.json";
 import { readMacauPreview, type MacauPreview } from "@/lib/macauPreview";
-import { Alert, Button, Input, Select, Switch, Tag, Typography } from "antd";
+import { Alert, Button, Input, Select, Switch, Tag, Typography } from "@/components/ui/kit";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 type ScheduleBody = {

@@ -1,18 +1,28 @@
 "use client";
 
+import { Check, ChevronDown, ChevronRight, Copy, RefreshCw, Search } from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
 import { EmptyHint } from "@/components/EmptyHint";
 import { ListPager } from "@/components/ListPager";
 import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionGate";
+import {
+  Alert,
+  App,
+  Button,
+  Empty,
+  Input,
+  Select,
+  Table,
+  Typography,
+} from "@/components/ui/kit";
+import type { TableColumnsType } from "@/components/ui/kit";
 import { apiFetch } from "@/lib/api";
-import { MACAU_ZONE, formatInMacau, macauWallToIso } from "@/lib/runDisplay";
+import { copyText } from "@/lib/clipboard";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
-import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Empty, Input, Table } from "antd";
-import type { TableColumnsType } from "antd";
-import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
-
+import { MACAU_ZONE, formatInMacau, macauWallToIso } from "@/lib/runDisplay";
 
 type AuditRow = {
   id: number;
@@ -35,6 +45,11 @@ export function AuditView() {
   const [error, setError] = useState<string | null>(null);
   const [before, setBefore] = useState("");
   const [purging, setPurging] = useState(false);
+  const [actorFilter, setActorFilter] = useState("");
+  const [actionFilter, setActionFilter] = useState("");
+  const [keyword, setKeyword] = useState("");
+  const [expanded, setExpanded] = useState<Record<number, boolean>>({});
+  const [copied, setCopied] = useState<number | null>(null);
   const requestSeq = useRef(0);
 
   const load = useCallback(async () => {
@@ -82,6 +97,36 @@ export function AuditView() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [load]);
+
+  const actors = useMemo(
+    () => Array.from(new Set(rows.map((row) => row.actor))).sort((left, right) => left.localeCompare(right)),
+    [rows],
+  );
+  const actions = useMemo(
+    () => Array.from(new Set(rows.map((row) => row.action))).sort((left, right) => left.localeCompare(right)),
+    [rows],
+  );
+
+  const filtered = useMemo(() => {
+    const needle = keyword.trim().toLowerCase();
+    return rows.filter((row) => {
+      if (actorFilter && row.actor !== actorFilter) return false;
+      if (actionFilter && row.action !== actionFilter) return false;
+      if (!needle) return true;
+      const haystack = [
+        row.actor,
+        row.action,
+        row.resource_type,
+        row.resource_id ?? "",
+        formatDetail(row.detail),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(needle);
+    });
+  }, [actionFilter, actorFilter, keyword, rows]);
+
+  const filtersActive = Boolean(actorFilter || actionFilter || keyword.trim());
 
   async function removeRow(id: number) {
     const response = await apiFetch(`/audits/${id}`, { method: "DELETE" });
@@ -131,45 +176,69 @@ export function AuditView() {
       return;
     }
     modal.confirm({
-      title: "Purge audit entries before this time?",
-      content: "Earlier records will be deleted and cannot be restored. Business writes remain append-only.",
-      okText: "Purge",
+      title: "Permanently purge audit entries?",
+      content: (
+        <div className="flex flex-col gap-2">
+          <span>
+            Every audit record before <strong>{before}</strong> ({MACAU_ZONE}) will be deleted.
+          </span>
+          <span>This cannot be undone. The purge cannot be interrupted or restored, and business writes stay append-only.</span>
+        </div>
+      ),
+      okText: "Purge permanently",
       cancelText: "Cancel",
       okButtonProps: { danger: true },
       onOk: () => purgeBefore(),
     });
   }
 
+  async function copyDetail(row: AuditRow) {
+    const ok = await copyText(prettyDetail(row.detail));
+    if (!ok) {
+      message.error("Copy failed");
+      return;
+    }
+    setCopied(row.id);
+    window.setTimeout(() => setCopied((current) => (current === row.id ? null : current)), 1600);
+  }
+
   const columns: TableColumnsType<AuditRow> = [
     {
       title: "Time",
       dataIndex: "created_at",
-      width: 260,
-      render: (value: string | null) => formatInMacau(value),
+      width: 220,
+      render: (value: string | null) => <span className="text-xs tabular-nums">{formatInMacau(value)}</span>,
     },
-    { title: "Actor", dataIndex: "actor", width: 120 },
+    { title: "Actor", dataIndex: "actor", width: 130 },
     {
       title: "Action",
       dataIndex: "action",
-      width: 160,
+      width: 170,
       render: (action: string) => actionLabel(action),
     },
     {
       title: "Resource",
       key: "resource",
-      width: 160,
+      width: 170,
       render: (_value: unknown, row) => resourceCell(row),
     },
     {
       title: "Detail",
       dataIndex: "detail",
-      ellipsis: true,
-      render: (detail: unknown) => formatDetail(detail),
+      render: (_value: unknown, row) => (
+        <DetailCell
+          row={row}
+          open={expanded[row.id] === true}
+          copied={copied === row.id}
+          onToggle={() => setExpanded((current) => ({ ...current, [row.id]: !current[row.id] }))}
+          onCopy={() => void copyDetail(row)}
+        />
+      ),
     },
     ...(isAdmin
       ? [
           {
-            title: "Actions",
+            title: "",
             key: "actions",
             width: 80,
             render: (_value: unknown, row: AuditRow) => (
@@ -177,7 +246,7 @@ export function AuditView() {
                 type="link"
                 danger
                 size="small"
-                style={{ paddingInline: 0 }}
+                className="px-0"
                 onClick={() =>
                   modal.confirm({
                     title: "Delete this audit entry?",
@@ -207,33 +276,67 @@ export function AuditView() {
             : "Newest first. Business writes stay append-only. This role cannot delete entries."
         }
         extra={
-          <Button icon={<ReloadOutlined />} onClick={() => void load()}>
+          <Button icon={<RefreshCw />} onClick={() => void load()}>
             Refresh
           </Button>
         }
       />
-      {isAdmin ? (
-        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16 }}>
-          <span style={{ color: "var(--fg-secondary)" }}>Purge entries before</span>
-          <Input
-            value={before}
-            placeholder="YYYY-MM-DD HH:mm"
-            maxLength={16}
-            onChange={(event) => setBefore(event.target.value)}
-            style={{ width: 180 }}
-            aria-label="Cutoff time"
+
+      <div className="mb-3 flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-3">
+        <label className="flex min-w-40 flex-1 flex-col gap-1">
+          <span className="text-xs text-fg-muted">Actor</span>
+          <Select
+            aria-label="Filter by actor"
+            value={actorFilter}
+            onChange={(value) => setActorFilter(String(value ?? ""))}
+            options={[{ value: "", label: "All actors" }, ...actors.map((actor) => ({ value: actor, label: actor }))]}
           />
-          <span style={{ color: "var(--fg-secondary)" }}>{MACAU_ZONE}</span>
-          <Button danger loading={purging} onClick={confirmPurge}>
-            Purge
-          </Button>
-        </div>
-      ) : null}
+        </label>
+        <label className="flex min-w-40 flex-1 flex-col gap-1">
+          <span className="text-xs text-fg-muted">Action</span>
+          <Select
+            aria-label="Filter by action"
+            value={actionFilter}
+            onChange={(value) => setActionFilter(String(value ?? ""))}
+            options={[
+              { value: "", label: "All actions" },
+              ...actions.map((action) => ({ value: action, label: actionLabel(action) })),
+            ]}
+          />
+        </label>
+        <label className="flex min-w-56 flex-[1.4] flex-col gap-1">
+          <span className="text-xs text-fg-muted">Keyword</span>
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-fg-muted" />
+            <Input
+              aria-label="Search audit entries"
+              className="pl-9"
+              placeholder="Search actor, action, resource, or detail"
+              value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+            />
+          </div>
+        </label>
+        <Button
+          onClick={() => {
+            setActorFilter("");
+            setActionFilter("");
+            setKeyword("");
+          }}
+          disabled={!filtersActive}
+        >
+          Clear filters
+        </Button>
+        <span className="w-full text-xs text-fg-muted">
+          Filters apply to the loaded page. {filtered.length} of {rows.length} rows shown; {total} total in this role&apos;s audit scope.
+        </span>
+      </div>
+
       {error ? (
         <Alert
           type="error"
           showIcon
-          style={{ marginBottom: 16 }}
+          className="mb-4"
           title="Could not load the audit list"
           description={error}
           action={
@@ -243,34 +346,34 @@ export function AuditView() {
           }
         />
       ) : null}
-      <div
-        style={{
-          background: "var(--surface)",
-          border: "1px solid var(--border)",
-          borderRadius: 8,
-          overflow: "hidden",
-        }}
-      >
+
+      <div className="overflow-hidden rounded-lg border border-border bg-surface">
         <Table<AuditRow>
           size="middle"
           rowKey="id"
           columns={columns}
-          dataSource={rows}
+          dataSource={filtered}
           loading={loading}
           pagination={false}
           locale={{
             emptyText: (
               <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description={
-                  <EmptyHint
-                    title={error ? "Audit entries could not be loaded" : "No audit entries yet"}
-                    hint={
-                      error
-                        ? "Use Retry above to load the list again."
-                        : "Triggers, runs, and setting changes append entries here."
-                    }
-                  />
+                  filtersActive ? (
+                    <EmptyHint
+                      title="No audit entries match these filters"
+                      hint="Clear the filters to see the loaded page again."
+                    />
+                  ) : (
+                    <EmptyHint
+                      title={error ? "Audit entries could not be loaded" : "No audit entries yet"}
+                      hint={
+                        error
+                          ? "Use Retry above to load the list again."
+                          : "Triggers, runs, and setting changes append entries here."
+                      }
+                    />
+                  )
                 }
               />
             ),
@@ -278,7 +381,89 @@ export function AuditView() {
         />
         <ListPager page={page} total={total} disabled={loading} onChange={setPage} />
       </div>
+
+      {isAdmin ? (
+        <section className="mt-6 rounded-lg border border-destructive/30 bg-destructive/5 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <Typography.Title level={5} className="m-0 text-base text-destructive">
+                Danger zone: purge history
+              </Typography.Title>
+              <Typography.Paragraph type="secondary" className="mt-1 mb-0 text-xs">
+                Removes audit rows older than the cutoff. It does not touch runs, tasks, or their logs.
+              </Typography.Paragraph>
+            </div>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-fg-muted">Purge entries before</span>
+                <Input
+                  value={before}
+                  placeholder="YYYY-MM-DD HH:mm"
+                  maxLength={16}
+                  onChange={(event) => setBefore(event.target.value)}
+                  style={{ width: 180 }}
+                  aria-label="Cutoff time"
+                />
+              </label>
+              <span className="pb-2 text-xs text-fg-secondary">{MACAU_ZONE}</span>
+              <Button danger loading={purging} onClick={confirmPurge}>
+                Purge audit entries
+              </Button>
+            </div>
+          </div>
+        </section>
+      ) : null}
     </>
+  );
+}
+
+function DetailCell({
+  row,
+  open,
+  copied,
+  onToggle,
+  onCopy,
+}: {
+  row: AuditRow;
+  open: boolean;
+  copied: boolean;
+  onToggle: () => void;
+  onCopy: () => void;
+}) {
+  const hasDetail = row.detail !== null && row.detail !== undefined;
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <button
+          type="button"
+          aria-label={open ? "Collapse detail" : "Expand detail"}
+          aria-expanded={open}
+          className="inline-flex min-w-0 items-center gap-1 text-left text-xs text-fg-secondary hover:text-foreground"
+          onClick={onToggle}
+          disabled={!hasDetail}
+        >
+          {open ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
+          <span className="max-w-[24rem] truncate font-mono">{formatDetail(row.detail)}</span>
+        </button>
+        {hasDetail ? (
+          <Button
+            type="link"
+            size="small"
+            className="h-6 shrink-0 px-0"
+            aria-label="Copy detail"
+            onClick={onCopy}
+          >
+            {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+            {copied ? "Copied" : "Copy"}
+          </Button>
+        ) : null}
+      </div>
+      {open && hasDetail ? (
+        <pre className="max-h-72 max-w-[42rem] overflow-auto rounded-md border border-border bg-surface-2 p-3 font-mono text-[11px] leading-5 whitespace-pre-wrap">
+          {prettyDetail(row.detail)}
+        </pre>
+      ) : null}
+    </div>
   );
 }
 
@@ -340,7 +525,7 @@ function resourceCell(row: AuditRow) {
   const href = resourceHref(row.resource_type, row.resource_id);
   if (!href) return text;
   return (
-    <Link href={href} style={{ color: "#2563EB" }}>
+    <Link href={href} className="text-primary hover:underline">
       {text}
     </Link>
   );
@@ -362,11 +547,23 @@ function resourceHref(type: string, id: string): string | null {
 
 function formatDetail(detail: unknown): string {
   if (detail == null) return "—";
-  if (typeof detail === "string") return detail;
+  if (typeof detail === "string") return detail.replace(/\s+/g, " ").trim() || "—";
   try {
-    return JSON.stringify(detail);
+    const text = JSON.stringify(detail);
+    if (!text) return "—";
+    return text.length > 180 ? `${text.slice(0, 177)}…` : text;
   } catch {
     return "—";
+  }
+}
+
+function prettyDetail(detail: unknown): string {
+  if (detail == null) return "";
+  if (typeof detail === "string") return detail;
+  try {
+    return JSON.stringify(detail, null, 2);
+  } catch {
+    return String(detail);
   }
 }
 

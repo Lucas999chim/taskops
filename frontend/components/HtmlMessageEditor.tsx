@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Input, Modal } from "antd";
+import { Button, Input, Modal } from "@/components/ui/kit";
 import {
   useLayoutEffect,
   useRef,

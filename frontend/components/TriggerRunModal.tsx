@@ -11,7 +11,7 @@ import {
   type InputFieldErrors,
   type InputFormValues,
 } from "@/lib/runInputs";
-import { App, Modal, Select, Typography } from "antd";
+import { App, Modal, Select, Typography } from "@/components/ui/kit";
 import { useEffect, useRef, useState } from "react";
 
 type VersionOption = {

@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Modal, Space } from "antd";
+import { Button, Modal, Space } from "@/components/ui/kit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLeaveGuard } from "@/components/LeaveGuard";
 
