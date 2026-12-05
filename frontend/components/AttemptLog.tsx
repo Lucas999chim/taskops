@@ -1,7 +1,7 @@
 "use client";
 
 import { parseLogLines, type LogLevel } from "@/lib/logLines";
-import { theme } from "antd";
+import { theme } from "@/components/ui/kit";
 
 type LogPalette = { timestamp: string; message: string; chip: (level: LogLevel) => { color: string; background: string; border: string } };
 
@@ -34,7 +34,7 @@ export function AttemptLog({ text, terminal = false }: { text: string; terminal?
     : {
         timestamp: token.colorTextTertiary,
         message: token.colorText,
-        chip: (level) => antdChip(level, token),
+        chip: (level) => tokenChip(level, token),
       };
   return (
     <div className="attempt-log" data-variant={terminal ? "terminal" : "default"} style={{ minWidth: "max-content" }}>
@@ -109,7 +109,7 @@ function LevelChip({
 
 type ThemeToken = ReturnType<typeof theme.useToken>["token"];
 
-function antdChip(level: LogLevel, token: ThemeToken): { color: string; background: string; border: string } {
+function tokenChip(level: LogLevel, token: ThemeToken): { color: string; background: string; border: string } {
   switch (level) {
     case "DEBUG":
       return {

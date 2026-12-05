@@ -15,7 +15,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { App } from "antd";
+import { App } from "@/components/ui/kit";
 
 import { EmptyHint } from "@/components/EmptyHint";
 import { PageHeader } from "@/components/PageHeader";

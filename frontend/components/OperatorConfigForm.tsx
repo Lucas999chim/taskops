@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Checkbox, Input, InputNumber, Select, Switch, Typography } from "antd";
+import { Button, Checkbox, Input, InputNumber, Select, Switch, Typography } from "@/components/ui/kit";
 import { useId, useState, type ReactNode } from "react";
 import { Copy, Trash2, Zap } from "lucide-react";
 import { HtmlMessageEditor } from "@/components/HtmlMessageEditor";

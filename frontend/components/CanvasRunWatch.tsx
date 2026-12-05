@@ -17,8 +17,8 @@ import {
 } from "@/lib/attemptStatus";
 import { parseDefinition } from "@/lib/dagDefinition";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
-import { DownloadOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Drawer, Empty, Space, Tag, Typography } from "antd";
+import { Download } from "lucide-react";
+import { Alert, App, Button, Drawer, Empty, Space, Tag, Typography } from "@/components/ui/kit";
 import Link from "next/link";
 import {
   createContext,
@@ -263,7 +263,7 @@ export function CanvasRunProvider({
         ) : null}
         <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
           <Button
-            icon={<DownloadOutlined />}
+            icon={<Download />}
             disabled={logAttemptId === null}
             loading={downloading}
             onClick={() => {
