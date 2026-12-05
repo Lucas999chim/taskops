@@ -27,6 +27,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
@@ -77,6 +78,11 @@ logger = logging.getLogger("task_orchestrator.worker")
 PHASE3_RUN_CAP = 1
 _CONTROL = frozenset({START_OPERATOR, BRANCH_OPERATOR})
 _TERMINAL = frozenset({RunStatus.SUCCESS, RunStatus.FAILED, RunStatus.CANCELLED})
+
+# Attempts this process is currently monitoring. A resumed/owned attempt is
+# skipped while its slot is still active, so a flag flip cannot double-run it.
+_ACTIVE_ATTEMPTS: set[int] = set()
+_ACTIVE_LOCK = threading.Lock()
 
 
 def _aware_now() -> datetime:
@@ -460,13 +466,94 @@ def _running_executable_count(session: Session, run_id: int) -> int:
     )
 
 
+def node_mode_work_pending() -> bool:
+    """Whether the database still holds node-mode work to drain.
+
+    The feature flag only decides whether a *new* formal run snapshots
+    ``node_mode=1``. Existing node-mode runs and their running attempts must
+    keep being serviced after the flag is turned back to 0 (ADR §9.1).
+    """
+    with get_session_factory()() as session:
+        pending_run = session.scalar(
+            select(func.count())
+            .select_from(Run)
+            .where(
+                Run.node_mode.is_(True),
+                Run.status.in_((RunStatus.QUEUED, RunStatus.RUNNING)),
+            )
+        )
+        if pending_run:
+            return True
+        running_claim = session.scalar(
+            select(func.count())
+            .select_from(Attempt)
+            .join(Run, Run.id == Attempt.run_id)
+            .where(
+                Run.node_mode.is_(True),
+                Attempt.status == RunStatus.RUNNING,
+                Attempt.read_only.is_(False),
+                Attempt.lease_owner.is_not(None),
+            )
+        )
+        return bool(running_claim)
+
+
+def _next_owned_running(exclude: set[int]) -> int | None:
+    """An executable attempt this process already owns but is not monitoring.
+
+    This is the flag-flip/restart recovery path: the lease owner is this exact
+    worker identity, so re-adopting it is safe. A lease owned by another worker
+    or an old pid is never adopted; the stale sweep owns that case.
+    """
+    identity = current_worker_id()
+    now = _aware_now()
+    with get_session_factory()() as session:
+        ids = list(
+            session.scalars(
+                select(Attempt.id)
+                .join(Run, Run.id == Attempt.run_id)
+                .where(
+                    Run.node_mode.is_(True),
+                    Run.status == RunStatus.RUNNING,
+                    Attempt.status == RunStatus.RUNNING,
+                    Attempt.read_only.is_(False),
+                    Attempt.node_id.is_not(None),
+                    Attempt.lease_owner == identity,
+                    Attempt.lease_expires_at.is_not(None),
+                    Attempt.lease_expires_at > now,
+                )
+                .order_by(Attempt.id.asc())
+            ).all()
+        )
+    with _ACTIVE_LOCK:
+        active = set(_ACTIVE_ATTEMPTS)
+    for attempt_id in ids:
+        if attempt_id not in exclude and attempt_id not in active:
+            return int(attempt_id)
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Execute one claimed node
 # ---------------------------------------------------------------------------
 
 
 def execute_claimed_node(attempt_id: int, worker_id: str | None = None) -> str:
-    """Run one claimed executable node in a child process group and finalize."""
+    """Run one claimed executable node in a child process group and finalize.
+
+    The attempt id stays marked active for the duration so a concurrent worker
+    tick in this process cannot adopt and run the same node twice.
+    """
+    with _ACTIVE_LOCK:
+        _ACTIVE_ATTEMPTS.add(attempt_id)
+    try:
+        return _execute_claimed_node(attempt_id, worker_id)
+    finally:
+        with _ACTIVE_LOCK:
+            _ACTIVE_ATTEMPTS.discard(attempt_id)
+
+
+def _execute_claimed_node(attempt_id: int, worker_id: str | None = None) -> str:
     identity = current_worker_id() if worker_id is None else worker_id
     context = _load_execution_context(attempt_id, identity)
     if context is None:
@@ -649,8 +736,7 @@ def _execute_in_child(
         os.close(write_fd)
         os.close(read_fd)
         append_log(context.log_path, "failed to start node runner", level="ERROR")
-        _terminal_attempt(attempt_id, identity, RunStatus.FAILED, "operator_failed")
-        return "failed"
+        return _apply_failure(attempt_id, identity, "operator_failed")
     finally:
         if process is not None:
             os.close(write_fd)
@@ -711,8 +797,7 @@ def _execute_in_child(
         logger.exception("node monitor failed for attempt %s", attempt_id)
         if process.poll() is None:
             terminate_process_group(process.pid, 0, process=process)
-        _terminal_attempt(attempt_id, identity, RunStatus.FAILED, "internal")
-        return "failed"
+        return _apply_failure(attempt_id, identity, "internal")
     finally:
         payload = _read_result(read_fd)
 
@@ -720,34 +805,37 @@ def _execute_in_child(
         return "lost_lease"
     if override is not None:
         target, cause = override
-        _terminal_attempt(attempt_id, identity, target, cause)
-        return target.value
+        if target is RunStatus.CANCELLED:
+            _terminal_attempt(attempt_id, identity, RunStatus.CANCELLED, cause)
+            return "cancelled"
+        return _apply_failure(attempt_id, identity, cause)
 
     if payload is None:
         append_log(context.log_path, "node runner returned no result", level="ERROR")
-        _terminal_attempt(attempt_id, identity, RunStatus.FAILED, "operator_failed")
-        return "failed"
+        return _apply_failure(attempt_id, identity, "operator_failed")
     status = payload.get("status")
     if status == "success":
-        # A cancel that landed while the runner was exiting must win.
+        # A finished node may still settle success when the cancel arrived while
+        # its result was being published. A lost lease is still fatal.
         final = _watch_attempt(context.run_id, attempt_id, identity)
         if final is None:
             return "lost_lease"
-        if final == "cancel":
-            _terminal_attempt(attempt_id, identity, RunStatus.CANCELLED, "cancelled")
-            return "cancelled"
         if not _publish_success(attempt_id, identity, context):
-            _terminal_attempt(attempt_id, identity, RunStatus.FAILED, "operator_failed")
-            return "failed"
-        _terminal_attempt(
+            return _apply_failure(attempt_id, identity, "operator_failed")
+        # The run may be cancelled at this point; its queued attempts were
+        # already cancelled in the cancel transaction, so no downstream node
+        # can be claimed. The finished node keeps its success and XCom.
+        if _terminal_attempt(
             attempt_id,
             identity,
             RunStatus.SUCCESS,
             None,
             selected_edge=payload.get("selected_edge"),
-        )
-        append_log(context.log_path, "node succeeded", level="INFO")
-        return "success"
+            allow_cancelled_run=True,
+        ):
+            append_log(context.log_path, "node succeeded", level="INFO")
+            return "success"
+        return "lost_lease"
     if status == "cancelled":
         _terminal_attempt(attempt_id, identity, RunStatus.CANCELLED, "cancelled")
         return "cancelled"
@@ -758,13 +846,11 @@ def _execute_in_child(
     if final == "cancel":
         _terminal_attempt(attempt_id, identity, RunStatus.CANCELLED, "cancelled")
         return "cancelled"
-    _terminal_attempt(
+    return _apply_failure(
         attempt_id,
         identity,
-        RunStatus.FAILED,
         cause if isinstance(cause, str) and cause else "operator_failed",
     )
-    return "failed"
 
 
 def _spawn_node_runner(attempt_id: int, result_fd: int) -> subprocess.Popen[bytes]:
@@ -817,11 +903,13 @@ def _read_result(fd: int) -> dict | None:
 
 
 def _watch_attempt(run_id: int, attempt_id: int, identity: str) -> str | None:
-    """Return ``"cancel"``, ``None`` when healthy, or ``"lost"`` (mapped to None).
+    """Return ``"healthy"``, ``"cancel"``, or ``None`` for a lost lease.
 
-    A lost lease must stop the child without writing a terminal status, so the
-    caller distinguishes it via ``lost_lease`` and this helper returns ``None``
-    only for a healthy lease.
+    ``"healthy"`` means this identity still owns an unexpired lease and the run
+    is running. ``"cancel"`` means the run is no longer running or the attempt
+    has ``cancel_requested_at``. ``None`` means the attempt row is missing, the
+    lease belongs to someone else, or the lease expired; the caller must stop
+    the child without writing a terminal status.
     """
     now = _aware_now()
     with get_session_factory()() as session:
@@ -887,7 +975,16 @@ def _terminal_attempt(
     cause: str | None,
     *,
     selected_edge: object = None,
+    guard_cancel: bool = False,
+    allow_cancelled_run: bool = False,
 ) -> bool:
+    """Lease-guarded terminal transition.
+
+    ``guard_cancel=True`` makes a failure lose the race to a cancel that landed
+    while the node was finishing. ``allow_cancelled_run=True`` is the success
+    path: a node that already finished execution may settle ``success`` while
+    the run is cancelled, but a failed run still cannot receive a success.
+    """
     values: dict[str, object] = {
         "status": target,
         "failure_cause": cause,
@@ -897,19 +994,70 @@ def _terminal_attempt(
     }
     if isinstance(selected_edge, str) and selected_edge in {"true", "false"}:
         values["selected_edge"] = selected_edge
-    with get_session_factory()() as session:
-        result = session.execute(
-            update(Attempt)
-            .where(
-                Attempt.id == attempt_id,
-                Attempt.read_only.is_(False),
-                Attempt.status == RunStatus.RUNNING,
-                Attempt.lease_owner == identity,
-            )
-            .values(**values)
+    statement = update(Attempt).where(
+        Attempt.id == attempt_id,
+        Attempt.read_only.is_(False),
+        Attempt.status == RunStatus.RUNNING,
+        Attempt.lease_owner == identity,
+    )
+    if guard_cancel:
+        statement = statement.where(
+            Attempt.cancel_requested_at.is_(None),
+            Attempt.run_id.in_(
+                select(Run.id).where(Run.status == RunStatus.RUNNING)
+            ),
         )
+    elif allow_cancelled_run:
+        statement = statement.where(
+            Attempt.run_id.in_(
+                select(Run.id).where(
+                    Run.status.in_((RunStatus.RUNNING, RunStatus.CANCELLED))
+                )
+            )
+        )
+    with get_session_factory()() as session:
+        result = session.execute(statement.values(**values))
         session.commit()
         return result.rowcount == 1
+
+
+def _cancel_pending(attempt_id: int, identity: str) -> bool:
+    """Whether this attempt should end ``cancelled`` rather than success/failed."""
+    with get_session_factory()() as session:
+        row = session.execute(
+            select(
+                Attempt.cancel_requested_at,
+                Attempt.lease_owner,
+                Run.status,
+            )
+            .join(Run, Run.id == Attempt.run_id)
+            .where(Attempt.id == attempt_id)
+        ).first()
+    if row is None:
+        return False
+    cancel_at, owner, run_status = row
+    if owner != identity:
+        return False
+    return cancel_at is not None or as_status(run_status) is not RunStatus.RUNNING
+
+
+def _apply_failure(attempt_id: int, identity: str, cause: str) -> str:
+    """Finish a failed node, letting a concurrent cancel win.
+
+    Returns ``"failed"``, ``"cancelled"``, or ``"lost_lease"``.
+    """
+    if _terminal_attempt(
+        attempt_id,
+        identity,
+        RunStatus.FAILED,
+        cause,
+        guard_cancel=True,
+    ):
+        return "failed"
+    if _cancel_pending(attempt_id, identity):
+        _terminal_attempt(attempt_id, identity, RunStatus.CANCELLED, "cancelled")
+        return "cancelled"
+    return "lost_lease"
 
 
 def _publish_success(
@@ -1333,11 +1481,18 @@ def node_tick() -> int | None:
     """
     started = activate_queued_node_run()
     last: int | None = None
+    attempted: set[int] = set()
     # Phase 3 deliberately runs one executable node at a time: the per-run cap
     # is fixed at 1 and WORKER_NODE_SLOTS is validated for the Phase 4 slot
     # pool but not started yet.
     while True:
         evaluate_ready_control_nodes()
+        resumed = _next_owned_running(attempted)
+        if resumed is not None:
+            attempted.add(resumed)
+            last = resumed
+            execute_claimed_node(resumed)
+            continue
         attempt_id = claim_next_ready_executable_node()
         if attempt_id is None:
             break
