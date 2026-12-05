@@ -17,6 +17,7 @@ from app.services.operators.log_text import failed_message, running_message, sta
 from app.services.operators.process_group import (
     Budget,
     kept_env,
+    operator_new_session,
     outcome_from_exit,
     wait_process_group,
 )
@@ -28,7 +29,7 @@ def run_timedelta(
     seconds: object,
     log_path: Path,
     cancel: CancelWatch,
-    timeout_seconds: float,
+    timeout_seconds: float | None,
 ) -> OperatorOutcome:
     append_log(log_path, started_message("timedelta"), level="INFO")
     duration = _seconds(seconds)
@@ -50,7 +51,7 @@ def run_timedelta(
                 stdout=handle,
                 stderr=subprocess.STDOUT,
                 env=kept_env(),
-                start_new_session=True,
+                start_new_session=operator_new_session(),
             )
         except OSError:
             append_log(log_path, failed_message("timedelta", "failed to start"), level="ERROR")

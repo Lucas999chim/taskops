@@ -827,7 +827,10 @@ control node that sets `timeout_seconds` is rejected by validation.
 ### 5.3 Cancel
 
 See §2.7. The run is `cancelled` immediately; running executable nodes are killed by their
-worker and end `cancelled` with `failure_cause='cancelled'`. A queued control node is simply
+worker and end `cancelled` with `failure_cause='cancelled'`. A node that has already finished
+execution and is writing/publishing its result when the cancel arrives may settle `success`; its
+XCom output is kept. The run is still `cancelled`, and every downstream or unfinished node
+settles `cancelled` without being scheduled. A queued control node is simply
 marked `cancelled` in the cancel transaction; it has no process to kill. A cancel is not a
 failure, so it does not trigger fail-fast logic; the run is already terminal.
 
@@ -1376,7 +1379,7 @@ must not add a SQLite path.
 | Timeout default | An executable node with no `timeout_seconds` has no deadline and is not killed by a timer; `NODE_DEFAULT_TIMEOUT_SECONDS=0` |
 | Timeout | An executable node with an opted-in timeout that ignores `SIGTERM` is `SIGKILL`ed after the 5s grace; attempt `failed` cause `timeout`; run fails fast |
 | Process tree kill | `bash -c 'sleep 100 & wait'` and a nested child are all gone after timeout/cancel |
-| Cancel | Cancel with several running nodes; run `cancelled`, queued `cancelled`, running killed, attempt `cancelled`; no success after cancel |
+| Cancel | Cancel with several running nodes; run `cancelled`, queued `cancelled`, running killed, attempt `cancelled`; a node already finished in its publish phase may settle `success` with its XCom, while all downstream nodes are `cancelled` and never scheduled |
 | Cancel latency | With the 200 ms poll, assert `SIGTERM` arrives within ~200 ms plus margin; with `LISTEN/NOTIFY`, assert ~10–50 ms; dead within the 2s cancel grace |
 | Worker death | Kill the worker; `PR_SET_PDEATHSIG` kills the runner and children; stale sweep fails the node |
 | Stale lease | Age `lease_expires_at`; sweep marks the node failed and the run fails fast; a live heartbeat prevents it |

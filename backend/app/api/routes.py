@@ -99,6 +99,7 @@ from app.services.audit_log import append_audit
 from app.services.audit_purge import delete_audit_rows
 from app.services.clear import clear_run
 from app.services.connection_gate import connection_waits
+from app.services.node_executor import cancel_node_mode_run
 from app.services.connection_probe import (
     ProbeTargetMissing,
     probe_data_source,
@@ -110,7 +111,7 @@ from app.services.connection_refs import ConnectionKind, referencing_tasks
 from app.services.design_lock import LeaseKey, holding
 from app.services.design_lock import claim as claim_lease
 from app.services.design_lock import release as release_lease
-from app.services.lifecycle import load_attempts, transition_run
+from app.services.lifecycle import as_status, load_attempts, transition_run
 from app.services.logs import attempt_log_file, read_log_slice
 from app.services.operators.python import check_python_syntax
 from app.services.secrets import encrypt_secret
@@ -130,7 +131,12 @@ from app.services.serialization import (
     run_summary_payload,
     version_payload,
 )
-from app.services.graph import branch_edge_error, display_name_error, is_empty_graph
+from app.services.graph import (
+    branch_edge_error,
+    control_timeout_error,
+    display_name_error,
+    is_empty_graph,
+)
 from app.services.run_inputs import input_schema_error, schema_payload
 from app.services.rbac import Actor, can, sees_all_runs, sees_unpublished
 from app.services.service_accounts import granted_published_task
@@ -449,6 +455,9 @@ def create_dag_version(dag_id: int, body: DagVersionCreate, request: Request) ->
         if schema_problem:
             raise HTTPException(status_code=400, detail=schema_problem)
         problem = branch_edge_error(body.definition)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
+        problem = control_timeout_error(body.definition)
         if problem:
             raise HTTPException(status_code=400, detail=problem)
         version = append_version(session, dag_id, body.definition, published=True)
@@ -1631,7 +1640,18 @@ def _transition(session: Session, run_id: int, target: RunStatus) -> dict:
             if run is None:
                 raise HTTPException(status_code=404, detail="run not found")
             try:
-                updated = transition_run(tx.session, run, target)
+                if (
+                    target is RunStatus.CANCELLED
+                    and bool(run.node_mode)
+                    and as_status(run.status) is RunStatus.RUNNING
+                ):
+                    # Node mode: the API never owns the child process. It marks
+                    # the run cancelled and requests cancel on running nodes;
+                    # each slot kills its own process group and writes the
+                    # attempt's terminal status.
+                    updated = cancel_node_mode_run(tx.session, run)
+                else:
+                    updated = transition_run(tx.session, run, target)
             except InvalidTransition as exc:
                 raise HTTPException(
                     status_code=400,

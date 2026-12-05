@@ -34,10 +34,9 @@ import logging
 from dataclasses import dataclass
 from typing import Never
 
-from app.config import get_settings
 from app.database import get_session_factory, immediate_transaction
 from app.errors import InvalidTransition, RunNotFound
-from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
+from app.models.attempt import Attempt
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
@@ -47,7 +46,14 @@ from app.services.heartbeat import Heartbeat, record_heartbeat
 from app.services.cascade import TraversalError, plan_clear_nodes
 from app.services.connection_gate import GATE_POLL_SECONDS, Busy, RunGate, Seat, target_for
 from app.services.dry_run import check_node, graph_reason
-from app.services.graph import START_OPERATOR, reachable_node_ids, start_node_id
+from app.services.graph import (
+    START_OPERATOR,
+    direct_parents,
+    node_map,
+    outgoing_labels,
+    reachable_node_ids,
+    start_node_id,
+)
 from app.services.lifecycle import (
     as_status,
     load_attempts,
@@ -56,8 +62,9 @@ from app.services.lifecycle import (
     transition_run,
 )
 from app.services.logs import append_log, attempt_log_file
-from app.services.node_runs import materialize_run_node_deps
+from app.services.node_runs import materialize_run_node_deps, materialize_run_nodes
 from app.services.run_files import remove_run_directory, run_dir_path
+from app.services.timeouts import effective_timeout
 from app.services.run_inputs import open_scope
 from app.services.operators.binding import AttemptCtx
 from app.services.operators.catalog import expand_sites, run_operator
@@ -400,7 +407,7 @@ def _run_node(
             visible=visible,
             log_path=log_path,
             cancel=watch,
-            timeout_seconds=_timeout(config),
+            timeout_seconds=effective_timeout(config),
             run_dir=run_dir_path(dag_id, run_id),
             parents=parents,
             typed=typed,
@@ -512,64 +519,36 @@ def _note_empty(run_id: int, dag_id: int) -> None:
 
 
 def _outgoing_labels(definition: object, node_id: str) -> list[object]:
-    if not isinstance(definition, dict):
-        return []
-    raw = definition.get("edges", [])
-    if not isinstance(raw, list):
-        return []
-    labels: list[object] = []
-    for edge in raw:
-        if isinstance(edge, dict) and edge.get("source") == node_id:
-            labels.append(edge.get("label"))
-    return labels
+    return outgoing_labels(definition, node_id)
 
 
 def _direct_parents(definition: object, node_id: str) -> set[str]:
-    if not isinstance(definition, dict):
-        return set()
-    raw = definition.get("edges", [])
-    if not isinstance(raw, list):
-        return set()
-    parents: set[str] = set()
-    for edge in raw:
-        if (
-            isinstance(edge, dict)
-            and edge.get("target") == node_id
-            and isinstance(edge.get("source"), str)
-        ):
-            parents.add(edge["source"])
-    return parents
+    return direct_parents(definition, node_id)
 
 
 def _materialize(
     run_id: int, dag_id: int, order: list[str], definition: object
 ) -> list[_NodeAttempt]:
-    created: list[_NodeAttempt] = []
+    """Create the first attempt generation through the shared helper.
+
+    Phase 2 exposes ``materialize_run_nodes`` for the readiness query and the
+    property test. The sequential executor uses the same function so the two
+    paths cannot drift. ``order`` is kept for the call site's contract; the
+    shared helper computes the same topological order.
+    """
+    del order
     with get_session_factory()() as session:
         run = session.get(Run, run_id)
         if run is None:
             raise RunNotFound(run_id)
-        for node_id in order:
-            attempt = Attempt(
-                run_id=run.id,
-                node_id=node_id,
-                attempt_number=1,
-                status=RunStatus.QUEUED,
-                read_only=False,
-            )
-            session.add(attempt)
-            session.flush()
-            attempt.log_path = LOG_PATH_TEMPLATE.format(
-                dag_id=dag_id,
-                run_id=run.id,
-                attempt_id=attempt.id,
-            )
-            created.append(_NodeAttempt(id=attempt.id, node_id=node_id))
-        # The graph snapshot is immutable; dependency rows are written once
-        # when the first attempts exist, and reused by Clear.
-        materialize_run_node_deps(session, run.id, definition)
+        created = materialize_run_nodes(session, run, definition)
+        session.flush()
+        result = [
+            _NodeAttempt(id=attempt.id, node_id=attempt.node_id or "")
+            for attempt in created
+        ]
         session.commit()
-    return created
+    return result
 
 
 def _move(attempt_id: int, target: RunStatus) -> bool:
@@ -687,29 +666,8 @@ def _touch_heartbeat(run_id: int, owner: str | None) -> bool:
         return True
 
 
-def _timeout(config: dict) -> float:
-    settings = get_settings()
-    raw = config.get("timeout_seconds", settings.operator_timeout_seconds)
-    try:
-        value = float(raw)
-    except (TypeError, ValueError):
-        value = settings.operator_timeout_seconds
-    if not value > 0:
-        value = settings.operator_timeout_seconds
-    return min(value, settings.operator_timeout_max_seconds)
-
-
 def _node_map(definition: object) -> dict[str, dict]:
-    if not isinstance(definition, dict):
-        return {}
-    raw = definition.get("nodes", [])
-    if not isinstance(raw, list):
-        return {}
-    nodes: dict[str, dict] = {}
-    for node in raw:
-        if isinstance(node, dict) and isinstance(node.get("id"), str):
-            nodes[node["id"]] = node
-    return nodes
+    return node_map(definition)
 
 
 def _order_subset(definition: object, node_ids: list[str]) -> list[str]:

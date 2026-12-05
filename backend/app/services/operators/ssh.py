@@ -36,7 +36,7 @@ def run_ssh(
     command: str,
     log_path: Path,
     cancel: CancelWatch,
-    timeout_seconds: float,
+    timeout_seconds: float | None,
     shown: str | None = None,
 ) -> OperatorOutcome:
     append_log(log_path, started_message("ssh"), level="INFO")

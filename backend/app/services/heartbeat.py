@@ -127,6 +127,12 @@ def _recover_locked(
         run = session.get(Run, run_id)
         if run is None or as_status(run.status) is not RunStatus.RUNNING:
             continue
+        if bool(run.node_mode):
+            # Node-mode runs are leased per attempt; the stale-lease sweep owns
+            # them. A node run can legitimately have no ``heartbeat_at`` update
+            # while a long executable node is running, so the run-level timeout
+            # must not fail it.
+            continue
         if not _is_stale(run.heartbeat_at, cutoff):
             continue
         if _fail(session, run, actor):

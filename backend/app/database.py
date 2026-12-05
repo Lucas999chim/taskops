@@ -343,10 +343,13 @@ def _ensure_postgres_slot_kind(connection: Connection, kind: str) -> None:
 def _ensure_connection_slot_schema(connection: Connection) -> None:
     """Finish the connection_slots shape on PostgreSQL.
 
-    Older databases predate the held-only partial unique index, the state check,
-    and the foreign keys. PostgreSQL adds them in place. A full unique index on
-    run_id (from an older model) is replaced with the partial index so a waiting
-    and a held slot can coexist.
+    Older databases predate the state check and the foreign keys. PostgreSQL
+    adds them in place. The old run-level unique index
+    ``uq_connection_slots_one_held_per_run`` is gone: node-level execution can
+    hold several seats for one run, because two nodes of the run may use the
+    same connection up to its own limit. ``attempt_id`` still keeps one attempt
+    from holding two seats. A non-unique ``(run_id, state)`` index replaces the
+    dropped one for the sweeper and the wait lookup.
     """
     if _table_columns(connection, "connection_slots") is None:
         return

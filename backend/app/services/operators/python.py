@@ -24,6 +24,7 @@ from app.services.operators.process_group import (
     Exited,
     Stopped,
     kept_env,
+    operator_new_session,
     outcome_from_exit,
     rlimit_preexec,
     string_env,
@@ -65,7 +66,7 @@ def run_python(
     source: str,
     log_path: Path,
     cancel: CancelWatch,
-    timeout_seconds: float,
+    timeout_seconds: float | None,
     cwd: str,
     extra_env: dict[str, str] | None = None,
 ) -> OperatorOutcome:
@@ -86,7 +87,7 @@ def run_python(
                     stderr=subprocess.STDOUT,
                     cwd=cwd,
                     env=kept_env(extra_env),
-                    start_new_session=True,
+                    start_new_session=operator_new_session(),
                     pass_fds=(flag_write,),
                     preexec_fn=rlimit_preexec(budget),
                 )

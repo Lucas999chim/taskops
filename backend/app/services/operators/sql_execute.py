@@ -36,7 +36,7 @@ def run_sql_execute(
     sql: str,
     log_path: Path,
     cancel: CancelWatch,
-    timeout_seconds: float,
+    timeout_seconds: float | None,
     shown: str | None = None,
 ) -> OperatorOutcome:
     append_log(log_path, started_message("sql_execute"), level="INFO")
@@ -86,7 +86,7 @@ def _run_dbapi(
     *,
     log_path: Path,
     cancel: CancelWatch,
-    timeout_seconds: float,
+    timeout_seconds: float | None,
 ) -> OperatorOutcome:
     cancel.bind_sql(connection)
     cursor = connection.cursor()

@@ -84,10 +84,12 @@ def poll_until_stable(
     session: _Lister,
     watch: Watch,
     *,
-    timeout_seconds: float,
+    timeout_seconds: float | None,
     cancel: _Cancel,
 ) -> tuple[str, ...]:
-    deadline = time.monotonic() + timeout_seconds
+    deadline = (
+        None if not timeout_seconds else time.monotonic() + timeout_seconds
+    )
     previous: dict[str, int] | None = None
     while True:
         if cancel.cancelled:
@@ -100,10 +102,13 @@ def poll_until_stable(
         if previous is not None and current and current == previous:
             return tuple(sorted(_join(watch.remote_path, name) for name in current))
         previous = current
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise _Timeout
-        if cancel.wait(min(SENSOR_POLL_SECONDS, remaining)):
+        wait_for = SENSOR_POLL_SECONDS
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise _Timeout
+            wait_for = min(SENSOR_POLL_SECONDS, remaining)
+        if cancel.wait(wait_for):
             raise _Cancelled
 
 
