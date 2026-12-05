@@ -1,0 +1,443 @@
+"""Phase 4: real node parallelism, caps, fail-fast, gate, XCom, redaction.
+
+Every test runs against a real PostgreSQL schema. The node-mode fixture turns
+the flag on only inside the test, so the rest of the suite keeps exercising the
+sequential path unchanged.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import func, select, update
+
+from app.config import get_settings
+from app.database import get_session_factory, init_db
+from app.models.attempt import Attempt
+from app.models.attempt_xcom import AttemptXcom
+from app.models.connection_slot import SLOT_HELD, ConnectionSlot
+from app.models.data_source import DataSource
+from app.models.run import Run, RunStatus
+from app.models.runtime_counter import RUNTIME_COUNTER_ID, RuntimeCounter
+from app.services.connection_gate import Busy, GateTarget, RunGate, Seat
+from app.services.heartbeat import current_worker_id
+from app.services.lifecycle import as_status
+from app.services.logs import redact, redacting
+from app.services.node_executor import (
+    activate_queued_node_run,
+    claim_next_ready_executable_node,
+    evaluate_ready_control_nodes,
+    node_tick,
+    reconcile_runtime_counter,
+    recover_stale_nodes,
+)
+from app.worker import poll_once
+
+
+@pytest.fixture()
+def node_env(monkeypatch):
+    """Apply node-mode env for one test and clear the settings cache."""
+
+    def apply(**overrides: str) -> None:
+        values = {
+            "NODE_LEVEL_CONCURRENCY": "1",
+            "NODE_CANCEL_POLL_MS": "50",
+            "CANCEL_KILL_GRACE_SECONDS": "0",
+            "TIMEOUT_KILL_GRACE_SECONDS": "1",
+            "NODE_LEASE_TTL_SECONDS": "60",
+            "NODE_MAX_PARALLEL_PER_RUN": "4",
+            "WORKER_NODE_SLOTS": "4",
+            "NODE_MAX_PARALLEL_GLOBAL": "16",
+        }
+        values.update(overrides)
+        for key, value in values.items():
+            monkeypatch.setenv(key, value)
+        get_settings.cache_clear()
+
+    apply()
+    yield apply
+    get_settings.cache_clear()
+
+
+def _version(client, name: str, definition: dict, *, concurrency: int = 10) -> int:
+    created = client.post("/dags", json={"name": name, "concurrency": concurrency})
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+    version = client.post(f"/dags/{dag_id}/versions", json={"definition": definition})
+    assert version.status_code == 201, version.text
+    return dag_id
+
+
+def _trigger(client, dag_id: int) -> int:
+    response = client.post(f"/dags/{dag_id}/trigger", json={"triggered_by": "ada"})
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def _fan_out(name: str, commands: dict[str, str]) -> dict:
+    nodes = [{"id": "start", "display_name": "start", "operator": "start", "config": {}}]
+    edges = []
+    for node_id, command in commands.items():
+        nodes.append(
+            {
+                "id": node_id,
+                "display_name": node_id,
+                "operator": "bash",
+                "config": {"command": command},
+            }
+        )
+        edges.append({"source": "start", "target": node_id})
+    return {"nodes": nodes, "edges": edges}
+
+
+def _running_executable_count(run_ids: list[int] | None = None) -> int:
+    with get_session_factory()() as session:
+        query = (
+            select(func.count())
+            .select_from(Attempt)
+            .join(Run, Run.id == Attempt.run_id)
+            .where(
+                Run.node_mode.is_(True),
+                Attempt.node_id.is_not(None),
+                Attempt.read_only.is_(False),
+                Attempt.status == RunStatus.RUNNING,
+            )
+        )
+        if run_ids is not None:
+            query = query.where(Attempt.run_id.in_(run_ids))
+        return int(session.scalar(query) or 0)
+
+
+def _sampler(run_ids: list[int], stop: threading.Event, seen: list[int]) -> None:
+    while not stop.is_set():
+        seen.append(_running_executable_count(run_ids))
+        time.sleep(0.02)
+
+
+def _run_in_thread(target, *args) -> tuple[threading.Thread, list[BaseException]]:
+    errors: list[BaseException] = []
+
+    def wrapped() -> None:
+        try:
+            target(*args)
+        except BaseException as exc:  # noqa: BLE001 - surfaced by the test
+            errors.append(exc)
+
+    thread = threading.Thread(target=wrapped, daemon=True)
+    thread.start()
+    return thread, errors
+
+
+def _attempt_status(client, run_id: int, node_id: str) -> str:
+    body = client.get(f"/runs/{run_id}").json()
+    for row in body["attempts"]:
+        if row["node_id"] == node_id:
+            return row["status"]
+    return "unknown"
+
+
+def _wait_until(check, timeout: float = 12.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_per_run_cap_allows_parallel_nodes_and_never_exceeds_it(client, node_env):
+    node_env(NODE_MAX_PARALLEL_PER_RUN="2", WORKER_NODE_SLOTS="4", NODE_MAX_PARALLEL_GLOBAL="8")
+    dag_id = _version(
+        client,
+        "phase4-per-run-cap",
+        _fan_out(
+            "cap",
+            {
+                "a": "sleep 0.9",
+                "b": "sleep 0.9",
+                "c": "sleep 0.9",
+                "d": "sleep 0.9",
+            },
+        ),
+    )
+    run_id = _trigger(client, dag_id)
+    seen: list[int] = []
+    stop = threading.Event()
+    sampler = threading.Thread(target=_sampler, args=([run_id], stop, seen), daemon=True)
+    sampler.start()
+    thread, errors = _run_in_thread(poll_once)
+    thread.join(timeout=60)
+    stop.set()
+    sampler.join(timeout=2)
+    assert not errors, errors[0]
+    assert seen, "sampler did not observe the run"
+    assert max(seen) <= 2, f"per-run cap exceeded: {max(seen)}"
+    assert max(seen) >= 2, f"nodes never overlapped: {max(seen)}"
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success", body
+    for node_id in ("a", "b", "c", "d"):
+        assert _attempt_status(client, run_id, node_id) == "success"
+
+
+def test_global_cap_spans_runs_and_counter_never_leaks(client, node_env):
+    node_env(NODE_MAX_PARALLEL_PER_RUN="2", WORKER_NODE_SLOTS="2", NODE_MAX_PARALLEL_GLOBAL="2")
+    first = _version(
+        client,
+        "phase4-global-cap-a",
+        _fan_out("a", {"a1": "sleep 0.7", "a2": "sleep 0.7"}),
+    )
+    second = _version(
+        client,
+        "phase4-global-cap-b",
+        _fan_out("b", {"b1": "sleep 0.7", "b2": "sleep 0.7"}),
+    )
+    run_a = _trigger(client, first)
+    run_b = _trigger(client, second)
+    init_db()
+    seen: list[int] = []
+    stop = threading.Event()
+    sampler = threading.Thread(
+        target=_sampler, args=([run_a, run_b], stop, seen), daemon=True
+    )
+    sampler.start()
+    thread_a, errors_a = _run_in_thread(node_tick, "worker-a")
+    thread_b, errors_b = _run_in_thread(node_tick, "worker-b")
+    thread_a.join(timeout=60)
+    thread_b.join(timeout=60)
+    stop.set()
+    sampler.join(timeout=2)
+    assert not errors_a, errors_a[0]
+    assert not errors_b, errors_b[0]
+    assert seen
+    assert max(seen) <= 2, f"global cap exceeded: {max(seen)}"
+    assert max(seen) >= 2, f"runs never overlapped: {max(seen)}"
+    assert client.get(f"/runs/{run_a}").json()["status"] == "success"
+    assert client.get(f"/runs/{run_b}").json()["status"] == "success"
+    assert reconcile_runtime_counter() == 0
+    with get_session_factory()() as session:
+        counter = session.get(RuntimeCounter, RUNTIME_COUNTER_ID)
+        assert counter is not None
+        assert counter.running_nodes == 0
+
+
+def test_fail_fast_cancels_running_siblings(client, node_env):
+    node_env(
+        NODE_MAX_PARALLEL_PER_RUN="2",
+        WORKER_NODE_SLOTS="2",
+        NODE_MAX_PARALLEL_GLOBAL="4",
+    )
+    definition = {
+        "nodes": [
+            {"id": "start", "display_name": "start", "operator": "start", "config": {}},
+            {
+                "id": "fail",
+                "display_name": "fail",
+                "operator": "bash",
+                "config": {"command": "exit 3"},
+            },
+            {
+                "id": "slow",
+                "display_name": "slow",
+                "operator": "bash",
+                "config": {"command": "sleep 30"},
+            },
+            {
+                "id": "after",
+                "display_name": "after",
+                "operator": "bash",
+                "config": {"command": "true"},
+            },
+        ],
+        "edges": [
+            {"source": "start", "target": "fail"},
+            {"source": "start", "target": "slow"},
+            {"source": "slow", "target": "after"},
+        ],
+    }
+    dag_id = _version(client, "phase4-fail-fast", definition)
+    run_id = _trigger(client, dag_id)
+    thread, errors = _run_in_thread(poll_once)
+    assert _wait_until(
+        lambda: _attempt_status(client, run_id, "slow") == "running", timeout=10
+    )
+    observed = time.monotonic()
+    assert _wait_until(
+        lambda: client.get(f"/runs/{run_id}").json()["status"] == "failed",
+        timeout=10,
+    )
+    assert _wait_until(
+        lambda: _attempt_status(client, run_id, "slow") == "cancelled",
+        timeout=5,
+    )
+    elapsed = time.monotonic() - observed
+    thread.join(timeout=15)
+    assert not thread.is_alive(), "poll_once did not return after fail-fast"
+    assert not errors, errors[0]
+    assert elapsed < 5, f"running sibling was not killed promptly ({elapsed:.1f}s)"
+    assert _attempt_status(client, run_id, "fail") == "failed"
+    assert _attempt_status(client, run_id, "slow") == "cancelled"
+    assert _attempt_status(client, run_id, "after") == "cancelled"
+    assert _running_executable_count([run_id]) == 0
+    assert reconcile_runtime_counter() == 0
+
+
+def test_stale_lease_releases_its_global_slot(client, node_env):
+    node_env(NODE_MAX_PARALLEL_PER_RUN="1", WORKER_NODE_SLOTS="1", NODE_MAX_PARALLEL_GLOBAL="2")
+    dag_id = _version(
+        client, "phase4-stale-counter", _fan_out("stale", {"only": "sleep 30"})
+    )
+    run_id = _trigger(client, dag_id)
+    assert activate_queued_node_run("worker-stale") == run_id
+    evaluate_ready_control_nodes()
+    attempt_id = claim_next_ready_executable_node("worker-stale")
+    assert attempt_id is not None
+    with get_session_factory()() as session:
+        session.execute(
+            update(Attempt)
+            .where(Attempt.id == attempt_id)
+            .values(lease_expires_at=func.now() - timedelta(seconds=5))
+        )
+        session.commit()
+    touched = recover_stale_nodes()
+    assert run_id in touched
+    with get_session_factory()() as session:
+        attempt = session.get(Attempt, attempt_id)
+        assert attempt is not None
+        assert as_status(attempt.status) is RunStatus.FAILED
+        assert attempt.failure_cause == "stale_lease"
+    assert client.get(f"/runs/{run_id}").json()["status"] == "failed"
+    assert reconcile_runtime_counter() == 0
+    with get_session_factory()() as session:
+        counter = session.get(RuntimeCounter, RUNTIME_COUNTER_ID)
+        assert counter is not None and counter.running_nodes == 0
+
+
+def test_connection_gate_is_per_attempt_not_per_run(client, node_env):
+    node_env()
+    dag_id = _version(client, "phase4-gate", _fan_out("gate", {"one": "true", "two": "true"}))
+    run_id = _trigger(client, dag_id)
+    assert activate_queued_node_run("worker-gate") == run_id
+    with get_session_factory()() as session:
+        source = DataSource(name="phase4-gate-source", jdbc_url="jdbc:postgresql://x/y")
+        source.max_concurrency = 2
+        session.add(source)
+        session.commit()
+        source_id = source.id
+        attempts = list(
+            session.scalars(
+                select(Attempt)
+                .where(
+                    Attempt.run_id == run_id,
+                    Attempt.node_id.in_(("one", "two")),
+                )
+                .order_by(Attempt.id.asc())
+            ).all()
+        )
+        attempt_ids = [attempt.id for attempt in attempts]
+    assert len(attempt_ids) == 2
+    target = GateTarget(kind="data_source", connection_id=source_id, name="phase4-gate-source")
+    first = RunGate(run_id, "worker-gate", attempt_id=attempt_ids[0])
+    second = RunGate(run_id, "worker-gate", attempt_id=attempt_ids[1])
+    assert isinstance(first.try_take(attempt_ids[0], target), Seat)
+    assert isinstance(second.try_take(attempt_ids[1], target), Seat)
+    # One attempt closing its gate must not delete the sibling's held seat.
+    first.close()
+    with get_session_factory()() as session:
+        sibling = session.scalar(
+            select(ConnectionSlot).where(ConnectionSlot.attempt_id == attempt_ids[1])
+        )
+        assert sibling is not None and sibling.state == SLOT_HELD
+    second.give_back(attempt_ids[1])
+    with get_session_factory()() as session:
+        assert (
+            session.scalar(
+                select(ConnectionSlot).where(ConnectionSlot.attempt_id == attempt_ids[1])
+            )
+            is None
+        )
+    # A one-seat connection still serialises two attempts of one run.
+    with get_session_factory()() as session:
+        source = session.get(DataSource, source_id)
+        assert source is not None
+        source.max_concurrency = 1
+        session.commit()
+    gate_a = RunGate(run_id, "worker-gate", attempt_id=attempt_ids[0])
+    gate_b = RunGate(run_id, "worker-gate", attempt_id=attempt_ids[1])
+    assert isinstance(gate_a.try_take(attempt_ids[0], target), Seat)
+    assert isinstance(gate_b.try_take(attempt_ids[1], target), Busy)
+    gate_a.give_back(attempt_ids[0])
+    assert isinstance(gate_b.try_take(attempt_ids[1], target), Seat)
+    gate_b.give_back(attempt_ids[1])
+
+
+def test_xcom_from_parallel_nodes_is_preserved_and_reloaded(client, node_env):
+    definition = {
+        "nodes": [
+            {"id": "start", "display_name": "start", "operator": "start", "config": {}},
+            {
+                "id": "left",
+                "display_name": "left",
+                "operator": "bash",
+                "config": {"command": "printf '%s\\n' 'XCOM {\"v\": \"left\"}'"},
+                "pass_output_to_downstream": True,
+            },
+            {
+                "id": "right",
+                "display_name": "right",
+                "operator": "bash",
+                "config": {"command": "printf '%s\\n' 'XCOM {\"v\": \"right\"}'"},
+                "pass_output_to_downstream": True,
+            },
+            {
+                "id": "join",
+                "display_name": "join",
+                "operator": "bash",
+                "config": {"command": "echo got-{{ xcom.left.v }}-{{ xcom.right.v }}"},
+            },
+        ],
+        "edges": [
+            {"source": "start", "target": "left"},
+            {"source": "start", "target": "right"},
+            {"source": "left", "target": "join"},
+            {"source": "right", "target": "join"},
+        ],
+    }
+    dag_id = _version(client, "phase4-xcom", definition)
+    run_id = _trigger(client, dag_id)
+    poll_once()
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success", body
+    with get_session_factory()() as session:
+        rows = session.scalars(
+            select(AttemptXcom).where(AttemptXcom.run_id == run_id)
+        ).all()
+        values = {(row.node_id, row.key): row.value for row in rows}
+    assert values[("left", "v")] == "left"
+    assert values[("right", "v")] == "right"
+    join_id = next(row["id"] for row in body["attempts"] if row["node_id"] == "join")
+    join_log = next(row["log_path"] for row in body["attempts"] if row["node_id"] == "join")
+    assert join_log
+    log_text = client.get(f"/runs/{run_id}/attempts/{join_id}/log").text
+    assert "got-left-right" in log_text
+
+
+def test_redaction_scope_is_thread_local():
+    barrier = threading.Barrier(2)
+    results: dict[str, tuple[str, str]] = {}
+
+    def worker(name: str, own: str, other: str) -> None:
+        with redacting([own]):
+            barrier.wait(timeout=5)
+            results[name] = (redact(own), redact(other))
+
+    first = threading.Thread(target=worker, args=("a", "secret-a", "secret-b"))
+    second = threading.Thread(target=worker, args=("b", "secret-b", "secret-a"))
+    first.start()
+    second.start()
+    first.join(timeout=5)
+    second.join(timeout=5)
+    assert results["a"] == ("***", "secret-b")
+    assert results["b"] == ("***", "secret-a")
