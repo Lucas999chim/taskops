@@ -203,7 +203,11 @@ def _clear_locked(
     if fresh is None:
         raise RunNotFound(run.id)
     return run_payload(
-        fresh, load_attempts(session, fresh.id), version, connection_waits(session, fresh.id)
+        fresh,
+        load_attempts(session, fresh.id),
+        version,
+        connection_waits(session, fresh.id),
+        session=session,
     )
 
 

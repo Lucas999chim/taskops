@@ -4,6 +4,8 @@ import {
   attemptForNode,
   attemptIdForNode,
   connectionWaitTag,
+  failureCauseLabel,
+  retryLabel,
   snapshotNodeBorder,
   snapshotNodeLabel,
   type AttemptRef,
@@ -22,7 +24,7 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Button, Popover, Tag } from "antd";
+import { Button, Popover, Spin, Tag } from "antd";
 import { createContext, useContext, useMemo } from "react";
 
 type SnapshotNodeData = {
@@ -35,6 +37,10 @@ type SnapshotNodeData = {
   startedAt: string | null;
   finishedAt: string | null;
   attemptNumber: number | null;
+  retryIndex: number;
+  control: boolean;
+  ready: boolean;
+  failureCause: string | null;
   waitTag: string | null;
   waitMessage: string | null;
 };
@@ -117,6 +123,9 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
           startedAt={data.startedAt}
           finishedAt={data.finishedAt}
           attemptNumber={data.attemptNumber}
+          retryIndex={data.retryIndex}
+          control={data.control}
+          failureCause={data.failureCause}
           waitMessage={data.waitMessage}
           onLogs={() => openAttempts(id)}
         />
@@ -135,9 +144,38 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
         }}
       >
         <Handle type="target" position={Position.Left} isConnectable={false} />
-        <div style={{ fontSize: 14, lineHeight: "22px", fontWeight: 600, color: "#111827" }}>
-          {data.label}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            fontSize: 14,
+            lineHeight: "22px",
+            fontWeight: 600,
+            color: "#111827",
+          }}
+        >
+          <span>{data.label}</span>
+          {data.status === "running" && !data.control ? <Spin size="small" /> : null}
         </div>
+        {data.control ? (
+          <Tag color="default" style={{ marginTop: 4, marginInlineEnd: 0 }}>
+            Control
+          </Tag>
+        ) : null}
+        {data.status === "queued" && data.ready ? (
+          <Tag color="blue" style={{ marginTop: 4, marginInlineEnd: 0 }}>
+            Ready
+          </Tag>
+        ) : null}
+        {failureCauseLabel(data.failureCause) ? (
+          <Tag
+            color={data.failureCause === "timeout" ? "volcano" : "orange"}
+            style={{ marginTop: 4, marginInlineEnd: 0 }}
+          >
+            {failureCauseLabel(data.failureCause)}
+          </Tag>
+        ) : null}
         {data.waitTag ? (
           <Tag color="gold" style={{ marginTop: 4, marginInlineEnd: 0 }}>
             {data.waitTag}
@@ -163,6 +201,9 @@ function NodeHoverCard({
   startedAt,
   finishedAt,
   attemptNumber,
+  retryIndex,
+  control,
+  failureCause,
   waitMessage,
   onLogs,
 }: {
@@ -172,9 +213,13 @@ function NodeHoverCard({
   startedAt: string | null;
   finishedAt: string | null;
   attemptNumber: number | null;
+  retryIndex: number;
+  control: boolean;
+  failureCause: string | null;
   waitMessage: string | null;
   onLogs: () => void;
 }) {
+  const failureLabel = failureCauseLabel(failureCause);
   const rows: Array<{ label: string; value: string }> = [
     { label: "Start", value: formatInMacau(startedAt) },
     { label: "End", value: formatInMacau(finishedAt) },
@@ -184,6 +229,9 @@ function NodeHoverCard({
     { label: "Attempt", value: formatAttempt(attemptNumber) },
     { label: "Operator", value: operatorName },
   ];
+  if (retryIndex > 0) rows.push({ label: "Retry", value: retryLabel(retryIndex) ?? String(retryIndex) });
+  if (failureLabel) rows.push({ label: "Failure", value: failureLabel });
+  if (control) rows.push({ label: "Class", value: "Control (inline)" });
   if (description) rows.push({ label: "Description", value: description });
   if (waitMessage) rows.push({ label: "Waiting", value: waitMessage });
   return (
@@ -233,6 +281,10 @@ function snapshotFlow(definition: unknown, attempts: AttemptRef[], selectedNodeI
         startedAt: attempt?.started_at ?? null,
         finishedAt: attempt?.finished_at ?? null,
         attemptNumber: attempt?.attempt_number ?? null,
+        retryIndex: attempt?.retry_index ?? 0,
+        control: node.operator === "start" || node.operator === "branch",
+        ready: Boolean(attempt?.ready),
+        failureCause: attempt?.failure_cause ?? null,
         waitTag: connectionWaitTag(attempt),
         waitMessage: attempt?.connection_wait?.message ?? null,
       },

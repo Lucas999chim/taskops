@@ -1130,7 +1130,11 @@ def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -
     forbid_run_read(actor, run)
     version = session.get(DagVersion, run.dag_version_id)
     payload = run_payload(
-        run, load_attempts(session, run.id), version, connection_waits(session, run.id)
+        run,
+        load_attempts(session, run.id),
+        version,
+        connection_waits(session, run.id),
+        session=session,
     )
     dag = session.get(Dag, run.dag_id)
     payload["dag_name"] = dag.name if dag is not None else ""
@@ -1669,6 +1673,7 @@ def _transition(session: Session, run_id: int, target: RunStatus) -> dict:
                 load_attempts(tx.session, updated.id),
                 version,
                 connection_waits(tx.session, updated.id),
+                session=tx.session,
             )
             tx.commit()
             return payload

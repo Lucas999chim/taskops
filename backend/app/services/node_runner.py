@@ -44,6 +44,44 @@ from app.services.xcom_store import load_run_xcom
 
 logger = logging.getLogger("task_orchestrator.node_runner")
 
+# Phase 5 (ADR §5.4): only a transient executable failure is retryable.
+# Validation, template, refused-operator, timeout, resource-limit, and
+# pre-execution state failures are deterministic and must fail immediately.
+_NON_RETRYABLE_MESSAGES = frozenset(
+    {
+        "command is required",
+        "inline source is required",
+        "seconds is required",
+        "timeout",
+        "resource limit exceeded",
+        "file is missing",
+        "operator is not executed in this slice",
+        "control node",
+        "missing version",
+        "node_not_in_graph",
+        "inputs_decrypt_failed",
+        "internal",
+        "Working directory is outside the allowed workdir tree.",
+    }
+)
+_NON_RETRYABLE_PREFIXES = (
+    "variable missing:",
+    "input missing:",
+    "input cannot be used in sql:",
+    "xcom missing:",
+    "xcom upstream is not a direct parent:",
+    "attempt is not ",
+    "run is not ",
+    "node is not ",
+)
+
+
+def _is_retryable_failure(message: str) -> bool:
+    text = message.strip()
+    if text in _NON_RETRYABLE_MESSAGES:
+        return False
+    return not text.startswith(_NON_RETRYABLE_PREFIXES)
+
 
 class _NoCancel:
     """The slot owns cancel/timeout; the child must not self-cancel."""
@@ -119,34 +157,34 @@ def _run(attempt_id: int) -> OperatorOutcome:
             )
     except CredentialError:
         append_log(log_path, "inputs decrypt failed", level="ERROR")
-        return OperatorOutcome("failed", "inputs_decrypt_failed")
+        return OperatorOutcome("failed", "inputs_decrypt_failed", retryable=False)
     except TemplateError as exc:
         append_log(log_path, failed_message("node", exc.reason), level="ERROR")
-        return OperatorOutcome("failed", exc.reason)
+        return OperatorOutcome("failed", exc.reason, retryable=False)
     except Exception:
         logger.exception("node runner failed for attempt %s", attempt_id)
         append_log(log_path, "node runner internal error", level="ERROR")
-        return OperatorOutcome("failed", "internal")
+        return OperatorOutcome("failed", "internal", retryable=False)
 
 
 def _load(attempt_id: int):
     with get_session_factory()() as session:
         attempt = session.get(Attempt, attempt_id)
         if attempt is None or attempt.read_only or not attempt.node_id:
-            return OperatorOutcome("failed", "attempt is not an executable node")
+            return OperatorOutcome("failed", "attempt is not an executable node", retryable=False)
         if as_status(attempt.status) is not RunStatus.RUNNING:
-            return OperatorOutcome("failed", "attempt is not running")
+            return OperatorOutcome("failed", "attempt is not running", retryable=False)
         run = session.get(Run, attempt.run_id)
         if run is None or as_status(run.status) is not RunStatus.RUNNING or not run.node_mode:
-            return OperatorOutcome("failed", "run is not running in node mode")
+            return OperatorOutcome("failed", "run is not running in node mode", retryable=False)
         version = session.get(DagVersion, run.dag_version_id)
         dag = session.get(Dag, run.dag_id)
         if version is None or dag is None:
-            return OperatorOutcome("failed", "missing version")
+            return OperatorOutcome("failed", "missing version", retryable=False)
         definition = version.definition
         node = node_map(definition).get(attempt.node_id)
         if node is None:
-            return OperatorOutcome("failed", "node_not_in_graph")
+            return OperatorOutcome("failed", "node_not_in_graph", retryable=False)
         xcom, typed = load_run_xcom(session, run.id)
         return (
             run.id,
@@ -179,7 +217,7 @@ def _run_operator(
     operator = node.get("operator")
     if operator in ("start", "branch"):
         append_log(log_path, "control node reached the node runner", level="ERROR")
-        return OperatorOutcome("failed", "control node")
+        return OperatorOutcome("failed", "control node", retryable=False)
     config = node.get("config") if isinstance(node.get("config"), dict) else {}
     requested = dag_pass or bool(node.get("pass_output_to_downstream", False))
     append_log(
@@ -196,10 +234,10 @@ def _run_operator(
         )
     except TemplateError as exc:
         append_log(log_path, failed_message(str(operator), exc.reason), level="ERROR")
-        return OperatorOutcome("failed", exc.reason)
+        return OperatorOutcome("failed", exc.reason, retryable=False)
     node_id = node.get("id") if isinstance(node.get("id"), str) else ""
     append_log(log_path, f"operator {operator} node {node_id}", level="INFO")
-    return run_operator(
+    outcome = run_operator(
         AttemptCtx(
             operator=operator if isinstance(operator, str) else "",
             run_id=run_id,
@@ -217,6 +255,9 @@ def _run_operator(
             outgoing=tuple(outgoing),
         )
     )
+    if outcome.status == "failed" and not _is_retryable_failure(outcome.message):
+        return OperatorOutcome("failed", outcome.message, retryable=False)
+    return outcome
 
 
 def _write_result(fd: int, outcome: OperatorOutcome) -> None:
@@ -227,6 +268,7 @@ def _write_result(fd: int, outcome: OperatorOutcome) -> None:
         "message": outcome.message,
         "selected_edge": outcome.selected_edge,
         "failure_cause": None if outcome.status == "success" else "operator_failed",
+        "retryable": bool(outcome.retryable),
     }
     try:
         os.write(fd, json.dumps(payload).encode("utf-8"))
