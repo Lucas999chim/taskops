@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import {
   Background,
   Panel,
@@ -28,6 +28,7 @@ import { OperatorNode } from "@/components/OperatorNode";
 import { EdgeUiContext, OperatorEdge } from "@/components/OperatorEdge";
 import { canConnect, type OperatorFlowNode } from "@/lib/dagFlow";
 import { OPERATORS, operatorLabel, type OperatorName } from "@/lib/dagDefinition";
+import { hasDraggedOperator, draggedOperator } from "@/lib/operatorDrag";
 import { operatorAccent } from "@/lib/operatorVisuals";
 
 const nodeTypes = { operator: OperatorNode };
@@ -52,6 +53,9 @@ type CanvasProps = {
     sourceId: string,
     sourceHandle: string | null,
   ) => void;
+  onAddAt?: (operator: OperatorName, position: { x: number; y: number }) => void;
+  onDropOperator?: (operator: OperatorName, position: { x: number; y: number }) => void;
+  quickAddToken?: number;
   onAutoLayout: () => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -71,7 +75,7 @@ type QuickAddState = {
   x: number;
   y: number;
   flow: { x: number; y: number };
-  sourceId: string;
+  sourceId: string | null;
   sourceHandle: string | null;
 };
 
@@ -92,6 +96,9 @@ function CanvasInner({
   onSelect,
   onInspect,
   onQuickAdd,
+  onAddAt,
+  onDropOperator,
+  quickAddToken = 0,
   onAutoLayout,
   onUndo,
   onRedo,
@@ -109,6 +116,7 @@ function CanvasInner({
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
   const [quickAdd, setQuickAdd] = useState<QuickAddState | null>(null);
+  const quickAddRequest = useRef(0);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -129,6 +137,46 @@ function CanvasInner({
   useEffect(() => {
     onRegisterInsertPoint?.(getInsertPoint);
   }, [getInsertPoint, onRegisterInsertPoint]);
+
+  useEffect(() => {
+    if (quickAddToken === quickAddRequest.current) return;
+    quickAddRequest.current = quickAddToken;
+    if (readOnly) return;
+    const rect = wrapperRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const screen = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    setQuickAdd({
+      x: rect.width / 2,
+      y: rect.height / 2,
+      flow: flow.screenToFlowPosition(screen),
+      sourceId: null,
+      sourceHandle: null,
+    });
+  }, [flow, quickAddToken, readOnly]);
+
+  const handleDragOver = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      if (readOnly || !onDropOperator || !hasDraggedOperator(event.dataTransfer)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    },
+    [onDropOperator, readOnly],
+  );
+
+  const handleDrop = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      if (readOnly || !onDropOperator) return;
+      const operator = draggedOperator(event.dataTransfer);
+      if (!operator) return;
+      event.preventDefault();
+      setQuickAdd(null);
+      onDropOperator(
+        operator,
+        flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }),
+      );
+    },
+    [flow, onDropOperator, readOnly],
+  );
 
   const deleteEdge = useCallback(
     (edgeId: string) => {
@@ -161,7 +209,12 @@ function CanvasInner({
   );
 
   return (
-    <div className="design-canvas__frame" ref={wrapperRef}>
+    <div
+      className="design-canvas__frame"
+      ref={wrapperRef}
+      onDragOver={handleDragOver}
+      onDrop={handleDrop}
+    >
       <EdgeUiContext.Provider value={{ hoveredEdgeId, readOnly, deleteEdge }}>
       <div className="design-canvas__flow">
       <ReactFlow
@@ -314,7 +367,11 @@ function CanvasInner({
         <QuickAddMenu
           state={quickAdd}
           onPick={(operator) => {
-            onQuickAdd?.(operator, quickAdd.flow, quickAdd.sourceId, quickAdd.sourceHandle);
+            if (quickAdd.sourceId) {
+              onQuickAdd?.(operator, quickAdd.flow, quickAdd.sourceId, quickAdd.sourceHandle);
+            } else {
+              onAddAt?.(operator, quickAdd.flow);
+            }
             setQuickAdd(null);
           }}
           onClose={() => setQuickAdd(null)}
@@ -379,7 +436,7 @@ function QuickAddMenu({
       aria-label="Quick add operator"
       style={{ left: position.left, top: position.top }}
     >
-      <p className="quick-add-menu__title">Add a step here</p>
+      <p className="quick-add-menu__title">Add a node here</p>
       <div className="quick-add-menu__grid">
         {OPERATORS.map((operator) => (
           <button

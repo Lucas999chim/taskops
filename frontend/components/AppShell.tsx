@@ -34,7 +34,7 @@ type NavItem = {
 
 const NAV_ITEMS: NavItem[] = [
   { href: "/tasks", label: "Tasks", icon: Workflow },
-  { href: "/runs", label: "Runs", icon: Play },
+  { href: "/runs", label: "Task Runs", icon: Play },
   { href: "/connections", label: "Connections", icon: Cable },
   { href: "/audit", label: "Audit", icon: ScrollText },
   { href: "/admin", label: "Admin", icon: Settings },
@@ -42,7 +42,7 @@ const NAV_ITEMS: NavItem[] = [
 
 const PAGE_TITLES: Record<string, string> = {
   "/tasks": "Tasks",
-  "/runs": "Runs",
+  "/runs": "Task Runs",
   "/connections": "Connections",
   "/audit": "Audit",
   "/admin": "Admin",
