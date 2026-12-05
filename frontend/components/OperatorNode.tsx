@@ -1,42 +1,13 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import {
-  Braces,
-  Clock,
-  Code,
-  Database,
-  FileText,
-  GitBranch,
-  Globe,
-  Mail,
-  Play,
-  Radar,
-  Server,
-  Terminal,
-  Upload,
-} from "lucide-react";
+import { OperatorGlyph } from "@/components/OperatorGlyph";
 import { useCanvasRun } from "@/components/CanvasRunWatch";
 import { canvasToneLabel } from "@/lib/attemptStatus";
 import { operatorLabel } from "@/lib/dagDefinition";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
 import { formatShortDuration, operatorAccent } from "@/lib/operatorVisuals";
-
-const OPERATOR_ICONS: Record<string, ReactNode> = {
-  start: <Play aria-hidden="true" />,
-  bash: <Terminal aria-hidden="true" />,
-  python: <Code aria-hidden="true" />,
-  ssh: <Server aria-hidden="true" />,
-  sql_execute: <Database aria-hidden="true" />,
-  sql_export: <FileText aria-hidden="true" />,
-  timedelta: <Clock aria-hidden="true" />,
-  branch: <GitBranch aria-hidden="true" />,
-  http: <Globe aria-hidden="true" />,
-  sftp: <Upload aria-hidden="true" />,
-  sftp_sensor: <Radar aria-hidden="true" />,
-  send_email: <Mail aria-hidden="true" />,
-};
 
 export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>) {
   const watched = useCanvasRun();
@@ -79,7 +50,7 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
       <div className="operator-node__body">
         <div className="operator-node__top">
           <span className="operator-node__icon" aria-hidden="true">
-            {OPERATOR_ICONS[data.operator] ?? <Braces aria-hidden="true" />}
+            <OperatorGlyph operator={data.operator} />
           </span>
           <div className="operator-node__titles">
             <div className="operator-node__label" title={title}>

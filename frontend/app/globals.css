@@ -363,6 +363,10 @@
   background: var(--surface);
 }
 
+.snapshot-node {
+  cursor: pointer;
+}
+
 .canvas-hint {
   background: color-mix(in srgb, var(--surface) 94%, transparent);
   border: 1px solid var(--border);
@@ -559,6 +563,218 @@
   height: 100%;
   min-height: 0;
 }
+
+.design-canvas-row {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Left collapsible Operator Palette, docked inside the canvas area. */
+.operator-palette {
+  display: flex;
+  flex: 0 0 196px;
+  flex-direction: column;
+  width: 196px;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+  transition: flex-basis 160ms var(--ease-precision), width 160ms var(--ease-precision);
+}
+
+.operator-palette.is-collapsed {
+  flex-basis: 44px;
+  width: 44px;
+}
+
+.operator-palette__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 8px 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.operator-palette.is-collapsed .operator-palette__header {
+  justify-content: center;
+  padding: 8px 4px 6px;
+}
+
+.operator-palette__title {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--fg-muted);
+}
+
+.operator-palette.is-collapsed .operator-palette__title {
+  display: none;
+}
+
+.operator-palette__toggle {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-secondary);
+  cursor: pointer;
+}
+
+.operator-palette__toggle:hover {
+  background: var(--surface-2);
+  color: var(--foreground);
+}
+
+.operator-palette__toggle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.operator-palette__toggle svg {
+  width: 14px;
+  height: 14px;
+}
+
+.operator-palette__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 8px 6px;
+  overflow-y: auto;
+}
+
+.operator-palette__group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.operator-palette__group-title {
+  margin: 0 0 2px;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--fg-muted);
+}
+
+.operator-palette.is-collapsed .operator-palette__group-title {
+  display: none;
+}
+
+.operator-palette__group + .operator-palette__group {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.operator-palette__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.operator-palette__item:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.operator-palette__item:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.operator-palette__item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.operator-palette__item[draggable="true"] {
+  cursor: grab;
+}
+
+.operator-palette__item[draggable="true"]:active {
+  cursor: grabbing;
+}
+
+.operator-palette__icon {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--operator-accent, var(--primary));
+  background: color-mix(in srgb, var(--operator-accent, var(--primary)) 14%, transparent);
+}
+
+.operator-palette__icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.operator-palette__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.operator-palette__dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+}
+
+.operator-palette__count {
+  margin: 0;
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--fg-muted);
+}
+
+.operator-palette.is-collapsed .operator-palette__item {
+  justify-content: center;
+  padding: 6px 4px;
+}
+
+.operator-palette.is-collapsed .operator-palette__label,
+.operator-palette.is-collapsed .operator-palette__dot,
+.operator-palette.is-collapsed .operator-palette__count {
+  display: none;
+}
+
 
 .design-canvas__flow {
   position: relative;

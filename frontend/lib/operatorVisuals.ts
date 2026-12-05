@@ -2,7 +2,7 @@ import type { NodeOperator } from "@/lib/dagDefinition";
 
 /**
  * Semantic accent per operator type. The same hue is used for the node stripe,
- * the type badge and the icon so a glance is enough to recognise the step.
+ * the type badge and the icon so a glance is enough to recognise the node.
  */
 const OPERATOR_ACCENTS: Record<NodeOperator, string> = {
   start: "#10b981",
@@ -19,8 +19,8 @@ const OPERATOR_ACCENTS: Record<NodeOperator, string> = {
   send_email: "#ec4899",
 };
 
-export function operatorAccent(operator: NodeOperator): string {
-  return OPERATOR_ACCENTS[operator] ?? "#64748b";
+export function operatorAccent(operator: string): string {
+  return OPERATOR_ACCENTS[operator as NodeOperator] ?? "#64748b";
 }
 
 /** Compact duration for a node badge, e.g. `820ms`, `4.2s`, `2m 08s`. */
