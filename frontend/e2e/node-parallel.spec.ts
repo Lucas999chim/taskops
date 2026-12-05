@@ -85,8 +85,20 @@ test("node mode shows Running N / M and executes a parallel DAG", async ({ page 
   expect(runningNodes.get("left")).toMatchObject({ node_class: "executable", retry_index: 0 });
   expect(runningNodes.get("left")).not.toHaveProperty("lease_owner");
 
-  await expect(page.getByText("Succeeded").first()).toBeVisible({ timeout: 40_000 });
+  // Wait for the run itself to finish. Do not key off a node's "Succeeded"
+  // label: control nodes such as Start complete as soon as they are reached,
+  // while the two executable nodes are still running.
+  await expect
+    .poll(
+      async () => {
+        const body = await (await page.request.get(`/api/runs/${runId}`)).json();
+        return body.status;
+      },
+      { timeout: 40_000 },
+    )
+    .toBe("success");
   const final = await (await page.request.get(`/api/runs/${runId}`)).json();
   expect(final.status).toBe("success");
   expect(final.running_nodes).toBe(0);
+  await expect(page.getByText("Succeeded").first()).toBeVisible();
 });
