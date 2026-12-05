@@ -52,7 +52,13 @@ SWEEP_INTERVAL_SECONDS = 3600.0
 
 
 def poll_once() -> int | None:
-    init_db()
+    """Claim and execute at most one unit of work.
+
+    Schema creation and migrations belong to startup only. Running ``init_db``
+    on every two-second poll takes AccessExclusiveLock on ``runs`` and
+    ``attempts`` while the API inserts new runs, which can deadlock a trigger
+    under load.
+    """
     try:
         tick_schedules()
     except Exception:
@@ -83,8 +89,10 @@ def poll_once() -> int | None:
 
 
 def sweep_retention_logged() -> dict:
-    """One retention sweep; a failure is logged and never kills the loop."""
-    init_db()
+    """One retention sweep; a failure is logged and never kills the loop.
+
+    The caller ensures the schema exists; this function never runs DDL.
+    """
     swept = sweep_retention()
     if swept["xcom_rows"] or swept["log_files"]:
         logger.info(
@@ -114,6 +122,7 @@ def run_loop() -> None:
         settings.worker_heartbeat_interval_seconds,
         settings.worker_stale_timeout_seconds,
     )
+    init_db()
     try:
         sweep_retention_logged()
     except Exception:
@@ -146,6 +155,7 @@ def main(argv: list[str] | None = None) -> None:
     args = sys.argv[1:] if argv is None else argv
     try:
         if "--sweep-retention" in args:
+            init_db()
             swept = sweep_retention_logged()
             logger.info(
                 "retention sweep done: %s xcom rows, %s log files removed",
@@ -154,6 +164,7 @@ def main(argv: list[str] | None = None) -> None:
             )
             return
         if "--once" in args:
+            init_db()
             claimed = poll_once()
             if claimed is None:
                 logger.info("no queued run to claim")

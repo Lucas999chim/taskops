@@ -1,6 +1,6 @@
 "use client";
 
-import { App, Button, Input, InputNumber, Modal, Select, Typography, Upload } from "antd";
+import { App, Button, Input, InputNumber, Modal, Select, Typography, Upload } from "@/components/ui/kit";
 import { useRef, useState, type ReactNode } from "react";
 import {
   defaultsOf,

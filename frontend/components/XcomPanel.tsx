@@ -1,7 +1,7 @@
 "use client";
 
 import { apiFetch } from "@/lib/api";
-import { App, Button, Typography, theme } from "antd";
+import { App, Button, Typography, theme } from "@/components/ui/kit";
 import { Check } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 

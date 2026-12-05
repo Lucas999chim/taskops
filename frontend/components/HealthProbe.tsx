@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert } from "antd";
+import { Alert } from "@/components/ui/kit";
 import { useEffect, useState } from "react";
 
 import { apiFetch } from "@/lib/api";

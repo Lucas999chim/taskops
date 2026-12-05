@@ -12,9 +12,9 @@ import { formatInMacau, kindLabel, readDisplayKind, type DisplayKind } from "@/l
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import { useSession } from "@/components/SessionGate";
 import { canConfigure, canTrigger } from "@/lib/session";
-import { ReloadOutlined } from "@ant-design/icons";
-import { Alert, App, Breadcrumb, Button, Empty, Input, InputNumber, Segmented, Space, Table, Tabs, Tag, Tooltip, Typography } from "antd";
-import type { TableColumnsType } from "antd";
+import { RefreshCw } from "lucide-react";
+import { Alert, App, Breadcrumb, Button, Empty, Input, InputNumber, Segmented, Space, Table, Tabs, Tag, Tooltip, Typography } from "@/components/ui/kit";
+import type { TableColumnsType } from "@/components/ui/kit";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -320,7 +320,7 @@ export function TaskHistoryView({
         }
         extra={
           <Space size={12}>
-            <Button icon={<ReloadOutlined />} onClick={() => void load()}>
+            <Button icon={<RefreshCw />} onClick={() => void load()}>
               Refresh
             </Button>
             {allowTrigger ? (
