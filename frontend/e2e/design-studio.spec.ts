@@ -153,12 +153,10 @@ test("older published versions open read-only with a restore action", async ({ p
 
   await page.goto(`/tasks/${dagId}/design`);
   await expect(page.getByText("You are editing")).toBeVisible();
-  await page.locator(".design-toolbar .ant-select").click();
-  const versionOption = page.locator(
-    `.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option[title="v${firstBody.version}"]`,
-  );
-  await expect(versionOption).toBeVisible();
-  await versionOption.click();
+  const versionSelect = page.getByLabel("Version");
+  await expect(versionSelect).toBeVisible();
+  await versionSelect.selectOption({ label: `v${firstBody.version}` });
+  await expect(versionSelect).toHaveValue(String(firstBody.id));
 
   await expect(page.getByText(`Viewing v${firstBody.version} (Read-only)`)).toBeVisible();
   await expect(page.getByRole("button", { name: "Back to Draft" })).toBeVisible();
