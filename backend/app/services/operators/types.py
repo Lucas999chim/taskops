@@ -14,3 +14,7 @@ class OperatorOutcome:
     message: str
     # Set when a branch comparison succeeds. "true" or "false" is the edge to walk.
     selected_edge: str | None = None
+    # Phase 5 node retries: a failed executable operator may be retried when
+    # the failure is transient. Deterministic validation, template, timeout,
+    # cancel, and refused-operator outcomes set this false.
+    retryable: bool = True

@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Never
 
+from sqlalchemy.orm import Session
+
 from app.config import get_settings
 from app.models.attempt import Attempt
 from app.models.audit import Audit
@@ -18,9 +20,11 @@ from app.models.smtp_connection import SmtpConnection
 from app.models.run import Run
 from app.services.connection_gate import ConnectionWait
 from app.services.design_lock import HEARTBEAT_SECONDS, LEASE_TTL_SECONDS, ClaimResult, Holding, Watching
+from app.services.graph import CONTROL_OPERATORS
 from app.services.lifecycle import status_value
 from app.services.logs import attempt_log_file, log_time_bounds
 from app.services.html_sanitize import sanitize_definition_html
+from app.services.node_runs import ready_attempt_ids, run_node_counts
 from app.services.run_inputs import inputs_payload
 
 
@@ -36,6 +40,7 @@ def attempt_payload(
     *,
     dag_id: int | None = None,
     wait: ConnectionWait | None = None,
+    ready: bool = False,
 ) -> dict:
     started_at = None
     finished_at = None
@@ -55,6 +60,13 @@ def attempt_payload(
         "started_at": started_at,
         "finished_at": finished_at,
         "connection_wait": wait.as_dict() if wait is not None else None,
+        # Node-level additive fields (ADR §8.1). lease_owner stays internal.
+        "node_class": "control" if operator in CONTROL_OPERATORS else "executable",
+        "retry_index": int(attempt.retry_index or 0),
+        "ready": bool(ready),
+        "selected_edge": attempt.selected_edge,
+        "failure_cause": attempt.failure_cause,
+        "lease_expires_at": _iso(attempt.lease_expires_at),
     }
 
 
@@ -63,6 +75,8 @@ def run_payload(
     attempts: list[Attempt],
     version: DagVersion | None,
     waits: Mapping[int, ConnectionWait],
+    *,
+    session: Session | None = None,
 ) -> dict:
     """Run detail, including the immutable graph snapshot for this run.
 
@@ -70,22 +84,64 @@ def run_payload(
     publishes do not replace it. List endpoints stay on the summary payload
     and do not include the graph. ``waits`` comes from
     ``connection_gate.connection_waits`` and marks attempts waiting for a seat.
+
+    When ``session`` is supplied, the Phase 5 node counters and the ready set
+    come from the same database snapshot as the run row. A caller without a
+    session (a debug or dry-run payload test) still gets additive defaults
+    derived from the attempt rows.
     """
     definition = sanitize_definition_html(version.definition) if version is not None else None
     operators = _operators(definition)
     payload = run_summary_payload(run, version=_version_number(version))
     payload["definition"] = definition if isinstance(definition, dict) else None
     payload["inputs"] = inputs_payload(run.inputs)
+
+    ready_ids: set[int] = set()
+    counts = _attempt_counts(attempts, operators)
+    if session is not None and version is not None:
+        counts = run_node_counts(session, run, version.definition)
+        ready_ids = set(ready_attempt_ids(session, run_id=run.id))
+    payload["node_mode"] = bool(run.node_mode)
+    payload["node_max_parallel"] = (
+        int(run.node_max_parallel) if run.node_max_parallel is not None else None
+    )
+    payload.update(counts)
     payload["attempts"] = [
         attempt_payload(
             attempt,
             operators.get(attempt.node_id) if attempt.node_id else None,
             dag_id=run.dag_id,
             wait=waits.get(attempt.id),
+            ready=attempt.id in ready_ids,
         )
         for attempt in attempts
     ]
     return payload
+
+
+def _attempt_counts(
+    attempts: list[Attempt],
+    operators: Mapping[str, str],
+) -> dict[str, int]:
+    """Fallback counters when the caller has no database session."""
+    current: dict[str, Attempt] = {}
+    for attempt in attempts:
+        if attempt.read_only or attempt.node_id is None:
+            continue
+        key = (attempt.attempt_number or 0, attempt.retry_index or 0)
+        held = current.get(attempt.node_id)
+        if held is None or key > (held.attempt_number or 0, held.retry_index or 0):
+            current[attempt.node_id] = attempt
+    control = sum(
+        1 for node_id in current if operators.get(node_id) in CONTROL_OPERATORS
+    )
+    running = sum(
+        1
+        for node_id, attempt in current.items()
+        if operators.get(node_id) not in CONTROL_OPERATORS
+        and status_value(attempt.status) == "running"
+    )
+    return {"running_nodes": running, "ready_nodes": 0, "control_nodes": control}
 
 
 def run_summary_payload(run: Run, *, version: int) -> dict:
