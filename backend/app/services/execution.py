@@ -38,7 +38,253 @@ from app.database import get_session_factory, immediate_transaction
 from app.errors import InvalidTransition, RunNotFound
 from app.models.attempt import Attempt
 from app.models.dag import Dag
-from app.models.da…d"})
+from app.models.dag_version import DagVersion
+from app.models.run import Run, RunStatus
+from app.services.audit_log import EXECUTE, append_audit
+from app.services.cancel_watch import CancelWatch
+from app.services.heartbeat import Heartbeat, record_heartbeat
+from app.services.cascade import TraversalError, plan_clear_nodes
+from app.services.connection_gate import GATE_POLL_SECONDS, Busy, RunGate, Seat, target_for
+from app.services.dry_run import check_node, graph_reason
+from app.services.graph import (
+    START_OPERATOR,
+    direct_parents,
+    node_map,
+    outgoing_labels,
+    reachable_node_ids,
+    start_node_id,
+)
+from app.services.lifecycle import (
+    as_status,
+    load_attempts,
+    set_attempt_status,
+    status_value,
+    transition_run,
+)
+from app.services.logs import append_log, attempt_log_file
+from app.services.node_runs import materialize_run_node_deps, materialize_run_nodes
+from app.services.run_files import remove_run_directory, run_dir_path
+from app.services.timeouts import effective_timeout
+from app.services.run_inputs import open_scope
+from app.services.operators.binding import AttemptCtx
+from app.services.operators.catalog import expand_sites, run_operator
+from app.services.operators.log_text import (
+    connection_seat_line,
+    connection_waiting_line,
+    refused,
+    started_message,
+)
+from app.services.operators.types import OperatorOutcome
+from app.services.secrets import CredentialError
+from app.services.xcom import (
+    TemplateError,
+    TemplateScope,
+    XcomError,
+    parse_xcom_log,
+    parse_xcom_typed,
+    render_templates,
+)
+from app.services.xcom_store import load_run_xcom, store_attempt_xcom
+
+logger = logging.getLogger("task_orchestrator.worker")
+
+
+@dataclass(frozen=True)
+class _NodeAttempt:
+    id: int
+    node_id: str
+
+
+def execute_claimed_run(run_id: int) -> str:
+    """Run operators for a claimed run. Returns the status after this call."""
+    try:
+        return _execute(run_id)
+    except Exception:
+        logger.exception("execution failed for run %s", run_id)
+        _fail_quietly(run_id)
+        raise
+
+
+def _execute(run_id: int) -> str:
+    with get_session_factory()() as session:
+        run = session.get(Run, run_id)
+        if run is None:
+            raise RunNotFound(run_id)
+        if as_status(run.status) is not RunStatus.RUNNING:
+            return status_value(run.status)
+        version = session.get(DagVersion, run.dag_version_id)
+        dag = session.get(Dag, run.dag_id)
+        if version is None or dag is None:
+            return _finish(run_id, RunStatus.FAILED, {"cause": "missing_version"})
+        definition = version.definition
+        dag_pass = bool(dag.pass_output_to_downstream)
+        dag_id = run.dag_id
+        dry_run = bool(run.dry_run)
+        owner = run.worker_id
+        writable = [
+            attempt
+            for attempt in load_attempts(session, run.id)
+            if not attempt.read_only and attempt.node_id
+        ]
+        existing = [
+            _NodeAttempt(id=attempt.id, node_id=attempt.node_id or "")
+            for attempt in writable
+        ]
+        xcom, typed = load_run_xcom(session, run.id)
+
+    if not existing:
+        nodes = _node_map(definition)
+        if not nodes:
+            logger.info("run %s has no nodes; failing instead of leaving it running", run_id)
+            _note_empty(run_id, dag_id)
+            return _finish(run_id, RunStatus.FAILED, {"cause": "empty_graph"})
+        try:
+            order = _prefer_start(
+                definition,
+                plan_clear_nodes(definition, cascade=True, node_id=None),
+            )
+        except TraversalError as exc:
+            return _finish(
+                run_id,
+                RunStatus.FAILED,
+                _graph_failure(run_id, dag_id, exc.cause, dry_run=dry_run),
+            )
+        existing = _materialize(run_id, dag_id, order, definition)
+    else:
+        try:
+            order = _prefer_start(
+                definition,
+                _order_subset(definition, [item.node_id for item in existing]),
+            )
+        except TraversalError as exc:
+            return _finish(
+                run_id,
+                RunStatus.FAILED,
+                _graph_failure(run_id, dag_id, exc.cause, dry_run=dry_run),
+            )
+        nodes = _node_map(definition)
+        known = {item.node_id for item in existing}
+        missing = [node_id for node_id in known if node_id not in nodes]
+        if missing:
+            return _finish(
+                run_id,
+                RunStatus.FAILED,
+                _graph_failure(run_id, dag_id, "node_not_in_graph", dry_run=dry_run),
+            )
+        by_id = {item.node_id: item for item in existing}
+        existing = [by_id[node_id] for node_id in order]
+
+    beat = Heartbeat(run_id, owner)
+    watch = CancelWatch(run_id)
+    gate = RunGate(run_id, owner)
+    decisions: dict[str, str] = {}
+    in_run = {item.node_id for item in existing}
+    scan = _Scan(
+        pending=list(existing),
+        finished=set(),
+        parents={
+            item.node_id: _direct_parents(definition, item.node_id) & in_run
+            for item in existing
+        },
+        noted=set(),
+    )
+    try:
+        try:
+            with open_scope(run_id, definition, dry_run=dry_run) as scope:
+                while scan.pending:
+                    pending = [later.id for later in scan.pending]
+                    released = _unowned_status(
+                        run_id, owner, pending, node_id=scan.pending[0].node_id, when="before"
+                    )
+                    if released is not None:
+                        return released
+                    item = _pick(
+                        scan,
+                        definition=definition,
+                        decisions=decisions,
+                        nodes=nodes,
+                        gate=gate,
+                        dry_run=dry_run,
+                        dag_id=dag_id,
+                        run_id=run_id,
+                    )
+                    if item is None:
+                        if scan.pending:
+                            watch.wait(GATE_POLL_SECONDS)
+                        continue
+                    pending = [later.id for later in scan.pending]
+                    if not _touch_heartbeat(run_id, owner):
+                        released = _unowned_status(
+                            run_id, owner, pending, node_id=item.node_id, when="before"
+                        )
+                        if released is not None:
+                            return released
+                    if not _move(item.id, RunStatus.RUNNING):
+                        released = _unowned_status(
+                            run_id, owner, pending, node_id=item.node_id, when="before"
+                        )
+                        if released is not None:
+                            return released
+                        _cancel_ids(pending)
+                        return RunStatus.CANCELLED.value
+                    node = nodes[item.node_id]
+                    try:
+                        outcome = _run_node(
+                            run_id=run_id,
+                            dag_id=dag_id,
+                            item=item,
+                            node=node,
+                            definition=definition,
+                            dag_pass=dag_pass,
+                            watch=watch,
+                            xcom=xcom,
+                            typed=typed,
+                            parents=_direct_parents(definition, item.node_id),
+                            dry_run=dry_run,
+                            scope=scope,
+                        )
+                    finally:
+                        gate.give_back(item.id)
+                    scan.pending.remove(item)
+                    scan.finished.add(item.node_id)
+                    later = [later_item.id for later_item in scan.pending]
+                    rest = [item.id, *later]
+                    released = _unowned_status(
+                        run_id, owner, rest, node_id=item.node_id, when="during"
+                    )
+                    if released is not None:
+                        return released
+                    if outcome.status == "cancelled" or watch.cancelled:
+                        _move(item.id, RunStatus.CANCELLED)
+                        _cancel_ids(later)
+                        logger.info("run %s cancelled during node %s", run_id, item.node_id)
+                        return RunStatus.CANCELLED.value
+                    if outcome.status == "failed":
+                        _move(item.id, RunStatus.FAILED)
+                        _cancel_ids(later)
+                        logger.info("run %s failed on node %s", run_id, item.node_id)
+                        failed: dict[str, object] = {
+                            "cause": "operator_failed",
+                            "node_id": item.node_id,
+                        }
+                        if dry_run and outcome.message:
+                            failed["reason"] = outcome.message
+                        return _finish(run_id, RunStatus.FAILED, failed)
+                    if not _move(item.id, RunStatus.SUCCESS):
+                        released = _unowned_status(
+                            run_id, owner, later, node_id=item.node_id, when="during"
+                        )
+                        if released is not None:
+                            return released
+                        _cancel_ids(later)
+                        return RunStatus.CANCELLED.value
+                    if outcome.selected_edge in {"true", "false"}:
+                        decisions[item.node_id] = outcome.selected_edge
+                logger.info("run %s operators succeeded", run_id)
+                return _finish(run_id, RunStatus.SUCCESS, {})
+        except CredentialError:
+            _cancel_ids([item.id for item in existing])
+            return _finish(run_id, RunStatus.FAILED, {"cause": "inputs_decrypt_failed"})
         except TemplateError as exc:
             _cancel_ids([item.id for item in existing])
             return _finish(
@@ -100,7 +346,310 @@ def _pick(
             case _ as unreachable:
                 _never: Never = unreachable
                 raise AssertionError(_never)
-    retur…ue
+    return None
+
+
+def _run_node(
+    *,
+    run_id: int,
+    dag_id: int,
+    item: _NodeAttempt,
+    node: dict,
+    definition: object,
+    dag_pass: bool,
+    watch: CancelWatch,
+    xcom: dict[str, dict[str, str]],
+    typed: dict[str, dict[str, object]],
+    parents: set[str],
+    scope: TemplateScope,
+    dry_run: bool = False,
+) -> OperatorOutcome:
+    log_path = attempt_log_file(dag_id, run_id, item.id)
+    outgoing = _outgoing_labels(definition, item.node_id)
+    if dry_run:
+        return check_node(
+            node,
+            parents=parents,
+            log_path=log_path,
+            outgoing=outgoing,
+            scope=scope,
+        )
+    operator = node.get("operator")
+    if operator == START_OPERATOR:
+        append_log(log_path, started_message("start"), level="INFO")
+        append_log(log_path, "running start", level="INFO")
+        append_log(log_path, "start completed", level="INFO")
+        return OperatorOutcome("success", "")
+    config = node.get("config") if isinstance(node.get("config"), dict) else {}
+    node_pass = bool(node.get("pass_output_to_downstream", False))
+    requested = dag_pass or node_pass
+    if requested:
+        append_log(log_path, "pass_output_to_downstream is true", level="INFO")
+    else:
+        append_log(log_path, "pass_output_to_downstream is false", level="INFO")
+    raw = dict(config)
+    try:
+        sites = expand_sites(operator)
+        config = render_templates(raw, sites=sites, parents=parents, xcom=xcom, scope=scope)
+        visible = render_templates(raw, sites=sites, parents=parents, xcom=xcom, scope=scope.for_log())
+    except TemplateError as exc:
+        return refused(log_path, operator, exc.reason)
+    append_log(log_path, f"operator {operator} node {item.node_id}", level="INFO")
+    operator_id = operator if isinstance(operator, str) else ""
+    outcome = run_operator(
+        AttemptCtx(
+            operator=operator_id,
+            run_id=run_id,
+            dag_id=dag_id,
+            attempt_id=item.id,
+            node_id=item.node_id,
+            config=config,
+            visible=visible,
+            log_path=log_path,
+            cancel=watch,
+            timeout_seconds=effective_timeout(config),
+            run_dir=run_dir_path(dag_id, run_id),
+            parents=parents,
+            typed=typed,
+            outgoing=tuple(outgoing),
+        )
+    )
+    return _publish(
+        run_id=run_id,
+        attempt_id=item.id,
+        log_path=log_path,
+        node_id=item.node_id,
+        requested=requested,
+        xcom=xcom,
+        typed=typed,
+        outcome=outcome,
+    )
+
+
+def _publish(
+    *,
+    run_id: int,
+    attempt_id: int,
+    log_path,
+    node_id: str,
+    requested: bool,
+    xcom: dict[str, dict[str, str]],
+    typed: dict[str, dict[str, object]],
+    outcome: OperatorOutcome,
+) -> OperatorOutcome:
+    """After success, store this node's XCOM lines when the flag is on."""
+    if outcome.status != "success" or not requested:
+        return outcome
+    text = ""
+    if log_path.is_file():
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+    try:
+        pushed = parse_xcom_log(text)
+        typed_pushed = parse_xcom_typed(text)
+    except XcomError as exc:
+        append_log(log_path, exc.reason, level="ERROR")
+        return OperatorOutcome("failed", exc.reason)
+    try:
+        store_attempt_xcom(
+            run_id=run_id,
+            node_id=node_id,
+            attempt_id=attempt_id,
+            values=pushed,
+            typed=typed_pushed,
+        )
+    except Exception:
+        logger.exception("could not store xcom for run %s node %s", run_id, node_id)
+        append_log(log_path, "xcom store failed", level="ERROR")
+        return OperatorOutcome("failed", "xcom store failed")
+    xcom[node_id] = pushed
+    typed[node_id] = typed_pushed
+    if pushed:
+        append_log(log_path, "xcom pushed " + ",".join(sorted(pushed)), level="INFO")
+    else:
+        append_log(log_path, "xcom pushed none", level="INFO")
+    return outcome
+
+
+def _prefer_start(definition: object, order: list[str]) -> list[str]:
+    """Begin at the start node when it is a root."""
+    start_id = start_node_id(definition)
+    if start_id and start_id in order and not _direct_parents(definition, start_id):
+        return [start_id, *[node_id for node_id in order if node_id != start_id]]
+    return order
+
+
+def _graph_failure(
+    run_id: int,
+    dag_id: int,
+    cause: str,
+    *,
+    dry_run: bool,
+) -> dict[str, object]:
+    detail: dict[str, object] = {"cause": cause}
+    if not dry_run:
+        return detail
+    reason = graph_reason(cause)
+    detail["reason"] = reason
+    _note_dry_reason(run_id, dag_id, reason)
+    return detail
+
+
+def _note_dry_reason(run_id: int, dag_id: int, reason: str) -> None:
+    with get_session_factory()() as session:
+        for attempt in load_attempts(session, run_id):
+            if attempt.read_only or attempt.node_id:
+                continue
+            append_log(
+                attempt_log_file(dag_id, run_id, attempt.id),
+                f"dry-run: {reason}",
+                level="ERROR",
+            )
+
+
+def _note_empty(run_id: int, dag_id: int) -> None:
+    with get_session_factory()() as session:
+        for attempt in load_attempts(session, run_id):
+            if attempt.read_only or attempt.node_id:
+                continue
+            append_log(
+                attempt_log_file(dag_id, run_id, attempt.id),
+                "empty graph: no nodes to run",
+                level="ERROR",
+            )
+
+
+def _outgoing_labels(definition: object, node_id: str) -> list[object]:
+    return outgoing_labels(definition, node_id)
+
+
+def _direct_parents(definition: object, node_id: str) -> set[str]:
+    return direct_parents(definition, node_id)
+
+
+def _materialize(
+    run_id: int, dag_id: int, order: list[str], definition: object
+) -> list[_NodeAttempt]:
+    """Create the first attempt generation through the shared helper.
+
+    Phase 2 exposes ``materialize_run_nodes`` for the readiness query and the
+    property test. The sequential executor uses the same function so the two
+    paths cannot drift. ``order`` is kept for the call site's contract; the
+    shared helper computes the same topological order.
+    """
+    del order
+    with get_session_factory()() as session:
+        run = session.get(Run, run_id)
+        if run is None:
+            raise RunNotFound(run_id)
+        created = materialize_run_nodes(session, run, definition)
+        session.flush()
+        result = [
+            _NodeAttempt(id=attempt.id, node_id=attempt.node_id or "")
+            for attempt in created
+        ]
+        session.commit()
+    return result
+
+
+def _move(attempt_id: int, target: RunStatus) -> bool:
+    with get_session_factory()() as session:
+        attempt = session.get(Attempt, attempt_id)
+        if attempt is None or attempt.read_only:
+            return False
+        if as_status(attempt.status) is target:
+            return True
+        try:
+            set_attempt_status(session, attempt, target)
+        except InvalidTransition:
+            session.rollback()
+            return False
+        session.commit()
+        return True
+
+
+def _cancel_ids(attempt_ids: list[int]) -> None:
+    for attempt_id in attempt_ids:
+        _move(attempt_id, RunStatus.CANCELLED)
+
+
+def _finish(run_id: int, target: RunStatus, detail: dict[str, object]) -> str:
+    with immediate_transaction() as tx:
+        run = tx.session.get(Run, run_id)
+        if run is None:
+            raise RunNotFound(run_id)
+        if as_status(run.status) is not RunStatus.RUNNING:
+            return status_value(run.status)
+        if bool(run.dry_run):
+            detail = {**detail, "dry_run": True}
+        try:
+            updated = transition_run(tx.session, run, target)
+        except InvalidTransition:
+            tx.session.rollback()
+            fresh = tx.session.get(Run, run_id)
+            return status_value(fresh.status) if fresh is not None else target.value
+        attempts = load_attempts(tx.session, run_id)
+        append_audit(
+            tx.session,
+            actor="worker",
+            action=EXECUTE,
+            resource_type="run",
+            resource_id=str(run_id),
+            detail={
+                **detail,
+                "status": status_value(updated.status),
+                "attempt_ids": [
+                    attempt.id for attempt in attempts if not attempt.read_only
+                ],
+            },
+        )
+        tx.commit()
+        return status_value(updated.status)
+
+
+def _fail_quietly(run_id: int) -> None:
+    try:
+        _finish(run_id, RunStatus.FAILED, {"cause": "internal"})
+    except Exception:
+        logger.exception("could not mark run %s failed", run_id)
+
+
+def _run_owner(run_id: int) -> tuple[RunStatus | None, str | None]:
+    with get_session_factory()() as session:
+        run = session.get(Run, run_id)
+        if run is None:
+            return None, None
+        return as_status(run.status), run.worker_id
+
+
+def _unowned_status(
+    run_id: int,
+    owner: str | None,
+    pending_ids: list[int],
+    *,
+    node_id: str,
+    when: str,
+) -> str | None:
+    released = _release_if_unowned(run_id, owner, pending_ids)
+    if released == RunStatus.CANCELLED.value:
+        logger.info("run %s cancelled %s node %s", run_id, when, node_id)
+    return released
+
+
+def _release_if_unowned(run_id: int, owner: str | None, pending_ids: list[int]) -> str | None:
+    """Stop when this worker no longer owns a running run.
+
+    Attempts are cancelled only when the run itself was cancelled. A stale
+    requeue or stale failure must not mark the attempts cancelled, or the next
+    claim cannot execute them.
+    """
+    status, worker_id = _run_owner(run_id)
+    if status is RunStatus.RUNNING and worker_id == owner:
+        return None
+    if status is RunStatus.CANCELLED:
+        _cancel_ids(pending_ids)
+        return RunStatus.CANCELLED.value
+    if status is None:
+        return RunStatus.FAILED.value
     logger.info("run %s no longer owned by %s (status=%s)", run_id, owner, status.value)
     return status.value
 
