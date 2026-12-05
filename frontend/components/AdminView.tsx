@@ -1,13 +1,28 @@
 "use client";
 
+import { Check, Copy } from "lucide-react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+
 import { Forbidden } from "@/components/Forbidden";
 import { HealthProbe } from "@/components/HealthProbe";
 import { useSession } from "@/components/SessionGate";
+import {
+  Alert,
+  App,
+  Button,
+  Input,
+  Popconfirm,
+  Select,
+  Space,
+  Switch,
+  Table,
+  Tabs,
+  Typography,
+} from "@/components/ui/kit";
+import type { TableColumnsType } from "@/components/ui/kit";
 import { apiFetch } from "@/lib/api";
+import { copyText } from "@/lib/clipboard";
 import type { RoleName } from "@/lib/session";
-import { App, Button, Input, Popconfirm, Select, Space, Switch, Table, Typography } from "antd";
-import type { TableColumnsType } from "antd";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 type RoleRow = {
   key: string;
@@ -42,7 +57,7 @@ const roleOptions = [
   { value: "operator", label: "operator" },
   { value: "developer", label: "developer" },
   { value: "admin", label: "admin" },
-];
+] as const;
 
 export function AdminView() {
   const { me, ready } = useSession();
@@ -50,54 +65,104 @@ export function AdminView() {
   if (!me || me.role !== "admin") return <Forbidden />;
 
   return (
-    <>
-      <header style={{ marginBottom: 16 }}>
-        <Typography.Title
-          level={4}
-          style={{ margin: 0, fontSize: 20, fontWeight: 600, lineHeight: "28px" }}
-        >
+    <div className="flex flex-col gap-4">
+      <header>
+        <Typography.Title level={4} className="m-0 text-xl">
           Admin
         </Typography.Title>
-        <Typography.Paragraph type="secondary" style={{ margin: "6px 0 0" }}>
+        <Typography.Paragraph type="secondary" className="mt-1.5 mb-0">
           Four roles: viewer, operator, developer, and admin. LDAP users must be on the login whitelist,
           and unmapped LDAP groups are denied by default.
         </Typography.Paragraph>
       </header>
-      <Section title="Roles">
-        <Table<RoleRow>
-          size="middle"
-          rowKey="key"
-          columns={columns}
-          dataSource={roles}
-          pagination={false}
-        />
-      </Section>
-      <Section title="LDAP group mappings">
-        <RoleMappings />
-      </Section>
-      <Section title="Login whitelist">
-        <LoginWhitelist />
-      </Section>
-      <Section title="Local admin">
-        <Typography.Paragraph style={{ margin: 0, padding: 16 }}>
-          One local emergency admin is created from server configuration. It is not a fifth role.
-          The password is hashed on first startup, and later changes to that configuration do not
-          reset it. This page cannot create another local admin. The local admin is not checked
-          against the login whitelist.
-        </Typography.Paragraph>
-      </Section>
-      <Section title="Service accounts">
-        <ServiceAccounts />
-      </Section>
-      <Section title="API">
-        <div style={{ padding: 16 }}>
-          <HealthProbe />
-          <Typography.Paragraph style={{ margin: "12px 0 0" }}>
-            <a href="/api-docs">Integration API reference</a>
-          </Typography.Paragraph>
-        </div>
-      </Section>
-    </>
+      <Tabs
+        defaultActiveKey="users"
+        items={[
+          {
+            key: "users",
+            label: "Users & Roles",
+            children: (
+              <div className="flex flex-col gap-4">
+                <Section title="Roles" description="What each role can do across tasks, runs, and settings.">
+                  <Table<RoleRow>
+                    size="middle"
+                    rowKey="key"
+                    columns={columns}
+                    dataSource={roles}
+                    pagination={false}
+                  />
+                </Section>
+                <Section
+                  title="Login whitelist"
+                  description="LDAP users cannot sign in until they are added here. Local admin is separate and does not use this list."
+                >
+                  <LoginWhitelist />
+                </Section>
+                <Section title="Local admin">
+                  <Typography.Paragraph className="m-0 p-4" type="secondary">
+                    One local emergency admin is created from server configuration. It is not a fifth role.
+                    The password is hashed on first startup, and later changes to that configuration do not
+                    reset it. This page cannot create another local admin. The local admin is not checked
+                    against the login whitelist.
+                  </Typography.Paragraph>
+                </Section>
+              </div>
+            ),
+          },
+          {
+            key: "ldap",
+            label: "LDAP Mapping",
+            children: (
+              <Section
+                title="LDAP group mappings"
+                description="A directory group grants exactly one role. Groups without a mapping are denied by default."
+              >
+                <RoleMappings />
+              </Section>
+            ),
+          },
+          {
+            key: "api",
+            label: "API Clients",
+            children: (
+              <Section
+                title="API clients"
+                description="Service accounts for external systems. They have no password login and only reach the tasks bound to them."
+              >
+                <ServiceAccounts />
+              </Section>
+            ),
+          },
+          {
+            key: "health",
+            label: "System Health",
+            children: (
+              <div className="flex flex-col gap-4">
+                <Section title="API health" description="A live request from this browser through the BFF.">
+                  <div className="p-4">
+                    <HealthProbe />
+                  </div>
+                </Section>
+                <Section title="Integration reference">
+                  <Typography.Paragraph className="m-0 p-4">
+                    <a href="/api-docs" className="text-primary hover:underline">
+                      Open the integration API reference
+                    </a>
+                  </Typography.Paragraph>
+                </Section>
+                <Section title="Operational notes">
+                  <Typography.Paragraph className="m-0 p-4" type="secondary">
+                    Audits are append-only. Service account secrets are shown once at creation or rotation and
+                    cannot be viewed again. Disabling an API client stops new tokens immediately and
+                    invalidates tokens that have not expired, while its bound tasks and runs stay in place.
+                  </Typography.Paragraph>
+                </Section>
+              </div>
+            ),
+          },
+        ]}
+      />
+    </div>
   );
 }
 
@@ -214,13 +279,7 @@ function RoleMappings() {
           okButtonProps={{ danger: true }}
           onConfirm={() => removeMapping(row.id)}
         >
-          <Button
-            type="link"
-            danger
-            size="small"
-            style={{ paddingInline: 0 }}
-            aria-label={`Delete mapping for ${row.ldap_group}`}
-          >
+          <Button type="link" danger size="small" className="px-0" aria-label={`Delete mapping for ${row.ldap_group}`}>
             Delete
           </Button>
         </Popconfirm>
@@ -229,8 +288,8 @@ function RoleMappings() {
   ];
 
   return (
-    <div style={{ padding: 16 }}>
-      <Space key={formKey} style={{ marginBottom: 12 }} wrap>
+    <div className="p-4">
+      <Space key={formKey} className="mb-3" wrap>
         <Input
           aria-label="LDAP group"
           placeholder="LDAP group"
@@ -251,19 +310,21 @@ function RoleMappings() {
         </Button>
       </Space>
       {error ? (
-        <Typography.Paragraph type="danger" style={{ marginBottom: 12 }}>
+        <Typography.Paragraph type="danger" className="mb-3">
           {error}
         </Typography.Paragraph>
       ) : null}
-      <Table<MappingRow>
-        size="middle"
-        rowKey="id"
-        columns={mappingColumns}
-        dataSource={rows}
-        loading={loading}
-        pagination={false}
-        locale={{ emptyText: "No LDAP group mappings yet" }}
-      />
+      <div className="overflow-hidden rounded-lg border border-border">
+        <Table<MappingRow>
+          size="middle"
+          rowKey="id"
+          columns={mappingColumns}
+          dataSource={rows}
+          loading={loading}
+          pagination={false}
+          locale={{ emptyText: "No LDAP group mappings yet" }}
+        />
+      </div>
     </div>
   );
 }
@@ -364,7 +425,7 @@ function LoginWhitelist() {
     {
       title: "Actions",
       key: "actions",
-      width: 100,
+      width: 120,
       render: (_value: unknown, row) => (
         <Popconfirm
           title={`Remove ${row.username} from the whitelist`}
@@ -378,7 +439,7 @@ function LoginWhitelist() {
             type="link"
             danger
             size="small"
-            style={{ paddingInline: 0 }}
+            className="px-0"
             aria-label={`Remove ${row.username} from the whitelist`}
           >
             Remove
@@ -389,8 +450,8 @@ function LoginWhitelist() {
   ];
 
   return (
-    <div style={{ padding: 16 }}>
-      <Space key={formKey} style={{ marginBottom: 12 }} wrap>
+    <div className="p-4">
+      <Space key={formKey} className="mb-3" wrap>
         <Input
           aria-label="LDAP username"
           placeholder="LDAP username"
@@ -404,19 +465,21 @@ function LoginWhitelist() {
         </Button>
       </Space>
       {error ? (
-        <Typography.Paragraph type="danger" style={{ marginBottom: 12 }}>
+        <Typography.Paragraph type="danger" className="mb-3">
           {error}
         </Typography.Paragraph>
       ) : null}
-      <Table<WhitelistRow>
-        size="middle"
-        rowKey="id"
-        columns={whitelistColumns}
-        dataSource={rows}
-        loading={loading}
-        pagination={false}
-        locale={{ emptyText: "No users yet. LDAP users cannot sign in until they are added." }}
-      />
+      <div className="overflow-hidden rounded-lg border border-border">
+        <Table<WhitelistRow>
+          size="middle"
+          rowKey="id"
+          columns={whitelistColumns}
+          dataSource={rows}
+          loading={loading}
+          pagination={false}
+          locale={{ emptyText: "No users yet. LDAP users cannot sign in until they are added." }}
+        />
+      </div>
     </div>
   );
 }
@@ -432,10 +495,10 @@ type ServiceAccountRow = {
   tasks: ServiceTask[];
   secrets: ServiceSecret[];
 };
-type RevealedSecret = { clientId: string; clientSecret: string };
+type RevealedSecret = { clientId: string; clientSecret: string; account: string };
 
 function ServiceAccounts() {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [rows, setRows] = useState<ServiceAccountRow[]>([]);
   const [tasks, setTasks] = useState<PublishedTask[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -497,7 +560,7 @@ function ServiceAccounts() {
         );
         return;
       }
-      const secret = readRevealed(body);
+      const secret = readRevealed(body, accountName);
       if (secret) setRevealed(secret);
       setName("");
       setDagIds([]);
@@ -522,10 +585,35 @@ function ServiceAccounts() {
         message.error(explain(body, response.status));
         return;
       }
+      message.success(enabled ? `${row.name} enabled` : `${row.name} disabled`);
       await load();
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
     }
+  }
+
+  function confirmToggle(row: ServiceAccountRow, enabled: boolean) {
+    const bound = taskNames(row);
+    if (enabled) {
+      void setEnabled(row, true);
+      return;
+    }
+    modal.confirm({
+      title: `Disable ${row.name}?`,
+      content: (
+        <div className="flex flex-col gap-2">
+          <span>
+            New tokens are rejected immediately and tokens that have not expired are invalidated.
+            {bound ? ` Bound tasks stay in place: ${bound}.` : " This client has no bound tasks."}
+          </span>
+          <span>Runs already started are not cancelled.</span>
+        </div>
+      ),
+      okText: "Disable client",
+      cancelText: "Cancel",
+      okButtonProps: { danger: true },
+      onOk: () => setEnabled(row, false),
+    });
   }
 
   async function addSecret(row: ServiceAccountRow) {
@@ -536,9 +624,9 @@ function ServiceAccounts() {
         message.error(explain(body, response.status));
         return;
       }
-      const secret = readRevealed(body);
+      const secret = readRevealed(body, row.name);
       if (secret) setRevealed(secret);
-      message.success("Secret added");
+      message.success("Secret rotated. Copy it before closing the card.");
       await load();
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
@@ -577,6 +665,26 @@ function ServiceAccounts() {
     }
   }
 
+  function confirmDelete(row: ServiceAccountRow) {
+    const bound = taskNames(row);
+    modal.confirm({
+      title: `Delete ${row.name}?`,
+      content: (
+        <div className="flex flex-col gap-2">
+          <span>This removes the identity and its remaining secrets. The client ID stops working immediately.</span>
+          <span>
+            {bound ? `Bound tasks are not deleted: ${bound}.` : "This client has no bound tasks."} Runs it
+            already started stay.
+          </span>
+        </div>
+      ),
+      okText: "Delete client",
+      cancelText: "Cancel",
+      okButtonProps: { danger: true },
+      onOk: () => removeAccount(row),
+    });
+  }
+
   const columns: TableColumnsType<ServiceAccountRow> = [
     { title: "Name", dataIndex: "name" },
     { title: "Client ID", dataIndex: "client_id" },
@@ -590,32 +698,38 @@ function ServiceAccounts() {
       key: "enabled",
       width: 110,
       render: (_value: unknown, row) => (
-        <Switch
-          aria-label={`Enabled for ${row.name}`}
-          checked={row.enabled}
-          onChange={(checked) => void setEnabled(row, checked)}
-        />
+        <div className="flex items-center gap-2">
+          <Switch
+            aria-label={`Enabled for ${row.name}`}
+            checked={row.enabled}
+            onChange={(checked) => confirmToggle(row, checked)}
+          />
+          <span className={row.enabled ? "text-xs text-emerald-600 dark:text-emerald-400" : "text-xs text-fg-muted"}>
+            {row.enabled ? "On" : "Off"}
+          </span>
+        </div>
       ),
     },
     {
       title: "Secrets",
       key: "secrets",
       render: (_value: unknown, row) => (
-        <div>
+        <div className="flex flex-col gap-1">
           {row.secrets.map((secret) => (
-            <div key={secret.id} style={{ marginBottom: 4 }}>
+            <div key={secret.id} className="flex items-center gap-2 text-xs">
               <span>{formatTime(secret.created_at)}</span>
               {secret.revoked_at ? (
-                <span style={{ marginLeft: 8 }}>Revoked</span>
+                <span className="text-fg-muted">Revoked</span>
               ) : (
                 <Popconfirm
-                  title="Revoke this secret? It can no longer be exchanged for a token."
+                  title="Revoke this secret?"
+                  description="It can no longer be exchanged for a token. Other secrets on this client keep working."
                   okText="Revoke"
                   cancelText="Cancel"
                   okButtonProps={{ danger: true }}
                   onConfirm={() => revokeSecret(row.id, secret.id)}
                 >
-                  <Button type="link" size="small">
+                  <Button type="link" size="small" className="px-0">
                     Revoke
                   </Button>
                 </Popconfirm>
@@ -628,31 +742,23 @@ function ServiceAccounts() {
     {
       title: "Actions",
       key: "actions",
-      width: 180,
+      width: 190,
       render: (_value: unknown, row) => (
         <Space size={4}>
-          <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => void addSecret(row)}>
+          <Button type="link" size="small" className="px-0" onClick={() => void addSecret(row)}>
             Add secret
           </Button>
-          <Popconfirm
-            title="Delete this service account? This removes the identity. Runs it already started stay."
-            okText="Delete"
-            cancelText="Cancel"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => removeAccount(row)}
-          >
-            <Button type="link" danger size="small" style={{ paddingInline: 0 }}>
-              Delete
-            </Button>
-          </Popconfirm>
+          <Button type="link" danger size="small" className="px-0" onClick={() => confirmDelete(row)}>
+            Delete
+          </Button>
         </Space>
       ),
     },
   ];
 
   return (
-    <div style={{ padding: 16 }}>
-      <Typography.Paragraph style={{ marginTop: 0 }}>
+    <div className="p-4">
+      <Typography.Paragraph className="mt-0">
         Service accounts are for external systems. They are not user accounts and have no password login. A new
         account is enabled.
       </Typography.Paragraph>
@@ -660,23 +766,8 @@ function ServiceAccounts() {
         Turning it off stops new tokens immediately and invalidates tokens that have not expired. The task list,
         credentials, and runs stay. Turning it back on does not issue a new secret.
       </Typography.Paragraph>
-      {revealed ? (
-        <Typography.Paragraph
-          style={{
-            background: "var(--accent-soft)",
-            border: "1px solid #BFDBFE",
-            borderRadius: 8,
-            padding: 12,
-          }}
-        >
-          Copy this secret now. It will not be shown again.
-          <br />
-          Client ID: <code>{revealed.clientId}</code>
-          <br />
-          Secret: <code>{revealed.clientSecret}</code>
-        </Typography.Paragraph>
-      ) : null}
-      <Space style={{ marginBottom: 12 }} wrap>
+      {revealed ? <SecretCard secret={revealed} onClose={() => setRevealed(null)} /> : null}
+      <Space className="mb-3" wrap>
         <Input
           aria-label="Service account name"
           placeholder="Name"
@@ -685,13 +776,13 @@ function ServiceAccounts() {
           onChange={(event) => setName(event.target.value)}
           style={{ width: 240 }}
         />
-        <Select
+        <Select<number>
           aria-label="Tasks"
           mode="multiple"
           placeholder="Tasks"
           value={dagIds}
           options={tasks.map((task) => ({ value: task.id, label: task.name }))}
-          onChange={(value) => setDagIds(value)}
+          onChange={setDagIds}
           style={{ minWidth: 280 }}
         />
         <Button type="primary" loading={saving} onClick={() => void createAccount()}>
@@ -699,21 +790,86 @@ function ServiceAccounts() {
         </Button>
       </Space>
       {error ? (
-        <Typography.Paragraph type="danger" style={{ marginBottom: 12 }}>
+        <Typography.Paragraph type="danger" className="mb-3">
           {error}
         </Typography.Paragraph>
       ) : null}
-      <Table<ServiceAccountRow>
-        size="middle"
-        rowKey="id"
-        columns={columns}
-        dataSource={rows}
-        loading={loading}
-        pagination={false}
-        locale={{ emptyText: "No service accounts yet" }}
-      />
+      <div className="overflow-hidden rounded-lg border border-border">
+        <Table<ServiceAccountRow>
+          size="middle"
+          rowKey="id"
+          columns={columns}
+          dataSource={rows}
+          loading={loading}
+          pagination={false}
+          locale={{ emptyText: "No service accounts yet" }}
+        />
+      </div>
     </div>
   );
+}
+
+function SecretCard({ secret, onClose }: { secret: RevealedSecret; onClose: () => void }) {
+  const [copied, setCopied] = useState<"client" | "secret" | null>(null);
+
+  async function copy(kind: "client" | "secret", value: string) {
+    const ok = await copyText(value);
+    if (!ok) return;
+    setCopied(kind);
+    window.setTimeout(() => setCopied((current) => (current === kind ? null : current)), 1600);
+  }
+
+  return (
+    <Alert
+      type="warning"
+      showIcon
+      className="mb-3"
+      title={`Secret created for ${secret.account}`}
+      description={
+        <div className="flex flex-col gap-3">
+          <span>
+            Copy this secret now. It is shown once: after this card is closed, it cannot be viewed again.
+            Rotating the secret does not restore the previous one.
+          </span>
+          <div className="flex flex-col gap-2">
+            <SecretRow label="Client ID" value={secret.clientId} copied={copied === "client"} onCopy={() => void copy("client", secret.clientId)} />
+            <SecretRow label="Client secret" value={secret.clientSecret} copied={copied === "secret"} onCopy={() => void copy("secret", secret.clientSecret)} />
+          </div>
+          <div className="flex justify-end">
+            <Button type="primary" size="small" onClick={onClose}>
+              I saved it
+            </Button>
+          </div>
+        </div>
+      }
+    />
+  );
+}
+
+function SecretRow({
+  label,
+  value,
+  copied,
+  onCopy,
+}: {
+  label: string;
+  value: string;
+  copied: boolean;
+  onCopy: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-2 rounded-md border border-border bg-surface px-2.5 py-2">
+      <span className="w-24 shrink-0 text-xs text-fg-muted">{label}</span>
+      <code className="min-w-0 flex-1 truncate font-mono text-xs">{value}</code>
+      <Button size="small" icon={copied ? <Check /> : <Copy />} onClick={onCopy} aria-label={`Copy ${label}`}>
+        {copied ? "Copied" : "Copy"}
+      </Button>
+    </div>
+  );
+}
+
+function taskNames(row: ServiceAccountRow): string {
+  return row.tasks.map((task) => task.name).join(", ");
 }
 
 function readAccount(item: unknown): ServiceAccountRow[] {
@@ -766,11 +922,11 @@ function readPublishedTask(item: unknown): PublishedTask[] {
   return [{ id: record.id, name: record.name }];
 }
 
-function readRevealed(body: unknown): RevealedSecret | null {
+function readRevealed(body: unknown, account: string): RevealedSecret | null {
   if (!body || typeof body !== "object") return null;
   const record = body as Record<string, unknown>;
   if (typeof record.client_id !== "string" || typeof record.client_secret !== "string") return null;
-  return { clientId: record.client_id, clientSecret: record.client_secret };
+  return { clientId: record.client_id, clientSecret: record.client_secret, account: String(record.name ?? account) };
 }
 
 function formatTime(value: string): string {
@@ -779,22 +935,28 @@ function formatTime(value: string): string {
   return date.toLocaleString("en-US", { hour12: false });
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description?: string;
+  children: ReactNode;
+}) {
   return (
-    <section style={{ marginBottom: 16 }}>
-      <Typography.Title level={5} style={{ margin: "0 0 8px", fontSize: 16, fontWeight: 600 }}>
-        {title}
-      </Typography.Title>
-      <div
-        style={{
-          background: "var(--surface)",
-          border: "1px solid var(--border)",
-          borderRadius: 8,
-          overflow: "hidden",
-        }}
-      >
-        {children}
+    <section className="flex flex-col gap-2">
+      <div>
+        <Typography.Title level={5} className="m-0 text-base">
+          {title}
+        </Typography.Title>
+        {description ? (
+          <Typography.Paragraph type="secondary" className="mt-1 mb-0 text-xs">
+            {description}
+          </Typography.Paragraph>
+        ) : null}
       </div>
+      <div className="overflow-hidden rounded-lg border border-border bg-surface">{children}</div>
     </section>
   );
 }
