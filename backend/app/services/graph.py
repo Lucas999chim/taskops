@@ -56,4 +56,212 @@ def is_empty_graph(definition: object) -> bool:
         return True
     for node in raw:
         if not isinstance(node, dict):
-            con…
+            continue
+        node_id = node.get("id")
+        if isinstance(node_id, str) and node_id != "":
+            return False
+    return True
+
+
+def isolate_operator_node(definition: object, node_id: str) -> dict:
+    """One operator node and no edges, so try-run does not walk the graph."""
+    nodes = definition.get("nodes") if isinstance(definition, dict) else None
+    if not isinstance(nodes, list):
+        raise TryNodeMissing(node_id)
+    for node in nodes:
+        if not isinstance(node, dict) or node.get("id") != node_id:
+            continue
+        operator = node.get("operator")
+        if operator == START_OPERATOR:
+            raise StartNodeTryRun(node_id)
+        if operator not in OPERATORS:
+            raise TryNodeNotOperator(node_id)
+        snapshot = {"nodes": [dict(node)], "edges": []}
+        if isinstance(definition, dict) and isinstance(definition.get("variables"), list):
+            snapshot["variables"] = definition["variables"]
+        return snapshot
+    raise TryNodeMissing(node_id)
+
+
+def control_timeout_error(definition: object) -> str | None:
+    """Refuse ``timeout_seconds`` on a control node.
+
+    ``start`` and ``branch`` are evaluated inline and have no execution time to
+    bound. A deadline there would be silently ignored, so validation rejects it
+    instead. An executable node keeps its per-node opt-in deadline.
+    """
+    if not isinstance(definition, dict):
+        return None
+    raw_nodes = definition.get("nodes")
+    if not isinstance(raw_nodes, list):
+        return None
+    for node in raw_nodes:
+        if not isinstance(node, dict):
+            continue
+        if node.get("operator") not in (START_OPERATOR, BRANCH_OPERATOR):
+            continue
+        config = node.get("config")
+        if not isinstance(config, dict) or "timeout_seconds" not in config:
+            continue
+        if config.get("timeout_seconds") is None:
+            continue
+        node_id = node.get("id")
+        label = node_id if isinstance(node_id, str) and node_id else "node"
+        return f"{label}: control nodes do not support timeout_seconds"
+    return None
+
+
+def branch_edge_error(definition: object) -> str | None:
+    """Refuse a branch node whose outgoing labels are not exactly true and false."""
+    if not isinstance(definition, dict):
+        return None
+    raw_nodes = definition.get("nodes")
+    raw_edges = definition.get("edges")
+    if not isinstance(raw_nodes, list) or not isinstance(raw_edges, list):
+        return None
+    for node in raw_nodes:
+        if not isinstance(node, dict) or node.get("operator") != BRANCH_OPERATOR:
+            continue
+        node_id = node.get("id")
+        if not isinstance(node_id, str) or node_id == "":
+            continue
+        labels: list[object] = []
+        for edge in raw_edges:
+            if isinstance(edge, dict) and edge.get("source") == node_id:
+                labels.append(edge.get("label"))
+        if (
+            len(labels) == 2
+            and labels[0] in ("true", "false")
+            and labels[1] in ("true", "false")
+            and labels[0] != labels[1]
+        ):
+            continue
+        return f"{node_id}: branch requires outgoing edges labeled true and false"
+    return None
+
+
+def reachable_node_ids(definition: object, decisions: Mapping[str, str]) -> set[str] | None:
+    """Nodes reachable from roots when each decided branch follows one label.
+
+    A branch that has not run yet still exposes both outgoing edges. A decided
+    branch exposes only the edge whose label equals that decision. Other
+    operators expose every outgoing edge. Returns None when the graph cannot
+    be read.
+    """
+    if not isinstance(definition, dict):
+        return None
+    raw_nodes = definition.get("nodes")
+    raw_edges = definition.get("edges")
+    if not isinstance(raw_nodes, list) or not isinstance(raw_edges, list):
+        return None
+    operators: dict[str, str] = {}
+    order: list[str] = []
+    for node in raw_nodes:
+        if not isinstance(node, dict):
+            return None
+        node_id = node.get("id")
+        if not isinstance(node_id, str) or node_id == "":
+            return None
+        operator = node.get("operator")
+        operators[node_id] = operator if isinstance(operator, str) else ""
+        order.append(node_id)
+    outgoing: dict[str, list[tuple[str, str | None]]] = {node_id: [] for node_id in order}
+    indegree = {node_id: 0 for node_id in order}
+    for edge in raw_edges:
+        if not isinstance(edge, dict):
+            return None
+        source = edge.get("source")
+        target = edge.get("target")
+        if not isinstance(source, str) or not isinstance(target, str):
+            return None
+        if source not in outgoing or target not in indegree:
+            return None
+        label = edge.get("label")
+        outgoing[source].append((target, label if isinstance(label, str) else None))
+        indegree[target] += 1
+    seen: set[str] = set()
+    stack = [node_id for node_id in order if indegree[node_id] == 0]
+    while stack:
+        name = stack.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        chosen = decisions.get(name) if operators.get(name) == BRANCH_OPERATOR else None
+        for target, label in outgoing[name]:
+            if chosen is not None and label != chosen:
+                continue
+            if target not in seen:
+                stack.append(target)
+    return seen
+
+
+def start_node_id(definition: object) -> str | None:
+    """First start node, if the canvas included one."""
+    if not isinstance(definition, dict):
+        return None
+    raw = definition.get("nodes")
+    if not isinstance(raw, list):
+        return None
+    for node in raw:
+        if (
+            isinstance(node, dict)
+            and node.get("operator") == START_OPERATOR
+            and isinstance(node.get("id"), str)
+            and node.get("id") != ""
+        ):
+            return node["id"]
+    return None
+
+
+def node_map(definition: object) -> dict[str, dict]:
+    """Node id -> node object for a well-formed definition; empty otherwise."""
+    if not isinstance(definition, dict):
+        return {}
+    raw = definition.get("nodes", [])
+    if not isinstance(raw, list):
+        return {}
+    nodes: dict[str, dict] = {}
+    for node in raw:
+        if isinstance(node, dict) and isinstance(node.get("id"), str):
+            nodes[node["id"]] = node
+    return nodes
+
+
+def operator_map(definition: object) -> dict[str, str]:
+    """Node id -> operator id. Missing or non-string operators map to ``""``."""
+    return {
+        node_id: operator if isinstance(operator := node.get("operator"), str) else ""
+        for node_id, node in node_map(definition).items()
+    }
+
+
+def direct_parents(definition: object, node_id: str) -> set[str]:
+    """Direct source nodes of every edge that targets ``node_id``."""
+    if not isinstance(definition, dict):
+        return set()
+    raw = definition.get("edges", [])
+    if not isinstance(raw, list):
+        return set()
+    parents: set[str] = set()
+    for edge in raw:
+        if (
+            isinstance(edge, dict)
+            and edge.get("target") == node_id
+            and isinstance(edge.get("source"), str)
+        ):
+            parents.add(edge["source"])
+    return parents
+
+
+def outgoing_labels(definition: object, node_id: str) -> list[object]:
+    """Labels of every outgoing edge of ``node_id``, in definition order."""
+    if not isinstance(definition, dict):
+        return []
+    raw = definition.get("edges", [])
+    if not isinstance(raw, list):
+        return []
+    labels: list[object] = []
+    for edge in raw:
+        if isinstance(edge, dict) and edge.get("source") == node_id:
+            labels.append(edge.get("label"))
+    return labels
