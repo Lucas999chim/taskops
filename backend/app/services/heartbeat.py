@@ -52,4 +52,142 @@ def record_heartbeat(run_id: int, worker_id: str | None) -> bool:
         if worker_id is None:
             stmt = stmt.where(Run.worker_id.is_(None))
         else:
-            stmt…
+            stmt = stmt.where(Run.worker_id == worker_id)
+        result = session.execute(stmt.values(heartbeat_at=now))
+        session.commit()
+        return result.rowcount == 1
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+class Heartbeat:
+    """Background refresh of ``heartbeat_at`` for one claimed run."""
+
+    def __init__(self, run_id: int, worker_id: str | None) -> None:
+        self._stop = threading.Event()
+        interval = get_settings().worker_heartbeat_interval_seconds
+        if interval <= 0:
+            interval = 5.0
+        self._thread = threading.Thread(
+            target=self._loop,
+            name=f"heartbeat-{run_id}",
+            args=(run_id, worker_id, interval),
+            daemon=True,
+        )
+        self._thread.start()
+
+    def close(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=1)
+
+    def _loop(self, run_id: int, worker_id: str | None, interval: float) -> None:
+        while not self._stop.wait(interval):
+            try:
+                owned = record_heartbeat(run_id, worker_id)
+            except Exception:
+                logger.exception("heartbeat update failed for run %s", run_id)
+                continue
+            if not owned:
+                return
+
+
+def recover_stale_runs(*, actor: str = "worker") -> list[int]:
+    """Fail running runs whose heartbeat has timed out.
+
+    Called on API startup, worker startup, and each worker poll. A heartbeat
+    that is still fresh is left running. Returns the run ids that changed.
+    """
+    settings = get_settings()
+    timeout = settings.worker_stale_timeout_seconds
+    if timeout < 0:
+        timeout = 0
+    cutoff = utcnow() - timedelta(seconds=timeout)
+    with immediate_transaction() as tx:
+        changed = _recover_locked(tx.session, cutoff=cutoff, actor=actor)
+        tx.commit()
+        return changed
+
+
+def _recover_locked(
+    session: Session,
+    *,
+    cutoff: datetime,
+    actor: str,
+) -> list[int]:
+    run_ids = list(
+        session.scalars(
+            select(Run.id).where(Run.status == RunStatus.RUNNING).order_by(Run.id.asc())
+        ).all()
+    )
+    changed: list[int] = []
+    for run_id in run_ids:
+        run = session.get(Run, run_id)
+        if run is None or as_status(run.status) is not RunStatus.RUNNING:
+            continue
+        if bool(run.node_mode):
+            # Node-mode runs are leased per attempt; the stale-lease sweep owns
+            # them. A node run can legitimately have no ``heartbeat_at`` update
+            # while a long executable node is running, so the run-level timeout
+            # must not fail it.
+            continue
+        if not _is_stale(run.heartbeat_at, cutoff):
+            continue
+        if _fail(session, run, actor):
+            changed.append(run_id)
+    return changed
+
+
+def _is_stale(heartbeat_at: datetime | None, cutoff: datetime) -> bool:
+    """Missing heartbeats are stale. Aware timestamps are compared as naive UTC."""
+    if heartbeat_at is None:
+        return True
+    observed = heartbeat_at
+    if observed.tzinfo is not None:
+        observed = observed.astimezone(timezone.utc).replace(tzinfo=None)
+    return observed < cutoff
+
+
+def _fail(session: Session, run: Run, actor: str) -> bool:
+    run_id = run.id
+    current = as_status(run.status)
+    previous_worker = run.worker_id
+    previous_heartbeat = run.heartbeat_at
+    requeues = int(run.requeue_count or 0)
+    try:
+        updated = transition_run(session, run, RunStatus.FAILED)
+    except InvalidTransition as exc:
+        if exc.lost_update:
+            logger.info("stale run %s changed before it could be failed", run_id)
+            return False
+        session.expire_all()
+        fresh = session.get(Run, run_id)
+        if fresh is None or as_status(fresh.status) is not RunStatus.FAILED:
+            logger.info("stale run %s changed before it could be failed", run_id)
+            return False
+        updated = fresh
+    append_audit(
+        session,
+        actor=actor,
+        action=STALE_FAILED,
+        resource_type="run",
+        resource_id=str(updated.id),
+        detail={
+            "cause": "stale_heartbeat",
+            "worker_id": previous_worker,
+            "heartbeat_at": _iso(previous_heartbeat),
+            "requeue_count": requeues,
+            "status": RunStatus.FAILED.value,
+            "previous_status": current.value,
+        },
+    )
+    logger.info("stale run %s marked failed", updated.id)
+    return True
+
+
+def _iso(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    return value.isoformat()
