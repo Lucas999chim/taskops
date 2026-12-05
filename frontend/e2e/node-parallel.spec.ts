@@ -85,7 +85,7 @@ test("node mode shows Running N / M and executes a parallel DAG", async ({ page 
   expect(runningNodes.get("left")).toMatchObject({ node_class: "executable", retry_index: 0 });
   expect(runningNodes.get("left")).not.toHaveProperty("lease_owner");
 
-  await expect(page.getByText("Success").first()).toBeVisible({ timeout: 40_000 });
+  await expect(page.getByText("Succeeded").first()).toBeVisible({ timeout: 40_000 });
   const final = await (await page.request.get(`/api/runs/${runId}`)).json();
   expect(final.status).toBe("success");
   expect(final.running_nodes).toBe(0);

@@ -187,8 +187,8 @@ export function ScheduleSettings({
       </div>
       <div
         style={{
-          background: "#FFFFFF",
-          border: "1px solid #E5E7EB",
+          background: "var(--surface)",
+          border: "1px solid var(--border)",
           borderRadius: 8,
           padding: 20,
         }}
@@ -374,7 +374,7 @@ function readOnlyLine(label: string, value: string | null): string {
 function catchUpNotes(on: boolean) {
   if (!on) return null;
   return (
-    <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4 }}>{CATCH_UP_REMINDER}</div>
+    <div style={{ color: "var(--fg-muted)", fontSize: 12, marginTop: 4 }}>{CATCH_UP_REMINDER}</div>
   );
 }
 

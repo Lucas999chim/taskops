@@ -2,9 +2,9 @@
 
 export function EmptyHint({ title, hint }: { title: string; hint: string }) {
   return (
-    <div>
-      <div style={{ color: "#111827", lineHeight: "22px" }}>{title}</div>
-      <div style={{ color: "#6B7280", fontSize: 12, lineHeight: "20px" }}>{hint}</div>
+    <div className="py-2">
+      <div className="text-sm font-medium text-foreground">{title}</div>
+      <div className="mt-0.5 text-xs leading-5 text-fg-muted">{hint}</div>
     </div>
   );
 }

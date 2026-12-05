@@ -45,8 +45,8 @@ type RunKind = "formal" | "debug" | "dry";
 const DEFAULT_TAB: TaskTab = "settings";
 
 const panelStyle = {
-  background: "#FFFFFF",
-  border: "1px solid #E5E7EB",
+  background: "var(--surface)",
+  border: "1px solid var(--border)",
   borderRadius: 8,
   padding: 20,
 } as const;
@@ -403,7 +403,7 @@ export function TaskHistoryView({
                     Identity
                   </Typography.Title>
                   <div style={panelStyle}>
-                    <div style={{ marginBottom: 4, color: "#374151" }}>Name</div>
+                    <div style={{ marginBottom: 4, color: "var(--fg-secondary)" }}>Name</div>
                     {allowConfigure ? (
                       <Input
                         maxLength={255}
@@ -414,10 +414,10 @@ export function TaskHistoryView({
                     ) : (
                       <div style={{ lineHeight: "22px" }}>{task.name}</div>
                     )}
-                    <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4, marginBottom: 16 }}>
+                    <div style={{ color: "var(--fg-muted)", fontSize: 12, marginTop: 4, marginBottom: 16 }}>
                       Task names are unique. A name already in use is refused.
                     </div>
-                    <div style={{ marginBottom: 4, color: "#374151" }}>Description</div>
+                    <div style={{ marginBottom: 4, color: "var(--fg-secondary)" }}>Description</div>
                     {allowConfigure ? (
                       <Input.TextArea
                         value={description}
@@ -431,7 +431,7 @@ export function TaskHistoryView({
                       </div>
                     )}
                     <div style={{ height: 16 }} />
-                    <div style={{ marginBottom: 4, color: "#374151" }}>Concurrency</div>
+                    <div style={{ marginBottom: 4, color: "var(--fg-secondary)" }}>Concurrency</div>
                     {allowConfigure ? (
                       <InputNumber
                         min={1}
@@ -444,7 +444,7 @@ export function TaskHistoryView({
                     ) : (
                       <div style={{ lineHeight: "22px" }}>{task.concurrency}</div>
                     )}
-                    <div style={{ color: "#6B7280", fontSize: 12, marginTop: 4 }}>
+                    <div style={{ color: "var(--fg-muted)", fontSize: 12, marginTop: 4 }}>
                       Maximum simultaneous formal runs. Debug, Try run, and Dry run do not count.
                     </div>
                     {allowConfigure ? (
@@ -596,8 +596,8 @@ function RunTable({
     <div>
       <div
         style={{
-          background: "#FFFFFF",
-          border: "1px solid #E5E7EB",
+          background: "var(--surface)",
+          border: "1px solid var(--border)",
           borderRadius: 8,
           overflow: "hidden",
         }}

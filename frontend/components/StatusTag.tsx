@@ -1,15 +1,59 @@
 "use client";
 
-import { Tag } from "antd";
+import type { CSSProperties } from "react";
 
-const STATUS_COLOR: Record<string, string> = {
-  queued: "default",
-  running: "processing",
-  success: "success",
-  failed: "error",
-  cancelled: "warning",
+import { cn } from "@/lib/utils";
+
+type Tone = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "neutral";
+
+const STATUS: Record<string, { label: string; tone: Tone }> = {
+  queued: { label: "Queued", tone: "queued" },
+  pending: { label: "Queued", tone: "queued" },
+  running: { label: "Running", tone: "running" },
+  success: { label: "Succeeded", tone: "succeeded" },
+  succeeded: { label: "Succeeded", tone: "succeeded" },
+  failed: { label: "Failed", tone: "failed" },
+  cancelled: { label: "Cancelled", tone: "cancelled" },
+  canceled: { label: "Cancelled", tone: "cancelled" },
 };
 
-export function StatusTag({ status }: { status: string }) {
-  return <Tag color={STATUS_COLOR[status] ?? "default"}>{status}</Tag>;
+function describe(status: string): { label: string; tone: Tone } {
+  const known = STATUS[status.toLowerCase()];
+  if (known) return known;
+  const label = status
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+  return { label: label || "Unknown", tone: "neutral" };
+}
+
+export function StatusTag({ status, className }: { status: string; className?: string }) {
+  const { label, tone } = describe(status);
+  const colorTone =
+    tone === "succeeded" ? "success" : tone === "neutral" ? "queued" : tone;
+  const style: CSSProperties = {
+    backgroundColor: `var(--tone-${colorTone}-bg)`,
+    borderColor: `var(--tone-${colorTone}-border)`,
+    color: `var(--tone-${colorTone}-text)`,
+  };
+
+  return (
+    <span
+      data-status={status}
+      style={style}
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-full border px-2 py-px text-xs font-medium whitespace-nowrap align-middle",
+        className,
+      )}
+    >
+      <span
+        aria-hidden="true"
+        style={{ backgroundColor: `var(--tone-${colorTone}-dot)` }}
+        className={cn(
+          "size-1.5 shrink-0 rounded-full",
+          tone === "running" && "animate-pulse motion-reduce:animate-none",
+        )}
+      />
+      {label}
+    </span>
+  );
 }
