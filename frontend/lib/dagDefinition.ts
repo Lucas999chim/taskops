@@ -10,6 +10,7 @@ import {
 export const OPERATORS = [
   "bash",
   "python",
+  "python_branch",
   "ssh",
   "sql_execute",
   "timedelta",
@@ -32,6 +33,7 @@ export type CsvEncoding = "utf-8-sig" | "utf-8";
 export type BodySource = "text" | "file";
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 export type SftpDirection = "put" | "get";
+export type PythonMode = "inline" | "file";
 export type HeaderPair = { name: string; value: string };
 export type SheetDraft = { name: string; sql: string };
 
@@ -44,6 +46,12 @@ export type NodeOperator = OperatorName | typeof START_OPERATOR;
 export type OperatorConfig = {
   command?: string;
   code?: string;
+  /** Python and Python Branch: inline code or a mounted Script file. */
+  mode?: PythonMode;
+  /** Script file path relative to PYTHON_SCRIPTS_DIR, e.g. etl/daily.py. */
+  script?: string;
+  /** Script file CLI arguments. Each item supports {{ var }}, {{ input }}, {{ xcom }}. */
+  args?: string[];
   keep_working_directory?: boolean;
   sql?: string;
   data_source?: string;
@@ -116,6 +124,8 @@ export function operatorLabel(operator: NodeOperator): string {
       return "Bash";
     case "python":
       return "Python";
+    case "python_branch":
+      return "Python Branch";
     case "ssh":
       return "SSH";
     case "sql_execute":
@@ -146,7 +156,9 @@ export function defaultConfig(operator: OperatorName): OperatorConfig {
     case "bash":
       return { command: "" };
     case "python":
-      return { code: "" };
+      return { mode: "inline", code: "" };
+    case "python_branch":
+      return { mode: "inline", code: "" };
     case "ssh":
       return { host: "", command: "" };
     case "sql_execute":
@@ -356,7 +368,22 @@ function configError(node: DagNode): string | null {
   if (node.operator === START_OPERATOR) return null;
   const config = node.config;
   if (node.operator === "bash" && !config.command?.trim()) return "bash requires command";
-  if (node.operator === "python" && !config.code?.trim()) return "python requires code";
+  if (node.operator === "python" || node.operator === "python_branch") {
+    const label = node.operator === "python" ? "python" : "python_branch";
+    if (config.mode === "file") {
+      const script = config.script?.trim() ?? "";
+      if (!script) return `${label} requires a script path`;
+      if (script.startsWith("/") || script.startsWith("\\")) {
+        return `${label} script path must be relative to PYTHON_SCRIPTS_DIR`;
+      }
+      if (script.split(/[\\/]/).includes("..")) {
+        return `${label} script path must not contain ..`;
+      }
+      if (!script.endsWith(".py")) return `${label} script path must end in .py`;
+    } else if (!config.code?.trim()) {
+      return `${label} requires code`;
+    }
+  }
   if (node.operator === "ssh") {
     if (!config.host?.trim()) return "ssh requires host";
     if (!config.command?.trim()) return "ssh requires command";
@@ -419,6 +446,7 @@ function configError(node: DagNode): string | null {
   switch (node.operator) {
     case "bash":
     case "python":
+    case "python_branch":
     case "ssh":
     case "sql_execute":
     case "timedelta":
@@ -512,6 +540,12 @@ function readConfig(operator: OperatorName, raw: unknown): OperatorConfig {
   const config: OperatorConfig = {};
   if (typeof source.command === "string") config.command = source.command;
   if (typeof source.code === "string") config.code = source.code;
+  if (source.mode === "inline" || source.mode === "file") config.mode = source.mode;
+  if (typeof source.script === "string") config.script = source.script;
+  if (Array.isArray(source.args)) {
+    const args = source.args.filter((item): item is string => typeof item === "string");
+    if (args.length > 0) config.args = args;
+  }
   if (source.keep_working_directory === true) config.keep_working_directory = true;
   if (typeof source.sql === "string") config.sql = source.sql;
   if (typeof source.data_source === "string" || typeof source.data_source === "number") {
@@ -577,6 +611,7 @@ function compactConfig(operator: NodeOperator, config: OperatorConfig): Operator
   switch (operator) {
     case "bash":
     case "python":
+    case "python_branch":
     case "ssh":
     case "sql_execute":
     case "timedelta":
@@ -594,7 +629,17 @@ function compactConfig(operator: NodeOperator, config: OperatorConfig): Operator
   }
   const next: OperatorConfig = {};
   if (operator === "bash" || operator === "ssh") next.command = config.command ?? "";
-  if (operator === "python") next.code = config.code ?? "";
+  if (operator === "python" || operator === "python_branch") {
+    const mode: PythonMode = config.mode === "file" ? "file" : "inline";
+    next.mode = mode;
+    if (mode === "file") {
+      next.script = config.script ?? "";
+      const args = (config.args ?? []).filter((item) => item !== "");
+      if (args.length > 0) next.args = args;
+    } else {
+      next.code = config.code ?? "";
+    }
+  }
   if (operator === "ssh") next.host = config.host ?? "";
   if (operator === "sql_execute") {
     next.data_source = config.data_source ?? "";
@@ -657,7 +702,10 @@ function compactConfig(operator: NodeOperator, config: OperatorConfig): Operator
       next.right = typeof config.right === "string" ? config.right : "";
     }
   }
-  if ((operator === "bash" || operator === "python") && config.keep_working_directory === true) {
+  if (
+    (operator === "bash" || operator === "python" || operator === "python_branch") &&
+    config.keep_working_directory === true
+  ) {
     next.keep_working_directory = true;
   }
   if (config.timeout_seconds !== undefined && Number.isFinite(config.timeout_seconds)) {
@@ -666,7 +714,11 @@ function compactConfig(operator: NodeOperator, config: OperatorConfig): Operator
   if (typeof config.max_retries === "number" && Number.isFinite(config.max_retries)) {
     next.max_retries = Math.max(0, Math.min(5, Math.trunc(config.max_retries)));
   }
-  if ((operator === "bash" || operator === "python") && config.env && Object.keys(config.env).length > 0) {
+  if (
+    (operator === "bash" || operator === "python" || operator === "python_branch") &&
+    config.env &&
+    Object.keys(config.env).length > 0
+  ) {
     next.env = config.env;
   }
   return next;

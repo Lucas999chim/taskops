@@ -51,6 +51,7 @@ export const OPERATOR_OPTIONS = [
   { label: "Branch", value: "branch" },
   { label: "Bash", value: "bash" },
   { label: "Python", value: "python" },
+  { label: "Python Branch", value: "python_branch" },
   { label: "SQL execute", value: "sql_execute" },
   { label: "SQL export", value: "sql_export" },
   { label: "HTTP", value: "http" },
