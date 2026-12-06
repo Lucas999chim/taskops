@@ -105,6 +105,60 @@ export function rangeWindow(
   };
 }
 
+/**
+ * Convert an ISO instant to the ``datetime-local`` value the browser expects.
+ *
+ * The input has minute precision. The start of a window is rounded down and
+ * the end is rounded up, so a link such as ``started_to=10:10:34`` still
+ * includes the run that started at 10:10:20 after the round trip.
+ */
+export function isoToLocalInput(
+  value: string | null | undefined,
+  edge: "start" | "end" = "start",
+): string {
+  if (!value) return "";
+  // Backend timestamps are naive UTC; a browser-parsed string without a zone
+  // would be read as local time and shift the window.
+  const hasZone = /(?:Z|[+-]\d{2}:\d{2})$/.test(value);
+  const parsed = new Date(hasZone ? value : `${value}Z`);
+  if (Number.isNaN(parsed.getTime())) return "";
+  if (edge === "end" && (parsed.getSeconds() > 0 || parsed.getMilliseconds() > 0)) {
+    parsed.setMinutes(parsed.getMinutes() + 1);
+  }
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}T${pad(
+    parsed.getHours(),
+  )}:${pad(parsed.getMinutes())}`;
+}
+
+/**
+ * Seed the task runs filters from the URL, so a dashboard link such as
+ * ``/runs?status=failed&started_from=...`` opens already filtered.
+ */
+export function filtersFromParams(params: {
+  get(key: string): string | null;
+}): RunFilters {
+  const filters = defaultRunFilters();
+  const kind = params.get("kind");
+  if (kind === "formal" || kind === "debug" || kind === "dry") filters.kind = kind;
+  const status = params.get("status");
+  if (status && RUN_STATUS_OPTIONS.some((option) => option.value === status)) {
+    filters.status = status;
+  }
+  const dagId = params.get("dag_id");
+  if (dagId && /^\d+$/.test(dagId)) filters.dagId = dagId;
+  const trigger = params.get("trigger");
+  if (trigger === "scheduled" || trigger === "manual") filters.trigger = trigger;
+  const from = params.get("started_from");
+  const to = params.get("started_to");
+  if (from || to) {
+    filters.range = "custom";
+    filters.from = isoToLocalInput(from, "start");
+    filters.to = isoToLocalInput(to, "end");
+  }
+  return filters;
+}
+
 export function localInputToIso(value: string): string | null {
   if (!value.trim()) return null;
   const parsed = new Date(value);

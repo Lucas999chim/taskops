@@ -1,5 +1,21 @@
 export type RoleName = "viewer" | "operator" | "developer" | "admin" | "user";
 
+// While the session is being ended, console components must not fire one more
+// authenticated request: the cookie is already gone, so it could only 401.
+let sessionEnding = false;
+
+export function beginSessionEnd() {
+  sessionEnding = true;
+}
+
+export function endSessionEnd() {
+  sessionEnding = false;
+}
+
+export function isSessionEnding() {
+  return sessionEnding;
+}
+
 export type TaskPermission =
   | "task.view"
   | "task.trigger"

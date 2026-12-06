@@ -2,7 +2,7 @@
 
 import { Clock3, RefreshCw } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { EmptyHint } from "@/components/EmptyHint";
@@ -28,6 +28,7 @@ import {
   activeRunFilterCount,
   buildRunQuery,
   defaultRunFilters,
+  filtersFromParams,
   type RunFilters,
   type TimeRange,
   type TriggerFilter,
@@ -103,8 +104,10 @@ function durationMs(row: RunRow, now: number): number | null {
 
 export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [runs, setRuns] = useState<RunRow[]>([]);
-  const [filters, setFilters] = useState<RunFilters>(() => defaultRunFilters());
+  // Dashboard links arrive pre-filtered: /runs?status=failed&started_from=…
+  const [filters, setFilters] = useState<RunFilters>(() => filtersFromParams(searchParams));
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);

@@ -12,7 +12,9 @@ async function signIn(page: Page, password = PASSWORD) {
 
 test("sign in, create a task, and land on its design page", async ({ page }) => {
   await signIn(page);
-  await expect(page).toHaveURL(/\/tasks$/);
+  await expect(page).toHaveURL(/\/$/);
+  await page.goto("/tasks");
+  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
 
   const session = (await page.context().cookies()).find((cookie) => cookie.name === "session");
   expect(session).toBeTruthy();
@@ -46,7 +48,7 @@ test("logout clears the HttpOnly session and the BFF rejects anonymous API calls
   page,
 }) => {
   await signIn(page);
-  await expect(page).toHaveURL(/\/tasks$/);
+  await expect(page).toHaveURL(/\/$/);
 
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(page).toHaveURL(/\/login$/);

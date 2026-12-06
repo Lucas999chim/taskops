@@ -1,0 +1,269 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const ADMIN_USERNAME = process.env.E2E_USERNAME ?? "admin";
+const ADMIN_PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
+
+async function signIn(page: Page, username: string, password: string) {
+  await page.goto("/login");
+  await page.getByPlaceholder("LDAP user or local admin").fill(username);
+  await page.locator('input[type="password"]').fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/$/);
+}
+
+function watchErrors(page: Page) {
+  const errors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("response", (response) => {
+    if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`);
+  });
+  return errors;
+}
+
+async function logOut(page: Page) {
+  await page.getByRole("button", { name: "Log out" }).click();
+  // Let the logout round trip finish before starting another sign-in.
+  await expect(page).toHaveURL(/\/login$/);
+  await expect
+    .poll(async () => (await page.context().cookies()).some((cookie) => cookie.name === "session"))
+    .toBe(false);
+}
+
+function macauToday(): string {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Macau" });
+}
+
+async function seedTask(
+  page: Page,
+  name: string,
+  command: string,
+  folderId?: number,
+): Promise<number> {
+  const created = await page.request.post("/api/dags", {
+    data: { name, concurrency: 5, ...(folderId ? { folder_id: folderId } : {}) },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const version = await page.request.post(`/api/dags/${dagId}/versions`, {
+    data: {
+      definition: {
+        nodes: [
+          {
+            id: "job",
+            display_name: "Job",
+            operator: "bash",
+            config: { command },
+            position: { x: 0, y: 0 },
+          },
+        ],
+        edges: [],
+      },
+    },
+  });
+  expect(version.status(), await version.text()).toBe(201);
+  return dagId;
+}
+
+async function triggerAndWait(page: Page, dagId: number, wanted: string) {
+  const triggered = await page.request.post(`/api/dags/${dagId}/trigger`, { data: {} });
+  expect(triggered.status(), await triggered.text()).toBe(201);
+  const runId = (await triggered.json()).id as number;
+  await expect
+    .poll(
+      async () => {
+        const body = await (await page.request.get(`/api/runs/${runId}`)).json();
+        return body.status;
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(wanted);
+  return runId;
+}
+
+test("admin dashboard shows KPIs, task health, issues and both themes", async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors = watchErrors(page);
+  await signIn(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const okTask = `E2E dashboard ok ${suffix}`;
+  const failTask = `E2E dashboard fail ${suffix}`;
+  const okDag = await seedTask(page, okTask, "true");
+  const failDag = await seedTask(page, failTask, "exit 9");
+  await triggerAndWait(page, okDag, "success");
+  const failedRun = await triggerAndWait(page, failDag, "failed");
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "24h", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+
+  for (const testId of [
+    "kpi-total-runs",
+    "kpi-success-rate",
+    "kpi-failed",
+    "kpi-active",
+    "kpi-delay",
+  ]) {
+    await expect(page.getByTestId(testId)).toBeVisible();
+  }
+
+  // The failing run raises the banner and both task rows appear.
+  const banner = page.getByTestId("failure-banner");
+  await expect(banner).toBeVisible();
+  await expect(banner.getByRole("link", { name: "View failed runs" })).toBeVisible();
+
+  // One click opens the Runs page already filtered to this window.
+  await banner.getByRole("link", { name: "View failed runs" }).click();
+  await expect(page.getByRole("heading", { name: "Runs" })).toBeVisible();
+  await expect(page.getByLabel("Status filter")).toHaveValue("failed");
+  // Narrow to this task so the row is on page one even on a busy history.
+  await page.getByLabel("Task filter").selectOption(String(failDag));
+  await expect(page.getByRole("row", { name: new RegExp(failTask) })).toBeVisible({
+    timeout: 20_000,
+  });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+
+  const okRow = page.getByTestId("dashboard-task").filter({ hasText: okTask });
+  const failRow = page.getByTestId("dashboard-task").filter({ hasText: failTask });
+  await expect(okRow).toBeVisible();
+  await expect(failRow).toBeVisible();
+  await expect(okRow.getByText("Succeeded").first()).toBeVisible();
+  await expect(failRow.getByText("Failed").first()).toBeVisible();
+  // Exact Macau timestamp (MM-DD HH:mm:ss) or "Never run" on the row.
+  await expect(failRow.getByText(/^\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/).first()).toBeVisible();
+
+  // The failed run is listed with its node error and opens the run detail.
+  const issue = page.getByTestId("dashboard-issue").filter({ hasText: failTask }).first();
+  await expect(issue).toBeVisible();
+  await expect(issue).toContainText("Node job failed");
+  await expect(issue.getByRole("link", { name: `Open run ${failedRun}` })).toBeVisible();
+
+  // Admin sees the system health card.
+  await expect(page.getByTestId("system-health")).toBeVisible();
+  await expect(page.getByTestId("system-health")).toContainText("Queue depth");
+
+  // 7d keeps the same data in a wider window.
+  await page.getByRole("button", { name: "7d", exact: true }).click();
+  await expect(page.getByRole("button", { name: "7d", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(failRow).toBeVisible();
+
+  // Custom calendar picker uses Macau dates; today includes the new runs.
+  await page.getByRole("button", { name: "Custom range" }).click();
+  const today = macauToday();
+  await page.getByLabel("From date").fill(today);
+  await page.getByLabel("To date").fill(today);
+  await expect(failRow).toBeVisible();
+  await expect(page.getByText(/Macau time ·/)).toBeVisible();
+
+  // An old custom range has no runs; the matrix keeps the task but shows no
+  // activity in range, and the failure alert disappears.
+  await page.getByLabel("From date").fill("2020-01-01");
+  await page.getByLabel("To date").fill("2020-01-01");
+  await expect(page.getByTestId("kpi-total-runs")).toContainText("0");
+  await expect(page.getByTestId("failure-banner")).toHaveCount(0);
+  await expect(failRow).toContainText("(0 in range)");
+
+  // Back to 24h for the theme check.
+  await page.getByRole("button", { name: "24h", exact: true }).click();
+  await page.getByRole("button", { name: "Dark theme" }).click();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await expect(page.getByTestId("dashboard-task").filter({ hasText: failTask })).toBeVisible();
+  await page.getByRole("button", { name: "Light theme" }).click();
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+
+  expect(errors).toEqual([]);
+});
+
+test("restricted viewer only sees its granted task and no admin widgets", async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors = watchErrors(page);
+  await signIn(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const folderName = `E2E dashboard folder ${suffix}`;
+  const folder = await page.request.post("/api/folders", { data: { name: folderName } });
+  expect(folder.status(), await folder.text()).toBe(201);
+  const folderId = (await folder.json()).id as number;
+  const visibleName = `E2E dashboard visible ${suffix}`;
+  const hiddenName = `E2E dashboard hidden ${suffix}`;
+  const visibleDag = await seedTask(page, visibleName, "true", folderId);
+  const hiddenDag = await seedTask(page, hiddenName, "exit 4");
+  await triggerAndWait(page, visibleDag, "success");
+  await triggerAndWait(page, hiddenDag, "failed");
+
+  const viewer = `e2e-dash-viewer-${suffix}`;
+  const password = "secret123";
+  const createdUser = await page.request.post("/api/local-users", {
+    data: { username: viewer, password, is_global_admin: false },
+  });
+  expect(createdUser.status(), await createdUser.text()).toBe(201);
+  const roles = (await (await page.request.get("/api/roles")).json()) as Array<{
+    id: number;
+    name: string;
+  }>;
+  const viewerRole = roles.find((row) => row.name === "Viewer");
+  expect(viewerRole).toBeTruthy();
+  const granted = await page.request.put(`/api/dags/${visibleDag}/acls`, {
+    data: {
+      entries: [
+        {
+          subject_type: "user",
+          subject_id: viewer,
+          role_id: viewerRole!.id,
+          effect: "allow",
+        },
+      ],
+    },
+  });
+  expect(granted.status(), await granted.text()).toBe(200);
+
+  await logOut(page);
+  await signIn(page, viewer, password);
+
+  const visibleRow = page.getByTestId("dashboard-task").filter({ hasText: visibleName });
+  await expect(visibleRow).toBeVisible();
+  await expect(page.getByTestId("dashboard-task").filter({ hasText: hiddenName })).toHaveCount(0);
+  // Viewer: no trigger, no design, no system health, no clear action.
+  await expect(visibleRow.getByRole("button", { name: "Run", exact: true })).toHaveCount(0);
+  await expect(visibleRow.getByRole("link", { name: "Design" })).toHaveCount(0);
+  await expect(page.getByTestId("system-health")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /Clear nodes for/ })).toHaveCount(0);
+  // The folder filter lists only the folder the viewer may see.
+  await expect(page.getByLabel("Folder filter")).toContainText(folderName);
+
+  expect(errors).toEqual([]);
+});
+
+test("user without any task access gets a friendly empty dashboard", async ({ page }) => {
+  const errors = watchErrors(page);
+  await signIn(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const username = `e2e-dash-empty-${suffix}`;
+  const password = "secret123";
+  const created = await page.request.post("/api/local-users", {
+    data: { username, password, is_global_admin: false },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+
+  await logOut(page);
+  await signIn(page, username, password);
+
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(page.getByText("No tasks are shared with you")).toBeVisible();
+  await expect(page.getByTestId("failure-banner")).toHaveCount(0);
+  await expect(page.getByTestId("system-health")).toHaveCount(0);
+  await expect(page.getByTestId("kpi-total-runs")).toContainText("0");
+
+  expect(errors).toEqual([]);
+});

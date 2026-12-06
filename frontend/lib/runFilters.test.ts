@@ -8,6 +8,8 @@ import {
   buildRunQuery,
   defaultNodeRunFilters,
   defaultRunFilters,
+  filtersFromParams,
+  isoToLocalInput,
   localInputToIso,
   nodeFilterBody,
   readNodeRun,
@@ -184,5 +186,51 @@ describe("readNodeRun error summary", () => {
     };
     expect(readNodeRun(row)?.error_summary).toBe("bash exited with code 3");
     expect(readNodeRun({ ...row, error_summary: null })?.error_summary).toBeNull();
+  });
+});
+
+describe("filtersFromParams", () => {
+  it("opens a dashboard failure link with the same window", () => {
+    const params = new URLSearchParams(
+      "status=failed&dag_id=7&started_from=2026-01-09T16:00:00&started_to=2026-01-10T15:59:59.999999",
+    );
+    const filters = filtersFromParams(params);
+    expect(filters.status).toBe("failed");
+    expect(filters.dagId).toBe("7");
+    expect(filters.range).toBe("custom");
+    // The instant survives the round trip through the browser's local input.
+    expect(new Date(localInputToIso(filters.from) ?? "").toISOString()).toBe(
+      "2026-01-09T16:00:00.000Z",
+    );
+  });
+
+  it("ignores unknown values and keeps the default formal kind", () => {
+    const filters = filtersFromParams(
+      new URLSearchParams("kind=bogus&status=bogus&dag_id=abc&trigger=bogus"),
+    );
+    expect(filters).toEqual(defaultRunFilters());
+  });
+
+  it("rounds the end of a linked window up so the last run stays inside", () => {
+    const filters = filtersFromParams(
+      new URLSearchParams(
+        "status=failed&started_from=2026-01-09T16:00:12&started_to=2026-01-10T16:00:34",
+      ),
+    );
+    expect(Date.parse(localInputToIso(filters.to) ?? "")).toBeGreaterThanOrEqual(
+      Date.parse("2026-01-10T16:00:34Z"),
+    );
+    expect(Date.parse(localInputToIso(filters.from) ?? "")).toBeLessThanOrEqual(
+      Date.parse("2026-01-09T16:00:12Z"),
+    );
+  });
+
+  it("formats an ISO instant as a local datetime input", () => {
+    expect(isoToLocalInput("")).toBe("");
+    expect(isoToLocalInput("not-a-date")).toBe("");
+    // Whatever the machine zone, the input round-trips to the same instant.
+    expect(localInputToIso(isoToLocalInput("2026-01-09T16:00:00"))).toBe(
+      "2026-01-09T16:00:00.000Z",
+    );
   });
 });

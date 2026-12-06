@@ -1,0 +1,302 @@
+"""Dashboard aggregate: KPIs, Macau time windows, and strict RBAC scoping.
+
+The endpoint must never leak another task's metadata to a restricted identity,
+and a user with no visible task gets an empty payload rather than a 403.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select
+
+from app.database import get_session_factory
+from app.models.attempt import Attempt
+from app.models.dag_version import DagVersion
+from app.models.run import Run, RunStatus
+
+from tests.rbac_helpers import (
+    create_local_user,
+    grant_task_acl,
+    login,
+)
+
+
+def _dag(client, name: str) -> int:
+    created = client.post("/dags", json={"name": name, "concurrency": 1})
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+    version = client.post(
+        f"/dags/{dag_id}/versions",
+        json={
+            "definition": {
+                "nodes": [
+                    {"id": "n", "display_name": "n", "operator": "bash", "config": {"command": "true"}}
+                ],
+                "edges": [],
+            }
+        },
+    )
+    assert version.status_code == 201, version.text
+    return dag_id
+
+
+def _seed_run(
+    dag_id: int,
+    *,
+    status: RunStatus,
+    created_at: datetime,
+    started_at: datetime | None,
+    scheduled_for: datetime | None = None,
+    failed_node: str | None = None,
+    heartbeat_at: datetime | None = None,
+) -> int:
+    with get_session_factory()() as session:
+        version = session.scalars(
+            select(DagVersion)
+            .where(DagVersion.dag_id == dag_id)
+            .order_by(DagVersion.version.desc())
+        ).first()
+        assert version is not None
+        run = Run(
+            dag_id=dag_id,
+            dag_version_id=version.id,
+            status=status,
+            triggered_by="local-admin",
+            scheduled=scheduled_for is not None,
+            scheduled_for=scheduled_for,
+            created_at=created_at,
+            started_at=started_at,
+            finished_at=(
+                started_at + timedelta(seconds=5)
+                if started_at is not None and status not in {RunStatus.RUNNING, RunStatus.QUEUED}
+                else None
+            ),
+            heartbeat_at=heartbeat_at,
+        )
+        session.add(run)
+        session.flush()
+        if failed_node is not None:
+            session.add(
+                Attempt(
+                    run_id=run.id,
+                    node_id=failed_node,
+                    attempt_number=1,
+                    retry_index=0,
+                    status=RunStatus.FAILED,
+                    failure_cause="operator_failed",
+                    created_at=created_at,
+                )
+            )
+        session.commit()
+        return run.id
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def test_admin_summary_aggregates_kpis_and_task_health(client):
+    dag_a = _dag(client, "alpha")
+    dag_b = _dag(client, "beta")
+    now = _now()
+
+    _seed_run(
+        dag_a,
+        status=RunStatus.SUCCESS,
+        created_at=now - timedelta(hours=2),
+        started_at=now - timedelta(hours=2) + timedelta(seconds=30),
+    )
+    _seed_run(
+        dag_a,
+        status=RunStatus.FAILED,
+        created_at=now - timedelta(hours=1),
+        started_at=now - timedelta(hours=1),
+        scheduled_for=now - timedelta(hours=1),
+        failed_node="load",
+    )
+    # Outside a 24h window, but still the newest run of beta if inserted last,
+    # so seed it before the active one.
+    _seed_run(
+        dag_b,
+        status=RunStatus.SUCCESS,
+        created_at=now - timedelta(days=3),
+        started_at=now - timedelta(days=3),
+    )
+    _seed_run(
+        dag_b,
+        status=RunStatus.RUNNING,
+        created_at=now - timedelta(minutes=5),
+        started_at=now - timedelta(minutes=5),
+        heartbeat_at=now,
+    )
+
+    response = client.get("/dashboard/summary?range=24h")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+
+    kpis = payload["kpis"]
+    assert kpis["total_runs"] == 3
+    assert kpis["succeeded"] == 1
+    assert kpis["failed"] == 1
+    assert kpis["running"] == 1
+    assert kpis["success_rate"] == 50.0
+    assert kpis["avg_queue_delay_seconds"] is not None
+
+    assert payload["failure_alert"]["has_failures"] is True
+    assert payload["failure_alert"]["failed_runs"] == 1
+    assert payload["failure_alert"]["failed_nodes"] == 1
+
+    tasks = {row["name"]: row for row in payload["tasks"]}
+    assert set(tasks) == {"alpha", "beta"}
+    assert tasks["alpha"]["runs_in_range"] == 2
+    assert tasks["alpha"]["failed_in_range"] == 1
+    assert tasks["alpha"]["success_rate"] == 50.0
+    assert tasks["alpha"]["last_run"]["status"] == "failed"
+    assert [run["status"] for run in tasks["alpha"]["recent_runs"]] == ["failed", "success"]
+    assert tasks["beta"]["runs_in_range"] == 1
+    assert tasks["beta"]["last_run"]["status"] == "running"
+
+    issues = payload["issues"]["recent_runs"]
+    assert [row["run_id"] for row in issues][0] == tasks["alpha"]["last_run"]["id"]
+    assert issues[0]["node_id"] == "load"
+    assert issues[0]["can_clear"] is True
+    assert payload["system_health"] is not None
+    assert payload["system_health"]["queue_depth"] == 0
+    assert payload["system_health"]["running_runs"] == 1
+
+
+def test_custom_range_uses_macau_calendar_boundaries(client):
+    dag_id = _dag(client, "windowed")
+    # Macau is UTC+8. 2026-01-10 local day runs from 2026-01-09T16:00Z to
+    # 2026-01-10T15:59:59.999999Z.
+    before = datetime(2026, 1, 9, 15, 59, 0)
+    inside_start = datetime(2026, 1, 9, 16, 0, 0)
+    inside_end = datetime(2026, 1, 10, 15, 59, 0)
+    after = datetime(2026, 1, 10, 16, 0, 0)
+    for moment in (before, inside_start, inside_end, after):
+        _seed_run(
+            dag_id,
+            status=RunStatus.SUCCESS,
+            created_at=moment,
+            started_at=moment,
+        )
+
+    response = client.get(
+        "/dashboard/summary?range=custom&date_from=2026-01-10&date_to=2026-01-10"
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["range"]["from"] == "2026-01-09T16:00:00"
+    assert payload["range"]["to"] == "2026-01-10T15:59:59.999999"
+    assert payload["kpis"]["total_runs"] == 2
+
+    week = client.get("/dashboard/summary?range=7d")
+    assert week.status_code == 200, week.text
+    assert week.json()["kpis"]["total_runs"] == 0
+
+    invalid = client.get(
+        "/dashboard/summary?range=custom&date_from=2026-01-10&date_to=2026-01-09"
+    )
+    assert invalid.status_code == 422
+    unknown = client.get("/dashboard/summary?range=30d")
+    assert unknown.status_code == 422
+
+
+def test_restricted_user_only_sees_granted_task(client):
+    granted = _dag(client, "granted")
+    hidden = _dag(client, "hidden")
+    now = _now()
+    _seed_run(
+        granted,
+        status=RunStatus.FAILED,
+        created_at=now - timedelta(minutes=30),
+        started_at=now - timedelta(minutes=30),
+        failed_node="job",
+    )
+    _seed_run(
+        hidden,
+        status=RunStatus.FAILED,
+        created_at=now - timedelta(minutes=10),
+        started_at=now - timedelta(minutes=10),
+        failed_node="secret",
+    )
+
+    create_local_user(client, "dash-viewer")
+    grant_task_acl(client, granted, "dash-viewer", "Viewer")
+    viewer = login(client, "dash-viewer")
+
+    response = client.get("/dashboard/summary?range=24h", headers=viewer)
+    assert response.status_code == 200, response.text
+    payload = response.json()
+
+    assert payload["kpis"]["total_runs"] == 1
+    assert payload["kpis"]["failed"] == 1
+    assert [row["name"] for row in payload["tasks"]] == ["granted"]
+    assert {row["dag_id"] for row in payload["issues"]["recent_runs"]} == {granted}
+    assert payload["system_health"] is None
+    # A viewer cannot clear runs.
+    assert all(row["can_clear"] is False for row in payload["issues"]["recent_runs"])
+
+    hidden_read = client.get(f"/dags/{hidden}", headers=viewer)
+    assert hidden_read.status_code == 403
+
+
+def test_zero_permission_user_gets_empty_payload(client):
+    _dag(client, "unrelated")
+    create_local_user(client, "dash-nobody")
+    nobody = login(client, "dash-nobody")
+
+    response = client.get("/dashboard/summary?range=7d", headers=nobody)
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["kpis"]["total_runs"] == 0
+    assert payload["tasks"] == []
+    assert payload["issues"]["recent_runs"] == []
+    assert payload["folders"] == []
+    assert payload["failure_alert"]["has_failures"] is False
+    assert payload["system_health"] is None
+
+
+def test_folder_filter_scopes_every_widget(client):
+    folder = client.post("/folders", json={"name": "Ops"})
+    assert folder.status_code == 201, folder.text
+    folder_id = folder.json()["id"]
+    in_folder = client.post(
+        "/dags", json={"name": "folder-task", "folder_id": folder_id}
+    )
+    assert in_folder.status_code == 201, in_folder.text
+    folder_dag = in_folder.json()["id"]
+    client.post(
+        f"/dags/{folder_dag}/versions",
+        json={
+            "definition": {
+                "nodes": [
+                    {"id": "n", "display_name": "n", "operator": "bash", "config": {"command": "true"}}
+                ],
+                "edges": [],
+            }
+        },
+    )
+    other = _dag(client, "loose-task")
+    now = _now()
+    _seed_run(
+        folder_dag,
+        status=RunStatus.SUCCESS,
+        created_at=now - timedelta(minutes=20),
+        started_at=now - timedelta(minutes=20),
+    )
+    _seed_run(
+        other,
+        status=RunStatus.FAILED,
+        created_at=now - timedelta(minutes=10),
+        started_at=now - timedelta(minutes=10),
+    )
+
+    response = client.get(f"/dashboard/summary?range=24h&folder_id={folder_id}")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["kpis"]["total_runs"] == 1
+    assert payload["kpis"]["failed"] == 0
+    assert [row["name"] for row in payload["tasks"]] == ["folder-task"]
+    assert [row["name"] for row in payload["folders"]] == ["Ops"]
