@@ -155,6 +155,7 @@ from app.services.connection_probe import (
     probe_smtp,
 )
 from app.services.connection_refs import ConnectionKind, referencing_tasks
+from app.services.dashboard import RangeRejected, dashboard_summary
 from app.services.design_lock import LeaseKey, holding
 from app.services.design_lock import claim as claim_lease
 from app.services.design_lock import release as release_lease
@@ -288,6 +289,41 @@ def list_dags(request: Request, session: Session = Depends(get_db)) -> list[dict
         )
         for dag, latest in pairs
     ]
+
+
+@router.get("/dashboard/summary")
+def dashboard_summary_route(
+    request: Request,
+    session: Session = Depends(get_db),
+    range: str = "24h",
+    date_from: str | None = None,
+    date_to: str | None = None,
+    folder_id: int | None = None,
+) -> dict:
+    """One aggregate payload for the homepage dashboard.
+
+    Every widget is scoped here, at the server: the visible task ids come from
+    ``visible_dag_ids`` and every query filters on them, so restricted users
+    never learn about tasks they cannot view. A user with no visible task gets
+    a zero payload with HTTP 200, not a 403.
+
+    ``range`` is ``24h``, ``7d`` or ``custom``. Custom ranges use ``date_from``
+    and ``date_to`` calendar dates evaluated in the Macau time zone.
+    """
+    actor = current_actor(request)
+    if is_service_account(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    try:
+        return dashboard_summary(
+            session,
+            actor,
+            kind=range,
+            date_from=date_from,
+            date_to=date_to,
+            folder_id=folder_id,
+        )
+    except RangeRejected as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
 @router.get("/dags/{dag_id}")
