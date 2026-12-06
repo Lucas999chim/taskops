@@ -49,11 +49,11 @@ export function matchingConnection(
   return rows.find((row) => row.name === trimmed) ?? null;
 }
 
-export function useConnectionLists(): ConnectionLists {
-  const hosts = useNamedConnections("/hosts");
-  const sources = useNamedConnections("/data-sources");
-  const http = useNamedConnections("/http-connections");
-  const smtp = useNamedConnections("/smtp-connections");
+export function useConnectionLists(enabled = true): ConnectionLists {
+  const hosts = useNamedConnections("/hosts", enabled);
+  const sources = useNamedConnections("/data-sources", enabled);
+  const http = useNamedConnections("/http-connections", enabled);
+  const smtp = useNamedConnections("/smtp-connections", enabled);
   return {
     hosts: hosts.rows,
     hostsFailed: hosts.failed,
@@ -66,13 +66,14 @@ export function useConnectionLists(): ConnectionLists {
   };
 }
 
-function useNamedConnections(path: string): { rows: NamedConnection[]; failed: boolean } {
+function useNamedConnections(path: string, enabled = true): { rows: NamedConnection[]; failed: boolean } {
   const [state, setState] = useState<{ rows: NamedConnection[]; failed: boolean }>({
     rows: [],
     failed: false,
   });
 
   useEffect(() => {
+    if (!enabled) return;
     let stopped = false;
     void (async () => {
       try {
@@ -88,7 +89,7 @@ function useNamedConnections(path: string): { rows: NamedConnection[]; failed: b
     return () => {
       stopped = true;
     };
-  }, [path]);
+  }, [enabled, path]);
 
   return state;
 }

@@ -264,6 +264,43 @@ def task_permissions(
     return frozenset()
 
 
+def folder_permissions(
+    session: Session, actor: Actor, folder_id: int
+) -> frozenset[str]:
+    """Effective permissions from a folder ACL only.
+
+    A folder has no parent layer, so a matching folder ACL decides on its own;
+    a deny still wins over an allow inside that layer.
+    """
+    if is_global_admin(actor):
+        return ALL_PERMISSIONS
+    if is_service_account(actor) or not actor.username:
+        return frozenset()
+    team_ids = subject_team_ids(session, actor.username)
+    entries = _matching_entries(
+        session,
+        FolderAcl,
+        FolderAcl.folder_id,
+        folder_id,
+        actor.username,
+        team_ids,
+    )
+    if not entries:
+        return frozenset()
+    return _permissions_from_entries(session, entries, roles_by_id(session))
+
+
+def can_create_task(
+    session: Session, actor: Actor, folder_id: int | None
+) -> bool:
+    """Only a global admin or a task.edit holder on the target folder."""
+    if is_global_admin(actor):
+        return True
+    if is_service_account(actor) or folder_id is None:
+        return False
+    return "task.edit" in folder_permissions(session, actor, folder_id)
+
+
 def visible_dag_ids(session: Session, actor: Actor) -> set[int]:
     """Every task id this actor may at least view."""
     if is_global_admin(actor):

@@ -22,6 +22,8 @@ type Seed = {
   looseTask: number;
   viewer: string;
   viewerPassword: string;
+  folderEditor: string;
+  folderEditorPassword: string;
   teamAdmin: string;
   teamAdminPassword: string;
   teamId: number;
@@ -69,10 +71,16 @@ async function seed(page: Page): Promise<Seed> {
   );
 
   const viewer = `e2e-viewer-${suffix}`;
+  const folderEditor = `e2e-foldereditor-${suffix}`;
   const teamAdmin = `e2e-teamadmin-${suffix}`;
   await json(
     await page.request.post("/api/local-users", {
       data: { username: viewer, password: "secret123", is_global_admin: false },
+    }),
+  );
+  await json(
+    await page.request.post("/api/local-users", {
+      data: { username: folderEditor, password: "secret123", is_global_admin: false },
     }),
   );
   await json(
@@ -85,7 +93,11 @@ async function seed(page: Page): Promise<Seed> {
   const viewerRole = (roles as Array<{ id: number; name: string }>).find(
     (row) => row.name === "Viewer",
   );
+  const editorRole = (roles as Array<{ id: number; name: string }>).find(
+    (row) => row.name === "Editor",
+  );
   expect(viewerRole).toBeTruthy();
+  expect(editorRole).toBeTruthy();
   await json(
     await page.request.put(`/api/folders/${folder.id}/acls`, {
       data: {
@@ -94,6 +106,12 @@ async function seed(page: Page): Promise<Seed> {
             subject_type: "user",
             subject_id: viewer,
             role_id: viewerRole!.id,
+            effect: "allow",
+          },
+          {
+            subject_type: "user",
+            subject_id: folderEditor,
+            role_id: editorRole!.id,
             effect: "allow",
           },
         ],
@@ -123,6 +141,8 @@ async function seed(page: Page): Promise<Seed> {
     looseTask: looseTask.id,
     viewer,
     viewerPassword: "secret123",
+    folderEditor,
+    folderEditorPassword: "secret123",
     teamAdmin,
     teamAdminPassword: "secret123",
     teamId: team.id,
@@ -187,6 +207,7 @@ test("restricted viewer sees only the granted task and no action buttons", async
   await expect(page.getByText(`E2E loose task ${seedData.suffix}`)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Run", exact: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Design" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New task" })).toHaveCount(0);
 
   await page.goto("/admin");
   await expect(page.getByText("This role cannot open this page")).toBeVisible();
@@ -212,9 +233,39 @@ test("team admin manages own members but not access settings", async ({ page }) 
   await expect(page.getByText("Team administration")).toBeVisible();
   await expect(page.getByText(seedData.teamName)).toBeVisible();
   await expect(page.getByRole("tab", { name: "Roles" })).toHaveCount(0);
+  await page.goto("/tasks");
+  await expect(page.getByRole("button", { name: "New task" })).toHaveCount(0);
+  await page.goto("/admin");
   await page.getByLabel(`Add member to ${seedData.teamName}`).fill(`e2e-new-${seedData.suffix}`);
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(page.getByText(`e2e-new-${seedData.suffix}`)).toBeVisible();
+
+  expect(errors).toEqual([]);
+});
+
+
+test("folder editor can create a task only in its own folder", async ({ page }) => {
+  const errors = watchErrors(page);
+  await adminLogin(page);
+  const seedData = await seed(page);
+  await page.getByRole("button", { name: "Log out" }).click();
+
+  await signIn(page, seedData.folderEditor, seedData.folderEditorPassword);
+  await expect(page).toHaveURL(/\/tasks$/);
+  await expect(page.getByRole("button", { name: "New task" })).toBeVisible();
+
+  await page.getByRole("button", { name: "New task" }).click();
+  const folderSelect = page.getByLabel("Task folder");
+  await expect(folderSelect).toBeVisible();
+  const options = await folderSelect.locator("option").allTextContents();
+  const folderOptions = options.filter((label) => label !== "Select a folder");
+  expect(folderOptions).toEqual([`E2E folder ${seedData.suffix}`]);
+  expect(options).not.toContain("No folder");
+
+  await page.getByPlaceholder("Task name").fill(`E2E created by editor ${seedData.suffix}`);
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page).toHaveURL(/\/tasks\/\d+\/design$/);
+  await expect(page.getByText(`E2E created by editor ${seedData.suffix}`).first()).toBeVisible();
 
   expect(errors).toEqual([]);
 });

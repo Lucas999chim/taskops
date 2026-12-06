@@ -239,6 +239,117 @@ def test_delete_protection_returns_409(client):
     assert client.delete(f"/dags/{triggered}").status_code == 409
 
 
+def test_create_task_requires_task_edit_on_the_target_folder(client):
+    editable = create_folder(client, "Editable")
+    other = create_folder(client, "Other")
+    for username in ("viewer", "runner", "operator", "nobody"):
+        create_local_user(client, username)
+
+    grant_folder_acl(client, editable, "viewer", "Viewer")
+    grant_folder_acl(client, editable, "runner", "Runner")
+    grant_folder_acl(client, editable, "operator", "Operator")
+
+    # Viewer, Runner, Operator, and a user with no ACL cannot create a task,
+    # either inside their folder or ungrouped.
+    for username in ("viewer", "runner", "operator", "nobody"):
+        headers = login(client, username)
+        in_folder = client.post(
+            "/dags",
+            headers=headers,
+            json={"name": f"blocked-{username}", "folder_id": editable},
+        )
+        assert in_folder.status_code == 403, (username, in_folder.text)
+        ungrouped = client.post(
+            "/dags", headers=headers, json={"name": f"blocked-loose-{username}"}
+        )
+        assert ungrouped.status_code == 403, (username, ungrouped.text)
+
+    create_local_user(client, "editor")
+    grant_folder_acl(client, editable, "editor", "Editor")
+    editor = login(client, "editor")
+    assert client.post(
+        "/dags", headers=editor, json={"name": "editor-other", "folder_id": other}
+    ).status_code == 403
+    assert client.post(
+        "/dags", headers=editor, json={"name": "editor-loose"}
+    ).status_code == 403
+    created = client.post(
+        "/dags", headers=editor, json={"name": "editor-owned", "folder_id": editable}
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["folder_id"] == editable
+    assert "task.edit" in created.json()["permissions"]
+    assert client.get(f"/dags/{created.json()['id']}", headers=editor).status_code == 200
+
+    # A custom role that includes task.edit is also enough.
+    custom = client.post(
+        "/roles",
+        json={"name": "Folder Creator", "permissions": ["task.view", "task.edit"]},
+    )
+    assert custom.status_code == 201, custom.text
+    create_local_user(client, "creator")
+    client.put(
+        f"/folders/{other}/acls",
+        json={
+            "entries": [
+                {
+                    "subject_type": "user",
+                    "subject_id": "creator",
+                    "role_id": custom.json()["id"],
+                    "effect": "allow",
+                }
+            ]
+        },
+    )
+    creator = login(client, "creator")
+    built = client.post(
+        "/dags", headers=creator, json={"name": "custom-created", "folder_id": other}
+    )
+    assert built.status_code == 201, built.text
+
+
+def test_folders_are_permission_scoped_and_counts_do_not_leak(client):
+    editable = create_folder(client, "Scoped editable")
+    hidden = create_folder(client, "Scoped hidden")
+    empty_viewer = create_folder(client, "Scoped empty viewer")
+    create_local_user(client, "dana")
+    grant_folder_acl(client, editable, "dana", "Editor")
+    grant_folder_acl(client, empty_viewer, "dana", "Viewer")
+
+    for index in range(2):
+        publish_task(client, f"scoped-edit-{index}", folder_id=editable)
+    hidden_ids = [
+        publish_task(client, f"scoped-hidden-{index}", folder_id=hidden)
+        for index in range(3)
+    ]
+    # One hidden task is shared with dana, so the folder becomes visible but
+    # its count must be 1, never 3.
+    grant_task_acl(client, hidden_ids[0], "dana", "Viewer")
+
+    headers = login(client, "dana")
+    listed = client.get("/folders", headers=headers)
+    assert listed.status_code == 200, listed.text
+    by_name = {row["name"]: row for row in listed.json()}
+    assert set(by_name) == {
+        "Scoped editable",
+        "Scoped hidden",
+        "Scoped empty viewer",
+    }
+    assert by_name["Scoped editable"]["task_count"] == 2
+    assert by_name["Scoped editable"]["can_create_task"] is True
+    assert by_name["Scoped hidden"]["task_count"] == 1
+    assert by_name["Scoped hidden"]["can_create_task"] is False
+    assert by_name["Scoped empty viewer"]["task_count"] == 0
+    assert by_name["Scoped empty viewer"]["can_create_task"] is False
+    assert "Scoped hidden" in by_name
+
+    admin_rows = {row["name"]: row for row in client.get("/folders").json()}
+    assert admin_rows["Scoped editable"]["task_count"] == 2
+    assert admin_rows["Scoped hidden"]["task_count"] == 3
+    assert admin_rows["Scoped empty viewer"]["task_count"] == 0
+    assert all(row["can_create_task"] is True for row in admin_rows.values())
+
+
 def test_service_account_keeps_allowed_dags_behavior(client):
     granted = publish_task(client, "service-granted")
     hidden = publish_task(client, "service-hidden")

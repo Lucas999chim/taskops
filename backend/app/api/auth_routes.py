@@ -142,6 +142,7 @@ def me(request: Request, session: Session = Depends(get_db)) -> dict:
         "team_admin_of": team_admin_team_ids(session, actor),
         "global_permissions": sorted(ALL_PERMISSIONS) if admin else [],
         "can_clear_any": can_clear_any,
+        "can_read_connections": admin or actor.role == "developer",
     }
 
 
