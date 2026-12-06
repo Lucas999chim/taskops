@@ -473,6 +473,15 @@ export function DesignView({ dagId }: { dagId: string }) {
     );
   }
 
+  function updateTriggerRule(triggerRule: OperatorFlowNode["data"]["triggerRule"]) {
+    if (editingBlocked() || !selectedId) return;
+    setNodes((current) =>
+      current.map((node) =>
+        node.id === selectedId ? { ...node, data: { ...node.data, triggerRule } } : node,
+      ),
+    );
+  }
+
   function deleteSelected() {
     if (editingBlocked() || !selectedId) return;
     if (nodes.some((node) => node.id === selectedId && node.data.operator === "start")) return;
@@ -1187,6 +1196,7 @@ export function DesignView({ dagId }: { dagId: string }) {
               connections={connections}
               onChange={updateSelected}
               onDisplayName={updateDisplayName}
+              onTriggerRule={updateTriggerRule}
               workdirRoot={workdirRoot}
               downstream={edges
                 .filter((edge) => edge.source === selected.id)

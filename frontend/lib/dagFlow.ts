@@ -13,6 +13,7 @@ import {
   wouldCycle,
 } from "@/lib/dagDefinition";
 import type { InputField, TaskVariable } from "@/lib/runInputs";
+import type { TriggerRule } from "@/lib/triggerRule";
 
 export type OperatorNodeData = {
   operator: OperatorName | typeof START_OPERATOR;
@@ -22,6 +23,8 @@ export type OperatorNodeData = {
   displayName?: string;
   /** Optional note. Blank is omitted when the canvas is saved. */
   description?: string;
+  /** Airflow-style rule. Undefined is the default all_success. */
+  triggerRule?: TriggerRule;
   inputs: InputField[];
 };
 
@@ -44,6 +47,7 @@ export function flowFromDefinition(raw: unknown): {
       passOutput: node.pass_output_to_downstream,
       displayName: node.display_name,
       description: node.description,
+      triggerRule: node.trigger_rule,
       inputs: node.inputs,
     },
   }));
@@ -101,6 +105,9 @@ export function definitionFromFlow(
       operator: node.data.operator,
       display_name: node.data.displayName?.trim() || operatorLabel(node.data.operator),
       description: node.data.description,
+      ...(node.data.triggerRule && node.data.triggerRule !== "all_success"
+        ? { trigger_rule: node.data.triggerRule }
+        : {}),
       pass_output_to_downstream: node.data.passOutput,
       config: node.data.config,
       inputs: node.data.inputs ?? [],

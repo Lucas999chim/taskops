@@ -34,6 +34,7 @@ from app.errors import (
     InputSchemaInvalid,
     Occupancy,
     RunNotFound,
+    TriggerRuleInvalid,
 )
 from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
 from app.models.dag import Dag
@@ -55,6 +56,7 @@ from app.services.lifecycle import active_formal_runs, load_attempts, status_val
 from app.services.node_runs import node_mode_enabled
 from app.services.run_inputs import PinnedInputs, accept_inputs, input_schema_error
 from app.services.serialization import run_payload
+from app.services.trigger_rules import trigger_rule_error
 
 logger = logging.getLogger("task_orchestrator.api")
 
@@ -138,6 +140,7 @@ def debug_dag(
         _require_control_timeouts(definition)
         _require_display_names(definition)
         _require_input_schema(definition)
+        _require_trigger_rules(definition)
     with immediate_transaction() as tx:
         dag = tx.session.get(Dag, dag_id)
         if dag is None:
@@ -179,6 +182,7 @@ def dry_run_dag(
         _require_control_timeouts(definition)
         _require_display_names(definition)
         _require_input_schema(definition)
+        _require_trigger_rules(definition)
     with immediate_transaction() as tx:
         dag = tx.session.get(Dag, dag_id)
         if dag is None:
@@ -224,6 +228,7 @@ def try_run_node(
             _require_input_schema(definition)
         graph, source_id = _try_source(tx.session, dag.id, definition, dag_version_id)
         isolated = isolate_operator_node(graph, node_id)
+        _require_trigger_rules(isolated)
         pinned = accept_inputs(isolated, inputs, try_node_id=node_id)
         version = append_version(tx.session, dag.id, isolated, published=False)
         payload = _queue_run(
@@ -251,6 +256,13 @@ def _require_control_timeouts(definition: object) -> None:
     problem = control_timeout_error(definition)
     if problem:
         raise BranchGraphError(problem)
+
+
+def _require_trigger_rules(definition: object) -> None:
+    """Only the three Airflow-style rules are accepted."""
+    problem = trigger_rule_error(definition)
+    if problem:
+        raise TriggerRuleInvalid(problem)
 
 
 def _require_display_names(definition: object) -> None:
