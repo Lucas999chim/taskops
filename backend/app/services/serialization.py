@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Never
 
 from sqlalchemy.orm import Session
@@ -158,10 +158,28 @@ def run_summary_payload(run: Run, *, version: int) -> dict:
         "try_node_id": run.try_node_id,
         "dry_run": bool(run.dry_run),
         "scheduled": bool(run.scheduled),
+        "scheduled_for": _iso(run.scheduled_for),
+        "queue_delay_ms": _queue_delay_ms(run),
         "created_at": _iso(run.created_at),
         "started_at": _iso(run.started_at),
         "finished_at": _iso(run.finished_at),
     }
+
+
+def _queue_delay_ms(run: Run) -> int | None:
+    """Milliseconds between the due time and the actual start, never negative."""
+    if run.started_at is None:
+        return None
+    reference = run.scheduled_for or run.created_at
+    if reference is None:
+        return None
+    return max(0, int((_naive_utc(run.started_at) - _naive_utc(reference)).total_seconds() * 1000))
+
+
+def _naive_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def _version_number(version: DagVersion | None) -> int:
@@ -170,10 +188,21 @@ def _version_number(version: DagVersion | None) -> int:
     return version.version
 
 
-def run_list_payload(run: Run, dag_name: str, *, version: int) -> dict:
-    """Global run list. Same summary as task history, plus the task name."""
+def run_list_payload(
+    run: Run,
+    dag_name: str,
+    *,
+    version: int,
+    node_counts: Mapping[str, int] | None = None,
+) -> dict:
+    """Global run list. Same summary as task history, plus the task name and
+    node progress. Callers compute ``node_counts`` for the whole page in one
+    query so the list stays free of per-run N+1 reads.
+    """
     payload = run_summary_payload(run, version=version)
     payload["dag_name"] = dag_name
+    for key in ("nodes_total", "nodes_succeeded", "nodes_failed", "nodes_running"):
+        payload[key] = int(node_counts.get(key, 0)) if node_counts else 0
     return payload
 
 

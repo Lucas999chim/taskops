@@ -83,6 +83,22 @@ test("Runs → Node Runs filters, selects all, previews, and clears a batch", as
   await expect(rowChecks).toHaveCount(3);
   await expect(extractRow).toBeVisible();
 
+  // Exact Macau timestamps and the error column are present on every row.
+  await expect(page.getByRole("columnheader", { name: "Started" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Finished" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Error" })).toBeVisible();
+  const extractLine = page.getByRole("row").filter({ has: extractRow });
+  await expect(extractLine.getByText(/^\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/).first()).toBeVisible();
+
+  // Selecting Custom shows Reset before any date is filled in.
+  await page.getByRole("button", { name: "Custom", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Reset" })).toBeVisible();
+  await page.getByRole("button", { name: "Reset" }).click();
+  await expect(page.getByRole("button", { name: "Custom", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+
   await page.getByLabel("Node filter").fill("Load");
   await expect(loadRow).toBeVisible();
   await expect(extractRow).toHaveCount(0);
@@ -130,4 +146,168 @@ test("Runs → Node Runs filters, selects all, previews, and clears a batch", as
   await expect(page).toHaveURL(/\/runs$/);
   await expect(page.getByLabel("Task filter")).toBeVisible();
   await expect(page.getByLabel("Status filter")).toBeVisible();
+});
+
+test("Task Runs shows exact Macau timestamps, node progress, and a queue delay badge", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+
+  const name = `E2E task columns ${Date.now()}`;
+  const created = await page.request.post("/api/dags", {
+    data: { name, concurrency: 10 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const version = await page.request.post(`/api/dags/${dagId}/versions`, {
+    data: { definition: chainDefinition() },
+  });
+  expect(version.status()).toBe(201);
+  const triggered = await page.request.post(`/api/dags/${dagId}/trigger`, {
+    data: {},
+  });
+  expect(triggered.status()).toBe(201);
+  const runId = (await triggered.json()).id as number;
+
+  await expect
+    .poll(
+      async () => {
+        const body = await (await page.request.get(`/api/runs/${runId}`)).json();
+        return body.status;
+      },
+      { timeout: 40_000 },
+    )
+    .toBe("success");
+
+  await page.goto("/runs");
+  await expect(page.getByRole("columnheader", { name: "Nodes" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Scheduled" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Started" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Finished" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Trigger" })).toBeVisible();
+
+  const runRow = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("link", { name: `#${runId}` }) });
+  const cells = runRow.getByRole("cell");
+  await expect(cells.nth(3)).toContainText("3/3");
+  await expect(cells.nth(6)).toHaveText(
+    /^\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\+\d|$)/,
+  );
+  await expect(cells.nth(7)).toHaveText(/^\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  await expect(cells.nth(8)).toContainText("Manual · ");
+
+  // The tooltip carries the full Macau timestamp and relative time.
+  await cells.nth(6).hover();
+  await expect(
+    page.getByRole("tooltip").filter({ hasText: "Asia/Macau" }).first(),
+  ).toContainText(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} Asia\/Macau · /);
+
+  // Narrow viewports scroll the table inside its card.
+  await page.setViewportSize({ width: 820, height: 900 });
+  const scrolls = await page
+    .locator('[data-slot="table-container"]')
+    .first()
+    .evaluate((element) => getComputedStyle(element).overflowX);
+  expect(scrolls).toBe("auto");
+
+  // A scheduled run that started 42s late shows the amber delay badge.
+  await page.route("**/api/runs?*", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const first = Array.isArray(body.items) ? body.items[0] : null;
+    if (first) {
+      const started = Date.parse(first.started_at ?? first.created_at);
+      first.scheduled = true;
+      first.scheduled_for = new Date(started - 42_000).toISOString();
+      first.queue_delay_ms = 42_000;
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  const delayed = page.getByRole("row").filter({ hasText: "+42s" });
+  await expect(delayed).toBeVisible();
+  await expect(delayed).toContainText("Scheduled");
+  await expect(
+    delayed.getByRole("cell").nth(5).getByText(/^\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/),
+  ).toBeVisible();
+});
+
+test("Node Runs shows failure error summaries with terminal timestamps", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+
+  const name = `E2E node errors ${Date.now()}`;
+  const created = await page.request.post("/api/dags", {
+    data: { name, concurrency: 10 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const version = await page.request.post(`/api/dags/${dagId}/versions`, {
+    data: {
+      definition: {
+        nodes: [
+          {
+            id: "start",
+            display_name: "Start",
+            operator: "start",
+            config: {},
+            position: { x: 0, y: 0 },
+          },
+          {
+            id: "fail",
+            display_name: "Fail loudly",
+            operator: "bash",
+            config: { command: "exit 3" },
+            position: { x: 200, y: 0 },
+          },
+        ],
+        edges: [{ source: "start", target: "fail" }],
+        variables: [],
+      },
+    },
+  });
+  expect(version.status()).toBe(201);
+  const triggered = await page.request.post(`/api/dags/${dagId}/trigger`, {
+    data: {},
+  });
+  expect(triggered.status()).toBe(201);
+  const runId = (await triggered.json()).id as number;
+
+  await expect
+    .poll(
+      async () => {
+        const body = await (await page.request.get(`/api/runs/${runId}`)).json();
+        return body.status;
+      },
+      { timeout: 40_000 },
+    )
+    .toBe("failed");
+
+  const nodes = await (
+    await page.request.get(`/api/node-runs?kind=formal&dag_id=${dagId}`)
+  ).json();
+  const failedNode = nodes.items.find(
+    (item: { status: string }) => item.status === "failed",
+  );
+  expect(failedNode?.error_summary).toBeTruthy();
+
+  await page.goto("/runs?tab=node-runs");
+  await page.getByLabel("Task filter").selectOption(String(dagId));
+  const failedRow = page.getByRole("row").filter({
+    has: page.getByRole("checkbox", {
+      name: `Select node Fail loudly in run ${runId}`,
+    }),
+  });
+  await expect(failedRow).toContainText(String(failedNode.error_summary));
+  await expect(failedRow.getByRole("cell").nth(7)).toHaveText(
+    /^(\d{2}-\d{2} \d{2}:\d{2}:\d{2}|—)$/,
+  );
+  await expect(failedRow.getByRole("cell").nth(8)).toHaveText(
+    /^(\d{2}-\d{2} \d{2}:\d{2}:\d{2}|—)$/,
+  );
+  await expect(failedRow.getByRole("cell").nth(9)).not.toHaveText("—");
 });

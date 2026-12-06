@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  NODE_STATUS_OPTIONS,
   activeNodeFilterCount,
   activeRunFilterCount,
   buildNodeRunQuery,
@@ -136,5 +137,52 @@ describe("readNodeRun", () => {
     expect(readNodeRun({ ...row, run_id: "12" })).toBeNull();
     expect(readNodeRun({ ...row, run_kind: "weird" })?.run_kind).toBe("formal");
     expect(readNodeRun({ ...row, node_label: null })?.node_label).toBe("extract");
+  });
+});
+
+describe("activeRunFilterCount custom range", () => {
+  it("counts a custom range as soon as it is selected, before dates are filled", () => {
+    const filters = { ...defaultRunFilters(), range: "custom" as const };
+    expect(filters.from).toBe("");
+    expect(filters.to).toBe("");
+    expect(activeRunFilterCount(filters)).toBe(1);
+  });
+
+  it("ignores the default all range", () => {
+    expect(activeRunFilterCount(defaultRunFilters())).toBe(0);
+  });
+});
+
+describe("NODE_STATUS_OPTIONS", () => {
+  it("does not offer skipped, which attempts never store", () => {
+    expect(NODE_STATUS_OPTIONS.some((option) => option.value === "skipped")).toBe(false);
+  });
+});
+
+describe("readNodeRun error summary", () => {
+  it("parses a one-line failure summary and defaults it to null", () => {
+    const row = {
+      run_id: 1,
+      dag_id: 2,
+      dag_name: "task",
+      run_status: "failed",
+      run_kind: "formal",
+      version: 1,
+      scheduled: false,
+      triggered_by: "admin",
+      node_id: "n",
+      node_label: "Node",
+      operator: "bash",
+      attempt_id: 3,
+      attempt_no: 1,
+      retry_index: 0,
+      status: "failed",
+      started_at: null,
+      finished_at: null,
+      duration_ms: null,
+      error_summary: "bash exited with code 3",
+    };
+    expect(readNodeRun(row)?.error_summary).toBe("bash exited with code 3");
+    expect(readNodeRun({ ...row, error_summary: null })?.error_summary).toBeNull();
   });
 });

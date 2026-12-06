@@ -1,6 +1,6 @@
 "use client";
 
-import { Clock3, RefreshCw, Trash2, X } from "lucide-react";
+import { RefreshCw, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -8,6 +8,7 @@ import { EmptyHint } from "@/components/EmptyHint";
 import { ListPager } from "@/components/ListPager";
 import { FilterBar, FilterSelect, TaskSelect, TimeRangeField } from "@/components/RunFilterControls";
 import { StatusTag } from "@/components/StatusTag";
+import { TimestampCell } from "@/components/TimestampCell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -40,8 +41,6 @@ import {
 } from "@/lib/runFilters";
 import {
   formatDurationMs,
-  formatInMacau,
-  formatRelativeTime,
   kindLabel,
 } from "@/lib/runDisplay";
 import { cn } from "@/lib/utils";
@@ -442,7 +441,7 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
       ) : null}
 
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
-        <Table>
+        <Table className="min-w-[1320px]">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead className="w-10">
@@ -453,13 +452,15 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                   onChange={togglePage}
                 />
               </TableHead>
-              <TableHead className="w-[120px]">Status</TableHead>
-              <TableHead>Node</TableHead>
-              <TableHead className="w-[190px]">Task</TableHead>
+              <TableHead className="w-[110px]">Status</TableHead>
+              <TableHead className="w-[180px]">Node</TableHead>
+              <TableHead className="w-[210px]">Task</TableHead>
               <TableHead className="w-[170px]">Run</TableHead>
-              <TableHead className="w-[92px]">Attempt</TableHead>
-              <TableHead className="w-[110px] text-right">Duration</TableHead>
-              <TableHead className="w-[130px]">Started</TableHead>
+              <TableHead className="w-[88px]">Attempt</TableHead>
+              <TableHead className="w-[104px] text-right">Duration</TableHead>
+              <TableHead className="w-[136px]">Started</TableHead>
+              <TableHead className="w-[122px]">Finished</TableHead>
+              <TableHead className="w-[240px]">Error</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -473,7 +474,9 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                     <TableCell><Skeleton className="h-4 w-20" /></TableCell>
                     <TableCell><Skeleton className="h-4 w-8" /></TableCell>
                     <TableCell><Skeleton className="ml-auto h-4 w-12" /></TableCell>
+                    <TableCell><Skeleton className="h-4 w-24" /></TableCell>
                     <TableCell><Skeleton className="h-4 w-20" /></TableCell>
+                    <TableCell><Skeleton className="h-4 w-32" /></TableCell>
                   </TableRow>
                 ))
               : rows.map((row) => {
@@ -544,24 +547,33 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                         </span>
                       </TableCell>
                       <TableCell>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <span className="inline-flex cursor-default items-center gap-1 text-xs text-fg-secondary">
-                              <Clock3 className="size-3.5 text-fg-muted" aria-hidden="true" />
-                              <span className="tabular-nums">
-                                {formatRelativeTime(row.started_at, now)}
+                        <TimestampCell value={row.started_at} now={now} />
+                      </TableCell>
+                      <TableCell>
+                        <TimestampCell value={row.finished_at} now={now} />
+                      </TableCell>
+                      <TableCell>
+                        {row.error_summary ? (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span className="line-clamp-1 block max-w-[18rem] cursor-default text-xs text-destructive">
+                                {row.error_summary}
                               </span>
-                            </span>
-                          </TooltipTrigger>
-                          <TooltipContent>{formatInMacau(row.started_at)}</TooltipContent>
-                        </Tooltip>
+                            </TooltipTrigger>
+                            <TooltipContent className="max-w-sm break-words">
+                              {row.error_summary}
+                            </TooltipContent>
+                          </Tooltip>
+                        ) : (
+                          <span className="text-xs text-fg-muted">—</span>
+                        )}
                       </TableCell>
                     </TableRow>
                   );
                 })}
             {!loading && rows.length === 0 ? (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={8}>
+                <TableCell colSpan={10}>
                   <div className="flex flex-col items-center gap-1 py-12 text-center">
                     <EmptyHint
                       title={error ? "Node runs could not be loaded" : EMPTY_COPY.title}

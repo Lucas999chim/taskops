@@ -107,6 +107,7 @@ from app.services.node_batch_clear import (
     BatchClearSkipped,
     clear_run_nodes,
 )
+from app.services.node_runs import run_node_progress_counts
 from app.services.node_run_explorer import (
     list_node_runs as query_node_runs,
     matching_node_targets,
@@ -1167,7 +1168,16 @@ def list_runs(
     ordered = query.order_by(Run.id.desc())
     total = count_rows(session, ordered)
     rows = session.execute(ordered.limit(page.limit).offset(page.offset)).all()
-    items = [run_list_payload(run, name, version=number) for run, name, number in rows]
+    counts = run_node_progress_counts(session, [run.id for run, _name, _number in rows])
+    items = [
+        run_list_payload(
+            run,
+            name,
+            version=number,
+            node_counts=counts.get(run.id),
+        )
+        for run, name, number in rows
+    ]
     return page_payload(items, total=total, limit=page.limit, offset=page.offset)
 
 

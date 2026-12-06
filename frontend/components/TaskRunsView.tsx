@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { EmptyHint } from "@/components/EmptyHint";
+import { TimestampCell } from "@/components/TimestampCell";
 import { FilterBar, FilterSelect, TaskSelect, TimeRangeField } from "@/components/RunFilterControls";
 import { ListPager } from "@/components/ListPager";
 import { StatusTag } from "@/components/StatusTag";
@@ -20,7 +21,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { apiFetch } from "@/lib/api";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import {
@@ -34,10 +34,9 @@ import {
 } from "@/lib/runFilters";
 import {
   formatDurationMs,
-  formatInMacau,
-  formatRelativeTime,
   kindLabel,
   parseRunTime,
+  queueDelayLabel,
   readDisplayKind,
   type DisplayKind,
   type ListKind,
@@ -55,7 +54,13 @@ type RunRow = {
   created_at: string | null;
   started_at: string | null;
   finished_at: string | null;
-  scheduled?: boolean;
+  scheduled: boolean;
+  scheduled_for: string | null;
+  queue_delay_ms: number | null;
+  nodes_total: number;
+  nodes_succeeded: number;
+  nodes_failed: number;
+  nodes_running: number;
 };
 
 const KIND_OPTIONS: { label: string; value: ListKind }[] = [
@@ -300,15 +305,18 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
       ) : null}
 
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
-        <Table>
+        <Table className="min-w-[1180px]">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead className="w-[132px]">Status</TableHead>
-              <TableHead className="w-[164px]">Run</TableHead>
+              <TableHead className="w-[112px]">Status</TableHead>
+              <TableHead className="w-[156px]">Run</TableHead>
               <TableHead>Task</TableHead>
-              <TableHead className="w-[120px] text-right">Duration</TableHead>
-              <TableHead className="w-[136px]">Started</TableHead>
-              <TableHead className="w-[160px]">Triggered by</TableHead>
+              <TableHead className="w-[132px]">Nodes</TableHead>
+              <TableHead className="w-[108px] text-right">Duration</TableHead>
+              <TableHead className="w-[132px]">Scheduled</TableHead>
+              <TableHead className="w-[168px]">Started</TableHead>
+              <TableHead className="w-[126px]">Finished</TableHead>
+              <TableHead className="w-[160px]">Trigger</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -318,13 +326,17 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                     <TableCell><Skeleton className="h-5 w-20 rounded-full" /></TableCell>
                     <TableCell><Skeleton className="h-4 w-24" /></TableCell>
                     <TableCell><Skeleton className="h-4 w-48" /></TableCell>
+                    <TableCell><Skeleton className="h-4 w-16" /></TableCell>
                     <TableCell><Skeleton className="ml-auto h-4 w-14" /></TableCell>
                     <TableCell><Skeleton className="h-4 w-20" /></TableCell>
+                    <TableCell><Skeleton className="h-4 w-24" /></TableCell>
                     <TableCell><Skeleton className="h-4 w-20" /></TableCell>
+                    <TableCell><Skeleton className="h-4 w-24" /></TableCell>
                   </TableRow>
                 ))
               : runs.map((row) => {
                   const duration = durationMs(row, now);
+                  const delay = queueDelayLabel(row.queue_delay_ms);
                   return (
                     <TableRow
                       key={row.id}
@@ -349,7 +361,6 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                           <Badge variant="outline" className="font-mono text-[11px] tabular-nums">
                             v{row.version}
                           </Badge>
-                          {row.scheduled ? <Badge variant="secondary">Scheduled</Badge> : null}
                           {kindLabel(row.kind) ? (
                             <Badge variant="outline">{kindLabel(row.kind)}</Badge>
                           ) : null}
@@ -363,31 +374,51 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                           {row.dag_name}
                         </Link>
                       </TableCell>
+                      <TableCell>
+                        <NodeProgress row={row} />
+                      </TableCell>
                       <TableCell className="text-right">
                         <span className="font-mono text-sm tabular-nums text-fg-secondary">
                           {formatDurationMs(duration)}
                         </span>
                       </TableCell>
                       <TableCell>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <span className="inline-flex cursor-default items-center gap-1 text-xs text-fg-secondary">
-                              <Clock3 className="size-3.5 text-fg-muted" aria-hidden="true" />
-                              <span className="tabular-nums">{formatRelativeTime(row.started_at, now)}</span>
-                            </span>
-                          </TooltipTrigger>
-                          <TooltipContent>{formatInMacau(row.started_at)}</TooltipContent>
-                        </Tooltip>
+                        <TimestampCell value={row.scheduled_for} now={now} />
                       </TableCell>
-                      <TableCell className="text-xs text-fg-secondary">
-                        <span className="line-clamp-1">{row.triggered_by ?? "—"}</span>
+                      <TableCell>
+                        <div className="flex items-center gap-1.5">
+                          <TimestampCell value={row.started_at} now={now} />
+                          {delay ? (
+                            <span
+                              title={`Started ${delay.slice(1)} after the scheduled time`}
+                              className="inline-flex items-center rounded border border-amber-500/40 bg-amber-500/10 px-1 py-0.5 font-mono text-[10px] font-medium tabular-nums text-amber-700 dark:text-amber-400"
+                            >
+                              {delay}
+                            </span>
+                          ) : null}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <TimestampCell value={row.finished_at} now={now} />
+                      </TableCell>
+                      <TableCell>
+                        {row.scheduled ? (
+                          <span className="inline-flex items-center gap-1 text-xs text-fg-secondary">
+                            <Clock3 className="size-3.5 text-fg-muted" aria-hidden="true" />
+                            Scheduled
+                          </span>
+                        ) : (
+                          <span className="line-clamp-1 text-xs text-fg-secondary">
+                            Manual{row.triggered_by ? ` · ${row.triggered_by}` : ""}
+                          </span>
+                        )}
                       </TableCell>
                     </TableRow>
                   );
                 })}
             {!loading && runs.length === 0 ? (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={6}>
+                <TableCell colSpan={9}>
                   <div className="flex flex-col items-center gap-1 py-12 text-center">
                     <EmptyHint title={emptyTitle} hint={emptyHint} />
                   </div>
@@ -426,10 +457,51 @@ function readRun(item: unknown): RunRow | null {
     version: row.version,
     triggered_by: typeof row.triggered_by === "string" ? row.triggered_by : null,
     scheduled: row.scheduled === true,
+    scheduled_for: typeof row.scheduled_for === "string" ? row.scheduled_for : null,
+    queue_delay_ms:
+      typeof row.queue_delay_ms === "number" && Number.isFinite(row.queue_delay_ms)
+        ? row.queue_delay_ms
+        : null,
+    nodes_total: numberOrZero(row.nodes_total),
+    nodes_succeeded: numberOrZero(row.nodes_succeeded),
+    nodes_failed: numberOrZero(row.nodes_failed),
+    nodes_running: numberOrZero(row.nodes_running),
     created_at: typeof row.created_at === "string" ? row.created_at : null,
     started_at: typeof row.started_at === "string" ? row.started_at : null,
     finished_at: typeof row.finished_at === "string" ? row.finished_at : null,
   };
+}
+
+function numberOrZero(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function NodeProgress({ row }: { row: RunRow }) {
+  if (row.nodes_total === 0) {
+    return <span className="font-mono text-xs tabular-nums text-fg-muted">—</span>;
+  }
+  if (row.nodes_failed > 0) {
+    return (
+      <span className="inline-flex flex-wrap items-center gap-1 font-mono text-xs tabular-nums text-destructive">
+        {row.nodes_succeeded} ok · {row.nodes_failed} fail
+        {row.nodes_running > 0 ? (
+          <span className="text-amber-700 dark:text-amber-400">
+            · {row.nodes_running} running
+          </span>
+        ) : null}
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1 font-mono text-xs tabular-nums text-fg-secondary">
+      {row.nodes_succeeded}/{row.nodes_total}
+      {row.nodes_running > 0 ? (
+        <span className="text-amber-700 dark:text-amber-400">
+          · {row.nodes_running} running
+        </span>
+      ) : null}
+    </span>
+  );
 }
 
 function explain(body: unknown, status: number): string {
