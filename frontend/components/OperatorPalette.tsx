@@ -14,7 +14,7 @@ type PaletteGroup = {
 };
 
 const PALETTE_GROUPS: readonly PaletteGroup[] = [
-  { title: "Compute", operators: ["bash", "python", "ssh"] },
+  { title: "Compute", operators: ["bash", "python", "python_branch", "ssh"] },
   { title: "Data & Files", operators: ["sql_execute", "sql_export", "sftp", "sftp_sensor"] },
   { title: "Flow & Notify", operators: ["http", "branch", "timedelta", "send_email"] },
 ];

@@ -19,8 +19,10 @@ from app.models.dag_version import OPERATORS
 
 START_OPERATOR = "start"
 BRANCH_OPERATOR = "branch"
+PYTHON_BRANCH_OPERATOR = "python_branch"
 # Control nodes are evaluated inline without a lease, slot, child process, or
-# timeout. Every other operator is an executable node.
+# timeout. Every other operator is an executable node. python_branch runs
+# Python, so it is executable even though it steers the graph.
 CONTROL_OPERATORS = frozenset({START_OPERATOR, BRANCH_OPERATOR})
 
 
@@ -143,13 +145,17 @@ def branch_edge_error(definition: object) -> str | None:
     return None
 
 
-def reachable_node_ids(definition: object, decisions: Mapping[str, str]) -> set[str] | None:
-    """Nodes reachable from roots when each decided branch follows one label.
+def reachable_node_ids(
+    definition: object,
+    decisions: Mapping[str, str | list[str] | tuple[str, ...]],
+) -> set[str] | None:
+    """Nodes reachable from roots after branch decisions.
 
-    A branch that has not run yet still exposes both outgoing edges. A decided
-    branch exposes only the edge whose label equals that decision. Other
-    operators expose every outgoing edge. Returns None when the graph cannot
-    be read.
+    A comparison ``branch`` decision is ``"true"`` or ``"false"`` and keeps
+    the edge with that label. A ``python_branch`` decision is a list of direct
+    downstream node ids and keeps only edges to those ids. A node that has not
+    been decided yet exposes every outgoing edge. Other operators always
+    expose every outgoing edge. Returns None when the graph cannot be read.
     """
     if not isinstance(definition, dict):
         return None
@@ -189,9 +195,20 @@ def reachable_node_ids(definition: object, decisions: Mapping[str, str]) -> set[
         if name in seen:
             continue
         seen.add(name)
-        chosen = decisions.get(name) if operators.get(name) == BRANCH_OPERATOR else None
+        operator = operators.get(name)
+        decision = decisions.get(name)
+        chosen_nodes: set[str] | None = None
+        chosen_label: str | None = None
+        if operator == BRANCH_OPERATOR and isinstance(decision, str):
+            chosen_label = decision
+        elif operator == PYTHON_BRANCH_OPERATOR and isinstance(
+            decision, (list, tuple)
+        ):
+            chosen_nodes = {item for item in decision if isinstance(item, str)}
         for target, label in outgoing[name]:
-            if chosen is not None and label != chosen:
+            if chosen_label is not None and label != chosen_label:
+                continue
+            if chosen_nodes is not None and target not in chosen_nodes:
                 continue
             if target not in seen:
                 stack.append(target)
@@ -268,3 +285,20 @@ def outgoing_labels(definition: object, node_id: str) -> list[object]:
         if isinstance(edge, dict) and edge.get("source") == node_id:
             labels.append(edge.get("label"))
     return labels
+
+
+def direct_downstream(definition: object, node_id: str) -> tuple[str, ...]:
+    """Target node ids of every outgoing edge, in definition order, deduplicated."""
+    if not isinstance(definition, dict):
+        return ()
+    raw = definition.get("edges", [])
+    if not isinstance(raw, list):
+        return ()
+    targets: list[str] = []
+    for edge in raw:
+        if not isinstance(edge, dict) or edge.get("source") != node_id:
+            continue
+        target = edge.get("target")
+        if isinstance(target, str) and target not in targets:
+            targets.append(target)
+    return tuple(targets)

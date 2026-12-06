@@ -73,6 +73,10 @@ class Settings(BaseSettings):
     operator_rlimit_fsize_bytes: int = Field(default=33554432, gt=0)
     operator_log_max_bytes: int = Field(default=10485760, gt=0)
     operator_workdir_root: str = Field(default="data/work", min_length=1)
+    # Read-only root for ``python``/``python_branch`` Script file mode. The
+    # Docker stack mounts a host folder here; a relative path is resolved from
+    # the backend working directory. Inline mode never reads this folder.
+    python_scripts_dir: str = Field(default="/scripts", min_length=1)
     # Seats per Data Source or Host when its max_concurrency is unset.
     connection_max_concurrency_default: int = 10
     # Signs session token hashes. Change this outside local development.

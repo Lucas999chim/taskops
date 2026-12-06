@@ -33,6 +33,7 @@ _DROPPED_COLUMNS = (
     ("attempts", "heartbeat_at"),
     ("attempts", "retry_index"),
     ("attempts", "selected_edge"),
+    ("attempts", "selected_nodes"),
     ("attempts", "failure_cause"),
     ("attempts", "cancel_requested_at"),
     ("dag_versions", "published"),
@@ -387,7 +388,7 @@ def test_postgres_orphan_rows_abort_without_partial_schema(postgres_database, mo
     assert "single_run" not in migrated["dags"]
     assert {"expires_at", "last_used_at"} <= migrated["auth_sessions"]
     assert "read_only" in migrated["attempts"]
-    assert {"lease_owner", "retry_index", "selected_edge"} <= migrated["attempts"]
+    assert {"lease_owner", "retry_index", "selected_edge", "selected_nodes"} <= migrated["attempts"]
     assert {"node_mode", "node_max_parallel", "last_progress_at"} <= migrated["runs"]
     assert {"run_node_deps", "runtime_counters"} <= set(migrated)
 

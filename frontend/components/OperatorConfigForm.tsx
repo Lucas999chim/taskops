@@ -4,6 +4,7 @@ import { Button, Checkbox, Input, InputNumber, Select, Switch, Typography } from
 import { useState, type ReactNode } from "react";
 import { Copy, Trash2, Zap } from "lucide-react";
 import { HtmlMessageEditor } from "@/components/HtmlMessageEditor";
+import { copyText } from "@/lib/clipboard";
 import { SourceEditor } from "@/components/SourceEditor";
 import {
   matchingConnection,
@@ -23,6 +24,7 @@ import {
   type HttpMethod,
   type NodeOperator,
   type OperatorConfig,
+  type PythonMode,
   type RightKind,
   type SftpDirection,
 } from "@/lib/dagDefinition";
@@ -50,6 +52,7 @@ export function OperatorConfigForm({
   tryHint,
   readOnly = false,
   workdirRoot,
+  downstream = [],
 }: {
   node: OperatorFlowNode;
   nodes: OperatorFlowNode[];
@@ -65,6 +68,7 @@ export function OperatorConfigForm({
   tryHint?: string;
   readOnly?: boolean;
   workdirRoot: string | null;
+  downstream?: { id: string; label: string }[];
 }) {
   const [tab, setTab] = useState<InspectorTab>("config");
   const [envText, setEnvText] = useState(() => formatEnv(node.data.config.env));
@@ -72,7 +76,8 @@ export function OperatorConfigForm({
   const config = node.data.config;
   const operator = node.data.operator;
   const isControl = CONTROL_OPERATORS.has(operator);
-  const showEnv = operator === "bash" || operator === "python";
+  const showEnv =
+    operator === "bash" || operator === "python" || operator === "python_branch";
   const showPass = supportsPassOutput(operator);
   const editor = editorField(operator, config);
 
@@ -118,6 +123,15 @@ export function OperatorConfigForm({
             <Block title="Operator">
               <Fields readOnly={readOnly}>
                 {operatorFields(operator, config, patch, connections)}
+                {operator === "python" || operator === "python_branch" ? (
+                  <PythonToolFields
+                    operator={operator}
+                    config={config}
+                    patch={patch}
+                    readOnly={readOnly}
+                    downstream={downstream}
+                  />
+                ) : null}
               </Fields>
               {editor ? (
                 <div className="inspector-editor">
@@ -345,6 +359,122 @@ function InspectorTabButton({
   );
 }
 
+function PythonToolFields({
+  operator,
+  config,
+  patch,
+  readOnly,
+  downstream,
+}: {
+  operator: NodeOperator;
+  config: OperatorConfig;
+  patch: (partial: OperatorConfig) => void;
+  readOnly: boolean;
+  downstream: { id: string; label: string }[];
+}) {
+  const mode: PythonMode = config.mode === "file" ? "file" : "inline";
+  const [argsText, setArgsText] = useState(() => (config.args ?? []).join("\n"));
+  const isBranch = operator === "python_branch";
+
+  return (
+    <>
+      <Field
+        label="Execution mode"
+        hint="Inline code runs in an isolated interpreter. Script file runs a .py file mounted under PYTHON_SCRIPTS_DIR."
+      >
+        <Select<PythonMode>
+          style={{ width: "100%" }}
+          value={mode}
+          disabled={readOnly}
+          options={[
+            { value: "inline", label: "Inline code" },
+            { value: "file", label: "Script file" },
+          ]}
+          onChange={(value) => patch({ mode: value })}
+        />
+      </Field>
+      {mode === "file" ? (
+        <>
+          <Field
+            label="Script file"
+            hint="Relative to the mounted script root. Example: etl/daily_sync.py. Absolute paths, .., and non-.py files are refused."
+          >
+            <Input
+              value={config.script ?? ""}
+              disabled={readOnly}
+              placeholder="etl/daily_sync.py"
+              onChange={(event) => patch({ script: event.target.value })}
+            />
+          </Field>
+          <Field
+            label="Arguments"
+            hint="One CLI argument per line. Supports {{ var.name }}, {{ input.name }}, and {{ xcom.node.key }}. Upstream XCom JSON and downstream ids are also injected as TASKOPS_XCOM_JSON / TASKOPS_DOWNSTREAM_IDS."
+          >
+            <Input.TextArea
+              value={argsText}
+              disabled={readOnly}
+              autoSize={{ minRows: 2, maxRows: 6 }}
+              placeholder={"2026-12-06\n--verbose"}
+              onChange={(event) => {
+                const text = event.target.value;
+                setArgsText(text);
+                const args = text.split("\n").filter((line) => line.trim() !== "");
+                patch({ args: args.length > 0 ? args : undefined });
+              }}
+            />
+          </Field>
+        </>
+      ) : null}
+      <div className="inspector-note">
+        {isBranch ? (
+          <>
+            <p style={{ marginTop: 0 }}>
+              Prints one <Typography.Text code>BRANCH</Typography.Text> line to choose direct
+              downstream nodes. A JSON string selects one, a list selects several in parallel, and
+              an empty list skips them all.
+            </p>
+            <pre style={{ margin: "8px 0", padding: 10, borderRadius: 6, background: "var(--muted, #f4f4f5)", overflowX: "auto", fontSize: 12 }}>
+              {`print('BRANCH "load_users"')\nprint('BRANCH ["load_a", "load_b"]')\nprint('BRANCH []')`}
+            </pre>
+            <p style={{ marginBottom: 4 }}>
+              Direct downstream ids you can copy:
+            </p>
+            {downstream.length === 0 ? (
+              <span className="inspector-hint">
+                Connect this node to at least one downstream node first.
+              </span>
+            ) : (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+                {downstream.map((item) => (
+                  <Button
+                    key={item.id}
+                    onClick={() => void copyText(item.id)}
+                    aria-label={`Copy ${item.id}`}
+                  >
+                    <Typography.Text code>{item.id}</Typography.Text>
+                    <span className="inspector-hint">{item.label}</span>
+                  </Button>
+                ))}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <p style={{ marginTop: 0 }}>
+              Inline code can print <Typography.Text code>{'XCOM {"key": "value"}'}</Typography.Text>{" "}
+              when Share output is on. Script file mode reads upstream values from{" "}
+              <Typography.Text code>TASKOPS_XCOM_JSON</Typography.Text>.
+            </p>
+            <pre style={{ margin: "8px 0", padding: 10, borderRadius: 6, background: "var(--muted, #f4f4f5)", overflowX: "auto", fontSize: 12 }}>
+              {`import os, json\nupstream = json.loads(os.environ["TASKOPS_XCOM_JSON"])\nprint('XCOM {"rows": 3}')`}
+            </pre>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
 function BranchFields({
   node,
   nodes,
@@ -513,6 +643,9 @@ function DescriptionField({
 
 function editorField(operator: NodeOperator, config: OperatorConfig): SourceField | null {
   if (operator === "sql_export" && config.format === "xlsx") return null;
+  if ((operator === "python" || operator === "python_branch") && config.mode === "file") {
+    return null;
+  }
   return sourceField(operator);
 }
 
@@ -522,6 +655,7 @@ function sourceField(operator: NodeOperator): SourceField | null {
     case "ssh":
       return "command";
     case "python":
+    case "python_branch":
       return "code";
     case "sql_execute":
     case "sql_export":
@@ -649,6 +783,7 @@ function operatorFields(
       return <EmailFields config={config} patch={patch} connections={connections} />;
     case "bash":
     case "python":
+    case "python_branch":
     case "start":
     case "branch":
       return null;

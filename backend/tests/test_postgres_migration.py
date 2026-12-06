@@ -174,6 +174,7 @@ def test_old_postgres_schema_migrates_twice(legacy_postgres, monkeypatch):
         "heartbeat_at",
         "retry_index",
         "selected_edge",
+        "selected_nodes",
         "failure_cause",
         "cancel_requested_at",
     } <= _columns(legacy_postgres, "attempts")

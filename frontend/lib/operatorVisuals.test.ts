@@ -7,6 +7,7 @@ describe("operatorAccent", () => {
       "start",
       "bash",
       "python",
+      "python_branch",
       "ssh",
       "sql_execute",
       "sql_export",
