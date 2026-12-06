@@ -27,6 +27,7 @@ from pathlib import Path
 from app.services.cancel_watch import CancelWatch
 from app.services.logs import append_log, logged_stdout
 from app.services.operators.binding import AttemptCtx, CheckEnv
+from app.services.operators.identity import OperatorIdentityError, operator_popen_kwargs
 from app.services.operators.log_text import failed_message, refused, running_message, started_message
 from app.services.operators.process_group import (
     Budget,
@@ -110,7 +111,11 @@ def run_python(
                     start_new_session=operator_new_session(),
                     pass_fds=(flag_write,),
                     preexec_fn=rlimit_preexec(budget),
+                    **operator_popen_kwargs(),
                 )
+            except OperatorIdentityError as exc:
+                append_log(log_path, failed_message(operator, str(exc)), level="ERROR")
+                return OperatorOutcome("failed", str(exc), retryable=False)
             except OSError:
                 append_log(log_path, failed_message(operator, "failed to start"), level="ERROR")
                 return OperatorOutcome("failed", "failed to start", retryable=False)

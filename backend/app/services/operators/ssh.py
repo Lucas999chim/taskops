@@ -15,6 +15,7 @@ from app.services import credentials
 from app.services.cancel_watch import CancelWatch
 from app.services.logs import append_log, logged_stdout
 from app.services.operators.binding import AttemptCtx, CheckEnv, text_field
+from app.services.operators.identity import OperatorIdentityError
 from app.services.operators.log_text import failed_message, refused, running_message, started_message
 from app.services.operators.process_group import Budget, outcome_from_exit, wait_process_group
 from app.services.operators.types import OperatorOutcome
@@ -54,6 +55,9 @@ def run_ssh(
         budget = Budget.start(timeout_seconds)
         try:
             process = launch.start(command, handle, budget)
+        except OperatorIdentityError as exc:
+            append_log(log_path, failed_message("ssh", str(exc)), level="ERROR")
+            return OperatorOutcome("failed", str(exc), retryable=False)
         except OSError:
             append_log(log_path, failed_message("ssh", "failed to start"), level="ERROR")
             return OperatorOutcome("failed", "failed to start")

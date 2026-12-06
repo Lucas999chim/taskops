@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from app.config import get_settings
+from app.services.operators.identity import hand_to_operator
 
 OUTSIDE_WORKDIR = "Working directory is outside the allowed workdir tree."
 _NOT_IN_NODE_ID = ("/", "\\", "\x00")
@@ -22,10 +23,13 @@ def attempt_dir(dag_id: int, attempt_id: int, node_id: str, *, keep: bool) -> It
     root = get_settings().operator_workdir_path()
     root.mkdir(parents=True, exist_ok=True)
     if keep:
-        yield _kept_workdir(root, dag_id, node_id)
+        path = _kept_workdir(root, dag_id, node_id)
+        hand_to_operator(Path(path))
+        yield path
         return
     path = tempfile.mkdtemp(prefix=f"to-work-{attempt_id}-", dir=root)
     try:
+        hand_to_operator(Path(path))
         yield path
     finally:
         shutil.rmtree(path, ignore_errors=True)

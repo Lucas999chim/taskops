@@ -19,15 +19,21 @@ PostgreSQL 16 is the database. There is no Celery.
 
 ## Docker Desktop
 
-Install [Docker Desktop](https://www.docker.com/products/docker-desktop/), then from the repo root run the command below. It is not necessary to read the application code first, and copying `.env` is not required.
+Install [Docker Desktop](https://www.docker.com/products/docker-desktop/). Copy the example environment file, set a password for the local admin, then start the stack from the repo root. It is not necessary to read the application code first.
 
 ```bash
+cp .env.example .env
+# Edit .env and set LOCAL_ADMIN_PASSWORD (and SECRET_KEY) to your own values.
 docker compose up --build
 ```
 
-Open [http://127.0.0.1:43123](http://127.0.0.1:43123) in a browser. The API is at [http://127.0.0.1:8765/health](http://127.0.0.1:8765/health); its expected body is `{"status":"ok"}`.
+Open [http://127.0.0.1:43123](http://127.0.0.1:43123) in a browser and sign in at `/login` with `LOCAL_ADMIN_USERNAME` (default `admin`) and the password you set. Compose refuses to start while `LOCAL_ADMIN_PASSWORD` is empty: a new database with no local admin and no LDAP has no way to sign in. The API is at [http://127.0.0.1:8765/health](http://127.0.0.1:8765/health); its expected body is `{"status":"ok"}`.
 
 `api` and `worker` share one `DATABASE_URL` (PostgreSQL 16) and one log directory. The database lives on the `postgres-data` named volume, `credential.key` lives on the `app-data` named volume, and attempt logs live on `attempt-logs`. When `CREDENTIAL_KEY` is empty, the api generates the key on its first boot into the data volume, and the worker shares it. The compose stack has no nginx container. `docs/nginx.example.conf` remains only an optional example; compose does not start it.
+
+### Task operator isolation
+
+`bash`, `python`, `python_branch`, `timedelta`, and `ssh` nodes run in a dedicated unprivileged `taskrunner` account (uid 10001), not as the api or worker process. `OPERATOR_RUN_AS_USER` selects that account and the compose stack defaults to `taskrunner`. The operator gets the account's uid, its primary gid, and no supplementary groups, so it cannot read the root-owned `/app/data/credential.key` (created atomically with mode `0600`) or the api/worker `/proc/<pid>/environ`, which holds `DATABASE_URL`, `SECRET_KEY`, and `CREDENTIAL_KEY`. Each run's work directory is handed to the operator account before the child starts; the mounted `PYTHON_SCRIPTS_DIR` stays read-only. Leave `OPERATOR_RUN_AS_USER` empty for local development outside Docker.
 
 ## Production PostgreSQL
 
@@ -45,7 +51,7 @@ Remove the PostgreSQL, app-data, and log volumes as well:
 docker compose down -v
 ```
 
-To change a port or a key, copy the root `.env.example` to `.env` and edit it. `NEXT_PUBLIC_API_BASE_URL` is baked into the frontend image at build time, so rebuild with `docker compose up --build` after changing it. `CORS_ORIGINS` must include the frontend address actually opened (the default allows both `http://127.0.0.1:43123` and `http://localhost:43123`).
+To change a port or a key, edit the `.env` file you created above. `NEXT_PUBLIC_API_BASE_URL` is baked into the frontend image at build time, so rebuild with `docker compose up --build` after changing it. `CORS_ORIGINS` must include the frontend address actually opened (the default allows both `http://127.0.0.1:43123` and `http://localhost:43123`).
 
 ## Live MySQL and PostgreSQL
 

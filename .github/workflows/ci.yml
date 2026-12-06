@@ -51,18 +51,20 @@ jobs:
   e2e:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # Compose requires LOCAL_ADMIN_PASSWORD on every subcommand, including the
+    # cleanup steps, so the value lives at job level.
+    env:
+      LOCAL_ADMIN_PASSWORD: change-me
+      SECRET_KEY: e2e-secret
+      # Phase 5 exit criterion: exercise a real parallel DAG end to end.
+      NODE_LEVEL_CONCURRENCY: "1"
+      NODE_MAX_PARALLEL_PER_RUN: "4"
+      WORKER_NODE_SLOTS: "4"
+      NODE_MAX_PARALLEL_GLOBAL: "16"
     steps:
       - uses: actions/checkout@v7
       - name: Start the stack
         run: docker compose up -d --build
-        env:
-          LOCAL_ADMIN_PASSWORD: change-me
-          SECRET_KEY: e2e-secret
-          # Phase 5 exit criterion: exercise a real parallel DAG end to end.
-          NODE_LEVEL_CONCURRENCY: "1"
-          NODE_MAX_PARALLEL_PER_RUN: "4"
-          WORKER_NODE_SLOTS: "4"
-          NODE_MAX_PARALLEL_GLOBAL: "16"
       - name: Wait for the API and frontend
         run: |
           for attempt in $(seq 1 60); do

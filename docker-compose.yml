@@ -44,6 +44,8 @@ services:
       OPERATOR_RLIMIT_FSIZE_BYTES: ${OPERATOR_RLIMIT_FSIZE_BYTES:-33554432}
       OPERATOR_LOG_MAX_BYTES: ${OPERATOR_LOG_MAX_BYTES:-10485760}
       OPERATOR_WORKDIR_ROOT: ${OPERATOR_WORKDIR_ROOT:-data/work}
+      # Unprivileged account for bash/python/timedelta/ssh node subprocesses.
+      OPERATOR_RUN_AS_USER: ${OPERATOR_RUN_AS_USER:-taskrunner}
       # Read-only script root for python / python_branch Script file mode.
       PYTHON_SCRIPTS_DIR: ${PYTHON_SCRIPTS_DIR:-/scripts}
       API_HOST: 0.0.0.0
@@ -55,7 +57,9 @@ services:
       LOGIN_FAILURE_LIMIT: ${LOGIN_FAILURE_LIMIT:-5}
       LOGIN_FAILURE_WINDOW_MINUTES: ${LOGIN_FAILURE_WINDOW_MINUTES:-15}
       LOCAL_ADMIN_USERNAME: ${LOCAL_ADMIN_USERNAME:-admin}
-      LOCAL_ADMIN_PASSWORD: ${LOCAL_ADMIN_PASSWORD:-}
+      # Required: a fresh database with no local admin and no LDAP has no way
+      # to sign in. Failing here is safer than starting an unusable stack.
+      LOCAL_ADMIN_PASSWORD: ${LOCAL_ADMIN_PASSWORD:?Set LOCAL_ADMIN_PASSWORD in .env or environment before starting}
       LDAP_URL: ${LDAP_URL:-}
       LDAP_BASE_DN: ${LDAP_BASE_DN:-}
       LDAP_USER_DN_TEMPLATE: ${LDAP_USER_DN_TEMPLATE:-}
@@ -105,6 +109,8 @@ services:
       OPERATOR_RLIMIT_FSIZE_BYTES: ${OPERATOR_RLIMIT_FSIZE_BYTES:-33554432}
       OPERATOR_LOG_MAX_BYTES: ${OPERATOR_LOG_MAX_BYTES:-10485760}
       OPERATOR_WORKDIR_ROOT: ${OPERATOR_WORKDIR_ROOT:-data/work}
+      # Unprivileged account for bash/python/timedelta/ssh node subprocesses.
+      OPERATOR_RUN_AS_USER: ${OPERATOR_RUN_AS_USER:-taskrunner}
       # Same read-only script root as the API container.
       PYTHON_SCRIPTS_DIR: ${PYTHON_SCRIPTS_DIR:-/scripts}
       WORKER_POLL_INTERVAL_SECONDS: ${WORKER_POLL_INTERVAL_SECONDS:-2}
