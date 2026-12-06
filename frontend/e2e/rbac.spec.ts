@@ -12,7 +12,7 @@ async function signIn(page: Page, username: string, password: string) {
 
 async function adminLogin(page: Page) {
   await signIn(page, ADMIN_USERNAME, ADMIN_PASSWORD);
-  await expect(page).toHaveURL(/\/tasks$/);
+  await expect(page).toHaveURL(/\/$/);
 }
 
 type Seed = {
@@ -200,7 +200,8 @@ test("restricted viewer sees only the granted task and no action buttons", async
   await page.getByRole("button", { name: "Log out" }).click();
 
   await signIn(page, seedData.viewer, seedData.viewerPassword);
-  await expect(page).toHaveURL(/\/tasks$/);
+  await expect(page).toHaveURL(/\/$/);
+  await page.goto("/tasks");
   await expect(
     page.getByRole("link", { name: `E2E folder task ${seedData.suffix}` }),
   ).toBeVisible();
@@ -228,7 +229,7 @@ test("team admin manages own members but not access settings", async ({ page }) 
   await page.getByRole("button", { name: "Log out" }).click();
 
   await signIn(page, seedData.teamAdmin, seedData.teamAdminPassword);
-  await expect(page).toHaveURL(/\/tasks$/);
+  await expect(page).toHaveURL(/\/$/);
   await page.goto("/admin");
   await expect(page.getByText("Team administration")).toBeVisible();
   await expect(page.getByText(seedData.teamName)).toBeVisible();
@@ -251,7 +252,8 @@ test("folder editor can create a task only in its own folder", async ({ page }) 
   await page.getByRole("button", { name: "Log out" }).click();
 
   await signIn(page, seedData.folderEditor, seedData.folderEditorPassword);
-  await expect(page).toHaveURL(/\/tasks$/);
+  await expect(page).toHaveURL(/\/$/);
+  await page.goto("/tasks");
   await expect(page.getByRole("button", { name: "New task" })).toBeVisible();
 
   await page.getByRole("button", { name: "New task" }).click();
