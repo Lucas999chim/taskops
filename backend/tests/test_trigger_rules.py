@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
@@ -225,6 +226,89 @@ def test_failure_cancels_none_failed_join_but_runs_all_done_cleanup(
     assert statuses["cleanup"] == "success"
     assert not (tmp_path / "guarded").exists()
     assert (tmp_path / "cleanup").exists()
+
+
+def test_running_all_done_cleanup_survives_a_parallel_sibling_failure(
+    client, tmp_path, monkeypatch
+):
+    """Regression for PR #59: a running all_done tail must not be fail-fast killed.
+
+    Reproduces the node-mode report: failed boom, an independent slow sibling,
+    and a 5 s all_done cleanup with the default 2 s kill grace. The cleanup is
+    already running when the sibling's cancellation finalizes the run, which
+    used to cancel the cleanup 65 ms after it started.
+    """
+    _engine(monkeypatch, True)
+    definition = {
+        "nodes": [
+            _node("start", "start"),
+            _node("boom", "bash", {"command": "exit 3"}),
+            _node("slow", "bash", {"command": "sleep 8"}),
+            _node(
+                "cleanup",
+                "bash",
+                {"command": "sleep 5"},
+                trigger_rule="all_done",
+            ),
+        ],
+        "edges": [
+            {"source": "start", "target": "boom"},
+            {"source": "start", "target": "slow"},
+            {"source": "boom", "target": "cleanup"},
+        ],
+    }
+    dag_id = _publish(client, "trigger-running-all-done", definition)
+    run_id = _trigger(client, dag_id)
+    body = _settle(client, run_id, node_mode=True)
+
+    assert body["status"] == "failed", body
+    statuses = _statuses(body)
+    assert statuses["boom"] == "failed"
+    assert statuses["slow"] == "cancelled"
+    assert statuses["cleanup"] == "success"
+    cleanup = next(row for row in body["attempts"] if row["node_id"] == "cleanup")
+    log = client.get(f"/runs/{run_id}/attempts/{cleanup['id']}/log").json()["content"]
+    assert "cancelled node" not in log
+
+
+def test_user_cancel_still_cancels_a_running_all_done_tail(client, monkeypatch):
+    """A real run cancel must still stop a running all_done node."""
+    _engine(monkeypatch, True)
+    definition = {
+        "nodes": [
+            _node("start", "start"),
+            _node(
+                "tail",
+                "bash",
+                {"command": "sleep 30"},
+                trigger_rule="all_done",
+            ),
+        ],
+        "edges": [{"source": "start", "target": "tail"}],
+    }
+    dag_id = _publish(client, "trigger-user-cancel-all-done", definition)
+    run_id = _trigger(client, dag_id)
+    thread = threading.Thread(target=poll_once, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    running = False
+    while time.monotonic() < deadline:
+        row = next(
+            (item for item in client.get(f"/runs/{run_id}").json()["attempts"]
+             if item["node_id"] == "tail"),
+            None,
+        )
+        if row is not None and row["status"] == "running":
+            running = True
+            break
+        time.sleep(0.02)
+    assert running, "all_done tail never started"
+    assert client.post(f"/runs/{run_id}/cancel").status_code == 200
+    thread.join(timeout=10)
+    assert not thread.is_alive()
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "cancelled", body
+    assert _statuses(body)["tail"] == "cancelled"
 
 
 @pytest.mark.parametrize("node_mode", [False, True])
