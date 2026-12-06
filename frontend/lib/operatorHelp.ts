@@ -4,6 +4,7 @@ export function supportsPassOutput(operator: NodeOperator): boolean {
   switch (operator) {
     case "bash":
     case "python":
+    case "python_branch":
     case "ssh":
     case "timedelta":
     case "sql_export":

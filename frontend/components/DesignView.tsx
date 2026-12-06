@@ -1188,6 +1188,18 @@ export function DesignView({ dagId }: { dagId: string }) {
               onChange={updateSelected}
               onDisplayName={updateDisplayName}
               workdirRoot={workdirRoot}
+              downstream={edges
+                .filter((edge) => edge.source === selected.id)
+                .map((edge) => {
+                  const target = nodes.find((item) => item.id === edge.target);
+                  return {
+                    id: edge.target,
+                    label:
+                      target?.data.displayName?.trim() ||
+                      target?.data.operator ||
+                      "downstream",
+                  };
+                })}
               onDescription={updateDescription}
               onDelete={deleteSelected}
               onCopy={selected.data.operator === "start" ? undefined : copySelected}

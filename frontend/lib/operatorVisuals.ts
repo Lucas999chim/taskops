@@ -8,6 +8,7 @@ const OPERATOR_ACCENTS: Record<NodeOperator, string> = {
   start: "#10b981",
   bash: "#8b5cf6",
   python: "#f59e0b",
+  python_branch: "#d97706",
   ssh: "#06b6d4",
   sql_execute: "#3b82f6",
   sql_export: "#0ea5e9",

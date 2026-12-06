@@ -128,7 +128,7 @@ test("auto-layout then add still supports quick-add from a source handle", async
   await page.mouse.up();
 
   await expect(page.getByRole("menu", { name: "Quick add operator" })).toBeVisible();
-  await page.getByRole("menuitem", { name: "Python" }).click();
+  await page.getByRole("menuitem", { name: "Python", exact: true }).click();
   await expect(page.locator(".react-flow__node")).toHaveCount(4);
   await expect(page.locator(".react-flow__edge")).toHaveCount(2);
 });
@@ -156,7 +156,7 @@ test("left operator palette adds nodes, collapses, and keyboard shortcuts fit an
   await expect(page.locator(".react-flow__node")).toHaveCount(2);
 
   // Click-to-add from the palette.
-  await palette.getByRole("button", { name: "Python" }).click();
+  await palette.getByRole("button", { name: "Python", exact: true }).click();
   await expect(page.locator(".react-flow__node")).toHaveCount(3);
 
   // Drag-and-drop from the palette lands a node on the canvas.
