@@ -1748,18 +1748,21 @@ def _decide(
 
 
 def _all_done_keep(considered: list[Attempt], definition: object) -> set[str]:
-    """Queued ``all_done`` nodes plus their ancestors.
+    """Queued or running ``all_done`` nodes plus their ancestors and tail.
 
     After a failure, these are the only nodes that may still do useful work.
-    An absent set means the run can fail immediately and kill every sibling,
-    preserving the engine's fail-fast path.
+    A cleanup node must stay protected from the moment it is queued and for
+    its whole run: a sibling's terminal transition triggers another finalize,
+    and re-deriving the set from queued nodes only would cancel the cleanup
+    mid-flight. An absent set means the run can fail immediately and kill every
+    sibling, preserving the engine's fail-fast path.
     """
     nodes = node_map(definition)
     keep: set[str] = {
         attempt.node_id
         for attempt in considered
         if attempt.node_id
-        and as_status(attempt.status) is RunStatus.QUEUED
+        and as_status(attempt.status) in (RunStatus.QUEUED, RunStatus.RUNNING)
         and trigger_rule_of(nodes.get(attempt.node_id, {})) == "all_done"
     }
     seeds = set(keep)
