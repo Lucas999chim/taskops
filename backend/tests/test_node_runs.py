@@ -1,0 +1,506 @@
+"""Node Runs explorer and batch Clear.
+
+The explorer collapses retries and Clear generations to one row per
+``(run_id, node_id)`` and applies every filter in the database. Batch Clear
+groups targets by run, keeps one audit row per affected run, and skips a run
+that cannot be cleared instead of failing the whole batch.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from sqlalchemy import select
+
+from app.database import get_session_factory
+from app.models.attempt import Attempt
+from app.models.audit import Audit
+from app.models.dag import Dag
+from app.models.dag_version import DagVersion
+from app.models.run import Run, RunStatus
+from app.services.ldap_auth import set_directory
+
+
+class FakeDirectory:
+    def __init__(self, users: dict[str, tuple[str, list[str]]]) -> None:
+        self.users = users
+
+    def authenticate(self, username: str, password: str) -> list[str] | None:
+        row = self.users.get(username)
+        if row is None or row[0] != password:
+            return None
+        return list(row[1])
+
+
+def _login(client, username: str, password: str):
+    return client.post("/auth/login", json={"username": username, "password": password})
+
+CHAIN = {
+    "nodes": [
+        {"id": "start", "display_name": "Start", "operator": "start", "config": {}},
+        {"id": "extract", "display_name": "Extract Data", "operator": "bash", "config": {"command": "true"}},
+        {"id": "transform", "display_name": "Transform", "operator": "python", "config": {"code": "print(1)"}},
+        {"id": "load", "display_name": "Load", "operator": "sql_execute", "config": {}},
+    ],
+    "edges": [
+        {"source": "start", "target": "extract"},
+        {"source": "extract", "target": "transform"},
+        {"source": "transform", "target": "load"},
+    ],
+}
+
+
+def _publish(client, name: str, definition: dict | None = None) -> tuple[int, int]:
+    created = client.post("/dags", json={"name": name, "concurrency": 10})
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+    version = client.post(
+        f"/dags/{dag_id}/versions",
+        json={"definition": CHAIN if definition is None else definition},
+    )
+    assert version.status_code == 201, version.text
+    return dag_id, version.json()["id"]
+
+
+def _seed_run(
+    client,
+    *,
+    name: str,
+    attempts: list[dict],
+    definition: dict | None = None,
+    status: RunStatus = RunStatus.SUCCESS,
+    debug: bool = False,
+    dry_run: bool = False,
+    scheduled: bool = False,
+    triggered_by: str = "local-admin",
+    base: datetime | None = None,
+) -> tuple[int, int]:
+    dag_id, version_id = _publish(client, name, definition)
+    moment = base or datetime(2026, 1, 1, 0, 0, 0)
+    with get_session_factory()() as session:
+        run = Run(
+            dag_id=dag_id,
+            dag_version_id=version_id,
+            status=status,
+            debug=debug,
+            dry_run=dry_run,
+            scheduled=scheduled,
+            triggered_by=triggered_by,
+            created_at=moment,
+            started_at=moment,
+            finished_at=moment + timedelta(minutes=1) if status != RunStatus.RUNNING else None,
+            node_mode=True,
+        )
+        session.add(run)
+        session.flush()
+        for index, spec in enumerate(attempts):
+            session.add(
+                Attempt(
+                    run_id=run.id,
+                    node_id=spec["node_id"],
+                    attempt_number=spec.get("attempt_number", 1),
+                    retry_index=spec.get("retry_index", 0),
+                    status=RunStatus(spec.get("status", "success")),
+                    read_only=spec.get("read_only", False),
+                    created_at=(spec.get("created_at") or (moment + timedelta(seconds=index))),
+                )
+            )
+        session.commit()
+        return run.id, dag_id
+
+
+def _attempts(node_id: str, status: str = "success", **extra) -> dict:
+    return {"node_id": node_id, "status": status, **extra}
+
+
+def _writable(session, run_id: int, node_id: str) -> list[Attempt]:
+    return list(
+        session.scalars(
+            select(Attempt)
+            .where(
+                Attempt.run_id == run_id,
+                Attempt.node_id == node_id,
+                Attempt.read_only.is_(False),
+            )
+            .order_by(Attempt.attempt_number)
+        ).all()
+    )
+
+
+def test_runs_structured_filters(client):
+    _, alpha = _seed_run(
+        client, name="alpha", attempts=[_attempts("extract")], scheduled=False
+    )
+    _, beta = _seed_run(
+        client,
+        name="beta",
+        attempts=[_attempts("load", status="failed")],
+        status=RunStatus.FAILED,
+        scheduled=True,
+    )
+    _, gamma = _seed_run(
+        client,
+        name="gamma",
+        attempts=[_attempts("load", status="running")],
+        status=RunStatus.RUNNING,
+        base=datetime(2026, 2, 1, 0, 0, 0),
+    )
+
+    by_dag = client.get(f"/runs?dag_id={beta}").json()
+    assert [row["dag_id"] for row in by_dag["items"]] == [beta]
+
+    by_status = client.get("/runs?status=failed").json()
+    assert [row["dag_id"] for row in by_status["items"]] == [beta]
+
+    scheduled = client.get("/runs?trigger=scheduled").json()
+    assert [row["dag_id"] for row in scheduled["items"]] == [beta]
+    manual = client.get("/runs?trigger=manual").json()
+    assert {row["dag_id"] for row in manual["items"]} == {alpha, gamma}
+
+    ranged = client.get(
+        "/runs?started_from=2026-01-15T00:00:00Z&started_to=2026-03-01T00:00:00Z"
+    ).json()
+    assert [row["dag_id"] for row in ranged["items"]] == [gamma]
+
+    assert client.get("/runs?status=bogus").status_code == 422
+    assert client.get("/runs?trigger=hourly").status_code == 422
+
+
+def _node_rows(client, query: str = "") -> list[dict]:
+    response = client.get(f"/node-runs{query}")
+    assert response.status_code == 200, response.text
+    return response.json()["items"]
+
+
+def test_node_runs_latest_attempt_per_node(client):
+    run_id, _ = _seed_run(
+        client,
+        name="explorer",
+        attempts=[
+            _attempts("start"),
+            _attempts("extract", status="failed"),
+            _attempts("extract", status="success", retry_index=1),
+            _attempts("extract", status="queued", attempt_number=2, read_only=True),
+            _attempts("transform", status="failed"),
+            _attempts("load", status="running"),
+        ],
+    )
+
+    rows = _node_rows(client)
+    assert [row["node_id"] for row in rows] == ["load", "transform", "extract", "start"]
+    by_node = {row["node_id"]: row for row in rows}
+    assert by_node["extract"]["attempt_no"] == 1
+    assert by_node["extract"]["retry_index"] == 1
+    assert by_node["extract"]["status"] == "success"
+    assert by_node["extract"]["node_label"] == "Extract Data"
+    assert by_node["extract"]["operator"] == "bash"
+    assert by_node["transform"]["node_label"] == "Transform"
+    assert by_node["transform"]["operator"] == "python"
+    assert by_node["load"]["status"] == "running"
+    assert by_node["load"]["run_id"] == run_id
+    assert all("attempts" not in row for row in rows)
+
+
+def test_node_runs_structured_filters_and_paging(client):
+    _, alpha = _seed_run(
+        client,
+        name="alpha-nodes",
+        attempts=[
+            _attempts("extract"),
+            _attempts("transform", status="failed"),
+        ],
+    )
+    _, debug_dag = _seed_run(
+        client,
+        name="debug-nodes",
+        attempts=[_attempts("extract", status="success")],
+        debug=True,
+        triggered_by="local-admin",
+    )
+    _, dry_dag = _seed_run(
+        client,
+        name="dry-nodes",
+        attempts=[_attempts("load", status="success")],
+        dry_run=True,
+    )
+
+    assert {row["dag_id"] for row in _node_rows(client)} == {alpha}
+    assert {row["dag_id"] for row in _node_rows(client, "?kind=debug")} == {debug_dag}
+    assert {row["dag_id"] for row in _node_rows(client, "?kind=dry")} == {dry_dag}
+
+    assert {row["node_id"] for row in _node_rows(client, f"?dag_id={alpha}")} == {
+        "extract",
+        "transform",
+    }
+    assert [row["node_id"] for row in _node_rows(client, "?node=data")] == ["extract"]
+    assert [row["node_id"] for row in _node_rows(client, "?node=transf")] == ["transform"]
+    assert [row["node_id"] for row in _node_rows(client, "?operator=python")] == ["transform"]
+    assert [row["node_id"] for row in _node_rows(client, "?status=failed")] == ["transform"]
+
+    scheduled_run, _ = _seed_run(
+        client, name="scheduled-nodes", attempts=[_attempts("load")], scheduled=True
+    )
+    scheduled_rows = _node_rows(client, "?trigger=scheduled")
+    assert {row["run_id"] for row in scheduled_rows} == {scheduled_run}
+    manual_nodes = {row["node_id"] for row in _node_rows(client, "?trigger=manual&dag_id=" + str(alpha))}
+    assert manual_nodes == {"extract", "transform"}
+
+    first = client.get("/node-runs?limit=1&offset=0").json()
+    second = client.get("/node-runs?limit=1&offset=1").json()
+    assert first["total"] == 3
+    assert len(first["items"]) == 1 and len(second["items"]) == 1
+    assert first["has_more"] is True and second["has_more"] is True
+
+    assert client.get("/node-runs?status=bogus").status_code == 422
+    assert client.get("/node-runs?trigger=hourly").status_code == 422
+
+
+def test_batch_clear_selected_only(client):
+    run_id, _ = _seed_run(
+        client,
+        name="clear-selected",
+        attempts=[
+            _attempts("start"),
+            _attempts("extract"),
+            _attempts("transform"),
+            _attempts("load"),
+        ],
+    )
+
+    preview = client.post(
+        "/node-runs/batch-clear",
+        json={
+            "targets": [{"run_id": run_id, "node_id": "transform"}],
+            "include_downstream": False,
+            "dry_run": True,
+        },
+    )
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["affected_runs"] == 1
+    assert body["selected_nodes"] == 1
+    assert body["expanded_nodes"] == 1
+    assert body["skipped"] == []
+
+    cleared = client.post(
+        "/node-runs/batch-clear",
+        json={
+            "targets": [{"run_id": run_id, "node_id": "transform"}],
+            "include_downstream": False,
+        },
+    )
+    assert cleared.status_code == 200, cleared.text
+    summary = cleared.json()
+    assert summary["cleared_runs"] == 1
+    assert summary["cleared_nodes"] == 1
+    assert summary["skipped"] == []
+
+    with get_session_factory()() as session:
+        run = session.get(Run, run_id)
+        assert run is not None and run.status == RunStatus.QUEUED
+        history = session.scalars(
+            select(Attempt).where(
+                Attempt.run_id == run_id, Attempt.node_id == "transform"
+            )
+        ).all()
+        assert sorted((row.status, row.read_only) for row in history) == [
+            (RunStatus.QUEUED, False),
+            (RunStatus.SUCCESS, True),
+        ]
+        load = session.scalars(
+            select(Attempt).where(Attempt.run_id == run_id, Attempt.node_id == "load")
+        ).one()
+        assert load.status == RunStatus.SUCCESS and load.read_only is True
+        audits = session.scalars(
+            select(Audit).where(Audit.action == "clear", Audit.resource_id == str(run_id))
+        ).all()
+        assert len(audits) == 1
+        assert audits[0].detail["batch"] is True
+        assert audits[0].detail["include_downstream"] is False
+        assert audits[0].detail["node_ids"] == ["transform"]
+
+
+def test_batch_clear_with_downstream_expands(client):
+    run_id, _ = _seed_run(
+        client,
+        name="clear-downstream",
+        attempts=[
+            _attempts("start"),
+            _attempts("extract"),
+            _attempts("transform"),
+            _attempts("load"),
+        ],
+    )
+
+    preview = client.post(
+        "/node-runs/batch-clear",
+        json={
+            "targets": [{"run_id": run_id, "node_id": "extract"}],
+            "include_downstream": True,
+            "dry_run": True,
+        },
+    ).json()
+    assert preview["selected_nodes"] == 1
+    assert preview["expanded_nodes"] == 3
+
+    cleared = client.post(
+        "/node-runs/batch-clear",
+        json={
+            "targets": [{"run_id": run_id, "node_id": "extract"}],
+            "include_downstream": True,
+        },
+    ).json()
+    assert cleared["cleared_nodes"] == 3
+
+    with get_session_factory()() as session:
+        for node_id in ("extract", "transform", "load"):
+            statuses = [row.status for row in _writable(session, run_id, node_id)]
+            assert statuses == [RunStatus.QUEUED]
+            history = session.scalars(
+                select(Attempt).where(
+                    Attempt.run_id == run_id, Attempt.node_id == node_id
+                )
+            ).all()
+            assert sorted(row.read_only for row in history) == [False, True]
+        start = session.scalars(
+            select(Attempt).where(Attempt.run_id == run_id, Attempt.node_id == "start")
+        ).one()
+        assert start.status == RunStatus.SUCCESS and start.read_only is True
+
+
+def test_batch_clear_dry_run_does_not_mutate(client):
+    run_id, _ = _seed_run(
+        client,
+        name="clear-dry",
+        attempts=[_attempts("extract"), _attempts("transform")],
+    )
+
+    with get_session_factory()() as session:
+        before = session.scalars(select(Attempt).where(Attempt.run_id == run_id)).all()
+        before_ids = sorted(row.id for row in before)
+
+    body = client.post(
+        "/node-runs/batch-clear",
+        json={
+            "filter": {"dag_id": None, "kind": "formal"},
+            "include_downstream": True,
+            "dry_run": True,
+        },
+    ).json()
+    assert body["dry_run"] is True
+    assert body["affected_runs"] == 1
+    assert body["expanded_nodes"] == 3
+
+    with get_session_factory()() as session:
+        after = session.scalars(select(Attempt).where(Attempt.run_id == run_id)).all()
+        assert sorted(row.id for row in after) == before_ids
+        assert session.get(Run, run_id).status == RunStatus.SUCCESS
+        assert (
+            session.scalars(select(Audit).where(Audit.action == "clear")).all() == []
+        )
+
+
+def test_batch_clear_skips_active_missing_and_unknown(client):
+    ok_run, _ = _seed_run(client, name="clear-ok", attempts=[_attempts("extract")])
+    active_run, _ = _seed_run(
+        client,
+        name="clear-active",
+        attempts=[_attempts("extract")],
+        status=RunStatus.RUNNING,
+    )
+
+    ghost_run, _ = _seed_run(
+        client, name="clear-ghost", attempts=[_attempts("extract")]
+    )
+    body = client.post(
+        "/node-runs/batch-clear",
+        json={
+            "targets": [
+                {"run_id": ok_run, "node_id": "extract"},
+                {"run_id": active_run, "node_id": "extract"},
+                {"run_id": 999999, "node_id": "extract"},
+                {"run_id": ghost_run, "node_id": "ghost"},
+            ],
+            "include_downstream": False,
+        },
+    )
+    assert body.status_code == 200, body.text
+    summary = body.json()
+    assert summary["cleared_runs"] == 1
+    assert summary["cleared_nodes"] == 1
+    reasons = {(row["run_id"], row.get("reason", "")) for row in summary["skipped"]}
+    assert (active_run, "run_is_active") in reasons
+    assert (999999, "run_not_found") in reasons
+    assert any(
+        run_id == ghost_run and str(reason).startswith("node_not_in_graph")
+        for run_id, reason in reasons
+    )
+
+
+def test_batch_clear_select_all_is_capped_at_200(client):
+    nodes = [{"id": f"n{index}", "display_name": f"Node {index}", "operator": "bash", "config": {}} for index in range(205)]
+    edges = [
+        {"source": f"n{index}", "target": f"n{index + 1}"} for index in range(204)
+    ]
+    definition = {"nodes": nodes, "edges": edges}
+    run_id, _ = _seed_run(
+        client,
+        name="clear-cap",
+        attempts=[_attempts(node["id"]) for node in nodes],
+        definition=definition,
+    )
+
+    preview = client.post(
+        "/node-runs/batch-clear",
+        json={"filter": {"kind": "formal"}, "include_downstream": False, "dry_run": True},
+    )
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["capped"] is True
+    assert body["selected_nodes"] == 200
+
+    listed = client.get("/node-runs?limit=1").json()
+    assert listed["total"] == 205
+
+    too_many = client.post(
+        "/node-runs/batch-clear",
+        json={
+            "targets": [{"run_id": run_id, "node_id": node["id"]} for node in nodes],
+            "include_downstream": False,
+        },
+    )
+    assert too_many.status_code == 400
+
+
+def test_batch_clear_requires_ownership(client):
+    set_directory(FakeDirectory({"dev": ("secret", ["builders"])}))
+    assert client.post("/role-mappings", json={"ldap_group": "builders", "role": "developer"}).status_code == 201
+    assert client.post("/login-whitelist", json={"username": "dev"}).status_code == 201
+    developer = _login(client, "dev", "secret")
+    assert developer.status_code == 200, developer.text
+    headers = {"Authorization": f"Bearer {developer.json()['token']}"}
+    set_directory(None)
+
+    run_id, _ = _seed_run(
+        client, name="clear-owned", attempts=[_attempts("extract")]
+    )
+    denied = client.post(
+        "/node-runs/batch-clear",
+        headers=headers,
+        json={"targets": [{"run_id": run_id, "node_id": "extract"}]},
+    )
+    assert denied.status_code == 403, denied.text
+
+    own_run, _ = _seed_run(
+        client,
+        name="clear-own-run",
+        attempts=[_attempts("extract")],
+        triggered_by="dev",
+    )
+    allowed = client.post(
+        "/node-runs/batch-clear",
+        headers=headers,
+        json={"targets": [{"run_id": own_run, "node_id": "extract"}]},
+    )
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["cleared_runs"] == 1

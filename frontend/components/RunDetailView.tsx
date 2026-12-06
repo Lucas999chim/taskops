@@ -495,7 +495,7 @@ export function RunDetailView({
       <Breadcrumb
         style={{ marginBottom: 8 }}
         items={[
-          { title: <Link href="/runs">Task Runs</Link> },
+          { title: <Link href="/runs">Runs</Link> },
           { title: `Run ${runId}` },
         ]}
       />
