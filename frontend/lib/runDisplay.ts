@@ -67,6 +67,49 @@ export function formatInMacau(value: string | null | undefined): string {
   return formatInZone(value, MACAU_ZONE);
 }
 
+/** Compact Macau time for table cells: ``MM-DD HH:mm:ss``. */
+export function formatMacauCompact(value: string | null | undefined): string {
+  if (!value) return "—";
+  const date = parseUtc(value);
+  if (date === null) return "—";
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: MACAU_ZONE,
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const pick = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value ?? "";
+  const hour = pick("hour") === "24" ? "00" : pick("hour");
+  return `${pick("month")}-${pick("day")} ${hour}:${pick("minute")}:${pick("second")}`;
+}
+
+/** Full Macau timestamp plus relative time for a hover tooltip. */
+export function timestampTitle(
+  value: string | null | undefined,
+  now: number,
+): string {
+  return `${formatInMacau(value)} · ${formatRelativeTime(value, now)}`;
+}
+
+/** Amber delay badge text: only meaningful above five seconds. */
+export function queueDelayLabel(ms: number | null | undefined): string | null {
+  if (ms === null || ms === undefined || ms <= 5000) return null;
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `+${seconds}s`;
+  const wholeMinutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  if (wholeMinutes < 60) {
+    return rest === 0 ? `+${wholeMinutes}m` : `+${wholeMinutes}m ${rest}s`;
+  }
+  const hours = Math.floor(wholeMinutes / 60);
+  return `+${hours}h ${wholeMinutes % 60}m`;
+}
+
+
 export function macauWallToIso(text: string): string | null {
   const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(text.trim());
   if (!match) return null;

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from datetime import datetime, timezone
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -67,15 +68,17 @@ def trigger_locked_run(
     *,
     scheduled: bool = False,
     schedule_fire_key: str | None = None,
+    scheduled_for: datetime | None = None,
     audit_conflict: bool = True,
     inputs: object = None,
 ) -> dict:
     """Queue one formal run. The caller owns the immediate transaction.
 
-    Scheduled fires pass ``schedule_fire_key``. A repeated key is rejected by
-    the unique column. ``audit_conflict`` is false when that fire was already
-    recorded as blocked, so a retry does not append another rejection.
-    ``inputs`` None is an empty object. Validation runs before the concurrency check.
+    Scheduled fires pass ``schedule_fire_key`` and the fire's ``scheduled_for``.
+    A repeated key is rejected by the unique column. ``audit_conflict`` is false
+    when that fire was already recorded as blocked, so a retry does not append
+    another rejection. ``inputs`` None is an empty object. Validation runs
+    before the concurrency check.
     """
     return _trigger_locked(
         session,
@@ -84,6 +87,7 @@ def trigger_locked_run(
         None,
         scheduled=scheduled,
         schedule_fire_key=schedule_fire_key,
+        scheduled_for=scheduled_for,
         audit_conflict=audit_conflict,
         inputs=inputs,
     )
@@ -355,6 +359,7 @@ def _trigger_locked(
     *,
     scheduled: bool = False,
     schedule_fire_key: str | None = None,
+    scheduled_for: datetime | None = None,
     audit_conflict: bool = True,
     inputs: object = None,
 ) -> dict:
@@ -402,6 +407,7 @@ def _trigger_locked(
         debug=False,
         scheduled=scheduled,
         schedule_fire_key=schedule_fire_key,
+        scheduled_for=scheduled_for,
         inputs=pinned,
     )
 
@@ -485,6 +491,14 @@ def _parked(run_id: int) -> bool:
         return bool(connection_waits(session, run_id))
 
 
+def _naive_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
 def _reload_run_payload(run_id: int) -> dict:
     with get_session_factory()() as session:
         run = session.get(Run, run_id)
@@ -513,6 +527,7 @@ def _queue_run(
     dry_run: bool = False,
     scheduled: bool = False,
     schedule_fire_key: str | None = None,
+    scheduled_for: datetime | None = None,
 ) -> dict:
     run = Run(
         dag_id=dag.id,
@@ -525,6 +540,7 @@ def _queue_run(
         dry_run=dry_run,
         scheduled=scheduled,
         schedule_fire_key=schedule_fire_key,
+        scheduled_for=_naive_utc(scheduled_for),
         # Snapshot the flag when the run is queued. Debug, try-run, and
         # dry-run stay sequential regardless of the flag. Default off keeps
         # every existing run on the sequential executor.

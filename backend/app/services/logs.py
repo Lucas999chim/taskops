@@ -106,6 +106,53 @@ def log_time_bounds(path: Path) -> tuple[str | None, str | None]:
     return started, finished
 
 
+def log_error_summary(path: Path, *, max_chars: int = 240) -> str | None:
+    """One-line failure summary from the tail of an attempt log.
+
+    The last ``ERROR`` line wins. When the log has no prefixed error, the last
+    non-empty line is used as-is, so plain output from an older file still
+    explains the failure. Returns ``None`` for a missing or empty file.
+    """
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return None
+    if size <= 0:
+        return None
+    with path.open("rb") as handle:
+        if size > 8192:
+            handle.seek(size - 8192)
+            raw = handle.read()
+            drop_partial = True
+        else:
+            raw = handle.read()
+            drop_partial = False
+    lines = raw.decode("utf-8", errors="replace").splitlines()
+    if drop_partial and lines:
+        lines = lines[1:]
+    errors: list[str] = []
+    messages: list[str] = []
+    for line in lines:
+        match = LOG_PREFIX.fullmatch(line)
+        if match is not None:
+            message = match.group("message").strip()
+            if match.group("level") == "ERROR" and message:
+                errors.append(message)
+            if message:
+                messages.append(message)
+        else:
+            plain = line.strip()
+            if plain:
+                messages.append(plain)
+    chosen = errors[-1] if errors else (messages[-1] if messages else None)
+    if not chosen:
+        return None
+    single = " ".join(chosen.split())
+    if len(single) <= max_chars:
+        return single
+    return single[: max_chars - 1].rstrip() + "…"
+
+
 def _stamps(raw: bytes, *, drop_partial_first: bool) -> list[str]:
     lines = raw.decode("utf-8", errors="replace").splitlines()
     if drop_partial_first and lines:
