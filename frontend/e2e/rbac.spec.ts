@@ -198,6 +198,8 @@ test("restricted viewer sees only the granted task and no action buttons", async
   await adminLogin(page);
   const seedData = await seed(page);
   await page.getByRole("button", { name: "Log out" }).click();
+  // Let the logout round trip finish so a late 401 cannot land in the next session.
+  await expect(page).toHaveURL(/\/login$/);
 
   await signIn(page, seedData.viewer, seedData.viewerPassword);
   await expect(page).toHaveURL(/\/$/);
@@ -227,6 +229,8 @@ test("team admin manages own members but not access settings", async ({ page }) 
   await adminLogin(page);
   const seedData = await seed(page);
   await page.getByRole("button", { name: "Log out" }).click();
+  // Let the logout round trip finish so a late 401 cannot land in the next session.
+  await expect(page).toHaveURL(/\/login$/);
 
   await signIn(page, seedData.teamAdmin, seedData.teamAdminPassword);
   await expect(page).toHaveURL(/\/$/);
@@ -250,6 +254,8 @@ test("folder editor can create a task only in its own folder", async ({ page }) 
   await adminLogin(page);
   const seedData = await seed(page);
   await page.getByRole("button", { name: "Log out" }).click();
+  // Let the logout round trip finish so a late 401 cannot land in the next session.
+  await expect(page).toHaveURL(/\/login$/);
 
   await signIn(page, seedData.folderEditor, seedData.folderEditorPassword);
   await expect(page).toHaveURL(/\/$/);
