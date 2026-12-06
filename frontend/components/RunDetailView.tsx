@@ -100,6 +100,7 @@ type RunBody = {
   running_nodes?: number;
   ready_nodes?: number;
   control_nodes?: number;
+  permissions?: string[];
 };
 
 type ConsoleTab = "logs" | "xcom";
@@ -373,11 +374,14 @@ export function RunDetailView({
   }
 
   const inProgress = run?.status === "queued" || run?.status === "running";
-  const allowMutate = Boolean(
+  const permissions = run?.permissions ?? [];
+  const legacyMutate = Boolean(
     me && run && canMutateRun(me.role, me.username, run.triggered_by),
   );
-  const allowCancel = allowMutate && inProgress;
-  const allowReopen = allowMutate && !inProgress;
+  const allowCancel =
+    inProgress && (permissions.includes("task.cancel") || legacyMutate);
+  const allowReopen =
+    !inProgress && (permissions.includes("task.clear") || legacyMutate);
   const loading = run === null && !loadError;
   const taskLabel = run?.dag_name?.trim() ? run.dag_name : "";
   const taskHref = run ? `/tasks/${run.dag_id}?tab=runs` : "/tasks";

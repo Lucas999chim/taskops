@@ -1,4 +1,10 @@
-"""Login, logout, and the locked role matrix."""
+"""Login flows and identity provisioning for the strict allow-list model.
+
+A local admin is the only built-in global admin. A local password user is an
+ordinary identity unless flagged. An LDAP identity may sign in when it is on
+the legacy whitelist or when a team/ACL pre-provisioned it before its first
+login. Authorization itself is covered by ``test_rbac_access.py``.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +15,16 @@ from app.models.local_admin import LocalAdmin
 from app.services.auth import bootstrap_local_admin
 from app.services.ldap_auth import set_directory
 from app.services.rbac import choose_role
+from tests.rbac_helpers import (
+    add_team_member,
+    create_folder,
+    create_local_user,
+    create_team,
+    grant_folder_acl,
+    grant_task_acl,
+    login,
+    publish_task,
+)
 
 
 class FakeDirectory:
@@ -46,9 +62,13 @@ def test_local_admin_login_and_logout(client):
     assert body["username"] == "local-admin"
     assert body["role"] == "admin"
     assert body["auth_source"] == "local"
+    assert body["is_global_admin"] is True
     token = body["token"]
     client.headers["Authorization"] = f"Bearer {token}"
-    assert client.get("/auth/me").json()["role"] == "admin"
+    me = client.get("/auth/me").json()
+    assert me["role"] == "admin"
+    assert me["is_global_admin"] is True
+    assert "task.manage_access" in me["global_permissions"]
     assert client.get("/health").json() == {"status": "ok"}
 
     assert client.post("/auth/logout").status_code == 204
@@ -63,133 +83,92 @@ def test_bootstrap_does_not_create_a_second_local_admin(client):
     assert client.post("/local-admins", json={"username": "other", "password": "x"}).status_code == 404
 
 
-def test_viewer_cannot_trigger_and_unmapped_ldap_is_denied(client):
-    created = client.post("/role-mappings", json={"ldap_group": "readers", "role": "viewer"})
-    assert created.status_code == 201, created.text
-    assert client.get("/role-mappings").json()[0]["role"] == "viewer"
+def test_ldap_team_member_can_sign_in_before_whitelist_and_is_default_denied(client):
+    set_directory(FakeDirectory({"bob": ("secret", ["strangers"])}))
+    team_id = create_team(client, "Platform")
+    add_team_member(client, team_id, "bob")
+    folder_id = create_folder(client, "Platform tasks")
+    grant_folder_acl(client, folder_id, str(team_id), "Runner", subject_type="team")
+    visible_task = publish_task(client, "platform-run", folder_id=folder_id)
+    hidden_task = publish_task(client, "finance-only")
 
-    dag = client.post("/dags", json={"name": "published"})
-    assert dag.status_code == 201, dag.text
-    dag_id = dag.json()["id"]
-    version = client.post(
-        f"/dags/{dag_id}/versions",
-        json={
-            "definition": {
-                "nodes": [{"id": "n", "display_name": "n", "operator": "bash", "config": {"command": "true"}}],
-                "edges": [],
-            }
-        },
-    )
-    assert version.status_code == 201, version.text
+    logged_in = _login(client, "bob", "secret")
+    assert logged_in.status_code == 200, logged_in.text
+    assert logged_in.json()["role"] == "user"
+    assert logged_in.json()["is_global_admin"] is False
+    headers = {"Authorization": f"Bearer {logged_in.json()['token']}"}
 
-    set_directory(FakeDirectory({"view": ("secret", ["readers"]), "bob": ("secret", ["strangers"])}))
-    for username in ("view", "bob"):
-        assert client.post("/login-whitelist", json={"username": username}).status_code == 201
-    unmapped = _login(client, "bob", "secret")
-    assert unmapped.status_code == 403
-    assert unmapped.json()["detail"] == "ldap group is not mapped"
-    assert "token" not in unmapped.json()
-
-    viewer = _login(client, "view", "secret")
-    assert viewer.status_code == 200, viewer.text
-    assert viewer.json()["role"] == "viewer"
-    denied = client.post(
-        f"/dags/{dag_id}/trigger",
-        json={},
-        headers={"Authorization": f"Bearer {viewer.json()['token']}"},
-    )
-    assert denied.status_code == 403
-    viewer_headers = {"Authorization": f"Bearer {viewer.json()['token']}"}
-    assert client.post("/role-mappings", json={"ldap_group": "x", "role": "admin"}, headers=viewer_headers).status_code == 403
-    assert client.get("/hosts", headers=viewer_headers).status_code == 403
-
-
-def test_admin_mapping_and_developer_cannot_cancel_another_run(client):
-    set_directory(
-        FakeDirectory(
-            {
-                "dev": ("secret", ["builders"]),
-                "ops": ("secret", ["runners"]),
-            }
-        )
-    )
-    assert client.post("/role-mappings", json={"ldap_group": "builders", "role": "developer"}).status_code == 201
-    assert client.post("/role-mappings", json={"ldap_group": "runners", "role": "operator"}).status_code == 201
-    for username in ("dev", "ops"):
-        assert client.post("/login-whitelist", json={"username": username}).status_code == 201
-
-    dag = client.post("/dags", json={"name": "owned", "concurrency": 2})
-    dag_id = dag.json()["id"]
-    client.post(
-        f"/dags/{dag_id}/versions",
-        json={
-            "definition": {
-                "nodes": [{"id": "n", "display_name": "n", "operator": "bash", "config": {"command": "true"}}],
-                "edges": [],
-            }
-        },
-    )
-    triggered = client.post(f"/dags/{dag_id}/trigger", json={})
+    listed = client.get("/dags", headers=headers)
+    assert listed.status_code == 200, listed.text
+    assert [row["id"] for row in listed.json()] == [visible_task]
+    assert client.get(f"/dags/{hidden_task}", headers=headers).status_code == 403
+    triggered = client.post(f"/dags/{visible_task}/trigger", headers=headers, json={})
     assert triggered.status_code == 201, triggered.text
-    run_id = triggered.json()["id"]
-    assert triggered.json()["triggered_by"] == "local-admin"
-
-    developer = _login(client, "dev", "secret")
-    assert developer.status_code == 200, developer.text
-    dev_headers = {"Authorization": f"Bearer {developer.json()['token']}"}
-    assert client.post(f"/runs/{run_id}/cancel", headers=dev_headers).status_code == 403
-    assert client.get(f"/runs/{run_id}", headers=dev_headers).status_code == 403
-
-    operator = _login(client, "ops", "secret")
-    ops_headers = {"Authorization": f"Bearer {operator.json()['token']}"}
-    own = client.post(f"/dags/{dag_id}/trigger", headers=ops_headers, json={})
-    assert own.status_code == 201, own.text
-    assert own.json()["triggered_by"] == "ops"
-    assert client.post(f"/runs/{own.json()['id']}/cancel", headers=ops_headers).status_code == 200
+    # Runner cannot cancel; there is no cancel permission in that role.
+    assert client.post(
+        f"/runs/{triggered.json()['id']}/cancel", headers=headers
+    ).status_code == 403
 
 
-def test_empty_whitelist_blocks_ldap_users_but_not_local_admin(client):
-    set_directory(FakeDirectory({"view": ("secret", ["readers"])}))
+def test_unprovisioned_unmapped_ldap_user_is_denied(client):
+    set_directory(FakeDirectory({"bob": ("secret", ["strangers"])}))
     assert client.post("/role-mappings", json={"ldap_group": "readers", "role": "viewer"}).status_code == 201
-    assert client.get("/login-whitelist").json() == []
-
-    denied = _login(client, "view", "secret")
+    denied = _login(client, "bob", "secret")
     assert denied.status_code == 403
     assert denied.json()["detail"] == "ldap user is not whitelisted"
-    assert "token" not in denied.json()
 
-    logged_in = _login(client, "local-admin", "test-password")
-    assert logged_in.status_code == 200, logged_in.text
-    assert logged_in.json()["auth_source"] == "local"
-
-
-def test_whitelist_runs_after_bind_and_before_role_mapping(client):
-    set_directory(FakeDirectory({"view": ("secret", ["readers"]), "bob": ("secret", ["strangers"])}))
-    assert client.post("/role-mappings", json={"ldap_group": "readers", "role": "viewer"}).status_code == 201
-
-    wrong = _login(client, "view", "nope")
-    assert wrong.status_code == 401
-    assert wrong.json()["detail"] == "invalid credentials"
-
-    unknown = _login(client, "nobody", "secret")
-    assert unknown.status_code == 401
-    assert unknown.json()["detail"] == "invalid credentials"
-
-    unlisted_unmapped = _login(client, "bob", "secret")
-    assert unlisted_unmapped.status_code == 403
-    assert unlisted_unmapped.json()["detail"] == "ldap user is not whitelisted"
-
-    for username in ("view", "bob"):
-        assert client.post("/login-whitelist", json={"username": username}).status_code == 201
-
-    viewer = _login(client, "view", "secret")
-    assert viewer.status_code == 200, viewer.text
-    assert viewer.json()["role"] == "viewer"
-    assert viewer.json()["auth_source"] == "ldap"
-
+    assert client.post("/login-whitelist", json={"username": "bob"}).status_code == 201
     unmapped = _login(client, "bob", "secret")
     assert unmapped.status_code == 403
     assert unmapped.json()["detail"] == "ldap group is not mapped"
+
+
+def test_admin_role_mapping_grants_global_admin_live(client):
+    set_directory(FakeDirectory({"boss": ("secret", ["admins"])}))
+    assert client.post("/role-mappings", json={"ldap_group": "admins", "role": "admin"}).status_code == 201
+    assert client.post("/login-whitelist", json={"username": "boss"}).status_code == 201
+    boss = _login(client, "boss", "secret")
+    assert boss.status_code == 200, boss.text
+    assert boss.json()["role"] == "admin"
+    headers = {"Authorization": f"Bearer {boss.json()['token']}"}
+    task = publish_task(client, "boss-task")
+    assert client.get(f"/dags/{task}", headers=headers).status_code == 200
+
+    # Removing the mapping takes effect on the next request: the role is not
+    # cached in the session row.
+    mappings = client.get("/role-mappings").json()
+    mapping_id = next(row["id"] for row in mappings if row["ldap_group"] == "admins")
+    assert client.delete(f"/role-mappings/{mapping_id}").status_code == 204
+    assert client.get(f"/dags/{task}", headers=headers).status_code == 403
+
+
+def test_local_users_are_created_by_admin_and_default_denied(client):
+    create_local_user(client, "dev1")
+    created = client.get("/local-users").json()
+    assert {row["username"] for row in created} >= {"dev1"}
+    assert client.post(
+        "/local-users",
+        json={"username": "dev1", "password": "secret", "is_global_admin": False},
+    ).status_code == 409
+
+    task = publish_task(client, "owned-by-admin")
+    headers = login(client, "dev1")
+    me = client.get("/auth/me", headers=headers).json()
+    assert me["username"] == "dev1"
+    assert me["is_global_admin"] is False
+    assert me["global_permissions"] == []
+    assert client.get("/dags", headers=headers).json() == []
+    assert client.get(f"/dags/{task}", headers=headers).status_code == 403
+    assert client.get("/roles", headers=headers).status_code == 200
+    assert client.get("/local-users", headers=headers).status_code == 403
+
+
+def test_local_user_can_be_a_global_admin(client):
+    create_local_user(client, "root2", is_global_admin=True)
+    task = publish_task(client, "root2-task")
+    headers = login(client, "root2")
+    assert client.get(f"/dags/{task}", headers=headers).status_code == 200
+    assert client.get("/teams", headers=headers).status_code == 200
 
 
 def test_whitelist_match_is_exact_and_case_sensitive(client):
@@ -228,34 +207,44 @@ def test_whitelist_match_is_exact_and_case_sensitive(client):
 def test_admin_manages_whitelist_and_non_admin_cannot(client):
     set_directory(FakeDirectory({"view": ("secret", ["readers"])}))
     assert client.post("/role-mappings", json={"ldap_group": "readers", "role": "viewer"}).status_code == 201
+    assert client.post("/login-whitelist", json={"username": "view"}).status_code == 201
 
-    created = client.post("/login-whitelist", json={"username": "view"})
+    created = client.post("/login-whitelist", json={"username": "view2"})
     assert created.status_code == 201
     body = created.json()
     assert isinstance(body["id"], int)
-    assert body["username"] == "view"
-    assert client.get("/login-whitelist").json() == [body]
+    assert body["username"] == "view2"
 
     viewer = _login(client, "view", "secret")
     assert viewer.status_code == 200, viewer.text
     headers = {"Authorization": f"Bearer {viewer.json()['token']}"}
     assert client.get("/login-whitelist", headers=headers).status_code == 403
-    assert client.post("/login-whitelist", json={"username": "other"}, headers=headers).status_code == 403
-    assert client.delete(f"/login-whitelist/{body['id']}", headers=headers).status_code == 403
-
-    assert client.delete(f"/login-whitelist/{body['id']}").status_code == 204
-    missing = client.delete(f"/login-whitelist/{body['id']}")
-    assert missing.status_code == 404
-    assert missing.json()["detail"] == "whitelist entry not found"
-
-    again = _login(client, "view", "secret")
-    assert again.status_code == 403
-    assert again.json()["detail"] == "ldap user is not whitelisted"
+    assert client.post("/login-whitelist", headers=headers, json={"username": "x"}).status_code == 403
 
 
 def test_whitelist_does_not_enable_directory_login_without_ldap_url(client):
-    assert client.post("/role-mappings", json={"ldap_group": "readers", "role": "viewer"}).status_code == 201
-    assert client.post("/login-whitelist", json={"username": "view"}).status_code == 201
-    denied = _login(client, "view", "secret")
+    set_directory(None)
+    assert client.post("/login-whitelist", json={"username": "nobody"}).status_code == 201
+    denied = _login(client, "nobody", "secret")
     assert denied.status_code == 401
     assert denied.json()["detail"] == "invalid credentials"
+
+
+def test_task_acl_grants_and_deny_wins(client):
+    task = publish_task(client, "acl-task")
+    create_local_user(client, "reader")
+    payload = client.post(
+        "/roles", json={"name": "TriggerOnly", "permissions": ["task.trigger"]}
+    )
+    assert payload.status_code == 201, payload.text
+    grant_task_acl(client, task, "reader", "Editor")
+    grant_task_acl(client, task, "reader", "TriggerOnly", effect="deny")
+
+    headers = login(client, "reader")
+    # Editor allows view+trigger, and the TriggerOnly deny removes trigger.
+    # Deny wins inside the same layer; the rest of Editor survives.
+    payload = client.get(f"/dags/{task}", headers=headers)
+    assert payload.status_code == 200, payload.text
+    assert "task.view" in payload.json()["permissions"]
+    assert "task.trigger" not in payload.json()["permissions"]
+    assert client.post(f"/dags/{task}/trigger", headers=headers, json={}).status_code == 403

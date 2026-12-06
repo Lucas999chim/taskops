@@ -10,8 +10,7 @@ import { useTriggerRun } from "@/components/TriggerRunModal";
 import { apiFetch } from "@/lib/api";
 import { formatInMacau, kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
-import { useSession } from "@/components/SessionGate";
-import { canConfigure, canTrigger } from "@/lib/session";
+import type { TaskPermission } from "@/lib/session";
 import { RefreshCw } from "lucide-react";
 import { Alert, App, Breadcrumb, Button, Empty, Input, InputNumber, Segmented, Space, Table, Tabs, Tag, Tooltip, Typography } from "@/components/ui/kit";
 import type { TableColumnsType } from "@/components/ui/kit";
@@ -37,6 +36,8 @@ type TaskBody = {
   description: string | null;
   concurrency: number;
   published?: boolean;
+  folder_name?: string | null;
+  permissions?: TaskPermission[];
 };
 
 type TaskTab = "settings" | "runs";
@@ -59,13 +60,13 @@ export function TaskHistoryView({
   initialTab?: string;
 }) {
   const { message } = App.useApp();
-  const { me } = useSession();
-  const allowConfigure = me ? canConfigure(me.role) : false;
-  const allowTrigger = me ? canTrigger(me.role) : false;
   const router = useRouter();
   const tab = parseTab(initialTab) ?? DEFAULT_TAB;
   const [runKind, setRunKind] = useState<RunKind>("formal");
   const [task, setTask] = useState<TaskBody | null>(null);
+  const permissions = task?.permissions ?? [];
+  const allowConfigure = permissions.includes("task.edit");
+  const allowTrigger = permissions.includes("task.trigger");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [concurrency, setConcurrency] = useState(1);

@@ -380,49 +380,36 @@ def test_archive_rejects_missing_foreign_and_unpublished_versions(client):
     assert client.post(f"/dags/{dag_id}/versions/{published.json()['id']}/unarchive").status_code == 404
 
 
-def test_operator_cannot_archive_a_version(client):
-    set_directory(
-        FakeDirectory(
-            {
-                "ops": ("secret", ["runners"]),
-                "dev": ("secret", ["builders"]),
-            }
-        )
-    )
-    assert client.post("/role-mappings", json={"ldap_group": "runners", "role": "operator"}).status_code == 201
-    assert client.post("/role-mappings", json={"ldap_group": "builders", "role": "developer"}).status_code == 201
-    for username in ("ops", "dev"):
-        assert client.post("/login-whitelist", json={"username": username}).status_code == 201
+def test_viewer_cannot_archive_a_version(client):
+    from tests.rbac_helpers import create_local_user, grant_task_acl, login
+
     dag_id = _dag(client, "archive-role")
     first = client.post(f"/dags/{dag_id}/versions", json={"definition": _bash("echo v1")})
     second = client.post(f"/dags/{dag_id}/versions", json={"definition": _bash("echo v2")})
     assert first.status_code == 201, first.text
     assert second.status_code == 201, second.text
-    operator = client.post("/auth/login", json={"username": "ops", "password": "secret"})
-    developer = client.post("/auth/login", json={"username": "dev", "password": "secret"})
-    assert operator.status_code == 200, operator.text
-    assert developer.status_code == 200, developer.text
-    ops_headers = {"Authorization": f"Bearer {operator.json()['token']}"}
-    dev_headers = {"Authorization": f"Bearer {developer.json()['token']}"}
+
+    create_local_user(client, "ops")
+    grant_task_acl(client, dag_id, "ops", "Viewer")
+    ops_headers = login(client, "ops")
 
     denied = client.post(
         f"/dags/{dag_id}/versions/{first.json()['id']}/archive",
         headers=ops_headers,
     )
     assert denied.status_code == 403
-    assert [row["id"] for row in client.get(f"/dags/{dag_id}/versions").json()] == [
+    listed = client.get(f"/dags/{dag_id}/versions", headers=ops_headers)
+    assert listed.status_code == 200, listed.text
+    assert [row["id"] for row in listed.json()] == [
         second.json()["id"],
         first.json()["id"],
     ]
-    archived = client.post(
-        f"/dags/{dag_id}/versions/{first.json()['id']}/archive",
-        headers=dev_headers,
-    )
+
+    archived = client.post(f"/dags/{dag_id}/versions/{first.json()['id']}/archive")
     assert archived.status_code == 200, archived.text
     assert archived.json()["archived"] is True
     chosen = client.post(
         f"/dags/{dag_id}/trigger",
-        headers=ops_headers,
         json={"dag_version_id": first.json()["id"]},
     )
     assert chosen.status_code == 400

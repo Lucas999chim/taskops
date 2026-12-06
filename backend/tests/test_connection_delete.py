@@ -328,32 +328,20 @@ def test_two_tasks_are_listed_by_id(client):
     ]
 
 
-def test_viewer_and_operator_cannot_delete_connections(client):
+def test_only_a_global_admin_can_delete_connections(client):
+    from tests.rbac_helpers import create_local_user, login
+
     source = _source(client)
     host = _host(client)
-    set_directory(
-        FakeDirectory(
-            {
-                "view": ("secret", ["readers"]),
-                "ops": ("secret", ["runners"]),
-                "dev": ("secret", ["builders"]),
-            }
-        )
-    )
-    assert client.post("/role-mappings", json={"ldap_group": "readers", "role": "viewer"}).status_code == 201
-    assert client.post("/role-mappings", json={"ldap_group": "runners", "role": "operator"}).status_code == 201
-    assert client.post("/role-mappings", json={"ldap_group": "builders", "role": "developer"}).status_code == 201
     for username in ("view", "ops", "dev"):
-        assert client.post("/login-whitelist", json={"username": username}).status_code == 201
+        create_local_user(client, username)
 
-    for username in ("view", "ops"):
-        logged_in = client.post("/auth/login", json={"username": username, "password": "secret"})
-        assert logged_in.status_code == 200, logged_in.text
-        headers = {"Authorization": f"Bearer {logged_in.json()['token']}"}
+    for username in ("view", "ops", "dev"):
+        headers = login(client, username)
         assert client.delete(f"/data-sources/{source['id']}", headers=headers).status_code == 403
         assert client.delete(f"/hosts/{host['id']}", headers=headers).status_code == 403
 
-    developer = client.post("/auth/login", json={"username": "dev", "password": "secret"})
-    headers = {"Authorization": f"Bearer {developer.json()['token']}"}
+    create_local_user(client, "root2", is_global_admin=True)
+    headers = login(client, "root2")
     assert client.delete(f"/data-sources/{source['id']}", headers=headers).status_code == 204
     assert client.delete(f"/hosts/{host['id']}", headers=headers).status_code == 204

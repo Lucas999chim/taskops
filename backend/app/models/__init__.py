@@ -4,6 +4,15 @@ from app.models.attempt import LOG_PATH_TEMPLATE, Attempt, AttemptReadOnlyError
 from app.models.attempt_xcom import AttemptXcom
 from app.models.audit import Audit, AuditAppendOnlyError
 from app.models.auth_session import AuthSession
+from app.models.access import (
+    FolderAcl,
+    LocalUser,
+    RbacRole,
+    TaskAcl,
+    TaskFolder,
+    Team,
+    TeamMember,
+)
 from app.models.base import Base
 from app.models.connection_slot import ConnectionSlot
 from app.models.dag import DEFAULT_CONCURRENCY, DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM, Dag
@@ -56,9 +65,16 @@ __all__ = [
     "DataSource",
     "DesignLock",
     "AuthSession",
+    "FolderAcl",
     "Host",
     "HttpConnection",
+    "LocalUser",
+    "RbacRole",
     "SmtpConnection",
+    "TaskAcl",
+    "TaskFolder",
+    "Team",
+    "TeamMember",
     "LocalAdmin",
     "LoginFailure",
     "LoginWhitelistEntry",

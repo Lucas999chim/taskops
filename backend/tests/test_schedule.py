@@ -393,12 +393,8 @@ def test_dst_fold_fires_once(client, monkeypatch):
 
 
 def test_viewer_can_read_schedule_and_scheduled_run_but_cannot_write(client):
-    set_directory(FakeDirectory({"viewer": ("secret", ["readers"])}))
-    assert client.post(
-        "/role-mappings",
-        json={"ldap_group": "readers", "role": "viewer"},
-    ).status_code == 201
-    assert client.post("/login-whitelist", json={"username": "viewer"}).status_code == 201
+    from tests.rbac_helpers import create_local_user, grant_task_acl, login
+
     dag_id = _publish(client, "visible")
     saved = _save(
         client,
@@ -406,9 +402,9 @@ def test_viewer_can_read_schedule_and_scheduled_run_but_cannot_write(client):
         {"enabled": False, "cron": "0 9 * * *", "timezone": "UTC"},
     )
     assert saved.status_code == 200, saved.text
-    logged_in = client.post("/auth/login", json={"username": "viewer", "password": "secret"})
-    assert logged_in.status_code == 200, logged_in.text
-    headers = {"Authorization": f"Bearer {logged_in.json()['token']}"}
+    create_local_user(client, "viewer")
+    grant_task_acl(client, dag_id, "viewer", "Viewer")
+    headers = login(client, "viewer")
     seen = client.get(f"/dags/{dag_id}/schedule", headers=headers)
     assert seen.status_code == 200, seen.text
     assert seen.json()["cron"] == "0 9 * * *"

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, Index, String, func
+from sqlalchemy import JSON, DateTime, Index, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -23,6 +23,10 @@ class AuthSession(Base):
     username: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(32), nullable=False)
     auth_source: Mapped[str] = mapped_column(String(16), nullable=False)
+    # Identity claim captured at LDAP login. The role is recomputed from the
+    # current role mappings on every request; only the immutable group list is
+    # kept here so a mapping change takes effect without a new password login.
+    ldap_groups: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
         server_default=func.now(),

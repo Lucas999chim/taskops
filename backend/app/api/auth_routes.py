@@ -9,6 +9,13 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.schemas import LoginCreate, TokenExchange
+from app.services.access import (
+    ALL_PERMISSIONS,
+    is_global_admin,
+    task_permissions,
+    team_admin_team_ids,
+    visible_dag_ids,
+)
 from app.services.auth import (
     LoginDenial,
     LoginDenied,
@@ -102,6 +109,7 @@ def login(
         "username": actor.username,
         "role": actor.role,
         "auth_source": actor.auth_source,
+        "is_global_admin": is_global_admin(actor),
     }
 
 
@@ -116,10 +124,25 @@ def logout(request: Request, session: Session = Depends(get_db)) -> None:
 def me(request: Request, session: Session = Depends(get_db)) -> dict:
     token = _bearer(request)
     actor = _authenticate(session, token)
+    admin = is_global_admin(actor)
+    can_clear_any = admin
+    if not admin:
+        from app.models.dag import Dag
+
+        for dag_id in visible_dag_ids(session, actor):
+            dag = session.get(Dag, dag_id)
+            if dag is not None and "task.clear" in task_permissions(session, actor, dag):
+                can_clear_any = True
+                break
     return {
         "username": actor.username,
         "role": actor.role,
         "auth_source": actor.auth_source,
+        "is_global_admin": admin,
+        "team_admin_of": team_admin_team_ids(session, actor),
+        "global_permissions": sorted(ALL_PERMISSIONS) if admin else [],
+        "can_clear_any": can_clear_any,
+        "can_read_connections": admin or actor.role == "developer",
     }
 
 

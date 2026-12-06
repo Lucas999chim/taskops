@@ -39,14 +39,17 @@ class DagCreate(BaseModel):
     description: str | None = None
     concurrency: int = Field(default=DEFAULT_CONCURRENCY, ge=1)
     pass_output_to_downstream: bool = DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM
+    folder_id: int | None = Field(default=None, ge=1)
 
 
 class DagUpdate(BaseModel):
-    """Patch a task. ``concurrency`` is required. ``name`` and ``description`` apply only when sent."""
+    """Patch a task. ``concurrency`` is required. ``name``, ``description``, and
+    ``folder_id`` apply only when sent."""
 
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = None
     concurrency: int = Field(ge=1)
+    folder_id: int | None = Field(default=None, ge=1)
 
     @field_validator("description")
     @classmethod
@@ -402,3 +405,64 @@ class PythonSyntaxOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     hint: PythonSyntaxHint | None
+
+
+class TeamCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+
+
+class TeamUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+
+
+class TeamMemberCreate(BaseModel):
+    username: str = Field(min_length=1, max_length=255)
+    is_team_admin: bool = False
+
+
+class TeamMemberUpdate(BaseModel):
+    is_team_admin: bool
+
+
+class FolderCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+
+
+class FolderUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+
+
+class AclEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subject_type: Literal["user", "team"]
+    subject_id: str = Field(min_length=1, max_length=255)
+    role_id: int = Field(ge=1)
+    effect: Literal["allow", "deny"] = "allow"
+
+
+class AclWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    entries: list[AclEntry] = Field(default_factory=list)
+
+
+class RoleCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    permissions: list[str] = Field(default_factory=list)
+
+
+class RoleUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    permissions: list[str] | None = None
+
+
+class LocalUserCreate(BaseModel):
+    username: str = Field(min_length=1, max_length=255)
+    password: str = Field(min_length=6, max_length=256)
+    is_global_admin: bool = False
+
+
+class LocalUserUpdate(BaseModel):
+    password: str | None = Field(default=None, min_length=6, max_length=256)
+    is_global_admin: bool | None = None
