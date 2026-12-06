@@ -216,6 +216,7 @@ def _migrate_schema(connection: Connection) -> None:
     _ensure_run_dry_run(connection)
     _ensure_run_worker_heartbeat(connection)
     _ensure_run_scheduled(connection)
+    _ensure_run_scheduled_for(connection)
     _ensure_run_inputs(connection)
     _ensure_auth_session_lifetime(connection)
     _ensure_auth_session_indexes(connection)
@@ -668,6 +669,29 @@ def _ensure_run_inputs(connection: Connection) -> None:
     connection.execute(
         text("ALTER TABLE runs ADD COLUMN inputs JSON NOT NULL DEFAULT '{}'")
     )
+
+
+def _ensure_run_scheduled_for(connection: Connection) -> None:
+    """Add the fire timestamp the scheduler copied onto a scheduled run.
+
+    Runs created before this column existed are backfilled from the schedule
+    fire that produced them, so their queue delay can still be shown.
+    """
+    columns = _table_columns(connection, "runs")
+    if columns is None:
+        return
+    if "scheduled_for" not in columns:
+        connection.execute(
+            text(f"ALTER TABLE runs ADD COLUMN scheduled_for {_datetime_type(connection)}")
+        )
+        if _table_columns(connection, "schedule_fires") is not None:
+            connection.execute(
+                text(
+                    "UPDATE runs AS r SET scheduled_for = f.scheduled_for "
+                    "FROM schedule_fires AS f "
+                    "WHERE f.run_id = r.id AND r.scheduled_for IS NULL"
+                )
+            )
 
 
 def _ensure_run_worker_heartbeat(connection: Connection) -> None:

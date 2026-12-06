@@ -488,6 +488,11 @@ def _attempt(
                     SCHEDULER_ACTOR,
                     scheduled=True,
                     schedule_fire_key=fire_key,
+                    scheduled_for=(
+                        existing.scheduled_for
+                        if existing is not None
+                        else (fire.scheduled_for if fire is not None else None)
+                    ),
                     audit_conflict=audit_conflict,
                     inputs=None,
                 )

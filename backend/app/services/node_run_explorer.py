@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.api.pagination import PageParams
 from app.models.run import ListKind
-from app.services.logs import attempt_log_file, log_time_bounds
+from app.services.logs import attempt_log_file, log_error_summary, log_time_bounds
 from app.services.rbac import Actor, sees_all_runs
 
 MAX_PAGE_LIMIT = 200
@@ -221,11 +221,18 @@ def _where(filters: NodeRunFilters, actor: Actor) -> tuple[str, dict]:
 
 
 def _payload(row) -> dict:
-    started_at, finished_at = log_time_bounds(
-        attempt_log_file(int(row["dag_id"]), int(row["run_id"]), int(row["attempt_id"]))
+    path = attempt_log_file(
+        int(row["dag_id"]), int(row["run_id"]), int(row["attempt_id"])
     )
-    if started_at is None:
+    started_at, finished_at = log_time_bounds(path)
+    status = str(row["status"])
+    if started_at is None and status != "queued":
         started_at = _iso(row["created_at"])
+    if status not in {"success", "failed", "cancelled"}:
+        finished_at = None
+    error_summary = (
+        log_error_summary(path) if status in {"failed", "cancelled"} else None
+    )
     return {
         "run_id": int(row["run_id"]),
         "dag_id": int(row["dag_id"]),
@@ -241,10 +248,11 @@ def _payload(row) -> dict:
         "attempt_id": int(row["attempt_id"]),
         "attempt_no": int(row["attempt_number"] or 0),
         "retry_index": int(row["retry_index"] or 0),
-        "status": row["status"],
+        "status": status,
         "started_at": started_at,
         "finished_at": finished_at,
         "duration_ms": _duration_ms(started_at, finished_at),
+        "error_summary": error_summary,
     }
 
 
@@ -277,7 +285,11 @@ def _parse(value: str | None) -> datetime | None:
 
 
 def _iso(value: datetime | None) -> str | None:
-    return value.isoformat() if value is not None else None
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def naive_utc(value: datetime | None) -> datetime | None:

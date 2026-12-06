@@ -19,6 +19,7 @@ from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.ldap_auth import set_directory
+from app.services.logs import attempt_log_file
 
 
 class FakeDirectory:
@@ -199,6 +200,57 @@ def test_node_runs_latest_attempt_per_node(client):
     assert by_node["load"]["status"] == "running"
     assert by_node["load"]["run_id"] == run_id
     assert all("attempts" not in row for row in rows)
+
+
+def test_node_runs_error_summary_and_terminal_timestamps(client):
+    base = datetime(2026, 1, 1, 0, 0, 0)
+    run_id, dag_id = _seed_run(
+        client,
+        name="errors",
+        status=RunStatus.FAILED,
+        attempts=[
+            _attempts("extract", status="failed"),
+            _attempts("load", status="success"),
+            _attempts("transform", status="running"),
+            _attempts("cleanup", status="cancelled"),
+        ],
+        base=base,
+    )
+    with get_session_factory()() as session:
+        attempts = {
+            row.node_id: row
+            for row in session.scalars(
+                select(Attempt).where(Attempt.run_id == run_id)
+            ).all()
+        }
+        failed_id = attempts["extract"].id
+        cancelled_id = attempts["cleanup"].id
+
+    path = attempt_log_file(dag_id, run_id, failed_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "[2026-01-01T00:00:01.000Z] INFO - starting\n"
+        "[2026-01-01T00:00:03.000Z] ERROR - socket timeout while reading\n"
+        "[2026-01-01T00:00:04.000Z] INFO - giving up\n",
+        encoding="utf-8",
+    )
+    cancelled_path = attempt_log_file(dag_id, run_id, cancelled_id)
+    cancelled_path.parent.mkdir(parents=True, exist_ok=True)
+    cancelled_path.write_text(
+        "[2026-01-01T00:00:02.000Z] ERROR - cancelled by operator\n",
+        encoding="utf-8",
+    )
+
+    rows = {row["node_id"]: row for row in _node_rows(client, f"?dag_id={dag_id}")}
+    failed_row = rows["extract"]
+    assert failed_row["error_summary"] == "socket timeout while reading"
+    assert failed_row["started_at"] == "2026-01-01T00:00:01.000Z"
+    assert failed_row["finished_at"] == "2026-01-01T00:00:04.000Z"
+    assert rows["cleanup"]["error_summary"] == "cancelled by operator"
+
+    assert rows["load"]["error_summary"] is None
+    assert rows["transform"]["error_summary"] is None
+    assert rows["transform"]["finished_at"] is None
 
 
 def test_node_runs_structured_filters_and_paging(client):

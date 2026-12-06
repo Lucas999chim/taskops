@@ -43,10 +43,7 @@ export const RUN_STATUS_OPTIONS = [
   { label: "Cancelled", value: "cancelled" },
 ];
 
-export const NODE_STATUS_OPTIONS = [
-  ...RUN_STATUS_OPTIONS,
-  { label: "Skipped", value: "skipped" },
-];
+export const NODE_STATUS_OPTIONS = [...RUN_STATUS_OPTIONS];
 
 export const OPERATOR_OPTIONS = [
   { label: "All operators", value: "" },
@@ -78,8 +75,7 @@ export function activeRunFilterCount(filters: RunFilters): number {
   if (filters.dagId) count += 1;
   if (filters.status) count += 1;
   if (filters.trigger) count += 1;
-  if (filters.range !== "all" && filters.range !== "custom") count += 1;
-  if (filters.range === "custom" && (filters.from || filters.to)) count += 1;
+  if (filters.range !== "all") count += 1;
   return count;
 }
 
@@ -171,6 +167,7 @@ export type NodeRunRow = {
   started_at: string | null;
   finished_at: string | null;
   duration_ms: number | null;
+  error_summary: string | null;
 };
 
 export function readNodeRun(item: unknown): NodeRunRow | null {
@@ -207,6 +204,7 @@ export function readNodeRun(item: unknown): NodeRunRow | null {
     started_at: typeof row.started_at === "string" ? row.started_at : null,
     finished_at: typeof row.finished_at === "string" ? row.finished_at : null,
     duration_ms: typeof row.duration_ms === "number" ? row.duration_ms : null,
+    error_summary: typeof row.error_summary === "string" ? row.error_summary : null,
   };
 }
 
