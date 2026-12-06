@@ -30,7 +30,7 @@ from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.lifecycle import as_status
 from app.services.logs import append_log, attempt_log_file
-from app.services.graph import direct_parents, node_map, outgoing_labels
+from app.services.graph import direct_downstream, direct_parents, node_map, outgoing_labels
 from app.services.operators.binding import AttemptCtx
 from app.services.operators.catalog import expand_sites, run_operator
 from app.services.operators.log_text import failed_message
@@ -57,6 +57,7 @@ _NON_RETRYABLE_MESSAGES = frozenset(
         "file is missing",
         "operator is not executed in this slice",
         "control node",
+        "branch output is missing",
         "missing version",
         "node_not_in_graph",
         "inputs_decrypt_failed",
@@ -65,6 +66,12 @@ _NON_RETRYABLE_MESSAGES = frozenset(
     }
 )
 _NON_RETRYABLE_PREFIXES = (
+    "branch output ",
+    "script path ",
+    "script file ",
+    "script root ",
+    "mode must ",
+    "args ",
     "variable missing:",
     "input missing:",
     "input cannot be used in sql:",
@@ -136,6 +143,7 @@ def _run(attempt_id: int) -> OperatorOutcome:
         dag_pass,
         parents,
         outgoing,
+        downstream,
         xcom,
         typed,
         log_path,
@@ -150,6 +158,7 @@ def _run(attempt_id: int) -> OperatorOutcome:
                 dag_pass=dag_pass,
                 parents=parents,
                 outgoing=outgoing,
+                downstream=downstream,
                 xcom=xcom,
                 typed=typed,
                 log_path=log_path,
@@ -194,6 +203,7 @@ def _load(attempt_id: int):
             bool(dag.pass_output_to_downstream),
             direct_parents(definition, attempt.node_id),
             outgoing_labels(definition, attempt.node_id),
+            direct_downstream(definition, attempt.node_id),
             xcom,
             typed,
             attempt_log_file(run.dag_id, run.id, attempt.id),
@@ -209,6 +219,7 @@ def _run_operator(
     dag_pass: bool,
     parents: set[str],
     outgoing: list[object],
+    downstream: tuple[str, ...],
     xcom: dict[str, dict[str, str]],
     typed: dict[str, dict[str, object]],
     log_path: Path,
@@ -253,6 +264,7 @@ def _run_operator(
             parents=parents,
             typed=typed,
             outgoing=tuple(outgoing),
+            downstream=downstream,
         )
     )
     if outcome.status == "failed" and not _is_retryable_failure(outcome.message):
@@ -267,6 +279,11 @@ def _write_result(fd: int, outcome: OperatorOutcome) -> None:
         "status": outcome.status,
         "message": outcome.message,
         "selected_edge": outcome.selected_edge,
+        "selected_downstream": (
+            list(outcome.selected_downstream)
+            if outcome.selected_downstream is not None
+            else None
+        ),
         "failure_cause": None if outcome.status == "success" else "operator_failed",
         "retryable": bool(outcome.retryable),
     }

@@ -48,6 +48,7 @@ from app.services.connection_gate import GATE_POLL_SECONDS, Busy, RunGate, Seat,
 from app.services.dry_run import check_node, graph_reason
 from app.services.graph import (
     START_OPERATOR,
+    direct_downstream,
     direct_parents,
     node_map,
     outgoing_labels,
@@ -177,7 +178,7 @@ def _execute(run_id: int) -> str:
     beat = Heartbeat(run_id, owner)
     watch = CancelWatch(run_id)
     gate = RunGate(run_id, owner)
-    decisions: dict[str, str] = {}
+    decisions: dict[str, str | tuple[str, ...]] = {}
     in_run = {item.node_id for item in existing}
     scan = _Scan(
         pending=list(existing),
@@ -280,6 +281,9 @@ def _execute(run_id: int) -> str:
                         return RunStatus.CANCELLED.value
                     if outcome.selected_edge in {"true", "false"}:
                         decisions[item.node_id] = outcome.selected_edge
+                    if outcome.selected_downstream is not None:
+                        _store_selected_nodes(item.id, outcome.selected_downstream)
+                        decisions[item.node_id] = tuple(outcome.selected_downstream)
                 logger.info("run %s operators succeeded", run_id)
                 return _finish(run_id, RunStatus.SUCCESS, {})
         except CredentialError:
@@ -311,7 +315,7 @@ def _pick(
     scan: _Scan,
     *,
     definition: object,
-    decisions: dict[str, str],
+    decisions: dict[str, str | tuple[str, ...]],
     nodes: dict[str, dict],
     gate: RunGate,
     dry_run: bool,
@@ -412,6 +416,7 @@ def _run_node(
             parents=parents,
             typed=typed,
             outgoing=tuple(outgoing),
+            downstream=direct_downstream(definition, item.node_id),
         )
     )
     return _publish(
@@ -565,6 +570,15 @@ def _move(attempt_id: int, target: RunStatus) -> bool:
             return False
         session.commit()
         return True
+
+
+def _store_selected_nodes(attempt_id: int, selected: tuple[str, ...]) -> None:
+    with get_session_factory()() as session:
+        attempt = session.get(Attempt, attempt_id)
+        if attempt is None or attempt.read_only:
+            return
+        attempt.selected_nodes = list(selected)
+        session.commit()
 
 
 def _cancel_ids(attempt_ids: list[int]) -> None:

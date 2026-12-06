@@ -20,6 +20,8 @@ from app.services.operators.http_request import execute as execute_http
 from app.services.operators.log_text import refused
 from app.services.operators.python import check as check_python
 from app.services.operators.python import execute as execute_python
+from app.services.operators.python_branch import check as check_python_branch
+from app.services.operators.python_branch import execute as execute_python_branch
 from app.services.operators.sql_execute import check as check_sql_execute
 from app.services.operators.sql_execute import execute as execute_sql_execute
 from app.services.operators.sql_export import check as check_sql_export
@@ -39,7 +41,11 @@ from app.services.operators.types import OperatorOutcome
 _NOT_EXECUTED = "operator is not executed in this slice"
 
 _COMMAND = (ExpandSite(("command",), "command"),)
-_CODE = (ExpandSite(("code",), "code"),)
+_CODE = (
+    ExpandSite(("code",), "code"),
+    ExpandSite(("script",), "plain"),
+    ExpandSite(("args", "*"), "plain"),
+)
 _SQL = (ExpandSite(("sql",), "sql"),)
 _EXPORT = (
     ExpandSite(("sql",), "sql"),
@@ -85,6 +91,13 @@ BINDINGS: dict[str, Operator] = {
         seat=None,
         check=check_python,
         run=execute_python,
+    ),
+    "python_branch": Operator(
+        id="python_branch",
+        expand=_CODE,
+        seat=None,
+        check=check_python_branch,
+        run=execute_python_branch,
     ),
     "ssh": Operator(
         id="ssh",

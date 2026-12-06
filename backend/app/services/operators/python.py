@@ -1,9 +1,18 @@
-"""Run inline Python in a separate interpreter process.
+"""Run Python in a separate interpreter process.
 
-Phase 1 accepts source text only. ``execute`` refuses a path, file, or script
-name before the interpreter starts. The interpreter is a new isolated process, not an
-in-process call. Cancel kills that process group. This module does not read host
-or data-source credentials.
+Two modes are supported:
+
+* ``inline`` (default) executes ``config.code`` from stdin through the existing
+  isolated bootstrap. A legacy config that carries a path key but no ``mode``
+  is still refused, so existing inline DAGs keep their exact contract.
+* ``file`` executes a ``.py`` file relative to ``PYTHON_SCRIPTS_DIR``. The path
+  is resolved strictly inside that root: absolute paths, ``..``, non-``.py``
+  files, missing files, and symlinks that escape the root are refused.
+
+Both modes inject direct-parent XCom JSON as ``TASKOPS_XCOM_JSON`` (and direct
+downstream ids as ``TASKOPS_DOWNSTREAM_IDS``). The interpreter is a new process
+group with the existing rlimits, timeout, and cancel handling. This module does
+not read host or data-source credentials.
 """
 
 from __future__ import annotations
@@ -27,14 +36,24 @@ from app.services.operators.process_group import (
     operator_new_session,
     outcome_from_exit,
     rlimit_preexec,
-    string_env,
     wait_process_group,
+)
+from app.services.operators.python_script import (
+    FILE_KEYS,
+    MODE_FILE,
+    MODE_INLINE,
+    ScriptError,
+    check_config,
+    injected_env,
+    merged_env,
+    mode_of,
+    resolve_script,
+    run_file,
+    script_args,
 )
 from app.services.operators.types import OperatorOutcome
 from app.services.workdirs import OUTSIDE_WORKDIR, OutsideWorkdir, attempt_dir
 from app.services.xcom import placeholder_spans
-
-FILE_KEYS = ("path", "file", "script", "script_path", "filename")
 
 # CPython exits 1 on MemoryError, EMFILE, and EFBIG rather than dying from a
 # signal, so the child reports those through a private pipe.
@@ -69,12 +88,13 @@ def run_python(
     timeout_seconds: float | None,
     cwd: str,
     extra_env: dict[str, str] | None = None,
+    operator: str = "python",
 ) -> OperatorOutcome:
-    append_log(log_path, started_message("python"), level="INFO")
+    append_log(log_path, started_message(operator), level="INFO")
     if not isinstance(source, str) or source.strip() == "":
-        append_log(log_path, failed_message("python", "inline source is required"), level="ERROR")
-        return OperatorOutcome("failed", "inline source is required")
-    append_log(log_path, running_message("python", "inline interpreter"), level="INFO")
+        append_log(log_path, failed_message(operator, "inline source is required"), level="ERROR")
+        return OperatorOutcome("failed", "inline source is required", retryable=False)
+    append_log(log_path, running_message(operator, "inline interpreter"), level="INFO")
     flag_read, flag_write = os.pipe()
     try:
         with logged_stdout(log_path) as handle:
@@ -92,8 +112,8 @@ def run_python(
                     preexec_fn=rlimit_preexec(budget),
                 )
             except OSError:
-                append_log(log_path, failed_message("python", "failed to start"), level="ERROR")
-                return OperatorOutcome("failed", "failed to start")
+                append_log(log_path, failed_message(operator, "failed to start"), level="ERROR")
+                return OperatorOutcome("failed", "failed to start", retryable=False)
             finally:
                 os.close(flag_write)
             cancel.bind_process_group(process.pid)
@@ -103,7 +123,7 @@ def run_python(
             end = Stopped.LIMIT
     finally:
         os.close(flag_read)
-    return outcome_from_exit(log_path, end, operator="python", detail="inline interpreter")
+    return outcome_from_exit(log_path, end, operator=operator, detail="inline interpreter")
 
 
 def _flagged(flag_read: int) -> bool:
@@ -167,9 +187,44 @@ def check_python_syntax(source: str) -> PythonSyntax | None:
 
 
 def execute(ctx: AttemptCtx) -> OperatorOutcome:
-    if any(key in ctx.config for key in FILE_KEYS):
+    try:
+        mode = mode_of(ctx.config)
+    except ScriptError as exc:
+        append_log(ctx.log_path, failed_message("python", exc.reason), level="ERROR")
+        return OperatorOutcome("failed", exc.reason, retryable=False)
+    # A legacy node that carries a path key but no explicit mode keeps the old
+    # inline-only refusal instead of silently running a mounted script.
+    if mode == MODE_INLINE and any(key in ctx.config for key in FILE_KEYS):
         return refused(ctx.log_path, "python", "inline source only")
     keep = ctx.config.get("keep_working_directory") is True
+    injected = injected_env(
+        parents=ctx.parents,
+        typed=ctx.typed,
+        downstream=ctx.downstream,
+    )
+    extra_env = merged_env(ctx.config, injected) or {}
+    if mode == MODE_FILE:
+        try:
+            script = resolve_script(ctx.config)
+            args = script_args(ctx.config)
+        except ScriptError as exc:
+            append_log(ctx.log_path, failed_message("python", exc.reason), level="ERROR")
+            return OperatorOutcome("failed", exc.reason, retryable=False)
+        try:
+            with attempt_dir(ctx.dag_id, ctx.attempt_id, ctx.node_id, keep=keep) as cwd:
+                return run_file(
+                    script=script,
+                    args=args,
+                    log_path=ctx.log_path,
+                    cancel=ctx.cancel,
+                    timeout_seconds=ctx.timeout_seconds,
+                    cwd=cwd,
+                    extra_env=extra_env,
+                    operator="python",
+                )
+        except OutsideWorkdir:
+            append_log(ctx.log_path, OUTSIDE_WORKDIR, level="ERROR")
+            return OperatorOutcome("failed", OUTSIDE_WORKDIR)
     try:
         with attempt_dir(ctx.dag_id, ctx.attempt_id, ctx.node_id, keep=keep) as cwd:
             return run_python(
@@ -178,7 +233,7 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
                 cancel=ctx.cancel,
                 timeout_seconds=ctx.timeout_seconds,
                 cwd=cwd,
-                extra_env=string_env(ctx.config.get("env")),
+                extra_env=extra_env,
             )
     except OutsideWorkdir:
         append_log(ctx.log_path, OUTSIDE_WORKDIR, level="ERROR")
@@ -186,9 +241,4 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
 
 
 def check(config: dict, _env: CheckEnv) -> str | None:
-    if any(key in config for key in FILE_KEYS):
-        return "python: inline source only"
-    source = config.get("code")
-    if not isinstance(source, str) or source.strip() == "":
-        return "python: inline source is required"
-    return None
+    return check_config(config, "python")

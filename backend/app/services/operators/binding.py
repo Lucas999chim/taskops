@@ -32,6 +32,10 @@ class AttemptCtx:
     parents: set[str]
     typed: dict[str, dict[str, object]]
     outgoing: tuple[object, ...]
+    # Direct downstream node ids, in definition order. ``outgoing`` keeps the
+    # edge labels used by the comparison ``branch``; python_branch selects
+    # these ids instead.
+    downstream: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
