@@ -38,6 +38,7 @@ import {
   kindLabel,
   parseRunTime,
   queueDelayLabel,
+  queueDelayTooltip,
   readDisplayKind,
   type DisplayKind,
   type ListKind,
@@ -393,7 +394,7 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                           <TimestampCell value={row.started_at} now={now} />
                           {delay ? (
                             <span
-                              title={`Started ${delay.slice(1)} after the scheduled time`}
+                              title={queueDelayTooltip(delay, row.scheduled_for)}
                               className="inline-flex items-center rounded border border-amber-500/40 bg-amber-500/10 px-1 py-0.5 font-mono text-[10px] font-medium tabular-nums text-amber-700 dark:text-amber-400"
                             >
                               {delay}

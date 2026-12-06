@@ -89,7 +89,7 @@ export function LoginForm() {
               TO
             </span>
             <div>
-              <div className="text-sm font-semibold leading-5 text-foreground">Orchestrator</div>
+              <div className="text-sm font-semibold leading-5 text-foreground">TaskOps</div>
               <div className="text-xs leading-4 text-fg-muted">Task control plane</div>
             </div>
           </div>

@@ -1,4 +1,4 @@
-# task-orchestrator
+# TaskOps
 
 **English** | [繁體中文](README.zh-Hant.md)
 

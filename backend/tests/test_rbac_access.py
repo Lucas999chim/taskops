@@ -308,6 +308,30 @@ def test_create_task_requires_task_edit_on_the_target_folder(client):
     assert built.status_code == 201, built.text
 
 
+def test_batch_task_permissions_preserve_acl_precedence(client):
+    shared = create_folder(client, "Batch shared")
+    private = create_folder(client, "Batch private")
+    create_local_user(client, "erin")
+    grant_folder_acl(client, shared, "erin", "Runner")
+
+    inherited = publish_task(client, "batch-inherited", folder_id=shared)
+    overridden = publish_task(client, "batch-overridden", folder_id=shared)
+    grant_task_acl(client, overridden, "erin", "Viewer")
+    denied = publish_task(client, "batch-denied", folder_id=shared)
+    grant_task_acl(client, denied, "erin", "Viewer", effect="deny")
+    hidden = publish_task(client, "batch-hidden", folder_id=private)
+
+    headers = login(client, "erin")
+    listed = client.get("/dags", headers=headers)
+    assert listed.status_code == 200, listed.text
+    rows = {row["id"]: row for row in listed.json()}
+
+    assert rows[inherited]["permissions"] == ["task.trigger", "task.view"]
+    assert rows[overridden]["permissions"] == ["task.view"]
+    assert denied not in rows
+    assert hidden not in rows
+
+
 def test_folders_are_permission_scoped_and_counts_do_not_leak(client):
     editable = create_folder(client, "Scoped editable")
     hidden = create_folder(client, "Scoped hidden")

@@ -35,7 +35,7 @@ from app.models.runtime_counter import RUNTIME_COUNTER_ID, RuntimeCounter
 from app.services.access import (
     is_global_admin,
     is_service_account,
-    task_permissions,
+    task_permissions_many,
     visible_dag_ids,
 )
 from app.services.graph import is_empty_graph
@@ -299,11 +299,13 @@ def _task_rows(
 
     folder_names = {row.id: row.name for row in session.scalars(select(TaskFolder)).all()}
     published_ids = _published_ids(session, dag_ids)
+    dags = session.scalars(
+        select(Dag).where(Dag.id.in_(dag_ids)).order_by(Dag.name.asc(), Dag.id.asc())
+    ).all()
+    permissions = task_permissions_many(session, actor, dags)
 
     tasks: list[dict] = []
-    for dag in session.scalars(
-        select(Dag).where(Dag.id.in_(dag_ids)).order_by(Dag.name.asc(), Dag.id.asc())
-    ).all():
+    for dag in dags:
         stats = window_stats.get(
             dag.id, {"runs": 0, "succeeded": 0, "failed": 0, "cancelled": 0}
         )
@@ -317,7 +319,7 @@ def _task_rows(
                 "folder_id": dag.folder_id,
                 "folder_name": folder_names.get(dag.folder_id) if dag.folder_id else None,
                 "published": published,
-                "permissions": sorted(task_permissions(session, actor, dag)),
+                "permissions": sorted(permissions.get(dag.id, frozenset())),
                 "last_run": history[0] if history else None,
                 "recent_runs": history,
                 "runs_in_range": stats["runs"],
@@ -370,14 +372,16 @@ def _issues(
 
     node_errors = _failed_node_counts(session, dag_ids, window)
     failed_nodes_total = sum(entry["count"] for entry in node_errors.values())
-    permissions: dict[int, frozenset[str]] = {}
+    run_dags = {
+        row.id: row
+        for row in session.scalars(
+            select(Dag).where(Dag.id.in_({run.dag_id for run, _name in rows}))
+        ).all()
+    }
+    permissions = task_permissions_many(session, actor, run_dags.values())
     items: list[dict] = []
     for run, dag_name in rows:
-        if run.dag_id not in permissions:
-            dag = session.get(Dag, run.dag_id)
-            permissions[run.dag_id] = (
-                task_permissions(session, actor, dag) if dag is not None else frozenset()
-            )
+        can_clear = "task.clear" in permissions.get(run.dag_id, frozenset())
         nodes = node_errors.get(run.id)
         items.append(
             {
@@ -393,7 +397,7 @@ def _issues(
                 "failed_nodes": nodes["count"] if nodes else 0,
                 "node_id": nodes["node_id"] if nodes else None,
                 "failure_cause": nodes["failure_cause"] if nodes else None,
-                "can_clear": "task.clear" in permissions[run.dag_id],
+                "can_clear": can_clear,
             }
         )
     return {"recent_runs": items, "failed_nodes": failed_nodes_total}

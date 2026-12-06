@@ -128,7 +128,7 @@ from app.services.access import (
     is_global_admin,
     is_service_account,
     require_task_perm,
-    task_permissions,
+    task_permissions_many,
     team_admin_team_ids,
     visible_dag_ids,
 )
@@ -280,13 +280,14 @@ def list_dags(request: Request, session: Session = Depends(get_db)) -> list[dict
     pairs = _with_latest_runs(session, dags, None)
     versions = _version_numbers(session, [run for _, run in pairs if run is not None])
     folders = {row.id: row.name for row in session.scalars(select(TaskFolder)).all()}
+    permissions = task_permissions_many(session, actor, [dag for dag, _run in pairs])
     return [
         _dag_body(
             dag,
             latest,
             published=dag.id in published_ids,
             version=versions[latest.dag_version_id] if latest is not None else None,
-            permissions=task_permissions(session, actor, dag),
+            permissions=permissions.get(dag.id, frozenset()),
             folder_name=folders.get(dag.folder_id) if dag.folder_id else None,
         )
         for dag, latest in pairs
@@ -1881,6 +1882,7 @@ def list_folders(request: Request, session: Session = Depends(get_db)) -> list[d
     for dag in dags:
         if dag.folder_id is not None:
             by_folder.setdefault(dag.folder_id, []).append(dag)
+    dag_permissions = task_permissions_many(session, actor, dags)
 
     visible: list[dict] = []
     for folder in folders:
@@ -1888,7 +1890,7 @@ def list_folders(request: Request, session: Session = Depends(get_db)) -> list[d
         visible_count = sum(
             1
             for dag in by_folder.get(folder.id, [])
-            if "task.view" in task_permissions(session, actor, dag)
+            if "task.view" in dag_permissions.get(dag.id, frozenset())
         )
         if not permissions and visible_count == 0:
             continue

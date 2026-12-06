@@ -6,6 +6,7 @@ import {
   formatRelativeTime,
   parseRunTime,
   queueDelayLabel,
+  queueDelayTooltip,
   timestampTitle,
 } from "@/lib/runDisplay";
 
@@ -72,6 +73,20 @@ describe("queueDelayLabel", () => {
     expect(queueDelayLabel(5001)).toBe("+5s");
     expect(queueDelayLabel(42_000)).toBe("+42s");
     expect(queueDelayLabel(65_000)).toBe("+1m 5s");
+  });
+});
+
+describe("queueDelayTooltip", () => {
+  it("names the scheduled time for a scheduled run", () => {
+    expect(queueDelayTooltip("+42s", "2026-12-06T02:14:08Z")).toBe(
+      "Started 42s after the scheduled time",
+    );
+  });
+
+  it("names the queue for a manual run without a scheduled time", () => {
+    expect(queueDelayTooltip("+42s", null)).toBe(
+      "Started 42s after the run was queued",
+    );
   });
 });
 
