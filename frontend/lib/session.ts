@@ -1,9 +1,23 @@
-export type RoleName = "viewer" | "operator" | "developer" | "admin";
+export type RoleName = "viewer" | "operator" | "developer" | "admin" | "user";
+
+export type TaskPermission =
+  | "task.view"
+  | "task.trigger"
+  | "task.cancel"
+  | "task.clear"
+  | "task.edit"
+  | "task.publish"
+  | "task.delete"
+  | "task.manage_access";
 
 export type SessionUser = {
   username: string;
   role: RoleName;
   auth_source: string;
+  is_global_admin?: boolean;
+  team_admin_of?: number[];
+  global_permissions?: TaskPermission[];
+  can_clear_any?: boolean;
 };
 
 export function canConfigure(role: RoleName) {
@@ -17,4 +31,19 @@ export function canTrigger(role: RoleName) {
 export function canMutateRun(role: RoleName, username: string, triggeredBy: string | null) {
   if (role === "admin") return true;
   return canTrigger(role) && triggeredBy === username;
+}
+
+export function hasTaskPermission(
+  permissions: string[] | undefined,
+  permission: TaskPermission,
+) {
+  return Boolean(permissions?.includes(permission));
+}
+
+export function isGlobalAdmin(me: SessionUser | null) {
+  return Boolean(me?.is_global_admin) || me?.role === "admin";
+}
+
+export function managesAnyTeam(me: SessionUser | null) {
+  return Boolean(me?.team_admin_of && me.team_admin_of.length > 0);
 }

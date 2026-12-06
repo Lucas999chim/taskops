@@ -2,7 +2,9 @@
 
 import {
   CalendarClock,
+  Folder,
   History,
+  KeyRound,
   Loader2,
   MoreHorizontal,
   PencilRuler,
@@ -11,16 +13,17 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Trash2,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { App } from "@/components/ui/kit";
+import { App, Select } from "@/components/ui/kit";
 
 import { EmptyHint } from "@/components/EmptyHint";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusTag } from "@/components/StatusTag";
-import { useSession } from "@/components/SessionGate";
+import { TaskAccessDialog } from "@/components/TaskAccessDialog";
 import { TaskDescriptionText } from "@/components/TaskDescriptionText";
 import { useTriggerRun } from "@/components/TriggerRunModal";
 import { Badge } from "@/components/ui/badge";
@@ -37,7 +40,11 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -54,7 +61,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { apiFetch } from "@/lib/api";
 import { formatInMacau, formatInZone, formatRelativeTime } from "@/lib/runDisplay";
-import { canConfigure, canTrigger } from "@/lib/session";
+import { hasTaskPermission, type TaskPermission } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 type RunSummary = {
@@ -73,8 +80,13 @@ type TaskRow = {
   schedule_next_run_at?: string | null;
   updated_at: string | null;
   description: string | null;
+  folder_id: number | null;
+  folder_name: string | null;
+  permissions: TaskPermission[];
   latest_run: RunSummary | null;
 };
+
+type FolderRow = { id: number; name: string; task_count: number };
 
 type QuickFilter = "all" | "scheduled" | "latest_failed";
 
@@ -101,12 +113,13 @@ function matchesQuickFilter(row: TaskRow, filter: QuickFilter): boolean {
 export function TasksView() {
   const { message } = App.useApp();
   const router = useRouter();
-  const { me } = useSession();
-  const allowTrigger = me ? canTrigger(me.role) : false;
-  const allowConfigure = me ? canConfigure(me.role) : false;
   const [keyword, setKeyword] = useState("");
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
+  const [folderFilter, setFolderFilter] = useState<string>("all");
+  const [folders, setFolders] = useState<FolderRow[]>([]);
   const [tasks, setTasks] = useState<TaskRow[]>([]);
+  const [accessTask, setAccessTask] = useState<TaskRow | null>(null);
+  const [movingId, setMovingId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -120,8 +133,12 @@ export function TasksView() {
     setLoading(true);
     setError(null);
     try {
-      const response = await apiFetch("/dags");
+      const [response, folderResponse] = await Promise.all([
+        apiFetch("/dags"),
+        apiFetch("/folders"),
+      ]);
       const body: unknown = await response.json().catch(() => null);
+      const folderBody: unknown = await folderResponse.json().catch(() => null);
       if (!response.ok) {
         setTasks([]);
         setError(explain(body, response.status));
@@ -133,6 +150,7 @@ export function TasksView() {
         return;
       }
       setTasks(body as TaskRow[]);
+      setFolders(Array.isArray(folderBody) ? (folderBody as FolderRow[]) : []);
       setNow(Date.now());
     } catch (cause: unknown) {
       setTasks([]);
@@ -204,17 +222,52 @@ export function TasksView() {
     }
   }
 
+  async function moveToFolder(row: TaskRow, folderId: number | null) {
+    setMovingId(row.id);
+    try {
+      const response = await apiFetch(`/dags/${row.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ concurrency: row.concurrency, folder_id: folderId }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      message.success(folderId === null ? "Task removed from its folder" : "Task moved");
+      await load();
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setMovingId(null);
+    }
+  }
+
+  async function removeTask(row: TaskRow) {
+    const response = await apiFetch(`/dags/${row.id}`, { method: "DELETE" });
+    if (!response.ok && response.status !== 204) {
+      message.error(explain(await response.json().catch(() => null), response.status));
+      return;
+    }
+    message.success("Task deleted");
+    await load();
+  }
+
   const needle = keyword.trim().toLowerCase();
   const rows = useMemo(
     () =>
       tasks.filter(
         (task) =>
           matchesQuickFilter(task, quickFilter) &&
+          (folderFilter === "all" ||
+            (folderFilter === "none" && task.folder_id === null) ||
+            String(task.folder_id) === folderFilter) &&
           (needle === "" ||
             task.name.toLowerCase().includes(needle) ||
             String(task.id).includes(needle)),
       ),
-    [needle, quickFilter, tasks],
+    [folderFilter, needle, quickFilter, tasks],
   );
 
   const counts = useMemo(
@@ -243,19 +296,17 @@ export function TasksView() {
         title="Tasks"
         description="Open a task for its run history and settings. Run queues a published version."
         extra={
-          allowConfigure ? (
-            <Button
-              onClick={() => {
-                setCreateName("");
-                setCreateDescription("");
-                setCreateConcurrency(1);
-                setCreateOpen(true);
-              }}
-            >
-              <Plus className="size-4" aria-hidden="true" />
-              New task
-            </Button>
-          ) : null
+          <Button
+            onClick={() => {
+              setCreateName("");
+              setCreateDescription("");
+              setCreateConcurrency(1);
+              setCreateOpen(true);
+            }}
+          >
+            <Plus className="size-4" aria-hidden="true" />
+            New task
+          </Button>
         }
       />
 
@@ -299,6 +350,20 @@ export function TasksView() {
             </button>
           ))}
         </div>
+        <Select<string>
+          aria-label="Folder filter"
+          value={folderFilter}
+          options={[
+            { value: "all", label: "All folders" },
+            { value: "none", label: "No folder" },
+            ...folders.map((folder) => ({
+              value: String(folder.id),
+              label: folder.name,
+            })),
+          ]}
+          onChange={(value) => setFolderFilter(value ?? "all")}
+          style={{ width: 180 }}
+        />
         <Button
           variant="outline"
           size="sm"
@@ -353,7 +418,13 @@ export function TasksView() {
                     key={row.id}
                     onClick={(event) => {
                       const target = event.target as HTMLElement;
-                      if (target.closest("a, button")) return;
+                      if (
+                        target.closest(
+                          'a, button, [role="menuitem"], [data-slot="dropdown-menu-content"]',
+                        )
+                      ) {
+                        return;
+                      }
                       router.push(`/tasks/${row.id}`);
                     }}
                     className="cursor-pointer"
@@ -375,8 +446,16 @@ export function TasksView() {
                           <TaskDescriptionText text={row.description} />
                         </div>
                       ) : null}
-                      <div className="mt-0.5 font-mono text-[11px] tabular-nums text-fg-muted">
-                        task #{row.id}
+                      <div className="mt-0.5 flex items-center gap-2">
+                        <span className="font-mono text-[11px] tabular-nums text-fg-muted">
+                          task #{row.id}
+                        </span>
+                        {row.folder_name ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-2 px-1.5 py-0.5 text-[11px] text-fg-secondary">
+                            <Folder className="size-3" aria-hidden="true" />
+                            {row.folder_name}
+                          </span>
+                        ) : null}
                       </div>
                     </TableCell>
                     <TableCell>
@@ -445,7 +524,7 @@ export function TasksView() {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center justify-end gap-1.5">
-                        {allowTrigger ? (
+                        {hasTaskPermission(row.permissions, "task.trigger") ? (
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <span>
@@ -470,7 +549,7 @@ export function TasksView() {
                             )}
                           </Tooltip>
                         ) : null}
-                        {allowConfigure ? (
+                        {hasTaskPermission(row.permissions, "task.edit") ? (
                           <Button variant="outline" size="sm" asChild>
                             <Link href={`/tasks/${row.id}/design`}>
                               <PencilRuler className="size-3.5" aria-hidden="true" />
@@ -503,6 +582,52 @@ export function TasksView() {
                               <Settings className="size-4" aria-hidden="true" />
                               Settings
                             </DropdownMenuItem>
+                            {hasTaskPermission(row.permissions, "task.manage_access") ? (
+                              <DropdownMenuItem onSelect={() => setAccessTask(row)}>
+                                <KeyRound className="size-4" aria-hidden="true" />
+                                Access
+                              </DropdownMenuItem>
+                            ) : null}
+                            {hasTaskPermission(row.permissions, "task.edit") ? (
+                              <DropdownMenuSub>
+                                <DropdownMenuSubTrigger>
+                                  <Folder className="size-4" aria-hidden="true" />
+                                  Move to folder
+                                </DropdownMenuSubTrigger>
+                                <DropdownMenuSubContent>
+                                  <DropdownMenuLabel>Folders</DropdownMenuLabel>
+                                  <DropdownMenuItem
+                                    disabled={movingId === row.id}
+                                    onSelect={() => void moveToFolder(row, null)}
+                                  >
+                                    No folder
+                                  </DropdownMenuItem>
+                                  {folders.map((folder) => (
+                                    <DropdownMenuItem
+                                      key={folder.id}
+                                      disabled={movingId === row.id}
+                                      onSelect={() => void moveToFolder(row, folder.id)}
+                                    >
+                                      {folder.name}
+                                    </DropdownMenuItem>
+                                  ))}
+                                </DropdownMenuSubContent>
+                              </DropdownMenuSub>
+                            ) : null}
+                            {hasTaskPermission(row.permissions, "task.delete") ? (
+                              <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  variant="destructive"
+                                  onSelect={() => {
+                                    if (window.confirm(`Delete ${row.name}?`)) void removeTask(row);
+                                  }}
+                                >
+                                  <Trash2 className="size-4" aria-hidden="true" />
+                                  Delete task
+                                </DropdownMenuItem>
+                              </>
+                            ) : null}
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </div>
@@ -523,6 +648,17 @@ export function TasksView() {
       </div>
 
       {triggerModal}
+
+      {accessTask ? (
+        <TaskAccessDialog
+          dagId={accessTask.id}
+          open
+          onOpenChange={(open) => {
+            if (!open) setAccessTask(null);
+          }}
+          onSaved={() => void load()}
+        />
+      ) : null}
 
       <Dialog open={createOpen} onOpenChange={(open) => (!creating ? setCreateOpen(open) : null)}>
         <DialogContent>
