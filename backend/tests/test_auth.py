@@ -8,8 +8,11 @@ login. Authorization itself is covered by ``test_rbac_access.py``.
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+import logging
 
+from sqlalchemy import delete, func, select
+
+from app.config import get_settings
 from app.database import get_session_factory
 from app.models.local_admin import LocalAdmin
 from app.services.auth import bootstrap_local_admin
@@ -81,6 +84,22 @@ def test_bootstrap_does_not_create_a_second_local_admin(client):
     with get_session_factory()() as session:
         assert session.scalar(select(func.count()).select_from(LocalAdmin)) == 1
     assert client.post("/local-admins", json={"username": "other", "password": "x"}).status_code == 404
+
+
+def test_bootstrap_logs_a_clear_error_when_nobody_can_sign_in(client, monkeypatch, caplog):
+    from app.models.access import LocalUser
+
+    with get_session_factory()() as session:
+        for model in (LocalAdmin, LocalUser):
+            session.execute(delete(model))
+        session.commit()
+    monkeypatch.setenv("LOCAL_ADMIN_PASSWORD", "")
+    monkeypatch.setenv("LDAP_URL", "")
+    get_settings.cache_clear()
+    with caplog.at_level(logging.ERROR, logger="task_orchestrator.auth"):
+        bootstrap_local_admin()
+    assert "Nobody can sign in" in caplog.text
+    assert "LOCAL_ADMIN_PASSWORD" in caplog.text
 
 
 def test_ldap_team_member_can_sign_in_before_whitelist_and_is_default_denied(client):

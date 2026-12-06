@@ -73,6 +73,11 @@ class Settings(BaseSettings):
     operator_rlimit_fsize_bytes: int = Field(default=33554432, gt=0)
     operator_log_max_bytes: int = Field(default=10485760, gt=0)
     operator_workdir_root: str = Field(default="data/work", min_length=1)
+    # Unprivileged account that runs every task-node subprocess. The Docker
+    # stack sets ``taskrunner``; unset keeps the historical local behaviour.
+    # The child gets this account's uid, primary gid, and no extra groups, so
+    # it cannot read the worker's /proc/<pid>/environ or credential.key.
+    operator_run_as_user: str = ""
     # Read-only root for ``python``/``python_branch`` Script file mode. The
     # Docker stack mounts a host folder here; a relative path is resolved from
     # the backend working directory. Inline mode never reads this folder.
