@@ -6,6 +6,7 @@ import {
   type InputField,
   type TaskVariable,
 } from "@/lib/runInputs";
+import { readTriggerRule, type TriggerRule } from "@/lib/triggerRule";
 
 export const OPERATORS = [
   "bash",
@@ -98,6 +99,8 @@ export type DagNode = {
   display_name?: string;
   /** Optional note shown on the run hover card. */
   description?: string;
+  /** Airflow-style rule. Omitted means all_success. */
+  trigger_rule?: TriggerRule;
   pass_output_to_downstream: boolean;
   config: OperatorConfig;
   inputs: InputField[];
@@ -219,6 +222,7 @@ export function parseDefinition(raw: unknown): DagDefinition {
           operator: START_OPERATOR,
           ...displayNameField(node.display_name),
           ...descriptionField(node.description),
+          ...triggerRuleField(node.trigger_rule),
           pass_output_to_downstream: false,
           config: {},
           inputs: readInputFields(node.inputs),
@@ -234,6 +238,7 @@ export function parseDefinition(raw: unknown): DagDefinition {
         operator,
         ...displayNameField(node.display_name),
         ...descriptionField(node.description),
+        ...triggerRuleField(node.trigger_rule),
         pass_output_to_downstream: node.pass_output_to_downstream === true,
         config: readConfig(operator, node.config),
         inputs: readInputFields(node.inputs),
@@ -268,6 +273,7 @@ export function serializeDefinition(definition: DagDefinition): DagDefinition {
         operator: node.operator,
         ...displayNameField(node.display_name),
         ...descriptionField(node.description),
+        ...triggerRuleField(node.trigger_rule),
         pass_output_to_downstream: node.pass_output_to_downstream,
         config: compactConfig(node.operator, node.config),
         ...(inputs ? { inputs } : {}),
@@ -485,6 +491,11 @@ function descriptionField(value: unknown): { description: string } | Record<stri
   const trimmed = value.trim();
   if (!trimmed) return {};
   return { description: trimmed };
+}
+
+function triggerRuleField(value: unknown): { trigger_rule: TriggerRule } | Record<string, never> {
+  const rule = readTriggerRule(value);
+  return rule ? { trigger_rule: rule } : {};
 }
 
 function readPosition(raw: unknown, index: number): { x: number; y: number } {

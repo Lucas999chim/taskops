@@ -226,6 +226,7 @@ def _migrate_schema(connection: Connection) -> None:
     _ensure_dag_draft(connection)
     _ensure_dag_folder(connection)
     _ensure_node_level_concurrency(connection)
+    _ensure_run_node_dep_trigger_rule(connection)
 
 
 def _ensure_audit_purge_guard(connection: Connection) -> None:
@@ -454,6 +455,19 @@ def _ensure_connection_slot_schema(connection: Connection) -> None:
                 "FOREIGN KEY (run_id) REFERENCES runs (id)"
             )
         )
+
+
+def _ensure_run_node_dep_trigger_rule(connection: Connection) -> None:
+    """Add the snapshotted child rule on databases created before it."""
+    columns = _table_columns(connection, "run_node_deps")
+    if columns is None or "trigger_rule" in columns:
+        return
+    connection.execute(
+        text(
+            "ALTER TABLE run_node_deps ADD COLUMN trigger_rule VARCHAR(32) "
+            "NOT NULL DEFAULT 'all_success'"
+        )
+    )
 
 
 def _ensure_host_secrets(connection: Connection) -> None:

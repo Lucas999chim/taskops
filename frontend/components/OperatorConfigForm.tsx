@@ -32,6 +32,12 @@ import type { PlaceholderCatalog, SourceField } from "@/lib/placeholderCatalog";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
 import { supportsPassOutput } from "@/lib/operatorHelp";
 import { operatorAccent } from "@/lib/operatorVisuals";
+import {
+  TRIGGER_RULES,
+  triggerRuleDescription,
+  triggerRuleOptionLabel,
+  type TriggerRule,
+} from "@/lib/triggerRule";
 
 type InspectorTab = "config" | "advanced";
 
@@ -45,6 +51,7 @@ export function OperatorConfigForm({
   onChange,
   onDisplayName,
   onDescription,
+  onTriggerRule,
   onDelete,
   onCopy,
   onTryRun,
@@ -61,6 +68,7 @@ export function OperatorConfigForm({
   onChange: (config: OperatorConfig, passOutput: boolean) => void;
   onDisplayName: (displayName: string) => void;
   onDescription: (description: string) => void;
+  onTriggerRule?: (rule: TriggerRule | undefined) => void;
   onDelete: () => void;
   onCopy?: () => void;
   onTryRun?: () => void;
@@ -75,6 +83,7 @@ export function OperatorConfigForm({
 
   const config = node.data.config;
   const operator = node.data.operator;
+  const triggerRule: TriggerRule = node.data.triggerRule ?? "all_success";
   const isControl = CONTROL_OPERATORS.has(operator);
   const showEnv =
     operator === "bash" || operator === "python" || operator === "python_branch";
@@ -112,6 +121,28 @@ export function OperatorConfigForm({
               <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
             </Fields>
           </Block>
+
+          {operator !== "start" ? (
+            <Block title="Trigger rule">
+              <Fields readOnly={readOnly}>
+                <Field label="Trigger rule" hint={triggerRuleDescription(triggerRule)}>
+                  <Select<TriggerRule>
+                    style={{ width: "100%" }}
+                    value={triggerRule}
+                    disabled={readOnly}
+                    aria-label="Trigger rule"
+                    options={TRIGGER_RULES.map((rule) => ({
+                      value: rule,
+                      label: triggerRuleOptionLabel(rule),
+                    }))}
+                    onChange={(value: TriggerRule) =>
+                      onTriggerRule?.(value === "all_success" ? undefined : value)
+                    }
+                  />
+                </Field>
+              </Fields>
+            </Block>
+          ) : null}
 
           {operator === "start" ? (
             <Typography.Paragraph type="secondary" className="inspector-note">
