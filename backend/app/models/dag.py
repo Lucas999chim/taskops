@@ -16,7 +16,16 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, Integer, String, Text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
@@ -36,6 +45,13 @@ class Dag(Base, TimestampMixin):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # A task belongs to at most one folder. Folder ACLs are the only
+    # folder-level access inheritance; tags never grant permissions.
+    folder_id: Mapped[int | None] = mapped_column(
+        ForeignKey("task_folders.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     concurrency: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
