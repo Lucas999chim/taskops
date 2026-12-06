@@ -59,6 +59,7 @@ from app.services.graph import (
     CONTROL_OPERATORS,
     PYTHON_BRANCH_OPERATOR,
     START_OPERATOR,
+    direct_downstream,
     direct_parents,
     node_map,
     operator_map,
@@ -80,6 +81,7 @@ from app.services.operators.types import OperatorOutcome
 from app.services.operators.process_group import Budget, rlimit_preexec
 from app.services.connection_gate import GATE_POLL_SECONDS
 from app.services.run_files import remove_run_directory
+from app.services.trigger_rules import cancelled_by_rule, trigger_rule_of
 from app.services.timeouts import effective_timeout
 from app.services.xcom import XcomError, parse_xcom_log, parse_xcom_typed
 from app.services.xcom_store import load_run_xcom, store_attempt_xcom
@@ -366,17 +368,45 @@ def _evaluate_control(attempt_id: int) -> bool:
 
 
 def _prune_unreachable(session: Session, run: Run, definition: object) -> None:
-    """Cancel queued attempts that the persisted branch decisions exclude."""
+    """Settle queued attempts that branch decisions or trigger rules exclude.
+
+    A node is cancelled when a branch decision makes it unreachable, or when
+    its ``trigger_rule`` can no longer be satisfied (for example an
+    ``all_success`` join with a cancelled branch parent). Cancellation is
+    repeated until stable so a cancelled parent can doom its own downstream
+    nodes in the same pass instead of waiting for the 300 s stall guard.
+    ``all_done`` nodes are never pruned: they still run after a failure.
+    """
     decisions = _decisions(session, run.id, definition)
     reachable = reachable_node_ids(definition, decisions)
     if reachable is None:
         return
-    current = _current_attempts(session, run.id)
-    for node_id, attempt in current.items():
-        if node_id in reachable:
-            continue
-        if as_status(attempt.status) is RunStatus.QUEUED:
-            session.execute(
+    nodes = node_map(definition)
+    changed = True
+    while changed:
+        changed = False
+        current = _current_attempts(session, run.id)
+        for node_id, attempt in current.items():
+            if as_status(attempt.status) is not RunStatus.QUEUED:
+                continue
+            if node_id not in reachable:
+                reason = "branch"
+            else:
+                parents = direct_parents(definition, node_id)
+                statuses = [
+                    as_status(current[parent].status).value
+                    for parent in parents
+                    if parent in current
+                ]
+                rule = trigger_rule_of(nodes.get(node_id, {}))
+                reason = (
+                    f"trigger rule {rule} is not satisfied"
+                    if cancelled_by_rule(rule, statuses)
+                    else None
+                )
+            if reason is None:
+                continue
+            result = session.execute(
                 update(Attempt)
                 .where(
                     Attempt.id == attempt.id,
@@ -385,6 +415,15 @@ def _prune_unreachable(session: Session, run: Run, definition: object) -> None:
                 )
                 .values(status=RunStatus.CANCELLED)
             )
+            if result.rowcount == 1:
+                append_log(
+                    attempt_log_file(run.dag_id, run.id, attempt.id),
+                    f"cancelled: {reason}",
+                    level="INFO",
+                )
+                changed = True
+        if changed:
+            session.expire_all()
 
 
 # ---------------------------------------------------------------------------
@@ -1579,6 +1618,10 @@ def finalize_run_if_done(run_id: int) -> str | None:
             detail: dict[str, object] = {"cause": "missing_version"}
             running_left = 0
         else:
+            # Settle branch-excluded and rule-unsatisfiable queued nodes before
+            # deciding the run, so an all_success join cannot hold the run for
+            # the 300 s stall guard.
+            _prune_unreachable(session, run, version.definition)
             current = _current_attempts(session, run.id)
             decisions = _decisions_from(current, version.definition)
             reachable = reachable_node_ids(version.definition, decisions)
@@ -1670,34 +1713,126 @@ def _decide(
         return RunStatus.FAILED, {"cause": "malformed_definition"}
     if not considered:
         return None, {}
+    statuses = {as_status(attempt.status) for attempt in considered}
     failed = next(
         (attempt for attempt in considered if as_status(attempt.status) is RunStatus.FAILED),
         None,
     )
+    stalled = _stalled(session, run)
     if failed is not None:
+        # Fail-fast survives unless an ``all_done`` tail still has to run.
+        # In that case only the tail and its ancestors stay alive; every other
+        # queued node is cancelled and every other running sibling gets the
+        # normal cancel request. The run still ends failed.
+        keep = _all_done_keep(considered, definition)
+        if keep:
+            _cancel_unless_kept(session, run, considered, keep)
+            return None, {}
         return RunStatus.FAILED, {
             "cause": failed.failure_cause or "operator_failed",
             "node_id": failed.node_id,
         }
     if all(as_status(attempt.status) is RunStatus.SUCCESS for attempt in considered):
         return RunStatus.SUCCESS, {}
-    statuses = {as_status(attempt.status) for attempt in considered}
-    if RunStatus.CANCELLED in statuses:
-        # A reachable node was cancelled while the run still runs. That is not
-        # a success; fail the run instead of waiting for the stall guard.
-        return RunStatus.FAILED, {"cause": "cancelled_node"}
     if RunStatus.RUNNING in statuses:
         return None, {}
     if RunStatus.QUEUED in statuses:
-        ready = ready_attempt_ids(session, run_id=run.id)
-        if ready:
+        if ready_attempt_ids(session, run_id=run.id):
             return None, {}
-        stall = get_settings().node_run_stall_seconds
-        last = _naive(run.last_progress_at)
-        if last is None or utcnow() - last < timedelta(seconds=stall):
-            return None, {}
-        return RunStatus.FAILED, {"cause": "no_ready_nodes"}
-    return None, {}
+        if stalled:
+            return RunStatus.FAILED, {"cause": "no_ready_nodes"}
+        return None, {}
+    # Cancelled nodes from a branch or trigger rule are a normal terminal
+    # state, not a failure: the reachable graph has no work left.
+    return RunStatus.SUCCESS, {}
+
+
+def _all_done_keep(considered: list[Attempt], definition: object) -> set[str]:
+    """Queued or running ``all_done`` nodes plus their ancestors and tail.
+
+    After a failure, these are the only nodes that may still do useful work.
+    A cleanup node must stay protected from the moment it is queued and for
+    its whole run: a sibling's terminal transition triggers another finalize,
+    and re-deriving the set from queued nodes only would cancel the cleanup
+    mid-flight. An absent set means the run can fail immediately and kill every
+    sibling, preserving the engine's fail-fast path.
+    """
+    nodes = node_map(definition)
+    keep: set[str] = {
+        attempt.node_id
+        for attempt in considered
+        if attempt.node_id
+        and as_status(attempt.status) in (RunStatus.QUEUED, RunStatus.RUNNING)
+        and trigger_rule_of(nodes.get(attempt.node_id, {})) == "all_done"
+    }
+    seeds = set(keep)
+    # Ancestors must finish before the tail can run.
+    stack = list(seeds)
+    while stack:
+        node_id = stack.pop()
+        for parent in direct_parents(definition, node_id):
+            if parent not in keep:
+                keep.add(parent)
+                stack.append(parent)
+    # Descendants are the tail's own continuation.
+    stack = list(seeds)
+    while stack:
+        node_id = stack.pop()
+        for child in direct_downstream(definition, node_id):
+            if child not in keep:
+                keep.add(child)
+                stack.append(child)
+    return keep
+
+
+def _cancel_unless_kept(
+    session: Session,
+    run: Run,
+    considered: list[Attempt],
+    keep: set[str],
+) -> None:
+    """Trim a failed run down to its ``all_done`` tail and that tail's ancestors."""
+    for attempt in considered:
+        node_id = attempt.node_id or ""
+        if not node_id or node_id in keep:
+            continue
+        status = as_status(attempt.status)
+        if status is RunStatus.QUEUED:
+            result = session.execute(
+                update(Attempt)
+                .where(
+                    Attempt.id == attempt.id,
+                    Attempt.read_only.is_(False),
+                    Attempt.status == RunStatus.QUEUED,
+                )
+                .values(status=RunStatus.CANCELLED)
+            )
+            if result.rowcount == 1:
+                append_log(
+                    attempt_log_file(run.dag_id, run.id, attempt.id),
+                    "cancelled: fail-fast after an upstream failure",
+                    level="INFO",
+                )
+        elif status is RunStatus.RUNNING:
+            session.execute(
+                update(Attempt)
+                .where(
+                    Attempt.id == attempt.id,
+                    Attempt.read_only.is_(False),
+                    Attempt.status == RunStatus.RUNNING,
+                    Attempt.cancel_requested_at.is_(None),
+                )
+                .values(cancel_requested_at=utcnow())
+            )
+
+
+def _stalled(session: Session, run: Run) -> bool:
+    ready = ready_attempt_ids(session, run_id=run.id)
+    if ready:
+        return False
+    stall = get_settings().node_run_stall_seconds
+    last = _naive(run.last_progress_at)
+    return last is not None and utcnow() - last >= timedelta(seconds=stall)
 
 
 def finalize_completed_node_runs(limit: int = 50) -> list[int]:

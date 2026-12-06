@@ -1069,6 +1069,21 @@
   pointer-events: none;
 }
 
+.operator-node__trigger-badge {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--operator-accent, var(--primary)) 45%, transparent);
+  border-radius: 9999px;
+  color: var(--fg-secondary);
+  background: color-mix(in srgb, var(--operator-accent, var(--primary)) 10%, transparent);
+  font-size: 10px;
+  line-height: 16px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .operator-node__status {
   display: flex;
   align-items: center;

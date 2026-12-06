@@ -127,6 +127,14 @@ class DisplayNameRequired(Exception):
         super().__init__(detail)
 
 
+class TriggerRuleInvalid(Exception):
+    """A node carries an unsupported Airflow-style trigger rule."""
+
+    def __init__(self, detail: str) -> None:
+        self.detail = detail
+        super().__init__(detail)
+
+
 class StartNodeTryRun(Exception):
     """The start node is not a try-run target."""
 

@@ -13,6 +13,7 @@ import { parseDefinition } from "@/lib/dagDefinition";
 import { formatInMacau } from "@/lib/runDisplay";
 import { edgeId, labeledEdgeProps } from "@/lib/dagFlow";
 import { formatShortDuration, operatorAccent } from "@/lib/operatorVisuals";
+import { triggerRuleBadge, triggerRuleDescription, triggerRuleOf } from "@/lib/triggerRule";
 import { OperatorGlyph } from "@/components/OperatorGlyph";
 import {
   Background,
@@ -41,6 +42,7 @@ type SnapshotNodeData = {
   retryIndex: number;
   control: boolean;
   ready: boolean;
+  triggerRule: string | undefined;
   failureCause: string | null;
   waitTag: string | null;
   waitMessage: string | null;
@@ -196,6 +198,17 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
             <Tag color="blue" style={{ marginInlineEnd: 0 }}>
               Ready
             </Tag>
+          ) : null}
+          {triggerRuleBadge(data.triggerRule) ? (
+            <span data-testid={`run-trigger-rule-${id}`} style={{ display: "contents" }}>
+              <Tag
+                color="purple"
+                style={{ marginInlineEnd: 0 }}
+                title={`Trigger rule: ${triggerRuleDescription(triggerRuleOf(data.triggerRule))}`}
+              >
+                {triggerRuleBadge(data.triggerRule)}
+              </Tag>
+            </span>
           ) : null}
           {failureCauseLabel(data.failureCause) ? (
             <Tag
@@ -387,6 +400,7 @@ function snapshotFlow(definition: unknown, attempts: AttemptRef[], selectedNodeI
         retryIndex: attempt?.retry_index ?? 0,
         control: node.operator === "start" || node.operator === "branch",
         ready: Boolean(attempt?.ready),
+        triggerRule: node.trigger_rule,
         failureCause: attempt?.failure_cause ?? null,
         waitTag: connectionWaitTag(attempt),
         waitMessage: attempt?.connection_wait?.message ?? null,

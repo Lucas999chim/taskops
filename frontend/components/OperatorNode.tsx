@@ -7,6 +7,7 @@ import { useCanvasRun } from "@/components/CanvasRunWatch";
 import { canvasToneLabel } from "@/lib/attemptStatus";
 import { operatorLabel } from "@/lib/dagDefinition";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
+import { triggerRuleBadge, triggerRuleDescription, triggerRuleOf } from "@/lib/triggerRule";
 import { formatShortDuration, operatorAccent } from "@/lib/operatorVisuals";
 
 export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>) {
@@ -32,6 +33,8 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
   ]
     .filter(Boolean)
     .join(" ");
+  const badge = triggerRuleBadge(data.triggerRule);
+  const rule = triggerRuleOf(data.triggerRule);
   const handleStyle = {
     width: 9,
     height: 9,
@@ -73,6 +76,15 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
             <span>{statusLabel}</span>
             {duration ? <span className="operator-node__duration">{duration}</span> : null}
           </button>
+        ) : null}
+        {badge ? (
+          <span
+            className="operator-node__trigger-badge"
+            title={`Trigger rule: ${triggerRuleDescription(rule)}`}
+            data-testid={`trigger-rule-badge-${id}`}
+          >
+            {badge}
+          </span>
         ) : null}
       </div>
       {data.operator === "branch" ? (
