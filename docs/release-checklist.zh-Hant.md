@@ -602,4 +602,4 @@ Login 與 service token exchange 會在送出回應之前 commit session row，�
 | 審計 | 業務寫入仍 append-only，普通寫入不可 UPDATE/DELETE。僅 admin 可 `DELETE /audits/{id}` 或 `POST /audits/purge` 按截止時間歸檔/清理 | 非 admin 403。審計頁有對應入口。見 UC-12 |
 | List pages | `GET /runs`, `GET /audits`, `GET /dags/{id}/runs`, `GET /dags/{id}/debug-runs`, and `GET /dags/{id}/dry-runs` take `limit` (default 50, max 200) and `offset` (default 0). The body is `items`, `total`, `limit`, `offset`, `has_more`. Runs and audits are newest id first. | Runs, Audit, and task history show next/prev. `GET /dags` stays a full list. |
 
-*測仔 · 可執行檢查清單版 · 對齊 README 與前端殼文案*
+*品質驗證 · 可執行檢查清單版 · 對齊 README 與前端殼文案*
