@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiFetch } from "@/lib/api";
+import { endSessionEnd } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 const DENIAL_MESSAGES = new Map<string, string>([
@@ -61,7 +62,8 @@ export function LoginForm() {
         setFormError(DENIAL_MESSAGES.get(detail) ?? detail);
         return;
       }
-      router.push("/tasks");
+      endSessionEnd();
+      router.push("/");
       router.refresh();
     } catch (cause: unknown) {
       setFormError(cause instanceof Error ? cause.message : "Sign-in failed");

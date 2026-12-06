@@ -3,6 +3,7 @@
 import {
   Cable,
   ChevronRight,
+  LayoutDashboard,
   LogOut,
   Monitor,
   Moon,
@@ -24,7 +25,7 @@ import { useSession } from "@/components/SessionGate";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { apiFetch } from "@/lib/api";
 import type { RoleName } from "@/lib/session";
-import { isGlobalAdmin, managesAnyTeam } from "@/lib/session";
+import { beginSessionEnd, isGlobalAdmin, managesAnyTeam } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 type NavItem = {
@@ -34,6 +35,7 @@ type NavItem = {
 };
 
 const NAV_ITEMS: NavItem[] = [
+  { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/tasks", label: "Tasks", icon: Workflow },
   { href: "/runs", label: "Runs", icon: Play },
   { href: "/connections", label: "Connections", icon: Cable },
@@ -42,6 +44,7 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 const PAGE_TITLES: Record<string, string> = {
+  "/": "Dashboard",
   "/tasks": "Tasks",
   "/runs": "Runs",
   "/connections": "Connections",
@@ -75,7 +78,7 @@ function Brand() {
   return (
     <button
       type="button"
-      onClick={() => requestNavigate("/tasks")}
+      onClick={() => requestNavigate("/")}
       aria-label="Orchestrator home"
       className="flex min-w-0 items-center gap-2.5 rounded-md p-1 text-left outline-none transition-colors duration-150 ease-[var(--ease-precision)] hover:bg-surface-2/70 focus-visible:ring-2 focus-visible:ring-ring/60"
     >
@@ -408,7 +411,9 @@ function AppShellFrame({ children }: { children: ReactNode }) {
 }
 
 async function finishLogout(router: ReturnType<typeof useRouter>) {
+  beginSessionEnd();
   await apiFetch("/auth/logout", { method: "POST" });
+  // No router.refresh(): it would re-mount the console tree after the cookie
+  // is gone, firing one more request that answers 401.
   router.push("/login");
-  router.refresh();
 }
