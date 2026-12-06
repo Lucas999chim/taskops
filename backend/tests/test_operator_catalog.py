@@ -21,7 +21,16 @@ _BANNED = (
 _EXPAND = {
     "bash": ((("command",), "command"),),
     "ssh": ((("command",), "command"),),
-    "python": ((("code",), "code"),),
+    "python": (
+        (("code",), "code"),
+        (("script",), "plain"),
+        (("args", "*"), "plain"),
+    ),
+    "python_branch": (
+        (("code",), "code"),
+        (("script",), "plain"),
+        (("args", "*"), "plain"),
+    ),
     "sql_execute": ((("sql",), "sql"),),
     "timedelta": (),
     "branch": (),

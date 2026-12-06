@@ -32,6 +32,7 @@ OPERATORS = (
     "bash",
     "timedelta",
     "python",
+    "python_branch",
     "branch",
     "sql_export",
     "http",
