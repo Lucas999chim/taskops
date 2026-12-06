@@ -107,6 +107,12 @@ def test_file_mode_rejects_paths_outside_the_script_root(scripts, tmp_path):
         assert reason in raised.value.reason, value
 
 
+def test_file_mode_rejects_a_nul_byte_in_the_path(scripts):
+    with pytest.raises(python_script.ScriptError) as raised:
+        python_script.resolve_script({"mode": "file", "script": "bad\x00.py"})
+    assert "NUL bytes" in raised.value.reason
+
+
 def test_branch_output_rejects_a_node_that_is_not_a_direct_child():
     with pytest.raises(python_script.BranchOutputError) as raised:
         python_script.parse_branch_output(

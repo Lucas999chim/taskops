@@ -5,11 +5,11 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "Task Orchestrator",
-    template: "%s · Task Orchestrator",
+    default: "TaskOps",
+    template: "%s · TaskOps",
   },
   description:
-    "Visual workflow orchestrator for building, scheduling, and observing task runs.",
+    "Visual workflow control plane for building, scheduling, and observing task runs.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

@@ -2,7 +2,7 @@
 
 **English** | [繁體中文](release-checklist.zh-Hant.md)
 
-Repo: https://cursor.com/codebase/lucas-chim/task-orchestrator · `main` · PRIVATE  
+Repo: https://github.com/Lucas999chim/taskops · `main` · PRIVATE  
 Decisions (agreed by Lucas): the role name is `developer`; Clear is allowed **only** when the run is not `running`/`queued`; the dialog **defaults to cascading downstream but can be turned off**; the confirmation text is "I understand there is no automatic rollback, and I confirm." If the repo still says "only refuse running", that comment/implementation is stale; the cases below follow this decision.  
 Markers: `✅ runnable today` | `🚧 run once the business wiring is complete (steps already written)`  
 New behaviours (concurrency, unpublished / dry-run, archive, connection deletion, Cancel) use English UI and API copy by default; the rest of this scaffold's steps are unchanged.
