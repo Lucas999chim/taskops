@@ -93,15 +93,27 @@ def hand_to_operator(path: Path) -> None:
     """Give a runtime directory or file to the operator account.
 
     Attempt work directories and SSH scratch files are created by the root
-    worker, so they are chowned before the dropped child starts. A non-root
-    worker already runs as an unprivileged account and needs no change.
+    worker, so they are chowned before the dropped child starts. The change is
+    made on an ``O_NOFOLLOW`` file descriptor: a symlink planted in the path is
+    refused and its target is never followed or chowned.
     """
     identity = operator_identity()
     if identity is None or os.geteuid() != 0:
         return
     try:
-        os.chown(path, identity.uid, identity.gid)
+        fd = os.open(
+            path,
+            os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK,
+        )
     except OSError as exc:
         raise OperatorIdentityError(
             f"cannot hand {path.name} to {identity.name}: {exc.strerror}"
         ) from None
+    try:
+        os.fchown(fd, identity.uid, identity.gid)
+    except OSError as exc:
+        raise OperatorIdentityError(
+            f"cannot hand {path.name} to {identity.name}: {exc.strerror}"
+        ) from None
+    finally:
+        os.close(fd)

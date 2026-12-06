@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
+import secrets
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -23,7 +23,6 @@ from app.services.cancel_watch import CancelWatch
 from app.services.logs import append_log, log_message, logged_stdout
 from app.services.operators.identity import (
     OperatorIdentityError,
-    hand_to_operator,
     operator_identity,
     operator_popen_kwargs,
 )
@@ -279,17 +278,64 @@ def _operator_script(script: Path, cwd: str) -> Path:
 
     A read-only host mount may be owned by a uid the operator account cannot
     read. The source stays untouched: the worker copies it into the attempt
-    work directory, which the operator already owns. Without a configured
-    account this returns the mounted path unchanged.
+    work directory, which the operator owns.
+
+    The work directory is shared across kept attempts and may already contain
+    files written by the operator. A predictable copy path would let an
+    operator pre-plant a symlink and make root overwrite or chown its target.
+    The copy therefore uses a random name and is created with
+    ``O_CREAT | O_EXCL | O_NOFOLLOW``; the content, mode, and owner are set on
+    that file descriptor only, so no path component is followed.
     """
     identity = operator_identity()
     if identity is None or _readable_by(script, identity.uid, identity.gid):
         return script
-    copy = Path(cwd) / f"taskops-{script.name}"
-    shutil.copyfile(script, copy)
-    os.chmod(copy, 0o640)
-    hand_to_operator(copy)
-    return copy
+    try:
+        source_fd = os.open(script, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError as exc:
+        raise OperatorIdentityError(
+            f"cannot read script {script.name}: {exc.strerror}"
+        ) from None
+    try:
+        target, target_fd = _private_script_copy(Path(cwd), script.suffix)
+        try:
+            _copy_fd(source_fd, target_fd)
+            os.fchmod(target_fd, 0o640)
+            if os.geteuid() == 0:
+                os.fchown(target_fd, identity.uid, identity.gid)
+        except OSError as exc:
+            target.unlink(missing_ok=True)
+            raise OperatorIdentityError(
+                f"cannot stage script {script.name}: {exc.strerror}"
+            ) from None
+        finally:
+            os.close(target_fd)
+    finally:
+        os.close(source_fd)
+    return target
+
+
+def _private_script_copy(cwd: Path, suffix: str) -> tuple[Path, int]:
+    """Create a new private file in ``cwd`` without following any symlink."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+    for _ in range(16):
+        target = cwd / f"taskops-{secrets.token_hex(16)}{suffix or '.py'}"
+        try:
+            return target, os.open(target, flags, 0o600)
+        except FileExistsError:
+            continue
+    raise OperatorIdentityError("cannot create a private script copy")
+
+
+def _copy_fd(source: int, target: int) -> None:
+    while True:
+        chunk = os.read(source, 65536)
+        if not chunk:
+            return
+        view = memoryview(chunk)
+        while view:
+            written = os.write(target, view)
+            view = view[written:]
 
 
 def _readable_by(path: Path, uid: int, gid: int) -> bool:

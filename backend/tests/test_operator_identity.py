@@ -9,7 +9,11 @@ from __future__ import annotations
 
 import os
 import pwd
+import shutil
+import stat
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -23,6 +27,7 @@ from app.services.operators.identity import (
     operator_popen_kwargs,
 )
 from app.services.operators.process_group import kept_env
+from app.services.operators.python_script import _operator_script
 from app.services.secrets import load_or_create_credential_key
 from app.services.workdirs import attempt_dir
 
@@ -190,3 +195,65 @@ def test_hand_to_operator_chowns_an_ssh_scratch_directory(tmp_path, monkeypatch)
     directory.mkdir(mode=0o700)
     hand_to_operator(directory)
     assert directory.stat().st_uid == account.pw_uid
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="root overwrite regression needs a root process")
+def test_private_script_copy_ignores_a_planted_symlink(tmp_path, monkeypatch):
+    account = _unprivileged_account()
+    if account is None:
+        pytest.skip("no unprivileged local account")
+    _set_runner(monkeypatch, account.pw_name)
+
+    source = tmp_path / "file_mode.py"
+    source.write_text("print('safe-run')\n", encoding="utf-8")
+    source.chmod(0o600)
+    canary = tmp_path / "credential-canary"
+    canary.write_text("ROOT-CANARY\n", encoding="utf-8")
+    canary.chmod(0o600)
+    before = canary.stat()
+
+    # pytest's tmp_path tree is 0700 for root. Give the operator account a
+    # traversable work root, as /app/data/work is in the container.
+    work_root = Path(tempfile.mkdtemp(prefix="op-identity-"))
+    work_root.chmod(0o755)
+    monkeypatch.setenv("OPERATOR_WORKDIR_ROOT", str(work_root))
+    get_settings.cache_clear()
+    try:
+        with attempt_dir(7, 7, "kept-node", keep=True) as cwd:
+            # An earlier attempt owned by the operator plants the attack.
+            planted = Path(cwd) / "taskops-file_mode.py"
+            planted.symlink_to(canary)
+
+            # hand_to_operator must not follow it either.
+            with pytest.raises(OperatorIdentityError):
+                hand_to_operator(planted)
+
+            # The second attempt must use a fresh random name, not the symlink.
+            staged = _operator_script(source, cwd)
+            assert staged != planted
+            assert not staged.is_symlink()
+            assert planted.is_symlink()
+
+            after = canary.stat()
+            assert (after.st_uid, after.st_gid) == (before.st_uid, before.st_gid) == (0, 0)
+            assert stat.S_IMODE(after.st_mode) == 0o600
+            assert canary.read_text(encoding="utf-8") == "ROOT-CANARY\n"
+
+            staged_info = staged.stat()
+            assert staged_info.st_uid == account.pw_uid
+            assert staged_info.st_gid == account.pw_gid
+            assert stat.S_IMODE(staged_info.st_mode) == 0o640
+
+            ran = subprocess.run(
+                [sys.executable, str(staged)],
+                cwd=cwd,
+                env=kept_env(),
+                capture_output=True,
+                text=True,
+                check=False,
+                **operator_popen_kwargs(),
+            )
+            assert ran.returncode == 0, ran.stdout + ran.stderr
+            assert "safe-run" in ran.stdout
+    finally:
+        shutil.rmtree(work_root, ignore_errors=True)
