@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { addEdge, useEdgesState, useNodesState, type Connection, type Edge, type EdgeChange } from "@xyflow/react";
 import { Alert, App, Breadcrumb, Button, Drawer, Dropdown, Input, InputNumber, Popconfirm, Select, Space, Tag, Typography } from "@/components/ui/kit";
 import type { MenuProps } from "@/components/ui/kit";
-import { ChevronDown, PlayCircle, Settings } from "lucide-react";
+import { ChevronDown, KeyRound, PlayCircle, Settings } from "lucide-react";
 import Link from "next/link";
 import { CanvasRunBanner, CanvasRunProvider, useCanvasRun } from "@/components/CanvasRunWatch";
 import { DesignCanvas, type CanvasHint } from "@/components/DesignCanvas";
@@ -13,6 +13,7 @@ import { DesignLeaseBanner, useDesignLease } from "@/components/DesignLease";
 import { DesignLeaveGuard } from "@/components/DesignLeaveGuard";
 import { Forbidden } from "@/components/Forbidden";
 import { OperatorConfigForm } from "@/components/OperatorConfigForm";
+import { TaskAccessDialog } from "@/components/TaskAccessDialog";
 import { OperatorPalette } from "@/components/OperatorPalette";
 import { InputFieldsTable, VariablesTable } from "@/components/RunInputsEditor";
 import { useRunInputsModal } from "@/components/RunInputsForm";
@@ -22,7 +23,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionGate";
 import { useConnectionLists } from "@/lib/connectionCatalog";
 import { designLockRejection } from "@/lib/designLease";
-import { canConfigure } from "@/lib/session";
+import type { TaskPermission } from "@/lib/session";
 import {
   parseDefinition,
   serializeDefinition,
@@ -76,8 +77,12 @@ type VersionRow = {
 export function DesignView({ dagId }: { dagId: string }) {
   const { message } = App.useApp();
   const { requestNavigate } = useLeaveGuard();
-  const { me, ready } = useSession();
-  const allowed = Boolean(me && canConfigure(me.role));
+  const { ready } = useSession();
+  const [permissions, setPermissions] = useState<TaskPermission[] | null>(null);
+  const [accessOpen, setAccessOpen] = useState(false);
+  const allowed = permissions === null || permissions.includes("task.edit");
+  const canPublish = permissions?.includes("task.publish") ?? false;
+  const canTriggerTask = permissions?.includes("task.trigger") ?? false;
   const [taskName, setTaskName] = useState("");
   const [versions, setVersions] = useState<VersionRow[]>([]);
   const [version, setVersion] = useState<number | null>(null);
@@ -168,6 +173,7 @@ export function DesignView({ dagId }: { dagId: string }) {
       const versionBody: unknown = await versionResponse.json().catch(() => null);
       const draftBody: unknown = await draftResponse.json().catch(() => null);
       if (!taskResponse.ok) {
+        if (taskResponse.status === 403) setPermissions([]);
         setError(explain(taskBody, taskResponse.status));
         return false;
       }
@@ -180,7 +186,17 @@ export function DesignView({ dagId }: { dagId: string }) {
         return false;
       }
       if (taskBody && typeof taskBody === "object") {
-        const task = taskBody as { name?: unknown; description?: unknown; concurrency?: unknown };
+        const task = taskBody as {
+          name?: unknown;
+          description?: unknown;
+          concurrency?: unknown;
+          permissions?: unknown;
+        };
+        setPermissions(
+          Array.isArray(task.permissions)
+            ? (task.permissions.filter((item): item is string => typeof item === "string") as TaskPermission[])
+            : [],
+        );
         if (typeof task.name === "string") setTaskName(task.name);
         if (typeof task.description === "string") setTaskDescription(task.description);
         else setTaskDescription("");
@@ -841,12 +857,16 @@ export function DesignView({ dagId }: { dagId: string }) {
       onClick: () => void dryRun(),
     },
     { type: "divider" },
-    {
-      key: "run-published",
-      label: latestLive ? `Run Published v${latestLive.version}` : "Run Published (none yet)",
-      disabled: !latestLive || dirty || archivedView,
-      onClick: () => void runPublished(latestLive),
-    },
+    ...(canTriggerTask
+      ? [
+          {
+            key: "run-published",
+            label: latestLive ? `Run Published v${latestLive.version}` : "Run Published (none yet)",
+            disabled: !latestLive || dirty || archivedView,
+            onClick: () => void runPublished(latestLive),
+          },
+        ]
+      : []),
   ];
 
   useEffect(() => {
@@ -892,6 +912,16 @@ export function DesignView({ dagId }: { dagId: string }) {
       }}
     >
       {inputsModal}
+      {accessOpen ? (
+        <TaskAccessDialog
+          dagId={Number(dagId)}
+          open
+          onOpenChange={(open) => {
+            if (!open) setAccessOpen(false);
+          }}
+          onSaved={() => void load()}
+        />
+      ) : null}
       <DesignLeaveGuard
         dagId={dagId}
         dirty={dirty}
@@ -948,7 +978,7 @@ export function DesignView({ dagId }: { dagId: string }) {
                 Save draft
               </Button>
             ) : null}
-            {archiveTarget ? (
+            {archiveTarget && canPublish ? (
               <Popconfirm
                 title={`Archive v${archiveTarget.version}`}
                 description="After archive, this version stays in the list as read-only and cannot be selected to run. Existing runs can still be viewed, and archive cannot be undone."
@@ -974,11 +1004,11 @@ export function DesignView({ dagId }: { dagId: string }) {
                 Run <ChevronDown />
               </Button>
             </Dropdown>
-            {archivedView ? null : (
+            {!archivedView && canPublish ? (
               <Button type="primary" loading={publishing} onClick={() => void publish()}>
                 Publish version
               </Button>
-            )}
+            ) : null}
           </div>
         }
       />
@@ -1202,6 +1232,17 @@ export function DesignView({ dagId }: { dagId: string }) {
         }
       >
         <div className="settings-drawer">
+          {permissions?.includes("task.manage_access") ? (
+            <Button
+              icon={<KeyRound />}
+              onClick={() => {
+                setSettingsOpen(false);
+                setAccessOpen(true);
+              }}
+            >
+              Manage task access
+            </Button>
+          ) : null}
           <label className="inspector-field">
             <span className="inspector-label">Task name</span>
             <Input value={taskName} onChange={(event) => setTaskName(event.target.value)} />

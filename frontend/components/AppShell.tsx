@@ -24,6 +24,7 @@ import { useSession } from "@/components/SessionGate";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { apiFetch } from "@/lib/api";
 import type { RoleName } from "@/lib/session";
+import { isGlobalAdmin, managesAnyTeam } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 type NavItem = {
@@ -63,9 +64,9 @@ function pageTitle(pathname: string, items: NavItem[]): string {
   return "Console";
 }
 
-function visible(role: RoleName, href: string) {
-  if (href === "/connections") return role === "developer" || role === "admin";
-  if (href === "/admin") return role === "admin";
+function visible(me: { role: RoleName; is_global_admin?: boolean; team_admin_of?: number[] }, href: string) {
+  if (href === "/connections") return isGlobalAdmin(me as never);
+  if (href === "/admin") return isGlobalAdmin(me as never) || managesAnyTeam(me as never);
   return true;
 }
 
@@ -275,7 +276,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
 
   const items = useMemo(
-    () => (me ? NAV_ITEMS.filter((item) => visible(me.role, item.href)) : []),
+    () => (me ? NAV_ITEMS.filter((item) => visible(me, item.href)) : []),
     [me],
   );
 

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmptyHint } from "@/components/EmptyHint";
 import { ListPager } from "@/components/ListPager";
 import { FilterBar, FilterSelect, TaskSelect, TimeRangeField } from "@/components/RunFilterControls";
+import { useSession } from "@/components/SessionGate";
 import { StatusTag } from "@/components/StatusTag";
 import { TimestampCell } from "@/components/TimestampCell";
 import { Badge } from "@/components/ui/badge";
@@ -84,6 +85,8 @@ const EMPTY_COPY = {
 };
 
 export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] }) {
+  const { me } = useSession();
+  const canClearAny = Boolean(me?.is_global_admin || me?.can_clear_any);
   const { message } = App.useApp();
   const [filters, setFilters] = useState<NodeRunFilters>(() => defaultNodeRunFilters());
   const [nodeDraft, setNodeDraft] = useState("");
@@ -381,25 +384,31 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
           <span className="text-sm font-medium text-foreground">
             {selectionCount} selected
           </span>
-          <Button
-            size="sm"
-            className="h-8"
-            disabled={preparing}
-            onClick={() => void openPreview(false)}
-          >
-            <Trash2 className="size-3.5" aria-hidden="true" />
-            Clear
-          </Button>
-          <Button
-            variant="destructive"
-            size="sm"
-            className="h-8"
-            disabled={preparing}
-            onClick={() => void openPreview(true)}
-          >
-            <Trash2 className="size-3.5" aria-hidden="true" />
-            Clear with downstream
-          </Button>
+          {canClearAny ? (
+            <>
+              <Button
+                size="sm"
+                className="h-8"
+                disabled={preparing}
+                onClick={() => void openPreview(false)}
+              >
+                <Trash2 className="size-3.5" aria-hidden="true" />
+                Clear
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                className="h-8"
+                disabled={preparing}
+                onClick={() => void openPreview(true)}
+              >
+                <Trash2 className="size-3.5" aria-hidden="true" />
+                Clear with downstream
+              </Button>
+            </>
+          ) : (
+            <span className="text-xs text-fg-muted">You do not have Clear access to any task here.</span>
+          )}
           <Button
             variant="ghost"
             size="sm"
