@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Never
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -78,6 +79,7 @@ from app.schemas import (
     DebugCreate,
     DryRunCreate,
     TryRunCreate,
+    NodeBatchClearCreate,
     DataSourceCreate,
     DataSourceUpdate,
     HostCreate,
@@ -100,6 +102,17 @@ from app.services.audit_purge import delete_audit_rows
 from app.services.clear import clear_run
 from app.services.connection_gate import connection_waits
 from app.services.node_executor import cancel_node_mode_run
+from app.services.node_batch_clear import (
+    MAX_BATCH_TARGETS,
+    BatchClearSkipped,
+    clear_run_nodes,
+)
+from app.services.node_run_explorer import (
+    list_node_runs as query_node_runs,
+    matching_node_targets,
+    naive_utc,
+    node_run_filters,
+)
 from app.services.connection_probe import (
     ProbeTargetMissing,
     probe_data_source,
@@ -1111,8 +1124,18 @@ def list_runs(
     session: Session = Depends(get_db),
     page: PageParams = Depends(get_page_params),
     kind: ListKind = "formal",
+    dag_id: int | None = None,
+    status: str | None = None,
+    trigger: str | None = None,
+    started_from: datetime | None = None,
+    started_to: datetime | None = None,
 ) -> dict:
-    """Runs of one list kind across tasks, newest id first. Defaults to formal."""
+    """Runs of one list kind across tasks, newest id first. Defaults to formal.
+
+    Structured filters are applied in the database so paging stays consistent:
+    ``dag_id``, ``status``, ``trigger`` (scheduled or manual), and an inclusive
+    ``started_from`` / ``started_to`` range on ``coalesce(started_at, created_at)``.
+    """
     actor = require(request, "read_runs")
     query = (
         select(Run, Dag.name, DagVersion.version)
@@ -1120,12 +1143,185 @@ def list_runs(
         .join(DagVersion, DagVersion.id == Run.dag_version_id)
         .where(Run.listed_as(kind))
     )
+    if dag_id is not None:
+        query = query.where(Run.dag_id == dag_id)
+    if status is not None:
+        try:
+            wanted = RunStatus(status)
+        except ValueError:
+            raise HTTPException(
+                status_code=422,
+                detail="status must be one of queued, running, success, failed, cancelled",
+            ) from None
+        query = query.where(Run.status == wanted)
+    if trigger is not None:
+        if trigger not in {"scheduled", "manual"}:
+            raise HTTPException(status_code=422, detail="trigger must be scheduled or manual")
+        query = query.where(Run.scheduled.is_(trigger == "scheduled"))
+    started_expr = func.coalesce(Run.started_at, Run.created_at)
+    if started_from is not None:
+        query = query.where(started_expr >= naive_utc(started_from))
+    if started_to is not None:
+        query = query.where(started_expr <= naive_utc(started_to))
     query = _visible_runs(query, actor.role, actor.username, kind)
     ordered = query.order_by(Run.id.desc())
     total = count_rows(session, ordered)
     rows = session.execute(ordered.limit(page.limit).offset(page.offset)).all()
     items = [run_list_payload(run, name, version=number) for run, name, number in rows]
     return page_payload(items, total=total, limit=page.limit, offset=page.offset)
+
+
+@router.get("/node-runs")
+def list_node_runs(
+    request: Request,
+    session: Session = Depends(get_db),
+    page: PageParams = Depends(get_page_params),
+    kind: ListKind = "formal",
+    dag_id: int | None = None,
+    node: str | None = None,
+    operator: str | None = None,
+    status: str | None = None,
+    trigger: str | None = None,
+    started_from: datetime | None = None,
+    started_to: datetime | None = None,
+) -> dict:
+    """Latest attempt per (run, node) across runs, newest first.
+
+    Retried nodes and Clear generations collapse to their newest writable
+    attempt. ``node`` is a substring match on the node id or label; every other
+    filter is exact. ``started_at`` / ``finished_at`` come from the attempt log
+    and fall back to the attempt's created time.
+    """
+    actor = require(request, "read_runs")
+    try:
+        filters = node_run_filters(
+            kind=kind,
+            dag_id=dag_id,
+            node=node,
+            operator=operator,
+            status=status,
+            trigger=trigger,
+            started_from=started_from,
+            started_to=started_to,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"invalid {exc}") from None
+    result = query_node_runs(session, filters, actor, page)
+    return page_payload(
+        result["items"], total=result["total"], limit=page.limit, offset=page.offset
+    )
+
+
+@router.post("/node-runs/batch-clear")
+def batch_clear_node_runs(
+    body: NodeBatchClearCreate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    """Clear selected nodes across runs, or every node matching a filter.
+
+    Each run is handled in its own transaction. A run that is queued, running,
+    missing, or whose selected node left the snapshot is skipped with a reason
+    while the rest of the batch continues. ``dry_run`` returns the preview
+    counts without writing anything.
+    """
+    actor = current_actor(request)
+    if actor.service_account_id is not None:
+        raise HTTPException(status_code=403, detail="forbidden")
+    actor = require(request, "read_runs")
+
+    capped = False
+    if body.targets is not None:
+        if not body.targets:
+            raise HTTPException(status_code=400, detail="targets_empty")
+        if len(body.targets) > MAX_BATCH_TARGETS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"at most {MAX_BATCH_TARGETS} targets per batch",
+            )
+        raw_targets = [
+            {"run_id": target.run_id, "node_id": target.node_id}
+            for target in body.targets
+        ]
+    elif body.filter is not None:
+        try:
+            filters = node_run_filters(
+                kind=body.filter.kind,
+                dag_id=body.filter.dag_id,
+                node=body.filter.node,
+                operator=body.filter.operator,
+                status=body.filter.status,
+                trigger=body.filter.trigger,
+                started_from=body.filter.started_from,
+                started_to=body.filter.started_to,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"invalid {exc}") from None
+        raw_targets, capped = matching_node_targets(
+            session, filters, actor, limit=MAX_BATCH_TARGETS
+        )
+        if not raw_targets:
+            raise HTTPException(status_code=400, detail="no_matching_targets")
+    else:
+        raise HTTPException(status_code=422, detail="provide targets or filter")
+
+    by_run: dict[int, list[str]] = {}
+    seen: set[tuple[int, str]] = set()
+    for target in raw_targets:
+        key = (int(target["run_id"]), str(target["node_id"]))
+        if key in seen:
+            continue
+        seen.add(key)
+        by_run.setdefault(key[0], []).append(key[1])
+
+    runs = {
+        run.id: run
+        for run in session.scalars(select(Run).where(Run.id.in_(list(by_run)))).all()
+    }
+    skipped: list[dict[str, object]] = []
+    clearable: dict[int, list[str]] = {}
+    for run_id, node_ids in by_run.items():
+        run = runs.get(run_id)
+        if run is None:
+            skipped.append({"run_id": run_id, "reason": "run_not_found"})
+            continue
+        forbid_run_mutate(actor, run)
+        clearable[run_id] = node_ids
+
+    cleared_runs: list[int] = []
+    cleared_nodes = 0
+    for run_id, node_ids in clearable.items():
+        try:
+            result = clear_run_nodes(
+                run_id=run_id,
+                node_ids=node_ids,
+                include_downstream=body.include_downstream,
+                actor=actor.username,
+                dry_run=body.dry_run,
+            )
+        except BatchClearSkipped as exc:
+            skipped.append({"run_id": run_id, "reason": exc.reason})
+        else:
+            cleared_runs.append(run_id)
+            cleared_nodes += result.cleared_nodes
+
+    if body.dry_run:
+        return {
+            "dry_run": True,
+            "affected_runs": len(cleared_runs),
+            "selected_nodes": len(seen),
+            "expanded_nodes": cleared_nodes,
+            "skipped": skipped,
+            "capped": capped,
+        }
+    return {
+        "dry_run": False,
+        "cleared_runs": len(cleared_runs),
+        "cleared_nodes": cleared_nodes,
+        "selected_nodes": len(seen),
+        "skipped": skipped,
+        "capped": capped,
+    }
 
 
 @router.get("/runs/{run_id}", summary="Read one run")
