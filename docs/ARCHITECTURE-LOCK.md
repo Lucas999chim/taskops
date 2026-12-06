@@ -86,6 +86,6 @@ Retention is worker-only: one sweep at startup, then at most once an hour (`--sw
 
 ## Bot division
 
-- 角仔 (Chief): architecture and release decisions.
-- 码仔 (Coder): code and CloudAgent PRs.
-- 测仔 (QA): test cases and release checks per the BRD and this lock; does not write production code.
+- the lead (Chief): architecture and release decisions.
+- the implementer (Coder): code and CloudAgent PRs.
+- QA: test cases and release checks per the BRD and this lock; does not write production code.

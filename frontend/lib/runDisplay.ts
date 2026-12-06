@@ -109,6 +109,16 @@ export function queueDelayLabel(ms: number | null | undefined): string | null {
   return `+${hours}h ${wholeMinutes % 60}m`;
 }
 
+export function queueDelayTooltip(
+  label: string,
+  scheduledFor: string | null | undefined,
+): string {
+  const waited = label.slice(1);
+  return scheduledFor
+    ? `Started ${waited} after the scheduled time`
+    : `Started ${waited} after the run was queued`;
+}
+
 
 export function macauWallToIso(text: string): string | null {
   const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(text.trim());

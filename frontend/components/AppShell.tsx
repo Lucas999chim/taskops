@@ -79,7 +79,7 @@ function Brand() {
     <button
       type="button"
       onClick={() => requestNavigate("/")}
-      aria-label="Orchestrator home"
+      aria-label="TaskOps home"
       className="flex min-w-0 items-center gap-2.5 rounded-md p-1 text-left outline-none transition-colors duration-150 ease-[var(--ease-precision)] hover:bg-surface-2/70 focus-visible:ring-2 focus-visible:ring-ring/60"
     >
       <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-[11px] font-bold tracking-tight text-primary-foreground shadow-sm">
@@ -87,7 +87,7 @@ function Brand() {
       </span>
       <span className="hidden min-w-0 md:block">
         <span className="block truncate text-sm font-semibold leading-5 text-foreground">
-          Orchestrator
+          TaskOps
         </span>
         <span className="block truncate text-[11px] leading-4 text-fg-muted">Task control</span>
       </span>

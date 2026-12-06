@@ -606,7 +606,7 @@ def test_integration_openapi_is_public_and_omits_admin_routes(client):
     opened = client.get("/openapi.json", headers={"Authorization": "Bearer not-a-session"})
     assert opened.status_code == 200, opened.text
     schema = opened.json()
-    assert schema["info"]["title"] == "Task Orchestrator Integration API"
+    assert schema["info"]["title"] == "TaskOps Integration API"
     listed = {
         (method, path)
         for path, item in schema["paths"].items()
@@ -640,7 +640,7 @@ def test_integration_openapi_is_public_and_omits_admin_routes(client):
 
     docs = client.get("/docs", headers={"Authorization": "Bearer not-a-session"})
     assert docs.status_code == 200, docs.text
-    assert "Task Orchestrator Integration API" in docs.text
+    assert "TaskOps Integration API" in docs.text
     assert "/openapi.json" in docs.text
     assert "/service-accounts" not in docs.text
     assert created["client_secret"] not in docs.text

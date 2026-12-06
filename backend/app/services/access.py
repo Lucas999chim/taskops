@@ -225,43 +225,90 @@ def _permissions_from_entries(
     return frozenset(granted - denied)
 
 
+def task_permissions_many(
+    session: Session, actor: Actor, dags: Iterable[Dag]
+) -> dict[int, frozenset[str]]:
+    """Effective atomic permissions for many tasks in a fixed number of queries.
+
+    It applies exactly the same rules as :func:`task_permissions`, so a task
+    ACL still replaces folder inheritance and deny still wins inside one layer.
+    The only difference is that team memberships, roles and ACL rows are loaded
+    once instead of once per task, which keeps task lists and the dashboard
+    free of N+1 permission lookups.
+    """
+    tasks = list(dags)
+    if not tasks:
+        return {}
+    if is_global_admin(actor):
+        return {dag.id: ALL_PERMISSIONS for dag in tasks}
+    if is_service_account(actor):
+        # Service accounts are rejected by the list endpoints; keeping the
+        # published-grant check per task preserves the single-task semantics.
+        from app.services.service_accounts import granted_published_task
+
+        if actor.service_account_id is None:
+            return {dag.id: frozenset() for dag in tasks}
+        return {
+            dag.id: (
+                frozenset({"task.view", "task.trigger"})
+                if granted_published_task(session, actor.service_account_id, dag.id)
+                else frozenset()
+            )
+            for dag in tasks
+        }
+    if not actor.username:
+        return {dag.id: frozenset() for dag in tasks}
+
+    team_ids = subject_team_ids(session, actor.username)
+    cache = roles_by_id(session)
+    dag_ids = [dag.id for dag in tasks]
+    folder_ids = sorted({dag.folder_id for dag in tasks if dag.folder_id is not None})
+    task_rows = list(
+        session.scalars(
+            select(TaskAcl).where(
+                TaskAcl.dag_id.in_(dag_ids),
+                or_(*_subject_conditions(TaskAcl, actor.username, team_ids)),
+            )
+        ).all()
+    )
+    folder_rows = (
+        list(
+            session.scalars(
+                select(FolderAcl).where(
+                    FolderAcl.folder_id.in_(folder_ids),
+                    or_(*_subject_conditions(FolderAcl, actor.username, team_ids)),
+                )
+            ).all()
+        )
+        if folder_ids
+        else []
+    )
+    task_entries: dict[int, list] = {}
+    for entry in task_rows:
+        task_entries.setdefault(entry.dag_id, []).append(entry)
+    folder_entries: dict[int, list] = {}
+    for entry in folder_rows:
+        folder_entries.setdefault(entry.folder_id, []).append(entry)
+
+    resolved: dict[int, frozenset[str]] = {}
+    for dag in tasks:
+        entries = task_entries.get(dag.id)
+        if entries:
+            resolved[dag.id] = _permissions_from_entries(session, entries, cache)
+        elif dag.folder_id is not None and folder_entries.get(dag.folder_id):
+            resolved[dag.id] = _permissions_from_entries(
+                session, folder_entries[dag.folder_id], cache
+            )
+        else:
+            resolved[dag.id] = frozenset()
+    return resolved
+
+
 def task_permissions(
     session: Session, actor: Actor, dag: Dag
 ) -> frozenset[str]:
     """Effective atomic permissions for one task, computed live."""
-    if is_global_admin(actor):
-        return ALL_PERMISSIONS
-    if is_service_account(actor):
-        from app.services.service_accounts import granted_published_task
-
-        if actor.service_account_id is not None and granted_published_task(
-            session, actor.service_account_id, dag.id
-        ):
-            return frozenset({"task.view", "task.trigger"})
-        return frozenset()
-    if not actor.username:
-        return frozenset()
-
-    team_ids = subject_team_ids(session, actor.username)
-    cache = roles_by_id(session)
-    # Rule 1: a matching task ACL replaces folder inheritance entirely.
-    task_entries = _matching_entries(
-        session, TaskAcl, TaskAcl.dag_id, dag.id, actor.username, team_ids
-    )
-    if task_entries:
-        return _permissions_from_entries(session, task_entries, cache)
-    if dag.folder_id is not None:
-        folder_entries = _matching_entries(
-            session,
-            FolderAcl,
-            FolderAcl.folder_id,
-            dag.folder_id,
-            actor.username,
-            team_ids,
-        )
-        if folder_entries:
-            return _permissions_from_entries(session, folder_entries, cache)
-    return frozenset()
+    return task_permissions_many(session, actor, [dag]).get(dag.id, frozenset())
 
 
 def folder_permissions(
@@ -342,10 +389,11 @@ def visible_dag_ids(session: Session, actor: Actor) -> set[int]:
             else Dag.id.in_(task_ids)
         )
     ).all()
+    permissions = task_permissions_many(session, actor, candidates)
     return {
         dag.id
         for dag in candidates
-        if "task.view" in task_permissions(session, actor, dag)
+        if "task.view" in permissions.get(dag.id, frozenset())
     }
 
 
