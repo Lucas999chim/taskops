@@ -103,6 +103,8 @@ def resolve_script(config: dict) -> Path:
     raw = relative_script(config)
     if len(raw) > _ARG_MAX_CHARS:
         raise ScriptError("script path is too long")
+    if "\x00" in raw:
+        raise ScriptError("script path must not contain NUL bytes")
     path = Path(raw)
     if path.is_absolute():
         raise ScriptError("script path must be relative")
@@ -115,7 +117,7 @@ def resolve_script(config: dict) -> Path:
         raise ScriptError("script root is missing")
     try:
         resolved = (root / path).resolve(strict=True)
-    except (FileNotFoundError, OSError):
+    except (FileNotFoundError, OSError, ValueError):
         raise ScriptError("script file is missing") from None
     try:
         inside = resolved.is_relative_to(root)

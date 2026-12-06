@@ -2,7 +2,7 @@
 
 [English](release-checklist.md) | **繁體中文**
 
-倉：https://cursor.com/codebase/lucas-chim/task-orchestrator · `main` · PRIVATE  
+倉：https://github.com/Lucas999chim/taskops · `main` · PRIVATE  
 口徑（Lucas 已拍板）：角色名 `developer`；Clear **僅**在非 `running`/`queued` 時可清；彈窗**默認級聯下游但可選**；確認文案「I understand there is no automatic rollback, and I confirm.」。倉內若仍寫「僅 running 拒絕」屬待改註釋/實現，用例以本拍板爲準。  
 標記：`✅ 今日可跑`｜`🚧 業務接線後接着跑（步驟已寫好）`  
 新增行爲（concurrency、未發佈 / dry-run、歸檔、連接刪除、Cancel）的界面和接口文案默認英文；本腳手架其餘中文步驟不改。
@@ -589,7 +589,7 @@ Login 與 service token exchange 會在送出回應之前 commit session row，�
 | 點 | 用例口徑（Lucas 拍板） | 倉現狀注意 |
 |---|---|---|
 | 角色 | `viewer` / `operator` / `developer` / `admin` + 本地應急 admin | 已與倉一致 |
-| Clear 可清條件 | **非** `running` **且非** `queued` | 註釋/UI 若仍寫「僅 running 拒絕」→ 碼仔需改成也拒 `queued` |
+| Clear 可清條件 | **非** `running` **且非** `queued` | 註釋/UI 若仍寫「僅 running 拒絕」→ 開發人員需改成也拒 `queued` |
 | Clear 級聯 | 彈窗**默認級聯下游，可選關閉** | 實現時默認勾選、可取消 |
 | Clear 確認文案 | `I understand there is no automatic rollback, and I confirm.` | 常量 `CLEAR_CONFIRM_TEXT` 已對齊 |
 | 設計路由 | `/tasks/[id]/design` | 已與倉一致 |
@@ -602,4 +602,4 @@ Login 與 service token exchange 會在送出回應之前 commit session row，�
 | 審計 | 業務寫入仍 append-only，普通寫入不可 UPDATE/DELETE。僅 admin 可 `DELETE /audits/{id}` 或 `POST /audits/purge` 按截止時間歸檔/清理 | 非 admin 403。審計頁有對應入口。見 UC-12 |
 | List pages | `GET /runs`, `GET /audits`, `GET /dags/{id}/runs`, `GET /dags/{id}/debug-runs`, and `GET /dags/{id}/dry-runs` take `limit` (default 50, max 200) and `offset` (default 0). The body is `items`, `total`, `limit`, `offset`, `has_more`. Runs and audits are newest id first. | Runs, Audit, and task history show next/prev. `GET /dags` stays a full list. |
 
-*測仔 · 可執行檢查清單版 · 對齊 README 與前端殼文案*
+*品質驗證 · 可執行檢查清單版 · 對齊 README 與前端殼文案*

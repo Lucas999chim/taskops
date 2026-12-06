@@ -2,7 +2,7 @@
 
 **English** | [繁體中文](release-checklist.zh-Hant.md)
 
-Repo: https://cursor.com/codebase/lucas-chim/task-orchestrator · `main` · PRIVATE  
+Repo: https://github.com/Lucas999chim/taskops · `main` · PRIVATE  
 Decisions (agreed by Lucas): the role name is `developer`; Clear is allowed **only** when the run is not `running`/`queued`; the dialog **defaults to cascading downstream but can be turned off**; the confirmation text is "I understand there is no automatic rollback, and I confirm." If the repo still says "only refuse running", that comment/implementation is stale; the cases below follow this decision.  
 Markers: `✅ runnable today` | `🚧 run once the business wiring is complete (steps already written)`  
 New behaviours (concurrency, unpublished / dry-run, archive, connection deletion, Cancel) use English UI and API copy by default; the rest of this scaffold's steps are unchanged.
@@ -602,4 +602,4 @@ After the business PRs land, continue ticking the 🚧 rows of each UC; the Clea
 | Audit | Business writes stay append-only; ordinary writes cannot UPDATE/DELETE. Only an admin can `DELETE /audits/{id}` or `POST /audits/purge` by cutoff | Non-admin gets 403. The audit page has the entries. See UC-12 |
 | List pages | `GET /runs`, `GET /audits`, `GET /dags/{id}/runs`, `GET /dags/{id}/debug-runs`, and `GET /dags/{id}/dry-runs` take `limit` (default 50, max 200) and `offset` (default 0). The body is `items`, `total`, `limit`, `offset`, `has_more`. Runs and audits are newest id first. | Runs, Audit, and task history show next/prev. `GET /dags` stays a full list. |
 
-*QC (测仔) · executable release checklist · aligned with the README and the frontend shell copy*
+*QA · executable release checklist · aligned with the README and the frontend shell copy*
