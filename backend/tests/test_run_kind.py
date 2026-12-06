@@ -137,14 +137,13 @@ def test_runs_kind_filter_version_and_flag_matrix(client):
 
 
 def test_non_admin_visibility_stays_per_kind(client):
-    set_directory(FakeDirectory({"dev": ("secret", ["builders"])}))
-    assert client.post("/role-mappings", json={"ldap_group": "builders", "role": "developer"}).status_code == 201
-    assert client.post("/login-whitelist", json={"username": "dev"}).status_code == 201
+    from tests.rbac_helpers import create_local_user, grant_task_acl, login
+
     dag_id = _dag(client, "visible", concurrency=4)
     _publish(client, dag_id)
-    logged_in = client.post("/auth/login", json={"username": "dev", "password": "secret"})
-    assert logged_in.status_code == 200, logged_in.text
-    headers = {"Authorization": f"Bearer {logged_in.json()['token']}"}
+    create_local_user(client, "dev")
+    grant_task_acl(client, dag_id, "dev", "Editor")
+    headers = login(client, "dev")
 
     admin_formal = client.post(f"/dags/{dag_id}/trigger", json={})
     admin_debug = client.post(f"/dags/{dag_id}/debug", json={})
@@ -181,16 +180,23 @@ def test_non_admin_visibility_stays_per_kind(client):
         session.commit()
         scheduled_id = scheduled.id
 
-    formal_seen = {own_formal.json()["id"], scheduled_id}
-    debug_seen = {own_debug.json()["id"], own_try.json()["id"]}
-    dry_seen = {own_dry.json()["id"]}
+    # A task-level grant exposes every run of that task, not only the runs the
+    # signed-in person triggered.
+    formal_seen = {
+        admin_formal.json()["id"],
+        own_formal.json()["id"],
+        scheduled_id,
+    }
+    debug_seen = {
+        admin_debug.json()["id"],
+        admin_try.json()["id"],
+        own_debug.json()["id"],
+        own_try.json()["id"],
+    }
+    dry_seen = {admin_dry.json()["id"], own_dry.json()["id"]}
     assert _ids(client, headers=headers) == formal_seen
     assert _ids(client, "debug", headers) == debug_seen
     assert _ids(client, "dry", headers) == dry_seen
-    assert admin_formal.json()["id"] not in _ids(client, headers=headers)
-    assert admin_debug.json()["id"] not in _ids(client, "debug", headers)
-    assert admin_try.json()["id"] not in _ids(client, "debug", headers)
-    assert admin_dry.json()["id"] not in _ids(client, "dry", headers)
 
     task_formal = client.get(f"/dags/{dag_id}/runs", headers=headers)
     task_debug = client.get(f"/dags/{dag_id}/debug-runs", headers=headers)

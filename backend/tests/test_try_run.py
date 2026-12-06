@@ -139,27 +139,16 @@ def test_try_run_does_not_count_toward_concurrency(client):
     assert second.json()["detail"]["holder"]["run_id"] == first.json()["id"]
 
 
-def test_operator_cannot_try_run_and_viewer_cannot_list_versions(client):
-    set_directory(
-        FakeDirectory(
-            {
-                "ops": ("secret", ["runners"]),
-                "view": ("secret", ["readers"]),
-            }
-        )
-    )
-    assert client.post("/role-mappings", json={"ldap_group": "runners", "role": "operator"}).status_code == 201
-    assert client.post("/role-mappings", json={"ldap_group": "readers", "role": "viewer"}).status_code == 201
-    for username in ("ops", "view"):
-        assert client.post("/login-whitelist", json={"username": username}).status_code == 201
+def test_viewer_cannot_try_run_and_a_stranger_cannot_list_versions(client):
+    from tests.rbac_helpers import create_local_user, grant_task_acl, login
+
     dag_id = _dag(client, "roles")
     published = _publish(client, dag_id, {"nodes": [_bash("work", "true")], "edges": []})
-    operator = client.post("/auth/login", json={"username": "ops", "password": "secret"})
-    viewer = client.post("/auth/login", json={"username": "view", "password": "secret"})
-    assert operator.status_code == 200, operator.text
-    assert viewer.status_code == 200, viewer.text
-    ops_headers = {"Authorization": f"Bearer {operator.json()['token']}"}
-    view_headers = {"Authorization": f"Bearer {viewer.json()['token']}"}
+    create_local_user(client, "ops")
+    create_local_user(client, "view")
+    grant_task_acl(client, dag_id, "ops", "Viewer")
+    ops_headers = login(client, "ops")
+    view_headers = login(client, "view")
 
     denied = client.post(
         f"/dags/{dag_id}/try-run",
