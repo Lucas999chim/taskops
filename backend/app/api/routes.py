@@ -55,6 +55,7 @@ from app.errors import (
     InvalidTransition,
     RunNotFound,
     StartNodeTryRun,
+    TriggerRuleInvalid,
     TryNodeMissing,
     TryNodeNotOperator,
 )
@@ -186,6 +187,7 @@ from app.services.graph import (
     display_name_error,
     is_empty_graph,
 )
+from app.services.trigger_rules import trigger_rule_error
 from app.services.run_inputs import input_schema_error, schema_payload
 from app.services.rbac import Actor, can, sees_all_runs, sees_unpublished
 from app.services.service_accounts import granted_published_task
@@ -583,6 +585,9 @@ def create_dag_version(dag_id: int, body: DagVersionCreate, request: Request) ->
         problem = control_timeout_error(body.definition)
         if problem:
             raise HTTPException(status_code=400, detail=problem)
+        problem = trigger_rule_error(body.definition)
+        if problem:
+            raise HTTPException(status_code=422, detail=problem)
         version = append_version(session, dag_id, body.definition, published=True)
         return {"id": version.id, "dag_id": dag_id, "version": version.version}
 
@@ -2638,6 +2643,8 @@ def _raise_queue_error(exc: Exception) -> None:
         raise HTTPException(status_code=400, detail=exc.detail) from None
     if isinstance(exc, DisplayNameRequired):
         raise HTTPException(status_code=400, detail=exc.detail) from None
+    if isinstance(exc, TriggerRuleInvalid):
+        raise HTTPException(status_code=422, detail=exc.detail) from None
     if isinstance(exc, InputsRejected):
         raise HTTPException(
             status_code=422,

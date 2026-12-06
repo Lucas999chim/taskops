@@ -45,3 +45,11 @@ class RunNodeDep(Base):
         default=False,
         server_default="0",
     )
+    # The child node's Airflow-style rule, snapshotted with the graph. Old runs
+    # default to all_success, which is the pre-trigger-rule engine behaviour.
+    trigger_rule: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="all_success",
+        server_default="all_success",
+    )

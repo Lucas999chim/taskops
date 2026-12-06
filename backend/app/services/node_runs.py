@@ -24,6 +24,7 @@ from app.models.run_node_dep import RunNodeDep
 from app.services.cascade import TraversalError, plan_clear_nodes
 from app.services.graph import BRANCH_OPERATOR, CONTROL_OPERATORS, operator_map
 from app.services.lifecycle import utcnow
+from app.services.trigger_rules import trigger_rule_of
 
 _READY_SQL = """
 WITH current_attempt AS (
@@ -40,32 +41,50 @@ WITH current_attempt AS (
           OR (newer.attempt_number = a.attempt_number
               AND newer.retry_index > a.retry_index))
     )
+),
+candidate AS (
+  SELECT a.id,
+         a.run_id,
+         a.node_id,
+         count(d.id) FILTER (WHERE p.id IS NOT NULL) AS parent_count,
+         count(d.id) FILTER (WHERE p.id IS NOT NULL AND p.status = 'success')
+           AS success_count,
+         count(d.id) FILTER (WHERE p.id IS NOT NULL AND p.status = 'failed')
+           AS failed_count,
+         count(d.id) FILTER (
+           WHERE p.id IS NOT NULL
+             AND p.status IN ('queued', 'running', 'pending')
+         ) AS open_count,
+         count(d.id) FILTER (
+           WHERE p.id IS NOT NULL
+             AND d.parent_is_branch = true
+             AND p.selected_edge IS DISTINCT FROM d.edge_label
+         ) AS branch_mismatch,
+         coalesce(max(d.trigger_rule), 'all_success') AS trigger_rule
+  FROM current_attempt a
+  JOIN runs r ON r.id = a.run_id
+  LEFT JOIN run_node_deps d
+    ON d.run_id = a.run_id AND d.node_id = a.node_id
+  LEFT JOIN current_attempt p
+    ON p.run_id = a.run_id AND p.node_id = d.parent_node_id
+  WHERE r.status = 'running'
+    AND r.node_mode = true
+    AND a.status = 'queued'
+    AND a.node_id IS NOT NULL
+  GROUP BY a.id, a.run_id, a.node_id
 )
-SELECT a.id
-FROM current_attempt a
-JOIN runs r ON r.id = a.run_id
-WHERE r.status = 'running'
-  AND r.node_mode = true
-  AND a.status = 'queued'
-  AND a.node_id IS NOT NULL
-  AND NOT EXISTS (
-    SELECT 1
-    FROM run_node_deps d
-    WHERE d.run_id = a.run_id
-      AND d.node_id = a.node_id
-      AND EXISTS (
-        SELECT 1
-        FROM current_attempt p
-        WHERE p.run_id = a.run_id
-          AND p.node_id = d.parent_node_id
-          AND (
-            p.status <> 'success'
-            OR (d.parent_is_branch = true
-                AND p.selected_edge IS DISTINCT FROM d.edge_label)
-          )
-      )
+SELECT id
+FROM candidate
+WHERE open_count = 0
+  AND branch_mismatch = 0
+  AND (
+    parent_count = 0
+    OR (trigger_rule = 'all_done')
+    OR (trigger_rule = 'none_failed_min_one_success'
+        AND failed_count = 0 AND success_count >= 1)
+    OR (trigger_rule = 'all_success' AND success_count = parent_count)
   )
-ORDER BY a.id
+ORDER BY id
 """
 
 
@@ -102,7 +121,8 @@ def materialize_run_node_deps(
         key = (child, parent)
         if key in existing:
             continue
-        is_branch = nodes.get(parent) == BRANCH_OPERATOR
+        parent_node = nodes.get(parent, {})
+        is_branch = parent_node.get("operator") == BRANCH_OPERATOR
         label = edge.get("label")
         dep = RunNodeDep(
             run_id=run_id,
@@ -110,6 +130,7 @@ def materialize_run_node_deps(
             parent_node_id=parent,
             edge_label=label if is_branch and label in ("true", "false") else None,
             parent_is_branch=is_branch,
+            trigger_rule=trigger_rule_of(nodes.get(child, {})),
         )
         session.add(dep)
         created.append(dep)
@@ -309,11 +330,12 @@ def run_node_counts(
 
 def _parse_nodes_and_edges(
     definition: object,
-) -> tuple[dict[str, str], list[dict[str, str | None]]]:
-    """Return node id -> operator and well-formed direct edges.
+) -> tuple[dict[str, dict], list[dict[str, str | None]]]:
+    """Return node id -> raw node and well-formed direct edges.
 
     Malformed graphs yield no dependencies; publish-time validation rejects
-    them before a run exists.
+    them before a run exists. Keeping the raw node lets materialization
+    snapshot the child's trigger rule next to each dependency edge.
     """
     if not isinstance(definition, dict):
         return {}, []
@@ -321,15 +343,14 @@ def _parse_nodes_and_edges(
     raw_edges = definition.get("edges")
     if not isinstance(raw_nodes, list) or not isinstance(raw_edges, list):
         return {}, []
-    nodes: dict[str, str] = {}
+    nodes: dict[str, dict] = {}
     for node in raw_nodes:
         if not isinstance(node, dict):
             return {}, []
         node_id = node.get("id")
         if not isinstance(node_id, str) or node_id == "":
             return {}, []
-        operator = node.get("operator")
-        nodes[node_id] = operator if isinstance(operator, str) else ""
+        nodes[node_id] = node
     edges: list[dict[str, str | None]] = []
     for edge in raw_edges:
         if not isinstance(edge, dict):

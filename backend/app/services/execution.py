@@ -67,6 +67,7 @@ from app.services.node_runs import materialize_run_node_deps, materialize_run_no
 from app.services.run_files import remove_run_directory, run_dir_path
 from app.services.timeouts import effective_timeout
 from app.services.run_inputs import open_scope
+from app.services.trigger_rules import cancelled_by_rule, evaluate, trigger_rule_of
 from app.services.operators.binding import AttemptCtx
 from app.services.operators.catalog import expand_sites, run_operator
 from app.services.operators.log_text import (
@@ -183,12 +184,14 @@ def _execute(run_id: int) -> str:
     scan = _Scan(
         pending=list(existing),
         finished=set(),
+        statuses={},
         parents={
             item.node_id: _direct_parents(definition, item.node_id) & in_run
             for item in existing
         },
         noted=set(),
     )
+    failed: dict[str, object] | None = None
     try:
         try:
             with open_scope(run_id, definition, dry_run=dry_run) as scope:
@@ -261,16 +264,34 @@ def _execute(run_id: int) -> str:
                         logger.info("run %s cancelled during node %s", run_id, item.node_id)
                         return RunStatus.CANCELLED.value
                     if outcome.status == "failed":
+                        # Do not fail the whole run yet: an ``all_done`` tail or
+                        # an independent branch may still have work to do. The
+                        # remaining nodes are settled by their trigger rules and
+                        # the run ends failed once nothing can run.
                         _move(item.id, RunStatus.FAILED)
-                        _cancel_ids(later)
+                        scan.statuses[item.node_id] = "failed"
                         logger.info("run %s failed on node %s", run_id, item.node_id)
-                        failed: dict[str, object] = {
-                            "cause": "operator_failed",
-                            "node_id": item.node_id,
-                        }
-                        if dry_run and outcome.message:
-                            failed["reason"] = outcome.message
-                        return _finish(run_id, RunStatus.FAILED, failed)
+                        if failed is None:
+                            failed = {
+                                "cause": "operator_failed",
+                                "node_id": item.node_id,
+                            }
+                            if dry_run and outcome.message:
+                                failed["reason"] = outcome.message
+                        keep = _failure_keep(
+                            definition, [later.node_id for later in scan.pending]
+                        )
+                        for later in list(scan.pending):
+                            if later.node_id in keep:
+                                continue
+                            _cancel_trigger_node(
+                                scan,
+                                later,
+                                dag_id=dag_id,
+                                run_id=run_id,
+                                reason="fail-fast after an upstream failure",
+                            )
+                        continue
                     if not _move(item.id, RunStatus.SUCCESS):
                         released = _unowned_status(
                             run_id, owner, later, node_id=item.node_id, when="during"
@@ -279,11 +300,15 @@ def _execute(run_id: int) -> str:
                             return released
                         _cancel_ids(later)
                         return RunStatus.CANCELLED.value
+                    scan.statuses[item.node_id] = "success"
                     if outcome.selected_edge in {"true", "false"}:
                         decisions[item.node_id] = outcome.selected_edge
                     if outcome.selected_downstream is not None:
                         _store_selected_nodes(item.id, outcome.selected_downstream)
                         decisions[item.node_id] = tuple(outcome.selected_downstream)
+                if failed is not None:
+                    logger.info("run %s finished with a failed node", run_id)
+                    return _finish(run_id, RunStatus.FAILED, failed)
                 logger.info("run %s operators succeeded", run_id)
                 return _finish(run_id, RunStatus.SUCCESS, {})
         except CredentialError:
@@ -307,6 +332,8 @@ def _execute(run_id: int) -> str:
 class _Scan:
     pending: list[_NodeAttempt]
     finished: set[str]
+    # node id -> terminal status ("success" / "failed" / "cancelled")
+    statuses: dict[str, str]
     parents: dict[str, set[str]]
     noted: set[int]
 
@@ -324,12 +351,28 @@ def _pick(
 ) -> _NodeAttempt | None:
     live = reachable_node_ids(definition, decisions)
     for item in list(scan.pending):
-        if not scan.parents[item.node_id] <= scan.finished:
-            continue
         if live is not None and item.node_id not in live:
-            _move(item.id, RunStatus.CANCELLED)
-            scan.pending.remove(item)
-            scan.finished.add(item.node_id)
+            _cancel_trigger_node(scan, item, dag_id=dag_id, run_id=run_id, reason="branch")
+            continue
+        parent_ids = scan.parents[item.node_id]
+        statuses = [
+            scan.statuses[parent]
+            for parent in parent_ids
+            if parent in scan.statuses
+        ]
+        rule = trigger_rule_of(nodes[item.node_id])
+        if cancelled_by_rule(rule, statuses):
+            _cancel_trigger_node(
+                scan,
+                item,
+                dag_id=dag_id,
+                run_id=run_id,
+                reason=f"trigger rule {rule} is not satisfied",
+            )
+            continue
+        if not parent_ids <= scan.finished:
+            continue
+        if evaluate(rule, statuses) != "run":
             continue
         target = target_for(nodes[item.node_id], dry_run=dry_run)
         if target is None:
@@ -351,6 +394,62 @@ def _pick(
                 _never: Never = unreachable
                 raise AssertionError(_never)
     return None
+
+
+def _failure_keep(definition: object, pending: list[str]) -> set[str]:
+    """Pending nodes allowed to continue after an executable failure.
+
+    Only an ``all_done`` tail, its ancestors, and its own continuation still
+    have work to do. Everything else is cancelled, which keeps the historical
+    fail-fast behaviour when no ``all_done`` node exists.
+    """
+    nodes = _node_map(definition)
+    keep: set[str] = {
+        node_id
+        for node_id in pending
+        if trigger_rule_of(nodes.get(node_id, {})) == "all_done"
+    }
+    seeds = set(keep)
+    stack = list(seeds)
+    while stack:
+        node_id = stack.pop()
+        for parent in _direct_parents(definition, node_id):
+            if parent in pending and parent not in keep:
+                keep.add(parent)
+                stack.append(parent)
+    stack = list(seeds)
+    while stack:
+        node_id = stack.pop()
+        for child in direct_downstream(definition, node_id):
+            if child in pending and child not in keep:
+                keep.add(child)
+                stack.append(child)
+    return keep
+
+
+def _cancel_trigger_node(
+    scan: _Scan,
+    item: _NodeAttempt,
+    *,
+    dag_id: int,
+    run_id: int,
+    reason: str,
+) -> None:
+    """Settle one node as cancelled without executing it, and keep walking.
+
+    A cancelled node is terminal for its children, so the next ``_pick`` pass
+    decides them by their own trigger rule. That propagates a branch skip or an
+    unsatisfied rule through the graph without ever waiting for a timeout.
+    """
+    _move(item.id, RunStatus.CANCELLED)
+    append_log(
+        attempt_log_file(dag_id, run_id, item.id),
+        f"cancelled: {reason}",
+        level="INFO",
+    )
+    scan.pending.remove(item)
+    scan.finished.add(item.node_id)
+    scan.statuses[item.node_id] = "cancelled"
 
 
 def _run_node(
