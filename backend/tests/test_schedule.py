@@ -243,6 +243,8 @@ def test_daily_tick_creates_one_formal_scheduled_run(client, monkeypatch):
     assert detail.status_code == 200, detail.text
     body = detail.json()
     assert body["scheduled"] is True
+    assert body["scheduled_for"] == "2026-10-15T09:00:00"
+    assert body["queue_delay_ms"] is None
     assert body["debug"] is False
     assert body["dry_run"] is False
     assert body["triggered_by"] == "scheduler"

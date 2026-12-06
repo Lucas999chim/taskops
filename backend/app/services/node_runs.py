@@ -14,7 +14,7 @@ loop. With ``NODE_LEVEL_CONCURRENCY=0`` the sequential executor is unchanged.
 
 from __future__ import annotations
 
-from sqlalchemy import select, text
+from sqlalchemy import bindparam, select, text
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -226,6 +226,53 @@ def current_attempts_for_run(session: Session, run_id: int) -> dict[str, Attempt
         ):
             best[attempt.node_id or ""] = attempt
     return best
+
+
+def run_node_progress_counts(
+    session: Session,
+    run_ids: list[int],
+) -> dict[int, dict[str, int]]:
+    """Node progress for many runs in one query.
+
+    Only the latest writable attempt per ``(run_id, node_id)`` counts, matching
+    the Node Runs explorer, so retries and Clear generations are not counted
+    twice. Returns an entry only for runs that have node attempts.
+    """
+    if not run_ids:
+        return {}
+    statement = text(
+        """
+        WITH current_attempt AS (
+          SELECT a.run_id, a.node_id, a.status,
+                 row_number() OVER (
+                   PARTITION BY a.run_id, a.node_id
+                   ORDER BY a.attempt_number DESC, a.retry_index DESC, a.id DESC
+                 ) AS rn
+          FROM attempts a
+          WHERE a.read_only = false
+            AND a.node_id IS NOT NULL
+            AND a.run_id IN :run_ids
+        )
+        SELECT run_id,
+               count(*) AS nodes_total,
+               count(*) FILTER (WHERE status = 'success') AS nodes_succeeded,
+               count(*) FILTER (WHERE status = 'failed') AS nodes_failed,
+               count(*) FILTER (WHERE status = 'running') AS nodes_running
+        FROM current_attempt
+        WHERE rn = 1
+        GROUP BY run_id
+        """
+    ).bindparams(bindparam("run_ids", expanding=True))
+    rows = session.execute(statement, {"run_ids": run_ids}).mappings()
+    return {
+        int(row["run_id"]): {
+            "nodes_total": int(row["nodes_total"]),
+            "nodes_succeeded": int(row["nodes_succeeded"]),
+            "nodes_failed": int(row["nodes_failed"]),
+            "nodes_running": int(row["nodes_running"]),
+        }
+        for row in rows
+    }
 
 
 def run_node_counts(

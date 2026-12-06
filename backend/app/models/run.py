@@ -128,6 +128,8 @@ class Run(Base):
     )
     # One key per schedule fire. A second tick for that fire cannot insert again.
     schedule_fire_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Fire time copied from the schedule. Null for manual runs.
+    scheduled_for: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
         server_default=func.now(),

@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { formatDurationMs, formatRelativeTime, parseRunTime } from "@/lib/runDisplay";
+import {
+  formatDurationMs,
+  formatMacauCompact,
+  formatRelativeTime,
+  parseRunTime,
+  queueDelayLabel,
+  timestampTitle,
+} from "@/lib/runDisplay";
 
 describe("formatDurationMs", () => {
   it("uses milliseconds below one second", () => {
@@ -41,5 +48,38 @@ describe("formatRelativeTime", () => {
   it("renders a placeholder for an invalid timestamp", () => {
     expect(formatRelativeTime(null, now)).toBe("—");
     expect(formatRelativeTime("not-a-date", now)).toBe("—");
+  });
+});
+
+describe("formatMacauCompact", () => {
+  it("renders month-day and second-precision Macau time", () => {
+    expect(formatMacauCompact("2026-12-06T02:14:08Z")).toBe("12-06 10:14:08");
+  });
+
+  it("returns a dash for null and invalid values", () => {
+    expect(formatMacauCompact(null)).toBe("—");
+    expect(formatMacauCompact("not-a-date")).toBe("—");
+  });
+});
+
+describe("queueDelayLabel", () => {
+  it("stays hidden at or below five seconds", () => {
+    expect(queueDelayLabel(null)).toBeNull();
+    expect(queueDelayLabel(5000)).toBeNull();
+  });
+
+  it("formats an amber delay above the threshold", () => {
+    expect(queueDelayLabel(5001)).toBe("+5s");
+    expect(queueDelayLabel(42_000)).toBe("+42s");
+    expect(queueDelayLabel(65_000)).toBe("+1m 5s");
+  });
+});
+
+describe("timestampTitle", () => {
+  it("combines the full Macau timestamp with relative time", () => {
+    const now = Date.parse("2026-12-06T02:15:00Z");
+    expect(timestampTitle("2026-12-06T02:14:08Z", now)).toBe(
+      "2026-12-06 10:14:08 Asia/Macau · 52s ago",
+    );
   });
 });
