@@ -31,6 +31,7 @@ from app.services.connection_extra import (
     resolve_ssh_options,
     ssh_extra_note,
 )
+from app.services.operators.identity import hand_to_operator, operator_popen_kwargs
 from app.services.operators.process_group import (
     Budget,
     kept_env,
@@ -192,12 +193,14 @@ def open_ssh_launch(
     known_hosts = directory / "known_hosts"
     key_path: Path | None = None
     askpass: Path | None = None
+    scratch: list[Path] = []
     if private_key is not None:
         key_path = directory / "id_key"
         text = private_key if private_key.endswith("\n") else private_key + "\n"
         key_path.write_text(text, encoding="utf-8")
         os.chmod(key_path, 0o600)
         private_key = None
+        scratch.append(key_path)
     else:
         assert password is not None
         secret_path = directory / "secret"
@@ -210,6 +213,13 @@ def open_ssh_launch(
             encoding="utf-8",
         )
         os.chmod(askpass, 0o700)
+        scratch.extend((secret_path, askpass))
+    # The ssh child may run as the unprivileged operator account, so the
+    # scratch directory and every secret file in it become that account's.
+    # Root still removes the directory afterwards.
+    hand_to_operator(directory)
+    for item in scratch:
+        hand_to_operator(item)
     host_key_mode = "accept-new" if verify_host_key else "no"
     host_key_file = str(known_hosts) if verify_host_key else "/dev/null"
 
@@ -290,6 +300,7 @@ def open_ssh_launch(
             cwd=directory,
             start_new_session=operator_new_session(),
             preexec_fn=rlimit_preexec(budget),
+            **operator_popen_kwargs(),
         )
 
     return SshLaunch(

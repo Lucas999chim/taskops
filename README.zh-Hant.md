@@ -19,15 +19,21 @@ Worker 會執行 `bash`、`sql_execute`、`ssh`、`python`、`timedelta` 與 `br
 
 ## Docker Desktop
 
-安裝 [Docker Desktop](https://www.docker.com/products/docker-desktop/) 之後，在 repo 根目錄執行下列指令。不需要事先閱讀應用程式碼，也不需要複製 `.env`。
+安裝 [Docker Desktop](https://www.docker.com/products/docker-desktop/) 後，請先複製環境變數範例檔、設定本地 admin 的密碼，再於 repo 根目錄啟動整套服務。不需要事先閱讀應用程式碼。
 
 ```bash
+cp .env.example .env
+# 編輯 .env，將 LOCAL_ADMIN_PASSWORD（以及 SECRET_KEY）改為你自己的值。
 docker compose up --build
 ```
 
-使用瀏覽器開啟 [http://127.0.0.1:43123](http://127.0.0.1:43123)。API 位於 [http://127.0.0.1:8765/health](http://127.0.0.1:8765/health)，期望正文為 `{"status":"ok"}`。
+使用瀏覽器開啟 [http://127.0.0.1:43123](http://127.0.0.1:43123)，於 `/login` 以 `LOCAL_ADMIN_USERNAME`（預設為 `admin`）及你設定的密碼登入。當 `LOCAL_ADMIN_PASSWORD` 為空時，compose 會拒絕啟動：全新的資料庫既沒有本地 admin、也沒有啟用 LDAP，將沒有任何可登入的帳號。API 位於 [http://127.0.0.1:8765/health](http://127.0.0.1:8765/health)，期望正文為 `{"status":"ok"}`。
 
 `api` 與 `worker` 共用同一份 `DATABASE_URL`（PostgreSQL 16）與同一個 log 目錄。資料庫存放於 `postgres-data` 命名卷，`credential.key` 存放於 `app-data` 命名卷，attempt log 存放於 `attempt-logs`。當 `CREDENTIAL_KEY` 為空時，api 首次啟動會在資料卷內生成密鑰，worker 共用該密鑰。compose 中沒有 nginx 容器。`docs/nginx.example.conf` 仍然僅為可選範例；compose 不會啟動它。
+
+### 任務算子隔離
+
+`bash`、`python`、`python_branch`、`timedelta` 與 `ssh` 節點會在專用的無特權帳號 `taskrunner`（uid 10001）下執行，而非以 api 或 worker 的身分執行。`OPERATOR_RUN_AS_USER` 指定該帳號，compose 預設為 `taskrunner`。算子子行程取得該帳號的 uid、主要 gid，且不附帶任何補充群組，因此無法讀取由 root 擁有、權限為 `0600` 且以原子方式建立的 `/app/data/credential.key`，也無法讀取 api／worker 的 `/proc/<pid>/environ`（其中包含 `DATABASE_URL`、`SECRET_KEY` 與 `CREDENTIAL_KEY`）。每次執行的工作目錄會先移交給該帳號，子行程才會啟動；掛載的 `PYTHON_SCRIPTS_DIR` 維持唯讀。若在 Docker 以外的本機環境開發，請將 `OPERATOR_RUN_AS_USER` 留空。
 
 ## Production PostgreSQL
 
@@ -45,7 +51,7 @@ docker compose down
 docker compose down -v
 ```
 
-如需變更 port 或密鑰，請將根目錄的 `.env.example` 複製為 `.env` 後修改。`NEXT_PUBLIC_API_BASE_URL` 會在建置前端映像時寫入頁面，修改後需要以 `docker compose up --build` 重新建置。`CORS_ORIGINS` 必須包含你實際開啟的前端位址（預設同時允許 `http://127.0.0.1:43123` 與 `http://localhost:43123`）。
+如需變更 port 或密鑰，請編輯上述步驟建立的 `.env`。`NEXT_PUBLIC_API_BASE_URL` 會在建置前端映像時寫入頁面，修改後需要以 `docker compose up --build` 重新建置。`CORS_ORIGINS` 必須包含你實際開啟的前端位址（預設同時允許 `http://127.0.0.1:43123` 與 `http://localhost:43123`）。
 
 ## Live MySQL and PostgreSQL
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -20,6 +21,11 @@ from pathlib import Path
 from app.config import get_settings
 from app.services.cancel_watch import CancelWatch
 from app.services.logs import append_log, log_message, logged_stdout
+from app.services.operators.identity import (
+    OperatorIdentityError,
+    operator_identity,
+    operator_popen_kwargs,
+)
 from app.services.operators.log_text import failed_message, running_message, started_message
 from app.services.operators.process_group import (
     Budget,
@@ -234,11 +240,17 @@ def run_file(
         running_message(operator, f"script {script.name}"),
         level="INFO",
     )
+    budget = Budget.start(timeout_seconds)
+    try:
+        launch = _operator_script(script, cwd)
+        identity = operator_popen_kwargs()
+    except OperatorIdentityError as exc:
+        append_log(log_path, failed_message(operator, str(exc)), level="ERROR")
+        return OperatorOutcome("failed", str(exc), retryable=False)
     with logged_stdout(log_path) as handle:
-        budget = Budget.start(timeout_seconds)
         try:
             process = subprocess.Popen(
-                [sys.executable, str(script), *args],
+                [sys.executable, str(launch), *args],
                 stdin=subprocess.DEVNULL,
                 stdout=handle,
                 stderr=subprocess.STDOUT,
@@ -246,6 +258,7 @@ def run_file(
                 env=kept_env(extra_env),
                 start_new_session=operator_new_session(),
                 preexec_fn=rlimit_preexec(budget),
+                **identity,
             )
         except OSError:
             append_log(log_path, failed_message(operator, "failed to start"), level="ERROR")
@@ -258,6 +271,90 @@ def run_file(
         operator=operator,
         detail=f"script {script.name}",
     )
+
+
+def _operator_script(script: Path, cwd: str) -> Path:
+    """Return a script path the dropped operator account can read.
+
+    A read-only host mount may be owned by a uid the operator account cannot
+    read. The source stays untouched: the worker copies it into the attempt
+    work directory, which the operator owns.
+
+    The work directory is shared across kept attempts and may already contain
+    files written by the operator. A predictable copy path would let an
+    operator pre-plant a symlink and make root overwrite or chown its target.
+    The copy therefore uses a random name and is created with
+    ``O_CREAT | O_EXCL | O_NOFOLLOW``; the content, mode, and owner are set on
+    that file descriptor only, so no path component is followed.
+    """
+    identity = operator_identity()
+    if identity is None or _readable_by(script, identity.uid, identity.gid):
+        return script
+    try:
+        source_fd = os.open(script, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError as exc:
+        raise OperatorIdentityError(
+            f"cannot read script {script.name}: {exc.strerror}"
+        ) from None
+    try:
+        target, target_fd = _private_script_copy(Path(cwd), script.suffix)
+        try:
+            _copy_fd(source_fd, target_fd)
+            os.fchmod(target_fd, 0o640)
+            if os.geteuid() == 0:
+                os.fchown(target_fd, identity.uid, identity.gid)
+        except OSError as exc:
+            target.unlink(missing_ok=True)
+            raise OperatorIdentityError(
+                f"cannot stage script {script.name}: {exc.strerror}"
+            ) from None
+        finally:
+            os.close(target_fd)
+    finally:
+        os.close(source_fd)
+    return target
+
+
+def _private_script_copy(cwd: Path, suffix: str) -> tuple[Path, int]:
+    """Create a new private file in ``cwd`` without following any symlink."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+    for _ in range(16):
+        target = cwd / f"taskops-{secrets.token_hex(16)}{suffix or '.py'}"
+        try:
+            return target, os.open(target, flags, 0o600)
+        except FileExistsError:
+            continue
+    raise OperatorIdentityError("cannot create a private script copy")
+
+
+def _copy_fd(source: int, target: int) -> None:
+    while True:
+        chunk = os.read(source, 65536)
+        if not chunk:
+            return
+        view = memoryview(chunk)
+        while view:
+            written = os.write(target, view)
+            view = view[written:]
+
+
+def _readable_by(path: Path, uid: int, gid: int) -> bool:
+    """Approximate the dropped account's read access to ``path``."""
+    for candidate in (path, *path.parents):
+        try:
+            info = candidate.stat()
+        except OSError:
+            return False
+        if info.st_uid == uid:
+            permissions = (info.st_mode >> 6) & 0o7
+        elif info.st_gid == gid:
+            permissions = (info.st_mode >> 3) & 0o7
+        else:
+            permissions = info.st_mode & 0o7
+        needed = 0o4 if candidate == path else 0o1
+        if permissions & needed != needed:
+            return False
+    return True
 
 
 def merged_env(config: dict, injected: dict[str, str]) -> dict[str, str] | None:

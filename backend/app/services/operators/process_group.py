@@ -22,6 +22,7 @@ from typing import Never
 from app.config import get_settings
 from app.services.cancel_watch import CancelWatch, kill_process_group
 from app.services.logs import append_log
+from app.services.operators.identity import operator_env_overrides
 from app.services.operators.log_text import cancelled_message, exited_message, failed_message
 from app.services.operators.types import OperatorOutcome
 
@@ -87,6 +88,9 @@ ProcessEnd = Exited | Stopped
 
 def kept_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     env = {key: os.environ[key] for key in KEPT_ENV if key in os.environ}
+    # Root's HOME is not readable by a dropped operator account. Point the
+    # child at its own home and name before an operator overrides them.
+    env.update(operator_env_overrides())
     if extra:
         env.update(extra)
     return env

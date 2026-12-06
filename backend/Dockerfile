@@ -9,6 +9,12 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends bash openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
+# Unprivileged account for task-node subprocesses. It cannot read the
+# root-owned credential.key or the api/worker /proc/<pid>/environ.
+RUN groupadd --system --gid 10001 taskrunner \
+    && useradd --system --uid 10001 --gid taskrunner \
+        --home-dir /home/taskrunner --create-home --shell /usr/sbin/nologin taskrunner
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
