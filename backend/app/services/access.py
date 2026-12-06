@@ -1,0 +1,393 @@
+"""Centralised task authorization.
+
+Every protected route funnels through this module:
+
+* ``visible_dag_ids`` is the one source of truth for task visibility, used by
+  task lists, run lists, node runs, and logs;
+* ``require_task_perm`` loads the task and checks one atomic permission, which
+  closes IDOR holes where a stale list filter let a detail endpoint through;
+* the five anti-bug rules from the product spec are encoded here: global admin
+  precedence, task ACL over folder ACL, deny over allow, real-time PostgreSQL
+  lookups, and explicit delete protection helpers.
+
+Nothing is cached in a token or a session row.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import Literal
+
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
+from app.models.access import (
+    FolderAcl,
+    RbacRole,
+    TaskAcl,
+    TeamMember,
+)
+from app.models.dag import Dag
+from app.models.role_mapping import RoleMapping
+from app.services.rbac import Actor, choose_role
+
+Permission = Literal[
+    "task.view",
+    "task.trigger",
+    "task.cancel",
+    "task.clear",
+    "task.edit",
+    "task.publish",
+    "task.delete",
+    "task.manage_access",
+]
+
+ATOMIC_PERMISSIONS: tuple[Permission, ...] = (
+    "task.view",
+    "task.trigger",
+    "task.cancel",
+    "task.clear",
+    "task.edit",
+    "task.publish",
+    "task.delete",
+    "task.manage_access",
+)
+ALL_PERMISSIONS: frozenset[str] = frozenset(ATOMIC_PERMISSIONS)
+
+ViewerPermissions: frozenset[str] = frozenset({"task.view"})
+RunnerPermissions: frozenset[str] = frozenset({"task.view", "task.trigger"})
+OperatorPermissions: frozenset[str] = frozenset(
+    {"task.view", "task.trigger", "task.cancel", "task.clear"}
+)
+EditorPermissions: frozenset[str] = frozenset(
+    {
+        "task.view",
+        "task.trigger",
+        "task.cancel",
+        "task.clear",
+        "task.edit",
+        "task.publish",
+    }
+)
+
+# Four protected system roles. Their permission sets never change.
+SYSTEM_ROLES: dict[str, frozenset[str]] = {
+    "Viewer": ViewerPermissions,
+    "Runner": RunnerPermissions,
+    "Operator": OperatorPermissions,
+    "Editor": EditorPermissions,
+}
+SYSTEM_ROLE_ORDER = ("Viewer", "Runner", "Operator", "Editor")
+
+SubjectType = Literal["user", "team"]
+Effect = Literal["allow", "deny"]
+
+
+class AccessDenied(Exception):
+    """A route-level authorization failure with a safe response body."""
+
+    def __init__(self, status_code: int, detail: str) -> None:
+        self.status_code = status_code
+        self.detail = detail
+        super().__init__(detail)
+
+
+class AccessInputError(Exception):
+    """A malformed ACL/role payload."""
+
+    def __init__(self, detail: str) -> None:
+        self.detail = detail
+        super().__init__(detail)
+
+
+def role_name(actor: Actor) -> str:
+    return "admin" if is_global_admin(actor) else "user"
+
+
+def is_global_admin(actor: Actor) -> bool:
+    return bool(getattr(actor, "is_global_admin", False)) or actor.role == "admin"
+
+
+def is_service_account(actor: Actor) -> bool:
+    return actor.service_account_id is not None
+
+
+def ensure_system_roles(session: Session) -> None:
+    """Seed or repair the four protected roles. Idempotent."""
+    existing = {
+        row.name: row
+        for row in session.scalars(
+            select(RbacRole).where(RbacRole.name.in_(SYSTEM_ROLE_ORDER))
+        ).all()
+    }
+    changed = False
+    for name in SYSTEM_ROLE_ORDER:
+        wanted = sorted(SYSTEM_ROLES[name])
+        row = existing.get(name)
+        if row is None:
+            session.add(RbacRole(name=name, permissions=wanted, is_system=True))
+            changed = True
+        elif not row.is_system or list(row.permissions or []) != wanted:
+            row.is_system = True
+            row.permissions = wanted
+            changed = True
+    if changed:
+        session.flush()
+
+
+def bootstrap_rbac() -> None:
+    """Create the four protected roles once per database."""
+    from app.database import get_session_factory
+
+    session = get_session_factory()()
+    try:
+        ensure_system_roles(session)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+def roles_by_id(session: Session) -> dict[int, RbacRole]:
+    return {row.id: row for row in session.scalars(select(RbacRole)).all()}
+
+
+def role_permission_set(role: RbacRole) -> frozenset[str]:
+    return frozenset(
+        perm for perm in (role.permissions or []) if perm in ALL_PERMISSIONS
+    )
+
+
+def system_role(session: Session, name: str) -> RbacRole:
+    ensure_system_roles(session)
+    row = session.scalar(select(RbacRole).where(RbacRole.name == name))
+    if row is None:  # pragma: no cover - ensure_system_roles guarantees it
+        raise AccessInputError(f"system role {name} is missing")
+    return row
+
+
+def subject_team_ids(session: Session, username: str) -> list[int]:
+    return [
+        int(team_id)
+        for team_id in session.scalars(
+            select(TeamMember.team_id).where(TeamMember.username == username)
+        ).all()
+    ]
+
+
+def _subject_conditions(model, username: str, team_ids: Iterable[int]):
+    team_values = [str(team_id) for team_id in team_ids]
+    clauses = [
+        (model.subject_type == "user") & (model.subject_id == username),
+    ]
+    if team_values:
+        clauses.append(
+            (model.subject_type == "team") & (model.subject_id.in_(team_values))
+        )
+    return clauses
+
+
+def _matching_entries(
+    session: Session,
+    model,
+    key_column,
+    key_value: int,
+    username: str,
+    team_ids: list[int],
+) -> list:
+    return list(
+        session.scalars(
+            select(model).where(
+                key_column == key_value,
+                or_(*_subject_conditions(model, username, team_ids)),
+            )
+        ).all()
+    )
+
+
+def _permissions_from_entries(
+    session: Session, entries: list, role_cache: dict[int, RbacRole]
+) -> frozenset[str]:
+    granted: set[str] = set()
+    denied: set[str] = set()
+    for entry in entries:
+        role = role_cache.get(entry.role_id)
+        if role is None:
+            continue
+        permissions = role_permission_set(role)
+        if str(entry.effect).lower() == "deny":
+            denied.update(permissions)
+        else:
+            granted.update(permissions)
+    # Rule 1: inside one layer, allow is a union and deny wins.
+    return frozenset(granted - denied)
+
+
+def task_permissions(
+    session: Session, actor: Actor, dag: Dag
+) -> frozenset[str]:
+    """Effective atomic permissions for one task, computed live."""
+    if is_global_admin(actor):
+        return ALL_PERMISSIONS
+    if is_service_account(actor):
+        from app.services.service_accounts import granted_published_task
+
+        if actor.service_account_id is not None and granted_published_task(
+            session, actor.service_account_id, dag.id
+        ):
+            return frozenset({"task.view", "task.trigger"})
+        return frozenset()
+    if not actor.username:
+        return frozenset()
+
+    team_ids = subject_team_ids(session, actor.username)
+    cache = roles_by_id(session)
+    # Rule 1: a matching task ACL replaces folder inheritance entirely.
+    task_entries = _matching_entries(
+        session, TaskAcl, TaskAcl.dag_id, dag.id, actor.username, team_ids
+    )
+    if task_entries:
+        return _permissions_from_entries(session, task_entries, cache)
+    if dag.folder_id is not None:
+        folder_entries = _matching_entries(
+            session,
+            FolderAcl,
+            FolderAcl.folder_id,
+            dag.folder_id,
+            actor.username,
+            team_ids,
+        )
+        if folder_entries:
+            return _permissions_from_entries(session, folder_entries, cache)
+    return frozenset()
+
+
+def visible_dag_ids(session: Session, actor: Actor) -> set[int]:
+    """Every task id this actor may at least view."""
+    if is_global_admin(actor):
+        return set(session.scalars(select(Dag.id)).all())
+    if is_service_account(actor):
+        from app.models.service_account import ServiceAccountGrant
+
+        if actor.service_account_id is None:
+            return set()
+        return set(
+            session.scalars(
+                select(ServiceAccountGrant.dag_id).where(
+                    ServiceAccountGrant.service_account_id == actor.service_account_id
+                )
+            ).all()
+        )
+    if not actor.username:
+        return set()
+
+    team_ids = subject_team_ids(session, actor.username)
+    task_ids = set(
+        session.scalars(
+            select(TaskAcl.dag_id).where(
+                or_(*_subject_conditions(TaskAcl, actor.username, team_ids))
+            )
+        ).all()
+    )
+    folder_ids = set(
+        session.scalars(
+            select(FolderAcl.folder_id).where(
+                or_(*_subject_conditions(FolderAcl, actor.username, team_ids))
+            )
+        ).all()
+    )
+    candidates = session.scalars(
+        select(Dag).where(
+            or_(Dag.id.in_(task_ids), Dag.folder_id.in_(folder_ids))
+            if folder_ids
+            else Dag.id.in_(task_ids)
+        )
+    ).all()
+    return {
+        dag.id
+        for dag in candidates
+        if "task.view" in task_permissions(session, actor, dag)
+    }
+
+
+def require_task_perm(
+    session: Session, actor: Actor, dag_id: int, permission: Permission
+) -> tuple[Dag, frozenset[str]]:
+    """Load one task and require an atomic permission or raise AccessDenied."""
+    dag = session.get(Dag, dag_id)
+    if dag is None:
+        raise AccessDenied(404, "dag not found")
+    permissions = task_permissions(session, actor, dag)
+    if permission not in permissions:
+        raise AccessDenied(403, "forbidden")
+    return dag, permissions
+
+
+def readable_dag(session: Session, actor: Actor, dag_id: int) -> tuple[Dag, frozenset[str]]:
+    return require_task_perm(session, actor, dag_id, "task.view")
+
+
+def can_manage_team_members(session: Session, actor: Actor, team_id: int) -> bool:
+    """Global admin, or a team admin of exactly this team."""
+    if is_global_admin(actor):
+        return True
+    if not actor.username:
+        return False
+    return (
+        session.scalar(
+            select(TeamMember.id).where(
+                TeamMember.team_id == team_id,
+                TeamMember.username == actor.username,
+                TeamMember.is_team_admin.is_(True),
+            )
+        )
+        is not None
+    )
+
+
+def team_admin_team_ids(session: Session, actor: Actor) -> list[int]:
+    if not actor.username or is_service_account(actor):
+        return []
+    return [
+        int(team_id)
+        for team_id in session.scalars(
+            select(TeamMember.team_id).where(
+                TeamMember.username == actor.username,
+                TeamMember.is_team_admin.is_(True),
+            )
+        ).all()
+    ]
+
+
+def provisioned_username(session: Session, username: str) -> bool:
+    """True when an LDAP username was pre-added before its first login."""
+    if session.scalar(
+        select(TeamMember.id).where(TeamMember.username == username).limit(1)
+    ) is not None:
+        return True
+    if session.scalar(
+        select(TaskAcl.id).where(
+            TaskAcl.subject_type == "user", TaskAcl.subject_id == username
+        ).limit(1)
+    ) is not None:
+        return True
+    return (
+        session.scalar(
+            select(FolderAcl.id).where(
+                FolderAcl.subject_type == "user",
+                FolderAcl.subject_id == username,
+            ).limit(1)
+        )
+        is not None
+    )
+
+
+def ldap_global_admin(session: Session, groups: Iterable[str]) -> bool:
+    """Recompute the mapped role from the current role mappings."""
+    mapped = {
+        item.ldap_group: item.role.value if hasattr(item.role, "value") else str(item.role)
+        for item in session.scalars(select(RoleMapping)).all()
+    }
+    return choose_role(list(groups), mapped) == "admin"

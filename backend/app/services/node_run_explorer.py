@@ -131,9 +131,11 @@ def list_node_runs(
     filters: NodeRunFilters,
     actor: Actor,
     page: PageParams,
+    *,
+    visible_dags: set[int] | None = None,
 ) -> dict:
     """One page of latest attempt rows, newest first."""
-    where, params = _where(filters, actor)
+    where, params = _where(filters, actor, visible_dags)
     rows = session.execute(
         text(
             _BASE
@@ -154,9 +156,10 @@ def matching_node_targets(
     actor: Actor,
     *,
     limit: int,
+    visible_dags: set[int] | None = None,
 ) -> tuple[list[dict], int]:
     """Select-all support: matching targets plus whether the cap truncated."""
-    where, params = _where(filters, actor)
+    where, params = _where(filters, actor, visible_dags)
     rows = list(
         session.execute(
             text(
@@ -180,10 +183,18 @@ def _count(session: Session, where: str, params: dict) -> int:
     return int(session.execute(text(statement), params).scalar_one())
 
 
-def _where(filters: NodeRunFilters, actor: Actor) -> tuple[str, dict]:
+def _where(
+    filters: NodeRunFilters, actor: Actor, visible_dags: set[int] | None = None
+) -> tuple[str, dict]:
     clauses = [_KIND_WHERE[filters.kind]]
     params: dict[str, object] = {}
-    if not sees_all_runs(actor.role):
+    if visible_dags is not None:
+        if not visible_dags:
+            clauses.append("1 = 0")
+        else:
+            clauses.append("r.dag_id = ANY(:visible_dags)")
+            params["visible_dags"] = sorted(visible_dags)
+    elif not sees_all_runs(actor.role):
         if filters.kind == "formal":
             clauses.append("(r.triggered_by = :username OR r.scheduled = true)")
         else:

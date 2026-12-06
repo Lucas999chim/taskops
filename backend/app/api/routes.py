@@ -59,6 +59,15 @@ from app.errors import (
     TryNodeNotOperator,
 )
 from app.models.attempt import Attempt
+from app.models.access import (
+    FolderAcl,
+    LocalUser,
+    RbacRole,
+    TaskAcl,
+    TaskFolder,
+    Team,
+    TeamMember,
+)
 from app.models.audit import Audit
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
@@ -91,13 +100,40 @@ from app.schemas import (
     AuditPurgeCreate,
     LoginWhitelistCreate,
     RoleMappingCreate,
+    AclWrite,
+    FolderCreate,
+    FolderUpdate,
+    LocalUserCreate,
+    LocalUserUpdate,
+    RoleCreate,
+    RoleUpdate,
     ScheduleWrite,
+    TeamCreate,
+    TeamMemberCreate,
+    TeamMemberUpdate,
+    TeamUpdate,
     TriggerCreate,
     PythonSyntaxHint,
     PythonSyntaxIn,
     PythonSyntaxOut,
 )
 from app.services.audit_log import append_audit
+from app.services.access import (
+    ALL_PERMISSIONS,
+    ATOMIC_PERMISSIONS,
+    SYSTEM_ROLES,
+    AccessInputError,
+    can_manage_team_members,
+    ensure_system_roles,
+    is_global_admin,
+    is_service_account,
+    require_task_perm,
+    role_permission_set,
+    system_role,
+    task_permissions,
+    team_admin_team_ids,
+    visible_dag_ids,
+)
 from app.services.audit_purge import delete_audit_rows
 from app.services.clear import clear_run
 from app.services.connection_gate import connection_waits
@@ -126,6 +162,7 @@ from app.services.design_lock import LeaseKey, holding
 from app.services.design_lock import claim as claim_lease
 from app.services.design_lock import release as release_lease
 from app.services.lifecycle import as_status, load_attempts, transition_run
+from app.services.passwords import hash_password
 from app.services.logs import attempt_log_file, read_log_slice
 from app.services.operators.python import check_python_syntax
 from app.services.secrets import encrypt_secret
@@ -180,21 +217,46 @@ LEASE_HEADER = "X-Design-Lease"
 
 @router.post("/dags", status_code=201)
 def create_dag(body: DagCreate, request: Request, session: Session = Depends(get_db)) -> dict:
-    require(request, "write_tasks")
+    actor = current_actor(request)
+    if is_service_account(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    if body.folder_id is not None and session.get(TaskFolder, body.folder_id) is None:
+        raise HTTPException(status_code=404, detail="folder not found")
     dag = Dag(
         name=body.name,
         description=body.description,
         concurrency=body.concurrency,
         pass_output_to_downstream=body.pass_output_to_downstream,
+        folder_id=body.folder_id,
     )
     session.add(dag)
     try:
         session.flush()
+        # The creator owns the new task. Without this grant a non-admin could
+        # create a task and immediately lose sight of it under default deny.
+        if not is_global_admin(actor):
+            editor = system_role(session, "Editor")
+            session.add(
+                TaskAcl(
+                    dag_id=dag.id,
+                    subject_type="user",
+                    subject_id=actor.username,
+                    role_id=editor.id,
+                    effect="allow",
+                )
+            )
+            session.flush()
         payload = {
             "id": dag.id,
             "name": dag.name,
             "concurrency": dag.concurrency,
             "pass_output_to_downstream": dag.pass_output_to_downstream,
+            "folder_id": dag.folder_id,
+            "permissions": sorted(
+                ALL_PERMISSIONS
+                if is_global_admin(actor)
+                else role_permission_set(editor)
+            ),
         }
         # FastAPI sends the response before it closes the ``get_db`` dependency,
         # so a flush alone would let the client request the new DAG (for example
@@ -210,20 +272,27 @@ def create_dag(body: DagCreate, request: Request, session: Session = Depends(get
 
 @router.get("/dags")
 def list_dags(request: Request, session: Session = Depends(get_db)) -> list[dict]:
-    actor = require(request, "read_tasks")
-    dags = session.scalars(select(Dag).order_by(Dag.id.asc())).all()
+    actor = current_actor(request)
+    if is_service_account(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    visible = visible_dag_ids(session, actor)
+    if not visible:
+        return []
+    dags = session.scalars(
+        select(Dag).where(Dag.id.in_(visible)).order_by(Dag.id.asc())
+    ).all()
     published_ids = _published_ids(session)
-    if not sees_unpublished(actor.role):
-        dags = [dag for dag in dags if dag.id in published_ids]
-    owner = None if sees_all_runs(actor.role) else actor.username
-    pairs = _with_latest_runs(session, dags, owner)
+    pairs = _with_latest_runs(session, dags, None)
     versions = _version_numbers(session, [run for _, run in pairs if run is not None])
+    folders = {row.id: row.name for row in session.scalars(select(TaskFolder)).all()}
     return [
         _dag_body(
             dag,
             latest,
             published=dag.id in published_ids,
             version=versions[latest.dag_version_id] if latest is not None else None,
+            permissions=task_permissions(session, actor, dag),
+            folder_name=folders.get(dag.folder_id) if dag.folder_id else None,
         )
         for dag, latest in pairs
     ]
@@ -231,34 +300,39 @@ def list_dags(request: Request, session: Session = Depends(get_db)) -> list[dict
 
 @router.get("/dags/{dag_id}")
 def get_dag(dag_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
-    actor = require(request, "read_tasks")
-    dag = session.get(Dag, dag_id)
-    if dag is None:
-        raise HTTPException(status_code=404, detail="dag not found")
-    forbid_unpublished(actor, _is_published(session, dag_id))
-    owner = None if sees_all_runs(actor.role) else actor.username
+    actor = current_actor(request)
+    dag, permissions = require_task_perm(session, actor, dag_id, "task.view")
+    folder_name = None
+    if dag.folder_id is not None:
+        folder = session.get(TaskFolder, dag.folder_id)
+        folder_name = folder.name if folder is not None else None
     return _one_dag_body(
         session,
         dag,
-        _latest_run(session, dag_id, owner),
+        _latest_run(session, dag_id, None),
         published=_is_published(session, dag_id),
+        permissions=permissions,
+        folder_name=folder_name,
     )
 
 
 @router.get("/dags/{dag_id}/schedule")
 def get_dag_schedule(dag_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
-    actor = require(request, "read_tasks")
-    dag = session.get(Dag, dag_id)
-    if dag is None:
-        raise HTTPException(status_code=404, detail="dag not found")
+    actor = current_actor(request)
+    dag, _permissions = require_task_perm(session, actor, dag_id, "task.view")
     published = _is_published(session, dag_id)
-    forbid_unpublished(actor, published)
     return read_schedule(session, dag, published=published)
 
 
 @router.put("/dags/{dag_id}/schedule")
-def put_dag_schedule(dag_id: int, body: ScheduleWrite, request: Request) -> dict:
-    actor = require(request, "write_tasks")
+def put_dag_schedule(
+    dag_id: int,
+    body: ScheduleWrite,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = current_actor(request)
+    require_task_perm(session, actor, dag_id, "task.edit")
     try:
         return save_schedule(
             dag_id=dag_id,
@@ -285,11 +359,8 @@ def validate_dag_schedule(
     session: Session = Depends(get_db),
 ) -> dict:
     """Check cron, daily time, and timezone without saving."""
-    actor = require(request, "read_tasks")
-    dag = session.get(Dag, dag_id)
-    if dag is None:
-        raise HTTPException(status_code=404, detail="dag not found")
-    forbid_unpublished(actor, _is_published(session, dag_id))
+    actor = current_actor(request)
+    require_task_perm(session, actor, dag_id, "task.view")
     try:
         return preview_schedule(
             enabled=body.enabled,
@@ -307,7 +378,7 @@ def validate_dag_schedule(
 @router.post("/scheduler/tick")
 def scheduler_tick(request: Request) -> dict:
     """Queue formal runs that are due. A repeated call does not duplicate a fire."""
-    require(request, "write_tasks")
+    require(request, "manage_roles")
     return tick_schedules()
 
 
@@ -327,10 +398,8 @@ def update_dag(
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    actor = require(request, "write_tasks")
-    dag = session.get(Dag, dag_id)
-    if dag is None:
-        raise HTTPException(status_code=404, detail="dag not found")
+    actor = current_actor(request)
+    dag, permissions = require_task_perm(session, actor, dag_id, "task.edit")
     if "name" in body.model_fields_set:
         if body.name is None:
             raise HTTPException(status_code=422, detail="name is required")
@@ -338,16 +407,20 @@ def update_dag(
     if "description" in body.model_fields_set:
         dag.description = body.description
     dag.concurrency = body.concurrency
+    if "folder_id" in body.model_fields_set:
+        if body.folder_id is not None and session.get(TaskFolder, body.folder_id) is None:
+            raise HTTPException(status_code=404, detail="folder not found")
+        dag.folder_id = body.folder_id
     try:
         session.flush()
     except IntegrityError:
         raise HTTPException(status_code=409, detail="dag name already exists") from None
-    owner = None if sees_all_runs(actor.role) else actor.username
     return _one_dag_body(
         session,
         dag,
-        _latest_run(session, dag_id, owner),
+        _latest_run(session, dag_id, None),
         published=_is_published(session, dag_id),
+        permissions=permissions,
     )
 
 
@@ -359,7 +432,8 @@ def list_dag_runs(
     page: PageParams = Depends(get_page_params),
 ) -> dict:
     """Formal run history for one task, newest id first."""
-    actor = require(request, "read_runs")
+    actor = current_actor(request)
+    require_task_perm(session, actor, dag_id, "task.view")
     return _dag_runs(dag_id, actor, session, page, debug=False)
 
 
@@ -371,7 +445,8 @@ def list_dag_debug_runs(
     page: PageParams = Depends(get_page_params),
 ) -> dict:
     """Debug and try-run history for one task, newest id first."""
-    actor = require(request, "read_runs")
+    actor = current_actor(request)
+    require_task_perm(session, actor, dag_id, "task.view")
     return _dag_runs(dag_id, actor, session, page, debug=True)
 
 
@@ -383,7 +458,8 @@ def list_dag_dry_runs(
     page: PageParams = Depends(get_page_params),
 ) -> dict:
     """Dry-run history for one task, newest id first."""
-    actor = require(request, "read_runs")
+    actor = current_actor(request)
+    require_task_perm(session, actor, dag_id, "task.view")
     return _dag_runs(dag_id, actor, session, page, debug=False, dry_run=True)
 
 
@@ -402,10 +478,7 @@ def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(
     if actor.service_account_id is not None:
         _require_service_task(session, actor, dag_id)
     else:
-        require_any(request, "write_tasks", "trigger")
-        dag = session.get(Dag, dag_id)
-        if dag is None:
-            raise HTTPException(status_code=404, detail="dag not found")
+        require_task_perm(session, actor, dag_id, "task.view")
     rows = session.scalars(
         select(DagVersion)
         .where(
@@ -421,10 +494,8 @@ def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(
 
 @router.get("/dags/{dag_id}/draft")
 def get_dag_draft(dag_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
-    require(request, "write_tasks")
-    dag = session.get(Dag, dag_id)
-    if dag is None:
-        raise HTTPException(status_code=404, detail="dag not found")
+    actor = current_actor(request)
+    dag, _permissions = require_task_perm(session, actor, dag_id, "task.edit")
     return {
         "definition": sanitize_definition_html(dag.draft_definition),
         "workdir_root": str(get_settings().operator_workdir_path()),
@@ -432,9 +503,10 @@ def get_dag_draft(dag_id: int, request: Request, session: Session = Depends(get_
 
 
 @router.post("/dags/{dag_id}/design-lock")
-def claim_design_lock(dag_id: int, request: Request) -> dict:
+def claim_design_lock(dag_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
     """Acquire, renew, or watch the Design lease. Holder heartbeat and spectator poll."""
-    actor = require(request, "write_tasks")
+    actor = current_actor(request)
+    require_task_perm(session, actor, dag_id, "task.edit")
     try:
         result = claim_lease(dag_id, _required_lease_key(request), actor.username)
     except DagNotFound:
@@ -443,9 +515,10 @@ def claim_design_lock(dag_id: int, request: Request) -> dict:
 
 
 @router.delete("/dags/{dag_id}/design-lock", status_code=204)
-def release_design_lock(dag_id: int, request: Request) -> None:
+def release_design_lock(dag_id: int, request: Request, session: Session = Depends(get_db)) -> None:
     """Free the lease when this tab holds it. Otherwise a no-op."""
-    require(request, "write_tasks")
+    actor = current_actor(request)
+    require_task_perm(session, actor, dag_id, "task.edit")
     try:
         release_lease(dag_id, _required_lease_key(request))
     except DagNotFound:
@@ -455,8 +528,8 @@ def release_design_lock(dag_id: int, request: Request) -> None:
 @router.put("/dags/{dag_id}/draft")
 def put_dag_draft(dag_id: int, body: DraftWrite, request: Request) -> dict:
     """Store the canvas without publishing a version."""
-    actor = require(request, "write_tasks")
-    with _design_guard(dag_id, request, actor.username, "save") as session:
+    actor = current_actor(request)
+    with _design_guard(dag_id, request, actor.username, "save", permission="task.edit") as session:
         dag = session.get(Dag, dag_id)
         assert dag is not None
         dag.draft_definition = sanitize_definition_html(body.definition)
@@ -466,8 +539,8 @@ def put_dag_draft(dag_id: int, body: DraftWrite, request: Request) -> dict:
 
 @router.post("/dags/{dag_id}/versions", status_code=201)
 def create_dag_version(dag_id: int, body: DagVersionCreate, request: Request) -> dict:
-    actor = require(request, "write_tasks")
-    with _design_guard(dag_id, request, actor.username, "publish") as session:
+    actor = current_actor(request)
+    with _design_guard(dag_id, request, actor.username, "publish", permission="task.publish") as session:
         if is_empty_graph(body.definition):
             raise HTTPException(status_code=400, detail="empty graph cannot be published")
         name_problem = display_name_error(body.definition)
@@ -488,9 +561,11 @@ def create_dag_version(dag_id: int, body: DagVersionCreate, request: Request) ->
 
 @router.post("/dags/{dag_id}/versions/{version_id}/archive")
 def archive_dag_version(dag_id: int, version_id: int, request: Request) -> dict:
-    actor = require(request, "write_tasks")
+    actor = current_actor(request)
     try:
-        with _design_guard(dag_id, request, actor.username, "archive") as session:
+        with _design_guard(
+            dag_id, request, actor.username, "archive", permission="task.publish"
+        ) as session:
             version = archive_version(session, dag_id, version_id)
             return version_payload(version)
     except DagVersionNotFound:
@@ -527,10 +602,13 @@ def _design_guard(
     request: Request,
     username: str,
     action: GuardedAction,
+    *,
+    permission: str = "task.edit",
 ) -> Iterator[Session]:
     key = _lease_key(request)
     try:
         with holding(dag_id, key, username, action) as session:
+            require_task_perm(session, current_actor(request), dag_id, permission)
             yield session
     except DagNotFound:
         raise HTTPException(status_code=404, detail="dag not found") from None
@@ -574,7 +652,7 @@ def get_input_schema(
             raise HTTPException(status_code=400, detail="dag_version_id is required")
         _require_service_task(session, actor, dag_id)
     else:
-        require(request, "read_tasks")
+        require_task_perm(session, actor, dag_id, "task.view")
     try:
         version = resolve_run_version(
             session,
@@ -612,7 +690,8 @@ def get_input_schema(
 
 @router.post("/dags/{dag_id}/debug", status_code=201)
 def debug_dag_route(dag_id: int, request: Request, body: DebugCreate | None = None) -> dict:
-    actor = require(request, "write_tasks")
+    actor = current_actor(request)
+    require_task_perm_new_session(dag_id, actor, "task.edit")
     payload = body or DebugCreate()
     try:
         return debug_dag(
@@ -629,7 +708,8 @@ def debug_dag_route(dag_id: int, request: Request, body: DebugCreate | None = No
 
 @router.post("/dags/{dag_id}/dry-run", status_code=201)
 def dry_run_route(dag_id: int, request: Request, body: DryRunCreate | None = None) -> dict:
-    actor = require(request, "write_tasks")
+    actor = current_actor(request)
+    require_task_perm_new_session(dag_id, actor, "task.edit")
     payload = body or DryRunCreate()
     try:
         return dry_run_dag(
@@ -646,7 +726,8 @@ def dry_run_route(dag_id: int, request: Request, body: DryRunCreate | None = Non
 
 @router.post("/dags/{dag_id}/try-run", status_code=201)
 def try_run_route(dag_id: int, body: TryRunCreate, request: Request) -> dict:
-    actor = require(request, "write_tasks")
+    actor = current_actor(request)
+    require_task_perm_new_session(dag_id, actor, "task.edit")
     try:
         return try_run_node(
             dag_id=dag_id,
@@ -681,8 +762,8 @@ def trigger_dag_route(
         _require_service_task(session, actor, dag_id)
         # The request session must not hold a read lock across the trigger write.
         session.rollback()
-    elif not can(actor.role, "trigger"):
-        raise HTTPException(status_code=403, detail="forbidden")
+    else:
+        require_task_perm(session, actor, dag_id, "task.trigger")
     try:
         return trigger_dag(
             dag_id=dag_id,
@@ -1137,7 +1218,13 @@ def list_runs(
     ``dag_id``, ``status``, ``trigger`` (scheduled or manual), and an inclusive
     ``started_from`` / ``started_to`` range on ``coalesce(started_at, created_at)``.
     """
-    actor = require(request, "read_runs")
+    actor = current_actor(request)
+    if actor.service_account_id is not None:
+        raise HTTPException(status_code=403, detail="forbidden")
+    require(request, "read_runs")
+    if dag_id is not None and not is_global_admin(actor):
+        if dag_id not in visible_dag_ids(session, actor):
+            raise HTTPException(status_code=403, detail="forbidden")
     query = (
         select(Run, Dag.name, DagVersion.version)
         .join(Dag, Dag.id == Run.dag_id)
@@ -1164,7 +1251,7 @@ def list_runs(
         query = query.where(started_expr >= naive_utc(started_from))
     if started_to is not None:
         query = query.where(started_expr <= naive_utc(started_to))
-    query = _visible_runs(query, actor.role, actor.username, kind)
+    query = _visible_runs(query, actor, session, kind)
     ordered = query.order_by(Run.id.desc())
     total = count_rows(session, ordered)
     rows = session.execute(ordered.limit(page.limit).offset(page.offset)).all()
@@ -1202,7 +1289,16 @@ def list_node_runs(
     filter is exact. ``started_at`` / ``finished_at`` come from the attempt log
     and fall back to the attempt's created time.
     """
-    actor = require(request, "read_runs")
+    actor = current_actor(request)
+    if actor.service_account_id is not None:
+        raise HTTPException(status_code=403, detail="forbidden")
+    require(request, "read_runs")
+    if (
+        dag_id is not None
+        and not is_global_admin(actor)
+        and dag_id not in visible_dag_ids(session, actor)
+    ):
+        raise HTTPException(status_code=403, detail="forbidden")
     try:
         filters = node_run_filters(
             kind=kind,
@@ -1216,7 +1312,15 @@ def list_node_runs(
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=f"invalid {exc}") from None
-    result = query_node_runs(session, filters, actor, page)
+    result = query_node_runs(
+        session,
+        filters,
+        actor,
+        page,
+        visible_dags=None
+        if actor.service_account_id is not None
+        else visible_dag_ids(session, actor),
+    )
     return page_payload(
         result["items"], total=result["total"], limit=page.limit, offset=page.offset
     )
@@ -1268,7 +1372,13 @@ def batch_clear_node_runs(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=f"invalid {exc}") from None
         raw_targets, capped = matching_node_targets(
-            session, filters, actor, limit=MAX_BATCH_TARGETS
+            session,
+            filters,
+            actor,
+            limit=MAX_BATCH_TARGETS,
+            visible_dags=None
+            if actor.service_account_id is not None
+            else visible_dag_ids(session, actor),
         )
         if not raw_targets:
             raise HTTPException(status_code=400, detail="no_matching_targets")
@@ -1290,12 +1400,22 @@ def batch_clear_node_runs(
     }
     skipped: list[dict[str, object]] = []
     clearable: dict[int, list[str]] = {}
+    if not is_global_admin(actor):
+        allowed = visible_dag_ids(session, actor)
+    else:
+        allowed = None
     for run_id, node_ids in by_run.items():
         run = runs.get(run_id)
         if run is None:
             skipped.append({"run_id": run_id, "reason": "run_not_found"})
             continue
-        forbid_run_mutate(actor, run)
+        if allowed is not None and run.dag_id not in allowed:
+            skipped.append({"run_id": run_id, "reason": "forbidden"})
+            continue
+        _run, permissions = require_task_perm(session, actor, run.dag_id, "task.view")
+        if "task.clear" not in permissions:
+            skipped.append({"run_id": run_id, "reason": "forbidden"})
+            continue
         clearable[run_id] = node_ids
 
     cleared_runs: list[int] = []
@@ -1341,7 +1461,13 @@ def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    forbid_run_read(actor, run)
+    if actor.service_account_id is not None:
+        forbid_run_read(actor, run)
+        permissions: frozenset[str] = frozenset()
+    else:
+        _dag, permissions = require_task_perm(
+            session, actor, run.dag_id, "task.view"
+        )
     version = session.get(DagVersion, run.dag_version_id)
     payload = run_payload(
         run,
@@ -1350,6 +1476,8 @@ def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -
         connection_waits(session, run.id),
         session=session,
     )
+    payload["dag_name"] = ""
+    payload["permissions"] = sorted(permissions)
     dag = session.get(Dag, run.dag_id)
     payload["dag_name"] = dag.name if dag is not None else ""
     return payload
@@ -1364,11 +1492,14 @@ def get_run_xcom(run_id: int, request: Request, session: Session = Depends(get_d
     reports empty values instead of an error. A stored value that is not
     finite JSON keeps the behavior the log parser had and reports invalid.
     """
-    actor = require(request, "read_runs")
+    actor = _run_reader(request)
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    forbid_run_read(actor, run)
+    if actor.service_account_id is not None:
+        forbid_run_read(actor, run)
+    else:
+        require_task_perm(session, actor, run.dag_id, "task.view")
     return {
         "run_id": run.id,
         "attempts": [
@@ -1394,7 +1525,10 @@ def cancel_run(run_id: int, request: Request, session: Session = Depends(get_db)
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    forbid_run_mutate(actor, run)
+    if actor.service_account_id is not None:
+        forbid_run_mutate(actor, run)
+    else:
+        require_task_perm(session, actor, run.dag_id, "task.cancel")
     return _transition(session, run_id, RunStatus.CANCELLED)
 
 
@@ -1403,11 +1537,11 @@ def clear_run_route(run_id: int, body: ClearCreate, request: Request, session: S
     actor = current_actor(request)
     if actor.service_account_id is not None:
         raise HTTPException(status_code=403, detail="forbidden")
-    actor = require(request, "read_runs")
+    require(request, "read_runs")
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
-    forbid_run_mutate(actor, run)
+    require_task_perm(session, actor, run.dag_id, "task.clear")
     if "inputs" in body.model_fields_set:
         raise HTTPException(
             status_code=400,
@@ -1478,7 +1612,10 @@ def read_attempt_log(
     attempt = session.get(Attempt, attempt_id)
     if run is None or attempt is None or attempt.run_id != run.id:
         raise HTTPException(status_code=404, detail="attempt not found")
-    forbid_run_read(actor, run)
+    if actor.service_account_id is not None:
+        forbid_run_read(actor, run)
+    else:
+        require_task_perm(session, actor, run.dag_id, "task.view")
     if offset < 0:
         raise HTTPException(status_code=400, detail="offset must be a byte offset >= 0")
     path = attempt_log_file(run.dag_id, run.id, attempt.id)
@@ -1638,6 +1775,780 @@ def delete_login_whitelist_entry(
     session.flush()
 
 
+@router.delete("/dags/{dag_id}", status_code=204)
+def delete_dag(dag_id: int, request: Request, session: Session = Depends(get_db)) -> None:
+    """Delete an empty task. A task with runs is kept for history."""
+    actor = current_actor(request)
+    dag, _permissions = require_task_perm(session, actor, dag_id, "task.delete")
+    run_count = session.scalar(
+        select(func.count()).select_from(Run).where(Run.dag_id == dag_id)
+    )
+    if run_count:
+        raise HTTPException(
+            status_code=409,
+            detail="task has runs and cannot be deleted",
+        )
+    from sqlalchemy import delete
+
+    from app.models.design_lock import DesignLock
+
+    session.execute(delete(DesignLock).where(DesignLock.dag_id == dag_id))
+    session.execute(delete(DagVersion).where(DagVersion.dag_id == dag_id))
+    session.delete(dag)
+    append_audit(
+        session,
+        actor=actor.username,
+        action="task_deleted",
+        resource_type="dag",
+        resource_id=str(dag_id),
+        detail={"name": dag.name},
+    )
+
+
+    session.commit()
+# ---------------------------------------------------------------------------
+# Folders
+# ---------------------------------------------------------------------------
+
+
+@router.get("/folders")
+def list_folders(request: Request, session: Session = Depends(get_db)) -> list[dict]:
+    current_actor(request)
+    ensure_system_roles(session)
+    counts = dict(
+        session.execute(
+            select(Dag.folder_id, func.count(Dag.id)).group_by(Dag.folder_id)
+        ).all()
+    )
+    session.commit()
+    return [
+        {
+            "id": folder.id,
+            "name": folder.name,
+            "task_count": int(counts.get(folder.id, 0)),
+            "created_at": folder.created_at.isoformat() if folder.created_at else None,
+        }
+        for folder in session.scalars(
+            select(TaskFolder).order_by(TaskFolder.name.asc())
+        ).all()
+    ]
+
+
+@router.post("/folders", status_code=201)
+def create_folder(
+    body: FolderCreate, request: Request, session: Session = Depends(get_db)
+) -> dict:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    row = TaskFolder(name=body.name.strip())
+    session.add(row)
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="folder name already exists") from None
+    append_audit(
+        session,
+        actor=actor.username,
+        action="folder_created",
+        resource_type="folder",
+        resource_id=str(row.id),
+        detail={"name": row.name},
+    )
+    session.commit()
+    return {"id": row.id, "name": row.name, "task_count": 0}
+
+
+@router.patch("/folders/{folder_id}")
+def update_folder(
+    folder_id: int,
+    body: FolderUpdate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    row = session.get(TaskFolder, folder_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="folder not found")
+    row.name = body.name.strip()
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="folder name already exists") from None
+    append_audit(
+        session,
+        actor=actor.username,
+        action="folder_updated",
+        resource_type="folder",
+        resource_id=str(row.id),
+        detail={"name": row.name},
+    )
+    session.commit()
+    return {"id": row.id, "name": row.name}
+
+
+@router.delete("/folders/{folder_id}", status_code=204)
+def delete_folder(
+    folder_id: int, request: Request, session: Session = Depends(get_db)
+) -> None:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    row = session.get(TaskFolder, folder_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="folder not found")
+    used = session.scalar(
+        select(func.count()).select_from(Dag).where(Dag.folder_id == folder_id)
+    )
+    if used:
+        raise HTTPException(
+            status_code=409,
+            detail="folder is not empty",
+        )
+    session.delete(row)
+    append_audit(
+        session,
+        actor=actor.username,
+        action="folder_deleted",
+        resource_type="folder",
+        resource_id=str(folder_id),
+        detail={"name": row.name},
+    )
+
+
+    session.commit()
+@router.get("/folders/{folder_id}/acls")
+def get_folder_acls(
+    folder_id: int, request: Request, session: Session = Depends(get_db)
+) -> dict:
+    require(request, "manage_roles")
+    if session.get(TaskFolder, folder_id) is None:
+        raise HTTPException(status_code=404, detail="folder not found")
+    session.commit()
+    return {"folder_id": folder_id, "entries": _acl_payload(session, FolderAcl, FolderAcl.folder_id, folder_id)}
+
+
+@router.put("/folders/{folder_id}/acls")
+def put_folder_acls(
+    folder_id: int,
+    body: AclWrite,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    if session.get(TaskFolder, folder_id) is None:
+        raise HTTPException(status_code=404, detail="folder not found")
+    _replace_acls(session, FolderAcl, FolderAcl.folder_id, folder_id, body)
+    append_audit(
+        session,
+        actor=actor.username,
+        action="folder_acl_updated",
+        resource_type="folder",
+        resource_id=str(folder_id),
+        detail={"entries": len(body.entries)},
+    )
+    session.commit()
+    return {"folder_id": folder_id, "entries": _acl_payload(session, FolderAcl, FolderAcl.folder_id, folder_id)}
+
+
+# ---------------------------------------------------------------------------
+# Task ACLs
+# ---------------------------------------------------------------------------
+
+
+@router.get("/dags/{dag_id}/acls")
+def get_task_acls(
+    dag_id: int, request: Request, session: Session = Depends(get_db)
+) -> dict:
+    actor = current_actor(request)
+    require_task_perm(session, actor, dag_id, "task.manage_access")
+    session.commit()
+    return {"dag_id": dag_id, "entries": _acl_payload(session, TaskAcl, TaskAcl.dag_id, dag_id)}
+
+
+@router.put("/dags/{dag_id}/acls")
+def put_task_acls(
+    dag_id: int,
+    body: AclWrite,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = current_actor(request)
+    require_task_perm(session, actor, dag_id, "task.manage_access")
+    _replace_acls(session, TaskAcl, TaskAcl.dag_id, dag_id, body)
+    append_audit(
+        session,
+        actor=actor.username,
+        action="task_acl_updated",
+        resource_type="dag",
+        resource_id=str(dag_id),
+        detail={"entries": len(body.entries)},
+    )
+    session.commit()
+    return {"dag_id": dag_id, "entries": _acl_payload(session, TaskAcl, TaskAcl.dag_id, dag_id)}
+
+
+# ---------------------------------------------------------------------------
+# Teams and team membership
+# ---------------------------------------------------------------------------
+
+
+@router.get("/teams")
+def list_teams(request: Request, session: Session = Depends(get_db)) -> list[dict]:
+    actor = current_actor(request)
+    ensure_system_roles(session)
+    if is_global_admin(actor):
+        teams = session.scalars(select(Team).order_by(Team.name.asc())).all()
+    elif actor.username and not is_service_account(actor):
+        team_ids = list(
+            session.scalars(
+                select(TeamMember.team_id).where(TeamMember.username == actor.username)
+            ).all()
+        )
+        teams = (
+            session.scalars(
+                select(Team).where(Team.id.in_(team_ids)).order_by(Team.name.asc())
+            ).all()
+            if team_ids
+            else []
+        )
+    else:
+        teams = []
+    admin_ids = set(team_admin_team_ids(session, actor))
+    result = []
+    for team in teams:
+        members = session.scalars(
+            select(TeamMember)
+            .where(TeamMember.team_id == team.id)
+            .order_by(TeamMember.username.asc())
+        ).all()
+        result.append(
+            {
+                "id": team.id,
+                "name": team.name,
+                "members": [
+                    {
+                        "id": member.id,
+                        "username": member.username,
+                        "is_team_admin": bool(member.is_team_admin),
+                    }
+                    for member in members
+                ],
+                "can_manage_members": is_global_admin(actor)
+                or team.id in admin_ids,
+                "is_team_admin": team.id in admin_ids,
+            }
+        )
+    session.commit()
+    return result
+
+
+@router.post("/teams", status_code=201)
+def create_team(
+    body: TeamCreate, request: Request, session: Session = Depends(get_db)
+) -> dict:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    row = Team(name=body.name.strip())
+    session.add(row)
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="team name already exists") from None
+    append_audit(
+        session,
+        actor=actor.username,
+        action="team_created",
+        resource_type="team",
+        resource_id=str(row.id),
+        detail={"name": row.name},
+    )
+    session.commit()
+    return {"id": row.id, "name": row.name, "members": []}
+
+
+@router.patch("/teams/{team_id}")
+def update_team(
+    team_id: int,
+    body: TeamUpdate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    row = session.get(Team, team_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="team not found")
+    row.name = body.name.strip()
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="team name already exists") from None
+    append_audit(
+        session,
+        actor=actor.username,
+        action="team_updated",
+        resource_type="team",
+        resource_id=str(row.id),
+        detail={"name": row.name},
+    )
+    session.commit()
+    return {"id": row.id, "name": row.name}
+
+
+@router.delete("/teams/{team_id}", status_code=204)
+def delete_team(
+    team_id: int, request: Request, session: Session = Depends(get_db)
+) -> None:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    row = session.get(Team, team_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="team not found")
+    from sqlalchemy import delete
+
+    subject = str(team_id)
+    session.execute(
+        delete(TaskAcl).where(
+            TaskAcl.subject_type == "team", TaskAcl.subject_id == subject
+        )
+    )
+    session.execute(
+        delete(FolderAcl).where(
+            FolderAcl.subject_type == "team", FolderAcl.subject_id == subject
+        )
+    )
+    session.delete(row)
+    append_audit(
+        session,
+        actor=actor.username,
+        action="team_deleted",
+        resource_type="team",
+        resource_id=str(team_id),
+        detail={"name": row.name},
+    )
+
+
+    session.commit()
+@router.post("/teams/{team_id}/members", status_code=201)
+def add_team_member(
+    team_id: int,
+    body: TeamMemberCreate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = current_actor(request)
+    if not can_manage_team_members(session, actor, team_id):
+        raise HTTPException(status_code=403, detail="forbidden")
+    if body.is_team_admin and not is_global_admin(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    if session.get(Team, team_id) is None:
+        raise HTTPException(status_code=404, detail="team not found")
+    row = TeamMember(
+        team_id=team_id,
+        username=body.username.strip(),
+        is_team_admin=bool(body.is_team_admin) if is_global_admin(actor) else False,
+    )
+    session.add(row)
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="username is already a member") from None
+    append_audit(
+        session,
+        actor=actor.username,
+        action="team_member_added",
+        resource_type="team",
+        resource_id=str(team_id),
+        detail={"username": row.username, "is_team_admin": row.is_team_admin},
+    )
+    session.commit()
+    return {
+        "id": row.id,
+        "username": row.username,
+        "is_team_admin": bool(row.is_team_admin),
+    }
+
+
+@router.patch("/teams/{team_id}/members/{member_id}")
+def update_team_member(
+    team_id: int,
+    member_id: int,
+    body: TeamMemberUpdate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    row = session.get(TeamMember, member_id)
+    if row is None or row.team_id != team_id:
+        raise HTTPException(status_code=404, detail="team member not found")
+    row.is_team_admin = bool(body.is_team_admin)
+    session.flush()
+    append_audit(
+        session,
+        actor=actor.username,
+        action="team_member_updated",
+        resource_type="team",
+        resource_id=str(team_id),
+        detail={"username": row.username, "is_team_admin": row.is_team_admin},
+    )
+    session.commit()
+    return {
+        "id": row.id,
+        "username": row.username,
+        "is_team_admin": bool(row.is_team_admin),
+    }
+
+
+@router.delete("/teams/{team_id}/members/{member_id}", status_code=204)
+def remove_team_member(
+    team_id: int,
+    member_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> None:
+    actor = current_actor(request)
+    if not can_manage_team_members(session, actor, team_id):
+        raise HTTPException(status_code=403, detail="forbidden")
+    row = session.get(TeamMember, member_id)
+    if row is None or row.team_id != team_id:
+        raise HTTPException(status_code=404, detail="team member not found")
+    if row.is_team_admin and not is_global_admin(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    username = row.username
+    session.delete(row)
+    append_audit(
+        session,
+        actor=actor.username,
+        action="team_member_removed",
+        resource_type="team",
+        resource_id=str(team_id),
+        detail={"username": username},
+    )
+
+
+    session.commit()
+# ---------------------------------------------------------------------------
+# Custom roles
+# ---------------------------------------------------------------------------
+
+
+@router.get("/roles")
+def list_roles(request: Request, session: Session = Depends(get_db)) -> list[dict]:
+    current_actor(request)
+    ensure_system_roles(session)
+    usage: dict[int, int] = {}
+    for model in (FolderAcl, TaskAcl):
+        for role_id, count in session.execute(
+            select(model.role_id, func.count(model.id)).group_by(model.role_id)
+        ).all():
+            usage[int(role_id)] = usage.get(int(role_id), 0) + int(count)
+    roles = session.scalars(
+        select(RbacRole).order_by(RbacRole.is_system.desc(), RbacRole.name.asc())
+    ).all()
+    session.commit()
+    return [
+        {
+            "id": role.id,
+            "name": role.name,
+            "permissions": sorted(
+                perm for perm in (role.permissions or []) if perm in ALL_PERMISSIONS
+            ),
+            "is_system": bool(role.is_system),
+            "in_use": usage.get(role.id, 0),
+        }
+        for role in roles
+    ]
+
+
+@router.post("/roles", status_code=201)
+def create_role(
+    body: RoleCreate, request: Request, session: Session = Depends(get_db)
+) -> dict:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    permissions = _clean_permissions(body.permissions)
+    row = RbacRole(name=body.name.strip(), permissions=permissions, is_system=False)
+    session.add(row)
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="role name already exists") from None
+    append_audit(
+        session,
+        actor=actor.username,
+        action="role_created",
+        resource_type="role",
+        resource_id=str(row.id),
+        detail={"name": row.name, "permissions": permissions},
+    )
+    session.commit()
+    return {
+        "id": row.id,
+        "name": row.name,
+        "permissions": permissions,
+        "is_system": False,
+        "in_use": 0,
+    }
+
+
+@router.patch("/roles/{role_id}")
+def update_role(
+    role_id: int,
+    body: RoleUpdate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    row = session.get(RbacRole, role_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="role not found")
+    if row.is_system:
+        raise HTTPException(status_code=409, detail="system role is protected")
+    if body.name is not None:
+        row.name = body.name.strip()
+    if body.permissions is not None:
+        row.permissions = _clean_permissions(body.permissions)
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="role name already exists") from None
+    append_audit(
+        session,
+        actor=actor.username,
+        action="role_updated",
+        resource_type="role",
+        resource_id=str(row.id),
+        detail={"name": row.name, "permissions": row.permissions},
+    )
+    session.commit()
+    return {
+        "id": row.id,
+        "name": row.name,
+        "permissions": sorted(row.permissions or []),
+        "is_system": False,
+    }
+
+
+@router.delete("/roles/{role_id}", status_code=204)
+def delete_role(
+    role_id: int, request: Request, session: Session = Depends(get_db)
+) -> None:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    row = session.get(RbacRole, role_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="role not found")
+    if row.is_system:
+        raise HTTPException(status_code=409, detail="system role is protected")
+    in_use = session.scalar(
+        select(func.count()).select_from(FolderAcl).where(FolderAcl.role_id == role_id)
+    ) or session.scalar(
+        select(func.count()).select_from(TaskAcl).where(TaskAcl.role_id == role_id)
+    )
+    if in_use:
+        raise HTTPException(status_code=409, detail="role is in use")
+    name = row.name
+    session.delete(row)
+    append_audit(
+        session,
+        actor=actor.username,
+        action="role_deleted",
+        resource_type="role",
+        resource_id=str(role_id),
+        detail={"name": name},
+    )
+
+
+    session.commit()
+# ---------------------------------------------------------------------------
+# Local password users
+# ---------------------------------------------------------------------------
+
+
+@router.get("/local-users")
+def list_local_users(
+    request: Request, session: Session = Depends(get_db)
+) -> list[dict]:
+    require(request, "manage_roles")
+    rows = session.scalars(select(LocalUser).order_by(LocalUser.username.asc())).all()
+    session.commit()
+    return [
+        {
+            "id": row.id,
+            "username": row.username,
+            "is_global_admin": bool(row.is_global_admin),
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        }
+        for row in rows
+    ]
+
+
+@router.post("/local-users", status_code=201)
+def create_local_user(
+    body: LocalUserCreate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    username = body.username.strip()
+    if username == get_settings().local_admin_username:
+        raise HTTPException(status_code=409, detail="username is reserved")
+    row = LocalUser(
+        username=username,
+        password_hash=hash_password(body.password),
+        is_global_admin=bool(body.is_global_admin),
+    )
+    session.add(row)
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="username already exists") from None
+    append_audit(
+        session,
+        actor=actor.username,
+        action="local_user_created",
+        resource_type="local_user",
+        resource_id=str(row.id),
+        detail={"username": row.username, "is_global_admin": row.is_global_admin},
+    )
+    session.commit()
+    return {
+        "id": row.id,
+        "username": row.username,
+        "is_global_admin": bool(row.is_global_admin),
+    }
+
+
+@router.patch("/local-users/{user_id}")
+def update_local_user(
+    user_id: int,
+    body: LocalUserUpdate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    row = session.get(LocalUser, user_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="local user not found")
+    if body.password is not None:
+        row.password_hash = hash_password(body.password)
+    if body.is_global_admin is not None:
+        row.is_global_admin = bool(body.is_global_admin)
+    session.flush()
+    append_audit(
+        session,
+        actor=actor.username,
+        action="local_user_updated",
+        resource_type="local_user",
+        resource_id=str(row.id),
+        detail={"username": row.username, "is_global_admin": row.is_global_admin},
+    )
+    session.commit()
+    return {
+        "id": row.id,
+        "username": row.username,
+        "is_global_admin": bool(row.is_global_admin),
+    }
+
+
+@router.delete("/local-users/{user_id}", status_code=204)
+def delete_local_user(
+    user_id: int, request: Request, session: Session = Depends(get_db)
+) -> None:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    row = session.get(LocalUser, user_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="local user not found")
+    if actor.local_user_id == row.id:
+        raise HTTPException(status_code=409, detail="cannot delete the signed-in account")
+    username = row.username
+    session.delete(row)
+    append_audit(
+        session,
+        actor=actor.username,
+        action="local_user_deleted",
+        resource_type="local_user",
+        resource_id=str(user_id),
+        detail={"username": username},
+    )
+
+
+    session.commit()
+# ---------------------------------------------------------------------------
+# Access helpers
+# ---------------------------------------------------------------------------
+
+
+def _clean_permissions(values: list[str]) -> list[str]:
+    unknown = sorted({value for value in values if value not in ALL_PERMISSIONS})
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unknown permission: {', '.join(unknown)}",
+        )
+    return sorted(set(values))
+
+
+def _acl_payload(session: Session, model, key_column, key_value: int) -> list[dict]:
+    cache = {role.id: role for role in session.scalars(select(RbacRole)).all()}
+    rows = session.scalars(
+        select(model).where(key_column == key_value).order_by(model.id.asc())
+    ).all()
+    entries: list[dict] = []
+    for row in rows:
+        role = cache.get(row.role_id)
+        entries.append(
+            {
+                "id": row.id,
+                "subject_type": row.subject_type,
+                "subject_id": row.subject_id,
+                "role_id": row.role_id,
+                "role_name": role.name if role is not None else "",
+                "effect": row.effect,
+            }
+        )
+    return entries
+
+
+def _replace_acls(session: Session, model, key_column, key_value: int, body: AclWrite) -> None:
+    from sqlalchemy import delete
+
+    ensure_system_roles(session)
+    roles = {role.id: role for role in session.scalars(select(RbacRole)).all()}
+    seen: set[tuple[str, str, int]] = set()
+    for entry in body.entries:
+        subject = entry.subject_id.strip()
+        if entry.subject_type == "team":
+            if not subject.isdigit() or session.get(Team, int(subject)) is None:
+                raise HTTPException(status_code=422, detail="unknown team")
+        elif not subject:
+            raise HTTPException(status_code=422, detail="username is required")
+        if entry.role_id not in roles:
+            raise HTTPException(status_code=422, detail="unknown role")
+        key = (entry.subject_type, subject, entry.role_id, entry.effect)
+        if key in seen:
+            raise HTTPException(status_code=422, detail="duplicate ACL entry")
+        seen.add(key)
+    session.execute(delete(model).where(key_column == key_value))
+    for entry in body.entries:
+        session.add(
+            model(
+                **{key_column.key: key_value},
+                subject_type=entry.subject_type,
+                subject_id=entry.subject_id.strip(),
+                role_id=entry.role_id,
+                effect=entry.effect,
+            )
+        )
+    session.flush()
+
+
 def _raise_queue_error(exc: Exception) -> None:
     if isinstance(exc, DagNotFound):
         raise HTTPException(status_code=404, detail="dag not found") from None
@@ -1703,7 +2614,6 @@ def _dag_runs(
     dag = session.get(Dag, dag_id)
     if dag is None:
         raise HTTPException(status_code=404, detail="dag not found")
-    forbid_unpublished(actor, _is_published(session, dag_id))
     if dry_run:
         kind: ListKind = "dry"
     elif debug:
@@ -1715,7 +2625,7 @@ def _dag_runs(
         .join(DagVersion, DagVersion.id == Run.dag_version_id)
         .where(Run.dag_id == dag_id, Run.listed_as(kind))
     )
-    query = _visible_runs(query, actor.role, actor.username, kind)
+    query = _visible_runs(query, actor, session, kind)
     ordered = query.order_by(Run.id.desc())
     total = count_rows(session, ordered)
     rows = session.execute(ordered.limit(page.limit).offset(page.offset)).all()
@@ -1729,9 +2639,14 @@ def _dag_body(
     *,
     published: bool,
     version: int | None = None,
+    permissions: frozenset[str] | None = None,
+    folder_name: str | None = None,
 ) -> dict:
     payload = dag_payload(dag, latest, published=published, version=version)
     payload.update(summarize_schedule(dag, published=published))
+    payload["folder_id"] = dag.folder_id
+    payload["folder_name"] = folder_name
+    payload["permissions"] = sorted(permissions or ())
     return payload
 
 
@@ -1741,11 +2656,23 @@ def _one_dag_body(
     latest: Run | None,
     *,
     published: bool,
+    permissions: frozenset[str] | None = None,
+    folder_name: str | None = None,
 ) -> dict:
     version = None
     if latest is not None:
         version = _version_numbers(session, [latest]).get(latest.dag_version_id)
-    return _dag_body(dag, latest, published=published, version=version)
+    if folder_name is None and dag.folder_id is not None:
+        folder = session.get(TaskFolder, dag.folder_id)
+        folder_name = folder.name if folder is not None else None
+    return _dag_body(
+        dag,
+        latest,
+        published=published,
+        version=version,
+        permissions=permissions,
+        folder_name=folder_name,
+    )
 
 
 def _version_numbers(session: Session, runs: list[Run]) -> dict[int, int]:
@@ -1758,17 +2685,15 @@ def _version_numbers(session: Session, runs: list[Run]) -> dict[int, int]:
     return {row.id: int(row.version) for row in rows}
 
 
-def _visible_runs(query, role: str, username: str, kind: ListKind):
-    if sees_all_runs(role):
+def _visible_runs(query, actor, session: Session, kind: ListKind):
+    if is_global_admin(actor):
         return query
-    match kind:
-        case "formal":
-            return query.where(_formal_visible_to(username))
-        case "debug" | "dry":
-            return query.where(Run.triggered_by == username)
-        case _ as unreachable:
-            _never: Never = unreachable
-            raise AssertionError(_never)
+    if actor.service_account_id is not None:
+        return query.where(Run.triggered_by == actor.username)
+    ids = visible_dag_ids(session, actor)
+    if not ids:
+        return query.where(False)
+    return query.where(Run.dag_id.in_(ids))
 
 
 def _formal_visible_to(owner: str):
@@ -1792,6 +2717,19 @@ def _run_reader(request: Request) -> Actor:
     if actor.service_account_id is not None:
         return actor
     return require(request, "read_runs")
+
+
+def require_task_perm_new_session(
+    dag_id: int, actor: Actor, permission: str
+) -> None:
+    """Check a task permission when the caller will open its own transaction."""
+    from app.database import get_session_factory
+
+    session = get_session_factory()()
+    try:
+        require_task_perm(session, actor, dag_id, permission)
+    finally:
+        session.close()
 
 
 def _service_version_payload(row: DagVersion) -> dict:
