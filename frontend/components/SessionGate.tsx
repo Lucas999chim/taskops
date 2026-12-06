@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { apiFetch } from "@/lib/api";
-import type { SessionUser } from "@/lib/session";
+import { isSessionEnding, type SessionUser } from "@/lib/session";
 
 type SessionValue = {
   me: SessionUser | null;
@@ -21,6 +21,10 @@ export function SessionGate({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
+      if (isSessionEnding()) {
+        setReady(true);
+        return;
+      }
       void apiFetch("/auth/me")
         .then(async (response) => {
           if (!response.ok) {
