@@ -483,6 +483,7 @@ def _ensure_node_level_concurrency(connection: Connection) -> None:
             ("heartbeat_at", "TIMESTAMPTZ"),
             ("retry_index", "INTEGER NOT NULL DEFAULT 0"),
             ("selected_edge", "VARCHAR(16)"),
+            ("selected_nodes", "JSON"),
             ("failure_cause", "VARCHAR(64)"),
             ("cancel_requested_at", "TIMESTAMPTZ"),
         )

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, event, func, inspect
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, event, func, inspect
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, enum_column
@@ -69,6 +69,9 @@ class Attempt(Base):
     )
     # Branch decision written by a branch control node: "true" or "false".
     selected_edge: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Python Branch decision: the list of direct downstream node ids to keep.
+    # An empty list is a valid decision that skips every child.
+    selected_nodes: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # operator_failed, timeout, cancelled, stale_lease, ...
     failure_cause: Mapped[str | None] = mapped_column(String(64), nullable=True)
     cancel_requested_at: Mapped[datetime | None] = mapped_column(

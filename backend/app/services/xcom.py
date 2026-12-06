@@ -197,6 +197,13 @@ def _walk(node: object, path: tuple[str, ...], visit: Callable[[str], str | None
     step, rest = path[0], path[1:]
     if step == "*":
         if isinstance(node, list):
+            if not rest:
+                for index, item in enumerate(node):
+                    if isinstance(item, str):
+                        replacement = visit(item)
+                        if replacement is not None:
+                            node[index] = replacement
+                return
             for item in node:
                 _walk(item, rest, visit)
         return

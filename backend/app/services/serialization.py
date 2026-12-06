@@ -65,6 +65,7 @@ def attempt_payload(
         "retry_index": int(attempt.retry_index or 0),
         "ready": bool(ready),
         "selected_edge": attempt.selected_edge,
+        "selected_nodes": attempt.selected_nodes,
         "failure_cause": attempt.failure_cause,
         "lease_expires_at": _iso(attempt.lease_expires_at),
     }

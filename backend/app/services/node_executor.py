@@ -57,6 +57,7 @@ from app.services.connection_gate import Busy, RunGate, target_for
 from app.services.graph import (
     BRANCH_OPERATOR,
     CONTROL_OPERATORS,
+    PYTHON_BRANCH_OPERATOR,
     START_OPERATOR,
     direct_parents,
     node_map,
@@ -445,6 +446,27 @@ def claim_next_ready_executable_node(worker_id: str | None = None) -> int | None
             tx.commit()
             return None
         if not _is_executable_node(session, run, attempt.node_id):
+            tx.commit()
+            return None
+        version = session.get(DagVersion, run.dag_version_id)
+        if version is None:
+            tx.commit()
+            return None
+        reachable = reachable_node_ids(
+            version.definition, _decisions(session, run.id, version.definition)
+        )
+        if reachable is not None and attempt.node_id not in reachable:
+            # A Python Branch decision can land while this claim waits on the
+            # run lock. Cancel the excluded child instead of starting it.
+            session.execute(
+                update(Attempt)
+                .where(
+                    Attempt.id == attempt.id,
+                    Attempt.read_only.is_(False),
+                    Attempt.status == RunStatus.QUEUED,
+                )
+                .values(status=RunStatus.CANCELLED)
+            )
             tx.commit()
             return None
         if not _take_global_slot(session):
@@ -977,9 +999,14 @@ def _execute_in_child(
             RunStatus.SUCCESS,
             None,
             selected_edge=payload.get("selected_edge"),
+            selected_nodes=payload.get("selected_downstream"),
             allow_cancelled_run=True,
         ):
             append_log(context.log_path, "node succeeded", level="INFO")
+            if payload.get("selected_downstream") is not None:
+                # A Python Branch decision prunes queued attempts in the same
+                # slot, before the next claim pass can start an unselected child.
+                _prune_after_python_branch(context.run_id, context.definition)
             return "success"
         # The success CAS can lose to a fail-fast that landed after the
         # ``_run_status`` check above. The lease is still ours, so settle the
@@ -1138,6 +1165,7 @@ def _terminal_attempt(
     cause: str | None,
     *,
     selected_edge: object = None,
+    selected_nodes: object = None,
     guard_cancel: bool = False,
     allow_cancelled_run: bool = False,
 ) -> bool:
@@ -1157,6 +1185,10 @@ def _terminal_attempt(
     }
     if isinstance(selected_edge, str) and selected_edge in {"true", "false"}:
         values["selected_edge"] = selected_edge
+    if isinstance(selected_nodes, list) and all(
+        isinstance(item, str) for item in selected_nodes
+    ):
+        values["selected_nodes"] = list(selected_nodes)
     statement = update(Attempt).where(
         Attempt.id == attempt_id,
         Attempt.read_only.is_(False),
@@ -1930,16 +1962,37 @@ def _current_attempts(session: Session, run_id: int) -> dict[str, Attempt]:
     return best
 
 
-def _decisions_from(current: Mapping[str, Attempt], definition: object) -> dict[str, str]:
+def _decisions_from(
+    current: Mapping[str, Attempt], definition: object
+) -> dict[str, str | list[str]]:
     operators = operator_map(definition)
-    decisions: dict[str, str] = {}
+    decisions: dict[str, str | list[str]] = {}
     for node_id, attempt in current.items():
-        if operators.get(node_id) != BRANCH_OPERATOR:
+        operator = operators.get(node_id)
+        if operator == BRANCH_OPERATOR:
+            if attempt.selected_edge in {"true", "false"}:
+                decisions[node_id] = attempt.selected_edge
             continue
-        if attempt.selected_edge in {"true", "false"}:
-            decisions[node_id] = attempt.selected_edge
+        if operator == PYTHON_BRANCH_OPERATOR and isinstance(
+            attempt.selected_nodes, list
+        ):
+            decisions[node_id] = [
+                item for item in attempt.selected_nodes if isinstance(item, str)
+            ]
     return decisions
 
 
-def _decisions(session: Session, run_id: int, definition: object) -> dict[str, str]:
+def _decisions(
+    session: Session, run_id: int, definition: object
+) -> dict[str, str | list[str]]:
     return _decisions_from(_current_attempts(session, run_id), definition)
+
+
+def _prune_after_python_branch(run_id: int, definition: object) -> None:
+    """Cancel queued work excluded by a just-finished Python Branch."""
+    with get_session_factory()() as session:
+        run = session.get(Run, run_id)
+        if run is None:
+            return
+        _prune_unreachable(session, run, definition)
+        session.commit()
