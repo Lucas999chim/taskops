@@ -38,7 +38,7 @@ async def lifespan(_app: FastAPI):
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
-        title="task-orchestrator",
+        title="TaskOps",
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,
