@@ -524,35 +524,31 @@ def test_batch_clear_select_all_is_capped_at_200(client):
     assert too_many.status_code == 400
 
 
-def test_batch_clear_requires_ownership(client):
-    set_directory(FakeDirectory({"dev": ("secret", ["builders"])}))
-    assert client.post("/role-mappings", json={"ldap_group": "builders", "role": "developer"}).status_code == 201
-    assert client.post("/login-whitelist", json={"username": "dev"}).status_code == 201
-    developer = _login(client, "dev", "secret")
-    assert developer.status_code == 200, developer.text
-    headers = {"Authorization": f"Bearer {developer.json()['token']}"}
+def test_batch_clear_requires_task_clear_permission(client):
+    from tests.rbac_helpers import create_local_user, grant_task_acl, login
+
+    create_local_user(client, "dev")
+    headers = login(client, "dev")
     set_directory(None)
 
-    run_id, _ = _seed_run(
-        client, name="clear-owned", attempts=[_attempts("extract")]
+    run_id, dag_id = _seed_run(
+        client, name="clear-without-acl", attempts=[_attempts("extract")]
     )
     denied = client.post(
         "/node-runs/batch-clear",
         headers=headers,
         json={"targets": [{"run_id": run_id, "node_id": "extract"}]},
     )
-    assert denied.status_code == 403, denied.text
+    assert denied.status_code == 200, denied.text
+    assert denied.json()["cleared_runs"] == 0
+    assert denied.json()["skipped"] == [{"run_id": run_id, "reason": "forbidden"}]
 
-    own_run, _ = _seed_run(
-        client,
-        name="clear-own-run",
-        attempts=[_attempts("extract")],
-        triggered_by="dev",
-    )
+    # The Operator role carries task.clear, so the same batch now clears.
+    grant_task_acl(client, dag_id, "dev", "Operator")
     allowed = client.post(
         "/node-runs/batch-clear",
         headers=headers,
-        json={"targets": [{"run_id": own_run, "node_id": "extract"}]},
+        json={"targets": [{"run_id": run_id, "node_id": "extract"}]},
     )
     assert allowed.status_code == 200, allowed.text
     assert allowed.json()["cleared_runs"] == 1
