@@ -87,12 +87,20 @@ test("admin splits into four sections and shows the one-time API secret card", a
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/admin");
 
-  for (const label of ["Users & Roles", "LDAP Mapping", "API Clients", "System Health"]) {
+  for (const label of [
+    "Identities",
+    "Teams",
+    "Roles",
+    "Folders",
+    "LDAP Mapping",
+    "API Clients",
+    "System Health",
+  ]) {
     await expect(page.getByRole("tab", { name: label })).toBeVisible();
   }
 
-  await page.getByRole("tab", { name: "Users & Roles" }).click();
-  await expect(page.getByRole("heading", { name: "Roles" })).toBeVisible();
+  await page.getByRole("tab", { name: "Identities" }).click();
+  await expect(page.getByRole("heading", { name: "Local users" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Login whitelist" })).toBeVisible();
 
   await page.getByRole("tab", { name: "API Clients" }).click();

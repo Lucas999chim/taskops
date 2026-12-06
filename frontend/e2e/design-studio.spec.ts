@@ -102,7 +102,10 @@ test("auto-layout then add still supports quick-add from a source handle", async
   // Regression: after Auto-layout and a new node, the source handle must still
   // start a connection instead of dragging the node body.
   await page.getByRole("button", { name: "Auto-layout" }).click();
-  await page.getByRole("button", { name: "Bash", exact: true }).click();
+  await page
+    .getByTestId("operator-palette")
+    .getByRole("button", { name: "Bash", exact: true })
+    .click();
   await expect(page.locator(".react-flow__node")).toHaveCount(3);
   await page.waitForTimeout(600);
 

@@ -3,6 +3,7 @@
 import { Check, Copy } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
+import { FoldersPanel, LocalUsersPanel, RolesPanel, TeamsPanel } from "@/components/AdminAccessPanels";
 import { Forbidden } from "@/components/Forbidden";
 import { HealthProbe } from "@/components/HealthProbe";
 import { useSession } from "@/components/SessionGate";
@@ -22,35 +23,13 @@ import {
 import type { TableColumnsType } from "@/components/ui/kit";
 import { apiFetch } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
-import type { RoleName } from "@/lib/session";
-
-type RoleRow = {
-  key: string;
-  role: string;
-  note: string;
-};
+import { isGlobalAdmin, managesAnyTeam, type RoleName } from "@/lib/session";
 
 type MappingRow = {
   id: number;
   ldap_group: string;
   role: RoleName;
 };
-
-const columns: TableColumnsType<RoleRow> = [
-  { title: "Role", dataIndex: "role", width: 160 },
-  { title: "Description", dataIndex: "note" },
-];
-
-const roles: RoleRow[] = [
-  { key: "viewer", role: "viewer", note: "Read published tasks, plus their own runs, logs, and audits." },
-  { key: "operator", role: "operator", note: "Can trigger published tasks and cancel their own runs." },
-  {
-    key: "developer",
-    role: "developer",
-    note: "Can configure tasks, data sources, and hosts, and publish versions. Cannot manage other people's runs.",
-  },
-  { key: "admin", role: "admin", note: "Can manage role mappings and cancel other people's runs. Audits remain append-only." },
-];
 
 const roleOptions = [
   { value: "viewer", label: "viewer" },
@@ -62,7 +41,29 @@ const roleOptions = [
 export function AdminView() {
   const { me, ready } = useSession();
   if (!ready) return null;
-  if (!me || me.role !== "admin") return <Forbidden />;
+  if (!me) return <Forbidden />;
+  const admin = isGlobalAdmin(me);
+  const teamAdmin = managesAnyTeam(me);
+  if (!admin && !teamAdmin) return <Forbidden />;
+
+  if (!admin) {
+    return (
+      <div className="flex flex-col gap-4">
+        <header>
+          <Typography.Title level={4} className="m-0 text-xl">
+            Team administration
+          </Typography.Title>
+          <Typography.Paragraph type="secondary" className="mt-1.5 mb-0">
+            You manage membership of the teams where you are a team admin. Folder access, task
+            access, roles, and global settings stay with a global admin.
+          </Typography.Paragraph>
+        </header>
+        <Section title="My teams" description="Add or remove teammates, including an LDAP username before first sign-in.">
+          <TeamsPanel canCreate={false} />
+        </Section>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -71,8 +72,8 @@ export function AdminView() {
           Admin
         </Typography.Title>
         <Typography.Paragraph type="secondary" className="mt-1.5 mb-0">
-          Four roles: viewer, operator, developer, and admin. LDAP users must be on the login whitelist,
-          and unmapped LDAP groups are denied by default.
+          Strict allow-list: a global admin sees every task; everyone else needs a task or folder ACL
+          grant. Teams, folders, roles, and ACLs are managed here.
         </Typography.Paragraph>
       </header>
       <Tabs
@@ -80,21 +81,18 @@ export function AdminView() {
         items={[
           {
             key: "users",
-            label: "Users & Roles",
+            label: "Identities",
             children: (
               <div className="flex flex-col gap-4">
-                <Section title="Roles" description="What each role can do across tasks, runs, and settings.">
-                  <Table<RoleRow>
-                    size="middle"
-                    rowKey="key"
-                    columns={columns}
-                    dataSource={roles}
-                    pagination={false}
-                  />
+                <Section
+                  title="Local users"
+                  description="Password accounts for development and non-LDAP deployments. Mark one global admin only when it needs full access."
+                >
+                  <LocalUsersPanel />
                 </Section>
                 <Section
                   title="Login whitelist"
-                  description="LDAP users cannot sign in until they are added here. Local admin is separate and does not use this list."
+                  description="An LDAP identity may also sign in when a team or ACL pre-provisions it. This list is the legacy path."
                 >
                   <LoginWhitelist />
                 </Section>
@@ -102,11 +100,46 @@ export function AdminView() {
                   <Typography.Paragraph className="m-0 p-4" type="secondary">
                     One local emergency admin is created from server configuration. It is not a fifth role.
                     The password is hashed on first startup, and later changes to that configuration do not
-                    reset it. This page cannot create another local admin. The local admin is not checked
-                    against the login whitelist.
+                    reset it. The local admin is not checked against the login whitelist.
                   </Typography.Paragraph>
                 </Section>
               </div>
+            ),
+          },
+          {
+            key: "teams",
+            label: "Teams",
+            children: (
+              <Section
+                title="Teams"
+                description="Team admins manage their own membership only. A team ACL is written by a global admin."
+              >
+                <TeamsPanel canCreate />
+              </Section>
+            ),
+          },
+          {
+            key: "roles",
+            label: "Roles",
+            children: (
+              <Section
+                title="Custom roles"
+                description="Eight atomic permissions. The four system roles are protected."
+              >
+                <RolesPanel canManage />
+              </Section>
+            ),
+          },
+          {
+            key: "folders",
+            label: "Folders",
+            children: (
+              <Section
+                title="Task folders"
+                description="A task belongs to at most one folder. Folder ACLs grant roles to users and teams."
+              >
+                <FoldersPanel canManage />
+              </Section>
             ),
           },
           {

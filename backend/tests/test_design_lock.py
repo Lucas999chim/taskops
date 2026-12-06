@@ -217,12 +217,10 @@ def test_heartbeat_keeps_the_lease_and_silence_lets_another_tab_in(client, dag, 
 
 
 def test_another_user_sees_the_holder_username(client, dag, clock):
-    set_directory(FakeDirectory({"bob": ("secret", ["devs"])}))
-    assert client.post("/role-mappings", json={"ldap_group": "devs", "role": "developer"}).status_code == 201
-    assert client.post("/login-whitelist", json={"username": "bob"}).status_code == 201
-    logged_in = client.post("/auth/login", json={"username": "bob", "password": "secret"})
-    assert logged_in.status_code == 200, logged_in.text
-    bob = {"Authorization": f"Bearer {logged_in.json()['token']}", "X-Design-Lease": KEY_B}
+    from tests.rbac_helpers import create_local_user, login
+
+    create_local_user(client, "bob", is_global_admin=True)
+    bob = {**login(client, "bob"), "X-Design-Lease": KEY_B}
 
     held = client.post(f"/dags/{dag['id']}/design-lock", headers=bob)
     assert held.json()["state"] == "holding"

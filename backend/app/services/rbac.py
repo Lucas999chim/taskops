@@ -16,13 +16,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 CAPABILITIES: dict[str, frozenset[str]] = {
-    "read_tasks": frozenset({"viewer", "operator", "developer", "admin"}),
-    "write_tasks": frozenset({"developer", "admin"}),
-    "read_runs": frozenset({"viewer", "operator", "developer", "admin"}),
-    "trigger": frozenset({"operator", "developer", "admin"}),
+    "read_tasks": frozenset({"viewer", "operator", "developer", "admin", "user"}),
+    "write_tasks": frozenset({"developer", "admin", "user"}),
+    "read_runs": frozenset({"viewer", "operator", "developer", "admin", "user"}),
+    "trigger": frozenset({"operator", "developer", "admin", "user"}),
     "read_connections": frozenset({"developer", "admin"}),
     "write_connections": frozenset({"developer", "admin"}),
-    "read_audit": frozenset({"viewer", "operator", "developer", "admin"}),
+    "read_audit": frozenset({"viewer", "operator", "developer", "admin", "user"}),
     "manage_roles": frozenset({"admin"}),
     "complete_run": frozenset({"admin"}),
     "purge_audit": frozenset({"admin"}),
@@ -37,6 +37,14 @@ class Actor:
     role: str
     auth_source: str
     service_account_id: int | None = None
+    # True only for the local admin, a local user flagged as global admin, or
+    # an LDAP identity whose current role mapping is admin. Task-scoped
+    # permissions never set this flag.
+    is_global_admin: bool = False
+    # LDAP identity claims captured at login. Roles are resolved from them on
+    # every request, so a permission is never cached here.
+    ldap_groups: tuple[str, ...] = ()
+    local_user_id: int | None = None
 
 
 def can(role: str, capability: str) -> bool:
