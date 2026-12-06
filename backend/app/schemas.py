@@ -352,6 +352,39 @@ class ClearCreate(BaseModel):
         return stripped
 
 
+class NodeRunTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: int = Field(ge=1)
+    node_id: str = Field(min_length=1, max_length=255)
+
+
+class NodeRunFilter(BaseModel):
+    """Structured filter shared by Node Runs list and batch select-all."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["formal", "debug", "dry"] = "formal"
+    dag_id: int | None = Field(default=None, ge=1)
+    node: str | None = None
+    operator: str | None = None
+    status: Literal[
+        "queued", "running", "success", "failed", "cancelled", "skipped"
+    ] | None = None
+    trigger: Literal["scheduled", "manual"] | None = None
+    started_from: datetime | None = None
+    started_to: datetime | None = None
+
+
+class NodeBatchClearCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    targets: list[NodeRunTarget] | None = None
+    filter: NodeRunFilter | None = None
+    include_downstream: bool = False
+    dry_run: bool = False
+
+
 class PythonSyntaxHint(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
