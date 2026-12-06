@@ -8,7 +8,7 @@ async function signIn(page: Page) {
   await page.getByPlaceholder("LDAP user or local admin").fill(USERNAME);
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/tasks$/);
+  await expect(page).toHaveURL(/\/$/);
 }
 
 /** Two executable nodes hang off start and run at the same time. */
