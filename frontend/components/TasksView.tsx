@@ -23,6 +23,7 @@ import { App, Select } from "@/components/ui/kit";
 import { EmptyHint } from "@/components/EmptyHint";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusTag } from "@/components/StatusTag";
+import { useSession } from "@/components/SessionGate";
 import { TaskAccessDialog } from "@/components/TaskAccessDialog";
 import { TaskDescriptionText } from "@/components/TaskDescriptionText";
 import { useTriggerRun } from "@/components/TriggerRunModal";
@@ -61,7 +62,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { apiFetch } from "@/lib/api";
 import { formatInMacau, formatInZone, formatRelativeTime } from "@/lib/runDisplay";
-import { hasTaskPermission, type TaskPermission } from "@/lib/session";
+import { hasTaskPermission, isGlobalAdmin, type TaskPermission } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 type RunSummary = {
@@ -86,7 +87,12 @@ type TaskRow = {
   latest_run: RunSummary | null;
 };
 
-type FolderRow = { id: number; name: string; task_count: number };
+type FolderRow = {
+  id: number;
+  name: string;
+  task_count: number;
+  can_create_task?: boolean;
+};
 
 type QuickFilter = "all" | "scheduled" | "latest_failed";
 
@@ -113,6 +119,7 @@ function matchesQuickFilter(row: TaskRow, filter: QuickFilter): boolean {
 export function TasksView() {
   const { message } = App.useApp();
   const router = useRouter();
+  const { me } = useSession();
   const [keyword, setKeyword] = useState("");
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
   const [folderFilter, setFolderFilter] = useState<string>("all");
@@ -126,6 +133,7 @@ export function TasksView() {
   const [createName, setCreateName] = useState("");
   const [createDescription, setCreateDescription] = useState("");
   const [createConcurrency, setCreateConcurrency] = useState(1);
+  const [createFolderId, setCreateFolderId] = useState<string>("");
   const [creating, setCreating] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
@@ -173,6 +181,11 @@ export function TasksView() {
   }, []);
 
   const { openRun, triggeringId, modal: triggerModal } = useTriggerRun(load);
+  const admin = isGlobalAdmin(me);
+  const canCreateFolderIds = folders
+    .filter((folder) => folder.can_create_task === true)
+    .map((folder) => folder.id);
+  const canCreateTask = admin || canCreateFolderIds.length > 0;
 
   async function createTask() {
     if (creating) return;
@@ -185,6 +198,10 @@ export function TasksView() {
       message.error("Concurrency must be an integer of at least 1");
       return;
     }
+    if (!admin && createFolderId === "") {
+      message.error("Choose a folder where you have task.edit");
+      return;
+    }
     setCreating(true);
     try {
       const response = await apiFetch("/dags", {
@@ -194,6 +211,7 @@ export function TasksView() {
           name,
           concurrency: createConcurrency,
           description: createDescription.trim() || null,
+          folder_id: createFolderId === "" ? null : Number.parseInt(createFolderId, 10),
         }),
       });
       const body: unknown = await response.json().catch(() => null);
@@ -208,6 +226,7 @@ export function TasksView() {
       setCreateOpen(false);
       setCreateName("");
       setCreateDescription("");
+      setCreateFolderId("");
       if (createdId === null) {
         message.success("Task created");
         await load();
@@ -296,17 +315,22 @@ export function TasksView() {
         title="Tasks"
         description="Open a task for its run history and settings. Run queues a published version."
         extra={
-          <Button
-            onClick={() => {
-              setCreateName("");
-              setCreateDescription("");
-              setCreateConcurrency(1);
-              setCreateOpen(true);
-            }}
-          >
-            <Plus className="size-4" aria-hidden="true" />
-            New task
-          </Button>
+          canCreateTask ? (
+            <Button
+              onClick={() => {
+                setCreateName("");
+                setCreateDescription("");
+                setCreateConcurrency(1);
+                setCreateFolderId(
+                  admin ? "" : String(canCreateFolderIds[0] ?? ""),
+                );
+                setCreateOpen(true);
+              }}
+            >
+              <Plus className="size-4" aria-hidden="true" />
+              New task
+            </Button>
+          ) : null
         }
       />
 
@@ -698,6 +722,31 @@ export function TasksView() {
               />
             </div>
             <div className="space-y-1.5">
+              <Label htmlFor="new-task-folder">Folder</Label>
+              <Select<string>
+                id="new-task-folder"
+                aria-label="Task folder"
+                value={createFolderId}
+                options={[
+                  ...(admin ? [{ value: "", label: "No folder" }] : []),
+                  ...folders
+                    .filter((folder) => admin || folder.can_create_task === true)
+                    .map((folder) => ({
+                      value: String(folder.id),
+                      label: folder.name,
+                    })),
+                ]}
+                onChange={(value) => setCreateFolderId(value ?? "")}
+                placeholder={admin ? "No folder" : "Select a folder"}
+                style={{ width: "100%" }}
+              />
+              {admin ? null : (
+                <p className="text-xs text-fg-muted">
+                  A task must be created in a folder where you have task.edit.
+                </p>
+              )}
+            </div>
+            <div className="space-y-1.5">
               <Label htmlFor="new-task-concurrency">Concurrency</Label>
               <Input
                 id="new-task-concurrency"
@@ -721,7 +770,10 @@ export function TasksView() {
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={creating}>
+              <Button
+                type="submit"
+                disabled={creating || (!admin && createFolderId === "")}
+              >
                 {creating ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
                 Create
               </Button>

@@ -120,16 +120,13 @@ from app.schemas import (
 from app.services.audit_log import append_audit
 from app.services.access import (
     ALL_PERMISSIONS,
-    ATOMIC_PERMISSIONS,
-    SYSTEM_ROLES,
-    AccessInputError,
+    can_create_task,
     can_manage_team_members,
     ensure_system_roles,
+    folder_permissions,
     is_global_admin,
     is_service_account,
     require_task_perm,
-    role_permission_set,
-    system_role,
     task_permissions,
     team_admin_team_ids,
     visible_dag_ids,
@@ -222,6 +219,14 @@ def create_dag(body: DagCreate, request: Request, session: Session = Depends(get
         raise HTTPException(status_code=403, detail="forbidden")
     if body.folder_id is not None and session.get(TaskFolder, body.folder_id) is None:
         raise HTTPException(status_code=404, detail="folder not found")
+    # Option 1: creating a task is a task.edit action on a folder. A
+    # non-admin must name a folder they hold task.edit on and cannot create an
+    # ungrouped task; a global admin may create anywhere or ungrouped.
+    if not can_create_task(session, actor, body.folder_id):
+        raise HTTPException(
+            status_code=403,
+            detail="task.edit on the target folder is required",
+        )
     dag = Dag(
         name=body.name,
         description=body.description,
@@ -232,31 +237,18 @@ def create_dag(body: DagCreate, request: Request, session: Session = Depends(get
     session.add(dag)
     try:
         session.flush()
-        # The creator owns the new task. Without this grant a non-admin could
-        # create a task and immediately lose sight of it under default deny.
-        if not is_global_admin(actor):
-            editor = system_role(session, "Editor")
-            session.add(
-                TaskAcl(
-                    dag_id=dag.id,
-                    subject_type="user",
-                    subject_id=actor.username,
-                    role_id=editor.id,
-                    effect="allow",
-                )
-            )
-            session.flush()
+        permissions = (
+            ALL_PERMISSIONS
+            if is_global_admin(actor)
+            else folder_permissions(session, actor, body.folder_id)
+        )
         payload = {
             "id": dag.id,
             "name": dag.name,
             "concurrency": dag.concurrency,
             "pass_output_to_downstream": dag.pass_output_to_downstream,
             "folder_id": dag.folder_id,
-            "permissions": sorted(
-                ALL_PERMISSIONS
-                if is_global_admin(actor)
-                else role_permission_set(editor)
-            ),
+            "permissions": sorted(permissions),
         }
         # FastAPI sends the response before it closes the ``get_db`` dependency,
         # so a flush alone would let the client request the new DAG (for example
@@ -1813,25 +1805,63 @@ def delete_dag(dag_id: int, request: Request, session: Session = Depends(get_db)
 
 @router.get("/folders")
 def list_folders(request: Request, session: Session = Depends(get_db)) -> list[dict]:
-    current_actor(request)
+    actor = current_actor(request)
+    if is_service_account(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
     ensure_system_roles(session)
-    counts = dict(
-        session.execute(
-            select(Dag.folder_id, func.count(Dag.id)).group_by(Dag.folder_id)
-        ).all()
-    )
+    folders = session.scalars(
+        select(TaskFolder).order_by(TaskFolder.name.asc())
+    ).all()
+    if is_global_admin(actor):
+        counts = dict(
+            session.execute(
+                select(Dag.folder_id, func.count(Dag.id)).group_by(Dag.folder_id)
+            ).all()
+        )
+        session.commit()
+        return [
+            {
+                "id": folder.id,
+                "name": folder.name,
+                "task_count": int(counts.get(folder.id, 0)),
+                "can_create_task": True,
+                "created_at": folder.created_at.isoformat() if folder.created_at else None,
+            }
+            for folder in folders
+        ]
+
+    # Rule: a non-admin sees a folder only when it holds an effective folder
+    # ACL there, or when at least one task inside is visible. task_count counts
+    # only tasks this actor may view, so hidden task names/counts never leak.
+    dags = session.scalars(
+        select(Dag).where(Dag.folder_id.is_not(None)).order_by(Dag.id.asc())
+    ).all()
+    by_folder: dict[int, list[Dag]] = {}
+    for dag in dags:
+        if dag.folder_id is not None:
+            by_folder.setdefault(dag.folder_id, []).append(dag)
+
+    visible: list[dict] = []
+    for folder in folders:
+        permissions = folder_permissions(session, actor, folder.id)
+        visible_count = sum(
+            1
+            for dag in by_folder.get(folder.id, [])
+            if "task.view" in task_permissions(session, actor, dag)
+        )
+        if not permissions and visible_count == 0:
+            continue
+        visible.append(
+            {
+                "id": folder.id,
+                "name": folder.name,
+                "task_count": visible_count,
+                "can_create_task": "task.edit" in permissions,
+                "created_at": folder.created_at.isoformat() if folder.created_at else None,
+            }
+        )
     session.commit()
-    return [
-        {
-            "id": folder.id,
-            "name": folder.name,
-            "task_count": int(counts.get(folder.id, 0)),
-            "created_at": folder.created_at.isoformat() if folder.created_at else None,
-        }
-        for folder in session.scalars(
-            select(TaskFolder).order_by(TaskFolder.name.asc())
-        ).all()
-    ]
+    return visible
 
 
 @router.post("/folders", status_code=201)

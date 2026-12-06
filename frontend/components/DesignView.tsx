@@ -77,7 +77,7 @@ type VersionRow = {
 export function DesignView({ dagId }: { dagId: string }) {
   const { message } = App.useApp();
   const { requestNavigate } = useLeaveGuard();
-  const { ready } = useSession();
+  const { me, ready } = useSession();
   const [permissions, setPermissions] = useState<TaskPermission[] | null>(null);
   const [accessOpen, setAccessOpen] = useState(false);
   const allowed = permissions === null || permissions.includes("task.edit");
@@ -121,7 +121,7 @@ export function DesignView({ dagId }: { dagId: string }) {
   const [savedSignature, setSavedSignature] = useState(() => canvasSignature([], [], []));
   const [draftSignature, setDraftSignature] = useState(() => canvasSignature([], [], []));
   const { runWithInputs, modal: inputsModal } = useRunInputsModal();
-  const connections = useConnectionLists();
+  const connections = useConnectionLists(Boolean(me?.can_read_connections));
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);

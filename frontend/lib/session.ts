@@ -18,6 +18,7 @@ export type SessionUser = {
   team_admin_of?: number[];
   global_permissions?: TaskPermission[];
   can_clear_any?: boolean;
+  can_read_connections?: boolean;
 };
 
 export function canConfigure(role: RoleName) {
