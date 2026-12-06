@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -20,6 +21,12 @@ from pathlib import Path
 from app.config import get_settings
 from app.services.cancel_watch import CancelWatch
 from app.services.logs import append_log, log_message, logged_stdout
+from app.services.operators.identity import (
+    OperatorIdentityError,
+    hand_to_operator,
+    operator_identity,
+    operator_popen_kwargs,
+)
 from app.services.operators.log_text import failed_message, running_message, started_message
 from app.services.operators.process_group import (
     Budget,
@@ -234,11 +241,17 @@ def run_file(
         running_message(operator, f"script {script.name}"),
         level="INFO",
     )
+    budget = Budget.start(timeout_seconds)
+    try:
+        launch = _operator_script(script, cwd)
+        identity = operator_popen_kwargs()
+    except OperatorIdentityError as exc:
+        append_log(log_path, failed_message(operator, str(exc)), level="ERROR")
+        return OperatorOutcome("failed", str(exc), retryable=False)
     with logged_stdout(log_path) as handle:
-        budget = Budget.start(timeout_seconds)
         try:
             process = subprocess.Popen(
-                [sys.executable, str(script), *args],
+                [sys.executable, str(launch), *args],
                 stdin=subprocess.DEVNULL,
                 stdout=handle,
                 stderr=subprocess.STDOUT,
@@ -246,6 +259,7 @@ def run_file(
                 env=kept_env(extra_env),
                 start_new_session=operator_new_session(),
                 preexec_fn=rlimit_preexec(budget),
+                **identity,
             )
         except OSError:
             append_log(log_path, failed_message(operator, "failed to start"), level="ERROR")
@@ -258,6 +272,43 @@ def run_file(
         operator=operator,
         detail=f"script {script.name}",
     )
+
+
+def _operator_script(script: Path, cwd: str) -> Path:
+    """Return a script path the dropped operator account can read.
+
+    A read-only host mount may be owned by a uid the operator account cannot
+    read. The source stays untouched: the worker copies it into the attempt
+    work directory, which the operator already owns. Without a configured
+    account this returns the mounted path unchanged.
+    """
+    identity = operator_identity()
+    if identity is None or _readable_by(script, identity.uid, identity.gid):
+        return script
+    copy = Path(cwd) / f"taskops-{script.name}"
+    shutil.copyfile(script, copy)
+    os.chmod(copy, 0o640)
+    hand_to_operator(copy)
+    return copy
+
+
+def _readable_by(path: Path, uid: int, gid: int) -> bool:
+    """Approximate the dropped account's read access to ``path``."""
+    for candidate in (path, *path.parents):
+        try:
+            info = candidate.stat()
+        except OSError:
+            return False
+        if info.st_uid == uid:
+            permissions = (info.st_mode >> 6) & 0o7
+        elif info.st_gid == gid:
+            permissions = (info.st_mode >> 3) & 0o7
+        else:
+            permissions = info.st_mode & 0o7
+        needed = 0o4 if candidate == path else 0o1
+        if permissions & needed != needed:
+            return False
+    return True
 
 
 def merged_env(config: dict, injected: dict[str, str]) -> dict[str, str] | None:

@@ -12,6 +12,7 @@ from pathlib import Path
 from app.services.cancel_watch import CancelWatch
 from app.services.logs import append_log, logged_stdout
 from app.services.operators.binding import AttemptCtx, CheckEnv, text_field
+from app.services.operators.identity import OperatorIdentityError, operator_popen_kwargs
 from app.services.operators.log_text import failed_message, running_message, started_message
 from app.services.operators.process_group import (
     Budget,
@@ -42,8 +43,13 @@ def run_bash(
         return OperatorOutcome("failed", "command is required")
     visible = command if shown is None else shown
     append_log(log_path, running_message("bash", visible), level="INFO")
+    budget = Budget.start(timeout_seconds)
+    try:
+        identity = operator_popen_kwargs()
+    except OperatorIdentityError as exc:
+        append_log(log_path, failed_message("bash", str(exc)), level="ERROR")
+        return OperatorOutcome("failed", str(exc), retryable=False)
     with logged_stdout(log_path) as handle:
-        budget = Budget.start(timeout_seconds)
         process = subprocess.Popen(
             ["bash", "-lc", command],
             stdout=handle,
@@ -52,6 +58,7 @@ def run_bash(
             env=kept_env(extra_env),
             start_new_session=operator_new_session(),
             preexec_fn=rlimit_preexec(budget),
+            **identity,
         )
         cancel.bind_process_group(process.pid)
         end = wait_process_group(process, cancel, budget)

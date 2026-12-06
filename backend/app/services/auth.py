@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import enum
 import hashlib
+import logging
 import secrets
 from dataclasses import dataclass
 from datetime import timedelta
@@ -17,7 +18,7 @@ from datetime import timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.models.auth_session import AuthSession
 from app.models.access import LocalUser
 from app.models.local_admin import LocalAdmin
@@ -36,6 +37,8 @@ from app.services.ldap_auth import get_directory
 from app.services.lifecycle import utcnow
 from app.services.passwords import hash_password, verify_password
 from app.services.rbac import Actor, choose_role
+
+logger = logging.getLogger("task_orchestrator.auth")
 
 # At most one last_used_at write per session per minute.
 _LAST_USED_WRITE_INTERVAL = timedelta(minutes=1)
@@ -90,6 +93,7 @@ def bootstrap_local_admin() -> None:
         if existing:
             return
         if not password:
+            _report_missing_admin(settings, session)
             return
         session.add(
             LocalAdmin(
@@ -103,6 +107,32 @@ def bootstrap_local_admin() -> None:
         raise
     finally:
         session.close()
+
+
+def missing_admin_warning(settings: Settings, local_user_count: int) -> str | None:
+    """Explain an unusable first boot, or return ``None`` when sign-in works.
+
+    The message never contains a secret; it points at the two supported ways
+    to create an account.
+    """
+    if settings.local_admin_password:
+        return None
+    if settings.ldap_url.strip():
+        return None
+    if local_user_count:
+        return None
+    return (
+        "No local admin exists and LOCAL_ADMIN_PASSWORD is empty. Nobody can "
+        "sign in: set LOCAL_ADMIN_PASSWORD before the first startup (see "
+        ".env.example) or configure LDAP_URL, then restart the api."
+    )
+
+
+def _report_missing_admin(settings: Settings, session: Session) -> None:
+    local_users = session.scalar(select(func.count()).select_from(LocalUser)) or 0
+    message = missing_admin_warning(settings, local_users)
+    if message is not None:
+        logger.error(message)
 
 
 def authenticate(session: Session, username: str, password: str) -> Actor:

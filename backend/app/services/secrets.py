@@ -5,6 +5,8 @@ Decryption stays in this module. Operators do not import here.
 
 from __future__ import annotations
 
+import os
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 
@@ -48,14 +50,52 @@ def _key_material() -> str:
     configured = get_settings().credential_key.strip()
     if configured:
         return configured
-    path = _key_path()
-    if path.is_file():
+    return load_or_create_credential_key(_key_path())
+
+
+def load_or_create_credential_key(path: Path) -> str:
+    """Return the Fernet key stored at ``path``, creating it atomically.
+
+    The key file is published with a hard link, so two containers starting at
+    once cannot expose a half-written key: the first writer wins and every
+    reader sees one complete file. The file mode is 0600, and an existing key
+    from an older install is tightened on read.
+    """
+    if path.is_file() and path.stat().st_size > 0:
+        os.chmod(path, 0o600)
         return path.read_text(encoding="utf-8").strip()
-    generated = Fernet.generate_key().decode("ascii")
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(generated + "\n", encoding="utf-8")
-    path.chmod(0o600)
-    return generated
+    generated = Fernet.generate_key().decode("ascii")
+    fd, temporary = tempfile.mkstemp(prefix=".credential-", dir=path.parent)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as handle:
+            handle.write(generated + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        for _ in range(2):
+            try:
+                os.link(temporary, path)
+                break
+            except FileExistsError:
+                if path.stat().st_size > 0:
+                    # Another process published first; use that key for both.
+                    break
+                # A crash may have left an empty placeholder; replace it.
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    pass
+        else:
+            raise OSError("cannot publish credential.key")
+    finally:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+    os.chmod(path, 0o600)
+    return path.read_text(encoding="utf-8").strip()
 
 
 def _key_path() -> Path:

@@ -64,7 +64,7 @@ Publish container ports on private interfaces only. If the app runs under Docker
 | `attempt-logs` | `/app/logs` | Attempt log files; shared by API and worker |
 | frontend | none | Stateless; rebuild from the image |
 
-`api` and `worker` must share the same `/app/data` volume (`app-data` in the repository compose file) when `CREDENTIAL_KEY` is empty. The first process generates `/app/data/credential.key`; the other must read the same file. In production, set `CREDENTIAL_KEY` from a secret manager instead and keep the volume for logs and any future local state.
+`api` and `worker` must share the same `/app/data` volume (`app-data` in the repository compose file) when `CREDENTIAL_KEY` is empty. The first process generates `/app/data/credential.key` atomically with mode `0600`, owned by root; the other must read the same file. Task-node subprocesses run as the unprivileged `taskrunner` account (`OPERATOR_RUN_AS_USER`) and cannot read that key or the api/worker `/proc/<pid>/environ`. In production, set `CREDENTIAL_KEY` from a secret manager instead and keep the volume for logs and any future local state.
 
 ### Database and application role
 
