@@ -48,7 +48,7 @@ export function TaskSelect({
       label="Task filter"
       value={value}
       onChange={onChange}
-      className="w-[6.75rem]"
+      className="w-[6.25rem]"
       options={[
         { label: "All tasks", value: "" },
         ...tasks.map((task) => ({ label: task.name, value: String(task.id) })),
