@@ -178,7 +178,7 @@ def test_local_users_are_created_by_admin_and_default_denied(client):
     assert me["global_permissions"] == []
     assert client.get("/dags", headers=headers).json() == []
     assert client.get(f"/dags/{task}", headers=headers).status_code == 403
-    assert client.get("/roles", headers=headers).status_code == 200
+    assert client.get("/roles", headers=headers).status_code == 403
     assert client.get("/local-users", headers=headers).status_code == 403
 
 

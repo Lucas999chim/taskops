@@ -65,7 +65,11 @@ def run_logs_payload(session: Session, run: Run) -> dict:
             )
         )
         if attempt is not None:
-            remaining = max(0, remaining - payload_nodes[-1]["log_bytes"])
+            if payload_nodes[-1]["log_omitted"]:
+                # No later segment can fit once this one has no budget left.
+                remaining = 0
+            else:
+                remaining = max(0, remaining - payload_nodes[-1]["log_bytes"])
 
     payload_nodes.sort(key=lambda row: _sort_key(row, position))
     return {
@@ -145,6 +149,12 @@ def _segment(
         content, truncated, _size = read_log_tail(
             run.dag_id, run.id, attempt.id, limit
         )
+        # The tail reader drops a leading partial line. When that leaves no
+        # complete line and the total budget, not the per-node cap, is the
+        # reason, the segment is omitted and the reader must be told so.
+        if truncated and content == "" and remaining < NODE_LOG_MAX_BYTES:
+            omitted = True
+            truncated = False
     failure = log_error_summary(path) if attempt.status.value == "failed" else None
     base.update(
         {

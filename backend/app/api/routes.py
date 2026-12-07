@@ -123,6 +123,7 @@ from app.services.audit_log import append_audit
 from app.services.access import (
     ALL_PERMISSIONS,
     can_create_task,
+    can_manage_task_access,
     can_manage_team_members,
     ensure_system_roles,
     folder_permissions,
@@ -188,7 +189,9 @@ from app.services.serialization import (
 from app.services.graph import (
     branch_edge_error,
     control_timeout_error,
+    cycle_error,
     display_name_error,
+    duplicate_node_id_error,
     is_empty_graph,
 )
 from app.services.trigger_rules import trigger_rule_error
@@ -607,6 +610,12 @@ def create_dag_version(dag_id: int, body: DagVersionCreate, request: Request) ->
         if problem:
             raise HTTPException(status_code=400, detail=problem)
         problem = trigger_rule_error(body.definition)
+        if problem:
+            raise HTTPException(status_code=422, detail=problem)
+        problem = duplicate_node_id_error(body.definition)
+        if problem:
+            raise HTTPException(status_code=422, detail=problem)
+        problem = cycle_error(body.definition)
         if problem:
             raise HTTPException(status_code=422, detail=problem)
         version = append_version(session, dag_id, body.definition, published=True)
@@ -2373,7 +2382,13 @@ def remove_team_member(
 
 @router.get("/roles")
 def list_roles(request: Request, session: Session = Depends(get_db)) -> list[dict]:
-    current_actor(request)
+    actor = current_actor(request)
+    # Only role managers and people who can actually edit task access need the
+    # catalog. An ordinary viewer must not enumerate internal role rows.
+    if not can(actor.role, "manage_roles") and not can_manage_task_access(
+        session, actor
+    ):
+        raise HTTPException(status_code=403, detail="forbidden")
     ensure_system_roles(session)
     usage: dict[int, int] = {}
     for model in (FolderAcl, TaskAcl):

@@ -100,6 +100,21 @@ class AccessInputError(Exception):
         super().__init__(detail)
 
 
+VIEW_CHUNK_SIZE = 10_000
+
+
+def chunks(values: Iterable[int], size: int = VIEW_CHUNK_SIZE) -> Iterable[list[int]]:
+    """Split ids so a query never exceeds PostgreSQL's bind-parameter limit."""
+    batch: list[int] = []
+    for value in values:
+        batch.append(value)
+        if len(batch) >= size:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
+
+
 def role_name(actor: Actor) -> str:
     return "admin" if is_global_admin(actor) else "user"
 
@@ -403,6 +418,23 @@ def visible_dag_ids(session: Session, actor: Actor) -> set[int]:
         for dag in candidates
         if "task.view" in permissions.get(dag.id, frozenset())
     }
+
+
+def can_manage_task_access(session: Session, actor: Actor) -> bool:
+    """True when any visible task grants this actor ``task.manage_access``.
+
+    The access dialog needs the role catalog. It is shown for that permission,
+    so a user who holds it must still be able to list roles even though they
+    are not a global role manager.
+    """
+    if is_global_admin(actor):
+        return True
+    for batch in chunks(sorted(visible_dag_ids(session, actor))):
+        dags = session.scalars(select(Dag).where(Dag.id.in_(batch))).all()
+        permissions = task_permissions_many(session, actor, dags)
+        if any("task.manage_access" in granted for granted in permissions.values()):
+            return True
+    return False
 
 
 def require_task_perm(
