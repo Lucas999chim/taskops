@@ -146,6 +146,19 @@ test("run tables keep their top and rows while loading", async ({ page }) => {
   expect(await nodePanel.getByRole("row").count()).toBeGreaterThan(0);
 });
 
+async function enableSchedule(page: Page) {
+  const scheduleSwitch = page.getByRole("switch", { name: "Schedule enabled" });
+  const timezone = page.getByRole("combobox", { name: "Timezone" });
+  // The settings dialog loads asynchronously and can reset a toggle clicked
+  // before the fetch lands, so keep toggling until both stick together.
+  await expect(async () => {
+    if (!(await scheduleSwitch.isChecked())) await scheduleSwitch.click();
+    await expect(scheduleSwitch).toBeChecked({ timeout: 1_000 });
+    await expect(timezone).toBeEditable({ timeout: 1_000 });
+  }).toPass({ timeout: 30_000 });
+  return timezone;
+}
+
 test("Escape closes only the Select inside a dialog", async ({ page }) => {
   test.setTimeout(90_000);
   await signIn(page);
@@ -166,8 +179,7 @@ test("Escape closes only the Select inside a dialog", async ({ page }) => {
   await page.goto(`/tasks/${task.id}?tab=design`);
   await page.getByRole("button", { name: "Task settings" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(1);
-  await page.getByRole("switch", { name: "Schedule enabled" }).click();
-  const timezone = page.getByRole("combobox", { name: "Timezone" });
+  const timezone = await enableSchedule(page);
   await timezone.click();
   await expect(page.getByRole("listbox")).toHaveCount(1);
   await page.keyboard.press("Escape");

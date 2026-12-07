@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2, RefreshCw, Trash2, X } from "lucide-react";
+import { RefreshCw, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -305,13 +305,6 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         onReset={resetFilters}
         actions={
           <>
-            <span
-              data-testid="runs-loading"
-              aria-live="polite"
-              className="inline-flex h-8 w-7 items-center justify-center text-fg-muted"
-            >
-              {loading ? <Loader2 className="size-3.5 animate-spin" aria-label="Loading runs" /> : null}
-            </span>
             <Button
               variant="outline"
               size="sm"
@@ -337,7 +330,7 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
               aria-pressed={filters.kind === option.value}
               onClick={() => update({ kind: option.value })}
               className={cn(
-                "rounded-[6px] px-2.5 py-1 text-xs font-medium outline-none transition-[color,background-color,box-shadow] duration-150 ease-[var(--ease-precision)] focus-visible:ring-2 focus-visible:ring-ring/60",
+                "rounded-[6px] px-2 py-1 text-xs font-medium outline-none transition-[color,background-color,box-shadow] duration-150 ease-[var(--ease-precision)] focus-visible:ring-2 focus-visible:ring-ring/60",
                 filters.kind === option.value
                   ? "bg-surface text-foreground shadow-sm"
                   : "text-fg-muted hover:text-fg-secondary",
@@ -353,28 +346,28 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
           onChange={(event) => setNodeDraft(event.target.value)}
           placeholder="Node"
           aria-label="Node filter"
-          className="h-8 w-24 text-xs"
+          className="h-8 w-[5.5rem] text-xs"
         />
         <FilterSelect
           label="Operator filter"
           value={filters.operator}
           options={OPERATOR_OPTIONS}
           onChange={(operator) => update({ operator })}
-          className="w-[7.5rem]"
+          className="w-[8rem]"
         />
         <FilterSelect
           label="Status filter"
           value={filters.status}
           options={NODE_STATUS_OPTIONS}
           onChange={(status) => update({ status })}
-          className="w-[7rem]"
+          className="w-[7.5rem]"
         />
         <FilterSelect
           label="Trigger filter"
           value={filters.trigger}
           options={TRIGGER_OPTIONS}
           onChange={(trigger) => update({ trigger: trigger as TriggerFilter })}
-          className="w-[6.75rem]"
+          className="w-[7.25rem]"
         />
         <TimeRangeField
           value={filters.range}
