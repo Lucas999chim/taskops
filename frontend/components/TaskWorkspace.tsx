@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 
 import { DesignView } from "@/components/DesignView";
 import { EmptyHint } from "@/components/EmptyHint";
@@ -140,6 +140,8 @@ export function TaskWorkspace({
   const [createConcurrency, setCreateConcurrency] = useState(1);
   const [createFolderId, setCreateFolderId] = useState<string>("");
   const [creating, setCreating] = useState(false);
+  const [draggingTaskId, setDraggingTaskId] = useState<number | null>(null);
+  const [dragOverGroup, setDragOverGroup] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (isSessionEnding()) {
@@ -255,6 +257,92 @@ export function TaskWorkspace({
     () => buildExplorerTree(tasks, folders, keyword),
     [tasks, folders, keyword],
   );
+  // While a task is in flight, keep an Unassigned target reachable even when
+  // every task currently sits inside a folder.
+  const dragTree = useMemo(() => {
+    if (draggingTaskId === null) return tree;
+    if (tree.some((group) => group.id === null)) return tree;
+    return [...tree, { id: null, name: "Unassigned", canCreateTask: false, tasks: [] }];
+  }, [tree, draggingTaskId]);
+
+  function canDragTask(task: ExplorerTask & { permissions?: TaskPermission[] }): boolean {
+    return admin || hasTaskPermission(task.permissions, "task.edit");
+  }
+
+  function groupKey(group: { id: number | null }): string {
+    return group.id === null ? "unassigned" : String(group.id);
+  }
+
+  function onTaskDragStart(
+    event: DragEvent<HTMLAnchorElement>,
+    task: ExplorerTask & { permissions?: TaskPermission[] },
+  ) {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", String(task.id));
+    setDraggingTaskId(task.id);
+  }
+
+  function onTaskDragEnd() {
+    setDraggingTaskId(null);
+    setDragOverGroup(null);
+  }
+
+  function onGroupDragOver(event: DragEvent<HTMLDivElement>, key: string) {
+    if (draggingTaskId === null) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    if (dragOverGroup !== key) setDragOverGroup(key);
+  }
+
+  function onGroupDragLeave(event: DragEvent<HTMLDivElement>, key: string) {
+    const next = event.relatedTarget as Node | null;
+    if (next && event.currentTarget.contains(next)) return;
+    if (dragOverGroup === key) setDragOverGroup(null);
+  }
+
+  function onGroupDrop(event: DragEvent<HTMLDivElement>, group: { id: number | null }) {
+    event.preventDefault();
+    const taskId = Number.parseInt(event.dataTransfer.getData("text/plain"), 10);
+    setDragOverGroup(null);
+    setDraggingTaskId(null);
+    if (!Number.isInteger(taskId)) return;
+    void moveTaskToFolder(taskId, group.id);
+  }
+
+  async function moveTaskToFolder(taskId: number, folderId: number | null) {
+    const task = tasks.find((row) => row.id === taskId);
+    if (!task || task.folder_id === folderId) return;
+    const previous = task.folder_id;
+    const rollback = () =>
+      setTasks((rows) =>
+        rows.map((row) => (row.id === taskId ? { ...row, folder_id: previous } : row)),
+      );
+    setTasks((rows) =>
+      rows.map((row) => (row.id === taskId ? { ...row, folder_id: folderId } : row)),
+    );
+    try {
+      const response = await apiFetch(`/dags/${taskId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ folder_id: folderId, concurrency: task.concurrency }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        rollback();
+        message.error(explain(body, response.status));
+        return;
+      }
+      const folderName =
+        folderId === null
+          ? "Unassigned"
+          : folders.find((folder) => folder.id === folderId)?.name ?? "folder";
+      message.success(`"${task.name}" moved to ${folderName}`);
+      void load();
+    } catch (cause: unknown) {
+      rollback();
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    }
+  }
 
   function openFolder(id: number) {
     if (id === selectedFolderId && numericTaskId === null) return;
@@ -441,11 +529,22 @@ export function TaskWorkspace({
             ) : tree.length === 0 ? (
               <p className="px-2 py-6 text-center text-xs text-fg-muted">No matching tasks.</p>
             ) : (
-              tree.map((group) => {
-                const key = group.id === null ? "unassigned" : String(group.id);
+              dragTree.map((group) => {
+                const key = groupKey(group);
                 const open = collapsedGroups[key] !== true;
+                const dropActive = draggingTaskId !== null && dragOverGroup === key;
                 return (
-                  <div key={key} className="mb-0.5">
+                  <div
+                    key={key}
+                    data-drop-folder={key}
+                    onDragOver={(event) => onGroupDragOver(event, key)}
+                    onDragLeave={(event) => onGroupDragLeave(event, key)}
+                    onDrop={(event) => onGroupDrop(event, group)}
+                    className={cn(
+                      "mb-0.5 rounded-md ring-1 ring-transparent transition-[background-color,box-shadow] duration-150",
+                      dropActive && "bg-primary/5 ring-primary/50",
+                    )}
+                  >
                     <div
                       className={cn(
                         "group flex items-center gap-1 rounded-md px-1.5 py-1 text-xs",
@@ -513,11 +612,16 @@ export function TaskWorkspace({
                                 href={`/tasks/${task.id}`}
                                 aria-label={task.name}
                                 aria-current={task.id === numericTaskId ? "page" : undefined}
+                                draggable={canDragTask(task)}
+                                data-task-id={task.id}
+                                onDragStart={(event) => onTaskDragStart(event, task)}
+                                onDragEnd={onTaskDragEnd}
                                 onClick={(event) => {
                                   if (task.id === numericTaskId) event.preventDefault();
                                 }}
                                 className={cn(
                                   "flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs outline-none transition-colors",
+                                  canDragTask(task) && "cursor-grab active:cursor-grabbing",
                                   task.id === numericTaskId
                                     ? "bg-primary/10 font-medium text-foreground"
                                     : "text-fg-secondary hover:bg-surface-2/70 hover:text-foreground",
@@ -687,6 +791,10 @@ export function TaskWorkspace({
                   key={detail.id}
                   dagId={String(detail.id)}
                   embedded
+                  onTaskUpdated={() => {
+                    void load();
+                    setDetailToken((value) => value + 1);
+                  }}
                   onExitDesign={() => {
                     setDesignMounted(false);
                     selectTab("run");
