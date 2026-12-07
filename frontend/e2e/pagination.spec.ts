@@ -89,16 +89,19 @@ test("dashboard health filter and folder task list paginate long lists", async (
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
   await page.getByLabel("Folder filter").selectOption(String(folderId));
-  await expectPager(page, "1-10 of 12");
+  await expectPager(page, "1-5 of 12");
 
   // Failures come first, then the successful run, then tasks that never ran.
   await expect(page.getByTestId("dashboard-task").first()).toContainText(failedName);
   const rows = page.getByTestId("dashboard-task");
   await expect(rows.filter({ hasText: successName })).toBeVisible();
-  await expect(rows.filter({ hasText: never[7] })).toBeVisible();
-  await expect(rows.filter({ hasText: never[8] })).toHaveCount(0);
+  await expect(rows.filter({ hasText: never[2] })).toBeVisible();
+  await expect(rows.filter({ hasText: never[3] })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Page 2" }).click();
+  await expectPager(page, "6-10 of 12");
+  await expect(rows.filter({ hasText: never[5] })).toBeVisible();
+  await page.getByRole("button", { name: "Page 3" }).click();
   await expectPager(page, "11-12 of 12");
   await expect(rows.filter({ hasText: never[8] })).toBeVisible();
   await expect(rows.filter({ hasText: extraName })).toBeVisible();
@@ -110,7 +113,7 @@ test("dashboard health filter and folder task list paginate long lists", async (
   await expect(rows.filter({ hasText: successName })).toHaveCount(0);
 
   await page.getByRole("group", { name: "Task health filter" }).getByRole("button", { name: /Healthy/ }).click();
-  await expectPager(page, "1-10 of 11");
+  await expectPager(page, "1-5 of 11");
   await expect(rows.first()).toContainText(successName);
 
   await page.getByRole("group", { name: "Task health filter" }).getByRole("button", { name: /^All/ }).click();

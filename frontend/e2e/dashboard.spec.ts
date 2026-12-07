@@ -126,9 +126,9 @@ test("admin dashboard shows KPIs, task health, issues and both themes", async ({
   // One click opens the Runs page already filtered to this window.
   await banner.getByRole("link", { name: "View failed runs" }).click();
   await expect(page.getByRole("heading", { name: "Runs" })).toBeVisible();
-  await expect(page.getByLabel("Status filter")).toHaveValue("failed");
+  await expect(page.getByRole("tabpanel", { name: "Task Runs" }).getByLabel("Status filter")).toHaveValue("failed");
   // Narrow to this task so the row is on page one even on a busy history.
-  await page.getByLabel("Task filter").selectOption(String(failDag));
+  await page.getByRole("tabpanel", { name: "Task Runs" }).getByLabel("Task filter").selectOption(String(failDag));
   await expect(page.getByRole("row", { name: new RegExp(failTask) })).toBeVisible({
     timeout: 20_000,
   });
