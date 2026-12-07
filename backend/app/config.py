@@ -100,6 +100,10 @@ class Settings(BaseSettings):
     python_scripts_dir: str = Field(default="/scripts", min_length=1)
     # Seats per Data Source or Host when its max_concurrency is unset.
     connection_max_concurrency_default: int = 10
+    # Deployment label used only for safety warnings. Development and test
+    # keep the local defaults quiet; production refuses to look healthy while
+    # SECRET_KEY is still the development value.
+    environment: str = "development"
     # Signs session token hashes. Change this outside local development.
     secret_key: str = "dev-secret"
     # A login session is rejected once it is this old, even with activity.
@@ -170,6 +174,14 @@ class Settings(BaseSettings):
         if not root.is_absolute():
             root = BACKEND_ROOT / root
         return Path(os.path.realpath(root))
+
+    def insecure_secret_key(self) -> bool:
+        """True when a non-local deployment still ships the dev signing key."""
+        local = {"dev", "development", "local", "test", "testing", "ci"}
+        return (
+            self.secret_key == "dev-secret"
+            and self.environment.strip().lower() not in local
+        )
 
 
 @lru_cache

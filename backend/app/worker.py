@@ -33,6 +33,7 @@ import time
 
 from app.config import get_settings
 from app.database import init_db
+from app.services.connection_gate import sweep_dead_slots
 from app.services.execution import execute_claimed_run
 from app.services.heartbeat import recover_stale_runs
 from app.services.job_claim import claim_next_job
@@ -104,6 +105,10 @@ def poll_once() -> int | None:
             logger.exception("stale node lease sweep failed")
         node_work = node_tick()
     recover_stale_runs()
+    try:
+        sweep_dead_slots()
+    except Exception:
+        logger.exception("dead connection-slot sweep failed")
     sweep_run_directories_if_due()
     claimed = claim_next_job()
     if claimed is None:

@@ -100,6 +100,21 @@ class AccessInputError(Exception):
         super().__init__(detail)
 
 
+VIEW_CHUNK_SIZE = 10_000
+
+
+def chunks(values: Iterable[int], size: int = VIEW_CHUNK_SIZE) -> Iterable[list[int]]:
+    """Split ids so a query never exceeds PostgreSQL's bind-parameter limit."""
+    batch: list[int] = []
+    for value in values:
+        batch.append(value)
+        if len(batch) >= size:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
+
+
 def role_name(actor: Actor) -> str:
     return "admin" if is_global_admin(actor) else "user"
 
@@ -245,26 +260,29 @@ def task_permissions_many(
     cache = roles_by_id(session)
     dag_ids = [dag.id for dag in tasks]
     folder_ids = sorted({dag.folder_id for dag in tasks if dag.folder_id is not None})
-    task_rows = list(
-        session.scalars(
-            select(TaskAcl).where(
-                TaskAcl.dag_id.in_(dag_ids),
-                or_(*_subject_conditions(TaskAcl, actor.username, team_ids)),
-            )
-        ).all()
-    )
-    folder_rows = (
-        list(
+    # PostgreSQL rejects a query with more than 65,535 bind parameters. A wide
+    # folder grant can hand this function every visible task at once, so both
+    # IN lists are queried in bounded chunks.
+    task_rows = []
+    for batch in chunks(dag_ids):
+        task_rows.extend(
+            session.scalars(
+                select(TaskAcl).where(
+                    TaskAcl.dag_id.in_(batch),
+                    or_(*_subject_conditions(TaskAcl, actor.username, team_ids)),
+                )
+            ).all()
+        )
+    folder_rows = []
+    for batch in chunks(folder_ids):
+        folder_rows.extend(
             session.scalars(
                 select(FolderAcl).where(
-                    FolderAcl.folder_id.in_(folder_ids),
+                    FolderAcl.folder_id.in_(batch),
                     or_(*_subject_conditions(FolderAcl, actor.username, team_ids)),
                 )
             ).all()
         )
-        if folder_ids
-        else []
-    )
     task_entries: dict[int, list] = {}
     for entry in task_rows:
         task_entries.setdefault(entry.dag_id, []).append(entry)
@@ -403,6 +421,23 @@ def visible_dag_ids(session: Session, actor: Actor) -> set[int]:
         for dag in candidates
         if "task.view" in permissions.get(dag.id, frozenset())
     }
+
+
+def can_manage_task_access(session: Session, actor: Actor) -> bool:
+    """True when any visible task grants this actor ``task.manage_access``.
+
+    The access dialog needs the role catalog. It is shown for that permission,
+    so a user who holds it must still be able to list roles even though they
+    are not a global role manager.
+    """
+    if is_global_admin(actor):
+        return True
+    for batch in chunks(sorted(visible_dag_ids(session, actor))):
+        dags = session.scalars(select(Dag).where(Dag.id.in_(batch))).all()
+        permissions = task_permissions_many(session, actor, dags)
+        if any("task.manage_access" in granted for granted in permissions.values()):
+            return True
+    return False
 
 
 def require_task_perm(

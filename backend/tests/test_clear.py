@@ -11,6 +11,7 @@ from app.models.attempt import Attempt, AttemptReadOnlyError
 from app.models.attempt_xcom import AttemptXcom
 from app.models.audit import Audit, AuditAppendOnlyError
 from app.models.dag import Dag
+from app.models.dag_version import DagVersion
 from app.models.run import CLEAR_CONFIRM_TEXT, RunStatus
 from app.services.cascade import TraversalError, plan_clear_nodes
 from app.services.job_claim import claim_next_job
@@ -265,7 +266,21 @@ def test_cycle_rejects_the_whole_clear_and_audits(client):
             {"source": "b", "target": "a"},
         ],
     }
-    dag_id = _dag(client, "cycle", definition)
+    created = client.post("/dags", json={"name": "cycle", "concurrency": 1})
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+    # Publishing rejects a cycle now (422), so seed a legacy snapshot directly
+    # to keep exercising Clear's defensive traversal.
+    with get_session_factory()() as session:
+        session.add(
+            DagVersion(
+                dag_id=dag_id,
+                version=1,
+                definition=definition,
+                published=True,
+            )
+        )
+        session.commit()
     finished = _finish(client, dag_id)
     run_id = finished["id"]
     attempt_id = finished["attempts"][0]["id"]

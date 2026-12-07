@@ -5,15 +5,16 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 from app.api.auth_routes import router as auth_router
 from app.api.integration_docs import mount_integration_docs
 from app.api.routes import router
 from app.config import get_settings
-from app.database import init_db
+from app.database import get_session_factory, init_db
 from app.services.access import AccessDenied, bootstrap_rbac
 from app.services.auth import bootstrap_local_admin
 from app.services.heartbeat import recover_stale_runs
@@ -24,6 +25,14 @@ logger = logging.getLogger("task_orchestrator.api")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    settings = get_settings()
+    if settings.insecure_secret_key():
+        logger.warning(
+            "SECRET_KEY is still the development value while ENVIRONMENT=%s; "
+            "sessions can be forged. Set a long random SECRET_KEY before "
+            "exposing this deployment.",
+            settings.environment,
+        )
     init_db()
     bootstrap_local_admin()
     bootstrap_rbac()
@@ -33,6 +42,17 @@ async def lifespan(_app: FastAPI):
         logger.exception("session purge failed")
     recover_stale_runs(actor="api")
     yield
+
+
+def database_health() -> bool:
+    """Return True when PostgreSQL answers a trivial statement."""
+    try:
+        with get_session_factory()() as session:
+            session.execute(text("SELECT 1"))
+        return True
+    except Exception:
+        logger.exception("health check could not reach PostgreSQL")
+        return False
 
 
 def create_app() -> FastAPI:
@@ -53,7 +73,10 @@ def create_app() -> FastAPI:
     )
 
     @app.get("/health")
-    def health() -> dict[str, str]:
+    def health(response: Response) -> dict[str, str]:
+        if not database_health():
+            response.status_code = 503
+            return {"status": "unavailable"}
         return {"status": "ok"}
 
     @app.exception_handler(AccessDenied)

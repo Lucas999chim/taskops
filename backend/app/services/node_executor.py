@@ -1764,27 +1764,43 @@ def _stalled(session: Session, run: Run) -> bool:
     return last is not None and utcnow() - last >= timedelta(seconds=stall)
 
 
-def finalize_completed_node_runs(limit: int = 50) -> list[int]:
-    """Completion sweep: finalize idle node runs and clean terminal placeholders."""
-    with get_session_factory()() as session:
-        candidates = list(
-            session.scalars(
-                select(Run.id)
-                .where(Run.status == RunStatus.RUNNING, Run.node_mode.is_(True))
-                .order_by(Run.id.asc())
-                .limit(limit)
-            ).all()
-        )
+def finalize_completed_node_runs(batch_size: int = 200) -> list[int]:
+    """Completion sweep: finalize every idle node run, in id order.
+
+    A fixed first page hid runs after the first few dozen stuck ones. Walk the
+    whole running set with a cursor so a later run always gets its turn; the
+    cursor moves past terminal rows, so the loop ends even when a run is not
+    finalized yet.
+    """
     changed: list[int] = []
-    for run_id in candidates:
+    last_id = 0
+    batch_size = max(1, batch_size)
+    while True:
         with get_session_factory()() as session:
-            running = _running_executable_count(session, run_id)
-        if running:
-            continue
-        status = finalize_run_if_done(run_id)
-        if status is not None:
-            changed.append(run_id)
-    _cleanup_terminal_node_runs(limit=limit)
+            candidates = list(
+                session.scalars(
+                    select(Run.id)
+                    .where(
+                        Run.status == RunStatus.RUNNING,
+                        Run.node_mode.is_(True),
+                        Run.id > last_id,
+                    )
+                    .order_by(Run.id.asc())
+                    .limit(batch_size)
+                ).all()
+            )
+        if not candidates:
+            break
+        last_id = candidates[-1]
+        for run_id in candidates:
+            with get_session_factory()() as session:
+                running = _running_executable_count(session, run_id)
+            if running:
+                continue
+            status = finalize_run_if_done(run_id)
+            if status is not None:
+                changed.append(run_id)
+    _cleanup_terminal_node_runs()
     return changed
 
 

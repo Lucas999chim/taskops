@@ -290,6 +290,49 @@ def test_run_logs_reports_pending_node_without_an_attempt(client):
     assert pending["attempt_number"] is None
 
 
+def test_run_logs_marks_a_segment_omitted_when_no_full_line_fits(client, monkeypatch):
+    run_id, dag_id = _seed_run(
+        client,
+        name="logs-partial-line",
+        attempts=[
+            {"node_id": "start"},
+            {"node_id": "extract"},
+            {"node_id": "transform"},
+        ],
+    )
+    ids = _attempt_ids(run_id)
+    _write_log(
+        dag_id,
+        run_id,
+        ids[("start", 0)],
+        "[2026-01-01T00:00:00.000Z] INFO - short\n",
+    )
+    # A single long line means the tail reader drops the partial line and
+    # returns nothing even though the total budget still has bytes left.
+    _write_log(
+        dag_id,
+        run_id,
+        ids[("extract", 0)],
+        f"[2026-01-01T00:00:02.000Z] INFO - {'x' * 300}\n",
+    )
+    _write_log(
+        dag_id,
+        run_id,
+        ids[("transform", 0)],
+        f"[2026-01-01T00:00:03.000Z] INFO - {'y' * 300}\n",
+    )
+
+    monkeypatch.setattr("app.services.run_logs.TOTAL_LOG_MAX_BYTES", 120)
+    nodes = _segments(client, run_id)
+
+    assert nodes[0]["log_omitted"] is False
+    assert nodes[0]["log"].endswith("short\n")
+    assert nodes[1]["log_omitted"] is True
+    assert nodes[1]["log"] == ""
+    assert nodes[2]["log_omitted"] is True
+    assert nodes[2]["log"] == ""
+
+
 def test_run_logs_total_budget_omits_later_segments(client, monkeypatch):
     run_id, dag_id = _seed_run(
         client,

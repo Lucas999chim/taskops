@@ -215,6 +215,74 @@ def reachable_node_ids(
     return seen
 
 
+def duplicate_node_id_error(definition: object) -> str | None:
+    """Refuse a definition that reuses a node id.
+
+    Node ids are the identity used by edges, attempts, and Clear, so a
+    duplicate would silently replace one node in ``node_map``.
+    """
+    if not isinstance(definition, dict):
+        return None
+    raw_nodes = definition.get("nodes")
+    if not isinstance(raw_nodes, list):
+        return None
+    seen: set[str] = set()
+    for node in raw_nodes:
+        if not isinstance(node, dict):
+            continue
+        node_id = node.get("id")
+        if not isinstance(node_id, str) or node_id == "":
+            continue
+        if node_id in seen:
+            return f"duplicate node id: {node_id}"
+        seen.add(node_id)
+    return None
+
+
+def cycle_error(definition: object) -> str | None:
+    """Refuse a graph with a directed cycle before it can be published.
+
+    Kahn's traversal is used for execution order and appends unvisited nodes on
+    a cycle, so publishing must catch the cycle explicitly.
+    """
+    if not isinstance(definition, dict):
+        return None
+    raw_nodes = definition.get("nodes")
+    raw_edges = definition.get("edges")
+    if not isinstance(raw_nodes, list):
+        return None
+    ids: list[str] = []
+    for node in raw_nodes:
+        if isinstance(node, dict) and isinstance(node.get("id"), str) and node["id"]:
+            ids.append(node["id"])
+    if not ids:
+        return None
+    outgoing: dict[str, list[str]] = {node_id: [] for node_id in ids}
+    indegree: dict[str, int] = {node_id: 0 for node_id in ids}
+    if isinstance(raw_edges, list):
+        for edge in raw_edges:
+            if not isinstance(edge, dict):
+                continue
+            source = edge.get("source")
+            target = edge.get("target")
+            if source not in outgoing or target not in indegree:
+                continue
+            outgoing[source].append(target)
+            indegree[target] += 1
+    ready = [node_id for node_id in ids if indegree[node_id] == 0]
+    visited = 0
+    while ready:
+        node_id = ready.pop(0)
+        visited += 1
+        for target in outgoing[node_id]:
+            indegree[target] -= 1
+            if indegree[target] == 0:
+                ready.append(target)
+    if visited != len(ids):
+        return "graph contains a cycle"
+    return None
+
+
 def topological_order(definition: object) -> list[str]:
     """Node ids in dependency order, stable within the definition order.
 
