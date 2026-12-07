@@ -111,7 +111,7 @@ Use placeholders in documentation and inject real values from a secret manager o
 | `NODE_MAX_PARALLEL_GLOBAL` | api, worker | `16`; global executable node cap across all runs and workers |
 | `NODE_LEASE_TTL_SECONDS` | worker | `60`; a running node whose lease expires fails with `stale_lease` |
 | `NODE_HEARTBEAT_INTERVAL_SECONDS` | worker | `5`; must be lower than `NODE_LEASE_TTL_SECONDS` |
-| `NODE_CANCEL_POLL_MS` | worker | `200`; cancel and fail-fast poll interval inside one running node |
+| `NODE_CANCEL_POLL_MS` | worker | `200`; cancel poll interval inside one running node |
 | `CANCEL_KILL_GRACE_SECONDS` | worker | `2`; SIGTERM grace before SIGKILL on cancel |
 | `TIMEOUT_KILL_GRACE_SECONDS` | worker | `5`; SIGTERM grace before SIGKILL on timeout |
 | `NODE_DEFAULT_TIMEOUT_SECONDS` | api, worker | `0`; no deadline. A node may set `config.timeout_seconds` |

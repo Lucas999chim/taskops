@@ -1,4 +1,4 @@
-"""Phase 4: real node parallelism, caps, fail-fast, gate, XCom, redaction.
+"""Phase 4: real node parallelism, caps, failure isolation, gate, XCom, redaction.
 
 Every test runs against a real PostgreSQL schema. The node-mode fixture turns
 the flag on only inside the test, so the rest of the suite keeps exercising the
@@ -225,13 +225,15 @@ def test_global_cap_spans_runs_and_counter_never_leaks(client, node_env):
         assert counter.running_nodes == 0
 
 
-def test_fail_fast_cancels_running_siblings(client, node_env, tmp_path):
+def test_a_node_failure_leaves_an_independent_branch_running(client, node_env, tmp_path):
+    """Airflow semantics: the slow sibling finishes, its downstream runs, the run fails."""
     node_env(
         NODE_MAX_PARALLEL_PER_RUN="2",
         WORKER_NODE_SLOTS="2",
         NODE_MAX_PARALLEL_GLOBAL="4",
     )
     started = tmp_path / "slow.started"
+    finished = tmp_path / "slow.finished"
     definition = {
         "nodes": [
             {"id": "start", "display_name": "start", "operator": "start", "config": {}},
@@ -246,7 +248,7 @@ def test_fail_fast_cancels_running_siblings(client, node_env, tmp_path):
                 "id": "slow",
                 "display_name": "slow",
                 "operator": "bash",
-                "config": {"command": f"touch {started}; sleep 30"},
+                "config": {"command": f"touch {started}; sleep 3; touch {finished}"},
             },
             {
                 "id": "after",
@@ -261,27 +263,31 @@ def test_fail_fast_cancels_running_siblings(client, node_env, tmp_path):
             {"source": "slow", "target": "after"},
         ],
     }
-    dag_id = _version(client, "phase4-fail-fast", definition)
+    dag_id = _version(client, "phase4-failure-isolation", definition)
     run_id = _trigger(client, dag_id)
     thread, errors = _run_in_thread(poll_once)
     assert _wait_until(lambda: started.exists(), timeout=10), "slow sibling never started"
-    observed = time.monotonic()
     assert _wait_until(
-        lambda: client.get(f"/runs/{run_id}").json()["status"] == "failed",
+        lambda: _attempt_status(client, run_id, "fail") == "failed",
         timeout=10,
     )
+    # The failure does not finalize the run while the sibling is alive.
+    running = client.get(f"/runs/{run_id}").json()
+    assert running["status"] == "running", running
     assert _wait_until(
-        lambda: _attempt_status(client, run_id, "slow") == "cancelled",
-        timeout=5,
+        lambda: _attempt_status(client, run_id, "slow") == "success",
+        timeout=15,
     )
-    elapsed = time.monotonic() - observed
-    thread.join(timeout=15)
-    assert not thread.is_alive(), "poll_once did not return after fail-fast"
+    assert finished.exists(), "the independent branch was killed"
+    assert _wait_until(
+        lambda: _attempt_status(client, run_id, "after") == "success",
+        timeout=10,
+    )
+    thread.join(timeout=20)
+    assert not thread.is_alive(), "poll_once did not converge"
     assert not errors, errors[0]
-    assert elapsed < 5, f"running sibling was not killed promptly ({elapsed:.1f}s)"
-    assert _attempt_status(client, run_id, "fail") == "failed"
-    assert _attempt_status(client, run_id, "slow") == "cancelled"
-    assert _attempt_status(client, run_id, "after") == "cancelled"
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "failed", body
     assert _running_executable_count([run_id]) == 0
     assert reconcile_runtime_counter() == 0
 
@@ -426,7 +432,7 @@ def test_xcom_from_parallel_nodes_is_preserved_and_reloaded(client, node_env):
     assert "got-left-right" in log_text
 
 
-def test_claimed_sibling_is_cancelled_when_fail_fast_wins_before_context_load(
+def test_claimed_sibling_is_cancelled_when_the_run_is_already_terminal(
     client, node_env
 ):
     node_env(NODE_MAX_PARALLEL_PER_RUN="2", WORKER_NODE_SLOTS="2", NODE_MAX_PARALLEL_GLOBAL="4")
@@ -441,8 +447,8 @@ def test_claimed_sibling_is_cancelled_when_fail_fast_wins_before_context_load(
     evaluate_ready_control_nodes()
     sibling = claim_next_ready_executable_node("worker-race")
     assert sibling is not None
-    # Simulate a fail-fast from another node landing between the claim and the
-    # slot's context load.
+    # Simulate another finalizer marking the run terminal between the claim
+    # and the slot's context load.
     with get_session_factory()() as session:
         session.execute(
             update(Run).where(Run.id == run_id).values(status=RunStatus.FAILED)
@@ -458,7 +464,7 @@ def test_claimed_sibling_is_cancelled_when_fail_fast_wins_before_context_load(
     assert reconcile_runtime_counter() == 0
 
 
-def test_success_losing_the_fail_fast_race_settles_cancelled(
+def test_success_losing_the_terminal_race_settles_cancelled(
     client, node_env, monkeypatch
 ):
     node_env(NODE_MAX_PARALLEL_PER_RUN="2", WORKER_NODE_SLOTS="2", NODE_MAX_PARALLEL_GLOBAL="4")

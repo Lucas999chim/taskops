@@ -42,10 +42,15 @@ services:
       OPERATOR_RLIMIT_AS_BYTES: ${OPERATOR_RLIMIT_AS_BYTES:-1073741824}
       OPERATOR_RLIMIT_NOFILE: ${OPERATOR_RLIMIT_NOFILE:-256}
       OPERATOR_RLIMIT_FSIZE_BYTES: ${OPERATOR_RLIMIT_FSIZE_BYTES:-33554432}
+      OPERATOR_MAX_PROCS: ${OPERATOR_MAX_PROCS:-256}
       OPERATOR_LOG_MAX_BYTES: ${OPERATOR_LOG_MAX_BYTES:-10485760}
       OPERATOR_WORKDIR_ROOT: ${OPERATOR_WORKDIR_ROOT:-data/work}
       # Unprivileged account for bash/python/timedelta/ssh node subprocesses.
       OPERATOR_RUN_AS_USER: ${OPERATOR_RUN_AS_USER:-taskrunner}
+      # http operator target guard. 1 allows internal hosts; the allowlist
+      # names hosts, IPs, or CIDRs that stay reachable either way.
+      HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS: ${HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS:-0}
+      HTTP_OPERATOR_ALLOWED_HOSTS: ${HTTP_OPERATOR_ALLOWED_HOSTS:-}
       # Read-only script root for python / python_branch Script file mode.
       PYTHON_SCRIPTS_DIR: ${PYTHON_SCRIPTS_DIR:-/scripts}
       API_HOST: 0.0.0.0
@@ -107,10 +112,14 @@ services:
       OPERATOR_RLIMIT_AS_BYTES: ${OPERATOR_RLIMIT_AS_BYTES:-1073741824}
       OPERATOR_RLIMIT_NOFILE: ${OPERATOR_RLIMIT_NOFILE:-256}
       OPERATOR_RLIMIT_FSIZE_BYTES: ${OPERATOR_RLIMIT_FSIZE_BYTES:-33554432}
+      OPERATOR_MAX_PROCS: ${OPERATOR_MAX_PROCS:-256}
       OPERATOR_LOG_MAX_BYTES: ${OPERATOR_LOG_MAX_BYTES:-10485760}
       OPERATOR_WORKDIR_ROOT: ${OPERATOR_WORKDIR_ROOT:-data/work}
       # Unprivileged account for bash/python/timedelta/ssh node subprocesses.
       OPERATOR_RUN_AS_USER: ${OPERATOR_RUN_AS_USER:-taskrunner}
+      # Same http operator target guard as the API container.
+      HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS: ${HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS:-0}
+      HTTP_OPERATOR_ALLOWED_HOSTS: ${HTTP_OPERATOR_ALLOWED_HOSTS:-}
       # Same read-only script root as the API container.
       PYTHON_SCRIPTS_DIR: ${PYTHON_SCRIPTS_DIR:-/scripts}
       WORKER_POLL_INTERVAL_SECONDS: ${WORKER_POLL_INTERVAL_SECONDS:-2}

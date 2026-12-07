@@ -264,10 +264,11 @@ def _execute(run_id: int) -> str:
                         logger.info("run %s cancelled during node %s", run_id, item.node_id)
                         return RunStatus.CANCELLED.value
                     if outcome.status == "failed":
-                        # Do not fail the whole run yet: an ``all_done`` tail or
-                        # an independent branch may still have work to do. The
-                        # remaining nodes are settled by their trigger rules and
-                        # the run ends failed once nothing can run.
+                        # Airflow semantics: a failure never cancels an
+                        # independent parallel branch. Only the failed node's
+                        # own downstream is affected, and ``_pick`` settles each
+                        # of those by its trigger rule (``all_done`` still
+                        # runs). The run ends failed once nothing is left.
                         _move(item.id, RunStatus.FAILED)
                         scan.statuses[item.node_id] = "failed"
                         logger.info("run %s failed on node %s", run_id, item.node_id)
@@ -278,19 +279,6 @@ def _execute(run_id: int) -> str:
                             }
                             if dry_run and outcome.message:
                                 failed["reason"] = outcome.message
-                        keep = _failure_keep(
-                            definition, [later.node_id for later in scan.pending]
-                        )
-                        for later in list(scan.pending):
-                            if later.node_id in keep:
-                                continue
-                            _cancel_trigger_node(
-                                scan,
-                                later,
-                                dag_id=dag_id,
-                                run_id=run_id,
-                                reason="fail-fast after an upstream failure",
-                            )
                         continue
                     if not _move(item.id, RunStatus.SUCCESS):
                         released = _unowned_status(
@@ -394,37 +382,6 @@ def _pick(
                 _never: Never = unreachable
                 raise AssertionError(_never)
     return None
-
-
-def _failure_keep(definition: object, pending: list[str]) -> set[str]:
-    """Pending nodes allowed to continue after an executable failure.
-
-    Only an ``all_done`` tail, its ancestors, and its own continuation still
-    have work to do. Everything else is cancelled, which keeps the historical
-    fail-fast behaviour when no ``all_done`` node exists.
-    """
-    nodes = _node_map(definition)
-    keep: set[str] = {
-        node_id
-        for node_id in pending
-        if trigger_rule_of(nodes.get(node_id, {})) == "all_done"
-    }
-    seeds = set(keep)
-    stack = list(seeds)
-    while stack:
-        node_id = stack.pop()
-        for parent in _direct_parents(definition, node_id):
-            if parent in pending and parent not in keep:
-                keep.add(parent)
-                stack.append(parent)
-    stack = list(seeds)
-    while stack:
-        node_id = stack.pop()
-        for child in direct_downstream(definition, node_id):
-            if child in pending and child not in keep:
-                keep.add(child)
-                stack.append(child)
-    return keep
 
 
 def _cancel_trigger_node(

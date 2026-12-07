@@ -71,6 +71,10 @@ class Settings(BaseSettings):
     operator_rlimit_as_bytes: int = Field(default=1073741824, gt=0)
     operator_rlimit_nofile: int = Field(default=256, gt=0)
     operator_rlimit_fsize_bytes: int = Field(default=33554432, gt=0)
+    # Process budget for one operator UID (RLIMIT_NPROC), a fork-bomb guard.
+    # 0 disables the limit. The limit is per real UID, so every operator that
+    # runs as the same account shares it.
+    operator_max_procs: int = Field(default=256, ge=0)
     operator_log_max_bytes: int = Field(default=10485760, gt=0)
     operator_workdir_root: str = Field(default="data/work", min_length=1)
     # Unprivileged account that runs every task-node subprocess. The Docker
@@ -78,6 +82,14 @@ class Settings(BaseSettings):
     # The child gets this account's uid, primary gid, and no extra groups, so
     # it cannot read the worker's /proc/<pid>/environ or credential.key.
     operator_run_as_user: str = ""
+    # The http operator resolves its target before connecting and refuses a
+    # private, loopback, link-local, or reserved address, so a task cannot
+    # reach an internal service or a cloud metadata endpoint. Turn this on only
+    # for a deployment that legitimately calls internal hosts.
+    http_operator_allow_private_networks: bool = False
+    # Comma-separated hostnames, IPs, or CIDRs that stay reachable even when
+    # private networks are refused (for example ``postgres,10.0.0.0/8``).
+    http_operator_allowed_hosts: str = ""
     # Read-only root for ``python``/``python_branch`` Script file mode. The
     # Docker stack mounts a host folder here; a relative path is resolved from
     # the backend working directory. Inline mode never reads this folder.

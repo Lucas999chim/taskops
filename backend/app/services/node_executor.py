@@ -59,7 +59,6 @@ from app.services.graph import (
     CONTROL_OPERATORS,
     PYTHON_BRANCH_OPERATOR,
     START_OPERATOR,
-    direct_downstream,
     direct_parents,
     node_map,
     operator_map,
@@ -1594,11 +1593,11 @@ def recover_stale_nodes(actor: str = "worker") -> list[int]:
 def finalize_run_if_done(run_id: int) -> str | None:
     """Advance a node-mode run once its current attempt graph is terminal.
 
-    A failed run is finalised as soon as one current attempt has failed, even
-    while siblings still run. That same transaction is the fail-fast signal:
-    queued work becomes ``cancelled`` and every running sibling gets
-    ``cancel_requested_at``, which its slot notices within one cancel poll and
-    turns into a process-group kill.
+    A failed node does not stop an independent parallel branch: the run keeps
+    running until every branch is terminal, and only nodes whose trigger rule
+    can no longer be satisfied are cancelled. When the run is finally decided
+    failed, queued work becomes ``cancelled`` and any leftover running sibling
+    gets ``cancel_requested_at`` as a safety net.
     """
     with immediate_transaction(advisory_lock=False) as tx:
         session = tx.session
@@ -1630,13 +1629,17 @@ def finalize_run_if_done(run_id: int) -> str | None:
                 if reachable is not None
                 else []
             )
-            target, detail = _decide(
-                session, run, considered, reachable, version.definition
-            )
+            target, detail = _decide(session, run, considered, reachable)
             if target is None:
                 tx.commit()
                 return None
             running_left = _running_executable_count(session, run.id)
+            # A failed run must not be declared while an executable attempt is
+            # still alive, even one the branch filter excluded: that attempt is
+            # the only owner of its process, so the run waits for it.
+            if target is RunStatus.FAILED and running_left:
+                tx.commit()
+                return None
         now = utcnow()
         session.execute(
             update(Attempt)
@@ -1707,7 +1710,6 @@ def _decide(
     run: Run,
     considered: list[Attempt],
     reachable: set[str] | None,
-    definition: object,
 ) -> tuple[RunStatus | None, dict[str, object]]:
     if reachable is None:
         return RunStatus.FAILED, {"cause": "malformed_definition"}
@@ -1720,13 +1722,19 @@ def _decide(
     )
     stalled = _stalled(session, run)
     if failed is not None:
-        # Fail-fast survives unless an ``all_done`` tail still has to run.
-        # In that case only the tail and its ancestors stay alive; every other
-        # queued node is cancelled and every other running sibling gets the
-        # normal cancel request. The run still ends failed.
-        keep = _all_done_keep(considered, definition)
-        if keep:
-            _cancel_unless_kept(session, run, considered, keep)
+        # Airflow semantics: a failure never cancels an independent parallel
+        # branch. ``_prune_unreachable`` has already cancelled every queued
+        # node whose trigger rule can no longer be satisfied, so the run keeps
+        # going while any other branch is still live (an ``all_done`` tail
+        # included) and fails once nothing executable is left. The first
+        # failure supplies the terminal cause.
+        if RunStatus.RUNNING in statuses:
+            return None, {}
+        if RunStatus.QUEUED in statuses:
+            if ready_attempt_ids(session, run_id=run.id):
+                return None, {}
+            if stalled:
+                return RunStatus.FAILED, {"cause": "no_ready_nodes"}
             return None, {}
         return RunStatus.FAILED, {
             "cause": failed.failure_cause or "operator_failed",
@@ -1745,85 +1753,6 @@ def _decide(
     # Cancelled nodes from a branch or trigger rule are a normal terminal
     # state, not a failure: the reachable graph has no work left.
     return RunStatus.SUCCESS, {}
-
-
-def _all_done_keep(considered: list[Attempt], definition: object) -> set[str]:
-    """Queued or running ``all_done`` nodes plus their ancestors and tail.
-
-    After a failure, these are the only nodes that may still do useful work.
-    A cleanup node must stay protected from the moment it is queued and for
-    its whole run: a sibling's terminal transition triggers another finalize,
-    and re-deriving the set from queued nodes only would cancel the cleanup
-    mid-flight. An absent set means the run can fail immediately and kill every
-    sibling, preserving the engine's fail-fast path.
-    """
-    nodes = node_map(definition)
-    keep: set[str] = {
-        attempt.node_id
-        for attempt in considered
-        if attempt.node_id
-        and as_status(attempt.status) in (RunStatus.QUEUED, RunStatus.RUNNING)
-        and trigger_rule_of(nodes.get(attempt.node_id, {})) == "all_done"
-    }
-    seeds = set(keep)
-    # Ancestors must finish before the tail can run.
-    stack = list(seeds)
-    while stack:
-        node_id = stack.pop()
-        for parent in direct_parents(definition, node_id):
-            if parent not in keep:
-                keep.add(parent)
-                stack.append(parent)
-    # Descendants are the tail's own continuation.
-    stack = list(seeds)
-    while stack:
-        node_id = stack.pop()
-        for child in direct_downstream(definition, node_id):
-            if child not in keep:
-                keep.add(child)
-                stack.append(child)
-    return keep
-
-
-def _cancel_unless_kept(
-    session: Session,
-    run: Run,
-    considered: list[Attempt],
-    keep: set[str],
-) -> None:
-    """Trim a failed run down to its ``all_done`` tail and that tail's ancestors."""
-    for attempt in considered:
-        node_id = attempt.node_id or ""
-        if not node_id or node_id in keep:
-            continue
-        status = as_status(attempt.status)
-        if status is RunStatus.QUEUED:
-            result = session.execute(
-                update(Attempt)
-                .where(
-                    Attempt.id == attempt.id,
-                    Attempt.read_only.is_(False),
-                    Attempt.status == RunStatus.QUEUED,
-                )
-                .values(status=RunStatus.CANCELLED)
-            )
-            if result.rowcount == 1:
-                append_log(
-                    attempt_log_file(run.dag_id, run.id, attempt.id),
-                    "cancelled: fail-fast after an upstream failure",
-                    level="INFO",
-                )
-        elif status is RunStatus.RUNNING:
-            session.execute(
-                update(Attempt)
-                .where(
-                    Attempt.id == attempt.id,
-                    Attempt.read_only.is_(False),
-                    Attempt.status == RunStatus.RUNNING,
-                    Attempt.cancel_requested_at.is_(None),
-                )
-                .values(cancel_requested_at=utcnow())
-            )
 
 
 def _stalled(session: Session, run: Run) -> bool:

@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app.services.http_url import HttpUrlError, pin_target
+
 PROBE_TIMEOUT_SECONDS = 5
 PUBLISHED_HEADERS = (
     "content-type",
@@ -98,16 +100,33 @@ class HttpCall:
             raise HttpCallError("http call is closed")
         if cancel.cancelled:
             raise HttpCallError("cancelled")
+        # Redirects are never followed, so this is the only hop that connects.
+        # The URL is pinned to the address that was just validated, and the
+        # client cannot resolve the hostname a second time to another one.
+        try:
+            target = pin_target(url)
+        except HttpUrlError as exc:
+            raise HttpCallError(exc.reason) from None
         request_headers = {name: value for name, value in headers}
+        if target.host_header is not None and "host" not in {
+            name.lower() for name in request_headers
+        }:
+            request_headers["Host"] = target.host_header
+        extensions = (
+            {"sni_hostname": target.sni_hostname}
+            if target.sni_hostname is not None
+            else None
+        )
         content = None if body is None else _chunks(body)
         try:
             with self._client.stream(
                 method,
-                url,
+                target.url,
                 headers=request_headers,
                 content=content,
                 timeout=httpx.Timeout(timeout_seconds),
                 follow_redirects=False,
+                extensions=extensions,
             ) as response:
                 size = 0
                 for chunk in response.iter_bytes(chunk_size=_CHUNK):
