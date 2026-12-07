@@ -88,6 +88,14 @@ class Attempt(Base):
         Index("ix_attempts_ready", "run_id", "status", "read_only"),
         Index("ix_attempts_lease", "status", "lease_expires_at"),
         Index("ix_attempts_owner", "lease_owner", "status"),
+        Index(
+            "ix_attempts_current",
+            "run_id",
+            "node_id",
+            "read_only",
+            "attempt_number",
+            "retry_index",
+        ),
     )
 
 
