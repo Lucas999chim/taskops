@@ -25,6 +25,19 @@ export function readListKind(value: unknown): ListKind | null {
   }
 }
 
+export function triggerLabel(run: {
+  scheduled?: boolean;
+  kind?: DisplayKind;
+  triggered_by?: string | null;
+}): string {
+  if (run.scheduled) return "Schedule";
+  if (run.kind === "dry") return "Dry run";
+  if (run.kind === "debug") return "Debug";
+  if (run.kind === "try") return "Try run";
+  if (run.triggered_by && run.triggered_by.startsWith("service:")) return "API";
+  return "Manual";
+}
+
 export function kindLabel(kind: DisplayKind): string | null {
   switch (kind) {
     case "formal":

@@ -2,7 +2,7 @@
 
 import { Button, Checkbox, Input, InputNumber, Select, Switch, Typography } from "@/components/ui/kit";
 import { useState, type ReactNode } from "react";
-import { Copy, Trash2, Zap } from "lucide-react";
+import { Trash2, Zap } from "lucide-react";
 import { HtmlMessageEditor } from "@/components/HtmlMessageEditor";
 import { copyText } from "@/lib/clipboard";
 import { SourceEditor } from "@/components/SourceEditor";
@@ -53,7 +53,6 @@ export function OperatorConfigForm({
   onDescription,
   onTriggerRule,
   onDelete,
-  onCopy,
   onTryRun,
   trying = false,
   tryHint,
@@ -70,7 +69,6 @@ export function OperatorConfigForm({
   onDescription: (description: string) => void;
   onTriggerRule?: (rule: TriggerRule | undefined) => void;
   onDelete: () => void;
-  onCopy?: () => void;
   onTryRun?: () => void;
   trying?: boolean;
   tryHint?: string;
@@ -100,8 +98,6 @@ export function OperatorConfigForm({
         node={node}
         onTryRun={onTryRun}
         trying={trying}
-        onCopy={onCopy}
-        readOnly={readOnly}
         tryHint={tryHint}
       />
       <div className="inspector-tabs" role="tablist" aria-label="Node settings">
@@ -295,17 +291,6 @@ export function OperatorConfigForm({
         </div>
       )}
 
-      {onCopy || operator !== "start" ? (
-        <div className="inspector-actions">
-          {onCopy ? (
-            <Button disabled={readOnly} onClick={onCopy}>
-              <Copy aria-hidden="true" />
-              Duplicate
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-
       {operator !== "start" ? (
         <div className="inspector-danger">
           <div>
@@ -329,15 +314,11 @@ function InspectorHeader({
   node,
   onTryRun,
   trying,
-  onCopy,
-  readOnly,
   tryHint,
 }: {
   node: OperatorFlowNode;
   onTryRun?: () => void;
   trying: boolean;
-  onCopy?: () => void;
-  readOnly: boolean;
   tryHint?: string;
 }) {
   const accent = operatorAccent(node.data.operator);
@@ -355,11 +336,6 @@ function InspectorHeader({
           <Button type="primary" ghost loading={trying} onClick={onTryRun}>
             <Zap aria-hidden="true" />
             Test this node
-          </Button>
-        ) : null}
-        {onCopy ? (
-          <Button disabled={readOnly} onClick={onCopy} aria-label="Duplicate node">
-            <Copy aria-hidden="true" />
           </Button>
         ) : null}
       </div>

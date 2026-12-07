@@ -29,6 +29,7 @@ import {
 import { Loader2, RefreshCw } from "lucide-react";
 import { Alert, App, Button, Drawer, Empty, Input, InputNumber, Select, Space, Table, Tabs, Tag } from "@/components/ui/kit";
 import type { TableColumnsType } from "@/components/ui/kit";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 const LIST_PAGE_SIZE = 15;
@@ -212,7 +213,17 @@ const matchHttp = (row: HttpConnectionRow, needle: string) =>
 const matchSmtp = (row: SmtpConnectionRow, needle: string) =>
   includes(row.name, needle) || includes(row.host, needle);
 
+const CONNECTION_TABS = ["sources", "hosts", "http", "smtp"] as const;
+
 export function ConnectionsView() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const requestedTab = searchParams.get("tab");
+  const tab: ConnectionTab = CONNECTION_TABS.includes(
+    requestedTab as (typeof CONNECTION_TABS)[number],
+  )
+    ? (requestedTab as ConnectionTab)
+    : "sources";
   const { message, modal } = App.useApp();
   const { me, ready } = useSession();
   const allowed = Boolean(me && canConfigure(me.role));
@@ -245,7 +256,6 @@ export function ConnectionsView() {
   const [probes, setProbes] = useState<Record<string, ProbeState>>({});
   const [sourceExtraRevealNonce, setSourceExtraRevealNonce] = useState(0);
   const [hostExtraRevealNonce, setHostExtraRevealNonce] = useState(0);
-  const [tab, setTab] = useState<ConnectionTab>("sources");
   const [sourceQuery, setSourceQuery] = useState("");
   const [hostQuery, setHostQuery] = useState("");
   const [httpQuery, setHttpQuery] = useState("");
@@ -960,7 +970,9 @@ export function ConnectionsView() {
       <Tabs
         activeKey={tab}
         onChange={(key) => {
-          if (key === "sources" || key === "hosts" || key === "http" || key === "smtp") setTab(key);
+          if (key === "sources" || key === "hosts" || key === "http" || key === "smtp") {
+            router.replace(`/connections?tab=${key}`, { scroll: false });
+          }
         }}
         items={[
           {

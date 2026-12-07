@@ -95,12 +95,11 @@ export function RunsView() {
         })}
       </div>
 
-      <div role="tabpanel" aria-label={tab === "node-runs" ? "Node Runs" : "Task Runs"}>
-        {tab === "node-runs" ? (
-          <NodeRunsView tasks={tasks} />
-        ) : (
-          <TaskRunsView tasks={tasks} />
-        )}
+      <div hidden={tab !== "task-runs"} role="tabpanel" aria-label="Task Runs">
+        <TaskRunsView tasks={tasks} />
+      </div>
+      <div hidden={tab !== "node-runs"} role="tabpanel" aria-label="Node Runs">
+        <NodeRunsView tasks={tasks} />
       </div>
     </>
   );

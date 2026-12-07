@@ -8,6 +8,7 @@ import {
   buildRunQuery,
   defaultNodeRunFilters,
   defaultRunFilters,
+  nodeFiltersFromParams,
   filtersFromParams,
   isoToLocalInput,
   localInputToIso,
@@ -232,5 +233,22 @@ describe("filtersFromParams", () => {
     expect(localInputToIso(isoToLocalInput("2026-01-09T16:00:00"))).toBe(
       "2026-01-09T16:00:00.000Z",
     );
+  });
+});
+
+describe("nodeFiltersFromParams", () => {
+  it("reads the dashboard Clear link filters", () => {
+    const params = new URLSearchParams("dag_id=12&status=failed&node=load&operator=bash");
+    const filters = nodeFiltersFromParams(params);
+    expect(filters.dagId).toBe("12");
+    expect(filters.status).toBe("failed");
+    expect(filters.node).toBe("load");
+    expect(filters.operator).toBe("bash");
+  });
+
+  it("ignores an unknown operator and keeps defaults", () => {
+    const filters = nodeFiltersFromParams(new URLSearchParams("operator=nope"));
+    expect(filters.operator).toBe("");
+    expect(filters.node).toBe("");
   });
 });
