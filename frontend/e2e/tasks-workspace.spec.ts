@@ -1,5 +1,7 @@
 import { expect, test, type APIResponse, type Page } from "@playwright/test";
 
+import { chooseSelect } from "./select";
+
 const ADMIN_USERNAME = process.env.E2E_USERNAME ?? "admin";
 const ADMIN_PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
 
@@ -176,10 +178,10 @@ test("workspace runs inline parameters and streams segmented node logs", async (
   await page.getByRole("button", { name: "Expand all" }).click();
 
   // Node filter narrows the console to one segment.
-  await page.getByLabel("Node filter").selectOption("say");
+  await chooseSelect(page.getByLabel("Node filter"), "say");
   await expect(page.getByRole("button", { name: /\[bash\] say-hi/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /\[start\] Start/ })).toHaveCount(0);
-  await page.getByLabel("Node filter").selectOption("all");
+  await chooseSelect(page.getByLabel("Node filter"), "all");
 
   // The explorer collapses to an icon rail and comes back.
   await page.getByRole("button", { name: "Collapse explorer" }).click();

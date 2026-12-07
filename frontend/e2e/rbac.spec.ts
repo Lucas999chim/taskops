@@ -270,10 +270,10 @@ test("folder editor can create a task only in its own folder", async ({ page }) 
   await page.getByRole("button", { name: "New task" }).click();
   const folderSelect = page.getByLabel("Task folder");
   await expect(folderSelect).toBeVisible();
-  const options = await folderSelect.locator("option").allTextContents();
-  const folderOptions = options.filter((label) => label !== "Select a folder");
-  expect(folderOptions).toEqual([`E2E folder ${seedData.suffix}`]);
-  expect(options).not.toContain("No folder");
+  await folderSelect.click();
+  const options = await page.getByRole("option").allTextContents();
+  expect(options).toEqual([`E2E folder ${seedData.suffix}`]);
+  await page.getByRole("option", { name: `E2E folder ${seedData.suffix}` }).click();
 
   await page.getByPlaceholder("Task name").fill(`E2E created by editor ${seedData.suffix}`);
   await page.getByRole("button", { name: "Create" }).click();

@@ -92,7 +92,7 @@ test("inspector defaults, copy/paste and the searchable timezone", async ({ page
   await page.locator(".react-flow__node").filter({ hasText: "Bash" }).click();
 
   const trigger = page.getByLabel("Trigger rule");
-  await expect(trigger).toHaveValue("all_success");
+  await expect(trigger).toContainText("All upstream succeeded");
   const optionTexts = await trigger.locator("option").allTextContents();
   expect(optionTexts).not.toContain("Select");
 
@@ -105,12 +105,19 @@ test("inspector defaults, copy/paste and the searchable timezone", async ({ page
   await page.getByRole("button", { name: "Done", exact: true }).click();
 
   await page.getByRole("button", { name: "Task settings" }).click();
-  await page.getByRole("switch", { name: "Schedule enabled" }).click();
-  const timezone = page.getByLabel("Timezone");
-  await expect(timezone).toBeEnabled({ timeout: 20_000 });
+  const scheduleSwitch = page.getByRole("switch", { name: "Schedule enabled" });
+  const timezone = page.getByRole("combobox", { name: "Timezone" });
+  // The settings dialog loads asynchronously and can reset a toggle clicked
+  // before the fetch lands, so keep toggling until both stick together.
+  await expect(async () => {
+    if (!(await scheduleSwitch.isChecked())) await scheduleSwitch.click();
+    await expect(scheduleSwitch).toBeChecked({ timeout: 1_000 });
+    await expect(timezone).toBeEditable({ timeout: 1_000 });
+  }).toPass({ timeout: 30_000 });
+  await timezone.focus();
   await timezone.fill("Kuala");
-  await expect(page.getByRole("option").filter({ hasText: "Kuala_Lumpur" }).first()).toBeVisible();
-  await page.getByRole("option").filter({ hasText: "Kuala_Lumpur" }).first().click();
+  await timezone.press("Enter");
+  await expect(timezone).toHaveValue(/Kuala/);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 
@@ -123,7 +130,7 @@ test("runs read the node filter from the URL and keep rows across tabs", async (
 
   await page.goto(`/runs?tab=node-runs&dag_id=${dagId}`);
   await expect(page.getByRole("tab", { name: "Node Runs" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("tabpanel", { name: "Node Runs" }).getByLabel("Task filter")).toHaveValue(String(dagId));
+  await expect(page.getByRole("tabpanel", { name: "Node Runs" }).getByLabel("Task filter")).toContainText(suffix);
 
   await page.getByRole("tab", { name: "Task Runs" }).click();
   const taskRow = page.getByRole("row").filter({ hasText: suffix }).first();

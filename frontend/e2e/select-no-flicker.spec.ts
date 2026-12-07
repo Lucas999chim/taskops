@@ -1,0 +1,244 @@
+import { expect, test, type APIResponse, type Page } from "@playwright/test";
+
+const ADMIN_USERNAME = process.env.E2E_USERNAME ?? "admin";
+const ADMIN_PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
+
+async function signIn(page: Page) {
+  await page.goto("/login");
+  await page.getByPlaceholder("Username").fill(ADMIN_USERNAME);
+  await page.locator('input[type="password"]').fill(ADMIN_PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/$/);
+}
+
+async function json(response: APIResponse) {
+  expect(response.ok(), `${response.url()} ${response.status()} ${await response.text()}`).toBeTruthy();
+  return response.json();
+}
+
+function definition(inputs = false) {
+  return {
+    nodes: [
+      {
+        id: "start",
+        display_name: "Start",
+        operator: "start",
+        config: {},
+        inputs: inputs
+          ? [
+              { name: "flag", type: "boolean", required: false, sensitive: false },
+              { name: "label", type: "string", required: false, sensitive: false },
+            ]
+          : [],
+        position: { x: 40, y: 120 },
+      },
+      {
+        id: "job",
+        display_name: "Job",
+        operator: "bash",
+        config: { command: "true" },
+        inputs: [],
+        position: { x: 300, y: 120 },
+      },
+    ],
+    edges: [{ source: "start", target: "job" }],
+  };
+}
+
+async function seedRunsTask(page: Page, withInputs = false) {
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const task = await json(
+    await page.request.post("/api/dags", { data: { name: `E2E select runs ${suffix}` } }),
+  );
+  await json(
+    await page.request.post(`/api/dags/${task.id}/versions`, {
+      data: { definition: definition(withInputs) },
+    }),
+  );
+  const run = await json(
+    await page.request.post(`/api/dags/${task.id}/trigger`, { data: {} }),
+  );
+  await expect
+    .poll(
+      async () => (await (await page.request.get(`/api/runs/${run.id}`)).json()).status,
+      { timeout: 40_000 },
+    )
+    .toBe("success");
+  return { task, run, suffix };
+}
+
+test("all selects are custom popovers with no fake Select option", async ({ page }) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  const { task } = await seedRunsTask(page, true);
+
+  await page.goto("/runs");
+  await expect(page.locator("select")).toHaveCount(0);
+  const status = page.getByRole("tabpanel", { name: "Task Runs" }).getByLabel("Status filter");
+  await status.click();
+  await expect(page.getByRole("listbox")).toBeVisible();
+  await expect(page.getByRole("option", { name: "Select", exact: true })).toHaveCount(0);
+  await page.locator('[role="option"][data-value="failed"]').click();
+  await expect(status).toContainText("Failed");
+
+  const taskFilter = page.getByRole("tabpanel", { name: "Task Runs" }).getByLabel("Task filter");
+  await taskFilter.click();
+  await expect(page.getByRole("listbox")).toBeVisible();
+  await page.locator(`[role="option"][data-value="${task.id}"]`).click();
+  await expect(taskFilter).toContainText("E2E select runs");
+
+  await page.goto(`/tasks/${task.id}`);
+  await page.getByRole("button", { name: "Run task" }).click();
+  const flag = page.locator("label").filter({ hasText: "flag" }).getByRole("combobox");
+  await flag.click();
+  await page.getByRole("option", { name: "true", exact: true }).click();
+  await expect(page.getByLabel("Clear selection")).toBeVisible();
+  await page.getByLabel("Clear selection").click();
+  await expect(page.getByLabel("Clear selection")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Cancel" })).toBeVisible();
+});
+
+test("run tables keep their top and rows while loading", async ({ page }) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  const { task } = await seedRunsTask(page);
+
+  await page.goto(`/runs?tab=task-runs&dag_id=${task.id}`);
+  const panel = page.getByRole("tabpanel", { name: "Task Runs" });
+  await expect(panel.getByRole("row").filter({ hasText: `E2E select runs` }).first()).toBeVisible({
+    timeout: 20_000,
+  });
+  const table = panel.locator("table").first();
+  const before = await table.boundingBox();
+  expect(before).not.toBeNull();
+  await panel.getByRole("button", { name: "Refresh" }).click();
+  const during = await table.boundingBox();
+  expect(during?.y).toBe(before?.y);
+  await expect(panel.getByRole("row").filter({ hasText: `E2E select runs` }).first()).toBeVisible();
+
+  // Task Runs: applying a status filter must not move the table.
+  const taskStatus = panel.getByLabel("Status filter");
+  await taskStatus.click();
+  await page.locator('[role="option"][data-value="failed"]').click();
+  const taskFiltered = await table.boundingBox();
+  expect(taskFiltered?.y).toBe(before?.y);
+
+  await page.goto(`/runs?tab=node-runs&dag_id=${task.id}`);
+  const nodePanel = page.getByRole("tabpanel", { name: "Node Runs" });
+  await expect(nodePanel.getByRole("row").first()).toBeVisible({ timeout: 20_000 });
+  const nodeTable = nodePanel.locator("table").first();
+  const nodeBefore = await nodeTable.boundingBox();
+  await nodePanel.getByRole("button", { name: "Refresh" }).click();
+  const nodeDuring = await nodeTable.boundingBox();
+  expect(nodeDuring?.y).toBe(nodeBefore?.y);
+
+  // First filter adds Reset; it must already occupy the same width.
+  const nodeStatus = nodePanel.getByLabel("Status filter");
+  await nodeStatus.click();
+  await page.locator('[role="option"][data-value="failed"]').click();
+  const nodeFiltered = await nodeTable.boundingBox();
+  expect(nodeFiltered?.y).toBe(nodeBefore?.y);
+
+  // Switching the kind pill also keeps the toolbar height fixed.
+  await nodePanel.getByRole("group", { name: "Node run kind" }).getByRole("button", { name: "Debug" }).click();
+  const nodeDebug = await nodeTable.boundingBox();
+  expect(nodeDebug?.y).toBe(nodeBefore?.y);
+  expect(await nodePanel.getByRole("row").count()).toBeGreaterThan(0);
+});
+
+async function enableSchedule(page: Page) {
+  const scheduleSwitch = page.getByRole("switch", { name: "Schedule enabled" });
+  const timezone = page.getByRole("combobox", { name: "Timezone" });
+  // The settings dialog loads asynchronously and can reset a toggle clicked
+  // before the fetch lands, so keep toggling until both stick together.
+  await expect(async () => {
+    if (!(await scheduleSwitch.isChecked())) await scheduleSwitch.click();
+    await expect(scheduleSwitch).toBeChecked({ timeout: 1_000 });
+    await expect(timezone).toBeEditable({ timeout: 1_000 });
+  }).toPass({ timeout: 30_000 });
+  return timezone;
+}
+
+test("Escape closes only the Select inside a dialog", async ({ page }) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+
+  await page.goto("/tasks");
+  await page.getByRole("button", { name: "New task" }).click();
+  const createDialog = page.getByRole("dialog");
+  await expect(createDialog).toHaveCount(1);
+  await page.getByLabel("Task folder").click();
+  await expect(page.getByRole("listbox")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  const { task } = await seedRunsTask(page, true);
+  await page.goto(`/tasks/${task.id}?tab=design`);
+  await page.getByRole("button", { name: "Task settings" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  const timezone = await enableSchedule(page);
+  await timezone.click();
+  await expect(page.getByRole("listbox")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("node runs filter bar stays a single row at 1280 and 1440", async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const { task } = await seedRunsTask(page);
+
+  for (const size of [
+    { width: 1280, height: 800 },
+    { width: 1440, height: 900 },
+  ]) {
+    await page.setViewportSize(size);
+    await page.goto(`/runs?tab=node-runs&dag_id=${task.id}`);
+    const panel = page.getByRole("tabpanel", { name: "Node Runs" });
+    const bar = panel.getByTestId("filter-bar");
+    await expect(bar).toBeVisible();
+    const initial = await bar.boundingBox();
+    expect(initial?.height ?? 999).toBeLessThanOrEqual(68);
+
+    for (const name of ["Operator filter", "Status filter", "Trigger filter"]) {
+      const label = panel.getByRole("combobox", { name }).locator("span").first();
+      const fits = await label.evaluate((element) => ({
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth,
+      }));
+      expect(fits.scrollWidth).toBeLessThanOrEqual(fits.clientWidth);
+    }
+
+    await page.evaluate(() => document.fonts.ready);
+    const placeholder = await panel.getByLabel("Node filter").evaluate((element) => {
+      const input = element as HTMLInputElement;
+      const style = getComputedStyle(input);
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d");
+      if (!context) return { text: 0, room: 0 };
+      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      return {
+        text: context.measureText(input.placeholder).width,
+        room: input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      };
+    });
+    expect(placeholder.text).toBeLessThanOrEqual(placeholder.room);
+
+    const table = panel.locator("table").first();
+    const before = await table.boundingBox();
+    await panel.getByLabel("Status filter").click();
+    await page.locator('[role="option"][data-value="failed"]').click();
+    expect((await bar.boundingBox())?.height ?? 999).toBeLessThanOrEqual(68);
+    expect((await table.boundingBox())?.y).toBe(before?.y);
+
+    await panel.getByRole("group", { name: "Node run kind" }).getByRole("button", { name: "Debug" }).click();
+    expect((await bar.boundingBox())?.height ?? 999).toBeLessThanOrEqual(68);
+    expect((await table.boundingBox())?.y).toBe(before?.y);
+  }
+});
