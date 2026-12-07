@@ -227,6 +227,37 @@ def _migrate_schema(connection: Connection) -> None:
     _ensure_dag_folder(connection)
     _ensure_node_level_concurrency(connection)
     _ensure_run_node_dep_trigger_rule(connection)
+    _ensure_hot_table_indexes(connection)
+
+
+def _ensure_hot_table_indexes(connection: Connection) -> None:
+    """Add indexes the audit and performance review asked for, idempotently.
+
+    ``create_all`` already creates them on a fresh database (the models declare
+    them); this adds the same names to an existing database. ``IF NOT EXISTS``
+    makes a second startup a no-op.
+    """
+    wanted = (
+        ("audits", "created_at", "ix_audits_created_at"),
+        ("audits", "actor", "ix_audits_actor"),
+        ("attempt_xcom", "created_at", "ix_attempt_xcom_created_at"),
+        ("runs", "created_at", "ix_runs_created_at"),
+        ("runs", "triggered_by", "ix_runs_triggered_by"),
+        ("runs", "heartbeat_at", "ix_runs_heartbeat_at"),
+        ("attempts", "run_id, node_id, read_only, attempt_number, retry_index",
+         "ix_attempts_current"),
+    )
+    for table, columns, name in wanted:
+        existing = _table_columns(connection, table)
+        if existing is None:
+            continue
+        if any(column.strip() not in existing for column in columns.split(",")):
+            # An old schema the create_all step did not alter: index only
+            # columns that exist, never turn a migration into an error.
+            continue
+        connection.execute(
+            text(f"CREATE INDEX IF NOT EXISTS {name} ON {table} ({columns})")
+        )
 
 
 def _ensure_audit_purge_guard(connection: Connection) -> None:

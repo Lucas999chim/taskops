@@ -497,3 +497,13 @@ def test_an_env_file_value_counts_as_an_explicit_operator_max_procs(tmp_path, mo
     settings = Settings(_env_file=str(env_file))
     assert "operator_max_procs" in settings.model_fields_set
     assert _nproc_limit(settings) == 5000
+
+
+def test_the_default_value_is_not_treated_as_an_explicit_choice(monkeypatch):
+    """compose always passes 256; that must not pin the cap onto a shared UID."""
+    monkeypatch.delenv("OPERATOR_RUN_AS_USER", raising=False)
+    monkeypatch.setenv("OPERATOR_MAX_PROCS", "256")
+    get_settings.cache_clear()
+    settings = get_settings()
+    assert "operator_max_procs" in settings.model_fields_set
+    assert _nproc_limit(settings) == 0

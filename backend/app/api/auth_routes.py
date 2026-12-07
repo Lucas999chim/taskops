@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -12,7 +13,7 @@ from app.schemas import LoginCreate, TokenExchange
 from app.services.access import (
     ALL_PERMISSIONS,
     is_global_admin,
-    task_permissions,
+    task_permissions_many,
     team_admin_team_ids,
     visible_dag_ids,
 )
@@ -129,11 +130,13 @@ def me(request: Request, session: Session = Depends(get_db)) -> dict:
     if not admin:
         from app.models.dag import Dag
 
-        for dag_id in visible_dag_ids(session, actor):
-            dag = session.get(Dag, dag_id)
-            if dag is not None and "task.clear" in task_permissions(session, actor, dag):
-                can_clear_any = True
-                break
+        visible = visible_dag_ids(session, actor)
+        if visible:
+            dags = session.scalars(select(Dag).where(Dag.id.in_(visible))).all()
+            permissions = task_permissions_many(session, actor, dags)
+            can_clear_any = any(
+                "task.clear" in granted for granted in permissions.values()
+            )
     return {
         "username": actor.username,
         "role": actor.role,

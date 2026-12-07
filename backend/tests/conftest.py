@@ -16,6 +16,15 @@ _TEST_CREDENTIAL_KEY = Fernet.generate_key().decode()
 
 
 @pytest.fixture(autouse=True)
+def fresh_run_directory_sweep(monkeypatch):
+    """Each test starts like a fresh worker, so its first poll sweeps once."""
+    from app import worker
+
+    monkeypatch.setattr(worker, "_run_directory_sweep_at", 0.0)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def operator_limits(tmp_path, monkeypatch):
     monkeypatch.setenv("OPERATOR_WORKDIR_ROOT", str(tmp_path / "work"))
     get_settings.cache_clear()
