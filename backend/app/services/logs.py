@@ -79,26 +79,38 @@ def log_timestamp(now: datetime | None = None) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
 
 
+def _head_and_tail(path: Path) -> tuple[bytes, bytes, bool] | None:
+    """Read the head and the tail of a log in one open, or ``None``.
+
+    The list endpoints need the first and last timestamps together with the
+    last error message for every row. Reading both regions once keeps that at
+    one stat and one open per row instead of three.
+    """
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return None
+    if size <= 0:
+        return None
+    with path.open("rb") as handle:
+        head = handle.read(4096)
+        if size > 8192:
+            handle.seek(size - 8192)
+            return head, handle.read(), True
+        if size <= 4096:
+            return head, head, False
+        return head, head + handle.read(), False
+
+
 def log_time_bounds(path: Path) -> tuple[str | None, str | None]:
     """First and last prefixed timestamps in an attempt log.
 
     A missing or empty file has neither. Only the head and tail are read.
     """
-    try:
-        size = path.stat().st_size
-    except OSError:
+    parts = _head_and_tail(path)
+    if parts is None:
         return None, None
-    if size <= 0:
-        return None, None
-    with path.open("rb") as handle:
-        head = handle.read(4096)
-        if size > 8192:
-            handle.seek(size - 8192)
-            tail = handle.read()
-            drop_partial = True
-        else:
-            tail = head if size <= 4096 else head + handle.read()
-            drop_partial = False
+    head, tail, drop_partial = parts
     first = _stamps(head, drop_partial_first=False)
     last = _stamps(tail, drop_partial_first=drop_partial)
     started = first[0] if first else None
@@ -113,20 +125,29 @@ def log_error_summary(path: Path, *, max_chars: int = 240) -> str | None:
     non-empty line is used as-is, so plain output from an older file still
     explains the failure. Returns ``None`` for a missing or empty file.
     """
-    try:
-        size = path.stat().st_size
-    except OSError:
+    parts = _head_and_tail(path)
+    if parts is None:
         return None
-    if size <= 0:
-        return None
-    with path.open("rb") as handle:
-        if size > 8192:
-            handle.seek(size - 8192)
-            raw = handle.read()
-            drop_partial = True
-        else:
-            raw = handle.read()
-            drop_partial = False
+    _head, tail, drop_partial = parts
+    return _error_summary(tail, drop_partial=drop_partial, max_chars=max_chars)
+
+
+def log_row_details(
+    path: Path, *, max_chars: int = 240
+) -> tuple[str | None, str | None, str | None]:
+    """Timestamps and failure summary of one attempt log in one file open."""
+    parts = _head_and_tail(path)
+    if parts is None:
+        return None, None, None
+    head, tail, drop_partial = parts
+    first = _stamps(head, drop_partial_first=False)
+    last = _stamps(tail, drop_partial_first=drop_partial)
+    started = first[0] if first else None
+    finished = last[-1] if last else started
+    return started, finished, _error_summary(tail, drop_partial=drop_partial, max_chars=max_chars)
+
+
+def _error_summary(raw: bytes, *, drop_partial: bool, max_chars: int) -> str | None:
     lines = raw.decode("utf-8", errors="replace").splitlines()
     if drop_partial and lines:
         lines = lines[1:]

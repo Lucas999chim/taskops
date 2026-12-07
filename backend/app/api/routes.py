@@ -126,6 +126,7 @@ from app.services.access import (
     can_manage_team_members,
     ensure_system_roles,
     folder_permissions,
+    folder_permissions_many,
     is_global_admin,
     is_service_account,
     require_task_perm,
@@ -1913,10 +1914,13 @@ def list_folders(request: Request, session: Session = Depends(get_db)) -> list[d
         if dag.folder_id is not None:
             by_folder.setdefault(dag.folder_id, []).append(dag)
     dag_permissions = task_permissions_many(session, actor, dags)
+    folder_permissions_by_id = folder_permissions_many(
+        session, actor, [folder.id for folder in folders]
+    )
 
     visible: list[dict] = []
     for folder in folders:
-        permissions = folder_permissions(session, actor, folder.id)
+        permissions = folder_permissions_by_id.get(folder.id, frozenset())
         visible_count = sum(
             1
             for dag in by_folder.get(folder.id, [])
@@ -2624,11 +2628,21 @@ def _replace_acls(session: Session, model, key_column, key_value: int, body: Acl
 
     ensure_system_roles(session)
     roles = {role.id: role for role in session.scalars(select(RbacRole)).all()}
+    team_ids = {
+        int(entry.subject_id.strip())
+        for entry in body.entries
+        if entry.subject_type == "team" and entry.subject_id.strip().isdigit()
+    }
+    known_teams = (
+        set(session.scalars(select(Team.id).where(Team.id.in_(team_ids))).all())
+        if team_ids
+        else set()
+    )
     seen: set[tuple[str, str, int]] = set()
     for entry in body.entries:
         subject = entry.subject_id.strip()
         if entry.subject_type == "team":
-            if not subject.isdigit() or session.get(Team, int(subject)) is None:
+            if not subject.isdigit() or int(subject) not in known_teams:
                 raise HTTPException(status_code=422, detail="unknown team")
         elif not subject:
             raise HTTPException(status_code=422, detail="username is required")
