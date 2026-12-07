@@ -69,6 +69,7 @@ test("connections use one slide-over sheet and report probe health and latency",
 
   await page.reload();
   await page.getByRole("tab", { name: "Data sources" }).click();
+  await page.getByLabel("Search data sources").fill(name);
   const row = page.getByRole("row", { name: new RegExp(name) });
   await expect(row).toContainText("Not tested");
   await row.getByRole("button", { name: "Test" }).click();

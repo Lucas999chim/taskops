@@ -11,6 +11,14 @@ async function signIn(page: Page, username = ADMIN_USERNAME, password = ADMIN_PA
   await expect(page).toHaveURL(/\/$/);
 }
 
+async function logOut(page: Page) {
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect
+    .poll(async () => (await page.context().cookies()).some((cookie) => cookie.name === "session"))
+    .toBe(false);
+}
+
 function watchErrors(page: Page) {
   const errors: string[] = [];
   page.on("console", (message) => {
@@ -238,7 +246,7 @@ test("Design tab is hidden from Viewer and Runner but shown to Editor", async ({
     [viewer, false],
     [runner, true],
   ] as const) {
-    await page.getByRole("button", { name: "Log out" }).click();
+    await logOut(page);
     await signIn(page, username, "secret123");
     await page.goto(`/tasks/${task.dagId}`);
     await expect(page.getByRole("heading", { name: task.name })).toBeVisible();
@@ -248,7 +256,7 @@ test("Design tab is hidden from Viewer and Runner but shown to Editor", async ({
     else await expect(runButton).toBeDisabled();
   }
 
-  await page.getByRole("button", { name: "Log out" }).click();
+  await logOut(page);
   await signIn(page, editor, "secret123");
   await page.goto(`/tasks/${task.dagId}`);
   await expect(page.getByRole("tab", { name: "Design" })).toBeVisible();

@@ -19,12 +19,19 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { ListPager } from "@/components/ListPager";
+import { ListSearch } from "@/components/ListSearch";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusTag } from "@/components/StatusTag";
 import { useTriggerRun } from "@/components/TriggerRunModal";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
+import {
+  healthCounts,
+  orderHealthTasks,
+  type TaskHealthFilter,
+} from "@/lib/dashboardHealth";
 import {
   DASHBOARD_RANGES,
   customRangeError,
@@ -33,6 +40,7 @@ import {
   macauDate,
   type DashboardRangeKind,
 } from "@/lib/dashboardRange";
+import { clampPage, pageSlice } from "@/lib/pagination";
 import {
   formatInMacau,
   formatMacauCompact,
@@ -129,6 +137,8 @@ const DOT_COLOR: Record<string, string> = {
   cancelled: "var(--tone-cancelled-dot)",
 };
 
+const TASK_PAGE_SIZE = 10;
+
 function percent(value: number | null): string {
   return value === null ? "—" : `${value.toFixed(value % 1 === 0 ? 0 : 1)}%`;
 }
@@ -178,6 +188,9 @@ export function DashboardView() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [healthFilter, setHealthFilter] = useState<TaskHealthFilter>("all");
+  const [taskSearch, setTaskSearch] = useState("");
+  const [taskPage, setTaskPage] = useState(1);
   const requestSeq = useRef(0);
 
   const rangeError = kind === "custom" ? customRangeError(from, to) : null;
@@ -237,9 +250,31 @@ export function DashboardView() {
   const { openRun, triggeringId, modal } = useTriggerRun(() => load(true));
 
   const folders = data?.folders ?? [];
-  const tasks = data?.tasks ?? [];
+  const tasks = useMemo(() => data?.tasks ?? [], [data]);
   const issues = data?.issues.recent_runs ?? [];
   const kpis = data?.kpis;
+  const health = useMemo(() => healthCounts(tasks), [tasks]);
+  const visibleTasks = useMemo(() => {
+    const needle = taskSearch.trim().toLowerCase();
+    return orderHealthTasks(tasks, healthFilter).filter(
+      (task) =>
+        needle === "" ||
+        task.name.toLowerCase().includes(needle) ||
+        String(task.id).includes(needle),
+    );
+  }, [healthFilter, taskSearch, tasks]);
+  const safeTaskPage = clampPage(taskPage, visibleTasks.length, TASK_PAGE_SIZE);
+  const pagedTasks = pageSlice(visibleTasks, safeTaskPage, TASK_PAGE_SIZE);
+
+  function pickHealthFilter(next: TaskHealthFilter) {
+    setHealthFilter(next);
+    setTaskPage(1);
+  }
+
+  function searchTasks(next: string) {
+    setTaskSearch(next);
+    setTaskPage(1);
+  }
 
   const emptyState = useMemo(() => {
     if (!data || data.tasks.length > 0) return null;
@@ -271,7 +306,10 @@ export function DashboardView() {
               id="dashboard-folder"
               aria-label="Folder filter"
               value={folderId}
-              onChange={(event) => setFolderId(event.target.value)}
+              onChange={(event) => {
+                setFolderId(event.target.value);
+                setTaskPage(1);
+              }}
               className="h-8 rounded-md border border-border bg-surface px-2.5 text-xs text-foreground shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
             >
               <option value="all">All folders</option>
@@ -476,7 +514,9 @@ export function DashboardView() {
                   <div>
                     <h2 className="text-sm font-semibold text-foreground">Task health</h2>
                     <p className="text-[11px] text-fg-muted">
-                      {tasks.length} task{tasks.length === 1 ? "" : "s"} you can view
+                      {visibleTasks.length === tasks.length
+                        ? `${tasks.length} task${tasks.length === 1 ? "" : "s"} you can view`
+                        : `${visibleTasks.length} of ${tasks.length} tasks`}
                     </p>
                   </div>
                   <span className="hidden items-center gap-2 text-[11px] text-fg-muted sm:flex">
@@ -485,17 +525,67 @@ export function DashboardView() {
                     <DotLegend color="var(--tone-running-dot)" label="Running" />
                   </span>
                 </div>
-                <ul className="divide-y divide-border">
-                  {tasks.map((task) => (
-                    <TaskRow
-                      key={task.id}
-                      task={task}
-                      now={now}
-                      busy={triggeringId === task.id}
-                      onRun={() => void openRun(task.id)}
-                    />
-                  ))}
-                </ul>
+                <div className="flex flex-col gap-2 border-b border-border px-4 py-2.5 sm:flex-row sm:items-center">
+                  <div
+                    role="group"
+                    aria-label="Task health filter"
+                    className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface-2/60 p-0.5"
+                  >
+                    {(
+                      [
+                        ["all", "All", health.all],
+                        ["issues", "Issues", health.issues],
+                        ["healthy", "Healthy", health.healthy],
+                      ] as const
+                    ).map(([value, label, count]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={healthFilter === value}
+                        onClick={() => pickHealthFilter(value)}
+                        className={cn(
+                          "inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60",
+                          healthFilter === value
+                            ? "bg-surface text-foreground shadow-sm"
+                            : "text-fg-muted hover:text-foreground",
+                        )}
+                      >
+                        {label}
+                        <span className="tabular-nums text-fg-muted">{count}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <ListSearch
+                    label="Search tasks"
+                    value={taskSearch}
+                    onChange={searchTasks}
+                    className="sm:ml-auto sm:w-56"
+                  />
+                </div>
+                {pagedTasks.length === 0 ? (
+                  <p className="px-4 py-6 text-sm text-fg-muted">
+                    No tasks match this filter.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-border">
+                    {pagedTasks.map((task) => (
+                      <TaskRow
+                        key={task.id}
+                        task={task}
+                        now={now}
+                        busy={triggeringId === task.id}
+                        onRun={() => void openRun(task.id)}
+                      />
+                    ))}
+                  </ul>
+                )}
+                <ListPager
+                  page={safeTaskPage}
+                  total={visibleTasks.length}
+                  pageSize={TASK_PAGE_SIZE}
+                  disabled={false}
+                  onChange={setTaskPage}
+                />
               </section>
 
               <div className="flex min-w-0 flex-col gap-5">

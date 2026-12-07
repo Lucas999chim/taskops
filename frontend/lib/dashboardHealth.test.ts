@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  healthCounts,
+  matchesHealthFilter,
+  orderHealthTasks,
+  taskHealth,
+  type HealthTask,
+} from "./dashboardHealth";
+
+const failed: HealthTask = { name: "beta failed", last_run: { status: "failed" } };
+const running: HealthTask = { name: "delta running", last_run: { status: "running" } };
+const queued: HealthTask = { name: "echo queued", last_run: { status: "queued" } };
+const succeeded: HealthTask = { name: "alpha succeeded", last_run: { status: "success" } };
+const never: HealthTask = { name: "gamma never", last_run: null };
+const cancelled: HealthTask = { name: "zulu cancelled", last_run: { status: "cancelled" } };
+const tasks = [succeeded, never, failed, running, queued, cancelled];
+
+describe("taskHealth", () => {
+  it("maps run statuses to the four health buckets", () => {
+    expect(taskHealth(failed)).toBe("failed");
+    expect(taskHealth(running)).toBe("running");
+    expect(taskHealth(queued)).toBe("running");
+    expect(taskHealth(succeeded)).toBe("succeeded");
+    expect(taskHealth(never)).toBe("never");
+    expect(taskHealth(cancelled)).toBe("never");
+  });
+});
+
+describe("orderHealthTasks", () => {
+  it("orders failed, running, succeeded and never, then by name", () => {
+    expect(orderHealthTasks(tasks).map((task) => task.name)).toEqual([
+      "beta failed",
+      "delta running",
+      "echo queued",
+      "alpha succeeded",
+      "gamma never",
+      "zulu cancelled",
+    ]);
+  });
+
+  it("sorts equal health buckets by name", () => {
+    const rows: HealthTask[] = [
+      { name: "bravo", last_run: { status: "failed" } },
+      { name: "alpha", last_run: { status: "failed" } },
+      { name: "charlie", last_run: null },
+      { name: "bravo never", last_run: null },
+    ];
+    expect(orderHealthTasks(rows).map((task) => task.name)).toEqual([
+      "alpha",
+      "bravo",
+      "bravo never",
+      "charlie",
+    ]);
+  });
+
+  it("keeps only issues or only healthy rows", () => {
+    expect(orderHealthTasks(tasks, "issues").map((task) => task.name)).toEqual([
+      "beta failed",
+      "delta running",
+      "echo queued",
+    ]);
+    expect(orderHealthTasks(tasks, "healthy").map((task) => task.name)).toEqual([
+      "alpha succeeded",
+      "gamma never",
+      "zulu cancelled",
+    ]);
+  });
+
+  it("does not mutate the source list", () => {
+    const source = [...tasks];
+    orderHealthTasks(source);
+    expect(source).toEqual(tasks);
+  });
+});
+
+describe("matchesHealthFilter and healthCounts", () => {
+  it("counts both sides of the quick filter", () => {
+    expect(healthCounts(tasks)).toEqual({ all: 6, issues: 3, healthy: 3 });
+  });
+
+  it("treats every task as matching All", () => {
+    for (const task of tasks) expect(matchesHealthFilter(task, "all")).toBe(true);
+  });
+});

@@ -1,11 +1,13 @@
 "use client";
 
 import { Check, Copy } from "lucide-react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { FoldersPanel, LocalUsersPanel, RolesPanel, TeamsPanel } from "@/components/AdminAccessPanels";
 import { Forbidden } from "@/components/Forbidden";
 import { HealthProbe } from "@/components/HealthProbe";
+import { ListPager } from "@/components/ListPager";
+import { ListSearch } from "@/components/ListSearch";
 import { useSession } from "@/components/SessionGate";
 import {
   Alert,
@@ -23,7 +25,30 @@ import {
 import type { TableColumnsType } from "@/components/ui/kit";
 import { apiFetch } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
+import { clampPage, pageSlice } from "@/lib/pagination";
 import { isGlobalAdmin, managesAnyTeam, type RoleName } from "@/lib/session";
+
+const LIST_PAGE_SIZE = 10;
+
+function usePagedRows<T>(
+  rows: T[],
+  query: string,
+  matches: (row: T, needle: string) => boolean,
+) {
+  const [page, setPage] = useState(1);
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (needle === "") return rows;
+    return rows.filter((row) => matches(row, needle));
+  }, [matches, query, rows]);
+  const safePage = clampPage(page, filtered.length, LIST_PAGE_SIZE);
+  return {
+    filtered,
+    visible: pageSlice(filtered, safePage, LIST_PAGE_SIZE),
+    page: safePage,
+    setPage,
+  };
+}
 
 type MappingRow = {
   id: number;
@@ -372,6 +397,7 @@ function LoginWhitelist() {
   const [username, setUsername] = useState("");
   const [saving, setSaving] = useState(false);
   const [formKey, setFormKey] = useState(0);
+  const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -482,6 +508,12 @@ function LoginWhitelist() {
     },
   ];
 
+  const { filtered, visible, page, setPage } = usePagedRows(
+    rows,
+    query,
+    (row, needle) => row.username.toLowerCase().includes(needle),
+  );
+
   return (
     <div className="p-4">
       <Space key={formKey} className="mb-3" wrap>
@@ -502,15 +534,32 @@ function LoginWhitelist() {
           {error}
         </Typography.Paragraph>
       ) : null}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <ListSearch label="Search whitelist" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
+        <span className="text-xs tabular-nums text-fg-muted">
+          {filtered.length} of {rows.length}
+        </span>
+      </div>
       <div className="overflow-hidden rounded-lg border border-border">
         <Table<WhitelistRow>
           size="middle"
           rowKey="id"
           columns={whitelistColumns}
-          dataSource={rows}
+          dataSource={visible}
           loading={loading}
           pagination={false}
-          locale={{ emptyText: "No users yet. LDAP users cannot sign in until they are added." }}
+          locale={{
+            emptyText: query.trim()
+              ? "No whitelist entries match this search"
+              : "No users yet. LDAP users cannot sign in until they are added.",
+          }}
+        />
+        <ListPager
+          page={page}
+          total={filtered.length}
+          pageSize={LIST_PAGE_SIZE}
+          disabled={false}
+          onChange={setPage}
         />
       </div>
     </div>
@@ -540,6 +589,7 @@ function ServiceAccounts() {
   const [dagIds, setDagIds] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
   const [revealed, setRevealed] = useState<RevealedSecret | null>(null);
+  const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -789,6 +839,15 @@ function ServiceAccounts() {
     },
   ];
 
+  const { filtered, visible, page, setPage } = usePagedRows(
+    rows,
+    query,
+    (row, needle) =>
+      row.name.toLowerCase().includes(needle) ||
+      row.client_id.toLowerCase().includes(needle) ||
+      row.tasks.some((task) => task.name.toLowerCase().includes(needle)),
+  );
+
   return (
     <div className="p-4">
       <Typography.Paragraph className="mt-0">
@@ -827,15 +886,32 @@ function ServiceAccounts() {
           {error}
         </Typography.Paragraph>
       ) : null}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <ListSearch label="Search service accounts" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
+        <span className="text-xs tabular-nums text-fg-muted">
+          {filtered.length} of {rows.length}
+        </span>
+      </div>
       <div className="overflow-hidden rounded-lg border border-border">
         <Table<ServiceAccountRow>
           size="middle"
           rowKey="id"
           columns={columns}
-          dataSource={rows}
+          dataSource={visible}
           loading={loading}
           pagination={false}
-          locale={{ emptyText: "No service accounts yet" }}
+          locale={{
+            emptyText: query.trim()
+              ? "No service accounts match this search"
+              : "No service accounts yet",
+          }}
+        />
+        <ListPager
+          page={page}
+          total={filtered.length}
+          pageSize={LIST_PAGE_SIZE}
+          disabled={false}
+          onChange={setPage}
         />
       </div>
     </div>
