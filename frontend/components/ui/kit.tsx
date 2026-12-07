@@ -28,6 +28,7 @@ import {
   XCircle,
 } from "lucide-react";
 import Link from "next/link";
+import { createPortal } from "react-dom";
 import {
   Children,
   cloneElement,
@@ -36,6 +37,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -375,395 +377,339 @@ export function Select<T extends string | number = string>({
   defaultValue,
   onChange,
   options = [],
-  placeholder,
-  disabled,
-  allowClear,
+  placeholder = "Select",
+  disabled = false,
+  allowClear = false,
+  showSearch = false,
   mode,
   className,
   style,
   id,
-  showSearch,
   "aria-label": ariaLabel,
 }: SelectProps<T>) {
   const multi = mode === "multiple" || mode === "tags";
-  const [inner, setInner] = useState<T[]>(() => {
-    if (Array.isArray(defaultValue)) return defaultValue;
-    return defaultValue === undefined || defaultValue === null ? [] : [defaultValue];
+  const tags = mode === "tags";
+  const [inner, setInner] = useState<T[]>(() =>
+    Array.isArray(defaultValue) ? defaultValue : defaultValue == null ? [] : [defaultValue],
+  );
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [active, setActive] = useState(0);
+  const [rect, setRect] = useState<DOMRect | null>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+  const listId = useId();
+  const popRef = useRef<HTMLDivElement>(null);
+  const searchable = showSearch || tags;
+  const selected: T[] = multi
+    ? Array.isArray(value)
+      ? value
+      : inner
+    : value == null
+      ? []
+      : [value as T];
+
+  const labelOf = (item: T) => {
+    const option = options.find((row) => String(row.value) === String(item));
+    return option && typeof option.label === "string" ? option.label : String(item);
+  };
+  const needle = draft.trim().toLowerCase();
+  const visible = options.filter((option) => {
+    if (!needle) return true;
+    const label = typeof option.label === "string" ? option.label : String(option.value);
+    return `${label} ${String(option.value)}`.toLowerCase().includes(needle);
   });
-  if (!multi) {
-    const raw = Array.isArray(value) ? value[0] : value;
-    const fallback = Array.isArray(defaultValue) ? defaultValue[0] : defaultValue;
-    const firstValue = options.find((option) => String(option.value) !== "")?.value;
-    const current = raw ?? fallback ?? firstValue;
-    if (showSearch) {
-      return (
-        <SearchSelect
-          id={id}
-          ariaLabel={ariaLabel}
-          className={className}
-          style={style}
-          value={current}
-          options={options}
-          placeholder={placeholder}
-          disabled={disabled}
-          allowClear={allowClear}
-          onChange={(next) => (onChange as ((value: T | undefined) => void) | undefined)?.(next)}
-        />
-      );
-    }
-    return (
-      <div className="relative">
-        <select
-          id={id}
-          aria-label={ariaLabel}
-          className={cn(fieldClass, "appearance-none pr-9", className)}
-          style={style}
-          value={current === undefined || current === null ? "" : String(current)}
-          disabled={disabled}
-          onChange={(event) => {
-            const raw = event.target.value;
-            if (raw === "") {
-              setInner([]);
-              (onChange as ((value: unknown) => void) | undefined)?.(undefined);
-              return;
-            }
-            const match = options.find((option) => String(option.value) === raw);
-            const next = (match ? match.value : raw) as T;
-            (onChange as ((value: T) => void) | undefined)?.(next);
-          }}
-        >
-          {options.some((option) => String(option.value) === "") ? null : allowClear ||
-            current === undefined ||
-            current === null ? (
-            <option value="">{placeholder ?? "Select"}</option>
-          ) : null}
-          {options.map((option) => (
-            <option key={String(option.value)} value={String(option.value)} disabled={option.disabled}>
-              {typeof option.label === "string" ? option.label : String(option.value)}
-            </option>
-          ))}
-        </select>
-        <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-fg-muted" />
-      </div>
+
+  function currentRect(): DOMRect | null {
+    return triggerRef.current?.getBoundingClientRect() ?? null;
+  }
+
+  function updateRect() {
+    const next = currentRect();
+    if (!next) return;
+    setRect((previous) =>
+      previous &&
+      previous.left === next.left &&
+      previous.top === next.top &&
+      previous.width === next.width &&
+      previous.height === next.height
+        ? previous
+        : next,
     );
   }
 
-  function update(next: T[]) {
-    if (!Array.isArray(value)) setInner(next);
-    (onChange as ((value: T[]) => void) | undefined)?.(next);
+  function openMenu() {
+    if (disabled) return;
+    updateRect();
+    setActive(0);
+    setOpen(true);
   }
 
-  return (
-    <MultiSelect
-      value={Array.isArray(value) ? value : inner}
-      options={options}
-      placeholder={placeholder}
-      disabled={disabled}
-      tags={mode === "tags"}
-      className={className}
-      style={style}
-      id={id}
-      ariaLabel={ariaLabel}
-      onChange={update}
-      allowClear={allowClear}
-    />
-  );
-}
-
-function SearchSelect<T extends string | number>({
-  id,
-  ariaLabel,
-  className,
-  style,
-  value,
-  options,
-  placeholder,
-  disabled,
-  allowClear,
-  onChange,
-}: {
-  id?: string;
-  ariaLabel?: string;
-  className?: string;
-  style?: CSSProperties;
-  value: T | undefined;
-  options: ReadonlyArray<SelectOption<T>>;
-  placeholder?: string;
-  disabled?: boolean;
-  allowClear?: boolean;
-  onChange: (value: T | undefined) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState("");
-  const containerRef = useRef<HTMLDivElement>(null);
-  const selected = options.find((option) => String(option.value) === String(value));
-  const needle = draft.trim().toLowerCase();
-  const visible = options.filter((option) => {
-    if (String(option.value) === "") return false;
-    if (!needle) return true;
-    return `${String(option.value)} ${typeof option.label === "string" ? option.label : ""}`
-      .toLowerCase()
-      .includes(needle);
-  });
-
-  useEffect(() => {
-    function onDown(event: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setOpen(false);
-        setDraft("");
-      }
-    }
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, []);
-
-  function choose(next: T | undefined) {
-    onChange(next);
+  function closeMenu() {
     setOpen(false);
     setDraft("");
   }
 
-  return (
-    <div ref={containerRef} className={cn("relative", className)} style={style}>
-      <div
-        className={cn(
-          fieldClass,
-          "cursor-text items-center gap-2 pr-9",
-          disabled && "cursor-not-allowed opacity-50",
-        )}
-        onClick={() => {
-          if (!disabled) setOpen(true);
-        }}
-      >
-        <input
-          id={id}
-          aria-label={ariaLabel}
-          className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-fg-muted"
-          placeholder={selected ? undefined : placeholder ?? "Select"}
-          value={open ? draft : selected && typeof selected.label === "string" ? selected.label : value !== undefined ? String(value) : ""}
-          disabled={disabled}
-          onFocus={() => setOpen(true)}
-          onChange={(event) => {
-            setOpen(true);
-            setDraft(event.target.value);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              setOpen(false);
-              setDraft("");
-              return;
-            }
-            if (event.key === "Enter" && open && visible.length > 0) {
-              event.preventDefault();
-              choose(visible[0].value);
-            }
-          }}
-        />
-        {allowClear && value !== undefined ? (
-          <button
-            type="button"
-            aria-label="Clear selection"
-            className="text-fg-muted hover:text-foreground"
-            onClick={(event) => {
-              event.stopPropagation();
-              choose(undefined);
-            }}
-          >
-            <X className="size-3.5" />
-          </button>
-        ) : null}
-        <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-fg-muted" />
-      </div>
-      {open && !disabled ? (
-        <div
-          role="listbox"
-          className="absolute z-50 mt-1 max-h-60 w-full overflow-auto rounded-md border border-border bg-surface p-1 shadow-lg"
-        >
-          {visible.length === 0 ? (
-            <div className="px-2 py-1.5 text-xs text-fg-muted">No matches</div>
-          ) : (
-            visible.map((option) => (
-              <button
-                key={String(option.value)}
-                type="button"
-                role="option"
-                aria-selected={String(option.value) === String(value)}
-                disabled={option.disabled}
-                className={cn(
-                  "block w-full truncate rounded px-2 py-1.5 text-left text-sm outline-none",
-                  String(option.value) === String(value)
-                    ? "bg-primary/10 text-foreground"
-                    : "text-fg-secondary hover:bg-surface-2 hover:text-foreground",
-                )}
-                onClick={() => choose(option.value)}
-              >
-                {typeof option.label === "string" ? option.label : String(option.value)}
-              </button>
-            ))
-          )}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function MultiSelect<T extends string | number>({
-  value,
-  options,
-  placeholder,
-  disabled,
-  tags,
-  className,
-  style,
-  id,
-  ariaLabel,
-  onChange,
-  allowClear,
-}: {
-  value: T[];
-  options: ReadonlyArray<SelectOption<T>>;
-  placeholder?: string;
-  disabled?: boolean;
-  tags?: boolean;
-  className?: string;
-  style?: CSSProperties;
-  id?: string;
-  ariaLabel?: string;
-  onChange: (value: T[]) => void;
-  allowClear?: boolean;
-}) {
-  const [draft, setDraft] = useState("");
-  const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const known = useMemo(
-    () => options.filter((option) => value.some((item) => String(item) === String(option.value))),
-    [options, value],
-  );
-
-  useEffect(() => {
-    function onDown(event: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) setOpen(false);
+  function emit(next: T[]) {
+    if (multi) {
+      if (!Array.isArray(value)) setInner(next);
+      (onChange as ((value: T[]) => void) | undefined)?.(next);
+      return;
     }
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, []);
-
-  function add(item: T) {
-    if (!value.some((existing) => String(existing) === String(item))) onChange([...value, item]);
+    const first = next[0];
+    if (!Array.isArray(value)) setInner(first === undefined ? [] : [first]);
+    (onChange as ((value: T | undefined) => void) | undefined)?.(first);
+    closeMenu();
   }
 
-  function remove(item: T) {
-    onChange(value.filter((existing) => String(existing) !== String(item)));
+  function choose(item: T) {
+    if (multi) {
+      const exists = selected.some((row) => String(row) === String(item));
+      emit(exists ? selected.filter((row) => String(row) !== String(item)) : [...selected, item]);
+      return;
+    }
+    emit([item]);
   }
 
-  function commitDraft() {
+  function clear() {
+    emit([]);
+    setDraft("");
+    closeMenu();
+  }
+
+  function commitTag() {
     if (!tags || !draft.trim()) return;
-    add(draft.trim() as unknown as T);
+    const item = draft.trim() as unknown as T;
+    if (!selected.some((row) => String(row) === String(item))) emit([...selected, item]);
     setDraft("");
   }
 
-  const shown = tags
-    ? value.map((item) => ({ value: item, label: String(item) }))
-    : known.length > 0
-      ? known
-      : value.map((item) => ({ value: item, label: String(item) }));
+  useEffect(() => {
+    if (!open) return;
+    function reposition() {
+      const next = currentRect();
+      if (!next) return;
+      setRect((previous) =>
+        previous &&
+        previous.left === next.left &&
+        previous.top === next.top &&
+        previous.width === next.width &&
+        previous.height === next.height
+          ? previous
+          : next,
+      );
+    }
+    function onDown(event: MouseEvent) {
+      const target = event.target as Node;
+      if (triggerRef.current?.contains(target) || popRef.current?.contains(target)) return;
+      setOpen(false);
+      setDraft("");
+    }
+    window.addEventListener("resize", reposition);
+    window.addEventListener("scroll", reposition, true);
+    document.addEventListener("mousedown", onDown);
+    return () => {
+      window.removeEventListener("resize", reposition);
+      window.removeEventListener("scroll", reposition, true);
+      document.removeEventListener("mousedown", onDown);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      setOpen(false);
+      setDraft("");
+    }
+    window.addEventListener("keydown", onEscape, true);
+    return () => window.removeEventListener("keydown", onEscape, true);
+  }, [open]);
+
+  function onKeyDown(event: React.KeyboardEvent) {
+    if (disabled) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeMenu();
+      return;
+    }
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter" || event.key === " ") && !open) {
+      event.preventDefault();
+      openMenu();
+      return;
+    }
+    if (!open) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActive((current) => Math.min(visible.length - 1, current + 1));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActive((current) => Math.max(0, current - 1));
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      if (tags && draft.trim()) {
+        commitTag();
+        return;
+      }
+      const option = visible[active];
+      if (option) choose(option.value);
+    }
+  }
+
+  const triggerClass = cn(
+    fieldClass,
+    "flex h-auto min-h-9 w-full cursor-pointer items-center gap-1.5 py-1 pr-8 text-left",
+    disabled && "cursor-not-allowed opacity-50",
+    className,
+  );
+
+  const trigger =
+    searchable ? (
+      <input
+        id={id}
+        ref={(node) => {
+          triggerRef.current = node;
+        }}
+        role="combobox"
+        aria-label={ariaLabel}
+        aria-expanded={open}
+        aria-controls={`${listId}-list`}
+        aria-haspopup="listbox"
+        className={cn(triggerClass, "cursor-text bg-transparent focus:outline-none")}
+        style={style}
+        placeholder={selected.length === 0 ? placeholder : labelOf(selected[0])}
+        value={open ? draft : selected.length === 0 ? "" : labelOf(selected[0])}
+        disabled={disabled}
+        onFocus={openMenu}
+        onClick={() => (open ? setOpen(true) : openMenu())}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          setActive(0);
+          if (!open) openMenu();
+        }}
+        onKeyDown={onKeyDown}
+      />
+    ) : (
+      <button
+        id={id}
+        ref={(node) => {
+          triggerRef.current = node;
+        }}
+        type="button"
+        role="combobox"
+        aria-label={ariaLabel}
+        aria-expanded={open}
+        aria-controls={`${listId}-list`}
+        aria-haspopup="listbox"
+        className={triggerClass}
+        style={style}
+        disabled={disabled}
+        onClick={() => (open ? closeMenu() : openMenu())}
+        onKeyDown={onKeyDown}
+      >
+        <span className={cn("min-w-0 flex-1 truncate", selected.length === 0 && "text-fg-muted")}>
+          {selected.length === 0 ? placeholder : labelOf(selected[0])}
+        </span>
+      </button>
+    );
 
   return (
-    <div ref={containerRef} className={cn("relative", className)} style={style}>
-      <div
-        className={cn(
-          fieldClass,
-          "h-auto min-h-9 cursor-text flex-wrap items-center gap-1.5 py-1",
-          disabled && "cursor-not-allowed opacity-50",
-        )}
-        onClick={() => !disabled && setOpen(true)}
-      >
-        {shown.map((item) => (
-          <span
-            key={String(item.value)}
-            className="inline-flex max-w-full items-center gap-1 rounded bg-surface-2 px-2 py-0.5 text-xs text-foreground"
-          >
-            <span className="truncate">{item.label}</span>
-            {!disabled ? (
-              <button
-                type="button"
-                aria-label={`Remove ${String(item.label)}`}
-                className="text-fg-muted hover:text-foreground"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  remove(item.value);
-                }}
-              >
-                <X className="size-3" />
-              </button>
-            ) : null}
-          </span>
-        ))}
-        {tags || shown.length === 0 ? (
-          <input
-            id={id}
-            aria-label={ariaLabel}
-            className="min-w-[6rem] flex-1 bg-transparent text-sm outline-none placeholder:text-fg-muted"
-            placeholder={shown.length === 0 ? placeholder ?? "Select" : ""}
-            value={draft}
-            disabled={disabled}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === ",") {
-                event.preventDefault();
-                commitDraft();
-              }
-              if (event.key === "Backspace" && draft === "" && value.length > 0) {
-                remove(value[value.length - 1]);
-              }
-            }}
-            onFocus={() => setOpen(true)}
-          />
+    <div className="relative">
+      <div>
+        {trigger}
+        {!searchable ? (
+          <ChevronDown className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-fg-muted" />
         ) : null}
-        {allowClear && value.length > 0 && !disabled ? (
+        {allowClear && selected.length > 0 ? (
           <button
             type="button"
             aria-label="Clear selection"
-            className="ml-auto text-fg-muted hover:text-foreground"
-            onClick={(event) => {
-              event.stopPropagation();
-              onChange([]);
-            }}
+            className="absolute top-1/2 right-8 -translate-y-1/2 text-fg-muted hover:text-foreground"
+            onClick={clear}
           >
             <X className="size-3.5" />
           </button>
-        ) : (
-          <ChevronDown className="ml-auto size-4 shrink-0 text-fg-muted" />
-        )}
+        ) : null}
       </div>
-      {open && !disabled && options.length > 0 ? (
-        <div className="absolute z-50 mt-1 max-h-64 w-full overflow-auto rounded-md border border-border bg-popover p-1 shadow-lg">
-          {options.map((option) => {
-            const active = value.some((item) => String(item) === String(option.value));
-            return (
-              <button
-                key={String(option.value)}
-                type="button"
-                disabled={option.disabled}
-                className={cn(
-                  "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm",
-                  active ? "bg-surface-2 text-foreground" : "text-fg-secondary hover:bg-surface-2",
-                  option.disabled && "opacity-40",
-                )}
-                onClick={() => {
-                  if (active) remove(option.value);
-                  else add(option.value);
-                }}
-              >
-                <span className={cn("flex size-4 items-center justify-center rounded border border-border", active && "border-primary bg-primary text-primary-foreground")}>
-                  {active ? <Check className="size-3" /> : null}
-                </span>
-                <span className="truncate">{option.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
+      {open && !disabled && rect
+        ? createPortal(
+            <div
+              ref={popRef}
+              id={`${listId}-list`}
+              role="listbox"
+              aria-label={ariaLabel}
+              className="fixed z-[70] overflow-auto rounded-lg border border-border bg-popover p-1 shadow-xl"
+              style={(() => {
+                const spaceBelow = window.innerHeight - rect.bottom - 8;
+                const placeAbove = spaceBelow < 180 && rect.top > 180;
+                return {
+                  left: Math.max(8, Math.min(rect.left, window.innerWidth - Math.max(rect.width, 180) - 8)),
+                  top: placeAbove ? rect.top - 4 : rect.bottom + 4,
+                  transform: placeAbove ? "translateY(-100%)" : undefined,
+                  maxHeight: Math.max(140, placeAbove ? rect.top - 8 : spaceBelow),
+                  width: Math.max(rect.width, 180),
+                  zIndex: 1000,
+                  pointerEvents: "auto",
+                };
+              })()}
+            >
+              {multi && selected.length > 0 ? (
+                <div className="mb-1 flex flex-wrap gap-1 border-b border-border px-1 pb-1.5 pt-1">
+                  {selected.map((item) => (
+                    <span key={String(item)} className="inline-flex max-w-full items-center gap-1 rounded bg-surface-2 px-1.5 py-0.5 text-xs text-foreground">
+                      <span className="truncate">{labelOf(item)}</span>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${labelOf(item)}`}
+                        onClick={() => emit(selected.filter((row) => String(row) !== String(item)))}
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              {visible.length === 0 ? (
+                <div className="px-2 py-2 text-xs text-fg-muted">No matches</div>
+              ) : (
+                visible.map((option, index) => {
+                  const activeItem = selected.some((row) => String(row) === String(option.value));
+                  return (
+                    <button
+                      key={String(option.value)}
+                      type="button"
+                      role="option"
+                      data-value={String(option.value)}
+                      aria-selected={activeItem}
+                      disabled={option.disabled}
+                      onClick={() => choose(option.value)}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none",
+                        index === active && "bg-surface-2",
+                        activeItem ? "text-foreground" : "text-fg-secondary",
+                        option.disabled && "opacity-40",
+                      )}
+                    >
+                      {multi ? (
+                        <span className={cn("flex size-4 shrink-0 items-center justify-center rounded border border-border", activeItem && "border-primary bg-primary text-primary-foreground")}>
+                          {activeItem ? <Check className="size-3" /> : null}
+                        </span>
+                      ) : activeItem ? (
+                        <Check className="size-3.5 shrink-0 text-primary" />
+                      ) : null}
+                      <span className="truncate">
+                        {typeof option.label === "string" ? option.label : String(option.value)}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

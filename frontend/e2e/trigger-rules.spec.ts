@@ -112,7 +112,7 @@ test("branch join trigger rule runs, renders, and survives both themes", async (
   await page.getByRole("button", { name: "Auto-layout" }).click();
   await page.waitForTimeout(700);
   await page.locator(".react-flow__node").filter({ hasText: "join" }).click();
-  await expect(page.getByLabel("Trigger rule")).toHaveValue("none_failed_min_one_success");
+  await expect(page.getByLabel("Trigger rule")).toContainText("None failed, at least one succeeded (branch join)");
   await expect(page.getByTestId("trigger-rule-badge-join")).toHaveText("join");
 
   // Run detail: the same node is marked as a join, not as an ordinary node.

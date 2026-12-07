@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { chooseSelect } from "./select";
+
 const USERNAME = process.env.E2E_USERNAME ?? "admin";
 const PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
 
@@ -229,8 +231,8 @@ test("older published versions open read-only with a restore action", async ({ p
   await expect(page.getByText("You are editing")).toBeVisible();
   const versionSelect = page.getByLabel("Version");
   await expect(versionSelect).toBeVisible();
-  await versionSelect.selectOption({ label: `v${firstBody.version}` });
-  await expect(versionSelect).toHaveValue(String(firstBody.id));
+  await chooseSelect(versionSelect, `v${firstBody.version}`);
+  await expect(versionSelect).toContainText(`v${firstBody.version}`);
 
   await expect(page.getByText(`Viewing v${firstBody.version} (Read-only)`)).toBeVisible();
   await expect(page.getByRole("button", { name: "Back to Draft" })).toBeVisible();

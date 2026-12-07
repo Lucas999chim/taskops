@@ -213,15 +213,27 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         }}
         actions={
           <>
-            {hasActive ? (
-              <button
-                type="button"
-                role="switch"
-                aria-checked={autoRefresh}
-                aria-label="Auto-refresh active runs"
-                onClick={() => setAutoRefresh((value) => !value)}
-                className="inline-flex h-8 items-center gap-2 rounded-md border border-border bg-surface px-2.5 text-xs text-fg-secondary shadow-sm outline-none transition-colors hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-ring/60"
-              >
+            <span
+              data-testid="runs-loading"
+              aria-live="polite"
+              className="inline-flex h-8 w-7 items-center justify-center text-fg-muted"
+            >
+              {loading ? <Loader2 className="size-3.5 animate-spin" aria-label="Loading runs" /> : null}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoRefresh}
+              aria-label="Auto-refresh active runs"
+              aria-hidden={!hasActive}
+              tabIndex={hasActive ? undefined : -1}
+              disabled={!hasActive}
+              onClick={() => setAutoRefresh((value) => !value)}
+              className={cn(
+                "inline-flex h-8 items-center gap-2 rounded-md border border-border bg-surface px-2.5 text-xs text-fg-secondary shadow-sm outline-none transition-colors hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-ring/60",
+                !hasActive && "invisible",
+              )}
+            >
                 <span
                   aria-hidden="true"
                   className={cn(
@@ -238,10 +250,15 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                 </span>
                 Auto-refresh
               </button>
-            ) : null}
-            <Button variant="outline" size="sm" className="h-8" onClick={() => void load()}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 w-8 px-0"
+              aria-label="Refresh"
+              title="Refresh"
+              onClick={() => void load()}
+            >
               <RefreshCw className={cn("size-4", loading && "animate-spin")} aria-hidden="true" />
-              Refresh
             </Button>
           </>
         }
@@ -313,12 +330,6 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         className="relative overflow-x-auto rounded-xl border border-border bg-card shadow-sm"
         aria-busy={loading}
       >
-        {loading && runs.length > 0 ? (
-          <span className="pointer-events-none absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 rounded-full bg-surface/90 px-2 py-1 text-[11px] text-fg-muted shadow-sm">
-            <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-            Updating
-          </span>
-        ) : null}
         <Table className="min-w-[1180px]">
           <TableHeader>
             <TableRow className="hover:bg-transparent">

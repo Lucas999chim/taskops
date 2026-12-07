@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2, RefreshCw, Trash2, X } from "lucide-react";
+import { RefreshCw, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -304,10 +304,18 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         activeCount={activeCount}
         onReset={resetFilters}
         actions={
-          <Button variant="outline" size="sm" className="h-8" onClick={() => void load()}>
-            <RefreshCw className={cn("size-4", loading && "animate-spin")} aria-hidden="true" />
-            Refresh
-          </Button>
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 w-8 px-0"
+              aria-label="Refresh"
+              title="Refresh"
+              onClick={() => void load()}
+            >
+              <RefreshCw className={cn("size-4", loading && "animate-spin")} aria-hidden="true" />
+            </Button>
+          </>
         }
       >
         <div
@@ -322,7 +330,7 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
               aria-pressed={filters.kind === option.value}
               onClick={() => update({ kind: option.value })}
               className={cn(
-                "rounded-[6px] px-2.5 py-1 text-xs font-medium outline-none transition-[color,background-color,box-shadow] duration-150 ease-[var(--ease-precision)] focus-visible:ring-2 focus-visible:ring-ring/60",
+                "rounded-[6px] px-2 py-1 text-xs font-medium outline-none transition-[color,background-color,box-shadow] duration-150 ease-[var(--ease-precision)] focus-visible:ring-2 focus-visible:ring-ring/60",
                 filters.kind === option.value
                   ? "bg-surface text-foreground shadow-sm"
                   : "text-fg-muted hover:text-fg-secondary",
@@ -336,27 +344,30 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         <Input
           value={nodeDraft}
           onChange={(event) => setNodeDraft(event.target.value)}
-          placeholder="Node id or label"
+          placeholder="Node"
           aria-label="Node filter"
-          className="h-8 w-40 text-xs"
+          className="h-8 w-[5.5rem] text-xs"
         />
         <FilterSelect
           label="Operator filter"
           value={filters.operator}
           options={OPERATOR_OPTIONS}
           onChange={(operator) => update({ operator })}
+          className="w-[8rem]"
         />
         <FilterSelect
           label="Status filter"
           value={filters.status}
           options={NODE_STATUS_OPTIONS}
           onChange={(status) => update({ status })}
+          className="w-[7.5rem]"
         />
         <FilterSelect
           label="Trigger filter"
           value={filters.trigger}
           options={TRIGGER_OPTIONS}
           onChange={(trigger) => update({ trigger: trigger as TriggerFilter })}
+          className="w-[7.25rem]"
         />
         <TimeRangeField
           value={filters.range}
@@ -456,12 +467,6 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         className="relative overflow-x-auto rounded-xl border border-border bg-card shadow-sm"
         aria-busy={loading}
       >
-        {loading && rows.length > 0 ? (
-          <span className="pointer-events-none absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 rounded-full bg-surface/90 px-2 py-1 text-[11px] text-fg-muted shadow-sm">
-            <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-            Updating
-          </span>
-        ) : null}
         <Table className="min-w-[1320px]">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
