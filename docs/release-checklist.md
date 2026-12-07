@@ -1,4 +1,4 @@
-# task-orchestrator — release checklist (scaffold)
+# TaskOps — release checklist (scaffold)
 
 **English** | [繁體中文](release-checklist.zh-Hant.md)
 

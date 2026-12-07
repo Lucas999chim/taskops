@@ -102,6 +102,7 @@ test("auto-layout then add still supports quick-add from a source handle", async
   // Regression: after Auto-layout and a new node, the source handle must still
   // start a connection instead of dragging the node body.
   await page.getByRole("button", { name: "Auto-layout" }).click();
+  await page.waitForTimeout(800);
   await page
     .getByTestId("operator-palette")
     .getByRole("button", { name: "Bash", exact: true })
