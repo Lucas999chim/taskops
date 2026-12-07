@@ -165,6 +165,7 @@ from app.services.design_lock import release as release_lease
 from app.services.lifecycle import as_status, load_attempts, transition_run
 from app.services.passwords import hash_password
 from app.services.logs import attempt_log_file, read_log_slice
+from app.services.run_logs import run_logs_payload
 from app.services.operators.python import check_python_syntax
 from app.services.secrets import encrypt_secret
 from app.services.sql_driver import UnsupportedSqlDriver, validate_saved_driver
@@ -1538,6 +1539,35 @@ def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -
     payload["dag_name"] = dag.name if dag is not None else ""
     if actor.service_account_id is not None:
         strip_run_definition(payload)
+    return payload
+
+
+@router.get(
+    "/runs/{run_id}/logs",
+    summary="Read every node segment and log for one run",
+)
+def get_run_logs(
+    run_id: int, request: Request, session: Session = Depends(get_db)
+) -> dict:
+    """Aggregated node console for one run.
+
+    Nodes follow the queued version snapshot. Each node reports its newest
+    writable attempt, with the tail of its log. The console polls this while a
+    run is queued or running and stops once the run is terminal. Task
+    ``task.view`` applies, so an unreadable run is 403 and a missing one 404.
+    A service account sees only a run it started.
+    """
+    actor = _run_reader(request)
+    run = session.get(Run, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    if actor.service_account_id is not None:
+        forbid_run_read(actor, run)
+        permissions: frozenset[str] = frozenset()
+    else:
+        _dag, permissions = require_task_perm(session, actor, run.dag_id, "task.view")
+    payload = run_logs_payload(session, run)
+    payload["permissions"] = sorted(permissions)
     return payload
 
 

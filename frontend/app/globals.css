@@ -527,6 +527,26 @@
   container-type: inline-size;
 }
 
+/* Inside the /tasks workspace the pane already shows the task name, so the
+   embedded design header keeps only its toolbar. The title stays in the
+   accessibility tree for the page heading. */
+.design-page-header--embedded {
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}
+
+.design-page-header--embedded > div:first-child {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .design-toolbar {
   display: flex;
   flex-wrap: wrap;

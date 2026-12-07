@@ -121,6 +121,25 @@ export function defaultsOf(fields: InputField[], current: InputFormValues): Inpu
   return next;
 }
 
+/** Client-side required check before a trigger request leaves the page.
+
+ * The server remains the authority; this only avoids a round trip for the
+ * obvious empty field and gives the inline form the same messages it shows
+ * for a 422 response.
+ */
+export function requiredFieldErrors(
+  fields: InputField[],
+  values: InputFormValues,
+): InputFieldErrors {
+  const errors: InputFieldErrors = {};
+  for (const field of fields) {
+    if (!field.required) continue;
+    if (submittedValue(field, values[field.name]) !== undefined) continue;
+    errors[field.name] = "Required";
+  }
+  return errors;
+}
+
 export async function toSubmission(
   fields: InputField[],
   values: InputFormValues,

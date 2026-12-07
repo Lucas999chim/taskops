@@ -74,7 +74,14 @@ type VersionRow = {
   archived?: boolean;
 };
 
-export function DesignView({ dagId }: { dagId: string }) {
+export function DesignView({
+  dagId,
+  embedded = false,
+}: {
+  dagId: string;
+  /** Render inside the /tasks workspace pane instead of a full page. */
+  embedded?: boolean;
+}) {
   const { message } = App.useApp();
   const { requestNavigate } = useLeaveGuard();
   const { me, ready } = useSession();
@@ -913,11 +920,12 @@ export function DesignView({ dagId }: { dagId: string }) {
 
   return (
     <div
+      data-embedded={embedded ? "true" : undefined}
       style={{
         display: "flex",
         flexDirection: "column",
-        height: "calc(100vh - 120px)",
-        minHeight: 560,
+        height: embedded ? "100%" : "calc(100vh - 120px)",
+        minHeight: embedded ? 0 : 560,
       }}
     >
       {inputsModal}
@@ -937,18 +945,20 @@ export function DesignView({ dagId }: { dagId: string }) {
         publishing={publishing}
         onPublish={() => publish()}
       />
-      <Breadcrumb
-        style={{ marginBottom: 8 }}
-        items={[
-          { title: <Link href="/tasks">Tasks</Link> },
-          ...(taskName
-            ? [{ title: <Link href={`/tasks/${dagId}`}>{taskName}</Link> }]
-            : []),
-          { title: "Design" },
-        ]}
-      />
+      {embedded ? null : (
+        <Breadcrumb
+          style={{ marginBottom: 8 }}
+          items={[
+            { title: <Link href="/tasks">Tasks</Link> },
+            ...(taskName
+              ? [{ title: <Link href={`/tasks/${dagId}`}>{taskName}</Link> }]
+              : []),
+            { title: "Design" },
+          ]}
+        />
+      )}
       <PageHeader
-        className="design-page-header"
+        className={embedded ? "design-page-header design-page-header--embedded" : "design-page-header"}
         title={taskName || "Design"}
         tags={<Tag>Design</Tag>}
         description={designDescription(loading, version, error !== null, dirty)}

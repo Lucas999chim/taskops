@@ -1,0 +1,418 @@
+"use client";
+
+import { Ban, Loader2, Play, RotateCcw, Sparkles } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import { TaskRunLogs } from "@/components/TaskRunLogs";
+import { RunInputsForm } from "@/components/RunInputsForm";
+import { StatusTag } from "@/components/StatusTag";
+import { App, Alert, Button } from "@/components/ui/kit";
+import { apiFetch } from "@/lib/api";
+import { formatDurationMs, formatInMacau } from "@/lib/runDisplay";
+import {
+  defaultsOf,
+  fieldErrorsFrom,
+  readSchemaFields,
+  requiredFieldErrors,
+  toSubmission,
+  type InputField,
+  type InputFieldErrors,
+  type InputFormValues,
+} from "@/lib/runInputs";
+import { isSessionEnding } from "@/lib/session";
+import { isRunActive, readRunLogs, type RunLogs } from "@/lib/taskWorkspace";
+
+type VersionOption = { id: number; version: number; archived?: boolean };
+
+export function TaskRunPanel({
+  taskId,
+  published,
+  canTrigger,
+  canCancel,
+  viewRunId,
+  onViewRun,
+}: {
+  taskId: number;
+  published: boolean;
+  canTrigger: boolean;
+  canCancel: boolean;
+  viewRunId: number | null;
+  onViewRun: (runId: number | null) => void;
+}) {
+  const { message } = App.useApp();
+  const [versionId, setVersionId] = useState<number | null>(null);
+  const [versionNumber, setVersionNumber] = useState<number | null>(null);
+  const [fields, setFields] = useState<InputField[]>([]);
+  const [schemaLoading, setSchemaLoading] = useState(true);
+  const [schemaError, setSchemaError] = useState<string | null>(null);
+  const [values, setValues] = useState<InputFormValues>({});
+  const [errors, setErrors] = useState<InputFieldErrors>({});
+  const [submitting, setSubmitting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [logs, setLogs] = useState<RunLogs | null>(null);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [logsError, setLogsError] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void loadVersions();
+    }, 0);
+
+    async function loadVersions() {
+      if (isSessionEnding()) {
+        setSchemaLoading(false);
+        return;
+      }
+      setSchemaLoading(true);
+      setSchemaError(null);
+      setFields([]);
+      setValues({});
+      setErrors({});
+      setVersionId(null);
+      setVersionNumber(null);
+      try {
+        const response = await apiFetch(`/dags/${taskId}/versions`);
+        const body: unknown = await response.json().catch(() => null);
+        if (cancelled) return;
+        if (!response.ok || !Array.isArray(body)) {
+          setSchemaLoading(false);
+          setSchemaError(explain(body, response.status));
+          return;
+        }
+        const options = (body as VersionOption[]).filter(
+          (row) => row && typeof row.id === "number" && typeof row.version === "number",
+        );
+        const chosen = options.find((row) => row.archived !== true) ?? null;
+        if (chosen === null) {
+          setSchemaLoading(false);
+          setSchemaError("No published version. Publish one in Design first.");
+          return;
+        }
+        setVersionId(chosen.id);
+        setVersionNumber(chosen.version);
+      } catch (cause: unknown) {
+        if (cancelled) return;
+        setSchemaLoading(false);
+        setSchemaError(cause instanceof Error ? cause.message : "Request failed");
+      }
+    }
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [taskId]);
+
+  useEffect(() => {
+    if (versionId === null) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void loadSchema();
+    }, 0);
+
+    async function loadSchema() {
+      if (isSessionEnding()) {
+        setSchemaLoading(false);
+        return;
+      }
+      setSchemaLoading(true);
+      setSchemaError(null);
+      try {
+        const response = await apiFetch(
+          `/dags/${taskId}/input-schema?dag_version_id=${versionId}`,
+        );
+        const body: unknown = await response.json().catch(() => null);
+        if (cancelled) return;
+        if (!response.ok) {
+          setSchemaError(explain(body, response.status));
+          setFields([]);
+          return;
+        }
+        const loaded = readSchemaFields(body);
+        setFields(loaded);
+        setValues(defaultsOf(loaded, {}));
+        setErrors({});
+      } catch (cause: unknown) {
+        if (cancelled) return;
+        setSchemaError(cause instanceof Error ? cause.message : "Request failed");
+      } finally {
+        if (!cancelled) setSchemaLoading(false);
+      }
+    }
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [taskId, versionId]);
+
+  useEffect(() => {
+    let stopped = false;
+    let timer = 0;
+    let startTimer = 0;
+    const controller = new AbortController();
+
+    if (viewRunId === null) {
+      startTimer = window.setTimeout(() => {
+        setLogs(null);
+        setLogsError(null);
+        setLogsLoading(false);
+      }, 0);
+      return () => {
+        stopped = true;
+        window.clearTimeout(startTimer);
+      };
+    }
+
+    async function poll() {
+      if (isSessionEnding()) return;
+      try {
+        const response = await apiFetch(`/runs/${viewRunId}/logs`, {
+          signal: controller.signal,
+        });
+        const body: unknown = await response.json().catch(() => null);
+        if (stopped) return;
+        if (!response.ok) {
+          setLogsError(explain(body, response.status));
+          return;
+        }
+        const next = readRunLogs(body);
+        if (next) {
+          setLogs(next);
+          setLogsError(null);
+        }
+        if (next && isRunActive(next.status)) {
+          timer = window.setTimeout(() => {
+            if (!stopped) void poll();
+          }, 1500);
+        }
+      } catch (cause: unknown) {
+        if (stopped || (cause instanceof DOMException && cause.name === "AbortError")) return;
+        setLogsError(cause instanceof Error ? cause.message : "Request failed");
+      }
+    }
+
+    startTimer = window.setTimeout(() => {
+      setLogs(null);
+      setLogsError(null);
+      setLogsLoading(true);
+      void poll().finally(() => {
+        if (!stopped) setLogsLoading(false);
+      });
+    }, 0);
+    return () => {
+      stopped = true;
+      window.clearTimeout(startTimer);
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [viewRunId, reloadToken]);
+
+  async function triggerRun() {
+    if (submitting || versionId === null) return;
+    const missing = requiredFieldErrors(fields, values);
+    if (Object.keys(missing).length > 0) {
+      setErrors(missing);
+      message.error("Fill the required inputs before running");
+      return;
+    }
+    setSubmitting(true);
+    setErrors({});
+    try {
+      const inputs = await toSubmission(fields, values);
+      const response = await apiFetch(`/dags/${taskId}/trigger`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ dag_version_id: versionId, inputs }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      const rejected = response.status === 422 ? fieldErrorsFrom(body) : null;
+      if (rejected) {
+        setErrors(rejected);
+        message.error("Inputs were rejected. Fix the fields and run again.");
+        return;
+      }
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      const runId =
+        body && typeof body === "object" && "id" in body && typeof body.id === "number"
+          ? body.id
+          : null;
+      if (runId === null) {
+        message.error("Run was accepted but the response had no run id");
+        return;
+      }
+      message.success(`Run ${runId} started`);
+      onViewRun(runId);
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function cancelRun() {
+    if (viewRunId === null || cancelling) return;
+    setCancelling(true);
+    try {
+      const response = await apiFetch(`/runs/${viewRunId}/cancel`, { method: "POST" });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      message.success("Run cancelled");
+      setReloadToken((value) => value + 1);
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setCancelling(false);
+    }
+  }
+
+  const active = isRunActive(logs?.status);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <section
+        aria-label="Run parameters"
+        className="rounded-xl border border-border bg-card p-4 shadow-sm"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-foreground">Run</h2>
+            <p className="mt-0.5 text-xs text-fg-muted">
+              {versionNumber === null
+                ? "No published version yet."
+                : `Latest published version v${versionNumber}.`}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {!published ? (
+              <span className="text-xs text-fg-muted">Publish a version in Design to run.</span>
+            ) : null}
+            {canCancel && viewRunId !== null && active ? (
+              <Button danger loading={cancelling} onClick={() => void cancelRun()}>
+                <Ban className="size-4" aria-hidden="true" />
+                Cancel
+              </Button>
+            ) : null}
+            <Button
+              type="primary"
+              onClick={() => void triggerRun()}
+              disabled={
+                !canTrigger || !published || versionId === null || submitting || schemaLoading
+              }
+              loading={submitting}
+            >
+              <Play className="size-4" aria-hidden="true" />
+              Run task
+            </Button>
+          </div>
+        </div>
+
+        {schemaError ? (
+          <Alert
+            type="error"
+            showIcon
+            style={{ marginTop: 12 }}
+            title="Inputs could not be loaded"
+            description={schemaError}
+            action={
+              <Button size="small" onClick={() => setReloadToken((value) => value + 1)}>
+                Retry
+              </Button>
+            }
+          />
+        ) : null}
+
+        {schemaLoading ? (
+          <p className="mt-3 inline-flex items-center gap-2 text-xs text-fg-muted">
+            <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+            Loading inputs
+          </p>
+        ) : fields.length === 0 && !schemaError ? (
+          <p className="mt-3 inline-flex items-center gap-1.5 text-xs text-fg-muted">
+            <Sparkles className="size-3.5" aria-hidden="true" />
+            No inputs. This task runs with its published defaults.
+          </p>
+        ) : fields.length > 0 ? (
+          <div className="mt-1 rounded-lg border border-border/70 bg-surface-2/30 p-3">
+            <p className="text-xs font-medium text-fg-secondary">Parameters</p>
+            <RunInputsForm
+              fields={fields}
+              values={values}
+              errors={errors}
+              onChange={setValues}
+            />
+          </div>
+        ) : null}
+
+        {!canTrigger ? (
+          <p className="mt-3 text-xs text-fg-muted">
+            You can read this task but cannot trigger a run.
+          </p>
+        ) : null}
+      </section>
+
+      {logs ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface-2/40 px-3 py-2 text-xs text-fg-secondary">
+          <span className="font-medium text-foreground">Run #{logs.run_id}</span>
+          <StatusTag status={logs.status} />
+          {logs.version !== null ? <span>v{logs.version}</span> : null}
+          <span>Started {formatInMacau(logs.started_at)}</span>
+          <span>
+            Duration{" "}
+            {formatDurationMs(durationBetween(logs.started_at, logs.finished_at))}
+          </span>
+          <button
+            type="button"
+            onClick={() => setReloadToken((value) => value + 1)}
+            className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-primary hover:underline"
+          >
+            <RotateCcw className="size-3" aria-hidden="true" />
+            Refresh
+          </button>
+        </div>
+      ) : null}
+
+      <TaskRunLogs
+        runId={viewRunId}
+        logs={logs}
+        loading={logsLoading}
+        error={logsError}
+        onRefresh={() => setReloadToken((value) => value + 1)}
+      />
+    </div>
+  );
+}
+
+function durationBetween(start: string | null, end: string | null): number | null {
+  if (!start || !end) return null;
+  const started = Date.parse(start);
+  const finished = Date.parse(end);
+  if (Number.isNaN(started) || Number.isNaN(finished)) return null;
+  return Math.max(0, finished - started);
+}
+
+function explain(body: unknown, status: number): string {
+  if (!body || typeof body !== "object" || !("detail" in body)) {
+    return `Request failed (${status})`;
+  }
+  const detail = (body as { detail: unknown }).detail;
+  if (typeof detail === "string") return detail;
+  if (detail && typeof detail === "object" && "message" in detail) {
+    const record = detail as { message?: unknown; holder?: { run_id?: unknown; status?: unknown } };
+    const holder = record.holder;
+    if (holder && typeof holder.run_id === "number") {
+      const held = typeof holder.status === "string" ? ` (${holder.status})` : "";
+      return `Concurrency limit reached. Run ${holder.run_id}${held} is still active.`;
+    }
+    if (typeof record.message === "string") return record.message;
+  }
+  return `Request failed (${status})`;
+}
