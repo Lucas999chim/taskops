@@ -514,6 +514,20 @@ export function Select<T extends string | number = string>({
     };
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    function onEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      setOpen(false);
+      setDraft("");
+    }
+    window.addEventListener("keydown", onEscape, true);
+    return () => window.removeEventListener("keydown", onEscape, true);
+  }, [open]);
+
   function onKeyDown(event: React.KeyboardEvent) {
     if (disabled) return;
     if (event.key === "Escape") {

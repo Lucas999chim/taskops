@@ -139,12 +139,18 @@ export function FilterBar({
     <div className="mb-4 flex flex-col gap-2 rounded-xl border border-border bg-card px-3 py-2.5 shadow-sm">
       <div className="flex flex-wrap items-center gap-1.5">
         {children}
-        {activeCount > 0 ? (
-          <Button variant="ghost" size="sm" onClick={onReset} className="h-8 px-2 text-xs">
-            <RotateCcw className="size-3.5" aria-hidden="true" />
-            Reset
-          </Button>
-        ) : null}
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onReset}
+          disabled={activeCount === 0}
+          aria-hidden={activeCount === 0}
+          tabIndex={activeCount === 0 ? -1 : undefined}
+          className={cn("h-8 px-2 text-xs", activeCount === 0 && "invisible")}
+        >
+          <RotateCcw className="size-3.5" aria-hidden="true" />
+          Reset
+        </Button>
         {actions ? <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div> : null}
       </div>
     </div>
