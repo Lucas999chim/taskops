@@ -8,7 +8,7 @@ services:
       MYSQL_USER: ${LIVE_SQL_MYSQL_USER:-orchestrator}
       MYSQL_PASSWORD: ${LIVE_SQL_MYSQL_PASSWORD:-live-sql-secret}
     ports:
-      - "${LIVE_SQL_MYSQL_PORT:-3306}:3306"
+      - "127.0.0.1:${LIVE_SQL_MYSQL_PORT:-3306}:3306"
     volumes:
       - live-mysql-data:/var/lib/mysql
     healthcheck:
@@ -30,7 +30,7 @@ services:
       POSTGRES_PASSWORD: ${LIVE_SQL_POSTGRES_PASSWORD:-live-sql-secret}
       POSTGRES_DB: ${LIVE_SQL_POSTGRES_DATABASE:-orchestrator}
     ports:
-      - "${LIVE_SQL_POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${LIVE_SQL_POSTGRES_PORT:-5432}:5432"
     volumes:
       - live-postgres-data:/var/lib/postgresql/data
     healthcheck:

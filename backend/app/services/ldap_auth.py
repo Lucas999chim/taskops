@@ -23,12 +23,18 @@ class LdapDirectory:
             return None
         import ldap3
         from ldap3.core.exceptions import LDAPException
+        from ldap3.utils.conv import escape_filter_chars
+        from ldap3.utils.dn import escape_rdn
 
         template = settings.ldap_user_dn_template or "uid={username},{base}"
+        # The username is attacker-controlled. Escape it as one DN value so a
+        # value such as ``admin,ou=other`` cannot add a second RDN.
         user_dn = template.format(
-            username=username,
+            username=escape_rdn(username),
             base=settings.ldap_base_dn,
         )
+        attribute = settings.ldap_group_attribute or "memberOf"
+        group_filter = f"({escape_filter_chars(attribute)}=*)"
         try:
             server = ldap3.Server(settings.ldap_url, get_info=ldap3.NONE)
             connection = ldap3.Connection(
@@ -41,9 +47,8 @@ class LdapDirectory:
         except LDAPException:
             return None
         groups: list[str] = []
-        attribute = settings.ldap_group_attribute or "memberOf"
         try:
-            if connection.search(user_dn, "(objectClass=*)", attributes=[attribute]):
+            if connection.search(user_dn, group_filter, attributes=[attribute]):
                 entry = connection.entries[0]
                 values = entry[attribute].values if attribute in entry else []
                 groups = [str(value) for value in values]
