@@ -676,7 +676,7 @@ function MultiSelect<T extends string | number>({
           "h-auto min-h-9 cursor-text flex-wrap items-center gap-1.5 py-1",
           disabled && "cursor-not-allowed opacity-50",
         )}
-        onClick={() => !disabled && setOpen((current) => !current)}
+        onClick={() => !disabled && setOpen(true)}
       >
         {shown.map((item) => (
           <span

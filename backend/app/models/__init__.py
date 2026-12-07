@@ -37,6 +37,7 @@ from app.models.run_input_file import RunInputFile
 from app.models.run_node_dep import RunNodeDep
 from app.models.runtime_counter import RUNTIME_COUNTER_ID, RuntimeCounter
 from app.models.schedule_fire import ScheduleFire
+from app.models.user_identity import UserIdentity
 from app.models.service_account import (
     ServiceAccount,
     ServiceAccountGrant,
@@ -90,4 +91,5 @@ __all__ = [
     "ServiceAccountGrant",
     "ServiceAccountSecret",
     "ServiceToken",
+    "UserIdentity",
 ]

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ListPager } from "@/components/ListPager";
+import { UserPicker } from "@/components/UserPicker";
 import { ListSearch } from "@/components/ListSearch";
 import {
   Alert,
@@ -20,6 +21,7 @@ import {
 } from "@/components/ui/kit";
 import type { TableColumnsType } from "@/components/ui/kit";
 import { apiFetch } from "@/lib/api";
+import { formatInMacau } from "@/lib/runDisplay";
 import { clampPage, pageSlice } from "@/lib/pagination";
 
 const LIST_PAGE_SIZE = 10;
@@ -52,11 +54,14 @@ type TeamRow = {
   is_team_admin: boolean;
 };
 type FolderRow = { id: number; name: string; task_count: number };
-type LocalUserRow = {
-  id: number;
+type UserRow = {
   username: string;
+  auth_source: "local" | "ldap";
+  is_active: boolean;
   is_global_admin: boolean;
-  created_at: string | null;
+  first_login_at: string | null;
+  last_login_at: string | null;
+  local_user_id: number | null;
 };
 type AclRow = {
   id?: number;
@@ -109,9 +114,16 @@ function included(value: string, needle: string): boolean {
   return value.toLowerCase().includes(needle);
 }
 
-export function LocalUsersPanel() {
+function samePermissions(left: string[], right: string[]): boolean {
+  if (left.length !== right.length) return false;
+  const a = [...left].sort();
+  const b = [...right].sort();
+  return a.every((item, index) => item === b[index]);
+}
+
+export function UsersPanel() {
   const { message } = App.useApp();
-  const [rows, setRows] = useState<LocalUserRow[]>([]);
+  const [rows, setRows] = useState<UserRow[]>([]);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
@@ -120,7 +132,7 @@ export function LocalUsersPanel() {
   const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
-    const response = await apiFetch("/local-users");
+    const response = await apiFetch("/users");
     const body = await readJson(response);
     if (!response.ok) {
       setRows([]);
@@ -128,7 +140,7 @@ export function LocalUsersPanel() {
       return;
     }
     setError(null);
-    setRows(Array.isArray(body) ? (body as LocalUserRow[]) : []);
+    setRows(Array.isArray(body) ? (body as UserRow[]) : []);
   }, []);
 
   useEffect(() => {
@@ -167,8 +179,22 @@ export function LocalUsersPanel() {
     }
   }
 
-  async function toggleAdmin(row: LocalUserRow, value: boolean) {
-    const response = await apiFetch(`/local-users/${row.id}`, {
+  async function setEnabled(row: UserRow, enabled: boolean) {
+    const response = await apiFetch(`/users/${encodeURIComponent(row.username)}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ is_active: enabled }),
+    });
+    if (!response.ok) {
+      message.error(explain(await readJson(response), response.status));
+      return;
+    }
+    await load();
+  }
+
+  async function toggleAdmin(row: UserRow, value: boolean) {
+    if (row.local_user_id === null) return;
+    const response = await apiFetch(`/local-users/${row.local_user_id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ is_global_admin: value }),
@@ -180,8 +206,29 @@ export function LocalUsersPanel() {
     await load();
   }
 
-  async function remove(row: LocalUserRow) {
-    const response = await apiFetch(`/local-users/${row.id}`, { method: "DELETE" });
+  async function resetPassword(row: UserRow) {
+    if (row.local_user_id === null) return;
+    const next = window.prompt(`New password for ${row.username}`);
+    if (!next) return;
+    if (next.length < 6) {
+      message.error("Password must be at least 6 characters");
+      return;
+    }
+    const response = await apiFetch(`/local-users/${row.local_user_id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ password: next }),
+    });
+    if (!response.ok) {
+      message.error(explain(await readJson(response), response.status));
+      return;
+    }
+    message.success("Password reset");
+  }
+
+  async function remove(row: UserRow) {
+    if (row.local_user_id === null) return;
+    const response = await apiFetch(`/local-users/${row.local_user_id}`, { method: "DELETE" });
     if (!response.ok) {
       message.error(explain(await readJson(response), response.status));
       return;
@@ -189,37 +236,97 @@ export function LocalUsersPanel() {
     await load();
   }
 
-  const columns: TableColumnsType<LocalUserRow> = [
-    { title: "Username", dataIndex: "username" },
+  const columns: TableColumnsType<UserRow> = [
     {
-      title: "Global admin",
-      key: "admin",
-      width: 150,
+      title: "Username",
+      key: "username",
+      render: (_value, row) => <span className="font-mono text-xs">{row.username}</span>,
+    },
+    {
+      title: "Source",
+      key: "source",
+      width: 90,
       render: (_value, row) => (
-        <Switch
-          aria-label={`Global admin for ${row.username}`}
-          checked={row.is_global_admin}
-          onChange={(checked) => void toggleAdmin(row, checked)}
-        />
+        <Tag color={row.auth_source === "ldap" ? "gold" : "blue"}>
+          {row.auth_source === "ldap" ? "LDAP" : "Local"}
+        </Tag>
+      ),
+    },
+    {
+      title: "Access",
+      key: "access",
+      width: 170,
+      render: (_value, row) =>
+        row.is_global_admin ? (
+          row.local_user_id === null ? (
+            <Tag color="gold">Global admin</Tag>
+          ) : (
+            <Switch
+              aria-label={`Global admin for ${row.username}`}
+              checked={row.is_global_admin}
+              onChange={(checked) => void toggleAdmin(row, checked)}
+            />
+          )
+        ) : (
+          <span className="text-xs text-fg-muted">Standard</span>
+        ),
+    },
+    {
+      title: "First login",
+      key: "first_login",
+      width: 170,
+      render: (_value, row) => (
+        <span className="text-xs tabular-nums">{formatInMacau(row.first_login_at)}</span>
+      ),
+    },
+    {
+      title: "Last login",
+      key: "last_login",
+      width: 170,
+      render: (_value, row) => (
+        <span className="text-xs tabular-nums">{formatInMacau(row.last_login_at)}</span>
+      ),
+    },
+    {
+      title: "Enabled",
+      key: "enabled",
+      width: 120,
+      render: (_value, row) => (
+        <div className="flex items-center gap-2">
+          <Switch
+            aria-label={`Enabled for ${row.username}`}
+            checked={row.is_active}
+            onChange={(checked) => void setEnabled(row, checked)}
+          />
+          <span className={row.is_active ? "text-xs text-emerald-600 dark:text-emerald-400" : "text-xs text-fg-muted"}>
+            {row.is_active ? "On" : "Off"}
+          </span>
+        </div>
       ),
     },
     {
       title: "Actions",
       key: "actions",
-      width: 110,
-      render: (_value, row) => (
-        <Popconfirm
-          title={`Delete ${row.username}?`}
-          okText="Delete"
-          cancelText="Cancel"
-          okButtonProps={{ danger: true }}
-          onConfirm={() => remove(row)}
-        >
-          <Button type="link" danger size="small" className="px-0">
-            Delete
-          </Button>
-        </Popconfirm>
-      ),
+      width: 190,
+      render: (_value, row) =>
+        row.local_user_id === null ? null : (
+          <Space size={4}>
+            <Button type="link" size="small" className="px-0" onClick={() => void resetPassword(row)}>
+              Reset password
+            </Button>
+            <Popconfirm
+              title={`Delete ${row.username}?`}
+              okText="Delete"
+              cancelText="Cancel"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => remove(row)}
+            >
+              <Button type="link" danger size="small" className="px-0">
+                Delete
+              </Button>
+            </Popconfirm>
+          </Space>
+        ),
     },
   ];
 
@@ -232,8 +339,8 @@ export function LocalUsersPanel() {
   return (
     <div className="p-4">
       <Typography.Paragraph type="secondary" className="mt-0">
-        Password accounts for deployments without LDAP. They are ordinary identities unless marked
-        global admin.
+        Every local account and every LDAP identity that has signed in. Enabled applies to both
+        sources and is checked on every request.
       </Typography.Paragraph>
       {error ? <Alert type="error" showIcon title={error} className="mb-3" /> : null}
       <Space className="mb-3" wrap>
@@ -256,26 +363,24 @@ export function LocalUsersPanel() {
           Global admin
         </Checkbox>
         <Button type="primary" loading={saving} onClick={() => void create()}>
-          Add local user
+          Create local user
         </Button>
       </Space>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <ListSearch label="Search local users" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
+        <ListSearch label="Search users" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
         <span className="text-xs tabular-nums text-fg-muted">
           {filtered.length} of {rows.length}
         </span>
       </div>
       <div className="overflow-hidden rounded-lg border border-border">
-        <Table<LocalUserRow>
-          rowKey="id"
+        <Table<UserRow>
+          rowKey="username"
           size="middle"
           columns={columns}
           dataSource={visible}
           pagination={false}
           locale={{
-            emptyText: query.trim()
-              ? "No local users match this search"
-              : "No local users yet",
+            emptyText: query.trim() ? "No users match this search" : "No users yet",
           }}
         />
         <ListPager
@@ -298,6 +403,7 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [expandedTeams, setExpandedTeams] = useState<Record<number, boolean>>({});
 
   const load = useCallback(async () => {
     const response = await apiFetch("/teams");
@@ -420,7 +526,7 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
       render: (_value, row) => (
         <div className="flex flex-col gap-2">
           {row.members.length === 0 ? <span className="text-xs text-fg-muted">No members</span> : null}
-          {row.members.map((member) => (
+          {(expandedTeams[row.id] ? row.members : row.members.slice(0, 6)).map((member) => (
             <div key={member.id} className="flex flex-wrap items-center gap-2 text-xs">
               <span className="font-mono">{member.username}</span>
               {member.is_team_admin ? <Tag color="blue">Team admin</Tag> : null}
@@ -446,16 +552,28 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
               ) : null}
             </div>
           ))}
+          {row.members.length > 6 ? (
+            <Button
+              type="link"
+              size="small"
+              className="w-fit px-0 text-xs"
+              onClick={() =>
+                setExpandedTeams((current) => ({ ...current, [row.id]: current[row.id] !== true }))
+              }
+            >
+              {expandedTeams[row.id] ? "Show fewer" : `+${row.members.length - 6} more`}
+            </Button>
+          ) : null}
           {row.can_manage_members ? (
             <Space size={4}>
-              <Input
-                aria-label={`Add member to ${row.name}`}
+              <UserPicker
+                label={`Add member to ${row.name}`}
                 placeholder="Username (LDAP allowed)"
                 value={memberDrafts[row.id] ?? ""}
-                onChange={(event) =>
-                  setMemberDrafts((current) => ({ ...current, [row.id]: event.target.value }))
+                onChange={(value) =>
+                  setMemberDrafts((current) => ({ ...current, [row.id]: value }))
                 }
-                style={{ width: 220 }}
+                width={220}
               />
               <Button size="small" onClick={() => void addMember(row)}>
                 Add
@@ -561,6 +679,7 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
   const [picked, setPicked] = useState<string[]>(["task.view"]);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [savedRoles, setSavedRoles] = useState<Record<number, string[]>>({});
 
   const load = useCallback(async () => {
     const response = await apiFetch("/roles");
@@ -570,7 +689,11 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
       return;
     }
     setError(null);
-    setRoles(Array.isArray(body) ? (body as RoleRow[]) : []);
+    const rows = Array.isArray(body) ? (body as RoleRow[]) : [];
+    setRoles(rows);
+    setSavedRoles(
+      Object.fromEntries(rows.map((row) => [row.id, [...row.permissions].sort()])),
+    );
   }, []);
 
   useEffect(() => {
@@ -655,7 +778,11 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
             </Checkbox>
           ))}
           {!row.is_system ? (
-            <Button size="small" onClick={() => void savePermissions(row, row.permissions)}>
+            <Button
+              size="small"
+              disabled={samePermissions(row.permissions, savedRoles[row.id] ?? [])}
+              onClick={() => void savePermissions(row, row.permissions)}
+            >
               Save
             </Button>
           ) : null}
@@ -1054,12 +1181,12 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
                 style={{ width: 180 }}
               />
             ) : (
-              <Input
-                aria-label="ACL username"
+              <UserPicker
+                label="ACL username"
                 placeholder="Username"
                 value={draft.subject_id}
-                onChange={(event) => setDraft((current) => ({ ...current, subject_id: event.target.value }))}
-                style={{ width: 180 }}
+                onChange={(value) => setDraft((current) => ({ ...current, subject_id: value }))}
+                width={180}
               />
             )}
             <Select<number>
