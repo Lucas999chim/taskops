@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { ListPager } from "@/components/ListPager";
+import { ListSearch } from "@/components/ListSearch";
 import {
   Alert,
   App,
@@ -18,6 +20,9 @@ import {
 } from "@/components/ui/kit";
 import type { TableColumnsType } from "@/components/ui/kit";
 import { apiFetch } from "@/lib/api";
+import { clampPage, pageSlice } from "@/lib/pagination";
+
+const LIST_PAGE_SIZE = 10;
 
 const PERMISSIONS = [
   ["task.view", "View"],
@@ -80,6 +85,30 @@ function readJson(response: Response): Promise<unknown> {
   return response.json().catch(() => null);
 }
 
+function usePagedRows<T>(
+  rows: T[],
+  query: string,
+  matches: (row: T, needle: string) => boolean,
+) {
+  const [page, setPage] = useState(1);
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (needle === "") return rows;
+    return rows.filter((row) => matches(row, needle));
+  }, [matches, query, rows]);
+  const safePage = clampPage(page, filtered.length, LIST_PAGE_SIZE);
+  return {
+    filtered,
+    visible: pageSlice(filtered, safePage, LIST_PAGE_SIZE),
+    page: safePage,
+    setPage,
+  };
+}
+
+function included(value: string, needle: string): boolean {
+  return value.toLowerCase().includes(needle);
+}
+
 export function LocalUsersPanel() {
   const { message } = App.useApp();
   const [rows, setRows] = useState<LocalUserRow[]>([]);
@@ -88,6 +117,7 @@ export function LocalUsersPanel() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
     const response = await apiFetch("/local-users");
@@ -193,6 +223,12 @@ export function LocalUsersPanel() {
     },
   ];
 
+  const { filtered, visible, page, setPage } = usePagedRows(
+    rows,
+    query,
+    (row, needle) => included(row.username, needle),
+  );
+
   return (
     <div className="p-4">
       <Typography.Paragraph type="secondary" className="mt-0">
@@ -223,14 +259,31 @@ export function LocalUsersPanel() {
           Add local user
         </Button>
       </Space>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <ListSearch label="Search local users" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
+        <span className="text-xs tabular-nums text-fg-muted">
+          {filtered.length} of {rows.length}
+        </span>
+      </div>
       <div className="overflow-hidden rounded-lg border border-border">
         <Table<LocalUserRow>
           rowKey="id"
           size="middle"
           columns={columns}
-          dataSource={rows}
+          dataSource={visible}
           pagination={false}
-          locale={{ emptyText: "No local users yet" }}
+          locale={{
+            emptyText: query.trim()
+              ? "No local users match this search"
+              : "No local users yet",
+          }}
+        />
+        <ListPager
+          page={page}
+          total={filtered.length}
+          pageSize={LIST_PAGE_SIZE}
+          disabled={false}
+          onChange={setPage}
         />
       </div>
     </div>
@@ -244,6 +297,7 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
   const [memberDrafts, setMemberDrafts] = useState<Record<number, string>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
     const response = await apiFetch("/teams");
@@ -437,6 +491,14 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
     },
   ];
 
+  const { filtered, visible, page, setPage } = usePagedRows(
+    teams,
+    query,
+    (row, needle) =>
+      included(row.name, needle) ||
+      row.members.some((member) => included(member.username, needle)),
+  );
+
   return (
     <div className="p-4">
       <Typography.Paragraph type="secondary" className="mt-0">
@@ -459,14 +521,33 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
           </Button>
         </Space>
       ) : null}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <ListSearch label="Search teams" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
+        <span className="text-xs tabular-nums text-fg-muted">
+          {filtered.length} of {teams.length}
+        </span>
+      </div>
       <div className="overflow-hidden rounded-lg border border-border">
         <Table<TeamRow>
           rowKey="id"
           size="middle"
           columns={columns}
-          dataSource={teams}
+          dataSource={visible}
           pagination={false}
-          locale={{ emptyText: canCreate ? "No teams yet" : "You are not a member of any team" }}
+          locale={{
+            emptyText: query.trim()
+              ? "No teams match this search"
+              : canCreate
+                ? "No teams yet"
+                : "You are not a member of any team",
+          }}
+        />
+        <ListPager
+          page={page}
+          total={filtered.length}
+          pageSize={LIST_PAGE_SIZE}
+          disabled={false}
+          onChange={setPage}
         />
       </div>
     </div>
@@ -479,6 +560,7 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
   const [name, setName] = useState("");
   const [picked, setPicked] = useState<string[]>(["task.view"]);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
     const response = await apiFetch("/roles");
@@ -601,6 +683,12 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
     },
   ];
 
+  const { filtered, visible, page, setPage } = usePagedRows(
+    roles,
+    query,
+    (row, needle) => included(row.name, needle),
+  );
+
   return (
     <div className="p-4">
       <Typography.Paragraph type="secondary" className="mt-0">
@@ -637,13 +725,27 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
           </Button>
         </Space>
       ) : null}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <ListSearch label="Search roles" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
+        <span className="text-xs tabular-nums text-fg-muted">
+          {filtered.length} of {roles.length}
+        </span>
+      </div>
       <div className="overflow-hidden rounded-lg border border-border">
         <Table<RoleRow>
           rowKey="id"
           size="middle"
           columns={columns}
-          dataSource={roles}
+          dataSource={visible}
           pagination={false}
+          locale={{ emptyText: query.trim() ? "No roles match this search" : undefined }}
+        />
+        <ListPager
+          page={page}
+          total={filtered.length}
+          pageSize={LIST_PAGE_SIZE}
+          disabled={false}
+          onChange={setPage}
         />
       </div>
     </div>
@@ -665,6 +767,7 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
     effect: "allow",
   });
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
     const [folderResponse, roleResponse, teamResponse] = await Promise.all([
@@ -819,6 +922,12 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
     },
   ];
 
+  const { filtered, visible, page, setPage } = usePagedRows(
+    folders,
+    query,
+    (row, needle) => included(row.name, needle),
+  );
+
   return (
     <div className="p-4">
       <Typography.Paragraph type="secondary" className="mt-0">
@@ -840,14 +949,29 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
           </Button>
         </Space>
       ) : null}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <ListSearch label="Search folders" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
+        <span className="text-xs tabular-nums text-fg-muted">
+          {filtered.length} of {folders.length}
+        </span>
+      </div>
       <div className="overflow-hidden rounded-lg border border-border">
         <Table<FolderRow>
           rowKey="id"
           size="middle"
           columns={columns}
-          dataSource={folders}
+          dataSource={visible}
           pagination={false}
-          locale={{ emptyText: "No folders yet" }}
+          locale={{
+            emptyText: query.trim() ? "No folders match this search" : "No folders yet",
+          }}
+        />
+        <ListPager
+          page={page}
+          total={filtered.length}
+          pageSize={LIST_PAGE_SIZE}
+          disabled={false}
+          onChange={setPage}
         />
       </div>
 
