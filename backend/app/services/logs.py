@@ -373,6 +373,36 @@ def _write_raw_line(path: Path, raw: bytes, level: LogLevel, quota: _Quota) -> N
     quota.write(path, _prefixed(text if text else "\n", level))
 
 
+def read_log_tail(
+    dag_id: int, run_id: int, attempt_id: int, limit: int
+) -> tuple[str, bool, int]:
+    """Return ``(content, truncated, size_bytes)`` from the end of a log.
+
+    Used by the aggregated run-log endpoint, where one request reads every
+    node and a large attempt must not exhaust memory. ``truncated`` is true
+    when older bytes were dropped; the content then starts at the next full
+    line so the first visible line is never a fragment.
+    """
+    if limit <= 0:
+        raise ValueError("limit must be positive")
+    path = attempt_log_file(dag_id, run_id, attempt_id)
+    if not path.is_file():
+        return "", False, 0
+    size = path.stat().st_size
+    if size == 0:
+        return "", False, 0
+    start = max(0, size - limit)
+    with path.open("rb") as handle:
+        handle.seek(start)
+        data = handle.read()
+    truncated = start > 0
+    if truncated:
+        newline = data.find(b"\n")
+        if newline >= 0:
+            data = data[newline + 1 :]
+    return data.decode("utf-8", errors="replace"), truncated, size
+
+
 def read_log_slice(
     dag_id: int,
     run_id: int,
