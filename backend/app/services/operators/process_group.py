@@ -157,11 +157,13 @@ def _nproc_limit(settings: object) -> int:
     default only when the operator drops to a dedicated account
     (``OPERATOR_RUN_AS_USER``). An explicit ``OPERATOR_MAX_PROCS`` is always
     honoured, because whoever sets it chose the number; 0 disables the limit.
+    "Explicit" means pydantic saw the field, so a value in the environment,
+    ``.env``, or a compose file all count.
     """
     value = int(getattr(settings, "operator_max_procs", 0))
     if value <= 0:
         return 0
-    if "OPERATOR_MAX_PROCS" in os.environ:
+    if "operator_max_procs" in getattr(settings, "model_fields_set", frozenset()):
         return value
     identity = operator_identity()
     if identity is None or identity.uid == os.geteuid():
