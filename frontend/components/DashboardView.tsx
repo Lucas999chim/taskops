@@ -25,6 +25,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { StatusTag } from "@/components/StatusTag";
 import { useTriggerRun } from "@/components/TriggerRunModal";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/kit";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import {
@@ -299,26 +300,23 @@ export function DashboardView() {
         description="Operational health across every task you can view, in Macau time."
         extra={
           <div className="flex flex-wrap items-center gap-2">
-            <label className="sr-only" htmlFor="dashboard-folder">
-              Folder filter
-            </label>
-            <select
+            <Select<string>
               id="dashboard-folder"
               aria-label="Folder filter"
               value={folderId}
-              onChange={(event) => {
-                setFolderId(event.target.value);
+              onChange={(next) => {
+                setFolderId(next ?? "all");
                 setTaskPage(1);
               }}
-              className="h-8 rounded-md border border-border bg-surface px-2.5 text-xs text-foreground shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-            >
-              <option value="all">All folders</option>
-              {folders.map((folder) => (
-                <option key={folder.id} value={String(folder.id)}>
-                  {folder.name}
-                </option>
-              ))}
-            </select>
+              className="h-8 w-44 text-xs"
+              options={[
+                { value: "all", label: "All folders" },
+                ...folders.map((folder) => ({
+                  value: String(folder.id),
+                  label: folder.name,
+                })),
+              ]}
+            />
             <Button
               variant="outline"
               size="sm"

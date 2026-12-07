@@ -1,5 +1,7 @@
 import { expect, test, type APIResponse, type Page } from "@playwright/test";
 
+import { chooseSelect } from "./select";
+
 const ADMIN_USERNAME = process.env.E2E_USERNAME ?? "admin";
 const ADMIN_PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
 
@@ -88,7 +90,7 @@ test("dashboard health filter and folder task list paginate long lists", async (
 
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
-  await page.getByLabel("Folder filter").selectOption(String(folderId));
+  await chooseSelect(page.getByLabel("Folder filter"), String(folderId));
   await expectPager(page, "1-5 of 12");
 
   // Failures come first, then the successful run, then tasks that never ran.

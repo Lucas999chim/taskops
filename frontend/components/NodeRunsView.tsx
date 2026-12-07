@@ -304,10 +304,19 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         activeCount={activeCount}
         onReset={resetFilters}
         actions={
-          <Button variant="outline" size="sm" className="h-8" onClick={() => void load()}>
-            <RefreshCw className={cn("size-4", loading && "animate-spin")} aria-hidden="true" />
-            Refresh
-          </Button>
+          <>
+            <span
+              data-testid="runs-loading"
+              aria-live="polite"
+              className="inline-flex h-8 w-7 items-center justify-center text-fg-muted"
+            >
+              {loading ? <Loader2 className="size-3.5 animate-spin" aria-label="Loading runs" /> : null}
+            </span>
+            <Button variant="outline" size="sm" className="h-8" onClick={() => void load()}>
+              <RefreshCw className={cn("size-4", loading && "animate-spin")} aria-hidden="true" />
+              Refresh
+            </Button>
+          </>
         }
       >
         <div
@@ -456,12 +465,6 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         className="relative overflow-x-auto rounded-xl border border-border bg-card shadow-sm"
         aria-busy={loading}
       >
-        {loading && rows.length > 0 ? (
-          <span className="pointer-events-none absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 rounded-full bg-surface/90 px-2 py-1 text-[11px] text-fg-muted shadow-sm">
-            <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-            Updating
-          </span>
-        ) : null}
         <Table className="min-w-[1320px]">
           <TableHeader>
             <TableRow className="hover:bg-transparent">

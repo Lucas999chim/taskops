@@ -3,6 +3,7 @@
 import { RotateCcw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/kit";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { TIME_RANGE_OPTIONS, type TimeRange } from "@/lib/runFilters";
@@ -23,21 +24,13 @@ export function FilterSelect({
   className?: string;
 }) {
   return (
-    <select
+    <Select<string>
       aria-label={label}
       value={value}
-      onChange={(event) => onChange(event.target.value)}
-      className={cn(
-        "h-8 rounded-md border border-border bg-surface px-2 text-xs text-foreground shadow-sm outline-none transition-colors hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-ring/60",
-        className,
-      )}
-    >
-      {options.map((option) => (
-        <option key={option.value || "all"} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
+      onChange={(next) => onChange(next ?? "")}
+      className={cn("h-8 text-xs", className)}
+      options={options}
+    />
   );
 }
 
