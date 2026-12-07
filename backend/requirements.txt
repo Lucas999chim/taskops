@@ -1,7 +1,7 @@
 fastapi>=0.115
 uvicorn>=0.32
 sqlalchemy>=2.0
-pydantic-settings>=2.6
+pydantic-settings>=2.16.4
 cryptography>=42
 paramiko>=3.4
 ldap3>=2.9
