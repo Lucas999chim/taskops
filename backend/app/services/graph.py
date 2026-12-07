@@ -215,6 +215,57 @@ def reachable_node_ids(
     return seen
 
 
+def topological_order(definition: object) -> list[str]:
+    """Node ids in dependency order, stable within the definition order.
+
+    Kahn's algorithm with a queue seeded from the definition order. A graph
+    with a cycle, or one that cannot be read, keeps every unvisited node at the
+    end in definition order rather than dropping it.
+    """
+    if not isinstance(definition, dict):
+        return []
+    raw_nodes = definition.get("nodes")
+    raw_edges = definition.get("edges")
+    if not isinstance(raw_nodes, list):
+        return []
+    order: list[str] = []
+    for node in raw_nodes:
+        if isinstance(node, dict) and isinstance(node.get("id"), str) and node["id"]:
+            order.append(node["id"])
+    if not order:
+        return []
+    known = set(order)
+    outgoing: dict[str, list[str]] = {node_id: [] for node_id in order}
+    indegree: dict[str, int] = {node_id: 0 for node_id in order}
+    if isinstance(raw_edges, list):
+        for edge in raw_edges:
+            if not isinstance(edge, dict):
+                continue
+            source = edge.get("source")
+            target = edge.get("target")
+            if not isinstance(source, str) or not isinstance(target, str):
+                continue
+            if source not in known or target not in known:
+                continue
+            outgoing[source].append(target)
+            indegree[target] += 1
+    ready = [node_id for node_id in order if indegree[node_id] == 0]
+    visited: list[str] = []
+    seen: set[str] = set()
+    while ready:
+        node_id = ready.pop(0)
+        if node_id in seen:
+            continue
+        seen.add(node_id)
+        visited.append(node_id)
+        for target in outgoing[node_id]:
+            indegree[target] -= 1
+            if indegree[target] == 0:
+                ready.append(target)
+    visited.extend(node_id for node_id in order if node_id not in seen)
+    return visited
+
+
 def start_node_id(definition: object) -> str | None:
     """First start node, if the canvas included one."""
     if not isinstance(definition, dict):
