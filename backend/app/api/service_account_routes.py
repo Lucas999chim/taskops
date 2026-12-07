@@ -62,7 +62,7 @@ def patch_account(
 ) -> dict:
     require(request, "manage_roles")
     fields = body.model_fields_set
-    return _call(
+    payload = _call(
         lambda: update_service_account(
             session,
             account_id,
@@ -71,6 +71,9 @@ def patch_account(
             dag_ids=body.dag_ids if "dag_ids" in fields else None,
         )
     )
+    # The next GET must already see the new grants; commit before returning.
+    session.commit()
+    return payload
 
 
 @router.post("/service-accounts/{account_id}/secrets", status_code=201)

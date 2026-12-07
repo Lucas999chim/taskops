@@ -466,3 +466,7 @@ class LocalUserCreate(BaseModel):
 class LocalUserUpdate(BaseModel):
     password: str | None = Field(default=None, min_length=6, max_length=256)
     is_global_admin: bool | None = None
+
+
+class UserIdentityUpdate(BaseModel):
+    is_active: bool

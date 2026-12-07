@@ -16,6 +16,7 @@ const DENIAL_MESSAGES = new Map<string, string>([
   ["invalid credentials", "Username or password is incorrect"],
   ["ldap group is not mapped", "This LDAP group has no role mapping"],
   ["ldap user is not whitelisted", "This LDAP user is not on the login whitelist"],
+  ["account disabled", "This account is disabled. Ask an administrator to enable it."],
 ]);
 
 const EMPTY_CREDENTIALS = "Enter a username and password";
@@ -98,7 +99,7 @@ export function LoginForm() {
             <div className="mb-6">
               <h1 className="text-xl font-semibold tracking-tight">Sign in</h1>
               <p className="mt-1.5 text-sm leading-6 text-fg-muted">
-                Use your LDAP account. Access follows the role mapped to your group.
+                Sign in with your local account or LDAP directory account. TaskOps access is assigned per task and folder.
               </p>
             </div>
 
@@ -113,7 +114,7 @@ export function LoginForm() {
                   aria-invalid={usernameError}
                   aria-describedby={usernameError ? "username-error" : undefined}
                   autoComplete="username"
-                  placeholder="LDAP user or local admin"
+                  placeholder="Username"
                   value={username}
                   onChange={(event) => {
                     setUsername(event.target.value);
@@ -179,8 +180,8 @@ export function LoginForm() {
             <div className="mt-5 flex items-start gap-2 border-t border-border pt-4 text-xs leading-5 text-fg-muted">
               <LockKeyhole className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
               <span>
-                Unmapped LDAP groups cannot sign in. One local break-glass admin account remains
-                available.
+                Local accounts and mapped LDAP identities can sign in. Ask an administrator for
+                TaskOps task access.
               </span>
             </div>
           </div>
