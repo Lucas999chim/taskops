@@ -719,3 +719,48 @@ def test_a_redirect_is_returned_and_never_followed(client):
         redirector.shutdown()
         redirector.server_close()
         _stop(target)
+
+
+def test_an_allowed_host_is_connected_to_by_its_validated_ip(client, monkeypatch):
+    """The request goes to the pinned IP and keeps the original Host header."""
+    httpd, seen = _server()
+    try:
+        port = httpd.server_address[1]
+        monkeypatch.delenv("HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS", raising=False)
+        monkeypatch.setenv("HTTP_OPERATOR_ALLOWED_HOSTS", "localhost")
+        get_settings.cache_clear()
+        _connection(client, "local-name", f"http://localhost:{port}/api")
+        dag_id = _publish(
+            client,
+            "http-pinned-name",
+            [_http_node({"http_connection": "local-name", "path": "ping"})],
+        )
+        body = _run(client, dag_id)
+        assert _attempt(body)["status"] == "success"
+        assert seen[0]["path"] == "/api/ping"
+        assert seen[0]["headers"]["host"] == f"localhost:{port}"
+    finally:
+        _stop(httpd)
+
+
+def test_a_private_hostname_is_refused_by_default(client, monkeypatch):
+    """A name that resolves into a private address is refused like the address."""
+    httpd, seen = _server()
+    try:
+        port = httpd.server_address[1]
+        _connection(client, "localhost-api", f"http://localhost:{port}/api")
+        dag_id = _publish(
+            client,
+            "http-private-name",
+            [_http_node({"http_connection": "localhost-api", "path": "ping"})],
+        )
+        monkeypatch.delenv("HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS", raising=False)
+        monkeypatch.delenv("HTTP_OPERATOR_ALLOWED_HOSTS", raising=False)
+        get_settings.cache_clear()
+        body = _run(client, dag_id)
+        assert _attempt(body)["status"] == "failed"
+        _content, messages = _log(client, body["id"], _attempt(body)["id"])
+        assert any("target address is not allowed" in line for line in messages)
+        assert seen == []
+    finally:
+        _stop(httpd)

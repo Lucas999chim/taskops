@@ -5,7 +5,9 @@ from __future__ import annotations
 import pytest
 
 from app.config import get_settings
-from app.services.http_url import HttpUrlError, ensure_public_target, join_base
+import socket
+
+from app.services.http_url import HttpUrlError, ensure_public_target, join_base, pin_target
 
 
 def _reason(base: str, path: str, *, auth: bool = True) -> str:
@@ -158,3 +160,116 @@ def test_a_non_http_url_is_refused():
         ensure_public_target("ftp://127.0.0.1/x")
     with pytest.raises(HttpUrlError):
         ensure_public_target("http://ada:secret@127.0.0.1/x")
+
+
+def _fake_resolution(monkeypatch, first: str, second: str) -> list[str]:
+    calls: list[str] = []
+
+    def resolve(host: str, port: int, **kwargs: object):
+        calls.append(host)
+        address = first if len(calls) == 1 else second
+        family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        return [(family, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    return calls
+
+
+def test_a_hostname_is_pinned_to_the_address_that_was_validated(monkeypatch):
+    """One resolution, one connection target: a second DNS answer cannot move it."""
+    calls = _fake_resolution(monkeypatch, "93.184.216.34", "127.0.0.1")
+    target = pin_target("http://rebind.test/orders?q=1")
+    assert target.url == "http://93.184.216.34/orders?q=1"
+    assert target.host_header == "rebind.test"
+    assert target.sni_hostname is None
+    assert calls == ["rebind.test"]
+
+
+def test_a_tls_target_keeps_its_hostname_for_sni_and_certificates(monkeypatch):
+    _fake_resolution(monkeypatch, "93.184.216.34", "127.0.0.1")
+    target = pin_target("https://api.example:8443/v1")
+    assert target.url == "https://93.184.216.34:8443/v1"
+    assert target.host_header == "api.example:8443"
+    assert target.sni_hostname == "api.example"
+
+
+def test_an_ipv6_target_is_pinned_in_brackets(monkeypatch):
+    _fake_resolution(monkeypatch, "2606:2800:220:1:248:1893:25c8:1946", "::1")
+    target = pin_target("https://api.example/v1")
+    assert target.url == "https://[2606:2800:220:1:248:1893:25c8:1946]/v1"
+
+
+def test_an_allowlisted_hostname_still_pins_its_resolved_address(monkeypatch):
+    monkeypatch.setenv("HTTP_OPERATOR_ALLOWED_HOSTS", "postgres")
+    get_settings.cache_clear()
+    calls = _fake_resolution(monkeypatch, "10.1.2.3", "8.8.8.8")
+    target = pin_target("http://postgres:5432/db")
+    assert target.url == "http://10.1.2.3:5432/db"
+    assert target.host_header == "postgres:5432"
+    assert calls == ["postgres"]
+
+
+def test_an_opted_out_deployment_keeps_the_original_url(monkeypatch):
+    monkeypatch.setenv("HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS", "1")
+    get_settings.cache_clear()
+    target = pin_target("http://127.0.0.1:8080/hook")
+    assert target.url == "http://127.0.0.1:8080/hook"
+    assert target.host_header is None
+
+
+def test_a_request_resolves_its_hostname_once_and_connects_to_that_ip(monkeypatch):
+    """Regression for DNS rebinding: the client never resolves the name again."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from app.services.http_call import build_call
+
+    seen: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            seen.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, fmt: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = server.server_address[1]
+    real = socket.getaddrinfo
+    calls: list[str] = []
+
+    def resolve(host: str, wanted_port: int, *args: object, **kwargs: object):
+        if host == "rebind.test":
+            calls.append(host)
+            # A second answer would point the connection at an internal host.
+            if len(calls) > 1:
+                return real("169.254.169.254", wanted_port, *args, **kwargs)
+            return real("127.0.0.1", wanted_port, *args, **kwargs)
+        return real(host, wanted_port, *args, **kwargs)
+
+    monkeypatch.setenv("HTTP_OPERATOR_ALLOWED_HOSTS", "rebind.test")
+    get_settings.cache_clear()
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    call = build_call(base_url=f"http://rebind.test:{port}/", username=None, password=None)
+    try:
+        exchange = call.perform(
+            method="GET",
+            url=f"http://rebind.test:{port}/hook",
+            headers=(),
+            body=None,
+            timeout_seconds=5,
+            sink=__import__("io").BytesIO(),
+            cancel=type("C", (), {"cancelled": False})(),
+        )
+    finally:
+        call.close()
+        server.shutdown()
+        server.server_close()
+    assert exchange.status_code == 200
+    assert calls == ["rebind.test"], "the hostname was resolved more than once"
+    assert seen == ["/hook"]
