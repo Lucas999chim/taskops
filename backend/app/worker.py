@@ -50,6 +50,30 @@ logger = logging.getLogger("task_orchestrator.worker")
 # While the loop runs, retention sweeps at most this often.
 SWEEP_INTERVAL_SECONDS = 3600.0
 
+# Last run-directory sweep (time.monotonic). The sweep walks the filesystem and
+# asks the database for running runs, so it cannot change between two polls.
+_run_directory_sweep_at = 0.0
+
+
+def sweep_run_directories_if_due(now: float | None = None) -> bool:
+    """Sweep idle run directories when ``RUN_DIRECTORY_SWEEP_SECONDS`` passed.
+
+    The first call after a worker start always sweeps, which is also the
+    startup cleanup. Setting the interval to 0 restores a sweep on every poll.
+    """
+    global _run_directory_sweep_at
+    seconds = float(getattr(get_settings(), "run_directory_sweep_seconds", 60.0))
+    moment = time.monotonic() if now is None else now
+    if (
+        seconds > 0
+        and _run_directory_sweep_at
+        and moment - _run_directory_sweep_at < seconds
+    ):
+        return False
+    _run_directory_sweep_at = moment
+    sweep_idle_run_directories()
+    return True
+
 
 def poll_once() -> int | None:
     """Claim and execute at most one unit of work.
@@ -80,7 +104,7 @@ def poll_once() -> int | None:
             logger.exception("stale node lease sweep failed")
         node_work = node_tick()
     recover_stale_runs()
-    sweep_idle_run_directories()
+    sweep_run_directories_if_due()
     claimed = claim_next_job()
     if claimed is None:
         return node_work

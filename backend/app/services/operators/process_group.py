@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Never
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.services.cancel_watch import CancelWatch, kill_process_group
 from app.services.logs import append_log
 from app.services.operators.identity import operator_env_overrides, operator_identity
@@ -158,12 +158,18 @@ def _nproc_limit(settings: object) -> int:
     (``OPERATOR_RUN_AS_USER``). An explicit ``OPERATOR_MAX_PROCS`` is always
     honoured, because whoever sets it chose the number; 0 disables the limit.
     "Explicit" means pydantic saw the field, so a value in the environment,
-    ``.env``, or a compose file all count.
+    ``.env``, or a compose file all count. A value equal to the built-in
+    default is not treated as a choice: the compose template always passes
+    ``256``, and that must not pin the cap onto a shared worker account.
     """
+    default = int(Settings.model_fields["operator_max_procs"].default)
     value = int(getattr(settings, "operator_max_procs", 0))
     if value <= 0:
         return 0
-    if "operator_max_procs" in getattr(settings, "model_fields_set", frozenset()):
+    if (
+        "operator_max_procs" in getattr(settings, "model_fields_set", frozenset())
+        and value != default
+    ):
         return value
     identity = operator_identity()
     if identity is None or identity.uid == os.geteuid():
