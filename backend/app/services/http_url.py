@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import ipaddress
 import re
+import socket
 from dataclasses import dataclass
 from urllib.parse import SplitResult, urljoin, urlsplit
 
+from app.config import get_settings
+
 _STATUS = re.compile(r"^([1-5])(?:(\d{2})|xx)$")
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+_IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 
 class HttpUrlError(Exception):
@@ -69,6 +74,98 @@ def join_base(base: str, path: str, *, auth: bool = False) -> str:
     if auth:
         _require_same_origin(base, joined)
     return joined
+
+
+def ensure_public_target(url: str) -> None:
+    """Refuse a URL whose host is not a public address.
+
+    Called before every outbound request, so the only address an operator can
+    reach is one that was validated. The http operator never follows a
+    redirect, which means a ``Location`` header is returned to the caller
+    instead of being requested without a new check.
+
+    A private, loopback, link-local, multicast, reserved, or otherwise
+    non-global address is refused with ``target address is not allowed``. The
+    address family is checked after DNS resolution, so an internal hostname
+    such as ``postgres`` is refused the same way as its address.
+
+    ``HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS`` turns the check off for a
+    deployment that must call internal hosts. ``HTTP_OPERATOR_ALLOWED_HOSTS``
+    names hosts, IPs, or CIDRs that stay reachable either way.
+    """
+    settings = get_settings()
+    parts = urlsplit(url)
+    host = parts.hostname
+    if not _http_origin(parts) or host is None:
+        raise HttpUrlError("path is not an http(s) URL")
+    if settings.http_operator_allow_private_networks:
+        return
+    names, networks = _allow_rules(settings.http_operator_allowed_hosts)
+    if host.lower() in names:
+        return
+    addresses = _resolve(host, parts.port)
+    for address in addresses:
+        if _is_public(address) or any(address in network for network in networks):
+            continue
+        raise HttpUrlError("target address is not allowed")
+
+
+def _allow_rules(
+    spec: str,
+) -> tuple[frozenset[str], tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]]:
+    """Split the allowlist into hostnames and IP networks."""
+    names: set[str] = set()
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for token in spec.split(","):
+        item = token.strip()
+        if not item:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(item, strict=False))
+        except ValueError:
+            names.add(item.lower())
+    return frozenset(names), tuple(networks)
+
+
+def _resolve(host: str, port: int | None) -> tuple[_IPAddress, ...]:
+    """Every address the host resolves to, or a refused URL."""
+    try:
+        infos = socket.getaddrinfo(
+            host,
+            port if port is not None else 80,
+            type=socket.SOCK_STREAM,
+            proto=socket.IPPROTO_TCP,
+        )
+    except (OSError, UnicodeError):
+        raise HttpUrlError(f"host {host} could not be resolved") from None
+    found: set[_IPAddress] = set()
+    for _family, _kind, _proto, _name, sockaddr in infos:
+        raw = str(sockaddr[0]).split("%", 1)[0]
+        try:
+            found.add(ipaddress.ip_address(raw))
+        except ValueError:
+            continue
+    if not found:
+        raise HttpUrlError(f"host {host} could not be resolved")
+    return tuple(found)
+
+
+def _is_public(address: _IPAddress) -> bool:
+    """True only for a globally routable address.
+
+    An IPv4-mapped IPv6 address is judged by the IPv4 address it carries, so
+    ``::ffff:127.0.0.1`` cannot slip past as a "public" IPv6 literal.
+    """
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return bool(address.is_global) and not (
+        address.is_private
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_multicast
+        or address.is_reserved
+        or address.is_unspecified
+    )
 
 
 def _require_same_origin(base: str, url: str) -> None:
