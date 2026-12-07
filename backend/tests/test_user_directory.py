@@ -7,7 +7,7 @@ from sqlalchemy import delete, select
 from app.database import _migrate_schema, get_engine, get_session_factory
 from app.models.user_identity import UserIdentity
 from app.services.ldap_auth import set_directory
-from tests.rbac_helpers import create_local_user
+from tests.rbac_helpers import add_team_member, create_local_user, create_team
 
 
 class FakeDirectory:
@@ -144,3 +144,32 @@ def test_migration_backfills_the_directory_for_existing_local_users(client):
     assert row is not None
     assert row.auth_source == "local"
     assert row.is_active is True
+
+
+def test_removing_a_team_member_keeps_the_directory_and_session(client):
+    create_local_user(client, "team-local")
+    local_login = _login(client, "team-local")
+    assert local_login.status_code == 200, local_login.text
+    local_headers = {"Authorization": f"Bearer {local_login.json()['token']}"}
+    local_first = _user(client, "team-local")["first_login_at"]
+    team_id = create_team(client, "Membership only")
+    local_member = add_team_member(client, team_id, "team-local")
+    removed = client.delete(f"/teams/{team_id}/members/{local_member['id']}")
+    assert removed.status_code == 204, removed.text
+    assert client.get("/auth/me", headers=local_headers).status_code == 200
+    local_after = _user(client, "team-local")
+    assert local_after["first_login_at"] == local_first
+    assert local_after["is_active"] is True
+
+    _ldap_user(client, "team-ldap")
+    ldap_login = _login(client, "team-ldap")
+    assert ldap_login.status_code == 200, ldap_login.text
+    ldap_headers = {"Authorization": f"Bearer {ldap_login.json()['token']}"}
+    ldap_first = _user(client, "team-ldap")["first_login_at"]
+    ldap_member = add_team_member(client, team_id, "team-ldap")
+    removed = client.delete(f"/teams/{team_id}/members/{ldap_member['id']}")
+    assert removed.status_code == 204, removed.text
+    assert client.get("/auth/me", headers=ldap_headers).status_code == 200
+    ldap_after = _user(client, "team-ldap")
+    assert ldap_after["first_login_at"] == ldap_first
+    assert ldap_after["auth_source"] == "ldap"
