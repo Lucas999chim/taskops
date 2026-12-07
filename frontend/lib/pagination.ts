@@ -49,3 +49,15 @@ export function lastPage(total: number, limit: number): number {
   if (limit < 1) return 1;
   return Math.max(1, Math.ceil(total / limit));
 }
+
+/** The slice of a client-side list that belongs on one page. */
+export function pageSlice<T>(items: T[], page: number, limit: number): T[] {
+  if (limit < 1) return items;
+  const start = (Math.max(1, page) - 1) * limit;
+  return items.slice(start, start + limit);
+}
+
+/** Keep a page number inside the range the current result set allows. */
+export function clampPage(page: number, total: number, limit: number): number {
+  return Math.min(Math.max(1, page), lastPage(total, limit));
+}

@@ -15,7 +15,7 @@ import {
   Workflow,
   type LucideIcon,
 } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -271,7 +271,6 @@ export function AppShell({ children }: { children: ReactNode }) {
 }
 
 function AppShellFrame({ children }: { children: ReactNode }) {
-  const router = useRouter();
   const pathname = usePathname();
   const { me } = useSession();
   const { requestNavigate } = useLeaveGuard();
@@ -296,7 +295,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
 
   function logout() {
     requestNavigate("/login", () => {
-      void finishLogout(router);
+      void finishLogout();
     });
   }
 
@@ -410,10 +409,14 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   );
 }
 
-async function finishLogout(router: ReturnType<typeof useRouter>) {
+async function finishLogout() {
   beginSessionEnd();
-  await apiFetch("/auth/logout", { method: "POST" });
-  // No router.refresh(): it would re-mount the console tree after the cookie
-  // is gone, firing one more request that answers 401.
-  router.push("/login");
+  try {
+    await apiFetch("/auth/logout", { method: "POST" });
+  } finally {
+    // A full document navigation drops in-flight route prefetches and the
+    // router cache. router.push() could race those RSC requests after the
+    // cookie is gone and produce a 404 for /login?_rsc=...
+    window.location.replace("/login");
+  }
 }

@@ -4,11 +4,13 @@ import {
   buildExplorerTree,
   filterSegments,
   isRunActive,
+  mergeCollapsedState,
   readRunLogs,
   segmentsAsText,
   summarizeSegments,
   taskStatusTone,
   type ExplorerTask,
+  type RunLogNode,
 } from "@/lib/taskWorkspace";
 
 const folders = [
@@ -171,8 +173,65 @@ describe("segment helpers", () => {
   });
 
   it("summarizes failures and active segments", () => {
-    expect(summarizeSegments(nodes)).toEqual({ nodes: 2, failed: 1, active: 0 });
+    expect(summarizeSegments(nodes)).toEqual({
+      nodes: 2,
+      failed: 1,
+      active: 0,
+      omitted: 0,
+    });
     expect(isRunActive("queued")).toBe(true);
     expect(isRunActive("failed")).toBe(false);
+  });
+
+  it("counts segments whose log was omitted by the total budget", () => {
+    expect(
+      summarizeSegments([
+        nodes[0],
+        { ...nodes[1], log: "", log_omitted: true },
+      ]).omitted,
+    ).toBe(1);
+  });
+});
+
+describe("mergeCollapsedState", () => {
+  const node = (nodeId: string, status: string): RunLogNode => ({
+    node_id: nodeId,
+    label: nodeId,
+    operator_type: "bash",
+    attempt_id: 1,
+    attempt_number: 1,
+    retry_index: 0,
+    status,
+    started_at: null,
+    finished_at: null,
+    duration_ms: null,
+    error: null,
+    log: "",
+    log_truncated: false,
+    log_omitted: false,
+    log_bytes: 0,
+    failure_cause: null,
+  });
+
+  it("opens a newly seen successful node collapsed and a failure expanded", () => {
+    const next = mergeCollapsedState({}, [node("a", "success"), node("b", "failed")]);
+    expect(next).toEqual({ a: true, b: false });
+  });
+
+  it("keeps a failure the reader collapsed by hand", () => {
+    const current = { b: true };
+    expect(mergeCollapsedState(current, [node("b", "failed")])).toBe(current);
+  });
+
+  it("keeps manual expansion of a successful node", () => {
+    const current = { a: false };
+    expect(mergeCollapsedState(current, [node("a", "success")])).toBe(current);
+  });
+
+  it("initializes a segment that appears in a later poll", () => {
+    expect(mergeCollapsedState({ a: true }, [node("a", "success"), node("b", "failed")])).toEqual({
+      a: true,
+      b: false,
+    });
   });
 });

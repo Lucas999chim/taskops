@@ -3,6 +3,8 @@
 import { ConnectionExtraFields } from "@/components/ConnectionExtraFields";
 import { EmptyHint } from "@/components/EmptyHint";
 import { Forbidden } from "@/components/Forbidden";
+import { ListPager } from "@/components/ListPager";
+import { ListSearch } from "@/components/ListSearch";
 import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionGate";
 import { apiFetch } from "@/lib/api";
@@ -14,6 +16,7 @@ import {
   readTimeout,
   type ConnectionExtraKind,
 } from "@/lib/connectionExtra";
+import { clampPage, pageSlice } from "@/lib/pagination";
 import { canConfigure } from "@/lib/session";
 import {
   driverLabel,
@@ -26,7 +29,29 @@ import {
 import { Loader2, RefreshCw } from "lucide-react";
 import { Alert, App, Button, Drawer, Empty, Input, InputNumber, Select, Space, Table, Tabs, Tag } from "@/components/ui/kit";
 import type { TableColumnsType } from "@/components/ui/kit";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+
+const LIST_PAGE_SIZE = 15;
+
+function useListPage<T>(
+  rows: T[],
+  query: string,
+  matches: (row: T, needle: string) => boolean,
+) {
+  const [page, setPage] = useState(1);
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (needle === "") return rows;
+    return rows.filter((row) => matches(row, needle));
+  }, [matches, query, rows]);
+  const safePage = clampPage(page, filtered.length, LIST_PAGE_SIZE);
+  return {
+    filtered,
+    visible: pageSlice(filtered, safePage, LIST_PAGE_SIZE),
+    page: safePage,
+    setPage,
+  };
+}
 
 
 type DataSourceRow = {
@@ -171,6 +196,22 @@ const emptyHost = (): HostDraft => ({
   maxConcurrency: null,
 });
 
+function includes(value: string, needle: string): boolean {
+  return value.toLowerCase().includes(needle);
+}
+
+const matchSource = (row: DataSourceRow, needle: string) =>
+  includes(row.name, needle) || includes(row.jdbc_url ?? "", needle);
+
+const matchHost = (row: HostRow, needle: string) =>
+  includes(row.name, needle) || includes(row.hostname, needle);
+
+const matchHttp = (row: HttpConnectionRow, needle: string) =>
+  includes(row.name, needle) || includes(row.base_url, needle);
+
+const matchSmtp = (row: SmtpConnectionRow, needle: string) =>
+  includes(row.name, needle) || includes(row.host, needle);
+
 export function ConnectionsView() {
   const { message, modal } = App.useApp();
   const { me, ready } = useSession();
@@ -205,6 +246,14 @@ export function ConnectionsView() {
   const [sourceExtraRevealNonce, setSourceExtraRevealNonce] = useState(0);
   const [hostExtraRevealNonce, setHostExtraRevealNonce] = useState(0);
   const [tab, setTab] = useState<ConnectionTab>("sources");
+  const [sourceQuery, setSourceQuery] = useState("");
+  const [hostQuery, setHostQuery] = useState("");
+  const [httpQuery, setHttpQuery] = useState("");
+  const [smtpQuery, setSmtpQuery] = useState("");
+  const sourceList = useListPage(sources, sourceQuery, matchSource);
+  const hostList = useListPage(hosts, hostQuery, matchHost);
+  const httpList = useListPage(httpConnections, httpQuery, matchHttp);
+  const smtpList = useListPage(smtpConnections, smtpQuery, matchSmtp);
   const seatDefault =
     sources.find((row) => row.max_concurrency_default !== null)?.max_concurrency_default ??
     hosts.find((row) => row.max_concurrency_default !== null)?.max_concurrency_default ??
@@ -923,6 +972,16 @@ export function ConnectionsView() {
                 error={sourceError}
                 onRetry={() => void loadSources()}
               >
+                <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
+                  <ListSearch
+                    label="Search data sources"
+                    value={sourceQuery}
+                    onChange={(value) => { setSourceQuery(value); sourceList.setPage(1); }}
+                  />
+                  <span className="text-xs tabular-nums text-fg-muted">
+                    {sourceList.filtered.length} of {sources.length}
+                  </span>
+                </div>
                 <Table<DataSourceRow>
                   size="middle"
                   rowKey="id"
@@ -935,7 +994,7 @@ export function ConnectionsView() {
                     "source",
                     probes,
                   )}
-                  dataSource={sources}
+                  dataSource={sourceList.visible}
                   loading={sourceLoading}
                   pagination={false}
                   locale={{
@@ -944,17 +1003,32 @@ export function ConnectionsView() {
                         image={Empty.PRESENTED_IMAGE_SIMPLE}
                         description={
                           <EmptyHint
-                            title={sourceError ? "Data sources could not be loaded" : "No data sources yet"}
+                            title={
+                              sourceError
+                                ? "Data sources could not be loaded"
+                                : sourceQuery.trim()
+                                  ? "No data sources match this search"
+                                  : "No data sources yet"
+                            }
                             hint={
                               sourceError
                                 ? "Use Retry above to load them again."
-                                : "After you create one, reference it by name or id in sql_execute."
+                                : sourceQuery.trim()
+                                  ? "Clear the search to see every data source."
+                                  : "After you create one, reference it by name or id in sql_execute."
                             }
                           />
                         }
                       />
                     ),
                   }}
+                />
+                <ListPager
+                  page={sourceList.page}
+                  total={sourceList.filtered.length}
+                  pageSize={LIST_PAGE_SIZE}
+                  disabled={false}
+                  onChange={sourceList.setPage}
                 />
               </Panel>
             ),
@@ -968,6 +1042,12 @@ export function ConnectionsView() {
                 error={hostError}
                 onRetry={() => void loadHosts()}
               >
+                <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
+                  <ListSearch label="Search hosts" value={hostQuery} onChange={(value) => { setHostQuery(value); hostList.setPage(1); }} />
+                  <span className="text-xs tabular-nums text-fg-muted">
+                    {hostList.filtered.length} of {hosts.length}
+                  </span>
+                </div>
                 <Table<HostRow>
                   size="middle"
                   rowKey="id"
@@ -980,7 +1060,7 @@ export function ConnectionsView() {
                     "host",
                     probes,
                   )}
-                  dataSource={hosts}
+                  dataSource={hostList.visible}
                   loading={hostLoading}
                   pagination={false}
                   locale={{
@@ -989,17 +1069,32 @@ export function ConnectionsView() {
                         image={Empty.PRESENTED_IMAGE_SIMPLE}
                         description={
                           <EmptyHint
-                            title={hostError ? "Hosts could not be loaded" : "No hosts yet"}
+                            title={
+                              hostError
+                                ? "Hosts could not be loaded"
+                                : hostQuery.trim()
+                                  ? "No hosts match this search"
+                                  : "No hosts yet"
+                            }
                             hint={
                               hostError
                                 ? "Use Retry above to load them again."
-                                : "After you create one, reference it by name or id in ssh."
+                                : hostQuery.trim()
+                                  ? "Clear the search to see every host."
+                                  : "After you create one, reference it by name or id in ssh."
                             }
                           />
                         }
                       />
                     ),
                   }}
+                />
+                <ListPager
+                  page={hostList.page}
+                  total={hostList.filtered.length}
+                  pageSize={LIST_PAGE_SIZE}
+                  disabled={false}
+                  onChange={hostList.setPage}
                 />
               </Panel>
             ),
@@ -1013,6 +1108,16 @@ export function ConnectionsView() {
                 error={httpError}
                 onRetry={() => void loadHttp()}
               >
+                <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
+                  <ListSearch
+                    label="Search HTTP connections"
+                    value={httpQuery}
+                    onChange={(value) => { setHttpQuery(value); httpList.setPage(1); }}
+                  />
+                  <span className="text-xs tabular-nums text-fg-muted">
+                    {httpList.filtered.length} of {httpConnections.length}
+                  </span>
+                </div>
                 <Table<HttpConnectionRow>
                   size="middle"
                   rowKey="id"
@@ -1025,7 +1130,7 @@ export function ConnectionsView() {
                     "http",
                     probes,
                   )}
-                  dataSource={httpConnections}
+                  dataSource={httpList.visible}
                   loading={httpLoading}
                   pagination={false}
                   locale={{
@@ -1034,17 +1139,32 @@ export function ConnectionsView() {
                         image={Empty.PRESENTED_IMAGE_SIMPLE}
                         description={
                           <EmptyHint
-                            title={httpError ? "HTTP connections could not be loaded" : "No HTTP connections yet"}
+                            title={
+                              httpError
+                                ? "HTTP connections could not be loaded"
+                                : httpQuery.trim()
+                                  ? "No HTTP connections match this search"
+                                  : "No HTTP connections yet"
+                            }
                             hint={
                               httpError
                                 ? "Use Retry above to load them again."
-                                : "After you create one, reference it by name or id in http."
+                                : httpQuery.trim()
+                                  ? "Clear the search to see every HTTP connection."
+                                  : "After you create one, reference it by name or id in http."
                             }
                           />
                         }
                       />
                     ),
                   }}
+                />
+                <ListPager
+                  page={httpList.page}
+                  total={httpList.filtered.length}
+                  pageSize={LIST_PAGE_SIZE}
+                  disabled={false}
+                  onChange={httpList.setPage}
                 />
               </Panel>
             ),
@@ -1058,6 +1178,12 @@ export function ConnectionsView() {
                 error={smtpError}
                 onRetry={() => void loadSmtp()}
               >
+                <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
+                  <ListSearch label="Search SMTP connections" value={smtpQuery} onChange={(value) => { setSmtpQuery(value); smtpList.setPage(1); }} />
+                  <span className="text-xs tabular-nums text-fg-muted">
+                    {smtpList.filtered.length} of {smtpConnections.length}
+                  </span>
+                </div>
                 <Table<SmtpConnectionRow>
                   size="middle"
                   rowKey="id"
@@ -1070,7 +1196,7 @@ export function ConnectionsView() {
                     "smtp",
                     probes,
                   )}
-                  dataSource={smtpConnections}
+                  dataSource={smtpList.visible}
                   loading={smtpLoading}
                   pagination={false}
                   locale={{
@@ -1079,17 +1205,32 @@ export function ConnectionsView() {
                         image={Empty.PRESENTED_IMAGE_SIMPLE}
                         description={
                           <EmptyHint
-                            title={smtpError ? "SMTP connections could not be loaded" : "No SMTP connections yet"}
+                            title={
+                              smtpError
+                                ? "SMTP connections could not be loaded"
+                                : smtpQuery.trim()
+                                  ? "No SMTP connections match this search"
+                                  : "No SMTP connections yet"
+                            }
                             hint={
                               smtpError
                                 ? "Use Retry above to load them again."
-                                : "After you create one, reference it by name or id in send email."
+                                : smtpQuery.trim()
+                                  ? "Clear the search to see every SMTP connection."
+                                  : "After you create one, reference it by name or id in send email."
                             }
                           />
                         }
                       />
                     ),
                   }}
+                />
+                <ListPager
+                  page={smtpList.page}
+                  total={smtpList.filtered.length}
+                  pageSize={LIST_PAGE_SIZE}
+                  disabled={false}
+                  onChange={smtpList.setPage}
                 />
               </Panel>
             ),

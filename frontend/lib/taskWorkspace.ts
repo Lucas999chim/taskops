@@ -229,6 +229,7 @@ export type SegmentSummary = {
   nodes: number;
   failed: number;
   active: number;
+  omitted: number;
 };
 
 export function summarizeSegments(nodes: RunLogNode[]): SegmentSummary {
@@ -236,5 +237,26 @@ export function summarizeSegments(nodes: RunLogNode[]): SegmentSummary {
     nodes: nodes.length,
     failed: nodes.filter((node) => node.status === "failed").length,
     active: nodes.filter((node) => isRunActive(node.status)).length,
+    omitted: nodes.filter((node) => node.log_omitted).length,
   };
+}
+
+/**
+ * Keep the collapse state the reader chose. Only a node seen for the first
+ * time starts open when it failed; a later poll never reopens a segment the
+ * reader collapsed by hand.
+ */
+export function mergeCollapsedState(
+  current: Record<string, boolean>,
+  nodes: RunLogNode[],
+): Record<string, boolean> {
+  let changed = false;
+  const next = { ...current };
+  for (const node of nodes) {
+    if (next[node.node_id] === undefined) {
+      next[node.node_id] = node.status !== "failed";
+      changed = true;
+    }
+  }
+  return changed ? next : current;
 }
