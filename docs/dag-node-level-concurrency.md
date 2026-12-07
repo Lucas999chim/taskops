@@ -122,11 +122,12 @@ Adopt **node-level scheduling** behind a feature flag:
 6. Per-run, per-worker, and global caps are enforced in the short claim transaction. PostgreSQL
    uses row locks, `SKIP LOCKED`, and a single-row global counter; the old single global advisory
    lock is not used for node claims.
-7. Fail-fast is the default: the first node failure (including a timeout) cancels the rest of the
-   run. Node retries are opt-in (`max_retries`, default 0) and do not apply to timeouts in
-   Phase 1.
+7. A node failure isolates only its own downstream: an independent parallel branch keeps running,
+   an `all_done` tail still runs, and the run ends `failed` once nothing executable is left. Only
+   queued nodes whose `trigger_rule` can no longer be satisfied are cancelled. Node retries are
+   opt-in (`max_retries`, default 0) and do not apply to timeouts in Phase 1.
 8. A stale node lease marks that node failed (not automatically requeued), matching today's
-   stale-run semantics. The run then fails fast.
+   stale-run semantics. The run keeps its independent branches alive and then fails.
 9. `NODE_LEVEL_CONCURRENCY=0` preserves the current behaviour exactly. `runs.node_mode` is
    snapshotted per run, so changing the flag does not change an in-flight run.
 
@@ -141,11 +142,11 @@ Adopt **node-level scheduling** behind a feature flag:
 | Run ownership | `runs.worker_id` + `runs.heartbeat_at` | Per-node `lease_owner` + lease expiry |
 | Readiness | In-memory `_pick()` over attempts | SQL anti-join over `run_node_deps` |
 | Branch decisions | In-memory `decisions` dict | Persisted `attempts.selected_edge` |
-| Stale handling | Whole run failed | Node failed, then run fails fast |
+| Stale handling | Whole run failed | Node failed, then run fails once nothing else can run |
 | Timeout | Best-effort, no guaranteed tree kill | Executable nodes only: opt-in deadline; `SIGTERM` → 5s grace → `SIGKILL` to `-pgid` |
 | Cancel | Best-effort `CancelWatch` | DB flag + worker watcher + group kill |
 | Connection slots | One held slot per run | One held slot per attempt |
-| Retry | Clear only | Optional per-node `max_retries`, then fail-fast |
+| Retry | Clear only | Optional per-node `max_retries`, then failure isolation |
 | Metadata DB | SQLite and PostgreSQL | PostgreSQL only (after prerequisite) |
 | Feature flag | None | `NODE_LEVEL_CONCURRENCY`, default 0 |
 
@@ -330,9 +331,9 @@ transaction rolls back and the node stays queued for another worker.
   node as already expired.
 - On expiry, the slot calls `terminate_process_group(pgid, TIMEOUT_KILL_GRACE_SECONDS)`:
   `SIGTERM`, 5-second grace, `SIGKILL`.
-- The attempt is marked `failed` with `failure_cause='timeout'`, and fail-fast runs (§5.1).
+- The attempt is marked `failed` with `failure_cause='timeout'`, and failure isolation runs (§5.1).
 - Timeouts do **not** consume `max_retries` in Phase 1. Lucas's instruction is timeout → failed
-  cause=timeout → fail-fast; a future phase may make timeout retryable.
+  cause=timeout → failure isolation; a future phase may make timeout retryable.
 - Log lines record the deadline (or `no deadline`), the `SIGTERM`, the grace period, and the
   `SIGKILL` so an operator author can see why the process died.
 - **No-deadline risk:** a hung node can occupy a slot indefinitely. This is observable through
@@ -418,7 +419,7 @@ or `runs`.
 | `retry_index` | `INTEGER` | `NOT NULL DEFAULT 0` | 0 for the first try, 1..N for retries |
 | `selected_edge` | `VARCHAR(16)` | `NULL` | `true`/`false` written by a branch node |
 | `failure_cause` | `VARCHAR(64)` | `NULL` | `operator_failed`, `timeout`, `cancelled`, `stale_lease`, ... |
-| `cancel_requested_at` | `TIMESTAMPTZ` | `NULL` | Set on running attempts during cancel/fail-fast |
+| `cancel_requested_at` | `TIMESTAMPTZ` | `NULL` | Set on running attempts during a user cancel |
 
 **`attempts` — new indexes**
 
@@ -502,7 +503,7 @@ queued ──claim──> running ──success──> success
    │                 │
    │                 ├──failed──> failed (operator_failed | timeout | stale_lease)
    │                 └──cancelled──> cancelled (cancel_requested)
-   ├──run cancel / fail-fast / branch prune──> cancelled
+   ├──run cancel / branch prune / unsatisfied rule──> cancelled
    └──stale lease──> failed (cause=stale_lease)
 ```
 
@@ -511,7 +512,7 @@ Rules:
 - `queued → running` is a lease-guarded compare-and-set; exactly one worker wins.
 - `running → success|failed|cancelled` is also lease-guarded. A worker that lost its lease must
   not write a terminal status.
-- `queued → cancelled` covers run cancel, fail-fast, and nodes on an unchosen branch edge.
+- `queued → cancelled` covers run cancel, an unsatisfied trigger rule, and nodes on an unchosen branch edge.
 - There is no `running → queued` automatic transition for failure or staleness. A stale node is
   failed; Clear creates a new attempt generation if the operator is retried. The one exception
   is the explicit busy-seat release in §7.6, which returns an unstarted claim to `queued`
@@ -693,7 +694,7 @@ Every terminal node transition, and a completion sweep on each poll, calls
 7. Move the `node_id IS NULL` placeholder attempt to the run's terminal status (or mark it
    read-only) so `attempts_match_run()` and old UI code do not see a queued orphan.
 8. Append the existing `execute` audit row with the attempt ids, and remove the run directory
-   only after the run is terminal **and** no attempt is still running. A fail-fast run can be
+   only after the run is terminal **and** no attempt is still running. A failed run can be
    terminal while a killed sibling is still in its grace period; removing the directory then
    would race the child's log writes. If siblings are still running, defer cleanup to the
    completion sweep, which sees the terminal run with no running attempts.
@@ -704,7 +705,7 @@ the same time, but only one finalizer moves the run.
 A **completion sweep** in `poll_once()` finds `node_mode=1` runs with no running attempts and
 finalizes them. This covers a finalizer crash without requiring a coordinator lease. The same
 sweep also performs cleanup-only for a run that is already terminal but still has a running
-sibling (fail-fast) once that sibling stops: terminalize the placeholder, remove the run
+sibling once that sibling stops: terminalize the placeholder, remove the run
 directory, and reconcile the counter, without changing the run status.
 
 ## 4. Concurrency control
@@ -798,30 +799,30 @@ on; with the flag off the worker loop is exactly today's loop.
 
 ## 5. Failure semantics
 
-### 5.1 Fail-fast (default)
+### 5.1 Failure isolation (Airflow semantics)
 
-When a node fails (operator failure or timeout) and has no retries left:
+A node failure never cancels an independent parallel branch. When a node fails (operator failure,
+timeout, or exhausted retries):
 
-1. In one short transaction, mark the node `failed` with `failure_cause='operator_failed'` or
+1. The node is marked `failed` with `failure_cause='operator_failed'` or
    `failure_cause='timeout'`.
-2. Move the run to `failed` with the existing audit detail (`cause`, `node_id`).
-3. Set every queued **current** attempt of the run to `cancelled`.
-4. Set `cancel_requested_at` on every running sibling. Their slot watcher sees the run is no
-   longer running and performs `terminate_process_group`; their completion compare-and-set then
-   writes `cancelled` and discards any success.
-5. Terminalize the `node_id IS NULL` placeholder attempt with the run.
-6. Do not claim any more nodes for the run.
+2. Queued current attempts that are downstream of the failure and whose `trigger_rule` can no
+   longer be satisfied are marked `cancelled` (`all_success` after a failure,
+   `none_failed_min_one_success` after a failure). `all_done` nodes are never pruned.
+3. Every other queued or running node keeps its lease. A running sibling on an independent branch
+   finishes normally, and its downstream still runs.
+4. The run becomes `failed` with the existing audit detail (`cause`, `node_id`) once no executable
+   attempt is left. The first failure supplies the terminal cause.
+5. The `node_id IS NULL` placeholder attempt is terminalized with the run.
 
-The failed node remains `failed`; siblings that were already running end `cancelled`, not
-`failed`. This preserves the current UI semantics (`_cancel_ids(later)` on failure) while making
-the stop asynchronous and hard. If the failed node is a control node, there is no process to
-stop; the same transaction marks the run failed and cancels the executable siblings' leases.
+The failed node remains `failed`; skipped downstream nodes end `cancelled`, not `failed`. A user
+cancel is unchanged: it cancels every active and queued node of the run (§5.3).
 
 ### 5.2 Timeout
 
 See §2.6. Only executable nodes have deadlines. There is no default; an executable node opts in
 with `timeout_seconds`. When a deadline expires, it is a failure: attempt `failed`,
-`failure_cause='timeout'`, then fail-fast. It does not consume `max_retries` in Phase 1. A
+`failure_cause='timeout'`, then failure isolation. It does not consume `max_retries` in Phase 1. A
 control node that sets `timeout_seconds` is rejected by validation.
 
 ### 5.3 Cancel
@@ -832,7 +833,7 @@ execution and is writing/publishing its result when the cancel arrives may settl
 XCom output is kept. The run is still `cancelled`, and every downstream or unfinished node
 settles `cancelled` without being scheduled. A queued control node is simply
 marked `cancelled` in the cancel transaction; it has no process to kill. A cancel is not a
-failure, so it does not trigger fail-fast logic; the run is already terminal.
+failure, so it does not trigger failure isolation; the run is already terminal.
 
 ### 5.4 Node retries
 
@@ -847,15 +848,14 @@ error is not transient. For executable nodes, a retry:
   and its own log file; the failed row stays as history;
 - is immediate (no backoff) in Phase 1.
 
-When retries are exhausted, fail-fast runs. Retry rows are visible in the run detail; the UI
+When retries are exhausted, failure isolation runs. Retry rows are visible in the run detail; the UI
 prefers the highest `(attempt_number, retry_index)` for the node.
 
-### 5.5 Continue-on-failure (future, non-goal)
+### 5.5 Continue-on-failure
 
-A later node-level or DAG-level `continue_on_failure` flag may let a failed node fail only its
-downstream subtree and let independent branches finish. Phase 1 deliberately keeps fail-fast:
-it is the current behaviour, it is simpler, and it avoids leaving a run in a partially successful
-state that the UI cannot explain.
+Independent-branch continuation is the default behaviour (§5.1), matching Airflow: a failed node
+fails only its own downstream subtree and lets independent branches finish. The run still ends
+`failed` when any node failed, so the UI keeps one honest terminal status.
 
 ### 5.6 Interaction with Clear
 
@@ -908,7 +908,7 @@ multi-host skew between workers; the application clock is only used for log time
    `cancelled`.
 3. Otherwise compare-and-set it to `failed` with `failure_cause='stale_lease'`, clear the lease,
    and append a `node_stale_failed` audit row (worker id, last heartbeat, lease expiry).
-4. Run fail-fast for that run.
+4. Apply failure isolation to that run.
 5. Decrement the global counter for the terminalized running attempt.
 
 This preserves today's rule: a stale execution is **failed**, not automatically requeued. The
@@ -1233,8 +1233,9 @@ fields (`node_mode=false`, `retry_index=0`) but no behaviour change.
 - **Rolling back by restarting or recreating the containers changes every worker's identity.**
   A `running` attempt whose lease names the old worker stops heartbeating; after
   `NODE_LEASE_TTL_SECONDS` the stale-lease sweep marks it `failed` with
-  `failure_cause='stale_lease'`. That is a fail-fast: the run becomes `failed` and its
-  remaining `queued` attempts are `cancelled`, not drained. **Other** runs that were still
+  `failure_cause='stale_lease'`. That is a failure: the run becomes `failed` once its independent
+  branches finish, and the remaining `queued` attempts that depend on it are `cancelled`, not
+  drained. **Other** runs that were still
   `queued` are drained normally by the restarted workers, so a flag rollback does not strand
   the global queue; a run interrupted this way must be retried with Clear. Stop and re-create
   workers one at a time if in-flight node-mode runs must finish undisturbed; a full
@@ -1354,7 +1355,7 @@ orchestration is out of scope.
 **Unplanned site death.** New requests continue from the surviving site after the same
 confirm-and-promote sequence. A run that was executing on the dead site is **not** resumed
 seamlessly: its node leases stop heartbeating, and after `NODE_LEASE_TTL_SECONDS` the stale sweep
-marks the node failed (and fail-fast fails the run). The operator uses Clear/retry to re-run the
+marks the node failed (and failure isolation fails the run once nothing else can run). The operator uses Clear/retry to re-run the
 selected nodes. Seamless resume would require durable node checkpoints plus idempotent operators;
 that remains a non-goal.
 
@@ -1393,8 +1394,8 @@ must not add a SQLite path.
 | Worker death | Kill the worker; `PR_SET_PDEATHSIG` kills the runner and children; stale sweep fails the node |
 | Stale lease | Age `lease_expires_at`; sweep marks the node failed and the run fails fast; a live heartbeat prevents it |
 | Lost lease | A worker that lost its lease cannot write success; its result is discarded |
-| Fail-fast | One node fails while siblings run; siblings stop/cancel; no new claims; run `failed` |
-| Retry | `max_retries=2` gives two retries then fail-fast; deterministic errors and timeouts do not retry |
+| Failure isolation | One node fails while an independent sibling runs; the sibling finishes, downstream of the failure is cancelled, run `failed` |
+| Retry | `max_retries=2` gives two retries then failure isolation; deterministic errors and timeouts do not retry |
 | Branch | Only the selected edge runs; the other branch is cancelled; decisions persist across workers |
 | XCom | Upstream on worker A, downstream on worker B reads the value |
 | Connection gate | Two nodes of one run use the same connection up to `max_concurrency`; no run-level uniqueness error |
@@ -1430,7 +1431,7 @@ A Playwright DAG with two independent `timedelta`/`bash` nodes:
 1. Trigger the run; both nodes show `running` at the same time.
 2. The header shows `Running 2 / 4`.
 3. Cancel; both stop and the run shows `cancelled`.
-4. A failing node with a running sibling shows fail-fast: sibling cancelled, run failed.
+4. A failing node with a running independent sibling lets that sibling finish; the run ends failed.
 5. A node with a short timeout shows `Timed out`, and the run fails fast.
 
 ## 11. Phased delivery plan
@@ -1444,7 +1445,7 @@ phase requires a big-bang cutover.
 | 1 | This ADR (docs only) | 1 day | Decision from Lucas; no code changed |
 | 2 | Schema and readiness foundation: columns/indexes, `run_node_deps`, `runtime_counters`, materialization, ready query, property tests; flag off | 3–4 days | PostgreSQL suite green; property test green; `init_db` idempotent |
 | 3 | Inline control lane, executable node runner process, opt-in timeout/kill flow, 200 ms cancel channel, claim/lease, activation, finalizer; per-run cap fixed at 1 first | 7–9 days | `NODE_MAX_PARALLEL_PER_RUN=1` produces the same run results as the sequential executor; control-inline, no-deadline, timeout, cancel, and worker-death tests green |
-| 4 | Parallel caps, `SKIP LOCKED` claims, global counter, fail-fast, connection gate, XCom reload, redaction scope, run-directory lifecycle; race tests | 4–6 days | Caps never exceeded under race; cancel/fail-fast tests green; process-tree kill proven |
+| 4 | Parallel caps, `SKIP LOCKED` claims, global counter, failure isolation, connection gate, XCom reload, redaction scope, run-directory lifecycle; race tests | 4–6 days | Caps never exceeded under race; cancel/isolation tests green; process-tree kill proven |
 | 5 | API/UI fields and counts, retries, env/docs, rollout runbook; enable in staging, then production | 3–4 days | E2E parallel DAG green; timeout/cancel latency and claim metrics reviewed; flag flipped |
 
 **Rough total:** 20–28 engineer-days (about 4–6 weeks) for one engineer, plus review and QA,

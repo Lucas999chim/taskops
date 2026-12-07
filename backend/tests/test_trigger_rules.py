@@ -228,47 +228,109 @@ def test_failure_cancels_none_failed_join_but_runs_all_done_cleanup(
     assert (tmp_path / "cleanup").exists()
 
 
-def test_running_all_done_cleanup_survives_a_parallel_sibling_failure(
-    client, tmp_path, monkeypatch
+@pytest.mark.parametrize("node_mode", [False, True])
+def test_a_failed_node_does_not_cancel_an_independent_branch(
+    client, tmp_path, monkeypatch, node_mode
 ):
-    """Regression for PR #59: a running all_done tail must not be fail-fast killed.
+    """Airflow semantics: only the failed node's own downstream is settled.
 
-    Reproduces the node-mode report: failed boom, an independent slow sibling,
-    and a 5 s all_done cleanup with the default 2 s kill grace. The cleanup is
-    already running when the sibling's cancellation finalizes the run, which
-    used to cancel the cleanup 65 ms after it started.
+    The independent sibling still runs to success, its own downstream runs,
+    an ``all_done`` tail still runs, and the run ends failed because one node
+    failed.
     """
-    _engine(monkeypatch, True)
+    _engine(monkeypatch, node_mode)
     definition = {
         "nodes": [
             _node("start", "start"),
             _node("boom", "bash", {"command": "exit 3"}),
-            _node("slow", "bash", {"command": "sleep 8"}),
+            _node("branch", "bash", {"command": f"echo branch > {tmp_path / 'branch'}"}),
+            _node("after", "bash", {"command": f"echo after > {tmp_path / 'after'}"}),
             _node(
                 "cleanup",
                 "bash",
-                {"command": "sleep 5"},
+                {"command": f"echo cleaned > {tmp_path / 'cleanup'}"},
                 trigger_rule="all_done",
             ),
         ],
         "edges": [
             {"source": "start", "target": "boom"},
-            {"source": "start", "target": "slow"},
-            {"source": "boom", "target": "cleanup"},
+            {"source": "start", "target": "branch"},
+            {"source": "branch", "target": "after"},
+            {"source": "branch", "target": "cleanup"},
         ],
     }
-    dag_id = _publish(client, "trigger-running-all-done", definition)
+    dag_id = _publish(client, f"trigger-independent-branch-{node_mode}", definition)
+    run_id = _trigger(client, dag_id)
+    body = _settle(client, run_id, node_mode=node_mode)
+
+    assert body["status"] == "failed", body
+    statuses = _statuses(body)
+    assert statuses["boom"] == "failed"
+    assert statuses["branch"] == "success"
+    assert statuses["after"] == "success"
+    assert statuses["cleanup"] == "success"
+    assert (tmp_path / "branch").exists()
+    assert (tmp_path / "after").exists()
+    assert (tmp_path / "cleanup").exists()
+
+
+@pytest.mark.parametrize("node_mode", [False, True])
+def test_a_failure_cancels_only_its_downstream_branch(
+    client, tmp_path, monkeypatch, node_mode
+):
+    """A failing branch settles its own downstream as cancelled, not the whole run."""
+    _engine(monkeypatch, node_mode)
+    definition = {
+        "nodes": [
+            _node("start", "start"),
+            _node("boom", "bash", {"command": "exit 3"}),
+            _node("doomed", "bash", {"command": f"echo doomed > {tmp_path / 'doomed'}"}),
+            _node("sibling", "bash", {"command": f"echo sibling > {tmp_path / 'sibling'}"}),
+        ],
+        "edges": [
+            {"source": "start", "target": "boom"},
+            {"source": "boom", "target": "doomed"},
+            {"source": "start", "target": "sibling"},
+        ],
+    }
+    dag_id = _publish(client, f"trigger-doomed-branch-{node_mode}", definition)
+    run_id = _trigger(client, dag_id)
+    body = _settle(client, run_id, node_mode=node_mode)
+
+    assert body["status"] == "failed", body
+    statuses = _statuses(body)
+    assert statuses["boom"] == "failed"
+    assert statuses["doomed"] == "cancelled"
+    assert statuses["sibling"] == "success"
+    assert not (tmp_path / "doomed").exists()
+    assert (tmp_path / "sibling").exists()
+
+
+def test_a_running_independent_branch_finishes_after_a_node_failure(
+    client, tmp_path, monkeypatch
+):
+    """A running parallel sibling keeps its slot and finishes instead of being killed."""
+    _engine(monkeypatch, True)
+    definition = {
+        "nodes": [
+            _node("start", "start"),
+            _node("boom", "bash", {"command": "exit 3"}),
+            _node("slow", "bash", {"command": f"sleep 2; echo slow > {tmp_path / 'slow'}"}),
+        ],
+        "edges": [
+            {"source": "start", "target": "boom"},
+            {"source": "start", "target": "slow"},
+        ],
+    }
+    dag_id = _publish(client, "trigger-running-sibling", definition)
     run_id = _trigger(client, dag_id)
     body = _settle(client, run_id, node_mode=True)
 
     assert body["status"] == "failed", body
     statuses = _statuses(body)
     assert statuses["boom"] == "failed"
-    assert statuses["slow"] == "cancelled"
-    assert statuses["cleanup"] == "success"
-    cleanup = next(row for row in body["attempts"] if row["node_id"] == "cleanup")
-    log = client.get(f"/runs/{run_id}/attempts/{cleanup['id']}/log").json()["content"]
-    assert "cancelled node" not in log
+    assert statuses["slow"] == "success"
+    assert (tmp_path / "slow").exists()
 
 
 def test_user_cancel_still_cancels_a_running_all_done_tail(client, monkeypatch):
