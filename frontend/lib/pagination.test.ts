@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { lastPage, pagePath, parsePage, type PageMeta } from "./pagination";
+import {
+  clampPage,
+  lastPage,
+  pagePath,
+  pageSlice,
+  parsePage,
+  type PageMeta,
+} from "./pagination";
 
 describe("pagePath", () => {
   it("adds the query string to a bare path", () => {
@@ -38,6 +45,31 @@ describe("lastPage", () => {
   it("falls back to one page for a non-positive limit", () => {
     expect(lastPage(120, 0)).toBe(1);
     expect(lastPage(120, -1)).toBe(1);
+  });
+});
+
+describe("pageSlice", () => {
+  const items = Array.from({ length: 23 }, (_value, index) => index + 1);
+
+  it("returns the requested window", () => {
+    expect(pageSlice(items, 1, 10)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(pageSlice(items, 2, 10)).toEqual([11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+    expect(pageSlice(items, 3, 10)).toEqual([21, 22, 23]);
+  });
+
+  it("clamps a page below one and returns the whole list for a bad limit", () => {
+    expect(pageSlice(items, 0, 10)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(pageSlice(items, -3, 10)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(pageSlice(items, 1, 0)).toEqual(items);
+  });
+});
+
+describe("clampPage", () => {
+  it("keeps the page inside the result set", () => {
+    expect(clampPage(0, 23, 10)).toBe(1);
+    expect(clampPage(2, 23, 10)).toBe(2);
+    expect(clampPage(9, 23, 10)).toBe(3);
+    expect(clampPage(1, 0, 10)).toBe(1);
   });
 });
 
