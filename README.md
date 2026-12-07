@@ -4,7 +4,7 @@
 
 Skeleton for a JDBC task orchestration platform. It has a FastAPI process, a separate worker process, and a Next.js shell.
 
-The worker executes `bash`, `sql_execute`, `ssh`, `python`, `python_branch`, `timedelta`, and `branch`. Login is a local emergency admin plus LDAP group mappings.
+The worker executes `bash`, `python`, `python_branch`, `sql_execute`, `sql_export`, `http`, `sftp`, `sftp_sensor`, `send_email`, `ssh`, `timedelta`, and `branch`. Login is a local emergency admin plus LDAP group mappings.
 
 PostgreSQL 16 is the database. There is no Celery.
 
@@ -143,7 +143,7 @@ python -m app.worker
 
 The default poll interval is 2 seconds (`WORKER_POLL_INTERVAL_SECONDS`), the concrete value inside the architecture lock of 1–2 seconds. A loop error still waits `WORKER_RETRY_SECONDS` (default 5). Heartbeat refresh stays at 5 seconds, shorter than the 60 second stale timeout.
 
-Each poll claims at most one `queued` run and moves that run and its current attempts to `running`. It then executes `bash`, `sql_execute`, `ssh`, `python`, `python_branch`, `timedelta`, and `branch` attempts in topological order and finishes the run as `success` or `failed`. A branch node runs only the outgoing edge labeled `true` or `false` that matches its comparison. On failure it logs and retries. Stop it with Ctrl+C.
+Each poll claims at most one `queued` run and moves that run and its current attempts to `running`. It then executes `bash`, `python`, `python_branch`, `sql_execute`, `sql_export`, `http`, `sftp`, `sftp_sensor`, `send_email`, `ssh`, `timedelta`, and `branch` attempts in topological order and finishes the run as `success` or `failed`. A branch node runs only the outgoing edge labeled `true` or `false` that matches its comparison. On failure it logs and retries. Stop it with Ctrl+C.
 
 That claim is the worker job-claim lock. It is not the API `concurrency` lock: the worker does not return 409 and does not write `trigger_rejected`. Claim stores `worker_id` and `heartbeat_at`. While the run executes, the worker refreshes `heartbeat_at`. On API startup and each poll, a `running` run whose heartbeat is missing or older than `WORKER_STALE_TIMEOUT_SECONDS` is marked `failed` with `cause=stale_heartbeat`. There is no automatic requeue: a node that already succeeded is not run again. `WORKER_STALE_REQUEUE` is ignored; old `.env` files that still set it keep loading. Use Clear to choose the nodes to retry. The queue stays in PostgreSQL. There is no Celery or Redis.
 

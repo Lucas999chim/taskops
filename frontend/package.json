@@ -1,5 +1,5 @@
 {
-  "name": "task-orchestrator-frontend",
+  "name": "taskops-frontend",
   "version": "0.1.0",
   "private": true,
   "scripts": {
