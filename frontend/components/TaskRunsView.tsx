@@ -250,9 +250,15 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                 </span>
                 Auto-refresh
               </button>
-            <Button variant="outline" size="sm" className="h-8" onClick={() => void load()}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 w-8 px-0"
+              aria-label="Refresh"
+              title="Refresh"
+              onClick={() => void load()}
+            >
               <RefreshCw className={cn("size-4", loading && "animate-spin")} aria-hidden="true" />
-              Refresh
             </Button>
           </>
         }

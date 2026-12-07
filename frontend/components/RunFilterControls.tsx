@@ -48,7 +48,7 @@ export function TaskSelect({
       label="Task filter"
       value={value}
       onChange={onChange}
-      className="w-[7rem]"
+      className="w-[6.75rem]"
       options={[
         { label: "All tasks", value: "" },
         ...tasks.map((task) => ({ label: task.name, value: String(task.id) })),
@@ -86,7 +86,7 @@ export function TimeRangeField({
             aria-pressed={value === option.value}
             onClick={() => onChange(option.value)}
             className={cn(
-              "rounded-[6px] px-1 py-1 text-[10px] font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/60",
+              "rounded-[6px] px-[3px] py-1 text-[10px] font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/60",
               value === option.value
                 ? "bg-surface text-foreground shadow-sm"
                 : "text-fg-muted hover:text-fg-secondary",
@@ -137,7 +137,7 @@ export function FilterBar({
 }) {
   return (
     <div className="mb-4 flex flex-col gap-2 rounded-xl border border-border bg-card px-3 py-2.5 shadow-sm">
-      <div data-testid="filter-bar" className="flex flex-wrap items-center gap-1">
+      <div data-testid="filter-bar" className="flex flex-wrap items-center gap-[3px]">
         {children}
         <Button
           variant="ghost"
