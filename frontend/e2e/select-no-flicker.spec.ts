@@ -176,3 +176,33 @@ test("Escape closes only the Select inside a dialog", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
+
+test("node runs filter bar stays a single row at 1280 and 1440", async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const { task } = await seedRunsTask(page);
+
+  for (const size of [
+    { width: 1280, height: 800 },
+    { width: 1440, height: 900 },
+  ]) {
+    await page.setViewportSize(size);
+    await page.goto(`/runs?tab=node-runs&dag_id=${task.id}`);
+    const panel = page.getByRole("tabpanel", { name: "Node Runs" });
+    const bar = panel.getByTestId("filter-bar");
+    await expect(bar).toBeVisible();
+    const initial = await bar.boundingBox();
+    expect(initial?.height ?? 999).toBeLessThanOrEqual(68);
+
+    const table = panel.locator("table").first();
+    const before = await table.boundingBox();
+    await panel.getByLabel("Status filter").click();
+    await page.locator('[role="option"][data-value="failed"]').click();
+    expect((await bar.boundingBox())?.height ?? 999).toBeLessThanOrEqual(68);
+    expect((await table.boundingBox())?.y).toBe(before?.y);
+
+    await panel.getByRole("group", { name: "Node run kind" }).getByRole("button", { name: "Debug" }).click();
+    expect((await bar.boundingBox())?.height ?? 999).toBeLessThanOrEqual(68);
+    expect((await table.boundingBox())?.y).toBe(before?.y);
+  }
+});

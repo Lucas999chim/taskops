@@ -312,9 +312,15 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
             >
               {loading ? <Loader2 className="size-3.5 animate-spin" aria-label="Loading runs" /> : null}
             </span>
-            <Button variant="outline" size="sm" className="h-8" onClick={() => void load()}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 w-8 px-0"
+              aria-label="Refresh"
+              title="Refresh"
+              onClick={() => void load()}
+            >
               <RefreshCw className={cn("size-4", loading && "animate-spin")} aria-hidden="true" />
-              Refresh
             </Button>
           </>
         }
@@ -347,25 +353,28 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
           onChange={(event) => setNodeDraft(event.target.value)}
           placeholder="Node id or label"
           aria-label="Node filter"
-          className="h-8 w-40 text-xs"
+          className="h-8 w-24 text-xs"
         />
         <FilterSelect
           label="Operator filter"
           value={filters.operator}
           options={OPERATOR_OPTIONS}
           onChange={(operator) => update({ operator })}
+          className="w-[6.25rem]"
         />
         <FilterSelect
           label="Status filter"
           value={filters.status}
           options={NODE_STATUS_OPTIONS}
           onChange={(status) => update({ status })}
+          className="w-[6.25rem]"
         />
         <FilterSelect
           label="Trigger filter"
           value={filters.trigger}
           options={TRIGGER_OPTIONS}
           onChange={(trigger) => update({ trigger: trigger as TriggerFilter })}
+          className="w-[6.25rem]"
         />
         <TimeRangeField
           value={filters.range}
