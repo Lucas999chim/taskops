@@ -288,3 +288,36 @@ def test_run_logs_reports_pending_node_without_an_attempt(client):
     assert pending["attempt_id"] is None
     assert pending["log"] == ""
     assert pending["attempt_number"] is None
+
+
+def test_run_logs_total_budget_omits_later_segments(client, monkeypatch):
+    run_id, dag_id = _seed_run(
+        client,
+        name="logs-total-budget",
+        attempts=[{"node_id": "start"}, {"node_id": "extract"}],
+    )
+    ids = _attempt_ids(run_id)
+    line = "x" * 200
+    _write_log(
+        dag_id,
+        run_id,
+        ids[("start", 0)],
+        f"[2026-01-01T00:00:00.000Z] INFO - {line}",
+    )
+    _write_log(
+        dag_id,
+        run_id,
+        ids[("extract", 0)],
+        f"[2026-01-01T00:00:02.000Z] INFO - {line}\n",
+    )
+
+    monkeypatch.setattr("app.services.run_logs.TOTAL_LOG_MAX_BYTES", 64)
+    nodes = _segments(client, run_id)
+
+    assert nodes[0]["node_id"] == "start"
+    assert nodes[0]["log_omitted"] is False
+    assert nodes[0]["log_truncated"] is True
+    assert len(nodes[0]["log"].encode("utf-8")) <= 64
+    assert nodes[1]["node_id"] == "extract"
+    assert nodes[1]["log_omitted"] is True
+    assert nodes[1]["log"] == ""
