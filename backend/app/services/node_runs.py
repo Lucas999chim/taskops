@@ -31,6 +31,7 @@ WITH current_attempt AS (
   SELECT a.*
   FROM attempts a
   WHERE a.read_only = false
+    {current_filter}
     AND NOT EXISTS (
       SELECT 1
       FROM attempts newer
@@ -68,6 +69,7 @@ candidate AS (
   LEFT JOIN current_attempt p
     ON p.run_id = a.run_id AND p.node_id = d.parent_node_id
   WHERE r.status = 'running'
+    {run_filter}
     AND r.node_mode = true
     AND a.status = 'queued'
     AND a.node_id IS NOT NULL
@@ -205,14 +207,17 @@ def ready_attempt_ids(
     and a branch parent's ``selected_edge`` matches the dependency label. A
     parent with no current attempt is ignored, which is the Clear-subset case.
     """
-    sql = _READY_SQL
+    # A run-scoped call (the finalizer, the claim lane, and the run-detail
+    # payload) filters inside the CTE as well as on the run, so the current
+    # attempt set is one run instead of every attempt in the database. That
+    # keeps the advisory-lock section in trigger/queue work off a full scan.
+    sql = _READY_SQL.format(
+        current_filter="AND a.run_id = :run_id" if run_id is not None else "",
+        run_filter="AND r.id = :run_id" if run_id is not None else "",
+    )
     params: dict[str, object] = {}
     if run_id is not None:
-        sql = sql.replace(
-            "WHERE r.status = 'running'",
-            "WHERE r.status = 'running' AND r.id = :run_id",
-        )
-        params["run_id"] = run_id
+        params["run_id"] = int(run_id)
     if limit is not None:
         sql = sql + "\nLIMIT :limit"
         params["limit"] = int(limit)
