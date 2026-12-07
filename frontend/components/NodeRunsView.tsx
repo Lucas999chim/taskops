@@ -351,7 +351,7 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         <Input
           value={nodeDraft}
           onChange={(event) => setNodeDraft(event.target.value)}
-          placeholder="Node id or label"
+          placeholder="Node"
           aria-label="Node filter"
           className="h-8 w-24 text-xs"
         />
@@ -360,21 +360,21 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
           value={filters.operator}
           options={OPERATOR_OPTIONS}
           onChange={(operator) => update({ operator })}
-          className="w-[6.25rem]"
+          className="w-[7.5rem]"
         />
         <FilterSelect
           label="Status filter"
           value={filters.status}
           options={NODE_STATUS_OPTIONS}
           onChange={(status) => update({ status })}
-          className="w-[6.25rem]"
+          className="w-[7rem]"
         />
         <FilterSelect
           label="Trigger filter"
           value={filters.trigger}
           options={TRIGGER_OPTIONS}
           onChange={(trigger) => update({ trigger: trigger as TriggerFilter })}
-          className="w-[6.25rem]"
+          className="w-[6.75rem]"
         />
         <TimeRangeField
           value={filters.range}

@@ -194,6 +194,30 @@ test("node runs filter bar stays a single row at 1280 and 1440", async ({ page }
     const initial = await bar.boundingBox();
     expect(initial?.height ?? 999).toBeLessThanOrEqual(68);
 
+    for (const name of ["Operator filter", "Status filter", "Trigger filter"]) {
+      const label = panel.getByRole("combobox", { name }).locator("span").first();
+      const fits = await label.evaluate((element) => ({
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth,
+      }));
+      expect(fits.scrollWidth).toBeLessThanOrEqual(fits.clientWidth);
+    }
+
+    await page.evaluate(() => document.fonts.ready);
+    const placeholder = await panel.getByLabel("Node filter").evaluate((element) => {
+      const input = element as HTMLInputElement;
+      const style = getComputedStyle(input);
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d");
+      if (!context) return { text: 0, room: 0 };
+      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      return {
+        text: context.measureText(input.placeholder).width,
+        room: input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      };
+    });
+    expect(placeholder.text).toBeLessThanOrEqual(placeholder.room);
+
     const table = panel.locator("table").first();
     const before = await table.boundingBox();
     await panel.getByLabel("Status filter").click();
