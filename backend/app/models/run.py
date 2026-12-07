@@ -100,7 +100,9 @@ class Run(Base):
         default=RunStatus.QUEUED,
     )
     # Part of occupancy. A concurrency 409 includes run_id, status, and triggered_by.
-    triggered_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    triggered_by: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, index=True
+    )
     # Debug runs stay out of formal history and do not count toward concurrency.
     # A dry-run also sets this so it cannot occupy a concurrency slot.
     debug: Mapped[bool] = mapped_column(
@@ -134,13 +136,16 @@ class Run(Base):
         DateTime,
         server_default=func.now(),
         nullable=False,
+        index=True,
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Set when a worker claims the run. Cleared when Clear reopens the run.
     worker_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # Last proof the claiming worker was still executing this run.
-    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True, index=True
+    )
     # Retained for old databases only: stale runs are always failed now, so
     # recovery no longer increments it. Clear resets it.
     requeue_count: Mapped[int] = mapped_column(

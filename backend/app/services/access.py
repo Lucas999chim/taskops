@@ -189,24 +189,6 @@ def _subject_conditions(model, username: str, team_ids: Iterable[int]):
     return clauses
 
 
-def _matching_entries(
-    session: Session,
-    model,
-    key_column,
-    key_value: int,
-    username: str,
-    team_ids: list[int],
-) -> list:
-    return list(
-        session.scalars(
-            select(model).where(
-                key_column == key_value,
-                or_(*_subject_conditions(model, username, team_ids)),
-            )
-        ).all()
-    )
-
-
 def _permissions_from_entries(
     session: Session, entries: list, role_cache: dict[int, RbacRole]
 ) -> frozenset[str]:
@@ -319,22 +301,48 @@ def folder_permissions(
     A folder has no parent layer, so a matching folder ACL decides on its own;
     a deny still wins over an allow inside that layer.
     """
-    if is_global_admin(actor):
-        return ALL_PERMISSIONS
-    if is_service_account(actor) or not actor.username:
-        return frozenset()
-    team_ids = subject_team_ids(session, actor.username)
-    entries = _matching_entries(
-        session,
-        FolderAcl,
-        FolderAcl.folder_id,
-        folder_id,
-        actor.username,
-        team_ids,
+    return folder_permissions_many(session, actor, [folder_id]).get(
+        folder_id, frozenset()
     )
-    if not entries:
-        return frozenset()
-    return _permissions_from_entries(session, entries, roles_by_id(session))
+
+
+def folder_permissions_many(
+    session: Session, actor: Actor, folder_ids: Iterable[int]
+) -> dict[int, frozenset[str]]:
+    """Effective folder permissions for many folders in a fixed query count.
+
+    Same rule as :func:`folder_permissions`: the folder ACL is the only layer.
+    Team memberships, roles, and ACL rows are loaded once instead of once per
+    folder, which keeps ``GET /folders`` free of N+1 lookups.
+    """
+    ids = list(dict.fromkeys(int(folder_id) for folder_id in folder_ids))
+    if not ids:
+        return {}
+    if is_global_admin(actor):
+        return {folder_id: ALL_PERMISSIONS for folder_id in ids}
+    if is_service_account(actor) or not actor.username:
+        return {folder_id: frozenset() for folder_id in ids}
+    team_ids = subject_team_ids(session, actor.username)
+    cache = roles_by_id(session)
+    rows = list(
+        session.scalars(
+            select(FolderAcl).where(
+                FolderAcl.folder_id.in_(ids),
+                or_(*_subject_conditions(FolderAcl, actor.username, team_ids)),
+            )
+        ).all()
+    )
+    grouped: dict[int, list] = {}
+    for entry in rows:
+        grouped.setdefault(entry.folder_id, []).append(entry)
+    return {
+        folder_id: (
+            _permissions_from_entries(session, grouped[folder_id], cache)
+            if grouped.get(folder_id)
+            else frozenset()
+        )
+        for folder_id in ids
+    }
 
 
 def can_create_task(

@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.api.pagination import PageParams
 from app.models.run import ListKind
-from app.services.logs import attempt_log_file, log_error_summary, log_time_bounds
+from app.services.logs import attempt_log_file, log_row_details
 from app.services.rbac import Actor, sees_all_runs
 
 MAX_PAGE_LIMIT = 200
@@ -36,7 +36,7 @@ _STATUSES = ("queued", "running", "success", "failed", "cancelled", "skipped")
 _NODE_STATUSES = frozenset({"queued", "running", "success", "failed", "cancelled"})
 _TRIGGERS = ("scheduled", "manual")
 
-_BASE = """
+_CTE = """
 WITH current_attempt AS (
   SELECT a.id, a.run_id, a.node_id, a.attempt_number, a.retry_index,
          a.status, a.created_at
@@ -54,6 +54,19 @@ WITH current_attempt AS (
               AND newer.retry_index > a.retry_index))
     )
 )
+"""
+
+_META_JOIN = """
+JOIN dag_versions v ON v.id = r.dag_version_id
+LEFT JOIN LATERAL (
+  SELECT n ->> 'display_name' AS label, n ->> 'operator' AS operator
+  FROM jsonb_array_elements(v.definition::jsonb -> 'nodes') AS n
+  WHERE n ->> 'id' = a.node_id
+  LIMIT 1
+) node_meta ON true
+"""
+
+_LIST_SELECT = """
 SELECT a.id AS attempt_id,
        a.run_id,
        r.dag_id,
@@ -82,6 +95,8 @@ LEFT JOIN LATERAL (
   LIMIT 1
 ) node_meta ON true
 """
+
+_BASE = _CTE + _LIST_SELECT
 
 
 @dataclass(frozen=True)
@@ -146,7 +161,7 @@ def list_node_runs(
         {**params, "limit": page.limit, "offset": page.offset},
     ).mappings()
     items = [_payload(row) for row in rows]
-    total = _count(session, where, params)
+    total = _count(session, filters, where, params)
     return {"items": items, "total": total}
 
 
@@ -178,8 +193,25 @@ def matching_node_targets(
     )
 
 
-def _count(session: Session, where: str, params: dict) -> int:
-    statement = f"SELECT count(*) AS total FROM (\n{_BASE}\nWHERE {where}\n) counted"
+def _count(
+    session: Session, filters: NodeRunFilters, where: str, params: dict
+) -> int:
+    """Count matching rows without the payload-only joins.
+
+    The list select needs the task name, the version number, and the node
+    label from the JSON snapshot. The count needs none of that unless the
+    filters themselves look at the node label or operator, so the common
+    count is a join to ``runs`` only.
+    """
+    meta = _META_JOIN if (filters.node or filters.operator) else ""
+    statement = (
+        f"{_CTE}\n"
+        "SELECT count(*) AS total\n"
+        "FROM current_attempt a\n"
+        "JOIN runs r ON r.id = a.run_id\n"
+        f"{meta}"
+        f"WHERE {where}"
+    )
     return int(session.execute(text(statement), params).scalar_one())
 
 
@@ -235,15 +267,14 @@ def _payload(row) -> dict:
     path = attempt_log_file(
         int(row["dag_id"]), int(row["run_id"]), int(row["attempt_id"])
     )
-    started_at, finished_at = log_time_bounds(path)
+    started_at, finished_at, error_summary = log_row_details(path)
     status = str(row["status"])
     if started_at is None and status != "queued":
         started_at = _iso(row["created_at"])
     if status not in {"success", "failed", "cancelled"}:
         finished_at = None
-    error_summary = (
-        log_error_summary(path) if status in {"failed", "cancelled"} else None
-    )
+    if status not in {"failed", "cancelled"}:
+        error_summary = None
     return {
         "run_id": int(row["run_id"]),
         "dag_id": int(row["dag_id"]),

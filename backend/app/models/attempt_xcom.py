@@ -43,4 +43,5 @@ class AttemptXcom(Base):
         DateTime,
         server_default=func.now(),
         nullable=False,
+        index=True,
     )
