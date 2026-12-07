@@ -182,10 +182,9 @@ test("admin manages teams, roles, folders and task access", async ({ page }) => 
   await expect(page.getByText(`E2E folder ${seedData.suffix}`)).toBeVisible();
 
   await page.goto("/tasks");
-  const row = page.getByRole("row", { name: new RegExp(`E2E folder task ${seedData.suffix}`) });
-  await expect(row).toBeVisible();
-  await row.getByRole("button", { name: /More actions/ }).click();
-  await page.getByRole("menuitem", { name: "Access" }).click();
+  await page.getByRole("link", { name: `E2E folder task ${seedData.suffix}` }).click();
+  await expect(page).toHaveURL(/\/tasks\/\d+$/);
+  await page.getByRole("button", { name: "Access" }).click();
   await expect(page.getByText("Task access")).toBeVisible();
   await expect(page.getByText("No task entries. Folder access still applies.")).toBeVisible();
   await page.getByRole("button", { name: "Save access" }).click();

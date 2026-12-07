@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import { TaskHistoryView } from "@/components/TaskHistoryView";
+import { TaskWorkspace } from "@/components/TaskWorkspace";
 
 export const metadata: Metadata = { title: "Task" };
 
-export default async function TaskHistoryPage({
+export default async function TaskWorkspacePage({
   params,
   searchParams,
 }: {
@@ -13,5 +13,5 @@ export default async function TaskHistoryPage({
   const { id } = await params;
   const query = await searchParams;
   const tab = Array.isArray(query.tab) ? query.tab[0] : query.tab;
-  return <TaskHistoryView key={id} taskId={id} initialTab={tab} />;
+  return <TaskWorkspace taskId={id} initialTab={tab} />;
 }
