@@ -1,10 +1,11 @@
-"""join_base: absolute URLs stay on the base origin when auth is sent."""
+"""join_base origin rules and the SSRF target guard for the http operator."""
 
 from __future__ import annotations
 
 import pytest
 
-from app.services.http_url import HttpUrlError, join_base
+from app.config import get_settings
+from app.services.http_url import HttpUrlError, ensure_public_target, join_base
 
 
 def _reason(base: str, path: str, *, auth: bool = True) -> str:
@@ -86,3 +87,74 @@ def test_an_embedded_tab_cannot_smuggle_a_protocol_relative_url():
 def test_a_leading_space_before_an_absolute_url_still_checks_the_origin_with_auth():
     assert _reason("https://api.example", " https://evil.example/x") == "path must stay on the base origin"
     assert _reason("https://api.example", "\thttps://evil.example/x") == "path must stay on the base origin"
+
+
+@pytest.fixture(autouse=True)
+def _clean_target_env(monkeypatch):
+    monkeypatch.delenv("HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS", raising=False)
+    monkeypatch.delenv("HTTP_OPERATOR_ALLOWED_HOSTS", raising=False)
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1/",
+        "http://127.0.0.2:8080/x",
+        "http://localhost/",
+        "http://10.1.2.3/",
+        "http://172.16.0.5/",
+        "http://192.168.1.10/",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://0.0.0.0/",
+        "http://100.64.0.1/",
+        "http://[::1]/",
+        "http://[fc00::1]/",
+        "http://[fe80::1]/",
+        "http://[::ffff:127.0.0.1]/",
+    ],
+)
+def test_private_loopback_link_local_and_reserved_targets_are_refused(url):
+    with pytest.raises(HttpUrlError) as caught:
+        ensure_public_target(url)
+    assert caught.value.reason == "target address is not allowed"
+
+
+def test_an_internal_hostname_is_refused_by_its_resolved_address():
+    """``postgres`` is refused because it resolves into a private address."""
+    with pytest.raises(HttpUrlError) as caught:
+        ensure_public_target("http://postgres:5432/")
+    assert caught.value.reason in {
+        "target address is not allowed",
+        "host postgres could not be resolved",
+    }
+
+
+def test_a_public_address_is_allowed():
+    assert ensure_public_target("http://8.8.8.8/") is None
+
+
+def test_private_networks_can_be_opted_in_explicitly(monkeypatch):
+    monkeypatch.setenv("HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS", "1")
+    get_settings.cache_clear()
+    assert ensure_public_target("http://127.0.0.1:8080/hook") is None
+    assert ensure_public_target("http://169.254.169.254/latest/meta-data/") is None
+
+
+def test_an_allowed_host_or_cidr_bypasses_the_guard(monkeypatch):
+    monkeypatch.setenv("HTTP_OPERATOR_ALLOWED_HOSTS", "postgres, 10.0.0.0/8, ::1")
+    get_settings.cache_clear()
+    assert ensure_public_target("http://postgres:5432/") is None
+    assert ensure_public_target("http://10.20.30.40/") is None
+    assert ensure_public_target("http://[::1]/") is None
+    with pytest.raises(HttpUrlError):
+        ensure_public_target("http://192.168.1.5/")
+
+
+def test_a_non_http_url_is_refused():
+    with pytest.raises(HttpUrlError):
+        ensure_public_target("ftp://127.0.0.1/x")
+    with pytest.raises(HttpUrlError):
+        ensure_public_target("http://ada:secret@127.0.0.1/x")

@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app.services.http_url import HttpUrlError, ensure_public_target
+
 PROBE_TIMEOUT_SECONDS = 5
 PUBLISHED_HEADERS = (
     "content-type",
@@ -98,6 +100,12 @@ class HttpCall:
             raise HttpCallError("http call is closed")
         if cancel.cancelled:
             raise HttpCallError("cancelled")
+        # Redirects are never followed, so this is the only hop that connects;
+        # the check runs here so the probe and the operator share one gate.
+        try:
+            ensure_public_target(url)
+        except HttpUrlError as exc:
+            raise HttpCallError(exc.reason) from None
         request_headers = {name: value for name, value in headers}
         content = None if body is None else _chunks(body)
         try:
