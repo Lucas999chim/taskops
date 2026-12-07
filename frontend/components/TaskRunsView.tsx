@@ -213,6 +213,13 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         }}
         actions={
           <>
+            <span
+              data-testid="runs-loading"
+              aria-live="polite"
+              className="inline-flex h-8 w-7 items-center justify-center text-fg-muted"
+            >
+              {loading ? <Loader2 className="size-3.5 animate-spin" aria-label="Loading runs" /> : null}
+            </span>
             {hasActive ? (
               <button
                 type="button"
@@ -313,12 +320,6 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         className="relative overflow-x-auto rounded-xl border border-border bg-card shadow-sm"
         aria-busy={loading}
       >
-        {loading && runs.length > 0 ? (
-          <span className="pointer-events-none absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 rounded-full bg-surface/90 px-2 py-1 text-[11px] text-fg-muted shadow-sm">
-            <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-            Updating
-          </span>
-        ) : null}
         <Table className="min-w-[1180px]">
           <TableHeader>
             <TableRow className="hover:bg-transparent">

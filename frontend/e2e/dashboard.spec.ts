@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { chooseSelect } from "./select";
+
 const ADMIN_USERNAME = process.env.E2E_USERNAME ?? "admin";
 const ADMIN_PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
 
@@ -102,7 +104,7 @@ test("admin dashboard shows KPIs, task health, issues and both themes", async ({
 
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
-  await page.getByLabel("Folder filter").selectOption(String(folderId));
+  await chooseSelect(page.getByLabel("Folder filter"), String(folderId));
   await expect(page.getByRole("button", { name: "24h", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -126,15 +128,15 @@ test("admin dashboard shows KPIs, task health, issues and both themes", async ({
   // One click opens the Runs page already filtered to this window.
   await banner.getByRole("link", { name: "View failed runs" }).click();
   await expect(page.getByRole("heading", { name: "Runs" })).toBeVisible();
-  await expect(page.getByRole("tabpanel", { name: "Task Runs" }).getByLabel("Status filter")).toHaveValue("failed");
+  await expect(page.getByRole("tabpanel", { name: "Task Runs" }).getByLabel("Status filter")).toContainText("Failed");
   // Narrow to this task so the row is on page one even on a busy history.
-  await page.getByRole("tabpanel", { name: "Task Runs" }).getByLabel("Task filter").selectOption(String(failDag));
+  await chooseSelect(page.getByRole("tabpanel", { name: "Task Runs" }).getByLabel("Task filter"), String(failDag));
   await expect(page.getByRole("row", { name: new RegExp(failTask) })).toBeVisible({
     timeout: 20_000,
   });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
-  await page.getByLabel("Folder filter").selectOption(String(folderId));
+  await chooseSelect(page.getByLabel("Folder filter"), String(folderId));
 
   const okRow = page.getByTestId("dashboard-task").filter({ hasText: okTask });
   const failRow = page.getByTestId("dashboard-task").filter({ hasText: failTask });
@@ -245,7 +247,9 @@ test("restricted viewer only sees its granted task and no admin widgets", async 
   await expect(page.getByTestId("system-health")).toHaveCount(0);
   await expect(page.getByRole("link", { name: /Clear nodes for/ })).toHaveCount(0);
   // The folder filter lists only the folder the viewer may see.
-  await expect(page.getByLabel("Folder filter")).toContainText(folderName);
+  await page.getByLabel("Folder filter").click();
+  await expect(page.getByRole("option", { name: folderName })).toBeVisible();
+  await page.keyboard.press("Escape");
 
   expect(errors).toEqual([]);
 });

@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { chooseSelect } from "./select";
+
 const USERNAME = process.env.E2E_USERNAME ?? "admin";
 const PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
 
@@ -72,7 +74,7 @@ test("Runs → Node Runs filters, selects all, previews, and clears a batch", as
   );
 
   // Structured filters are applied server-side.
-  await page.getByRole("tabpanel", { name: "Node Runs" }).getByLabel("Task filter").selectOption(String(dagId));
+  await chooseSelect(page.getByRole("tabpanel", { name: "Node Runs" }).getByLabel("Task filter"), String(dagId));
   const rowChecks = page.getByRole("checkbox", { name: /^Select node / });
   const extractRow = page.getByRole("checkbox", {
     name: `Select node Extract in run ${runId}`,
@@ -104,7 +106,7 @@ test("Runs → Node Runs filters, selects all, previews, and clears a batch", as
   await expect(extractRow).toHaveCount(0);
   await page.getByRole("button", { name: "Reset" }).click();
   await expect(rowChecks.first()).toBeVisible();
-  await page.getByRole("tabpanel", { name: "Node Runs" }).getByLabel("Task filter").selectOption(String(dagId));
+  await chooseSelect(page.getByRole("tabpanel", { name: "Node Runs" }).getByLabel("Task filter"), String(dagId));
   await expect(extractRow).toBeVisible();
   await expect(rowChecks).toHaveCount(3);
 
@@ -296,7 +298,7 @@ test("Node Runs shows failure error summaries with terminal timestamps", async (
   expect(failedNode?.error_summary).toBeTruthy();
 
   await page.goto("/runs?tab=node-runs");
-  await page.getByRole("tabpanel", { name: "Node Runs" }).getByLabel("Task filter").selectOption(String(dagId));
+  await chooseSelect(page.getByRole("tabpanel", { name: "Node Runs" }).getByLabel("Task filter"), String(dagId));
   const failedRow = page.getByRole("row").filter({
     has: page.getByRole("checkbox", {
       name: `Select node Fail loudly in run ${runId}`,
