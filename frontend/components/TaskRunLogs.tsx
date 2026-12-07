@@ -19,6 +19,7 @@ import { copyText } from "@/lib/clipboard";
 import { formatDurationMs, formatInMacau } from "@/lib/runDisplay";
 import {
   filterSegments,
+  mergeCollapsedState,
   segmentsAsText,
   summarizeSegments,
   type RunLogNode,
@@ -57,20 +58,7 @@ export function TaskRunLogs({
   useEffect(() => {
     if (!logs) return;
     const timer = window.setTimeout(() => {
-      setCollapsed((current) => {
-        let changed = false;
-        const next = { ...current };
-        for (const node of logs.nodes) {
-          if (next[node.node_id] === undefined) {
-            next[node.node_id] = node.status !== "failed";
-            changed = true;
-          } else if (node.status === "failed" && next[node.node_id] === true) {
-            next[node.node_id] = false;
-            changed = true;
-          }
-        }
-        return changed ? next : current;
-      });
+      setCollapsed((current) => mergeCollapsedState(current, logs.nodes));
     }, 0);
     return () => window.clearTimeout(timer);
   }, [logs]);
@@ -113,6 +101,7 @@ export function TaskRunLogs({
           <span className="text-[11px] tabular-nums text-zinc-500">
             {summary.nodes} nodes · {summary.failed} failed
             {summary.active > 0 ? ` · ${summary.active} active` : ""}
+            {summary.omitted > 0 ? ` · ${summary.omitted} omitted` : ""}
           </span>
         ) : null}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
@@ -167,6 +156,17 @@ export function TaskRunLogs({
         className="max-h-[380px] min-h-[180px] overflow-auto px-3 py-2"
         tabIndex={0}
       >
+        {summary.omitted > 0 ? (
+          <p
+            role="status"
+            data-testid="log-omitted"
+            className="mb-2 rounded-md border border-amber-400/30 bg-amber-400/10 px-2.5 py-2 text-[11px] leading-5 text-amber-200"
+          >
+            This console reached its 8 MiB total log limit. {summary.omitted} node segment
+            {summary.omitted === 1 ? " was" : "s were"} omitted; open the DAG view to download the
+            full log.
+          </p>
+        ) : null}
         {runId === null ? (
           <p className="px-1 py-10 text-center text-xs text-zinc-500">
             Run the task, or pick a run in History, to stream its node logs here.
@@ -289,7 +289,12 @@ function NodeSegment({
       </button>
       {open ? (
         <div className="border-t border-white/10 px-2.5 py-2">
-          {node.log_truncated ? (
+          {node.log_omitted ? (
+            <p className="mb-1 text-[11px] text-amber-300">
+              Log omitted: this response reached the 8 MiB console limit. Open the DAG view to
+              download the full log.
+            </p>
+          ) : node.log_truncated ? (
             <p className="mb-1 text-[11px] text-amber-300">
               Older lines were truncated. Open the DAG view to download the full log.
             </p>
@@ -298,7 +303,7 @@ function NodeSegment({
             <div className="overflow-x-auto">
               <AttemptLog text={node.log} terminal />
             </div>
-          ) : (
+          ) : node.log_omitted ? null : (
             <p className="py-2 text-[11px] text-zinc-500">
               {node.status === "pending" ? "Waiting for this node to start." : "No output yet."}
             </p>
