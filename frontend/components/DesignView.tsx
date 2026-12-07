@@ -76,11 +76,14 @@ type VersionRow = {
 export function DesignView({
   dagId,
   embedded = false,
+  onTaskUpdated,
   onExitDesign,
 }: {
   dagId: string;
   /** Render inside the /tasks workspace pane instead of a full page. */
   embedded?: boolean;
+  /** Let the surrounding workspace refresh after task settings change. */
+  onTaskUpdated?: () => void;
   onExitDesign?: () => void;
 }) {
   const { message } = App.useApp();
@@ -151,6 +154,8 @@ export function DesignView({
   const clipboardRef = useRef<OperatorFlowNode | null>(null);
   const [taskDescription, setTaskDescription] = useState("");
   const [concurrency, setConcurrency] = useState(1);
+  const [folderId, setFolderId] = useState<number | null>(null);
+  const [folders, setFolders] = useState<{ id: number; name: string }[]>([]);
   const [savingSettings, setSavingSettings] = useState(false);
   const [triggering, setTriggering] = useState(false);
   const draftDefinitionRef = useRef<unknown>(null);
@@ -174,14 +179,16 @@ export function DesignView({
     setLoading(true);
     setError(null);
     try {
-      const [taskResponse, versionResponse, draftResponse] = await Promise.all([
+      const [taskResponse, versionResponse, draftResponse, folderResponse] = await Promise.all([
         apiFetch(`/dags/${dagId}`),
         apiFetch(`/dags/${dagId}/versions`),
         apiFetch(`/dags/${dagId}/draft`),
+        apiFetch("/folders"),
       ]);
       const taskBody: unknown = await taskResponse.json().catch(() => null);
       const versionBody: unknown = await versionResponse.json().catch(() => null);
       const draftBody: unknown = await draftResponse.json().catch(() => null);
+      const folderBody: unknown = await folderResponse.json().catch(() => null);
       if (!taskResponse.ok) {
         if (taskResponse.status === 403) setPermissions([]);
         setError(explain(taskBody, taskResponse.status));
@@ -200,6 +207,7 @@ export function DesignView({
           name?: unknown;
           description?: unknown;
           concurrency?: unknown;
+          folder_id?: unknown;
           permissions?: unknown;
         };
         setPermissions(
@@ -211,6 +219,19 @@ export function DesignView({
         if (typeof task.description === "string") setTaskDescription(task.description);
         else setTaskDescription("");
         if (typeof task.concurrency === "number") setConcurrency(task.concurrency);
+        setFolderId(typeof task.folder_id === "number" ? task.folder_id : null);
+      }
+      if (Array.isArray(folderBody)) {
+        setFolders(
+          folderBody
+            .filter(
+              (row): row is { id: number; name: string } =>
+                Boolean(row) &&
+                typeof (row as { id?: unknown }).id === "number" &&
+                typeof (row as { name?: unknown }).name === "string",
+            )
+            .map((row) => ({ id: row.id, name: row.name })),
+        );
       }
       const rows = parseVersionRows(versionBody);
       if (!rows) {
@@ -670,6 +691,7 @@ export function DesignView({
           name: taskName.trim() || undefined,
           description: taskDescription.trim() || null,
           concurrency,
+          folder_id: folderId,
         }),
       });
       const body: unknown = await response.json().catch(() => null);
@@ -679,6 +701,7 @@ export function DesignView({
       }
       message.success("Task settings saved");
       setSettingsOpen(false);
+      onTaskUpdated?.();
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
@@ -1028,7 +1051,12 @@ export function DesignView({
             <Button aria-label="Task inputs and variables" icon={<Braces />} onClick={() => setIoOpen(true)}>
               Inputs
             </Button>
-            <Button aria-label="Task settings" icon={<Settings />} onClick={() => setSettingsOpen(true)}>
+            <Button
+              aria-label="Task settings"
+              icon={<Settings />}
+              disabled={loading}
+              onClick={() => setSettingsOpen(true)}
+            >
               Settings
             </Button>
             <Dropdown menu={{ items: runMenuItems }} trigger={["click"]}>
@@ -1174,11 +1202,9 @@ export function DesignView({
                   onAutoLayout={layoutCanvas}
                   onUndo={undo}
                   onRedo={redo}
-                  onSaveDraft={() => void saveDraft()}
                   onRegisterInsertPoint={registerInsertPoint}
                   canUndo={past.length > 0}
                   canRedo={future.length > 0}
-                  savingDraft={savingDraft}
                   onSelect={setSelectedId}
                   fitToken={fitToken}
                   hint={canvasHint}
@@ -1295,7 +1321,7 @@ export function DesignView({
         }
       >
         <div className="settings-drawer">
-          {permissions?.includes("task.manage_access") ? (
+          {!embedded && permissions?.includes("task.manage_access") ? (
             <Button
               icon={<KeyRound />}
               onClick={() => {
@@ -1317,6 +1343,25 @@ export function DesignView({
               autoSize={{ minRows: 2, maxRows: 5 }}
               onChange={(event) => setTaskDescription(event.target.value)}
             />
+          </label>
+          <label className="inspector-field">
+            <span className="inspector-label">Folder</span>
+            <Select<string>
+              aria-label="Folder"
+              style={{ width: "100%" }}
+              value={folderId === null ? "" : String(folderId)}
+              onChange={(value) =>
+                setFolderId(value === undefined || value === "" ? null : Number(value))
+              }
+              options={[
+                { value: "", label: "No folder" },
+                ...folders.map((folder) => ({
+                  value: String(folder.id),
+                  label: folder.name,
+                })),
+              ]}
+            />
+            <span className="inspector-hint">Moves the task between explorer folders.</span>
           </label>
           <label className="inspector-field">
             <span className="inspector-label">Concurrency</span>

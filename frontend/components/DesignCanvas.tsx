@@ -21,7 +21,6 @@ import {
   Minus,
   Plus,
   Redo2,
-  Save,
   Undo2,
 } from "lucide-react";
 import { OperatorNode } from "@/components/OperatorNode";
@@ -59,11 +58,9 @@ type CanvasProps = {
   onAutoLayout: () => void;
   onUndo: () => void;
   onRedo: () => void;
-  onSaveDraft: () => void;
   onRegisterInsertPoint?: (getPoint: () => { x: number; y: number }) => void;
   canUndo: boolean;
   canRedo: boolean;
-  savingDraft?: boolean;
   fitToken: number;
   hint?: CanvasHint | null;
   readOnly?: boolean;
@@ -102,11 +99,9 @@ function CanvasInner({
   onAutoLayout,
   onUndo,
   onRedo,
-  onSaveDraft,
   onRegisterInsertPoint,
   canUndo,
   canRedo,
-  savingDraft = false,
   fitToken,
   hint,
   readOnly = false,
@@ -349,16 +344,6 @@ function CanvasInner({
                 onClick={onRedo}
               >
                 <Redo2 aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="canvas-tool"
-                aria-label="Save draft"
-                title="Save draft (Ctrl/Cmd+S)"
-                disabled={readOnly || savingDraft}
-                onClick={onSaveDraft}
-              >
-                <Save aria-hidden="true" />
               </button>
             </div>
         </div>

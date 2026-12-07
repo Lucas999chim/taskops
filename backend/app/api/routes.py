@@ -473,6 +473,9 @@ def update_dag(
         session.flush()
     except IntegrityError:
         raise HTTPException(status_code=409, detail="dag name already exists") from None
+    # Commit before responding so a client that refreshes right after a PATCH
+    # cannot read the previous row (the get_db teardown runs after the send).
+    session.commit()
     return _one_dag_body(
         session,
         dag,
