@@ -9,6 +9,9 @@ export function middleware(request: NextRequest) {
   if (!token && !isLogin && !isApiDocs) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
+    // Drop the protected page's query: a prefetch of /runs?dag_id=... must not
+    // become a request for a login route that keeps unrelated search params.
+    url.search = "";
     return NextResponse.redirect(url);
   }
   if (token && isLogin) {

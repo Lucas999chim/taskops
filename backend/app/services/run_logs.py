@@ -1,0 +1,203 @@
+"""Aggregated node logs for one run.
+
+The workspace console reads every node in one request instead of opening the
+attempt-log endpoint once per node. Segments follow the immutable version
+snapshot the run was queued against, so a later publish never changes labels
+or the order. The newest writable attempt per node wins, which collapses a
+retry and a Clear generation to what the console should show.
+
+One node's log is capped at ``NODE_LOG_MAX_BYTES`` and the response as a whole
+at ``TOTAL_LOG_MAX_BYTES``. A capped or omitted segment says so, and the
+reader can still download the full file from the attempt-log endpoint.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.attempt import Attempt
+from app.models.dag import Dag
+from app.models.dag_version import DagVersion
+from app.models.run import Run
+from app.services.graph import node_map, topological_order
+from app.services.logs import (
+    attempt_log_file,
+    log_error_summary,
+    log_time_bounds,
+    read_log_tail,
+)
+
+# Per-node payload cap. A worker can write far more; the console only needs
+# the tail, and an explicit truncation marker keeps that honest.
+NODE_LOG_MAX_BYTES = 256 * 1024
+# Whole-response cap so one wide run cannot return tens of megabytes.
+TOTAL_LOG_MAX_BYTES = 8 * 1024 * 1024
+
+
+def run_logs_payload(session: Session, run: Run) -> dict:
+    """One run's node segments with metadata and capped log text."""
+    dag = session.get(Dag, run.dag_id)
+    version = session.get(DagVersion, run.dag_version_id)
+    definition = version.definition if version is not None else None
+    nodes = node_map(definition)
+    order = topological_order(definition)
+
+    latest = _latest_attempts(session, run.id)
+    ordered_ids = list(order)
+    ordered_ids.extend(node_id for node_id in latest if node_id not in nodes)
+
+    position = {node_id: index for index, node_id in enumerate(order)}
+    remaining = TOTAL_LOG_MAX_BYTES
+    payload_nodes: list[dict] = []
+    for node_id in ordered_ids:
+        node = nodes.get(node_id, {})
+        attempt = latest.get(node_id)
+        payload_nodes.append(
+            _segment(
+                run,
+                node_id,
+                node,
+                attempt,
+                remaining,
+            )
+        )
+        if attempt is not None:
+            remaining = max(0, remaining - payload_nodes[-1]["log_bytes"])
+
+    payload_nodes.sort(key=lambda row: _sort_key(row, position))
+    return {
+        "run_id": run.id,
+        "dag_id": run.dag_id,
+        "dag_name": dag.name if dag is not None else "",
+        "status": run.status.value,
+        "version": version.version if version is not None else None,
+        "created_at": _iso(run.created_at),
+        "started_at": _iso(run.started_at),
+        "finished_at": _iso(run.finished_at),
+        "updated_at": _iso(datetime.now(timezone.utc)),
+        "nodes": payload_nodes,
+    }
+
+
+def _latest_attempts(session: Session, run_id: int) -> dict[str, Attempt]:
+    rows = session.scalars(
+        select(Attempt).where(
+            Attempt.run_id == run_id,
+            Attempt.read_only.is_(False),
+            Attempt.node_id.is_not(None),
+        )
+    ).all()
+    latest: dict[str, Attempt] = {}
+    for row in rows:
+        node_id = row.node_id
+        if node_id is None:
+            continue
+        current = latest.get(node_id)
+        if current is None or (row.attempt_number, row.retry_index, row.id) > (
+            current.attempt_number,
+            current.retry_index,
+            current.id,
+        ):
+            latest[node_id] = row
+    return latest
+
+
+def _segment(
+    run: Run,
+    node_id: str,
+    node: dict,
+    attempt: Attempt | None,
+    remaining: int,
+) -> dict:
+    label = node.get("display_name") or node.get("label") or node_id
+    operator = node.get("operator")
+    base = {
+        "node_id": node_id,
+        "label": label if isinstance(label, str) else node_id,
+        "operator_type": operator if isinstance(operator, str) else None,
+        "attempt_id": None,
+        "attempt_number": None,
+        "retry_index": None,
+        "status": "pending",
+        "started_at": None,
+        "finished_at": None,
+        "duration_ms": None,
+        "error": None,
+        "log": "",
+        "log_truncated": False,
+        "log_omitted": False,
+        "log_bytes": 0,
+        "failure_cause": None,
+    }
+    if attempt is None:
+        return base
+
+    path = attempt_log_file(run.dag_id, run.id, attempt.id)
+    started_at, finished_at = log_time_bounds(path)
+    limit = min(NODE_LOG_MAX_BYTES, remaining)
+    omitted = limit <= 0
+    if omitted:
+        content, truncated = "", False
+    else:
+        content, truncated, _size = read_log_tail(
+            run.dag_id, run.id, attempt.id, limit
+        )
+    failure = log_error_summary(path) if attempt.status.value == "failed" else None
+    base.update(
+        {
+            "attempt_id": attempt.id,
+            "attempt_number": attempt.attempt_number,
+            "retry_index": attempt.retry_index,
+            "status": attempt.status.value,
+            "started_at": started_at,
+            "finished_at": finished_at,
+            "duration_ms": _duration_ms(started_at, finished_at),
+            "error": failure or attempt.failure_cause,
+            "log": content,
+            "log_truncated": truncated,
+            "log_omitted": omitted,
+            "log_bytes": len(content.encode("utf-8")),
+            "failure_cause": attempt.failure_cause,
+        }
+    )
+    return base
+
+
+def _sort_key(row: dict, position: dict[str, int]) -> tuple:
+    """Execution order: start time when known, then the snapshot order.
+
+    A pending or queued node has no start time and sorts after every node that
+    started. Parallel branches keep the snapshot order inside their level.
+    """
+    started = _parse_stamp(row.get("started_at"))
+    index = position.get(str(row["node_id"]), len(position))
+    return (started is None, started or datetime.max.replace(tzinfo=timezone.utc), index)
+
+
+def _duration_ms(started_at: str | None, finished_at: str | None) -> int | None:
+    start = _parse_stamp(started_at)
+    end = _parse_stamp(finished_at)
+    if start is None or end is None:
+        return None
+    seconds = (end - start).total_seconds()
+    return max(0, int(round(seconds * 1000)))
+
+
+def _parse_stamp(value: str | None) -> datetime | None:
+    if not isinstance(value, str) or value == "":
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _iso(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.isoformat()
