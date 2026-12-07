@@ -150,17 +150,19 @@ def me(request: Request, session: Session = Depends(get_db)) -> dict:
 
         visible = visible_dag_ids(session, actor)
         if visible:
-            dags = []
             # A wide folder grant can exceed PostgreSQL's 65,535 bind
-            # parameters, so ask for the ids in bounded chunks.
+            # parameters, so load and evaluate one chunk at a time and stop as
+            # soon as a clearable task proves the answer.
             for batch in chunks(sorted(visible)):
-                dags.extend(
-                    session.scalars(select(Dag).where(Dag.id.in_(batch))).all()
-                )
-            permissions = task_permissions_many(session, actor, dags)
-            can_clear_any = any(
-                "task.clear" in granted for granted in permissions.values()
-            )
+                dags = session.scalars(
+                    select(Dag).where(Dag.id.in_(batch))
+                ).all()
+                permissions = task_permissions_many(session, actor, dags)
+                if any(
+                    "task.clear" in granted for granted in permissions.values()
+                ):
+                    can_clear_any = True
+                    break
     return {
         "username": actor.username,
         "role": actor.role,

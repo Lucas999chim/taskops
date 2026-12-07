@@ -260,26 +260,29 @@ def task_permissions_many(
     cache = roles_by_id(session)
     dag_ids = [dag.id for dag in tasks]
     folder_ids = sorted({dag.folder_id for dag in tasks if dag.folder_id is not None})
-    task_rows = list(
-        session.scalars(
-            select(TaskAcl).where(
-                TaskAcl.dag_id.in_(dag_ids),
-                or_(*_subject_conditions(TaskAcl, actor.username, team_ids)),
-            )
-        ).all()
-    )
-    folder_rows = (
-        list(
+    # PostgreSQL rejects a query with more than 65,535 bind parameters. A wide
+    # folder grant can hand this function every visible task at once, so both
+    # IN lists are queried in bounded chunks.
+    task_rows = []
+    for batch in chunks(dag_ids):
+        task_rows.extend(
+            session.scalars(
+                select(TaskAcl).where(
+                    TaskAcl.dag_id.in_(batch),
+                    or_(*_subject_conditions(TaskAcl, actor.username, team_ids)),
+                )
+            ).all()
+        )
+    folder_rows = []
+    for batch in chunks(folder_ids):
+        folder_rows.extend(
             session.scalars(
                 select(FolderAcl).where(
-                    FolderAcl.folder_id.in_(folder_ids),
+                    FolderAcl.folder_id.in_(batch),
                     or_(*_subject_conditions(FolderAcl, actor.username, team_ids)),
                 )
             ).all()
         )
-        if folder_ids
-        else []
-    )
     task_entries: dict[int, list] = {}
     for entry in task_rows:
         task_entries.setdefault(entry.dag_id, []).append(entry)

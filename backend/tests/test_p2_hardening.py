@@ -4,20 +4,21 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import insert, select
 
 from app.config import Settings, get_settings
 from app.database import get_session_factory
 from app.models.attempt import Attempt
 from app.models.audit import Audit
 from app.models.connection_slot import SLOT_HELD, ConnectionSlot
+from app.models.dag import Dag
 from app.models.run import Run, RunStatus
 from app.models.dag_version import DagVersion
 from app.services import node_executor
 from app.services.connection_gate import sweep_dead_slots
 from app.services.ldap_auth import LdapDirectory
 from app.services.lifecycle import utcnow
-from tests.rbac_helpers import create_local_user, login, publish_task
+from tests.rbac_helpers import create_local_user, login, publish_task, role_id
 
 
 def _definition(command: str = "true") -> dict:
@@ -161,10 +162,11 @@ def test_ldap_username_is_escaped_as_one_dn_value(client, monkeypatch):
     class FakeConnection:
         def __init__(self, _server, user="", **_kwargs):
             captured["user"] = user
+            self.entries = []
 
         def search(self, _dn, search_filter, **_kwargs):
             captured["filter"] = search_filter
-            return False
+            return True
 
         def unbind(self):
             return None
@@ -180,7 +182,31 @@ def test_ldap_username_is_escaped_as_one_dn_value(client, monkeypatch):
         username = "evil,uid=admin"
         assert LdapDirectory().authenticate(username, "password") == []
         assert captured["user"] == "uid=evil\\,uid\\=admin,dc=example,dc=com"
-        assert captured["filter"] == "(memberOf\\29\\28uid=\\2a\\29=*)"
+        assert captured["filter"] == "(objectClass=*)"
+    finally:
+        get_settings.cache_clear()
+
+
+def test_ldap_user_without_group_attribute_returns_no_groups(client, monkeypatch):
+    import ldap3
+
+    class FakeConnection:
+        def __init__(self, _server, **_kwargs):
+            self.entries = []
+
+        def search(self, *_args, **_kwargs):
+            return True
+
+        def unbind(self):
+            return None
+
+    monkeypatch.setattr(ldap3, "Server", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(ldap3, "Connection", FakeConnection)
+    monkeypatch.setenv("LDAP_URL", "ldap://directory.example")
+    monkeypatch.setenv("LDAP_BASE_DN", "dc=example,dc=com")
+    get_settings.cache_clear()
+    try:
+        assert LdapDirectory().authenticate("no-groups", "password") == []
     finally:
         get_settings.cache_clear()
 
@@ -365,6 +391,47 @@ def _version_id(session, dag_id: int) -> int:
             .order_by(DagVersion.version.desc())
         )
     )
+
+
+def test_auth_me_chunks_sixty_six_thousand_real_dags(client):
+    folder = client.post("/folders", json={"name": "wide-real-dags"})
+    assert folder.status_code == 201, folder.text
+    folder_id = folder.json()["id"]
+    total = 66_000
+    with get_session_factory()() as session:
+        session.execute(
+            insert(Dag),
+            [
+                {
+                    "name": f"wide-real-{index:05d}",
+                    "folder_id": folder_id,
+                    "concurrency": 1,
+                }
+                for index in range(total)
+            ],
+        )
+        session.commit()
+
+    create_local_user(client, "wide-real-viewer")
+    headers = login(client, "wide-real-viewer")
+    granted = client.put(
+        f"/folders/{folder_id}/acls",
+        json={
+            "entries": [
+                {
+                    "subject_type": "user",
+                    "subject_id": "wide-real-viewer",
+                    "role_id": role_id(client, "Viewer"),
+                    "effect": "allow",
+                }
+            ]
+        },
+    )
+    assert granted.status_code == 200, granted.text
+
+    response = client.get("/auth/me", headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["can_clear_any"] is False
 
 
 def test_deployment_examples_bind_loopback_and_allow_ten_megabyte_uploads():

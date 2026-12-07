@@ -23,7 +23,6 @@ class LdapDirectory:
             return None
         import ldap3
         from ldap3.core.exceptions import LDAPException
-        from ldap3.utils.conv import escape_filter_chars
         from ldap3.utils.dn import escape_rdn
 
         template = settings.ldap_user_dn_template or "uid={username},{base}"
@@ -34,7 +33,6 @@ class LdapDirectory:
             base=settings.ldap_base_dn,
         )
         attribute = settings.ldap_group_attribute or "memberOf"
-        group_filter = f"({escape_filter_chars(attribute)}=*)"
         try:
             server = ldap3.Server(settings.ldap_url, get_info=ldap3.NONE)
             connection = ldap3.Connection(
@@ -48,7 +46,12 @@ class LdapDirectory:
             return None
         groups: list[str] = []
         try:
-            if connection.search(user_dn, group_filter, attributes=[attribute]):
+            # The entry lookup asks for the user object, not for the optional
+            # group attribute. An account without memberOf must authenticate
+            # with no groups, not fail on an empty entries list.
+            if connection.search(user_dn, "(objectClass=*)", attributes=[attribute]):
+                if not connection.entries:
+                    return []
                 entry = connection.entries[0]
                 values = entry[attribute].values if attribute in entry else []
                 groups = [str(value) for value in values]
