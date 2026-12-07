@@ -4,7 +4,7 @@
 
 JDBC 任務編排平台的骨架。它包含一個 FastAPI 程序、一個獨立的 worker 程序，以及一個 Next.js 外殼。
 
-Worker 會執行 `bash`、`sql_execute`、`ssh`、`python`、`timedelta` 與 `branch`。登入方式為一個本地緊急 admin，加上 LDAP 群組映射。
+Worker 會執行 `bash`、`python`、`python_branch`、`sql_execute`、`sql_export`、`http`、`sftp`、`sftp_sensor`、`send_email`、`ssh`、`timedelta` 與 `branch`。登入方式為一個本地緊急 admin，加上 LDAP 群組映射。
 
 資料庫為 PostgreSQL 16。不使用 Celery。
 
@@ -143,7 +143,7 @@ python -m app.worker
 
 預設 poll 間隔為 2 秒（`WORKER_POLL_INTERVAL_SECONDS`），即架構鎖定範圍 1–2 秒內的具體值。迴圈出錯時仍會等待 `WORKER_RETRY_SECONDS`（預設 5）。Heartbeat 刷新維持 5 秒，短於 60 秒的 stale timeout。
 
-每次 poll 最多認領一個 `queued` run，並將該 run 及其現有的 attempts 轉為 `running`。然後依拓撲順序執行 `bash`、`sql_execute`、`ssh`、`python`、`timedelta` 與 `branch` attempts，最後將 run 標為 `success` 或 `failed`。分支 node 只會執行與其比較結果對應、標記為 `true` 或 `false` 的出邊。失敗時會寫入 log 並重試。使用 Ctrl+C 停止。
+每次 poll 最多認領一個 `queued` run，並將該 run 及其現有的 attempts 轉為 `running`。然後依拓撲順序執行 `bash`、`python`、`python_branch`、`sql_execute`、`sql_export`、`http`、`sftp`、`sftp_sensor`、`send_email`、`ssh`、`timedelta` 與 `branch` attempts，最後將 run 標為 `success` 或 `failed`。分支 node 只會執行與其比較結果對應、標記為 `true` 或 `false` 的出邊。失敗時會寫入 log 並重試。使用 Ctrl+C 停止。
 
 此認領機制為 worker 的 job-claim 鎖，不是 API 的 `concurrency` 鎖：worker 不會回傳 409，也不會寫入 `trigger_rejected`。認領會儲存 `worker_id` 與 `heartbeat_at`。run 執行期間，worker 會刷新 `heartbeat_at`。API 啟動時及每次 poll，heartbeat 缺失或早於 `WORKER_STALE_TIMEOUT_SECONDS` 的 `running` run 會被標為 `failed`，`cause=stale_heartbeat`。沒有自動 requeue：已經成功的 node 不會再次執行。`WORKER_STALE_REQUEUE` 會被忽略；仍然設定該變數的舊 `.env` 照樣載入。請使用 Clear 選擇要重試的 node。佇列保留在 PostgreSQL。沒有 Celery，也沒有 Redis。
 
@@ -348,7 +348,9 @@ curl -s -X POST http://127.0.0.1:8765/runs/1/clear \
 
 `sql_execute` 可以開啟 MySQL、PostgreSQL 或 Oracle。對可選 Compose 伺服器的真實 MySQL 或 PostgreSQL `SELECT 1` 說明於 [Live MySQL and PostgreSQL](#live-mysql-and-postgresql)。CI 會從 `docker-compose.live-sql.yml` 啟動這些伺服器，並以 `LIVE_SQL=1` 執行 pytest。Oracle 不在該 smoke 的範圍。Data source 的 `driver` 選擇客戶端：MySQL（PyMySQL）、PostgreSQL（psycopg）、Oracle（python-oracledb，thin mode）。空的 driver 會由 JDBC subprotocol 推斷。URL subprotocol 必須與所選 driver 相符。PostgreSQL 接受 `jdbc:postgres:`。範例：`jdbc:mysql://host:3306/database`、`jdbc:postgresql://host:5432/database`、`jdbc:oracle:thin:@//host:1521/service` 與 `jdbc:oracle:thin:@host:1521:ORCL`。不支援的 driver 或 subprotocol 會令該 attempt 與連線測試以清晰的英文錯誤失敗。儲存 driver 時，不相符會回傳 HTTP 422。`POST /data-sources` 會拒絕不是 `jdbc:<subprotocol>:<subname>` 的 URL。`POST /data-sources/{id}/test` 與 `POST /hosts/{id}/test` 會為 developer 與 admin 檢查連線。正文為 `{"ok": true}` 或 `{"ok": false, "error": "..."}`，不包含密碼或私鑰。`DELETE /data-sources/{id}` 與 `DELETE /hosts/{id}` 會在沒有非歸檔任務版本再指名該連線時移除它。版本透過任何算子（包括巢狀欄位）上任何 `data_source` config 欄位指名 data source，並透過任何 `host` config 欄位指名 host。未發佈的 debug snapshot 不算歸檔，因此仍然阻止刪除。已歸檔版本不會。若仍有版本指名該連線，回應為 HTTP 409，`detail.tasks` 會列出每個引用任務的 `id` 與 `name`。該 row 保留。
 
-`python` 的 config 為 `{"code": "print(1)"}`。該原始碼即為完整程式。`path`、`file`、`script`、`script_path` 與 `filename` 會被拒絕。Worker 會開啟一個獨立隔離的直譯器（`python -I`），將原始碼寫入其 stdin。可選的 `env`、`timeout_seconds` 與 `keep_working_directory` 與 bash 相同。Cancel 會終止 process group。
+`python` 的 config 預設為 inline：`{"mode": "inline", "code": "print(1)"}`。若要改為執行已掛載的腳本，請設定 `{"mode": "file", "script": "etl/daily_sync.py", "args": ["--date", "{{ var.run_date }}"]}`。腳本路徑必須相對於 `PYTHON_SCRIPTS_DIR`（預設為 `/scripts`）；絕對路徑、`..`、非 `.py` 檔案、不存在的檔案，以及解析後位於根目錄之外的符號連結，都會在直譯器啟動前被拒絕。Docker stack 會將 `PYTHON_SCRIPTS_HOST_DIR`（預設為 `./python-scripts`）以唯讀方式掛載至該處。Inline 原始碼會在獨立隔離的直譯器（`python -I`）中由 stdin 執行；腳本則以獨立程序執行，且其所在目錄會加入匯入路徑。兩者都會接收直接上游的 XCom JSON 作為 `TASKOPS_XCOM_JSON`，以及直接下游 id 作為 `TASKOPS_DOWNSTREAM_IDS`。可選的 `env`、`timeout_seconds` 與 `keep_working_directory` 與 bash 相同。Cancel 會終止 process group。
+
+`python_branch` 是一個可執行的 Python 節點，會選擇直接下游節點，而不是跟隨 `true`／`false` 標籤。它接受與 `python` 相同的 `mode`、`script`、`args`、`env`、`timeout_seconds` 與 `keep_working_directory` 欄位。其程式碼會輸出一個 `BRANCH` 標記：`BRANCH "load_users"` 選擇一個子節點，`BRANCH ["load_a", "load_b"]` 選擇多個子節點並行執行，`BRANCH []` 則略過所有子節點。每個 id 都必須是直接下游節點；未知或非直接的 id、無效 JSON，或缺少標記，都會使該節點失敗。決策會儲存在 attempt 的 `selected_nodes`；未被選取的下游節點會轉為 `cancelled`，而正常的 `XCOM` 行仍會將值發佈給被選取的子節點。
 
 `ssh` 的 config 為 `{"host": "edge", "command": "echo hi"}`。`host` 為 `POST /hosts` 的 host 名稱或 id。密碼與私鑰在儲存之前會以 `CREDENTIAL_KEY` 加密。API 永遠不會回傳它們。只有後端會解密，而且僅在啟動 ssh 時。兩者皆儲存時，會使用私鑰。ssh 算子不會讀取 host row 或明文。可選的 `timeout_seconds` 適用。Cancel 會終止 ssh process group。
 

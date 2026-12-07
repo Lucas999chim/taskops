@@ -15,7 +15,7 @@ jobs:
       - run: test -x /usr/sbin/sshd
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - working-directory: backend
         run: pip install -r requirements.txt
       - run: docker compose -f docker-compose.live-sql.yml up -d --wait

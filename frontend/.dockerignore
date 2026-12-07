@@ -1,6 +1,14 @@
 node_modules
 .next
 out
+test-results
+playwright-report
+playwright/.cache
+e2e
+coverage
 .env
-.env.local
-npm-debug.log
+.env.*
+npm-debug.log*
+.DS_Store
+.git
+.gitignore

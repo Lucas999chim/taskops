@@ -2,7 +2,7 @@
 
 [English](release-checklist.md) | **繁體中文**
 
-倉：https://github.com/Lucas999chim/taskops · `main` · PRIVATE  
+倉：https://github.com/Lucas999chim/taskops · `main` · public
 口徑（Lucas 已拍板）：角色名 `developer`；Clear **僅**在非 `running`/`queued` 時可清；彈窗**默認級聯下游但可選**；確認文案「I understand there is no automatic rollback, and I confirm.」。倉內若仍寫「僅 running 拒絕」屬待改註釋/實現，用例以本拍板爲準。  
 標記：`✅ 今日可跑`｜`🚧 業務接線後接着跑（步驟已寫好）`  
 新增行爲（concurrency、未發佈 / dry-run、歸檔、連接刪除、Cancel）的界面和接口文案默認英文；本腳手架其餘中文步驟不改。
