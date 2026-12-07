@@ -25,12 +25,11 @@ import { parseDefinition } from "@/lib/dagDefinition";
 import { downstreamInOrder } from "@/lib/retryPlan";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
 import { canMutateRun } from "@/lib/session";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   Alert,
   App,
-  Breadcrumb,
   Button,
   Checkbox,
   Descriptions,
@@ -117,12 +116,17 @@ export function RunDetailView({
   const { message, modal } = App.useApp();
   const { me } = useSession();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [run, setRun] = useState<RunBody | null>(null);
   const [forbidden, setForbidden] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [consoleOpen, setConsoleOpen] = useState(initialNode !== null);
+  const [consoleOpen, setConsoleOpen] = useState(
+    initialNode !== null || searchParams.get("console") !== null,
+  );
   const [consoleHeight, setConsoleHeight] = useState(CONSOLE_DEFAULT_HEIGHT);
-  const [consoleTab, setConsoleTab] = useState<ConsoleTab>("logs");
+  const [consoleTab, setConsoleTab] = useState<ConsoleTab>(() =>
+    searchParams.get("console") === "xcom" ? "xcom" : "logs",
+  );
   const [logAttemptId, setLogAttemptId] = useState<number | null>(initialAttempt);
   const [logText, setLogText] = useState("");
   const [logOffset, setLogOffset] = useState(0);
@@ -285,9 +289,7 @@ export function RunDetailView({
   }, [logAttemptId, runId]);
 
   function openLog(context: AttemptContext) {
-    if (!consoleOpen) setFitToken((value) => value + 1);
-    setConsoleOpen(true);
-    setConsoleTab("logs");
+    switchConsoleTab("logs");
     setLogNodeId(context.nodeId);
     setLogAttemptId(context.attemptId);
     setLogText("");
@@ -490,19 +492,15 @@ export function RunDetailView({
   function switchConsoleTab(tab: ConsoleTab) {
     setConsoleTab(tab);
     setConsoleOpen(true);
+    const params = new URLSearchParams(window.location.search);
+    params.set("console", tab);
+    router.replace(`/runs/${runId}?${params.toString()}`, { scroll: false });
   }
 
   if (forbidden) return <Forbidden />;
 
   return (
     <div className="run-detail-page">
-      <Breadcrumb
-        style={{ marginBottom: 8 }}
-        items={[
-          { title: <Link href="/runs">Runs</Link> },
-          { title: `Run ${runId}` },
-        ]}
-      />
       <PageHeader
         title={`Run ${runId}`}
         description={

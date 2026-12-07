@@ -48,6 +48,7 @@ export function AuditView() {
   const [actorFilter, setActorFilter] = useState("");
   const [actionFilter, setActionFilter] = useState("");
   const [keyword, setKeyword] = useState("");
+  const [appliedKeyword, setAppliedKeyword] = useState("");
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
   const [copied, setCopied] = useState<number | null>(null);
   const requestSeq = useRef(0);
@@ -58,7 +59,12 @@ export function AuditView() {
     setLoading(true);
     setError(null);
     try {
-      const response = await apiFetch(pagePath("/audits", page));
+      const params = new URLSearchParams();
+      if (actorFilter) params.set("actor", actorFilter);
+      if (actionFilter) params.set("action", actionFilter);
+      if (appliedKeyword.trim()) params.set("q", appliedKeyword.trim());
+      const query = params.toString();
+      const response = await apiFetch(pagePath(`/audits${query ? `?${query}` : ""}`, page));
       const body: unknown = await response.json().catch(() => null);
       if (seq !== requestSeq.current) return;
       if (!response.ok) {
@@ -89,7 +95,7 @@ export function AuditView() {
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
-  }, [page]);
+  }, [actionFilter, actorFilter, appliedKeyword, page]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -98,33 +104,28 @@ export function AuditView() {
     return () => window.clearTimeout(timer);
   }, [load]);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setPage(1);
+      setAppliedKeyword(keyword);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [keyword]);
+
   const actors = useMemo(
-    () => Array.from(new Set(rows.map((row) => row.actor))).sort((left, right) => left.localeCompare(right)),
-    [rows],
+    () =>
+      Array.from(new Set([...rows.map((row) => row.actor), actorFilter].filter(Boolean))).sort(
+        (left, right) => left.localeCompare(right),
+      ),
+    [actorFilter, rows],
   );
   const actions = useMemo(
-    () => Array.from(new Set(rows.map((row) => row.action))).sort((left, right) => left.localeCompare(right)),
-    [rows],
+    () =>
+      Array.from(new Set([...rows.map((row) => row.action), actionFilter].filter(Boolean))).sort(
+        (left, right) => left.localeCompare(right),
+      ),
+    [actionFilter, rows],
   );
-
-  const filtered = useMemo(() => {
-    const needle = keyword.trim().toLowerCase();
-    return rows.filter((row) => {
-      if (actorFilter && row.actor !== actorFilter) return false;
-      if (actionFilter && row.action !== actionFilter) return false;
-      if (!needle) return true;
-      const haystack = [
-        row.actor,
-        row.action,
-        row.resource_type,
-        row.resource_id ?? "",
-        formatDetail(row.detail),
-      ]
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(needle);
-    });
-  }, [actionFilter, actorFilter, keyword, rows]);
 
   const filtersActive = Boolean(actorFilter || actionFilter || keyword.trim());
 
@@ -288,7 +289,10 @@ export function AuditView() {
           <Select
             aria-label="Filter by actor"
             value={actorFilter}
-            onChange={(value) => setActorFilter(String(value ?? ""))}
+            onChange={(value) => {
+              setActorFilter(String(value ?? ""));
+              setPage(1);
+            }}
             options={[{ value: "", label: "All actors" }, ...actors.map((actor) => ({ value: actor, label: actor }))]}
           />
         </label>
@@ -297,7 +301,10 @@ export function AuditView() {
           <Select
             aria-label="Filter by action"
             value={actionFilter}
-            onChange={(value) => setActionFilter(String(value ?? ""))}
+            onChange={(value) => {
+              setActionFilter(String(value ?? ""));
+              setPage(1);
+            }}
             options={[
               { value: "", label: "All actions" },
               ...actions.map((action) => ({ value: action, label: actionLabel(action) })),
@@ -328,7 +335,7 @@ export function AuditView() {
           Clear filters
         </Button>
         <span className="w-full text-xs text-fg-muted">
-          Filters apply to the loaded page. {filtered.length} of {rows.length} rows shown; {total} total in this role&apos;s audit scope.
+          {total} matching {isAdmin ? "audit entries" : "entries you wrote"}; filters and totals come from the server.
         </span>
       </div>
 
@@ -352,7 +359,7 @@ export function AuditView() {
           size="middle"
           rowKey="id"
           columns={columns}
-          dataSource={filtered}
+          dataSource={rows}
           loading={loading}
           pagination={false}
           locale={{

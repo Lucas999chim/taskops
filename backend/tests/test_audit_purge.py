@@ -127,3 +127,49 @@ def test_non_admin_cannot_delete_or_purge_audits(client):
     assert "old" in still
     assert "new" in still
     assert "audit_purged" not in still
+
+
+def test_audit_filters_and_totals_are_server_side(client):
+    with get_session_factory()() as session:
+        for index in range(12):
+            session.add(
+                Audit(
+                    actor="filter-actor" if index % 2 == 0 else "other-actor",
+                    action="filter-action",
+                    resource_type="run",
+                    resource_id=str(index),
+                    detail={"needle": f"value-{index}"} if index == 0 else {},
+                    created_at=datetime(2025, 1, 1, 0, 0, index),
+                )
+            )
+        session.commit()
+
+    filtered = client.get(
+        "/audits",
+        params={
+            "actor": "filter-actor",
+            "action": "filter-action",
+            "q": "value-0",
+        },
+    )
+    assert filtered.status_code == 200, filtered.text
+    body = filtered.json()
+    assert body["total"] == 1
+    assert [row["actor"] for row in body["items"]] == ["filter-actor"]
+
+    first = client.get(
+        "/audits",
+        params={"actor": "filter-actor", "limit": 5, "offset": 0},
+    )
+    second = client.get(
+        "/audits",
+        params={"actor": "filter-actor", "limit": 5, "offset": 5},
+    )
+    assert first.status_code == 200 and second.status_code == 200
+    assert first.json()["total"] == 6
+    assert second.json()["total"] == 6
+    assert len(first.json()["items"]) == 5
+    assert len(second.json()["items"]) == 1
+    assert {
+        row["id"] for row in first.json()["items"]
+    }.isdisjoint({row["id"] for row in second.json()["items"]})

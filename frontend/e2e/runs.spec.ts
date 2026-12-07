@@ -72,7 +72,7 @@ test("Runs → Node Runs filters, selects all, previews, and clears a batch", as
   );
 
   // Structured filters are applied server-side.
-  await page.getByLabel("Task filter").selectOption(String(dagId));
+  await page.getByRole("tabpanel", { name: "Node Runs" }).getByLabel("Task filter").selectOption(String(dagId));
   const rowChecks = page.getByRole("checkbox", { name: /^Select node / });
   const extractRow = page.getByRole("checkbox", {
     name: `Select node Extract in run ${runId}`,
@@ -104,7 +104,7 @@ test("Runs → Node Runs filters, selects all, previews, and clears a batch", as
   await expect(extractRow).toHaveCount(0);
   await page.getByRole("button", { name: "Reset" }).click();
   await expect(rowChecks.first()).toBeVisible();
-  await page.getByLabel("Task filter").selectOption(String(dagId));
+  await page.getByRole("tabpanel", { name: "Node Runs" }).getByLabel("Task filter").selectOption(String(dagId));
   await expect(extractRow).toBeVisible();
   await expect(rowChecks).toHaveCount(3);
 
@@ -144,8 +144,8 @@ test("Runs → Node Runs filters, selects all, previews, and clears a batch", as
   // The Task Runs tab keeps the same page title and its own structured bar.
   await page.getByRole("tab", { name: "Task Runs" }).click();
   await expect(page).toHaveURL(/\/runs$/);
-  await expect(page.getByLabel("Task filter")).toBeVisible();
-  await expect(page.getByLabel("Status filter")).toBeVisible();
+  await expect(page.getByRole("tabpanel", { name: "Task Runs" }).getByLabel("Task filter")).toBeVisible();
+  await expect(page.getByRole("tabpanel", { name: "Task Runs" }).getByLabel("Status filter")).toBeVisible();
 });
 
 test("Task Runs shows exact Macau timestamps, node progress, and a queue delay badge", async ({
@@ -228,7 +228,7 @@ test("Task Runs shows exact Macau timestamps, node progress, and a queue delay b
   await page.reload();
   const delayed = page.getByRole("row").filter({ hasText: "+42s" });
   await expect(delayed).toBeVisible();
-  await expect(delayed).toContainText("Scheduled");
+  await expect(delayed).toContainText("Schedule");
   await expect(
     delayed.getByRole("cell").nth(5).getByText(/^\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/),
   ).toBeVisible();
@@ -296,7 +296,7 @@ test("Node Runs shows failure error summaries with terminal timestamps", async (
   expect(failedNode?.error_summary).toBeTruthy();
 
   await page.goto("/runs?tab=node-runs");
-  await page.getByLabel("Task filter").selectOption(String(dagId));
+  await page.getByRole("tabpanel", { name: "Node Runs" }).getByLabel("Task filter").selectOption(String(dagId));
   const failedRow = page.getByRole("row").filter({
     has: page.getByRole("checkbox", {
       name: `Select node Fail loudly in run ${runId}`,

@@ -70,6 +70,19 @@ export function defaultNodeRunFilters(): NodeRunFilters {
   return { ...defaultRunFilters(), node: "", operator: "" };
 }
 
+export function nodeFiltersFromParams(params: {
+  get(key: string): string | null;
+}): NodeRunFilters {
+  const filters: NodeRunFilters = { ...filtersFromParams(params), node: "", operator: "" };
+  const node = params.get("node");
+  if (node) filters.node = node;
+  const operator = params.get("operator");
+  if (operator && OPERATOR_OPTIONS.some((option) => option.value === operator)) {
+    filters.operator = operator;
+  }
+  return filters;
+}
+
 export function activeRunFilterCount(filters: RunFilters): number {
   let count = 0;
   if (filters.kind !== "formal") count += 1;

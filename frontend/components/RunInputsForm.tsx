@@ -27,17 +27,48 @@ export function RunInputsForm({
 }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 12 }}>
-      <Button onClick={() => onChange(defaultsOf(fields, values))}>Use task defaults</Button>
+      <div style={{ display: "flex", justifyContent: "flex-end" }}>
+        <Button onClick={() => onChange(defaultsOf(fields, {}))}>Reset</Button>
+      </div>
       {errors[""] ? <Typography.Text type="danger">{errors[""]}</Typography.Text> : null}
-      {fields.map((field) => (
-        <label key={field.name} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>{field.name}</span>
-          {valueControl(field, values[field.name], (value) => onChange({ ...values, [field.name]: value }))}
-          {errors[field.name] ? (
-            <Typography.Text type="danger">{errors[field.name]}</Typography.Text>
-          ) : null}
-        </label>
-      ))}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+          gap: 12,
+        }}
+      >
+        {fields.map((field) => {
+          const control = valueControl(field, values[field.name], (value) =>
+            onChange({ ...values, [field.name]: value }),
+          );
+          const fullWidth = field.type === "file" || field.type === "string[]" || field.type === "number[]";
+          const body = (
+            <>
+              <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>{field.name}</span>
+              {control}
+              {errors[field.name] ? (
+                <Typography.Text type="danger">{errors[field.name]}</Typography.Text>
+              ) : null}
+            </>
+          );
+          const style = {
+            display: "flex",
+            flexDirection: "column" as const,
+            gap: 4,
+            gridColumn: fullWidth ? "1 / -1" : undefined,
+          };
+          return field.type === "file" ? (
+            <div key={field.name} style={style}>
+              {body}
+            </div>
+          ) : (
+            <label key={field.name} style={style}>
+              {body}
+            </label>
+          );
+        })}
+      </div>
     </div>
   );
 }

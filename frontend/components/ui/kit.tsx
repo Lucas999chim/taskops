@@ -382,6 +382,7 @@ export function Select<T extends string | number = string>({
   className,
   style,
   id,
+  showSearch,
   "aria-label": ariaLabel,
 }: SelectProps<T>) {
   const multi = mode === "multiple" || mode === "tags";
@@ -390,7 +391,26 @@ export function Select<T extends string | number = string>({
     return defaultValue === undefined || defaultValue === null ? [] : [defaultValue];
   });
   if (!multi) {
-    const current = Array.isArray(value) ? value[0] : value;
+    const raw = Array.isArray(value) ? value[0] : value;
+    const fallback = Array.isArray(defaultValue) ? defaultValue[0] : defaultValue;
+    const firstValue = options.find((option) => String(option.value) !== "")?.value;
+    const current = raw ?? fallback ?? firstValue;
+    if (showSearch) {
+      return (
+        <SearchSelect
+          id={id}
+          ariaLabel={ariaLabel}
+          className={className}
+          style={style}
+          value={current}
+          options={options}
+          placeholder={placeholder}
+          disabled={disabled}
+          allowClear={allowClear}
+          onChange={(next) => (onChange as ((value: T | undefined) => void) | undefined)?.(next)}
+        />
+      );
+    }
     return (
       <div className="relative">
         <select
@@ -412,9 +432,11 @@ export function Select<T extends string | number = string>({
             (onChange as ((value: T) => void) | undefined)?.(next);
           }}
         >
-          {options.some((option) => String(option.value) === "") ? null : (
+          {options.some((option) => String(option.value) === "") ? null : allowClear ||
+            current === undefined ||
+            current === null ? (
             <option value="">{placeholder ?? "Select"}</option>
-          )}
+          ) : null}
           {options.map((option) => (
             <option key={String(option.value)} value={String(option.value)} disabled={option.disabled}>
               {typeof option.label === "string" ? option.label : String(option.value)}
@@ -445,6 +467,143 @@ export function Select<T extends string | number = string>({
       onChange={update}
       allowClear={allowClear}
     />
+  );
+}
+
+function SearchSelect<T extends string | number>({
+  id,
+  ariaLabel,
+  className,
+  style,
+  value,
+  options,
+  placeholder,
+  disabled,
+  allowClear,
+  onChange,
+}: {
+  id?: string;
+  ariaLabel?: string;
+  className?: string;
+  style?: CSSProperties;
+  value: T | undefined;
+  options: ReadonlyArray<SelectOption<T>>;
+  placeholder?: string;
+  disabled?: boolean;
+  allowClear?: boolean;
+  onChange: (value: T | undefined) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState("");
+  const containerRef = useRef<HTMLDivElement>(null);
+  const selected = options.find((option) => String(option.value) === String(value));
+  const needle = draft.trim().toLowerCase();
+  const visible = options.filter((option) => {
+    if (String(option.value) === "") return false;
+    if (!needle) return true;
+    return `${String(option.value)} ${typeof option.label === "string" ? option.label : ""}`
+      .toLowerCase()
+      .includes(needle);
+  });
+
+  useEffect(() => {
+    function onDown(event: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setOpen(false);
+        setDraft("");
+      }
+    }
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, []);
+
+  function choose(next: T | undefined) {
+    onChange(next);
+    setOpen(false);
+    setDraft("");
+  }
+
+  return (
+    <div ref={containerRef} className={cn("relative", className)} style={style}>
+      <div
+        className={cn(
+          fieldClass,
+          "cursor-text items-center gap-2 pr-9",
+          disabled && "cursor-not-allowed opacity-50",
+        )}
+        onClick={() => {
+          if (!disabled) setOpen(true);
+        }}
+      >
+        <input
+          id={id}
+          aria-label={ariaLabel}
+          className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-fg-muted"
+          placeholder={selected ? undefined : placeholder ?? "Select"}
+          value={open ? draft : selected && typeof selected.label === "string" ? selected.label : value !== undefined ? String(value) : ""}
+          disabled={disabled}
+          onFocus={() => setOpen(true)}
+          onChange={(event) => {
+            setOpen(true);
+            setDraft(event.target.value);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              setOpen(false);
+              setDraft("");
+              return;
+            }
+            if (event.key === "Enter" && open && visible.length > 0) {
+              event.preventDefault();
+              choose(visible[0].value);
+            }
+          }}
+        />
+        {allowClear && value !== undefined ? (
+          <button
+            type="button"
+            aria-label="Clear selection"
+            className="text-fg-muted hover:text-foreground"
+            onClick={(event) => {
+              event.stopPropagation();
+              choose(undefined);
+            }}
+          >
+            <X className="size-3.5" />
+          </button>
+        ) : null}
+        <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-fg-muted" />
+      </div>
+      {open && !disabled ? (
+        <div
+          role="listbox"
+          className="absolute z-50 mt-1 max-h-60 w-full overflow-auto rounded-md border border-border bg-surface p-1 shadow-lg"
+        >
+          {visible.length === 0 ? (
+            <div className="px-2 py-1.5 text-xs text-fg-muted">No matches</div>
+          ) : (
+            visible.map((option) => (
+              <button
+                key={String(option.value)}
+                type="button"
+                role="option"
+                aria-selected={String(option.value) === String(value)}
+                disabled={option.disabled}
+                className={cn(
+                  "block w-full truncate rounded px-2 py-1.5 text-left text-sm outline-none",
+                  String(option.value) === String(value)
+                    ? "bg-primary/10 text-foreground"
+                    : "text-fg-secondary hover:bg-surface-2 hover:text-foreground",
+                )}
+                onClick={() => choose(option.value)}
+              >
+                {typeof option.label === "string" ? option.label : String(option.value)}
+              </button>
+            ))
+          )}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

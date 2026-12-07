@@ -9,7 +9,7 @@ import { StatusTag } from "@/components/StatusTag";
 import { Button } from "@/components/ui/kit";
 import { apiFetch } from "@/lib/api";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
-import { formatDurationMs, formatInMacau, kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
+import { formatDurationMs, formatInMacau, readDisplayKind, triggerLabel, type DisplayKind } from "@/lib/runDisplay";
 import { isSessionEnding } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
@@ -159,7 +159,7 @@ export function TaskHistoryPanel({
                       {formatDurationMs(durationMs(run))}
                     </td>
                     <td className="px-3 py-2 text-xs text-fg-muted">
-                      {run.scheduled ? "Scheduled" : kindLabel(run.kind)}
+                      {triggerLabel(run)}
                     </td>
                     <td className="px-4 py-2">
                       <div className="flex items-center justify-end gap-1.5">
