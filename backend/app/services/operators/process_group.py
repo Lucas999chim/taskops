@@ -22,7 +22,7 @@ from typing import Never
 from app.config import get_settings
 from app.services.cancel_watch import CancelWatch, kill_process_group
 from app.services.logs import append_log
-from app.services.operators.identity import operator_env_overrides
+from app.services.operators.identity import operator_env_overrides, operator_identity
 from app.services.operators.log_text import cancelled_message, exited_message, failed_message
 from app.services.operators.types import OperatorOutcome
 
@@ -131,6 +131,11 @@ def rlimit_preexec(budget: Budget) -> Callable[[], None]:
             (resource.RLIMIT_AS, settings.operator_rlimit_as_bytes),
         )
     )
+    # A fork bomb inside one operator must not take the worker down with it.
+    # RLIMIT_NPROC counts every process and thread of the real UID, so it is
+    # only safe for an operator account that is not the worker's own account.
+    if (nproc := _nproc_limit(settings)) > 0:
+        wanted.append((resource.RLIMIT_NPROC, nproc))
     limits = tuple((kind, _below_hard(kind, value)) for kind, value in wanted)
 
     # Runs between fork and exec in a multithreaded worker, so it only calls
@@ -141,6 +146,29 @@ def rlimit_preexec(budget: Budget) -> Callable[[], None]:
         set_parent_death_signal()
 
     return apply
+
+
+def _nproc_limit(settings: object) -> int:
+    """The RLIMIT_NPROC value to apply to one operator child, or 0.
+
+    The limit is per real UID. Applying it to the worker's own account would
+    cap the worker, the API, and every thread of the desktop session that
+    shares that account, not just the operator. It therefore applies by
+    default only when the operator drops to a dedicated account
+    (``OPERATOR_RUN_AS_USER``). An explicit ``OPERATOR_MAX_PROCS`` is always
+    honoured, because whoever sets it chose the number; 0 disables the limit.
+    "Explicit" means pydantic saw the field, so a value in the environment,
+    ``.env``, or a compose file all count.
+    """
+    value = int(getattr(settings, "operator_max_procs", 0))
+    if value <= 0:
+        return 0
+    if "operator_max_procs" in getattr(settings, "model_fields_set", frozenset()):
+        return value
+    identity = operator_identity()
+    if identity is None or identity.uid == os.geteuid():
+        return 0
+    return value
 
 
 def set_parent_death_signal() -> None:

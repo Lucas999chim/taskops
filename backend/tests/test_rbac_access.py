@@ -428,3 +428,52 @@ def test_acl_subject_validation(client, subject):
         },
     )
     assert bad.status_code == 422
+
+
+def test_moving_a_task_requires_task_edit_on_the_target_folder(client):
+    """A folder move rewrites ACL inheritance, so the target folder must be editable."""
+    source = create_folder(client, "Source")
+    target = create_folder(client, "Target")
+    hidden = create_folder(client, "Hidden")
+    task = publish_task(client, "movable-task", folder_id=source)
+    create_local_user(client, "mover")
+    grant_folder_acl(client, source, "mover", "Editor")
+    grant_folder_acl(client, target, "mover", "Editor")
+
+    headers = login(client, "mover")
+    moved = client.patch(
+        f"/dags/{task}", headers=headers, json={"concurrency": 2, "folder_id": target}
+    )
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["folder_id"] == target
+
+    # A folder the caller has no ACL on is refused, and the task stays put.
+    denied = client.patch(
+        f"/dags/{task}", headers=headers, json={"concurrency": 2, "folder_id": hidden}
+    )
+    assert denied.status_code == 403, denied.text
+    assert client.get(f"/dags/{task}", headers=headers).json()["folder_id"] == target
+
+    # A folder that does not exist is still a 404.
+    missing = client.patch(
+        f"/dags/{task}", headers=headers, json={"concurrency": 2, "folder_id": 999_999}
+    )
+    assert missing.status_code == 404, missing.text
+
+    # Only a global admin may move a task out of every folder.
+    ungrouped = client.patch(f"/dags/{task}", headers=headers, json={"concurrency": 2, "folder_id": None})
+    assert ungrouped.status_code == 403, ungrouped.text
+    assert client.patch(
+        f"/dags/{task}", json={"concurrency": 2, "folder_id": None}
+    ).status_code == 200
+
+
+def test_a_task_move_checks_the_task_before_the_folder(client):
+    """Without task.edit the folder is never probed, so its existence cannot leak."""
+    folder = create_folder(client, "Locked")
+    task = publish_task(client, "locked-task")
+    create_local_user(client, "stranger")
+    headers = login(client, "stranger")
+    response = client.patch(f"/dags/{task}", headers=headers, json={"concurrency": 2, "folder_id": folder})
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"] == "forbidden"

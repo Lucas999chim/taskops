@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import pwd
 import resource
 import socket
 import subprocess
@@ -12,7 +14,7 @@ import pytest
 
 from app.config import Settings, get_settings
 from app.services.logs import log_message
-from app.services.operators.process_group import Budget, rlimit_preexec
+from app.services.operators.process_group import Budget, _nproc_limit, rlimit_preexec
 from app.worker import poll_once
 
 _LIMITS = (resource.RLIMIT_AS, resource.RLIMIT_CPU, resource.RLIMIT_FSIZE, resource.RLIMIT_NOFILE)
@@ -396,8 +398,76 @@ def _printed_limits(stdout: str) -> dict[str, tuple[int, int]]:
     return printed
 
 
-def test_a_child_forks_a_helper_when_nproc_env_is_set(monkeypatch):
-    monkeypatch.setenv("OPERATOR_RLIMIT_NPROC", "1")
+_LIMITS_ONLY = """\
+import resource
+
+for name, kind in (
+    ("nproc", resource.RLIMIT_NPROC),
+    ("nofile", resource.RLIMIT_NOFILE),
+    ("fsize", resource.RLIMIT_FSIZE),
+    ("as", resource.RLIMIT_AS),
+    ("cpu", resource.RLIMIT_CPU),
+):
+    soft, hard = resource.getrlimit(kind)
+    print(f"{name} {soft} {hard}")
+"""
+
+
+def _printed_nproc(env: dict[str, str | None], monkeypatch) -> tuple[int, int]:
+    for key, value in env.items():
+        if value is None:
+            monkeypatch.delenv(key, raising=False)
+        else:
+            monkeypatch.setenv(key, value)
+    get_settings.cache_clear()
+    completed = subprocess.run(
+        [sys.executable, "-c", _LIMITS_ONLY],
+        capture_output=True,
+        text=True,
+        preexec_fn=rlimit_preexec(Budget.start(8)),
+    )
+    assert completed.returncode == 0, completed.stderr
+    return _printed_limits(completed.stdout)["nproc"]
+
+
+def test_an_explicit_operator_max_procs_is_applied(monkeypatch):
+    """An explicit cap is honoured even when the operator shares the worker UID."""
+    parent_nproc = resource.getrlimit(resource.RLIMIT_NPROC)
+    printed = _printed_nproc({"OPERATOR_MAX_PROCS": "5000"}, monkeypatch)
+    assert resource.getrlimit(resource.RLIMIT_NPROC) == parent_nproc
+    assert printed == (5000, 5000)
+
+
+def test_operator_max_procs_zero_disables_the_limit(monkeypatch):
+    parent_nproc = resource.getrlimit(resource.RLIMIT_NPROC)
+    assert _printed_nproc({"OPERATOR_MAX_PROCS": "0"}, monkeypatch) == parent_nproc
+
+
+def test_the_default_cap_applies_to_a_dedicated_operator_account(monkeypatch):
+    """A dedicated account is the deployment where the per-UID cap is safe."""
+    try:
+        entry = pwd.getpwnam("nobody")
+    except KeyError:
+        pytest.skip("no separate account to test the dedicated-account path")
+    if entry.pw_uid in {0, os.getuid()}:
+        pytest.skip("the test account must differ from the worker account")
+    printed = _printed_nproc(
+        {"OPERATOR_RUN_AS_USER": entry.pw_name, "OPERATOR_MAX_PROCS": None}, monkeypatch
+    )
+    assert printed == (256, 256)
+
+
+def test_the_default_cap_is_skipped_when_the_uid_is_shared(monkeypatch):
+    """Without OPERATOR_RUN_AS_USER the cap would throttle the worker's own account."""
+    monkeypatch.delenv("OPERATOR_MAX_PROCS", raising=False)
+    monkeypatch.delenv("OPERATOR_RUN_AS_USER", raising=False)
+    get_settings.cache_clear()
+    parent_nproc = resource.getrlimit(resource.RLIMIT_NPROC)
+    assert _printed_nproc({}, monkeypatch) == parent_nproc
+
+
+def test_a_child_forks_a_helper_under_an_explicit_nproc_limit(monkeypatch):
+    monkeypatch.setenv("OPERATOR_MAX_PROCS", "5000")
     get_settings.cache_clear()
     parent_nproc = resource.getrlimit(resource.RLIMIT_NPROC)
     completed = subprocess.run(
@@ -408,7 +478,7 @@ def test_a_child_forks_a_helper_when_nproc_env_is_set(monkeypatch):
     )
     assert resource.getrlimit(resource.RLIMIT_NPROC) == parent_nproc
     printed = _printed_limits(completed.stdout)
-    assert printed["nproc"] == parent_nproc
+    assert printed["nproc"] == (_clamped(resource.RLIMIT_NPROC, 5000),) * 2
     assert "fork ok" in completed.stdout.splitlines()
     assert completed.returncode == 0
     settings = get_settings()
@@ -417,3 +487,13 @@ def test_a_child_forks_a_helper_when_nproc_env_is_set(monkeypatch):
     assert printed["as"][0] == _clamped(resource.RLIMIT_AS, settings.operator_rlimit_as_bytes)
     assert printed["cpu"][0] == _clamped(resource.RLIMIT_CPU, 8)
     assert "operator_rlimit_nproc" not in Settings.model_fields
+
+
+def test_an_env_file_value_counts_as_an_explicit_operator_max_procs(tmp_path, monkeypatch):
+    """`.env` reaches pydantic, not os.environ; it must still honour the cap."""
+    monkeypatch.delenv("OPERATOR_MAX_PROCS", raising=False)
+    env_file = tmp_path / "ops.env"
+    env_file.write_text("OPERATOR_MAX_PROCS=5000\n")
+    settings = Settings(_env_file=str(env_file))
+    assert "operator_max_procs" in settings.model_fields_set
+    assert _nproc_limit(settings) == 5000

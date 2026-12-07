@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from sqlalchemy.exc import IntegrityError
 
+from app.config import get_settings
 from app.database import _ensure_slot_kind_http, get_engine, get_session_factory
 from app.models.connection_slot import ConnectionSlot
 from app.models.http_connection import HttpConnection
@@ -21,6 +22,15 @@ from app.services.credentials import (
 from app.services.http_call import HttpCall
 
 _SECRET = "s3cret-http"
+@pytest.fixture(autouse=True)
+def _allow_loopback_targets(monkeypatch):
+    """The probe tests listen on 127.0.0.1; the guard has its own unit tests."""
+    monkeypatch.setenv("HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS", "1")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
 _PUBLIC = {
     "id",
     "name",

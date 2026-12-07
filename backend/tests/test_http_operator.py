@@ -7,6 +7,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import pytest
 from sqlalchemy import select
 
 from app.config import get_settings
@@ -17,6 +18,19 @@ from app.worker import poll_once
 
 _PASSWORD = "s3cret-http-pass"
 _BODY = b"response-marker-9f3"
+
+
+@pytest.fixture(autouse=True)
+def _allow_loopback_targets(monkeypatch):
+    """The suite's HTTP servers listen on 127.0.0.1; default the guard off here.
+
+    The SSRF regression tests delete this variable again to exercise the
+    production default.
+    """
+    monkeypatch.setenv("HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS", "1")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 def _server(*, code: int = 201, body: bytes = _BODY, delay: float = 0) -> tuple[ThreadingHTTPServer, list[dict]]:
@@ -623,3 +637,130 @@ def test_a_leading_space_cannot_send_auth_to_another_origin(client, monkeypatch)
     assert seen == []
     assert other_seen == []
     _hidden(content)
+
+
+def test_a_private_target_is_refused_by_default(client, monkeypatch):
+    httpd, seen = _server()
+    try:
+        _connection(client, "internal-api", _origin(httpd))
+        dag_id = _publish(
+            client,
+            "http-ssrf-private",
+            [_http_node({"http_connection": "internal-api", "path": "/hook"})],
+        )
+        monkeypatch.delenv("HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS", raising=False)
+        get_settings.cache_clear()
+        body = _run(client, dag_id)
+        attempt = _attempt(body)
+        assert attempt["status"] == "failed"
+        _content, messages = _log(client, body["id"], attempt["id"])
+        assert any("target address is not allowed" in line for line in messages)
+        assert seen == []
+    finally:
+        _stop(httpd)
+
+
+def test_a_metadata_address_is_refused_by_default(client, monkeypatch):
+    _connection(client, "metadata", "http://169.254.169.254")
+    dag_id = _publish(
+        client,
+        "http-ssrf-metadata",
+        [_http_node({"http_connection": "metadata", "path": "/latest/meta-data/"})],
+    )
+    monkeypatch.delenv("HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS", raising=False)
+    get_settings.cache_clear()
+    body = _run(client, dag_id)
+    attempt = _attempt(body)
+    assert attempt["status"] == "failed"
+    _content, messages = _log(client, body["id"], attempt["id"])
+    assert any("target address is not allowed" in line for line in messages)
+
+
+def test_a_redirect_is_returned_and_never_followed(client):
+    """No hop is connected to without a check: the Location target is never requested."""
+    target, target_seen = _server(code=200)
+    redirect_seen: list[dict] = []
+    location = f"{_origin(target)}/private"
+
+    class Redirect(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            redirect_seen.append({"path": self.path})
+            self.send_response(302)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, fmt: str, *args: object) -> None:
+            return
+
+    redirector = ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
+    thread = threading.Thread(target=redirector.serve_forever, daemon=True)
+    thread.start()
+    try:
+        _connection(client, "redirector", _origin(redirector))
+        dag_id = _publish(
+            client,
+            "http-redirect",
+            [
+                _http_node(
+                    {
+                        "http_connection": "redirector",
+                        "path": "/start",
+                        "expected_status": "302",
+                    }
+                )
+            ],
+        )
+        body = _run(client, dag_id)
+        assert _attempt(body)["status"] == "success"
+        assert redirect_seen == [{"path": "/start"}]
+        assert target_seen == []
+    finally:
+        redirector.shutdown()
+        redirector.server_close()
+        _stop(target)
+
+
+def test_an_allowed_host_is_connected_to_by_its_validated_ip(client, monkeypatch):
+    """The request goes to the pinned IP and keeps the original Host header."""
+    httpd, seen = _server()
+    try:
+        port = httpd.server_address[1]
+        monkeypatch.delenv("HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS", raising=False)
+        monkeypatch.setenv("HTTP_OPERATOR_ALLOWED_HOSTS", "localhost")
+        get_settings.cache_clear()
+        _connection(client, "local-name", f"http://localhost:{port}/api")
+        dag_id = _publish(
+            client,
+            "http-pinned-name",
+            [_http_node({"http_connection": "local-name", "path": "ping"})],
+        )
+        body = _run(client, dag_id)
+        assert _attempt(body)["status"] == "success"
+        assert seen[0]["path"] == "/api/ping"
+        assert seen[0]["headers"]["host"] == f"localhost:{port}"
+    finally:
+        _stop(httpd)
+
+
+def test_a_private_hostname_is_refused_by_default(client, monkeypatch):
+    """A name that resolves into a private address is refused like the address."""
+    httpd, seen = _server()
+    try:
+        port = httpd.server_address[1]
+        _connection(client, "localhost-api", f"http://localhost:{port}/api")
+        dag_id = _publish(
+            client,
+            "http-private-name",
+            [_http_node({"http_connection": "localhost-api", "path": "ping"})],
+        )
+        monkeypatch.delenv("HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS", raising=False)
+        monkeypatch.delenv("HTTP_OPERATOR_ALLOWED_HOSTS", raising=False)
+        get_settings.cache_clear()
+        body = _run(client, dag_id)
+        assert _attempt(body)["status"] == "failed"
+        _content, messages = _log(client, body["id"], _attempt(body)["id"])
+        assert any("target address is not allowed" in line for line in messages)
+        assert seen == []
+    finally:
+        _stop(httpd)

@@ -120,6 +120,17 @@ def run_payload(
     return payload
 
 
+def strip_run_definition(payload: dict) -> dict:
+    """Remove the graph snapshot from a run payload.
+
+    A service account may trigger and inspect a run it started, but the
+    complete ``nodes``/``edges`` definition stays with the integration
+    version endpoints, which strip it the same way.
+    """
+    payload.pop("definition", None)
+    return payload
+
+
 def _attempt_counts(
     attempts: list[Attempt],
     operators: Mapping[str, str],
