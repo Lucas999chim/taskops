@@ -89,15 +89,20 @@ test("admin dashboard shows KPIs, task health, issues and both themes", async ({
   await signIn(page, ADMIN_USERNAME, ADMIN_PASSWORD);
 
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const folderName = `E2E dashboard health ${suffix}`;
+  const folder = await page.request.post("/api/folders", { data: { name: folderName } });
+  expect(folder.status(), await folder.text()).toBe(201);
+  const folderId = (await folder.json()).id as number;
   const okTask = `E2E dashboard ok ${suffix}`;
   const failTask = `E2E dashboard fail ${suffix}`;
-  const okDag = await seedTask(page, okTask, "true");
-  const failDag = await seedTask(page, failTask, "exit 9");
+  const okDag = await seedTask(page, okTask, "true", folderId);
+  const failDag = await seedTask(page, failTask, "exit 9", folderId);
   await triggerAndWait(page, okDag, "success");
   const failedRun = await triggerAndWait(page, failDag, "failed");
 
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await page.getByLabel("Folder filter").selectOption(String(folderId));
   await expect(page.getByRole("button", { name: "24h", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -129,6 +134,7 @@ test("admin dashboard shows KPIs, task health, issues and both themes", async ({
   });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await page.getByLabel("Folder filter").selectOption(String(folderId));
 
   const okRow = page.getByTestId("dashboard-task").filter({ hasText: okTask });
   const failRow = page.getByTestId("dashboard-task").filter({ hasText: failTask });

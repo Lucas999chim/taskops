@@ -19,20 +19,26 @@ export function ListPager({
   total,
   disabled,
   onChange,
+  pageSize = PAGE_LIMIT,
 }: {
   page: number;
   total: number;
   disabled: boolean;
   onChange: (page: number) => void;
+  pageSize?: number;
 }) {
   if (total <= 0) return null;
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_LIMIT));
-  const start = (page - 1) * PAGE_LIMIT + 1;
-  const end = Math.min(page * PAGE_LIMIT, total);
+  const size = Math.max(1, pageSize);
+  const totalPages = Math.max(1, Math.ceil(total / size));
+  const start = (page - 1) * size + 1;
+  const end = Math.min(page * size, total);
   const pages = pageWindow(page, totalPages);
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
+    <div
+      data-testid="list-pager"
+      className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3"
+    >
       <span className="text-xs tabular-nums text-fg-muted">
         {start}-{end} of {total}
       </span>
