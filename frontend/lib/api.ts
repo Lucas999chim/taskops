@@ -1,3 +1,5 @@
+import { isSessionEnding } from "@/lib/session";
+
 export function apiUrl(path: string) {
   return `/api${path}`;
 }
@@ -11,6 +13,7 @@ export function apiFetch(path: string, init: RequestInit = {}): Promise<Response
       response.status === 401 &&
       !path.startsWith("/auth/login") &&
       typeof window !== "undefined" &&
+      !isSessionEnding() &&
       !window.location.pathname.startsWith("/login")
     ) {
       const loginUrl = new URL("/login", window.location.origin);
