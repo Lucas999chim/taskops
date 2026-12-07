@@ -36,7 +36,7 @@ export function PageHeader({
           <p className="mt-1.5 max-w-3xl text-sm leading-6 text-fg-muted">{description}</p>
         ) : null}
       </div>
-      {extra ? <div className="flex shrink-0 flex-wrap items-center gap-2">{extra}</div> : null}
+      {extra ? <div className="flex min-w-0 flex-wrap items-center gap-2">{extra}</div> : null}
     </header>
   );
 }

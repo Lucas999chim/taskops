@@ -137,7 +137,7 @@ const DOT_COLOR: Record<string, string> = {
   cancelled: "var(--tone-cancelled-dot)",
 };
 
-const TASK_PAGE_SIZE = 10;
+const TASK_PAGE_SIZE = 5;
 
 function percent(value: number | null): string {
   return value === null ? "—" : `${value.toFixed(value % 1 === 0 ? 0 : 1)}%`;
@@ -508,7 +508,7 @@ export function DashboardView() {
             <div className="mt-5 grid gap-5 xl:grid-cols-3">
               <section
                 aria-label="Task health matrix"
-                className="min-w-0 rounded-xl border border-border bg-card shadow-sm xl:col-span-2"
+                className="flex min-w-0 flex-col rounded-xl border border-border bg-card shadow-sm xl:col-span-2"
               >
                 <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
                   <div>
@@ -693,7 +693,7 @@ function TaskRow({
   const lastRun = task.last_run;
 
   return (
-    <li data-testid="dashboard-task" className="px-4 py-3">
+    <li data-testid="dashboard-task" className="px-4 py-2">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -726,6 +726,12 @@ function TaskRow({
               <span className="text-fg-muted/70">({task.runs_in_range} in range)</span>
             </span>
             <span className={cn(task.schedule_enabled && "text-fg-secondary")}>{scheduleLabel(task)}</span>
+            {lastRun ? (
+              <span className="inline-flex items-center gap-1.5">
+                <StatusTag status={lastRun.status} />
+                <span>last run #{lastRun.id} · {formatRelativeTime(lastRun.finished_at ?? lastRun.started_at, now)}</span>
+              </span>
+            ) : null}
           </div>
         </div>
 
@@ -767,7 +773,7 @@ function TaskRow({
             ) : null}
             {canDesign ? (
               <Button asChild size="sm" variant="ghost">
-                <Link href={`/tasks/${task.id}/design`}>Design</Link>
+                <Link href={`/tasks?task=${task.id}&tab=design`}>Design</Link>
               </Button>
             ) : null}
             <Button asChild size="sm" variant="ghost">
@@ -779,14 +785,6 @@ function TaskRow({
           </div>
         </div>
       </div>
-      {lastRun ? (
-        <div className="mt-1.5 flex items-center gap-2">
-          <StatusTag status={lastRun.status} />
-          <span className="text-[11px] text-fg-muted">
-            last run #{lastRun.id} · {formatRelativeTime(lastRun.finished_at ?? lastRun.started_at, now)}
-          </span>
-        </div>
-      ) : null}
     </li>
   );
 }

@@ -3,10 +3,9 @@
 import { apiFetch } from "@/lib/api";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { addEdge, useEdgesState, useNodesState, type Connection, type Edge, type EdgeChange } from "@xyflow/react";
-import { Alert, App, Breadcrumb, Button, Drawer, Dropdown, Input, InputNumber, Popconfirm, Select, Space, Tag, Typography } from "@/components/ui/kit";
+import { Alert, App, Button, Drawer, Dropdown, Input, InputNumber, Popconfirm, Select, Space, Tag, Typography } from "@/components/ui/kit";
 import type { MenuProps } from "@/components/ui/kit";
-import { ChevronDown, KeyRound, PlayCircle, Settings } from "lucide-react";
-import Link from "next/link";
+import { Braces, ChevronDown, KeyRound, PlayCircle, Settings } from "lucide-react";
 import { CanvasRunBanner, CanvasRunProvider, useCanvasRun } from "@/components/CanvasRunWatch";
 import { DesignCanvas, type CanvasHint } from "@/components/DesignCanvas";
 import { DesignLeaseBanner, useDesignLease } from "@/components/DesignLease";
@@ -77,10 +76,12 @@ type VersionRow = {
 export function DesignView({
   dagId,
   embedded = false,
+  onExitDesign,
 }: {
   dagId: string;
   /** Render inside the /tasks workspace pane instead of a full page. */
   embedded?: boolean;
+  onExitDesign?: () => void;
 }) {
   const { message } = App.useApp();
   const { requestNavigate } = useLeaveGuard();
@@ -146,6 +147,8 @@ export function DesignView({
   const [past, setPast] = useState<CanvasSnapshot[]>([]);
   const [future, setFuture] = useState<CanvasSnapshot[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [ioOpen, setIoOpen] = useState(false);
+  const clipboardRef = useRef<OperatorFlowNode | null>(null);
   const [taskDescription, setTaskDescription] = useState("");
   const [concurrency, setConcurrency] = useState(1);
   const [savingSettings, setSavingSettings] = useState(false);
@@ -502,11 +505,21 @@ export function DesignView({
   function copySelected() {
     if (editingBlocked() || !selectedId) return;
     const source = nodes.find((node) => node.id === selectedId);
-    if (!source || source.data.operator === "start") return;
+    const operator = source?.data.operator;
+    if (!source || operator === undefined || operator === "start") return;
+    clipboardRef.current = source;
+    message.success("Node copied");
+  }
+
+  function pasteNode() {
+    if (editingBlocked()) return;
+    const source = clipboardRef.current;
+    const operator = source?.data.operator;
+    if (!source || operator === undefined || operator === "start") return;
     pushHistory();
     const id = nextNodeId(nodes);
     const index = Number(id.slice(1));
-    const placed = freshNode(source.data.operator, Number.isFinite(index) ? index : nodes.length + 1);
+    const placed = freshNode(operator, Number.isFinite(index) ? index : nodes.length + 1);
     const node: OperatorFlowNode = {
       ...placed,
       id,
@@ -525,6 +538,11 @@ export function DesignView({
     };
     setNodes((current) => [...current, node]);
     setSelectedId(id);
+  }
+
+  function exitDesign() {
+    if (onExitDesign) requestNavigate(`/tasks/${dagId}?tab=run`, onExitDesign);
+    else requestNavigate(`/tasks/${dagId}?tab=run`);
   }
 
   async function debugRun() {
@@ -899,6 +917,14 @@ export function DesignView({
           if (event.shiftKey) redo();
           else undo();
         }
+        if (!readOnly && !isTypingTarget(event.target) && key === "c") {
+          event.preventDefault();
+          copySelected();
+        }
+        if (!readOnly && !isTypingTarget(event.target) && key === "v") {
+          event.preventDefault();
+          pasteNode();
+        }
         return;
       }
       if (event.altKey || isTypingTarget(event.target)) return;
@@ -945,18 +971,6 @@ export function DesignView({
         publishing={publishing}
         onPublish={() => publish()}
       />
-      {embedded ? null : (
-        <Breadcrumb
-          style={{ marginBottom: 8 }}
-          items={[
-            { title: <Link href="/tasks">Tasks</Link> },
-            ...(taskName
-              ? [{ title: <Link href={`/tasks/${dagId}`}>{taskName}</Link> }]
-              : []),
-            { title: "Design" },
-          ]}
-        />
-      )}
       <PageHeader
         className={embedded ? "design-page-header design-page-header--embedded" : "design-page-header"}
         title={taskName || "Design"}
@@ -1011,6 +1025,9 @@ export function DesignView({
                 </Button>
               </Popconfirm>
             ) : null}
+            <Button aria-label="Task inputs and variables" icon={<Braces />} onClick={() => setIoOpen(true)}>
+              Inputs
+            </Button>
             <Button aria-label="Task settings" icon={<Settings />} onClick={() => setSettingsOpen(true)}>
               Settings
             </Button>
@@ -1031,7 +1048,7 @@ export function DesignView({
           </div>
         }
       />
-      <DesignLeaseBanner lease={lease} onExit={() => requestNavigate(`/tasks/${dagId}`)} />
+      <DesignLeaseBanner lease={lease} onExit={exitDesign} />
       {viewingRow ? (
         <Alert
           type="warning"
@@ -1085,7 +1102,7 @@ export function DesignView({
                   ? "Run now"
                   : `Run v${publishNotice.version} now`}
               </Button>
-              <Button size="small" onClick={() => requestNavigate(`/tasks/${dagId}`)}>
+              <Button size="small" onClick={exitDesign}>
                 Open task
               </Button>
             </Space>
@@ -1222,7 +1239,6 @@ export function DesignView({
                 })}
               onDescription={updateDescription}
               onDelete={deleteSelected}
-              onCopy={selected.data.operator === "start" ? undefined : copySelected}
               onTryRun={
                 versionChoice !== CANVAS_VERSION || selected.data.operator === "start"
                   ? undefined
@@ -1239,16 +1255,31 @@ export function DesignView({
                 : "Select a node to edit its configuration. Add an operator from the left Operator Palette."}
             </Typography.Paragraph>
           )}
-          <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 16 }}>
-            <InputFieldsTable
-              fields={nodes.find((node) => node.data.operator === "start")?.data.inputs ?? []}
-              onChange={updateInputs}
-              readOnly={readOnly}
-            />
-            <VariablesTable variables={variables} onChange={updateVariables} readOnly={readOnly} />
-          </div>
         </aside>
       </div>
+      <Drawer
+        title="Task inputs and variables"
+        open={ioOpen}
+        onClose={() => setIoOpen(false)}
+        width={640}
+        footer={
+          <div className="settings-drawer__footer">
+            <Button type="primary" onClick={() => setIoOpen(false)}>
+              Done
+            </Button>
+          </div>
+        }
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+          <InputFieldsTable
+            fields={nodes.find((node) => node.data.operator === "start")?.data.inputs ?? []}
+            onChange={updateInputs}
+            readOnly={readOnly}
+          />
+          <VariablesTable variables={variables} onChange={updateVariables} readOnly={readOnly} />
+        </div>
+      </Drawer>
+
       <Drawer
         title="Task settings"
         open={settingsOpen}
@@ -1369,7 +1400,7 @@ function designDescription(
   if (loading) return "Loading the canvas.";
   if (failed && version === null) return "The canvas could not be loaded.";
   if (dirty) {
-    return "Draft has unsaved edits. Test Draft and Dry Run use this canvas, not a published version.";
+    return "Draft has changes not yet saved. Test Draft and Dry Run use this canvas, not a published version.";
   }
   if (version === null) {
     return "Draft only. Publish a version before a formal run or a schedule.";
