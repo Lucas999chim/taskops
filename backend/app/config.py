@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     worker_heartbeat_interval_seconds: float = 5
     # A running run with no heartbeat, or an older heartbeat, is stale.
     worker_stale_timeout_seconds: float = 60
+    # How often the worker walks data/work/files for directories of runs that
+    # are no longer running. 0 walks on every poll. The walk is a filesystem
+    # listing plus one query, so the default keeps it off the 2 s lane.
+    run_directory_sweep_seconds: float = Field(default=60, ge=0)
     log_dir: str = "logs"
     # Retention for finished runs only (success, failed, cancelled). Days,
     # default 30; 0 keeps that side forever. The worker sweeps once at
