@@ -4,7 +4,7 @@ import { Check, Copy } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { FoldersPanel, LocalUsersPanel, RolesPanel, TeamsPanel } from "@/components/AdminAccessPanels";
+import { FoldersPanel, RolesPanel, TeamsPanel, UsersPanel } from "@/components/AdminAccessPanels";
 import { Forbidden } from "@/components/Forbidden";
 import { HealthProbe } from "@/components/HealthProbe";
 import { ListPager } from "@/components/ListPager";
@@ -15,6 +15,7 @@ import {
   App,
   Button,
   Input,
+  Modal,
   Popconfirm,
   Select,
   Space,
@@ -120,10 +121,10 @@ export function AdminView() {
             children: (
               <div className="flex flex-col gap-4">
                 <Section
-                  title="Local users"
-                  description="Password accounts for development and non-LDAP deployments. Mark one global admin only when it needs full access."
+                  title="Users"
+                  description="Local accounts and LDAP identities in one directory. Enabled applies to both sources; login timestamps are shown in Macau time."
                 >
-                  <LocalUsersPanel />
+                  <UsersPanel />
                 </Section>
                 <Section
                   title="Login whitelist"
@@ -600,6 +601,9 @@ function ServiceAccounts() {
   const [saving, setSaving] = useState(false);
   const [revealed, setRevealed] = useState<RevealedSecret | null>(null);
   const [query, setQuery] = useState("");
+  const [taskAccount, setTaskAccount] = useState<ServiceAccountRow | null>(null);
+  const [taskDraft, setTaskDraft] = useState<number[]>([]);
+  const [savingTasks, setSavingTasks] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -778,6 +782,33 @@ function ServiceAccounts() {
     });
   }
 
+  function editTasks(row: ServiceAccountRow) {
+    setTaskAccount(row);
+    setTaskDraft(row.tasks.map((task) => task.id));
+  }
+
+  async function saveTasks() {
+    if (!taskAccount) return;
+    setSavingTasks(true);
+    try {
+      const response = await apiFetch(`/service-accounts/${taskAccount.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ dag_ids: taskDraft }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      message.success("Allowed tasks updated");
+      setTaskAccount(null);
+      await load();
+    } finally {
+      setSavingTasks(false);
+    }
+  }
+
   const columns: TableColumnsType<ServiceAccountRow> = [
     { title: "Name", dataIndex: "name" },
     { title: "Client ID", dataIndex: "client_id" },
@@ -838,6 +869,9 @@ function ServiceAccounts() {
       width: 190,
       render: (_value: unknown, row) => (
         <Space size={4}>
+          <Button type="link" size="small" className="px-0" onClick={() => editTasks(row)}>
+            Tasks
+          </Button>
           <Button type="link" size="small" className="px-0" onClick={() => void addSecret(row)}>
             Add secret
           </Button>
@@ -924,6 +958,27 @@ function ServiceAccounts() {
           onChange={setPage}
         />
       </div>
+      <Modal
+        title={taskAccount ? `Allowed tasks for ${taskAccount.name}` : "Allowed tasks"}
+        open={taskAccount !== null}
+        okText="Save"
+        cancelText="Cancel"
+        confirmLoading={savingTasks}
+        onCancel={() => {
+          if (!savingTasks) setTaskAccount(null);
+        }}
+        onOk={() => void saveTasks()}
+      >
+        <Select<number>
+          aria-label="Allowed tasks"
+          mode="multiple"
+          style={{ width: "100%" }}
+          placeholder="Choose published tasks"
+          value={taskDraft}
+          options={tasks.map((task) => ({ value: task.id, label: task.name }))}
+          onChange={setTaskDraft}
+        />
+      </Modal>
     </div>
   );
 }

@@ -5,7 +5,7 @@ const ADMIN_PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
 
 async function signIn(page: Page) {
   await page.goto("/login");
-  await page.getByPlaceholder("LDAP user or local admin").fill(ADMIN_USERNAME);
+  await page.getByPlaceholder("Username").fill(ADMIN_USERNAME);
   await page.locator('input[type="password"]').fill(ADMIN_PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/$/);
@@ -188,7 +188,7 @@ test("admin and connections lists search and paginate", async ({ page }) => {
 
   await page.goto("/admin");
   await page.getByRole("tab", { name: "Identities" }).click();
-  await page.getByLabel("Search local users").fill(`e2e-page-${suffix}-u`);
+  await page.getByLabel("Search users").fill(`e2e-page-${suffix}-u`);
   await expectPager(page, "1-10 of 11");
   await page.getByRole("button", { name: "Page 2" }).click();
   await expectPager(page, "11-11 of 11");

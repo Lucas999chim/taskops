@@ -70,6 +70,7 @@ from app.models.access import (
     TeamMember,
 )
 from app.models.audit import Audit
+from app.models.auth_session import AuthSession
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.data_source import DataSource
@@ -79,6 +80,7 @@ from app.models.smtp_connection import SmtpConnection
 from app.models.login_whitelist import LoginWhitelistEntry
 from app.models.role_mapping import RoleMapping, RoleName
 from app.models.run import ListKind, Run, RunStatus
+from app.models.user_identity import UserIdentity
 from app.models.schedule_fire import ScheduleFire
 from app.schemas import (
     ClearCreate,
@@ -107,6 +109,7 @@ from app.schemas import (
     FolderUpdate,
     LocalUserCreate,
     LocalUserUpdate,
+    UserIdentityUpdate,
     RoleCreate,
     RoleUpdate,
     ScheduleWrite,
@@ -163,7 +166,7 @@ from app.services.dashboard import RangeRejected, dashboard_summary
 from app.services.design_lock import LeaseKey, holding
 from app.services.design_lock import claim as claim_lease
 from app.services.design_lock import release as release_lease
-from app.services.lifecycle import as_status, load_attempts, transition_run
+from app.services.lifecycle import as_status, load_attempts, transition_run, utcnow
 from app.services.passwords import hash_password
 from app.services.logs import attempt_log_file, read_log_slice
 from app.services.run_logs import run_logs_payload
@@ -195,6 +198,7 @@ from app.services.graph import (
     is_empty_graph,
 )
 from app.services.trigger_rules import trigger_rule_error
+from app.services.user_directory import ensure_identity, identity
 from app.services.run_inputs import input_schema_error, schema_payload
 from app.services.rbac import Actor, can, sees_all_runs, sees_unpublished
 from app.services.service_accounts import granted_published_task
@@ -2385,6 +2389,8 @@ def remove_team_member(
     if row.is_team_admin and not is_global_admin(actor):
         raise HTTPException(status_code=403, detail="forbidden")
     username = row.username
+    # Teams are membership-only. Removing a member never changes the user
+    # directory row, its login timestamps, or an already issued session.
     session.delete(row)
     append_audit(
         session,
@@ -2542,6 +2548,110 @@ def delete_role(
 # ---------------------------------------------------------------------------
 
 
+def _admin_usernames(session: Session) -> set[str]:
+    names = {get_settings().local_admin_username}
+    names.update(
+        session.scalars(
+            select(LocalUser.username).where(LocalUser.is_global_admin.is_(True))
+        ).all()
+    )
+    return names
+
+
+def _revoke_user_sessions(session: Session, username: str) -> None:
+    rows = session.scalars(
+        select(AuthSession).where(
+            AuthSession.username == username,
+            AuthSession.revoked_at.is_(None),
+        )
+    ).all()
+    now = utcnow()
+    for row in rows:
+        row.revoked_at = now
+
+
+@router.get("/users")
+def list_users(request: Request, session: Session = Depends(get_db)) -> list[dict]:
+    """One directory for local accounts, LDAP identities and the built-in admin."""
+    actor = current_actor(request)
+    if (
+        not can(actor.role, "manage_roles")
+        and not can_manage_task_access(session, actor)
+        and not team_admin_team_ids(session, actor)
+    ):
+        raise HTTPException(status_code=403, detail="forbidden")
+    rows = session.scalars(select(UserIdentity).order_by(UserIdentity.username.asc())).all()
+    admins = _admin_usernames(session)
+    local_ids = {
+        row.username: row.id
+        for row in session.scalars(select(LocalUser)).all()
+    }
+    return [
+        {
+            "username": row.username,
+            "auth_source": row.auth_source,
+            "is_active": bool(row.is_active),
+            "is_global_admin": row.username in admins,
+            "first_login_at": row.first_login_at.isoformat() if row.first_login_at else None,
+            "last_login_at": row.last_login_at.isoformat() if row.last_login_at else None,
+            "local_user_id": local_ids.get(row.username),
+        }
+        for row in rows
+    ]
+
+
+@router.patch("/users/{username}")
+def update_user_identity(
+    username: str,
+    body: UserIdentityUpdate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = require(request, "manage_roles")
+    row = identity(session, username)
+    if row is None:
+        raise HTTPException(status_code=404, detail="user not found")
+    if not body.is_active:
+        if username == actor.username:
+            raise HTTPException(
+                status_code=409,
+                detail="cannot disable the signed-in account",
+            )
+        admins = _admin_usernames(session)
+        if username in admins and row.is_active:
+            active = session.scalars(
+                select(UserIdentity).where(
+                    UserIdentity.username.in_(admins),
+                    UserIdentity.is_active.is_(True),
+                )
+            ).all()
+            if len(active) <= 1:
+                raise HTTPException(
+                    status_code=409,
+                    detail="cannot disable the last active global admin",
+                )
+        row.is_active = False
+        _revoke_user_sessions(session, username)
+        action = "user_disabled"
+    else:
+        row.is_active = True
+        action = "user_enabled"
+    append_audit(
+        session,
+        actor=actor.username,
+        action=action,
+        resource_type="user",
+        resource_id=username,
+        detail={"username": username, "auth_source": row.auth_source},
+    )
+    session.commit()
+    return {
+        "username": row.username,
+        "auth_source": row.auth_source,
+        "is_active": bool(row.is_active),
+    }
+
+
 @router.get("/local-users")
 def list_local_users(
     request: Request, session: Session = Depends(get_db)
@@ -2581,6 +2691,9 @@ def create_local_user(
         session.flush()
     except IntegrityError:
         raise HTTPException(status_code=409, detail="username already exists") from None
+    row_identity = ensure_identity(session, row.username, "local")
+    row_identity.auth_source = "local"
+    row_identity.is_active = True
     append_audit(
         session,
         actor=actor.username,
@@ -2643,6 +2756,10 @@ def delete_local_user(
         raise HTTPException(status_code=409, detail="cannot delete the signed-in account")
     username = row.username
     session.delete(row)
+    _revoke_user_sessions(session, username)
+    row_identity = identity(session, username)
+    if row_identity is not None and row_identity.auth_source == "local":
+        session.delete(row_identity)
     append_audit(
         session,
         actor=actor.username,

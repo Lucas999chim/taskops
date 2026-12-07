@@ -221,6 +221,7 @@ def _migrate_schema(connection: Connection) -> None:
     _ensure_auth_session_lifetime(connection)
     _ensure_auth_session_indexes(connection)
     _ensure_auth_session_identity(connection)
+    _ensure_user_identities(connection)
     _ensure_dag_concurrency(connection)
     _ensure_dag_schedule(connection)
     _ensure_dag_draft(connection)
@@ -311,6 +312,26 @@ def _ensure_auth_session_lifetime(connection: Connection) -> None:
         connection.execute(
             text(
                 f"ALTER TABLE auth_sessions ADD COLUMN last_used_at {_datetime_type(connection)}"
+            )
+        )
+
+
+def _ensure_user_identities(connection: Connection) -> None:
+    """Backfill the unified directory from existing local accounts.
+
+    New installations get the table from ``create_all``. Old ones may already
+    have local users and the built-in admin, so seed those rows once.
+    """
+    if _table_columns(connection, "user_identities") is None:
+        return
+    for table in ("local_users", "local_admins"):
+        if _table_columns(connection, table) is None:
+            continue
+        connection.execute(
+            text(
+                f"INSERT INTO user_identities (username, auth_source, is_active) "
+                f"SELECT username, 'local', TRUE FROM {table} "
+                "ON CONFLICT (username) DO NOTHING"
             )
         )
 

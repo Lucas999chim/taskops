@@ -36,6 +36,7 @@ from app.services.access import (
 from app.services.ldap_auth import get_directory
 from app.services.lifecycle import utcnow
 from app.services.passwords import hash_password, verify_password
+from app.services.user_directory import ensure_identity, identity, is_active, touch_login
 from app.services.rbac import Actor, choose_role
 
 logger = logging.getLogger("task_orchestrator.auth")
@@ -49,6 +50,7 @@ class LoginDenial(str, enum.Enum):
     INVALID_CREDENTIALS = "invalid credentials"
     NOT_WHITELISTED = "ldap user is not whitelisted"
     UNMAPPED_GROUP = "ldap group is not mapped"
+    DISABLED = "account disabled"
 
 
 @enum.unique
@@ -59,6 +61,7 @@ class SessionDenial(str, enum.Enum):
     REVOKED = "session revoked"
     EXPIRED = "session expired"
     IDLE_TIMEOUT = "session idle timeout"
+    DISABLED = "account disabled"
 
 
 class LoginDenied(Exception):
@@ -101,6 +104,7 @@ def bootstrap_local_admin() -> None:
                 password_hash=hash_password(password),
             )
         )
+        ensure_identity(session, settings.local_admin_username, "local")
         session.commit()
     except Exception:
         session.rollback()
@@ -141,6 +145,7 @@ def authenticate(session: Session, username: str, password: str) -> Actor:
         row = session.scalar(select(LocalAdmin).where(LocalAdmin.username == username))
         if row is None or not verify_password(password, row.password_hash):
             raise LoginDenied(LoginDenial.INVALID_CREDENTIALS)
+        _complete_login(session, row.username, "local")
         return Actor(
             username=row.username,
             role="admin",
@@ -157,6 +162,7 @@ def authenticate(session: Session, username: str, password: str) -> Actor:
     if local_user is not None:
         if not verify_password(password, local_user.password_hash):
             raise LoginDenied(LoginDenial.INVALID_CREDENTIALS)
+        _complete_login(session, local_user.username, "local")
         return Actor(
             username=local_user.username,
             role="admin" if local_user.is_global_admin else "user",
@@ -181,6 +187,7 @@ def authenticate(session: Session, username: str, password: str) -> Actor:
     role = choose_role(groups, mapped)
     if role is None and not provisioned_username(session, username):
         raise LoginDenied(LoginDenial.UNMAPPED_GROUP)
+    _complete_login(session, username, "ldap")
     return Actor(
         username=username,
         role="admin" if role == "admin" else "user",
@@ -188,6 +195,13 @@ def authenticate(session: Session, username: str, password: str) -> Actor:
         is_global_admin=role == "admin",
         ldap_groups=tuple(groups),
     )
+
+
+def _complete_login(session: Session, username: str, auth_source: str) -> None:
+    row = identity(session, username)
+    if row is not None and not row.is_active:
+        raise LoginDenied(LoginDenial.DISABLED)
+    touch_login(session, username, auth_source)
 
 
 def _is_whitelisted(session: Session, username: str) -> bool:
@@ -247,6 +261,8 @@ def _actor_for_session_row(session: Session, row: AuthSession) -> Actor:
     idle_timeout = timedelta(minutes=get_settings().session_idle_timeout_minutes)
     if now - row.last_used_at > idle_timeout:
         raise SessionDenied(SessionDenial.IDLE_TIMEOUT)
+    if not is_active(session, row.username):
+        raise SessionDenied(SessionDenial.DISABLED)
     if now - row.last_used_at >= _LAST_USED_WRITE_INTERVAL:
         row.last_used_at = now
         session.flush()
