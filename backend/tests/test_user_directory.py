@@ -173,3 +173,16 @@ def test_removing_a_team_member_keeps_the_directory_and_session(client):
     ldap_after = _user(client, "team-ldap")
     assert ldap_after["first_login_at"] == ldap_first
     assert ldap_after["auth_source"] == "ldap"
+
+
+def test_deleting_a_local_user_removes_the_directory_row_and_session(client):
+    user_id = create_local_user(client, "deleted-local")
+    logged = _login(client, "deleted-local")
+    assert logged.status_code == 200, logged.text
+    headers = {"Authorization": f"Bearer {logged.json()['token']}"}
+    assert client.get("/auth/me", headers=headers).status_code == 200
+
+    deleted = client.delete(f"/local-users/{user_id}")
+    assert deleted.status_code == 204, deleted.text
+    assert all(row["username"] != "deleted-local" for row in client.get("/users").json())
+    assert client.get("/auth/me", headers=headers).status_code == 401

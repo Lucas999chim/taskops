@@ -2755,9 +2755,11 @@ def delete_local_user(
     if actor.local_user_id == row.id:
         raise HTTPException(status_code=409, detail="cannot delete the signed-in account")
     username = row.username
-    # Teams are membership-only. Removing a member never changes the user
-    # directory row, its login timestamps, or an already issued session.
     session.delete(row)
+    _revoke_user_sessions(session, username)
+    row_identity = identity(session, username)
+    if row_identity is not None and row_identity.auth_source == "local":
+        session.delete(row_identity)
     append_audit(
         session,
         actor=actor.username,
