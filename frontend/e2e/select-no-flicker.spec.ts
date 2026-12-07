@@ -116,6 +116,13 @@ test("run tables keep their top and rows while loading", async ({ page }) => {
   expect(during?.y).toBe(before?.y);
   await expect(panel.getByRole("row").filter({ hasText: `E2E select runs` }).first()).toBeVisible();
 
+  // Task Runs: applying a status filter must not move the table.
+  const taskStatus = panel.getByLabel("Status filter");
+  await taskStatus.click();
+  await page.locator('[role="option"][data-value="failed"]').click();
+  const taskFiltered = await table.boundingBox();
+  expect(taskFiltered?.y).toBe(before?.y);
+
   await page.goto(`/runs?tab=node-runs&dag_id=${task.id}`);
   const nodePanel = page.getByRole("tabpanel", { name: "Node Runs" });
   await expect(nodePanel.getByRole("row").first()).toBeVisible({ timeout: 20_000 });
@@ -124,5 +131,48 @@ test("run tables keep their top and rows while loading", async ({ page }) => {
   await nodePanel.getByRole("button", { name: "Refresh" }).click();
   const nodeDuring = await nodeTable.boundingBox();
   expect(nodeDuring?.y).toBe(nodeBefore?.y);
-  expect(await nodePanel.getByRole("row").count()).toBeGreaterThan(1);
+
+  // First filter adds Reset; it must already occupy the same width.
+  const nodeStatus = nodePanel.getByLabel("Status filter");
+  await nodeStatus.click();
+  await page.locator('[role="option"][data-value="failed"]').click();
+  const nodeFiltered = await nodeTable.boundingBox();
+  expect(nodeFiltered?.y).toBe(nodeBefore?.y);
+
+  // Switching the kind pill also keeps the toolbar height fixed.
+  await nodePanel.getByRole("group", { name: "Node run kind" }).getByRole("button", { name: "Debug" }).click();
+  const nodeDebug = await nodeTable.boundingBox();
+  expect(nodeDebug?.y).toBe(nodeBefore?.y);
+  expect(await nodePanel.getByRole("row").count()).toBeGreaterThan(0);
+});
+
+test("Escape closes only the Select inside a dialog", async ({ page }) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+
+  await page.goto("/tasks");
+  await page.getByRole("button", { name: "New task" }).click();
+  const createDialog = page.getByRole("dialog");
+  await expect(createDialog).toHaveCount(1);
+  await page.getByLabel("Task folder").click();
+  await expect(page.getByRole("listbox")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  const { task } = await seedRunsTask(page, true);
+  await page.goto(`/tasks/${task.id}?tab=design`);
+  await page.getByRole("button", { name: "Task settings" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await page.getByRole("switch", { name: "Schedule enabled" }).click();
+  const timezone = page.getByRole("combobox", { name: "Timezone" });
+  await timezone.click();
+  await expect(page.getByRole("listbox")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
