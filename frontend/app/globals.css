@@ -566,8 +566,8 @@
 
 @container (min-width: 1080px) {
   .design-toolbar {
-    flex-wrap: nowrap;
-    flex-shrink: 0;
+    flex-wrap: wrap;
+    flex-shrink: 1;
   }
 }
 

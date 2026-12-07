@@ -14,9 +14,9 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import Never
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
-from sqlalchemy import func, or_, select
+from sqlalchemy import Text, cast, func, or_, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -1748,12 +1748,34 @@ def list_audits(
     request: Request,
     session: Session = Depends(get_db),
     page: PageParams = Depends(get_page_params),
+    actor_filter: str | None = Query(default=None, alias="actor", max_length=255),
+    action_filter: str | None = Query(default=None, alias="action", max_length=255),
+    q: str | None = Query(default=None, max_length=255),
 ) -> dict:
-    """Audit rows, newest id first. Non-admins see only rows they wrote."""
+    """Audit rows, newest id first. Non-admins see only rows they wrote.
+
+    The actor, action and text filters run in the database, so ``total`` always
+    describes the filtered set rather than the unfiltered page.
+    """
     actor = require(request, "read_audit")
     query = select(Audit)
     if actor.role != "admin":
         query = query.where(Audit.actor == actor.username)
+    if actor_filter:
+        query = query.where(Audit.actor == actor_filter)
+    if action_filter:
+        query = query.where(Audit.action == action_filter)
+    if q and q.strip():
+        needle = f"%{q.strip()}%"
+        query = query.where(
+            or_(
+                Audit.actor.ilike(needle),
+                Audit.action.ilike(needle),
+                Audit.resource_type.ilike(needle),
+                Audit.resource_id.ilike(needle),
+                cast(Audit.detail, Text).ilike(needle),
+            )
+        )
     ordered = query.order_by(Audit.id.desc())
     total = count_rows(session, ordered)
     rows = session.scalars(ordered.limit(page.limit).offset(page.offset)).all()

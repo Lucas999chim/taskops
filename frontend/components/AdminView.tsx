@@ -1,6 +1,7 @@
 "use client";
 
 import { Check, Copy } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { FoldersPanel, LocalUsersPanel, RolesPanel, TeamsPanel } from "@/components/AdminAccessPanels";
@@ -63,7 +64,15 @@ const roleOptions = [
   { value: "admin", label: "admin" },
 ] as const;
 
+const ADMIN_TAB_KEYS = ["users", "teams", "roles", "folders", "ldap", "api", "health"] as const;
+
 export function AdminView() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const requestedTab = searchParams.get("tab");
+  const tab = ADMIN_TAB_KEYS.includes(requestedTab as (typeof ADMIN_TAB_KEYS)[number])
+    ? (requestedTab as (typeof ADMIN_TAB_KEYS)[number])
+    : "users";
   const { me, ready } = useSession();
   if (!ready) return null;
   if (!me) return <Forbidden />;
@@ -102,7 +111,8 @@ export function AdminView() {
         </Typography.Paragraph>
       </header>
       <Tabs
-        defaultActiveKey="users"
+        activeKey={tab}
+        onChange={(key) => router.replace(`/admin?tab=${key}`, { scroll: false })}
         items={[
           {
             key: "users",

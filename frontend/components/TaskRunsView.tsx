@@ -1,6 +1,6 @@
 "use client";
 
-import { Clock3, RefreshCw } from "lucide-react";
+import { Clock3, Loader2, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -40,6 +40,7 @@ import {
   queueDelayLabel,
   queueDelayTooltip,
   readDisplayKind,
+  triggerLabel,
   type DisplayKind,
   type ListKind,
 } from "@/lib/runDisplay";
@@ -308,7 +309,16 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         </div>
       ) : null}
 
-      <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+      <div
+        className="relative overflow-x-auto rounded-xl border border-border bg-card shadow-sm"
+        aria-busy={loading}
+      >
+        {loading && runs.length > 0 ? (
+          <span className="pointer-events-none absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 rounded-full bg-surface/90 px-2 py-1 text-[11px] text-fg-muted shadow-sm">
+            <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+            Updating
+          </span>
+        ) : null}
         <Table className="min-w-[1180px]">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
@@ -406,16 +416,15 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                         <TimestampCell value={row.finished_at} now={now} />
                       </TableCell>
                       <TableCell>
-                        {row.scheduled ? (
-                          <span className="inline-flex items-center gap-1 text-xs text-fg-secondary">
+                        <span className="inline-flex items-center gap-1 text-xs text-fg-secondary">
+                          {row.scheduled ? (
                             <Clock3 className="size-3.5 text-fg-muted" aria-hidden="true" />
-                            Scheduled
+                          ) : null}
+                          <span className="line-clamp-1">
+                            {triggerLabel(row)}
+                            {row.triggered_by && !row.scheduled ? ` · ${row.triggered_by}` : ""}
                           </span>
-                        ) : (
-                          <span className="line-clamp-1 text-xs text-fg-secondary">
-                            Manual{row.triggered_by ? ` · ${row.triggered_by}` : ""}
-                          </span>
-                        )}
+                        </span>
                       </TableCell>
                     </TableRow>
                   );

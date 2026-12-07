@@ -8,6 +8,7 @@ import {
   queueDelayLabel,
   queueDelayTooltip,
   timestampTitle,
+  triggerLabel,
 } from "@/lib/runDisplay";
 
 describe("formatDurationMs", () => {
@@ -96,5 +97,20 @@ describe("timestampTitle", () => {
     expect(timestampTitle("2026-12-06T02:14:08Z", now)).toBe(
       "2026-12-06 10:14:08 Asia/Macau · 52s ago",
     );
+  });
+});
+
+describe("triggerLabel", () => {
+  it("labels scheduled, debug, dry, try and API runs", () => {
+    expect(triggerLabel({ scheduled: true })).toBe("Schedule");
+    expect(triggerLabel({ kind: "debug" })).toBe("Debug");
+    expect(triggerLabel({ kind: "dry" })).toBe("Dry run");
+    expect(triggerLabel({ kind: "try" })).toBe("Try run");
+    expect(triggerLabel({ triggered_by: "service:abc" })).toBe("API");
+  });
+
+  it("falls back to Manual for a person", () => {
+    expect(triggerLabel({ triggered_by: "local-admin" })).toBe("Manual");
+    expect(triggerLabel({})).toBe("Manual");
   });
 });

@@ -1,7 +1,8 @@
 "use client";
 
-import { RefreshCw, Trash2, X } from "lucide-react";
+import { Loader2, RefreshCw, Trash2, X } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { EmptyHint } from "@/components/EmptyHint";
@@ -32,6 +33,7 @@ import {
   activeNodeFilterCount,
   buildNodeRunQuery,
   defaultNodeRunFilters,
+  nodeFiltersFromParams,
   nodeFilterBody,
   readNodeRun,
   targetKey,
@@ -85,10 +87,11 @@ const EMPTY_COPY = {
 };
 
 export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] }) {
+  const searchParams = useSearchParams();
   const { me } = useSession();
   const canClearAny = Boolean(me?.is_global_admin || me?.can_clear_any);
   const { message } = App.useApp();
-  const [filters, setFilters] = useState<NodeRunFilters>(() => defaultNodeRunFilters());
+  const [filters, setFilters] = useState<NodeRunFilters>(() => nodeFiltersFromParams(searchParams));
   const [nodeDraft, setNodeDraft] = useState("");
   const [rows, setRows] = useState<NodeRunRow[]>([]);
   const [page, setPage] = useState(1);
@@ -449,7 +452,16 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         </div>
       ) : null}
 
-      <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+      <div
+        className="relative overflow-x-auto rounded-xl border border-border bg-card shadow-sm"
+        aria-busy={loading}
+      >
+        {loading && rows.length > 0 ? (
+          <span className="pointer-events-none absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 rounded-full bg-surface/90 px-2 py-1 text-[11px] text-fg-muted shadow-sm">
+            <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+            Updating
+          </span>
+        ) : null}
         <Table className="min-w-[1320px]">
           <TableHeader>
             <TableRow className="hover:bg-transparent">

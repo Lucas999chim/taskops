@@ -278,6 +278,23 @@ export function TaskWorkspace({
     selectTab("run");
   }
 
+  async function createFolder() {
+    const name = window.prompt("New folder name");
+    if (!name || !name.trim()) return;
+    const response = await apiFetch("/folders", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: name.trim() }),
+    });
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      message.error(explain(body, response.status));
+      return;
+    }
+    message.success("Folder created");
+    await load();
+  }
+
   function startCreate(folder?: number | null) {
     setCreateName("");
     setCreateDescription("");
@@ -542,7 +559,9 @@ export function TaskWorkspace({
               folders={folders}
               loading={loading}
               canCreateTask={canCreateTask}
+              canCreateFolder={admin}
               onCreate={() => startCreate()}
+              onCreateFolder={() => void createFolder()}
             />
           ) : (
             <FolderPane
@@ -664,7 +683,15 @@ export function TaskWorkspace({
                   effectiveTab !== "design" && "hidden",
                 )}
               >
-                <DesignView key={detail.id} dagId={String(detail.id)} embedded />
+                <DesignView
+                  key={detail.id}
+                  dagId={String(detail.id)}
+                  embedded
+                  onExitDesign={() => {
+                    setDesignMounted(false);
+                    selectTab("run");
+                  }}
+                />
               </div>
             ) : null}
 
@@ -817,13 +844,17 @@ function OverviewPane({
   folders,
   loading,
   canCreateTask,
+  canCreateFolder,
   onCreate,
+  onCreateFolder,
 }: {
   tasks: TaskRow[];
   folders: FolderRow[];
   loading: boolean;
   canCreateTask: boolean;
+  canCreateFolder: boolean;
   onCreate: () => void;
+  onCreateFolder: () => void;
 }) {
   const scheduled = tasks.filter((task) => task.published && task.schedule_enabled).length;
   const failing = tasks.filter((task) => task.latest_run?.status === "failed").length;
@@ -833,11 +864,21 @@ function OverviewPane({
         title="Tasks"
         description="Pick a folder or task in the explorer. Opening a task starts on its Run tab."
         extra={
-          canCreateTask ? (
-            <Button onClick={onCreate}>
-              <Plus className="size-4" aria-hidden="true" />
-              New task
-            </Button>
+          canCreateTask || canCreateFolder ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {canCreateFolder ? (
+                <Button variant="outline" onClick={onCreateFolder}>
+                  <Folder className="size-4" aria-hidden="true" />
+                  New folder
+                </Button>
+              ) : null}
+              {canCreateTask ? (
+                <Button onClick={onCreate}>
+                  <Plus className="size-4" aria-hidden="true" />
+                  New task
+                </Button>
+              ) : null}
+            </div>
           ) : null
         }
       />
@@ -851,9 +892,21 @@ function OverviewPane({
       ) : null}
       <div className="mt-6 rounded-xl border border-border bg-card p-6">
         <EmptyHint
-          title="Choose a task"
-          hint="The explorer on the left lists folders and tasks. Open a task to run it and read its segmented terminal log."
+          title={tasks.length === 0 ? "No tasks yet" : "Choose a task"}
+          hint={
+            tasks.length === 0
+              ? "Create a folder for this workspace, then add the first task inside it."
+              : "The explorer on the left lists folders and tasks. Open a task to run it and read its segmented terminal log."
+          }
         />
+        {canCreateFolder && tasks.length === 0 ? (
+          <div className="mt-4 flex justify-center">
+            <Button onClick={onCreateFolder}>
+              <Folder className="size-4" aria-hidden="true" />
+              New folder
+            </Button>
+          </div>
+        ) : null}
       </div>
     </>
   );

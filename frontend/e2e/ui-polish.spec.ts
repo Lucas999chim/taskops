@@ -1,0 +1,184 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const ADMIN_USERNAME = process.env.E2E_USERNAME ?? "admin";
+const ADMIN_PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
+
+async function signIn(page: Page) {
+  await page.goto("/login");
+  await page.getByPlaceholder("LDAP user or local admin").fill(ADMIN_USERNAME);
+  await page.locator('input[type="password"]').fill(ADMIN_PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/$/);
+}
+
+function definition() {
+  return {
+    nodes: [
+      {
+        id: "start",
+        display_name: "Start",
+        operator: "start",
+        config: {},
+        inputs: [],
+        position: { x: 40, y: 120 },
+      },
+      {
+        id: "bash",
+        display_name: "Bash",
+        operator: "bash",
+        config: { command: "echo polish" },
+        inputs: [],
+        position: { x: 360, y: 120 },
+      },
+    ],
+    edges: [{ source: "start", target: "bash" }],
+  };
+}
+
+async function seedTask(page: Page) {
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E ui polish ${suffix}`, concurrency: 2 },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition: definition() },
+  });
+  expect(draft.status(), await draft.text()).toBe(200);
+  const version = await page.request.post(`/api/dags/${dagId}/versions`, {
+    data: { definition: definition() },
+  });
+  expect(version.status(), await version.text()).toBe(201);
+  return { dagId, suffix };
+}
+
+test("history names the trigger and Exit editing returns to Run", async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const { dagId } = await seedTask(page);
+  const triggered = await page.request.post(`/api/dags/${dagId}/trigger`, { data: {} });
+  expect(triggered.status(), await triggered.text()).toBe(201);
+
+  await page.goto(`/tasks/${dagId}?tab=history`);
+  await expect(page.getByRole("heading", { name: /E2E ui polish/ })).toBeVisible();
+  const historyRow = page.getByRole("row").filter({ hasText: "Manual" });
+  await expect(historyRow.first()).toBeVisible();
+
+  await page.goto(`/tasks/${dagId}?tab=design`);
+  await expect(page.getByRole("button", { name: "Bash", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Bash", exact: true }).click();
+  await expect(page.getByText("Unsaved").first()).toBeVisible();
+  await page.getByRole("button", { name: "Exit editing" }).click();
+  await expect(page.getByText("Leave this page?")).toBeVisible();
+  await page.getByRole("button", { name: "Leave", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
+  await expect(page).toHaveURL(new RegExp(`/tasks/${dagId}\\?tab=run$`));
+  await expect(page.getByRole("button", { name: "Run task" })).toBeVisible();
+
+  // A clean exit also lands on Run, not on a hidden Design canvas.
+  await page.getByRole("tab", { name: "Design" }).click();
+  await expect(page.getByRole("button", { name: "Exit editing" })).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Exit editing" }).click();
+  await expect(page.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
+  await expect(page).toHaveURL(new RegExp(`/tasks/${dagId}\\?tab=run$`));
+});
+
+test("inspector defaults, copy/paste and the searchable timezone", async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const { dagId } = await seedTask(page);
+  await page.goto(`/tasks/${dagId}?tab=design`);
+  await page.locator(".react-flow__node").filter({ hasText: "Bash" }).click();
+
+  const trigger = page.getByLabel("Trigger rule");
+  await expect(trigger).toHaveValue("all_success");
+  const optionTexts = await trigger.locator("option").allTextContents();
+  expect(optionTexts).not.toContain("Select");
+
+  await page.keyboard.press("Control+c");
+  await page.keyboard.press("Control+v");
+  await expect(page.locator(".react-flow__node").filter({ hasText: "Bash" })).toHaveCount(2);
+
+  await page.getByRole("button", { name: "Task inputs and variables" }).click();
+  await expect(page.getByText("Task inputs and variables").last()).toBeVisible();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+
+  await page.getByRole("button", { name: "Task settings" }).click();
+  await page.getByRole("switch", { name: "Schedule enabled" }).click();
+  const timezone = page.getByLabel("Timezone");
+  await expect(timezone).toBeEnabled({ timeout: 20_000 });
+  await timezone.fill("Kuala");
+  await expect(page.getByRole("option").filter({ hasText: "Kuala_Lumpur" }).first()).toBeVisible();
+  await page.getByRole("option").filter({ hasText: "Kuala_Lumpur" }).first().click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+});
+
+test("runs read the node filter from the URL and keep rows across tabs", async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const { dagId, suffix } = await seedTask(page);
+  const triggered = await page.request.post(`/api/dags/${dagId}/trigger`, { data: {} });
+  expect(triggered.status(), await triggered.text()).toBe(201);
+
+  await page.goto(`/runs?tab=node-runs&dag_id=${dagId}`);
+  await expect(page.getByRole("tab", { name: "Node Runs" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tabpanel", { name: "Node Runs" }).getByLabel("Task filter")).toHaveValue(String(dagId));
+
+  await page.getByRole("tab", { name: "Task Runs" }).click();
+  const taskRow = page.getByRole("row").filter({ hasText: suffix }).first();
+  await expect(taskRow).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("tab", { name: "Node Runs" }).click();
+  await page.getByRole("tab", { name: "Task Runs" }).click();
+  await expect(taskRow).toBeVisible();
+});
+
+test("tasks offers New folder from the overview", async ({ page }) => {
+  test.setTimeout(60_000);
+  await signIn(page);
+  const name = `E2E folder polish ${Date.now()}`;
+  await page.goto("/tasks");
+  await expect(page.getByRole("button", { name: "New folder" }).first()).toBeVisible();
+  page.once("dialog", (dialog) => void dialog.accept(name));
+  await page.getByRole("button", { name: "New folder" }).first().click();
+  await expect(page.getByRole("button", { name: `Open folder ${name}` })).toBeVisible({
+    timeout: 20_000,
+  });
+});
+
+test("admin and connections keep the active tab in the URL", async ({ page }) => {
+  test.setTimeout(60_000);
+  await signIn(page);
+  await page.goto("/admin?tab=roles");
+  await expect(page.getByRole("tab", { name: "Roles" })).toHaveAttribute("aria-selected", "true");
+  await page.reload();
+  await expect(page.getByRole("tab", { name: "Roles" })).toHaveAttribute("aria-selected", "true");
+
+  await page.goto("/connections?tab=hosts");
+  await expect(page.getByRole("tab", { name: "Hosts" })).toHaveAttribute("aria-selected", "true");
+  await page.reload();
+  await expect(page.getByRole("tab", { name: "Hosts" })).toHaveAttribute("aria-selected", "true");
+});
+
+test("selecting a run node does not refit the DAG viewport", async ({ page }) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  const { dagId } = await seedTask(page);
+  const triggered = await page.request.post(`/api/dags/${dagId}/trigger`, { data: {} });
+  expect(triggered.status(), await triggered.text()).toBe(201);
+  const runId = (await triggered.json()).id as number;
+  await expect
+    .poll(
+      async () => (await (await page.request.get(`/api/runs/${runId}`)).json()).status,
+      { timeout: 40_000 },
+    )
+    .toBe("success");
+
+  await page.goto(`/runs/${runId}`);
+  const viewport = page.locator(".react-flow__viewport");
+  await expect(viewport).toBeVisible({ timeout: 20_000 });
+  const before = await viewport.getAttribute("style");
+  await page.locator(".react-flow__node").filter({ hasText: "Bash" }).click();
+  await expect(page.getByRole("region", { name: "Run console" })).toBeVisible();
+  expect(await viewport.getAttribute("style")).toBe(before);
+});

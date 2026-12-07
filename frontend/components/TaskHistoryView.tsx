@@ -8,11 +8,11 @@ import { StatusTag } from "@/components/StatusTag";
 import { TaskDescriptionText } from "@/components/TaskDescriptionText";
 import { useTriggerRun } from "@/components/TriggerRunModal";
 import { apiFetch } from "@/lib/api";
-import { formatInMacau, kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
+import { formatInMacau, kindLabel, readDisplayKind, triggerLabel, type DisplayKind } from "@/lib/runDisplay";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import type { TaskPermission } from "@/lib/session";
 import { RefreshCw } from "lucide-react";
-import { Alert, App, Breadcrumb, Button, Empty, Input, InputNumber, Segmented, Space, Table, Tabs, Tag, Tooltip, Typography } from "@/components/ui/kit";
+import { Alert, App, Button, Empty, Input, InputNumber, Segmented, Space, Table, Tabs, Tag, Tooltip, Typography } from "@/components/ui/kit";
 import type { TableColumnsType } from "@/components/ui/kit";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -272,9 +272,11 @@ export function TaskHistoryView({
       render: (status: string) => <StatusTag status={status} />,
     },
     {
-      title: "Triggered by",
-      dataIndex: "triggered_by",
-      render: (value: string | null) => value ?? "—",
+      title: "Trigger",
+      key: "trigger",
+      render: (_value: unknown, row) => (
+        <span title={row.triggered_by ?? undefined}>{triggerLabel(row)}</span>
+      ),
     },
     {
       title: "Started",
@@ -293,13 +295,6 @@ export function TaskHistoryView({
 
   return (
     <>
-      <Breadcrumb
-        style={{ marginBottom: 8 }}
-        items={[
-          { title: <Link href="/tasks">Tasks</Link> },
-          ...(taskName ? [{ title: taskName }] : []),
-        ]}
-      />
       <PageHeader
         title={taskName || "Task"}
         tags={task ? <Tag>{task.published ? "Published" : "Unpublished"}</Tag> : null}

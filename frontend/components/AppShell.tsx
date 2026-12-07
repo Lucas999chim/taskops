@@ -2,7 +2,6 @@
 
 import {
   Cable,
-  ChevronRight,
   LayoutDashboard,
   LogOut,
   Monitor,
@@ -43,28 +42,11 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/admin", label: "Admin", icon: Settings },
 ];
 
-const PAGE_TITLES: Record<string, string> = {
-  "/": "Dashboard",
-  "/tasks": "Tasks",
-  "/runs": "Runs",
-  "/connections": "Connections",
-  "/audit": "Audit",
-  "/admin": "Admin",
-  "/api-docs": "Integration API",
-};
-
 function selectedKey(pathname: string, items: NavItem[]): string {
   const match = items.find(
     (item) => pathname === item.href || pathname.startsWith(`${item.href}/`),
   );
   return match?.href ?? "";
-}
-
-function pageTitle(pathname: string, items: NavItem[]): string {
-  const active = selectedKey(pathname, items);
-  if (active) return PAGE_TITLES[active] ?? active;
-  if (pathname.startsWith("/api-docs")) return PAGE_TITLES["/api-docs"];
-  return "Console";
 }
 
 function visible(me: { role: RoleName; is_global_admin?: boolean; team_admin_of?: number[] }, href: string) {
@@ -376,14 +358,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
       </aside>
 
       <div className="flex min-h-screen min-w-0 flex-col pl-16 md:pl-60">
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-border bg-background/85 px-4 backdrop-blur md:px-8">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
-            <span className="hidden text-fg-muted sm:inline">Console</span>
-            <ChevronRight className="hidden size-3.5 shrink-0 text-fg-muted sm:inline" aria-hidden="true" />
-            <span className="truncate font-medium text-foreground">
-              {pageTitle(pathname, items)}
-            </span>
-          </div>
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-end gap-3 border-b border-border bg-background/85 px-4 backdrop-blur md:px-8">
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
@@ -397,7 +372,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
             </kbd>
           </button>
         </header>
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 md:px-8 md:py-8">
+        <main className="w-full flex-1 px-4 py-6 md:px-8 md:py-8">
           {children}
         </main>
       </div>
