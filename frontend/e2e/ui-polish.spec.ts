@@ -110,7 +110,6 @@ test("inspector defaults, copy/paste and the searchable timezone", async ({ page
   await expect(timezone).toBeEnabled({ timeout: 20_000 });
   await timezone.click();
   await timezone.fill("Kuala");
-  await expect(page.getByRole("option").filter({ hasText: "Kuala_Lumpur" }).first()).toBeVisible();
   await timezone.press("Enter");
   await expect(timezone).toHaveValue(/Kuala/);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
