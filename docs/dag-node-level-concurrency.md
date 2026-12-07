@@ -1387,12 +1387,12 @@ must not add a SQLite path.
 | Control validation | A control node that sets `timeout_seconds` is refused at publish/validation time |
 | Control cancel | Cancelling a run with a queued control node marks it `cancelled`; there is no process to kill |
 | Timeout default | An executable node with no `timeout_seconds` has no deadline and is not killed by a timer; `NODE_DEFAULT_TIMEOUT_SECONDS=0` |
-| Timeout | An executable node with an opted-in timeout that ignores `SIGTERM` is `SIGKILL`ed after the 5s grace; attempt `failed` cause `timeout`; run fails fast |
+| Timeout | An executable node with an opted-in timeout that ignores `SIGTERM` is `SIGKILL`ed after the 5s grace; attempt `failed` cause `timeout`; failure isolation applies |
 | Process tree kill | `bash -c 'sleep 100 & wait'` and a nested child are all gone after timeout/cancel |
 | Cancel | Cancel with several running nodes; run `cancelled`, queued `cancelled`, running killed, attempt `cancelled`; a node already finished in its publish phase may settle `success` with its XCom, while all downstream nodes are `cancelled` and never scheduled |
 | Cancel latency | With the 200 ms poll, assert `SIGTERM` arrives within ~200 ms plus margin; with `LISTEN/NOTIFY`, assert ~10–50 ms; dead within the 2s cancel grace |
 | Worker death | Kill the worker; `PR_SET_PDEATHSIG` kills the runner and children; stale sweep fails the node |
-| Stale lease | Age `lease_expires_at`; sweep marks the node failed and the run fails fast; a live heartbeat prevents it |
+| Stale lease | Age `lease_expires_at`; sweep marks the node failed and failure isolation applies; a live heartbeat prevents it |
 | Lost lease | A worker that lost its lease cannot write success; its result is discarded |
 | Failure isolation | One node fails while an independent sibling runs; the sibling finishes, downstream of the failure is cancelled, run `failed` |
 | Retry | `max_retries=2` gives two retries then failure isolation; deterministic errors and timeouts do not retry |
@@ -1432,7 +1432,7 @@ A Playwright DAG with two independent `timedelta`/`bash` nodes:
 2. The header shows `Running 2 / 4`.
 3. Cancel; both stop and the run shows `cancelled`.
 4. A failing node with a running independent sibling lets that sibling finish; the run ends failed.
-5. A node with a short timeout shows `Timed out`, and the run fails fast.
+5. A node with a short timeout shows `Timed out`, and the run ends failed once its independent branches finish.
 
 ## 11. Phased delivery plan
 

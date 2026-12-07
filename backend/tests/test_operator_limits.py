@@ -14,7 +14,7 @@ import pytest
 
 from app.config import Settings, get_settings
 from app.services.logs import log_message
-from app.services.operators.process_group import Budget, rlimit_preexec
+from app.services.operators.process_group import Budget, _nproc_limit, rlimit_preexec
 from app.worker import poll_once
 
 _LIMITS = (resource.RLIMIT_AS, resource.RLIMIT_CPU, resource.RLIMIT_FSIZE, resource.RLIMIT_NOFILE)
@@ -487,3 +487,13 @@ def test_a_child_forks_a_helper_under_an_explicit_nproc_limit(monkeypatch):
     assert printed["as"][0] == _clamped(resource.RLIMIT_AS, settings.operator_rlimit_as_bytes)
     assert printed["cpu"][0] == _clamped(resource.RLIMIT_CPU, 8)
     assert "operator_rlimit_nproc" not in Settings.model_fields
+
+
+def test_an_env_file_value_counts_as_an_explicit_operator_max_procs(tmp_path, monkeypatch):
+    """`.env` reaches pydantic, not os.environ; it must still honour the cap."""
+    monkeypatch.delenv("OPERATOR_MAX_PROCS", raising=False)
+    env_file = tmp_path / "ops.env"
+    env_file.write_text("OPERATOR_MAX_PROCS=5000\n")
+    settings = Settings(_env_file=str(env_file))
+    assert "operator_max_procs" in settings.model_fields_set
+    assert _nproc_limit(settings) == 5000
