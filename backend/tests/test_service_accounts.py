@@ -652,3 +652,34 @@ def _body_schema(schema: dict, path: str, method: str) -> dict:
         name = body["$ref"].rsplit("/", 1)[-1]
         return schema["components"]["schemas"][name]
     return body
+
+
+def test_service_account_run_payload_has_no_graph_definition(client):
+    """A service account gets run state, never the complete nodes/edges snapshot."""
+    dag_id = _dag(client, "strip-graph")
+    version = _publish(client, dag_id, _bash())
+    created = _create_account(client, "stripper", [dag_id])
+    headers = _bearer(_exchange(client, created["client_id"], created["client_secret"]).json()["access_token"])
+
+    triggered = client.post(
+        f"/dags/{dag_id}/trigger",
+        headers=headers,
+        json={"dag_version_id": version["id"]},
+    )
+    assert triggered.status_code == 201, triggered.text
+    assert "definition" not in triggered.json()
+    run_id = triggered.json()["id"]
+
+    detail = client.get(f"/runs/{run_id}", headers=headers)
+    assert detail.status_code == 200, detail.text
+    assert "definition" not in detail.json()
+    assert '"edges"' not in detail.text
+
+    cancelled = client.post(f"/runs/{run_id}/cancel", headers=headers)
+    assert cancelled.status_code == 200, cancelled.text
+    assert "definition" not in cancelled.json()
+
+    # A human caller still receives the immutable snapshot.
+    human = client.get(f"/runs/{run_id}")
+    assert human.status_code == 200, human.text
+    assert isinstance(human.json()["definition"], dict)

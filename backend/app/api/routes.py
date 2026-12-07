@@ -79,6 +79,7 @@ from app.models.smtp_connection import SmtpConnection
 from app.models.login_whitelist import LoginWhitelistEntry
 from app.models.role_mapping import RoleMapping, RoleName
 from app.models.run import ListKind, Run, RunStatus
+from app.models.schedule_fire import ScheduleFire
 from app.schemas import (
     ClearCreate,
     CompleteCreate,
@@ -179,6 +180,7 @@ from app.services.serialization import (
     run_list_payload,
     run_payload,
     run_summary_payload,
+    strip_run_definition,
     version_payload,
 )
 from app.services.graph import (
@@ -438,9 +440,25 @@ def update_dag(
     if "description" in body.model_fields_set:
         dag.description = body.description
     dag.concurrency = body.concurrency
-    if "folder_id" in body.model_fields_set:
-        if body.folder_id is not None and session.get(TaskFolder, body.folder_id) is None:
-            raise HTTPException(status_code=404, detail="folder not found")
+    if "folder_id" in body.model_fields_set and body.folder_id != dag.folder_id:
+        # Moving a task rewrites which folder ACL it inherits. Use the same
+        # Option 1 rule as POST /dags: only a global admin may leave a task
+        # ungrouped, and anyone else needs task.edit on the target folder, so
+        # a move cannot land in a folder the caller does not control.
+        if body.folder_id is None:
+            if not is_global_admin(actor):
+                raise HTTPException(
+                    status_code=403,
+                    detail="task.edit on the target folder is required",
+                )
+        else:
+            if session.get(TaskFolder, body.folder_id) is None:
+                raise HTTPException(status_code=404, detail="folder not found")
+            if not can_create_task(session, actor, body.folder_id):
+                raise HTTPException(
+                    status_code=403,
+                    detail="task.edit on the target folder is required",
+                )
         dag.folder_id = body.folder_id
     try:
         session.flush()
@@ -799,12 +817,15 @@ def trigger_dag_route(
     else:
         require_task_perm(session, actor, dag_id, "task.trigger")
     try:
-        return trigger_dag(
+        queued = trigger_dag(
             dag_id=dag_id,
             triggered_by=actor.username,
             dag_version_id=payload.dag_version_id,
             inputs=payload.inputs,
         )
+        if actor.service_account_id is not None:
+            strip_run_definition(queued)
+        return queued
     except ConcurrencyConflict as exc:
         raise HTTPException(
             status_code=409,
@@ -1514,6 +1535,8 @@ def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -
     payload["permissions"] = sorted(permissions)
     dag = session.get(Dag, run.dag_id)
     payload["dag_name"] = dag.name if dag is not None else ""
+    if actor.service_account_id is not None:
+        strip_run_definition(payload)
     return payload
 
 
@@ -1563,7 +1586,10 @@ def cancel_run(run_id: int, request: Request, session: Session = Depends(get_db)
         forbid_run_mutate(actor, run)
     else:
         require_task_perm(session, actor, run.dag_id, "task.cancel")
-    return _transition(session, run_id, RunStatus.CANCELLED)
+    payload = _transition(session, run_id, RunStatus.CANCELLED)
+    if actor.service_account_id is not None:
+        strip_run_definition(payload)
+    return payload
 
 
 @router.post("/runs/{run_id}/clear")
@@ -1826,6 +1852,10 @@ def delete_dag(dag_id: int, request: Request, session: Session = Depends(get_db)
 
     from app.models.design_lock import DesignLock
 
+    # Schedule fire rows reference the task even when no run was queued, so
+    # they must go first or PostgreSQL raises a ForeignKeyViolation and the
+    # delete becomes a 500.
+    session.execute(delete(ScheduleFire).where(ScheduleFire.dag_id == dag_id))
     session.execute(delete(DesignLock).where(DesignLock.dag_id == dag_id))
     session.execute(delete(DagVersion).where(DagVersion.dag_id == dag_id))
     session.delete(dag)

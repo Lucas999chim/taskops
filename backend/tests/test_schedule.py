@@ -1190,3 +1190,43 @@ def _set_enabled(dag_id: int, enabled: bool) -> None:
             text("UPDATE dags SET schedule_enabled = :enabled WHERE id = :dag_id"),
             {"enabled": enabled, "dag_id": dag_id},
         )
+
+
+def _insert_fire(dag_id: int, fire_key: str, *, run_id: int | None) -> None:
+    with get_engine().begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO schedule_fires "
+                "(dag_id, fire_key, kind, scheduled_for, run_id, created_at) "
+                "VALUES (:dag_id, :fire_key, 'scheduled', :at, :run_id, :at)"
+            ),
+            {
+                "dag_id": dag_id,
+                "fire_key": fire_key,
+                "at": datetime(2026, 10, 15, 9, 0, 0),
+                "run_id": run_id,
+            },
+        )
+
+
+def test_deleting_a_task_removes_its_schedule_fires(client):
+    """A fire row must not turn task deletion into a ForeignKeyViolation 500."""
+    dag_id = _publish(client, "deletable-fires")
+    other = _publish(client, "fire-owner")
+    held = client.post(f"/dags/{other}/trigger", json={})
+    assert held.status_code == 201, held.text
+    # One blocked occurrence and one recorded occurrence. The task owning the
+    # recorded run keeps its own history and is still refused by the 409 rule;
+    # this task only carries a leftover row.
+    _insert_fire(dag_id, "blocked-1", run_id=None)
+    _insert_fire(dag_id, "recorded-1", run_id=held.json()["id"])
+
+    deleted = client.delete(f"/dags/{dag_id}")
+    assert deleted.status_code == 204, deleted.text
+    with get_engine().connect() as connection:
+        left = connection.execute(
+            text("SELECT count(*) FROM schedule_fires WHERE dag_id = :dag_id"),
+            {"dag_id": dag_id},
+        ).scalar_one()
+    assert left == 0
+    assert client.get(f"/dags/{dag_id}").status_code == 404
