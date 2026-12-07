@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { App, Button, Input, Select, Space, Tag } from "@/components/ui/kit";
+import { App, Button, Select, Space, Tag } from "@/components/ui/kit";
 import {
   Dialog,
   DialogContent,
@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { UserPicker } from "@/components/UserPicker";
 import { apiFetch } from "@/lib/api";
 
 type RoleRow = { id: number; name: string; permissions: string[]; is_system: boolean };
@@ -235,14 +236,14 @@ export function TaskAccessDialog({
                 style={{ width: 180 }}
               />
             ) : (
-              <Input
-                aria-label="ACL username"
+              <UserPicker
+                label="ACL username"
                 placeholder="Username"
                 value={draft.subject_id}
-                onChange={(event) =>
-                  setDraft((current) => ({ ...current, subject_id: event.target.value }))
+                onChange={(value) =>
+                  setDraft((current) => ({ ...current, subject_id: value }))
                 }
-                style={{ width: 180 }}
+                width={180}
               />
             )}
             <Select<number>

@@ -1,0 +1,188 @@
+"""Unified local/LDAP directory, login timestamps and enabled-account enforcement."""
+
+from __future__ import annotations
+
+from sqlalchemy import delete, select
+
+from app.database import _migrate_schema, get_engine, get_session_factory
+from app.models.user_identity import UserIdentity
+from app.services.ldap_auth import set_directory
+from tests.rbac_helpers import add_team_member, create_local_user, create_team
+
+
+class FakeDirectory:
+    def __init__(self, users: dict[str, tuple[str, list[str]]]) -> None:
+        self.users = users
+
+    def authenticate(self, username: str, password: str) -> list[str] | None:
+        row = self.users.get(username)
+        if row is None or row[0] != password:
+            return None
+        return list(row[1])
+
+
+def _login(client, username: str, password: str = "secret"):
+    return client.post("/auth/login", json={"username": username, "password": password})
+
+
+def _user(client, username: str) -> dict:
+    response = client.get("/users")
+    assert response.status_code == 200, response.text
+    return next(row for row in response.json() if row["username"] == username)
+
+
+def _ldap_user(client, username: str = "ldap-bob") -> None:
+    set_directory(FakeDirectory({username: ("secret", ["readers"])}))
+    assert client.post(
+        "/role-mappings", json={"ldap_group": "readers", "role": "viewer"}
+    ).status_code == 201
+    assert client.post("/login-whitelist", json={"username": username}).status_code == 201
+    logged = _login(client, username)
+    assert logged.status_code == 200, logged.text
+
+
+def test_local_user_is_listed_before_and_after_first_login(client):
+    create_local_user(client, "dir-local")
+    before = _user(client, "dir-local")
+    assert before["auth_source"] == "local"
+    assert before["first_login_at"] is None
+    assert before["last_login_at"] is None
+    assert before["is_active"] is True
+
+    assert _login(client, "dir-local").status_code == 200
+    after = _user(client, "dir-local")
+    assert after["first_login_at"] is not None
+    assert after["last_login_at"] is not None
+    assert after["first_login_at"] == after["last_login_at"]
+
+    assert _login(client, "dir-local").status_code == 200
+    later = _user(client, "dir-local")
+    assert later["first_login_at"] == after["first_login_at"]
+    assert later["last_login_at"] >= after["last_login_at"]
+
+
+def test_ldap_login_creates_an_ldap_identity(client):
+    _ldap_user(client, "ldap-dir")
+    row = _user(client, "ldap-dir")
+    assert row["auth_source"] == "ldap"
+    assert row["first_login_at"] is not None
+    assert row["last_login_at"] is not None
+
+
+def test_disabling_a_local_user_blocks_login_and_invalidates_the_session(client):
+    create_local_user(client, "disabled-local")
+    logged = _login(client, "disabled-local")
+    assert logged.status_code == 200, logged.text
+    token = logged.json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    disabled = client.patch("/users/disabled-local", json={"is_active": False})
+    assert disabled.status_code == 200, disabled.text
+    assert disabled.json()["is_active"] is False
+    assert client.get("/auth/me", headers=headers).status_code == 401
+    blocked = _login(client, "disabled-local")
+    assert blocked.status_code == 403, blocked.text
+    assert blocked.json()["detail"] == "account disabled"
+
+
+def test_disabling_an_ldap_user_blocks_login_and_invalidates_the_session(client):
+    _ldap_user(client, "ldap-disabled")
+    logged = _login(client, "ldap-disabled")
+    assert logged.status_code == 200, logged.text
+    token = logged.json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    disabled = client.patch("/users/ldap-disabled", json={"is_active": False})
+    assert disabled.status_code == 200, disabled.text
+    assert client.get("/auth/me", headers=headers).status_code == 401
+    blocked = _login(client, "ldap-disabled")
+    assert blocked.status_code == 403, blocked.text
+    assert blocked.json()["detail"] == "account disabled"
+
+
+def test_admin_cannot_disable_the_signed_in_or_only_active_admin_account(client):
+    self_disable = client.patch("/users/local-admin", json={"is_active": False})
+    assert self_disable.status_code == 409, self_disable.text
+    assert self_disable.json()["detail"] == "cannot disable the signed-in account"
+
+    set_directory(FakeDirectory({"ldap-admin": ("secret", ["admins"])}))
+    assert client.post(
+        "/role-mappings", json={"ldap_group": "admins", "role": "admin"}
+    ).status_code == 201
+    assert client.post(
+        "/login-whitelist", json={"username": "ldap-admin"}
+    ).status_code == 201
+    boss = _login(client, "ldap-admin")
+    assert boss.status_code == 200, boss.text
+    boss_headers = {"Authorization": f"Bearer {boss.json()['token']}"}
+
+    last_admin = client.patch(
+        "/users/local-admin", json={"is_active": False}, headers=boss_headers
+    )
+    assert last_admin.status_code == 409, last_admin.text
+    assert last_admin.json()["detail"] == "cannot disable the last active global admin"
+    own = client.patch(
+        "/users/ldap-admin", json={"is_active": False}, headers=boss_headers
+    )
+    assert own.status_code == 409, own.text
+    assert own.json()["detail"] == "cannot disable the signed-in account"
+
+
+def test_migration_backfills_the_directory_for_existing_local_users(client):
+    create_local_user(client, "backfill-local")
+    with get_session_factory()() as session:
+        session.execute(
+            delete(UserIdentity).where(UserIdentity.username == "backfill-local")
+        )
+        session.commit()
+    with get_engine().begin() as connection:
+        _migrate_schema(connection)
+    with get_session_factory()() as session:
+        row = session.scalar(
+            select(UserIdentity).where(UserIdentity.username == "backfill-local")
+        )
+    assert row is not None
+    assert row.auth_source == "local"
+    assert row.is_active is True
+
+
+def test_removing_a_team_member_keeps_the_directory_and_session(client):
+    create_local_user(client, "team-local")
+    local_login = _login(client, "team-local")
+    assert local_login.status_code == 200, local_login.text
+    local_headers = {"Authorization": f"Bearer {local_login.json()['token']}"}
+    local_first = _user(client, "team-local")["first_login_at"]
+    team_id = create_team(client, "Membership only")
+    local_member = add_team_member(client, team_id, "team-local")
+    removed = client.delete(f"/teams/{team_id}/members/{local_member['id']}")
+    assert removed.status_code == 204, removed.text
+    assert client.get("/auth/me", headers=local_headers).status_code == 200
+    local_after = _user(client, "team-local")
+    assert local_after["first_login_at"] == local_first
+    assert local_after["is_active"] is True
+
+    _ldap_user(client, "team-ldap")
+    ldap_login = _login(client, "team-ldap")
+    assert ldap_login.status_code == 200, ldap_login.text
+    ldap_headers = {"Authorization": f"Bearer {ldap_login.json()['token']}"}
+    ldap_first = _user(client, "team-ldap")["first_login_at"]
+    ldap_member = add_team_member(client, team_id, "team-ldap")
+    removed = client.delete(f"/teams/{team_id}/members/{ldap_member['id']}")
+    assert removed.status_code == 204, removed.text
+    assert client.get("/auth/me", headers=ldap_headers).status_code == 200
+    ldap_after = _user(client, "team-ldap")
+    assert ldap_after["first_login_at"] == ldap_first
+    assert ldap_after["auth_source"] == "ldap"
+
+
+def test_deleting_a_local_user_removes_the_directory_row_and_session(client):
+    user_id = create_local_user(client, "deleted-local")
+    logged = _login(client, "deleted-local")
+    assert logged.status_code == 200, logged.text
+    headers = {"Authorization": f"Bearer {logged.json()['token']}"}
+    assert client.get("/auth/me", headers=headers).status_code == 200
+
+    deleted = client.delete(f"/local-users/{user_id}")
+    assert deleted.status_code == 204, deleted.text
+    assert all(row["username"] != "deleted-local" for row in client.get("/users").json())
+    assert client.get("/auth/me", headers=headers).status_code == 401

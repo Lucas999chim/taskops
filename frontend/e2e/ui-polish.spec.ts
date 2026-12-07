@@ -5,7 +5,7 @@ const ADMIN_PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
 
 async function signIn(page: Page) {
   await page.goto("/login");
-  await page.getByPlaceholder("LDAP user or local admin").fill(ADMIN_USERNAME);
+  await page.getByPlaceholder("Username").fill(ADMIN_USERNAME);
   await page.locator('input[type="password"]').fill(ADMIN_PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/$/);

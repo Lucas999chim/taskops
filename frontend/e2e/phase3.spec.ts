@@ -5,7 +5,7 @@ const PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
 
 async function signIn(page: Page) {
   await page.goto("/login");
-  await page.getByPlaceholder("LDAP user or local admin").fill(USERNAME);
+  await page.getByPlaceholder("Username").fill(USERNAME);
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/$/);
@@ -101,7 +101,7 @@ test("admin splits into four sections and shows the one-time API secret card", a
   }
 
   await page.getByRole("tab", { name: "Identities" }).click();
-  await expect(page.getByRole("heading", { name: "Local users" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Users" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Login whitelist" })).toBeVisible();
 
   await page.getByRole("tab", { name: "API Clients" }).click();
