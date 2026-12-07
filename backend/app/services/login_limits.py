@@ -18,7 +18,7 @@ import math
 from datetime import datetime, timedelta
 
 from fastapi import Request
-from sqlalchemy import case, delete, select
+from sqlalchemy import case, delete, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -92,14 +92,19 @@ def record_login_failure(session: Session, username: str, ip: str) -> None:
     session.flush()
 
 
-def clear_login_failures(session: Session, username: str) -> None:
-    """Clear the username counter after a successful login."""
-    session.execute(
-        delete(LoginFailure).where(
-            LoginFailure.scope == "username",
-            LoginFailure.key == _key(username),
-        )
-    )
+def clear_login_failures(session: Session, username: str, ip: str | None = None) -> None:
+    """Clear the username counter after a successful login.
+
+    The client IP counter is cleared too when ``ip`` is given: a busy NAT can
+    accumulate failures from unrelated people, and a successful sign-in from
+    that address is proof it should not stay locked.
+    """
+    conditions = [
+        (LoginFailure.scope == "username") & (LoginFailure.key == _key(username))
+    ]
+    if ip is not None:
+        conditions.append((LoginFailure.scope == "ip") & (LoginFailure.key == _key(ip)))
+    session.execute(delete(LoginFailure).where(or_(*conditions)))
     session.flush()
 
 

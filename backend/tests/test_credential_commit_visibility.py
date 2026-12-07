@@ -73,12 +73,22 @@ def test_service_token_is_visible_immediately(client):
     assert created.status_code == 201, created.text
     account = created.json()
 
+    request = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/auth/token",
+            "headers": [],
+            "client": ("testclient", 0),
+        }
+    )
     with get_session_factory()() as session:
         payload = exchange_token(
             TokenExchange(
                 client_id=account["client_id"],
                 client_secret=account["client_secret"],
             ),
+            request,
             session,
         )
         with get_session_factory()() as other:

@@ -170,6 +170,24 @@ class RunGate:
         )
 
 
+def sweep_dead_slots() -> int:
+    """Delete seat rows that no live queued or running attempt can use.
+
+    A worker killed mid-attempt can leave a slot behind. The old per-worker
+    sweep only saw rows the same worker touched again, so a dead worker's row
+    held a seat forever. Liveness is the attempt, not the worker, so every slot
+    outside the live set is safe to remove.
+    """
+    with get_session_factory()() as session:
+        result = session.execute(
+            delete(ConnectionSlot)
+            .where(ConnectionSlot.id.not_in(_live_ids()))
+            .execution_options(synchronize_session=False)
+        )
+        session.commit()
+        return result.rowcount or 0
+
+
 def connection_waits(session: Session, run_id: int) -> Mapping[int, ConnectionWait]:
     rows = session.scalars(
         select(ConnectionSlot).where(

@@ -12,6 +12,7 @@ from app.database import get_db
 from app.schemas import LoginCreate, TokenExchange
 from app.services.access import (
     ALL_PERMISSIONS,
+    chunks,
     is_global_admin,
     task_permissions_many,
     team_admin_team_ids,
@@ -48,12 +49,29 @@ router = APIRouter()
     "/auth/token",
     summary="Exchange a client id and client secret for an access token",
 )
-def exchange_token(body: TokenExchange, session: Session = Depends(get_db)) -> dict:
+def exchange_token(
+    body: TokenExchange,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
     """Exchange service account credentials for a bearer token that lasts one hour."""
+    ip = client_ip(request)
+    retry_after = login_retry_after(session, body.client_id, ip)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail="too many failed token attempts",
+            headers={"Retry-After": str(retry_after)},
+        )
     try:
         payload = exchange_client_credentials(session, body.client_id, body.client_secret)
     except ServiceAccountRejected as exc:
+        record_login_failure(session, body.client_id, ip)
+        # Commit before the rejection leaves this process: a later attempt may
+        # hit a different worker and must see the incremented counter.
+        session.commit()
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
+    clear_login_failures(session, body.client_id, ip)
     # Commit before the token leaves this process: the next request may arrive
     # on another database connection and must already see the token row.
     session.commit()
@@ -95,7 +113,7 @@ def login(
         session.commit()
         status = 401 if exc.reason is LoginDenial.INVALID_CREDENTIALS else 403
         raise HTTPException(status_code=status, detail=exc.reason.value) from None
-    clear_login_failures(session, body.username)
+    clear_login_failures(session, body.username, ip)
     try:
         maybe_purge_expired_sessions()
     except Exception:
@@ -132,11 +150,19 @@ def me(request: Request, session: Session = Depends(get_db)) -> dict:
 
         visible = visible_dag_ids(session, actor)
         if visible:
-            dags = session.scalars(select(Dag).where(Dag.id.in_(visible))).all()
-            permissions = task_permissions_many(session, actor, dags)
-            can_clear_any = any(
-                "task.clear" in granted for granted in permissions.values()
-            )
+            # A wide folder grant can exceed PostgreSQL's 65,535 bind
+            # parameters, so load and evaluate one chunk at a time and stop as
+            # soon as a clearable task proves the answer.
+            for batch in chunks(sorted(visible)):
+                dags = session.scalars(
+                    select(Dag).where(Dag.id.in_(batch))
+                ).all()
+                permissions = task_permissions_many(session, actor, dags)
+                if any(
+                    "task.clear" in granted for granted in permissions.values()
+                ):
+                    can_clear_any = True
+                    break
     return {
         "username": actor.username,
         "role": actor.role,
