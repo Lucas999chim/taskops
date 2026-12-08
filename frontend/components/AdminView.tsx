@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { FoldersPanel, RolesPanel, TeamsPanel, UsersPanel } from "@/components/AdminAccessPanels";
+import { AdminPluginsPanel } from "@/components/AdminPluginsPanel";
 import { Forbidden } from "@/components/Forbidden";
 import { HealthProbe } from "@/components/HealthProbe";
 import { ListPager } from "@/components/ListPager";
@@ -65,7 +66,7 @@ const roleOptions = [
   { value: "admin", label: "admin" },
 ] as const;
 
-const ADMIN_TAB_KEYS = ["users", "teams", "roles", "folders", "ldap", "api", "health"] as const;
+const ADMIN_TAB_KEYS = ["users", "teams", "roles", "folders", "ldap", "api", "plugins", "health"] as const;
 
 export function AdminView() {
   const router = useRouter();
@@ -199,6 +200,18 @@ export function AdminView() {
                 description="Service accounts for external systems. They have no password login and only reach the tasks bound to them."
               >
                 <ServiceAccounts />
+              </Section>
+            ),
+          },
+          {
+            key: "plugins",
+            label: "Plugins",
+            children: (
+              <Section
+                title="Custom operator plugins"
+                description="Read-only Python files mounted from TASKOPS_PLUGINS_DIR. A failed file is isolated and shown as an error card; a reload picks up new, changed, and removed operators immediately."
+              >
+                <AdminPluginsPanel />
               </Section>
             ),
           },

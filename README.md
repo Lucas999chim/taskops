@@ -16,6 +16,7 @@ PostgreSQL 16 is the database. There is no Celery.
 - `docker-compose.live-sql.yml`. Test-only MySQL 8.4 and PostgreSQL 16. `docker compose up` does not start it.
 - `docs/nginx.example.conf` — optional reverse-proxy example, not used by the apps
 - `docs/attempt-log-standard.md` — attempt-log line format and operator messages (source of truth)
+- `docs/custom-operators.md` — custom operator plugins: manifest, SDK, mount, and admin reload
 
 ## Docker Desktop
 
@@ -393,6 +394,14 @@ Local admin: set `LOCAL_ADMIN_PASSWORD` (and `SECRET_KEY`) and start the API. Th
 LDAP: set `LDAP_URL`. The API imports `ldap3` only then. Bind uses `LDAP_USER_DN_TEMPLATE` (`{username}` and `{base}`). Group values from `LDAP_GROUP_ATTRIBUTE` must equal `RoleMapping.ldap_group`. An admin adds those rows in the admin page or with `POST /role-mappings`. Unmapped groups are denied. The username must also be on the login whitelist. An admin adds it on the admin page or with `POST /login-whitelist` and a body of `{"username": "alice"}`. The match is exact and case-sensitive, and the server does not trim. An empty whitelist blocks every LDAP user. The local admin (`LOCAL_ADMIN_USERNAME`) is never checked against it. Removing a username blocks that user's next sign-in. An open session expires `SESSION_ABSOLUTE_TTL_HOURS` after login (default 12) or after `SESSION_IDLE_TIMEOUT_MINUTES` without a request (default 60), whichever comes first; logout revokes it immediately. A rejected token returns 401 with `session expired`, `session idle timeout`, or `session revoked`, and the message never contains the token. `last_used_at` updates at most once a minute. Sessions stored before the lifetime columns existed are rejected, so an upgrade requires signing in again. Invalid sessions are deleted after `SESSION_PURGE_GRACE_DAYS` (default 7; 0 deletes at the next sweep); the API sweeps at startup and at most once every 24 hours per process. Upgrading creates an empty whitelist, so sign in as the local admin and add LDAP users before they can sign in again. Tests use a directory double (`set_directory`) instead of a live server.
 
 `triggered_by` on a trigger is the logged-in username. A client-supplied actor is ignored.
+
+## Custom operators
+
+`TASKOPS_PLUGINS_DIR` adds Python operators without rebuilding the image. The
+Admin → Plugins page lists loaded files, isolated load errors, and offers a
+reload that refreshes the Design palette immediately. The manifest, parameter
+types, `taskops` SDK, branch plugins, and `_shared/` helpers are documented in
+[docs/custom-operators.md](docs/custom-operators.md).
 
 ## XCom
 
