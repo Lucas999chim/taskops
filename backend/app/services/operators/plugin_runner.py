@@ -387,6 +387,8 @@ def execute(spec: PluginSpec, ctx: AttemptCtx) -> OperatorOutcome:
                     node_id=ctx.node_id,
                     mode="plugin",
                     workdir=cwd,
+                    attempt=ctx.attempt,
+                    retry_index=ctx.retry_index,
                 ),
                 operator=spec.operator_id,
                 run_dir=ctx.run_dir,

@@ -51,6 +51,8 @@ def _with_context(
     node_id: str,
     mode: str,
     cwd: str,
+    attempt: int = 1,
+    retry_index: int = 0,
 ) -> dict[str, str]:
     return with_context_env(
         extra_env,
@@ -60,6 +62,8 @@ def _with_context(
         node_id=node_id,
         mode=mode,
         workdir=cwd,
+        attempt=attempt,
+        retry_index=retry_index,
     )
 
 
@@ -103,6 +107,8 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
                         node_id=ctx.node_id,
                         mode=mode,
                         cwd=cwd,
+                        attempt=ctx.attempt,
+                        retry_index=ctx.retry_index,
                     ),
                     operator=OPERATOR,
                     run_dir=ctx.run_dir,
@@ -127,6 +133,8 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
                         node_id=ctx.node_id,
                         mode=mode,
                         cwd=cwd,
+                        attempt=ctx.attempt,
+                        retry_index=ctx.retry_index,
                     ),
                     operator=OPERATOR,
                     run_dir=ctx.run_dir,
