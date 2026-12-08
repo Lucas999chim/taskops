@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import io
 import re
+import socket
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import BinaryIO, Literal, Protocol
@@ -162,6 +163,37 @@ class HttpCall:
             return
         self._closed = True
         self._client.close()
+
+    def abort(self) -> None:
+        """Abort an in-flight request, including one still waiting for headers.
+
+        ``httpx.Client.close()`` closes the pool but leaves the socket of an
+        active stream open, so a server that accepts TCP and never sends
+        response headers keeps the request blocked. Closing the active
+        connection sockets first forces the stream to fail immediately.
+        """
+        transport = getattr(self._client, "_transport", None)
+        pool = getattr(transport, "_pool", None)
+        for connection in list(getattr(pool, "connections", ()) or ()):
+            inner = getattr(connection, "_connection", None)
+            network_stream = getattr(inner, "_network_stream", None)
+            if network_stream is None:
+                continue
+            try:
+                sock = network_stream.get_extra_info("socket")
+            except Exception:
+                continue
+            if sock is None:
+                continue
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                sock.close()
+            except OSError:
+                pass
+        self.close()
 
     def __repr__(self) -> str:
         return f"HttpCall(base_url={self.base_url!r})"

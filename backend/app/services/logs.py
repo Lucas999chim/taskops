@@ -194,9 +194,69 @@ def log_message(line: str) -> str:
     return match.group("message")
 
 
+class LogMasker:
+    """Secrets registered while a process is already logging.
+
+    A fixed ``redacting`` scope covers values known before the child starts.
+    The connection broker learns a password only when a script asks for that
+    connection, so it adds it to a masker the log drain thread already holds.
+    Reads take a lock and a snapshot: the drain thread and the broker thread
+    never see a half-updated set.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._values: frozenset[str] = frozenset()
+
+    def add(self, values: Iterable[str | None]) -> None:
+        fresh: set[str] = set()
+        for value in values:
+            if not value:
+                continue
+            fresh.add(value)
+            # A private key is decrypted as one multi-line value, but child
+            # stdout is masked line by line. Register non-empty body lines too,
+            # skipping the PEM header/footer and trivially short fragments.
+            if "\n" not in value:
+                continue
+            for line in value.splitlines():
+                fragment = line.strip()
+                if len(fragment) < 4:
+                    continue
+                if fragment.startswith("-----BEGIN ") or fragment.startswith("-----END "):
+                    continue
+                fresh.add(fragment)
+        if not fresh:
+            return
+        with self._lock:
+            self._values = self._values | frozenset(fresh)
+
+    def snapshot(self) -> frozenset[str]:
+        with self._lock:
+            return self._values
+
+    def __repr__(self) -> str:
+        return "LogMasker()"
+
+
+@contextmanager
+def using_masker(masker: LogMasker | None) -> Iterator[None]:
+    """Make ``masker`` visible to log lines written by this thread."""
+    previous = getattr(_REDACT_LOCAL, "masker", None)
+    _REDACT_LOCAL.masker = masker
+    try:
+        yield
+    finally:
+        _REDACT_LOCAL.masker = previous
+
+
 def _thread_redactions() -> frozenset[str]:
     """Redaction values visible to the calling thread."""
-    return getattr(_REDACT_LOCAL, "values", frozenset())
+    values: frozenset[str] = getattr(_REDACT_LOCAL, "values", frozenset())
+    masker: LogMasker | None = getattr(_REDACT_LOCAL, "masker", None)
+    if masker is not None:
+        values = values | masker.snapshot()
+    return values
 
 
 @contextmanager
@@ -289,7 +349,12 @@ class _Quota:
 
 
 @contextmanager
-def logged_stdout(path: Path, *, level: LogLevel = "INFO") -> Iterator[BinaryIO]:
+def logged_stdout(
+    path: Path,
+    *,
+    level: LogLevel = "INFO",
+    masker: LogMasker | None = None,
+) -> Iterator[BinaryIO]:
     """Yield a binary pipe for a child process.
 
     Each line the child writes is appended to ``path`` with ``level``. The caller
@@ -310,8 +375,9 @@ def logged_stdout(path: Path, *, level: LogLevel = "INFO") -> Iterator[BinaryIO]
     def drain() -> None:
         # A new thread starts with an empty thread-local scope. Re-enter the
         # scope captured when the pipe was opened so child output keeps the
-        # same redaction as the operator thread that spawned it.
-        with redacting(inherited):
+        # same redaction as the operator thread that spawned it. The masker is
+        # shared, so a broker thread can add a secret after the drain started.
+        with using_masker(masker), redacting(inherited):
             try:
                 with os.fdopen(read_fd, "rb", buffering=0) as reader:
                     pending = bytearray()
