@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { OperatorGlyph } from "@/components/OperatorGlyph";
+import { useOperatorMissing } from "@/components/OperatorCatalogProvider";
 import { useCanvasRun } from "@/components/CanvasRunWatch";
 import { canvasToneLabel } from "@/lib/attemptStatus";
 import { operatorLabel } from "@/lib/dagDefinition";
@@ -19,13 +20,20 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
   const duration = nodeDuration(attempt, running ? now : null);
   const typeLabel = operatorLabel(data.operator);
   const customName = data.displayName?.trim() ?? "";
+  const missing = useOperatorMissing(data.operator);
   const title = customName || typeLabel;
+  const typeLine = missing
+    ? `Missing plugin · ${data.operator}`
+    : customName
+      ? typeLabel
+      : "Operator";
   const statusLabel = tone ? canvasToneLabel(tone) : null;
   const accent = operatorAccent(data.operator);
   const className = [
     "operator-node",
     data.operator === "start" ? "is-start" : "",
     data.operator === "branch" ? "is-branch" : "",
+    missing ? "is-missing" : "",
     selected ? "is-selected" : "",
     tone ? "is-run" : "",
     tone ? `is-run-${tone}` : "",
@@ -47,6 +55,7 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
       className={className}
       style={{ ["--operator-accent" as string]: accent }}
       data-testid={`operator-node-${id}`}
+      data-missing={missing ? "true" : undefined}
     >
       <span className="operator-node__accent" aria-hidden="true" />
       <Handle type="target" position={Position.Left} style={handleStyle} />
@@ -59,7 +68,7 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
             <div className="operator-node__label" title={title}>
               {title}
             </div>
-            <div className="operator-node__type">{customName ? typeLabel : "Operator"}</div>
+            <div className="operator-node__type">{typeLine}</div>
           </div>
           {tone ? <span className={`operator-node__dot is-run-${tone}`} aria-hidden="true" /> : null}
         </div>

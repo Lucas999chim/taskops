@@ -26,10 +26,14 @@ import {
 } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { apiFetch } from "@/lib/api";
+import {
+  knownOperatorIds,
+  operatorFilterOptions,
+  useOperatorCatalog,
+} from "@/lib/operatorCatalog";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import {
   NODE_STATUS_OPTIONS,
-  OPERATOR_OPTIONS,
   activeNodeFilterCount,
   buildNodeRunQuery,
   defaultNodeRunFilters,
@@ -105,6 +109,16 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
   const [confirming, setConfirming] = useState(false);
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const requestSeq = useRef(0);
+  const operatorCatalog = useOperatorCatalog(Boolean(me));
+  const operatorOptions = useMemo(
+    () => operatorFilterOptions(operatorCatalog.entries, filters.operator),
+    [filters.operator, operatorCatalog.entries],
+  );
+  const knownOperators = useMemo(
+    () => knownOperatorIds(operatorCatalog.entries),
+    [operatorCatalog.entries],
+  );
+  const catalogReady = operatorCatalog.status === "ready";
 
   const load = useCallback(
     async (silent = false) => {
@@ -351,7 +365,7 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         <FilterSelect
           label="Operator filter"
           value={filters.operator}
-          options={OPERATOR_OPTIONS}
+          options={operatorOptions}
           onChange={(operator) => update({ operator })}
           className="w-[8rem]"
         />
@@ -530,6 +544,18 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                           {row.operator ? (
                             <Badge variant="outline" className="font-mono text-[11px]">
                               {row.operator}
+                            </Badge>
+                          ) : null}
+                          {row.operator && catalogReady && !knownOperators.has(row.operator) ? (
+                            <Badge
+                              variant="outline"
+                              style={{
+                                borderColor: "var(--tone-failed-border)",
+                                color: "var(--tone-failed-text)",
+                              }}
+                              title="This operator is not in the current catalog; its plugin may have been removed."
+                            >
+                              Unavailable
                             </Badge>
                           ) : null}
                         </div>
