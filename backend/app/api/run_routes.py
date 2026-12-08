@@ -1,0 +1,547 @@
+"""Formal, debug, dry-run, and node run listings plus run logs, XCom, cancel, clear, and complete."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse, Response
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.api.deps import (
+    current_actor,
+    forbid_run_mutate,
+    forbid_run_read,
+    require,
+)
+from app.api.pagination import PageParams, count_rows, get_page_params, page_payload
+from app.api.route_helpers import (
+    _run_reader,
+    _transition,
+    _visible_runs,
+)
+from app.database import get_db
+from app.errors import (
+    ClearRejected,
+    InvalidTransition,
+    RunNotFound,
+)
+from app.models.attempt import Attempt
+from app.models.dag import Dag
+from app.models.dag_version import DagVersion
+from app.models.run import ListKind, Run, RunStatus
+from app.schemas import (
+    ClearCreate,
+    CompleteCreate,
+    NodeBatchClearCreate,
+)
+from app.services.access import (
+    is_global_admin,
+    require_task_perm,
+    visible_dag_ids,
+)
+from app.services.clear import clear_run
+from app.services.connection_gate import connection_waits
+from app.services.lifecycle import load_attempts
+from app.services.logs import attempt_log_file, read_log_slice
+from app.services.node_batch_clear import (
+    MAX_BATCH_TARGETS,
+    BatchClearSkipped,
+    clear_run_nodes,
+)
+from app.services.node_run_explorer import (
+    list_node_runs as query_node_runs,
+)
+from app.services.node_run_explorer import (
+    matching_node_targets,
+    naive_utc,
+    node_run_filters,
+)
+from app.services.node_runs import run_node_progress_counts
+from app.services.run_logs import run_logs_payload
+from app.services.serialization import (
+    run_list_payload,
+    run_payload,
+    strip_run_definition,
+)
+from app.services.xcom_store import read_attempt_xcom
+
+router = APIRouter()
+
+
+@router.get("/runs")
+def list_runs(
+    request: Request,
+    session: Session = Depends(get_db),
+    page: PageParams = Depends(get_page_params),
+    kind: ListKind = "formal",
+    dag_id: int | None = None,
+    status: str | None = None,
+    trigger: str | None = None,
+    started_from: datetime | None = None,
+    started_to: datetime | None = None,
+) -> dict:
+    """Runs of one list kind across tasks, newest id first. Defaults to formal.
+
+    Structured filters are applied in the database so paging stays consistent:
+    ``dag_id``, ``status``, ``trigger`` (scheduled or manual), and an inclusive
+    ``started_from`` / ``started_to`` range on ``coalesce(started_at, created_at)``.
+    """
+    actor = current_actor(request)
+    if actor.service_account_id is not None:
+        raise HTTPException(status_code=403, detail="forbidden")
+    require(request, "read_runs")
+    if dag_id is not None and not is_global_admin(actor):
+        if dag_id not in visible_dag_ids(session, actor):
+            raise HTTPException(status_code=403, detail="forbidden")
+    query = (
+        select(Run, Dag.name, DagVersion.version)
+        .join(Dag, Dag.id == Run.dag_id)
+        .join(DagVersion, DagVersion.id == Run.dag_version_id)
+        .where(Run.listed_as(kind))
+    )
+    if dag_id is not None:
+        query = query.where(Run.dag_id == dag_id)
+    if status is not None:
+        try:
+            wanted = RunStatus(status)
+        except ValueError:
+            raise HTTPException(
+                status_code=422,
+                detail="status must be one of queued, running, success, failed, cancelled",
+            ) from None
+        query = query.where(Run.status == wanted)
+    if trigger is not None:
+        if trigger not in {"scheduled", "manual"}:
+            raise HTTPException(status_code=422, detail="trigger must be scheduled or manual")
+        query = query.where(Run.scheduled.is_(trigger == "scheduled"))
+    started_expr = func.coalesce(Run.started_at, Run.created_at)
+    if started_from is not None:
+        query = query.where(started_expr >= naive_utc(started_from))
+    if started_to is not None:
+        query = query.where(started_expr <= naive_utc(started_to))
+    query = _visible_runs(query, actor, session, kind)
+    ordered = query.order_by(Run.id.desc())
+    total = count_rows(session, ordered)
+    rows = session.execute(ordered.limit(page.limit).offset(page.offset)).all()
+    counts = run_node_progress_counts(session, [run.id for run, _name, _number in rows])
+    items = [
+        run_list_payload(
+            run,
+            name,
+            version=number,
+            node_counts=counts.get(run.id),
+        )
+        for run, name, number in rows
+    ]
+    return page_payload(items, total=total, limit=page.limit, offset=page.offset)
+
+
+@router.get("/node-runs")
+def list_node_runs(
+    request: Request,
+    session: Session = Depends(get_db),
+    page: PageParams = Depends(get_page_params),
+    kind: ListKind = "formal",
+    dag_id: int | None = None,
+    node: str | None = None,
+    operator: str | None = None,
+    status: str | None = None,
+    trigger: str | None = None,
+    started_from: datetime | None = None,
+    started_to: datetime | None = None,
+) -> dict:
+    """Latest attempt per (run, node) across runs, newest first.
+
+    Retried nodes and Clear generations collapse to their newest writable
+    attempt. ``node`` is a substring match on the node id or label; every other
+    filter is exact. ``started_at`` / ``finished_at`` come from the attempt log
+    and fall back to the attempt's created time.
+    """
+    actor = current_actor(request)
+    if actor.service_account_id is not None:
+        raise HTTPException(status_code=403, detail="forbidden")
+    require(request, "read_runs")
+    if (
+        dag_id is not None
+        and not is_global_admin(actor)
+        and dag_id not in visible_dag_ids(session, actor)
+    ):
+        raise HTTPException(status_code=403, detail="forbidden")
+    try:
+        filters = node_run_filters(
+            kind=kind,
+            dag_id=dag_id,
+            node=node,
+            operator=operator,
+            status=status,
+            trigger=trigger,
+            started_from=started_from,
+            started_to=started_to,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"invalid {exc}") from None
+    result = query_node_runs(
+        session,
+        filters,
+        actor,
+        page,
+        visible_dags=None
+        if actor.service_account_id is not None
+        else visible_dag_ids(session, actor),
+    )
+    return page_payload(
+        result["items"], total=result["total"], limit=page.limit, offset=page.offset
+    )
+
+
+@router.post("/node-runs/batch-clear")
+def batch_clear_node_runs(
+    body: NodeBatchClearCreate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    """Clear selected nodes across runs, or every node matching a filter.
+
+    Each run is handled in its own transaction. A run that is queued, running,
+    missing, or whose selected node left the snapshot is skipped with a reason
+    while the rest of the batch continues. ``dry_run`` returns the preview
+    counts without writing anything.
+    """
+    actor = current_actor(request)
+    if actor.service_account_id is not None:
+        raise HTTPException(status_code=403, detail="forbidden")
+    actor = require(request, "read_runs")
+
+    capped = False
+    if body.targets is not None:
+        if not body.targets:
+            raise HTTPException(status_code=400, detail="targets_empty")
+        if len(body.targets) > MAX_BATCH_TARGETS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"at most {MAX_BATCH_TARGETS} targets per batch",
+            )
+        raw_targets = [
+            {"run_id": target.run_id, "node_id": target.node_id}
+            for target in body.targets
+        ]
+    elif body.filter is not None:
+        try:
+            filters = node_run_filters(
+                kind=body.filter.kind,
+                dag_id=body.filter.dag_id,
+                node=body.filter.node,
+                operator=body.filter.operator,
+                status=body.filter.status,
+                trigger=body.filter.trigger,
+                started_from=body.filter.started_from,
+                started_to=body.filter.started_to,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"invalid {exc}") from None
+        raw_targets, capped = matching_node_targets(
+            session,
+            filters,
+            actor,
+            limit=MAX_BATCH_TARGETS,
+            visible_dags=None
+            if actor.service_account_id is not None
+            else visible_dag_ids(session, actor),
+        )
+        if not raw_targets:
+            raise HTTPException(status_code=400, detail="no_matching_targets")
+    else:
+        raise HTTPException(status_code=422, detail="provide targets or filter")
+
+    by_run: dict[int, list[str]] = {}
+    seen: set[tuple[int, str]] = set()
+    for target in raw_targets:
+        key = (int(target["run_id"]), str(target["node_id"]))
+        if key in seen:
+            continue
+        seen.add(key)
+        by_run.setdefault(key[0], []).append(key[1])
+
+    runs = {
+        run.id: run
+        for run in session.scalars(select(Run).where(Run.id.in_(list(by_run)))).all()
+    }
+    skipped: list[dict[str, object]] = []
+    clearable: dict[int, list[str]] = {}
+    if not is_global_admin(actor):
+        allowed = visible_dag_ids(session, actor)
+    else:
+        allowed = None
+    for run_id, node_ids in by_run.items():
+        run = runs.get(run_id)
+        if run is None:
+            skipped.append({"run_id": run_id, "reason": "run_not_found"})
+            continue
+        if allowed is not None and run.dag_id not in allowed:
+            skipped.append({"run_id": run_id, "reason": "forbidden"})
+            continue
+        _run, permissions = require_task_perm(session, actor, run.dag_id, "task.view")
+        if "task.clear" not in permissions:
+            skipped.append({"run_id": run_id, "reason": "forbidden"})
+            continue
+        clearable[run_id] = node_ids
+
+    cleared_runs: list[int] = []
+    cleared_nodes = 0
+    for run_id, node_ids in clearable.items():
+        try:
+            result = clear_run_nodes(
+                run_id=run_id,
+                node_ids=node_ids,
+                include_downstream=body.include_downstream,
+                actor=actor.username,
+                dry_run=body.dry_run,
+            )
+        except BatchClearSkipped as exc:
+            skipped.append({"run_id": run_id, "reason": exc.reason})
+        else:
+            cleared_runs.append(run_id)
+            cleared_nodes += result.cleared_nodes
+
+    if body.dry_run:
+        return {
+            "dry_run": True,
+            "affected_runs": len(cleared_runs),
+            "selected_nodes": len(seen),
+            "expanded_nodes": cleared_nodes,
+            "skipped": skipped,
+            "capped": capped,
+        }
+    return {
+        "dry_run": False,
+        "cleared_runs": len(cleared_runs),
+        "cleared_nodes": cleared_nodes,
+        "selected_nodes": len(seen),
+        "skipped": skipped,
+        "capped": capped,
+    }
+
+
+@router.get("/runs/{run_id}", summary="Read one run")
+def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+    """Run detail. A service account can read only a run it started."""
+    actor = _run_reader(request)
+    run = session.get(Run, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    if actor.service_account_id is not None:
+        forbid_run_read(actor, run)
+        permissions: frozenset[str] = frozenset()
+    else:
+        _dag, permissions = require_task_perm(
+            session, actor, run.dag_id, "task.view"
+        )
+    version = session.get(DagVersion, run.dag_version_id)
+    payload = run_payload(
+        run,
+        load_attempts(session, run.id),
+        version,
+        connection_waits(session, run.id),
+        session=session,
+    )
+    payload["dag_name"] = ""
+    payload["permissions"] = sorted(permissions)
+    dag = session.get(Dag, run.dag_id)
+    payload["dag_name"] = dag.name if dag is not None else ""
+    if actor.service_account_id is not None:
+        strip_run_definition(payload)
+    return payload
+
+
+@router.get(
+    "/runs/{run_id}/logs",
+    summary="Read every node segment and log for one run",
+)
+def get_run_logs(
+    run_id: int, request: Request, session: Session = Depends(get_db)
+) -> dict:
+    """Aggregated node console for one run.
+
+    Nodes follow the queued version snapshot. Each node reports its newest
+    writable attempt, with the tail of its log. The console polls this while a
+    run is queued or running and stops once the run is terminal. Task
+    ``task.view`` applies, so an unreadable run is 403 and a missing one 404.
+    A service account sees only a run it started.
+    """
+    actor = _run_reader(request)
+    run = session.get(Run, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    if actor.service_account_id is not None:
+        forbid_run_read(actor, run)
+        permissions: frozenset[str] = frozenset()
+    else:
+        _dag, permissions = require_task_perm(session, actor, run.dag_id, "task.view")
+    payload = run_logs_payload(session, run)
+    payload["permissions"] = sorted(permissions)
+    return payload
+
+
+@router.get("/runs/{run_id}/xcom")
+def get_run_xcom(run_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+    """Each attempt's XCom as stored in ``attempt_xcom``.
+
+    The attempt log is not parsed here. An attempt whose rows are gone — a
+    run from before the table existed, or one the retention sweep cleaned —
+    reports empty values instead of an error. A stored value that is not
+    finite JSON keeps the behavior the log parser had and reports invalid.
+    """
+    actor = _run_reader(request)
+    run = session.get(Run, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    if actor.service_account_id is not None:
+        forbid_run_read(actor, run)
+    else:
+        require_task_perm(session, actor, run.dag_id, "task.view")
+    return {
+        "run_id": run.id,
+        "attempts": [
+            {
+                "attempt_id": attempt.id,
+                "node_id": attempt.node_id,
+                "attempt_number": attempt.attempt_number,
+                "xcom": read_attempt_xcom(session, run.id, attempt.id),
+            }
+            for attempt in load_attempts(session, run.id)
+        ],
+    }
+
+
+@router.post("/runs/{run_id}/cancel", summary="Cancel one run")
+def cancel_run(run_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+    """Cancel a queued or running run.
+
+    The status becomes ``cancelled`` in this request. In-flight work is stopped
+    best-effort after the executor sees the run is no longer running.
+    """
+    actor = _run_reader(request)
+    run = session.get(Run, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    if actor.service_account_id is not None:
+        forbid_run_mutate(actor, run)
+    else:
+        require_task_perm(session, actor, run.dag_id, "task.cancel")
+    payload = _transition(session, run_id, RunStatus.CANCELLED)
+    if actor.service_account_id is not None:
+        strip_run_definition(payload)
+    return payload
+
+
+@router.post("/runs/{run_id}/clear")
+def clear_run_route(run_id: int, body: ClearCreate, request: Request, session: Session = Depends(get_db)) -> dict:
+    actor = current_actor(request)
+    if actor.service_account_id is not None:
+        raise HTTPException(status_code=403, detail="forbidden")
+    require(request, "read_runs")
+    run = session.get(Run, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    require_task_perm(session, actor, run.dag_id, "task.clear")
+    if "inputs" in body.model_fields_set:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "clear rejected", "reason": "inputs_not_editable"},
+        )
+    try:
+        return clear_run(
+            run_id=run_id,
+            confirm_text=body.confirm_text,
+            cascade=body.cascade,
+            node_id=body.node_id,
+            node_ids=body.node_ids,
+            actor=actor.username,
+        )
+    except RunNotFound:
+        raise HTTPException(status_code=404, detail="run not found") from None
+    except ClearRejected as exc:
+        detail: dict[str, str] = {"message": "clear rejected", "reason": exc.reason}
+        if exc.cause is not None:
+            detail["cause"] = exc.cause
+        raise HTTPException(status_code=exc.status_code, detail=detail) from None
+    except InvalidTransition as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "clear rejected",
+                "reason": "lost_update",
+                "current": exc.current.value,
+                "target": exc.target.value,
+            },
+        ) from None
+
+
+@router.post("/runs/{run_id}/complete")
+def complete_run(
+    run_id: int,
+    body: CompleteCreate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    require(request, "complete_run")
+    return _transition(session, run_id, RunStatus(body.status))
+
+
+@router.get(
+    "/runs/{run_id}/attempts/{attempt_id}/log",
+    response_model=None,
+    summary="Read or download an attempt log",
+)
+def read_attempt_log(
+    run_id: int,
+    attempt_id: int,
+    request: Request,
+    offset: int = 0,
+    download: bool = False,
+    session: Session = Depends(get_db),
+) -> dict | FileResponse | Response:
+    """Continue-read an attempt log, or download the whole file.
+
+    ``offset`` is a byte index into ``logs/{dag_id}/{run_id}/{attempt_id}.log``,
+    not a line index. The JSON body has ``content``, ``next_offset``, and
+    ``eof``. Pass ``next_offset`` as the next ``offset`` to append only the
+    new bytes. ``download=true`` returns the file as written, including
+    timestamp and level prefixes, and ignores ``offset``.
+    """
+    actor = _run_reader(request)
+    run = session.get(Run, run_id)
+    attempt = session.get(Attempt, attempt_id)
+    if run is None or attempt is None or attempt.run_id != run.id:
+        raise HTTPException(status_code=404, detail="attempt not found")
+    if actor.service_account_id is not None:
+        forbid_run_read(actor, run)
+    else:
+        require_task_perm(session, actor, run.dag_id, "task.view")
+    if offset < 0:
+        raise HTTPException(status_code=400, detail="offset must be a byte offset >= 0")
+    path = attempt_log_file(run.dag_id, run.id, attempt.id)
+    if download:
+        filename = f"{attempt.id}.log"
+        if not path.is_file():
+            return Response(
+                content=b"",
+                media_type="text/plain; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            )
+        return FileResponse(
+            path,
+            media_type="text/plain; charset=utf-8",
+            filename=filename,
+        )
+    content, next_offset, eof = read_log_slice(run.dag_id, run.id, attempt.id, offset)
+    return {
+        "attempt_id": attempt.id,
+        "log_path": attempt.log_path,
+        "content": content,
+        "offset": offset,
+        "next_offset": next_offset,
+        "eof": eof,
+    }
