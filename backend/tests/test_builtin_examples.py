@@ -201,6 +201,16 @@ def test_xcom_etl_pipeline_passes_values_between_nodes(client, node_env):
     assert _attempt(client, run_id, "transform")["status"] == "success"
 
 
+def test_fan_out_fan_in_waits_for_every_shard(client, node_env):
+    tasks = _example_tasks(client)
+    run_id = _run(client, tasks["03 Fan-out Fan-in"]["id"])
+    body = _drain(client, run_id)
+    assert body["status"] == "success", body
+    for node_id in ("shard-a", "shard-b", "shard-c", "collect"):
+        assert _attempt(client, run_id, node_id)["status"] == "success"
+    assert "60 rows from three shards" in _log(client, run_id, "collect")
+
+
 def test_branch_and_diamond_join_runs_both_lanes(client, node_env):
     tasks = _example_tasks(client)
     run_id = _run(
@@ -234,6 +244,14 @@ def test_retry_and_context_reads_the_attempt_number(client, node_env):
     assert [row["status"] for row in rows] == ["failed", "success"]
     retried = client.get(f"/runs/{run_id}/attempts/{rows[1]['id']}/log").json()
     assert "Attempt 2" in retried["content"]
+
+
+def test_shell_and_python_hybrid_passes_stdout_data(client, node_env):
+    tasks = _example_tasks(client)
+    run_id = _run(client, tasks["07 Shell and Python Hybrid"]["id"])
+    body = _drain(client, run_id)
+    assert body["status"] == "success", body
+    assert "received 4 lines from the shell node" in _log(client, run_id, "python")
 
 
 def test_custom_plugin_demo_runs_the_mounted_plugin(client, node_env, plugin_dir):
