@@ -1,5 +1,7 @@
 import type { DisplayKind, ListKind } from "@/lib/runDisplay";
 
+const OPERATOR_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
+
 export type TimeRange = "1h" | "6h" | "24h" | "7d" | "all" | "custom";
 export type TriggerFilter = "" | "scheduled" | "manual";
 
@@ -77,7 +79,10 @@ export function nodeFiltersFromParams(params: {
   const node = params.get("node");
   if (node) filters.node = node;
   const operator = params.get("operator");
-  if (operator && OPERATOR_OPTIONS.some((option) => option.value === operator)) {
+  // A plugin id is only known once the catalog loads, so validate the shared
+  // id shape instead of the static built-in list. This keeps deep links such
+  // as `/runs?tab=node-runs&operator=example_echo` working.
+  if (operator && OPERATOR_ID.test(operator)) {
     filters.operator = operator;
   }
   return filters;

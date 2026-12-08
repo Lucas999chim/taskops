@@ -4,31 +4,23 @@ import { ChevronsLeft, ChevronsRight } from "lucide-react";
 import { useState } from "react";
 
 import { OperatorGlyph } from "@/components/OperatorGlyph";
-import { operatorLabel, type OperatorName } from "@/lib/dagDefinition";
 import { OPERATOR_DRAG_MIME } from "@/lib/operatorDrag";
+import { groupOperators, type OperatorCatalogEntry } from "@/lib/operatorCatalog";
 import { operatorAccent } from "@/lib/operatorVisuals";
-
-type PaletteGroup = {
-  title: string;
-  operators: readonly OperatorName[];
-};
-
-const PALETTE_GROUPS: readonly PaletteGroup[] = [
-  { title: "Compute", operators: ["bash", "python", "python_branch", "ssh"] },
-  { title: "Data & Files", operators: ["sql_execute", "sql_export", "sftp", "sftp_sensor"] },
-  { title: "Flow & Notify", operators: ["http", "branch", "timedelta", "send_email"] },
-];
 
 export function OperatorPalette({
   readOnly,
   nodeCount,
+  entries,
   onAdd,
 }: {
   readOnly: boolean;
   nodeCount: number;
-  onAdd: (operator: OperatorName) => void;
+  entries: readonly OperatorCatalogEntry[];
+  onAdd: (operator: string) => void;
 }) {
   const [collapsed, setCollapsed] = useState(false);
+  const groups = groupOperators(entries);
 
   return (
     <section
@@ -54,47 +46,45 @@ export function OperatorPalette({
       </div>
 
       <div className="operator-palette__body">
-        {PALETTE_GROUPS.map((group) => (
+        {groups.map((group) => (
           <div key={group.title} className="operator-palette__group">
             <p className="operator-palette__group-title">{group.title}</p>
-            {group.operators.map((operator) => {
-              const label = operatorLabel(operator);
-              return (
-                <button
-                  key={operator}
-                  type="button"
-                  className="operator-palette__item"
-                  aria-label={label}
-                  title={readOnly ? label : `Add ${label}`}
-                  disabled={readOnly}
-                  draggable={!readOnly}
-                  onDragStart={(event) => {
-                    if (readOnly) {
-                      event.preventDefault();
-                      return;
-                    }
-                    event.dataTransfer.setData(OPERATOR_DRAG_MIME, operator);
-                    event.dataTransfer.setData("text/plain", operator);
-                    event.dataTransfer.effectAllowed = "copy";
-                  }}
-                  onClick={() => onAdd(operator)}
+            {group.operators.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                className="operator-palette__item"
+                data-testid={`operator-palette-item-${entry.id}`}
+                aria-label={entry.label}
+                title={readOnly ? entry.label : `Add ${entry.label}`}
+                disabled={readOnly}
+                draggable={!readOnly}
+                onDragStart={(event) => {
+                  if (readOnly) {
+                    event.preventDefault();
+                    return;
+                  }
+                  event.dataTransfer.setData(OPERATOR_DRAG_MIME, entry.id);
+                  event.dataTransfer.setData("text/plain", entry.id);
+                  event.dataTransfer.effectAllowed = "copy";
+                }}
+                onClick={() => onAdd(entry.id)}
+              >
+                <span
+                  className="operator-palette__icon"
+                  style={{ ["--operator-accent" as string]: operatorAccent(entry.id) }}
+                  aria-hidden="true"
                 >
-                  <span
-                    className="operator-palette__icon"
-                    style={{ ["--operator-accent" as string]: operatorAccent(operator) }}
-                    aria-hidden="true"
-                  >
-                    <OperatorGlyph operator={operator} />
-                  </span>
-                  <span className="operator-palette__label">{label}</span>
-                  <span
-                    className="operator-palette__dot"
-                    style={{ background: operatorAccent(operator) }}
-                    aria-hidden="true"
-                  />
-                </button>
-              );
-            })}
+                  <OperatorGlyph operator={entry.id} icon={entry.icon} />
+                </span>
+                <span className="operator-palette__label">{entry.label}</span>
+                <span
+                  className="operator-palette__dot"
+                  style={{ background: operatorAccent(entry.id) }}
+                  aria-hidden="true"
+                />
+              </button>
+            ))}
           </div>
         ))}
       </div>

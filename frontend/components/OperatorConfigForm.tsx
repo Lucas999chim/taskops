@@ -14,6 +14,7 @@ import {
 import {
   BRANCH_OPS,
   formatEnv,
+  isOperator,
   operatorLabel,
   parseEnvText,
   rightKind,
@@ -31,6 +32,11 @@ import {
 import type { PlaceholderCatalog, SourceField } from "@/lib/placeholderCatalog";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
 import { supportsPassOutput } from "@/lib/operatorHelp";
+import type {
+  OperatorCatalogEntry,
+  OperatorCatalogStatus,
+} from "@/lib/operatorCatalog";
+import { PluginConfigForm } from "@/components/PluginConfigForm";
 import { operatorAccent } from "@/lib/operatorVisuals";
 import {
   TRIGGER_RULES,
@@ -41,13 +47,15 @@ import {
 
 type InspectorTab = "config" | "advanced";
 
-const CONTROL_OPERATORS = new Set<NodeOperator>(["start", "branch"]);
+const CONTROL_OPERATORS = new Set<string>(["start", "branch"]);
 
 export function OperatorConfigForm({
   node,
   nodes,
   catalog,
   connections,
+  operatorEntry = null,
+  operatorCatalogStatus = "ready",
   onChange,
   onDisplayName,
   onDescription,
@@ -64,6 +72,9 @@ export function OperatorConfigForm({
   nodes: OperatorFlowNode[];
   catalog: PlaceholderCatalog;
   connections: ConnectionLists;
+  /** Catalog entry for a custom plugin node. Null for built-ins and missing plugins. */
+  operatorEntry?: OperatorCatalogEntry | null;
+  operatorCatalogStatus?: OperatorCatalogStatus;
   onChange: (config: OperatorConfig, passOutput: boolean) => void;
   onDisplayName: (displayName: string) => void;
   onDescription: (description: string) => void;
@@ -81,12 +92,19 @@ export function OperatorConfigForm({
 
   const config = node.data.config;
   const operator = node.data.operator;
+  const builtin = operator === "start" || isOperator(operator);
+  const pluginEntry = builtin ? null : operatorEntry;
+  const missing = !builtin && pluginEntry === null && operatorCatalogStatus === "ready";
+  const catalogUnavailable =
+    !builtin && pluginEntry === null && operatorCatalogStatus === "failed";
+  const loadingSchema =
+    !builtin && pluginEntry === null && operatorCatalogStatus === "loading";
   const triggerRule: TriggerRule = node.data.triggerRule ?? "all_success";
   const isControl = CONTROL_OPERATORS.has(operator);
   const showEnv =
     operator === "bash" || operator === "python" || operator === "python_branch";
   const showPass = supportsPassOutput(operator);
-  const editor = editorField(operator, config);
+  const editor = builtin ? editorField(operator, config) : null;
 
   function patch(partial: OperatorConfig, passOutput = node.data.passOutput) {
     onChange({ ...config, ...partial }, passOutput);
@@ -146,13 +164,31 @@ export function OperatorConfigForm({
             </Typography.Paragraph>
           ) : operator === "branch" ? (
             <BranchFields node={node} nodes={nodes} onChange={onChange} readOnly={readOnly} />
+          ) : pluginEntry ? (
+            <Block title={`Plugin · ${pluginEntry.label}`}>
+              <Fields readOnly={readOnly}>
+                <PluginConfigForm
+                  entry={pluginEntry}
+                  config={config}
+                  connections={connections}
+                  readOnly={readOnly}
+                  onChange={(next) => onChange(next, node.data.passOutput)}
+                />
+              </Fields>
+            </Block>
+          ) : missing || catalogUnavailable || loadingSchema ? (
+            <MissingOperatorPanel
+              node={node}
+              missing={missing}
+              loading={loadingSchema}
+            />
           ) : (
             <Block title="Operator">
               <Fields readOnly={readOnly}>
                 {operatorFields(operator, config, patch, connections)}
                 {operator === "python" || operator === "python_branch" ? (
                   <PythonToolFields
-                    operator={operator}
+                    operator={operator as NodeOperator}
                     config={config}
                     patch={patch}
                     readOnly={readOnly}
@@ -187,7 +223,11 @@ export function OperatorConfigForm({
         </div>
       ) : (
         <div className="inspector-tab-panel" role="tabpanel" aria-label="Advanced">
-          {isControl ? (
+          {!builtin && pluginEntry === null ? (
+            <Typography.Paragraph type="secondary" className="inspector-note">
+              No editable advanced settings: this node&apos;s plugin is not available.
+            </Typography.Paragraph>
+          ) : isControl ? (
             <Typography.Paragraph type="secondary" className="inspector-note">
               {operatorLabel(operator)} runs inline. It has no timeout, retries, environment, or
               XCom output.
@@ -307,6 +347,48 @@ export function OperatorConfigForm({
         </div>
       ) : null}
     </div>
+  );
+}
+
+function MissingOperatorPanel({
+  node,
+  missing,
+  loading,
+}: {
+  node: OperatorFlowNode;
+  missing: boolean;
+  loading: boolean;
+}) {
+  const title = loading
+    ? "Loading plugin…"
+    : missing
+      ? "Missing plugin"
+      : "Plugin catalog unavailable";
+  return (
+    <Block title="Operator">
+      <div className="inspector-missing" data-testid="missing-operator-panel">
+        <span className="inspector-missing__badge">{title}</span>
+        <p className="inspector-hint">
+          Operator <code>{node.data.operator}</code>{" "}
+          {missing
+            ? "is not loaded. The saved node is shown read-only so no data is lost."
+            : loading
+              ? "is not a built-in operator. Waiting for the plugin catalog."
+              : "could not be resolved because the plugin catalog is unavailable."}
+        </p>
+        {!loading ? (
+          <pre
+            className="inspector-missing__config"
+            aria-label="Saved operator config"
+          >
+            {JSON.stringify(node.data.config, null, 2)}
+          </pre>
+        ) : null}
+        <p className="inspector-hint">
+          Delete this node from the Danger zone below when it is no longer needed.
+        </p>
+      </div>
+    </Block>
   );
 }
 
@@ -648,7 +730,8 @@ function DescriptionField({
   );
 }
 
-function editorField(operator: NodeOperator, config: OperatorConfig): SourceField | null {
+function editorField(operator: string, config: OperatorConfig): SourceField | null {
+  if (!isOperator(operator)) return null;
   if (operator === "sql_export" && config.format === "xlsx") return null;
   if ((operator === "python" || operator === "python_branch") && config.mode === "file") {
     return null;
@@ -738,12 +821,12 @@ function sourceEditor(
 }
 
 function operatorFields(
-  operator: NodeOperator,
+  operator: string,
   config: OperatorConfig,
   patch: (partial: OperatorConfig) => void,
   connections: ConnectionLists,
 ): ReactNode {
-  switch (operator) {
+  switch (operator as NodeOperator) {
     case "ssh":
       return (
         <ResourceSelect
@@ -793,11 +876,8 @@ function operatorFields(
     case "python_branch":
     case "start":
     case "branch":
+    default:
       return null;
-    default: {
-      const unexpected: never = operator;
-      return unexpected;
-    }
   }
 }
 

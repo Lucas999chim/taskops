@@ -4,9 +4,9 @@ import {
   type DagDefinition,
   type DagEdge,
   type OperatorConfig,
-  type OperatorName,
   defaultConfig,
   definitionError,
+  isOperator,
   operatorLabel,
   parseDefinition,
   serializeDefinition,
@@ -14,9 +14,13 @@ import {
 } from "@/lib/dagDefinition";
 import type { InputField, TaskVariable } from "@/lib/runInputs";
 import type { TriggerRule } from "@/lib/triggerRule";
+import {
+  initialConfigFromParams,
+  type OperatorCatalogEntry,
+} from "@/lib/operatorCatalog";
 
 export type OperatorNodeData = {
-  operator: OperatorName | typeof START_OPERATOR;
+  operator: string;
   config: OperatorConfig;
   passOutput: boolean;
   /** Optional canvas label; falls back to the operator type when blank. Never used as an id. */
@@ -191,16 +195,28 @@ export function edgeId(source: string, target: string): string {
   return `${source}->${target}`;
 }
 
-export function freshNode(operator: OperatorName, index: number): OperatorFlowNode {
+export function freshNode(
+  operator: string,
+  index: number,
+  entry?: Pick<OperatorCatalogEntry, "label" | "params"> | null,
+): OperatorFlowNode {
+  const builtin = isOperator(operator);
   return {
     id: `n${index}`,
     type: "operator" as const,
     position: { x: 80 + ((index - 1) % 4) * 220, y: 80 + Math.floor((index - 1) / 4) * 120 },
     data: {
       operator,
-      config: defaultConfig(operator),
+      // Built-ins keep their full default config; catalog params only describe
+      // the fields a form shows, not defaults such as mode/format/op.
+      config:
+        builtin || !entry
+          ? defaultConfig(operator)
+          : initialConfigFromParams(entry.params),
       passOutput: false,
-      displayName: operatorLabel(operator),
+      displayName: builtin
+        ? operatorLabel(operator)
+        : entry?.label || operatorLabel(operator),
       inputs: [],
     },
   };

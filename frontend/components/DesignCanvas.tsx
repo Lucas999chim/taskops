@@ -26,7 +26,8 @@ import {
 import { OperatorNode } from "@/components/OperatorNode";
 import { EdgeUiContext, OperatorEdge } from "@/components/OperatorEdge";
 import { canConnect, type OperatorFlowNode } from "@/lib/dagFlow";
-import { OPERATORS, operatorLabel, type OperatorName } from "@/lib/dagDefinition";
+import { OPERATORS, operatorLabel } from "@/lib/dagDefinition";
+import type { OperatorCatalogEntry } from "@/lib/operatorCatalog";
 import { hasDraggedOperator, draggedOperator } from "@/lib/operatorDrag";
 import { operatorAccent } from "@/lib/operatorVisuals";
 
@@ -47,13 +48,15 @@ type CanvasProps = {
   onSelect: (nodeId: string | null) => void;
   onInspect?: (nodeId: string) => void;
   onQuickAdd?: (
-    operator: OperatorName,
+    operator: string,
     position: { x: number; y: number },
     sourceId: string,
     sourceHandle: string | null,
   ) => void;
-  onAddAt?: (operator: OperatorName, position: { x: number; y: number }) => void;
-  onDropOperator?: (operator: OperatorName, position: { x: number; y: number }) => void;
+  onAddAt?: (operator: string, position: { x: number; y: number }) => void;
+  onDropOperator?: (operator: string, position: { x: number; y: number }) => void;
+  /** Built-in and custom operators offered by the quick-add menu. */
+  operatorEntries?: readonly OperatorCatalogEntry[];
   quickAddToken?: number;
   onAutoLayout: () => void;
   onUndo: () => void;
@@ -95,6 +98,7 @@ function CanvasInner({
   onQuickAdd,
   onAddAt,
   onDropOperator,
+  operatorEntries,
   quickAddToken = 0,
   onAutoLayout,
   onUndo,
@@ -351,6 +355,7 @@ function CanvasInner({
       {quickAdd ? (
         <QuickAddMenu
           state={quickAdd}
+          entries={operatorEntries}
           onPick={(operator) => {
             if (quickAdd.sourceId) {
               onQuickAdd?.(operator, quickAdd.flow, quickAdd.sourceId, quickAdd.sourceHandle);
@@ -368,11 +373,13 @@ function CanvasInner({
 
 function QuickAddMenu({
   state,
+  entries,
   onPick,
   onClose,
 }: {
   state: QuickAddState;
-  onPick: (operator: OperatorName) => void;
+  entries?: readonly OperatorCatalogEntry[];
+  onPick: (operator: string) => void;
   onClose: () => void;
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -423,20 +430,31 @@ function QuickAddMenu({
     >
       <p className="quick-add-menu__title">Add a node here</p>
       <div className="quick-add-menu__grid">
-        {OPERATORS.map((operator) => (
+        {(entries && entries.length > 0
+          ? entries.map((entry) => ({
+              id: entry.id,
+              label: entry.label,
+              icon: entry.icon,
+            }))
+          : OPERATORS.map((operator) => ({
+              id: operator,
+              label: operatorLabel(operator),
+              icon: "",
+            }))
+        ).map((option) => (
           <button
-            key={operator}
+            key={option.id}
             type="button"
             role="menuitem"
             className="quick-add-menu__item"
-            onClick={() => onPick(operator)}
+            onClick={() => onPick(option.id)}
           >
             <span
               className="quick-add-menu__swatch"
-              style={{ background: operatorAccent(operator) }}
+              style={{ background: operatorAccent(option.id) }}
               aria-hidden="true"
             />
-            {operatorLabel(operator)}
+            {option.label}
           </button>
         ))}
       </div>

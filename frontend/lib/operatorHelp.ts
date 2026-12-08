@@ -1,7 +1,7 @@
 import type { NodeOperator } from "@/lib/dagDefinition";
 
-export function supportsPassOutput(operator: NodeOperator): boolean {
-  switch (operator) {
+export function supportsPassOutput(operator: string): boolean {
+  switch (operator as NodeOperator) {
     case "bash":
     case "python":
     case "python_branch":
@@ -17,9 +17,8 @@ export function supportsPassOutput(operator: NodeOperator): boolean {
     case "branch":
     case "send_email":
       return false;
-    default: {
-      const unknown: never = operator;
-      return unknown;
-    }
+    default:
+      // Custom plugins can push XCom, so keep the hand-off toggle available.
+      return true;
   }
 }
