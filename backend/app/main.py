@@ -17,6 +17,7 @@ from app.config import get_settings
 from app.database import get_session_factory, init_db
 from app.services.access import AccessDenied, bootstrap_rbac
 from app.services.auth import bootstrap_local_admin
+from app.services.builtin_examples import seed_builtin_examples
 from app.services.heartbeat import recover_stale_runs
 from app.services.session_retention import maybe_purge_expired_sessions
 
@@ -36,6 +37,12 @@ async def lifespan(_app: FastAPI):
     init_db()
     bootstrap_local_admin()
     bootstrap_rbac()
+    try:
+        seed_builtin_examples()
+    except Exception:
+        # Examples are a convenience: a seeding problem must not take the API
+        # down or roll back the rest of startup.
+        logger.exception("built-in example seed failed")
     try:
         maybe_purge_expired_sessions()
     except Exception:

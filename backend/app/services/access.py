@@ -30,6 +30,7 @@ from app.models.access import (
 from app.models.dag import Dag
 from app.models.role_mapping import RoleMapping
 from app.services.rbac import Actor, choose_role
+from app.services.system_settings import show_builtin_examples
 
 Permission = Literal[
     "task.view",
@@ -375,21 +376,31 @@ def can_create_task(
 
 
 def visible_dag_ids(session: Session, actor: Actor) -> set[int]:
-    """Every task id this actor may at least view."""
+    """Every task id this actor may at least view.
+
+    When the admin switch is off, built-in example tasks are hidden from every
+    actor, including a global admin, but only here in the list filter: a
+    direct run URL keeps working and existing run history stays readable.
+    """
+    examples_visible = show_builtin_examples(session)
     if is_global_admin(actor):
-        return set(session.scalars(select(Dag.id)).all())
+        query = select(Dag.id)
+        if not examples_visible:
+            query = query.where(Dag.is_example.is_(False))
+        return set(session.scalars(query).all())
     if is_service_account(actor):
         from app.models.service_account import ServiceAccountGrant
 
         if actor.service_account_id is None:
             return set()
-        return set(
-            session.scalars(
-                select(ServiceAccountGrant.dag_id).where(
-                    ServiceAccountGrant.service_account_id == actor.service_account_id
-                )
-            ).all()
+        query = select(ServiceAccountGrant.dag_id).where(
+            ServiceAccountGrant.service_account_id == actor.service_account_id
         )
+        if not examples_visible:
+            query = query.join(Dag, Dag.id == ServiceAccountGrant.dag_id).where(
+                Dag.is_example.is_(False)
+            )
+        return set(session.scalars(query).all())
     if not actor.username:
         return set()
 
@@ -408,13 +419,14 @@ def visible_dag_ids(session: Session, actor: Actor) -> set[int]:
             )
         ).all()
     )
-    candidates = session.scalars(
-        select(Dag).where(
-            or_(Dag.id.in_(task_ids), Dag.folder_id.in_(folder_ids))
-            if folder_ids
-            else Dag.id.in_(task_ids)
-        )
-    ).all()
+    candidate_query = select(Dag).where(
+        or_(Dag.id.in_(task_ids), Dag.folder_id.in_(folder_ids))
+        if folder_ids
+        else Dag.id.in_(task_ids)
+    )
+    if not examples_visible:
+        candidate_query = candidate_query.where(Dag.is_example.is_(False))
+    candidates = session.scalars(candidate_query).all()
     permissions = task_permissions_many(session, actor, candidates)
     return {
         dag.id

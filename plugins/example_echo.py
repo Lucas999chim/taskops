@@ -51,7 +51,8 @@ MANIFEST = {
             "label": "Data source",
             "type": "connection",
             "connection_kind": "data_source",
-            "required": True,
+            "required": False,
+            "description": "Optional. The demo runs without a connection.",
         },
     ],
 }

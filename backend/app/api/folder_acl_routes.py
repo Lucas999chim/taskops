@@ -34,6 +34,7 @@ from app.services.access import (
     task_permissions_many,
 )
 from app.services.audit_log import append_audit
+from app.services.system_settings import show_builtin_examples
 
 router = APIRouter()
 
@@ -108,9 +109,10 @@ def list_folders(request: Request, session: Session = Depends(get_db)) -> list[d
     if is_service_account(actor):
         raise HTTPException(status_code=403, detail="forbidden")
     ensure_system_roles(session)
-    folders = session.scalars(
-        select(TaskFolder).order_by(TaskFolder.name.asc())
-    ).all()
+    folder_query = select(TaskFolder).order_by(TaskFolder.name.asc())
+    if not show_builtin_examples(session):
+        folder_query = folder_query.where(TaskFolder.is_example.is_(False))
+    folders = session.scalars(folder_query).all()
     if is_global_admin(actor):
         counts = dict(
             session.execute(

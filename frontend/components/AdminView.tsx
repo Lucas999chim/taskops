@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 
 import { FoldersPanel, RolesPanel, TeamsPanel, UsersPanel } from "@/components/AdminAccessPanels";
 import { AdminPluginsPanel } from "@/components/AdminPluginsPanel";
+import { BuiltinExamplesCard } from "@/components/BuiltinExamplesCard";
 import { Forbidden } from "@/components/Forbidden";
 import { HealthProbe } from "@/components/HealthProbe";
 import { ListPager } from "@/components/ListPager";
@@ -171,12 +172,15 @@ export function AdminView() {
             key: "folders",
             label: "Folders",
             children: (
-              <Section
-                title="Task folders"
-                description="A task belongs to at most one folder. Folder ACLs grant roles to users and teams."
-              >
-                <FoldersPanel canManage />
-              </Section>
+              <div className="flex flex-col gap-4">
+                <BuiltinExamplesCard />
+                <Section
+                  title="Task folders"
+                  description="A task belongs to at most one folder. Folder ACLs grant roles to users and teams."
+                >
+                  <FoldersPanel canManage />
+                </Section>
+              </div>
             ),
           },
           {
