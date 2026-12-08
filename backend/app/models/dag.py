@@ -88,3 +88,19 @@ class Dag(Base, TimestampMixin):
     schedule_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Canvas draft. Not a published version. Formal trigger does not read it.
     draft_definition: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    # Built-in example task. Seeded once at startup by
+    # app.services.builtin_examples, never updated afterwards. The admin
+    # "show built-in examples" switch hides these from every task list while
+    # leaving the rows, versions, and run history intact.
+    is_example: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="0",
+        index=True,
+    )
+    # Stable seed key ("01-hello-parameters", ...). A renamed example keeps the
+    # key, so a restart never creates a duplicate of a task the user edited.
+    # A partial unique index in ``init_db`` enforces one row per non-null key.
+    example_key: Mapped[str | None] = mapped_column(String(64), nullable=True)

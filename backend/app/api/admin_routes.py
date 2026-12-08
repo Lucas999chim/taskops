@@ -20,6 +20,7 @@ from app.models.access import (
     TeamMember,
 )
 from app.schemas import (
+    ExamplesSettingWrite,
     RoleCreate,
     RoleUpdate,
     TeamCreate,
@@ -38,6 +39,12 @@ from app.services.access import (
 )
 from app.services.audit_log import append_audit
 from app.services.rbac import can
+from app.services.system_settings import (
+    DEFAULT_SHOW_BUILTIN_EXAMPLES,
+    SHOW_BUILTIN_EXAMPLES,
+    set_setting,
+    show_builtin_examples,
+)
 
 router = APIRouter()
 
@@ -429,3 +436,40 @@ def delete_role(
 
 
     session.commit()
+
+
+@router.get("/admin/settings/examples")
+def get_examples_setting(request: Request, session: Session = Depends(get_db)) -> dict:
+    """Read the built-in examples switch. Global admin only."""
+    actor = current_actor(request)
+    if not is_global_admin(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    return {"show_builtin_examples": show_builtin_examples(session)}
+
+
+@router.patch("/admin/settings/examples")
+def update_examples_setting(
+    body: ExamplesSettingWrite,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    """Toggle the built-in examples. Applies on the next request, no restart."""
+    actor = current_actor(request)
+    if not is_global_admin(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    previous = show_builtin_examples(session)
+    row = set_setting(session, SHOW_BUILTIN_EXAMPLES, body.show_builtin_examples)
+    append_audit(
+        session,
+        actor=actor.username,
+        action="examples_visibility_changed",
+        resource_type="system_setting",
+        resource_id=SHOW_BUILTIN_EXAMPLES,
+        detail={"from": previous, "to": body.show_builtin_examples},
+    )
+    session.commit()
+    return {
+        "show_builtin_examples": bool(row.value)
+        if isinstance(row.value, bool)
+        else DEFAULT_SHOW_BUILTIN_EXAMPLES
+    }
