@@ -33,9 +33,10 @@ from app.services.secrets import (
 )
 from app.services.xcom import BoundInput, TemplateError, TemplateScope
 
-InputType = Literal["string", "number", "boolean", "file", "string[]", "number[]"]
+InputType = Literal["string", "select", "number", "boolean", "file", "string[]", "number[]"]
 INPUT_TYPES: tuple[InputType, ...] = (
     "string",
+    "select",
     "number",
     "boolean",
     "file",
@@ -70,6 +71,8 @@ class InputField:
     required: bool
     sensitive: bool
     default: InputValue | None
+    # Only a ``select`` field uses these allowed values.
+    options: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -204,20 +207,41 @@ def _parse_field(item: object, *, where: str, seen: set[str]) -> InputField:
     field_type = _as_input_type(raw_type)
     required = _flag(item, "required", where)
     sensitive = _flag(item, "sensitive", where)
+    options: tuple[str, ...] = ()
+    if field_type == "select":
+        options = _select_options(item.get("options"), where)
     if "default" in item and item["default"] is not None:
         if sensitive:
             raise InputSchemaInvalid(where, "sensitive inputs cannot have a default")
         if field_type == "file":
             raise InputSchemaInvalid(where, "file inputs cannot have a default")
         default = _check_value(
-            InputField(name, field_type, required, sensitive, None),
+            InputField(name, field_type, required, sensitive, None, options),
             item["default"],
         )
         if isinstance(default, FieldError):
             raise InputSchemaInvalid(where, default.message)
     else:
         default = None
-    return InputField(name, field_type, required, sensitive, default)
+    return InputField(name, field_type, required, sensitive, default, options)
+
+
+def _select_options(raw: object, where: str) -> tuple[str, ...]:
+    """A select needs at least one distinct, non-empty option."""
+    if not isinstance(raw, list) or not raw:
+        raise InputSchemaInvalid(where, "select options are required")
+    if len(raw) > MAX_ITEMS:
+        raise InputSchemaInvalid(where, "select has too many options")
+    options: list[str] = []
+    for item in raw:
+        if not isinstance(item, str) or item.strip() == "":
+            raise InputSchemaInvalid(where, "select options must be text")
+        if len(item) > MAX_STRING:
+            raise InputSchemaInvalid(where, "select option is too long")
+        if item in options:
+            raise InputSchemaInvalid(where, "select options are already used")
+        options.append(item)
+    return tuple(options)
 
 
 def _parse_variable(item: object, *, seen: set[str]) -> TaskVariable:
@@ -249,7 +273,7 @@ def _flag(item: dict, key: str, where: str) -> bool:
 
 def _as_input_type(raw: str) -> InputType:
     match raw:
-        case "string" | "number" | "boolean" | "file" | "string[]" | "number[]":
+        case "string" | "select" | "number" | "boolean" | "file" | "string[]" | "number[]":
             return raw
         case _:
             raise InputSchemaInvalid("input", "type is invalid")
@@ -257,11 +281,13 @@ def _as_input_type(raw: str) -> InputType:
 
 def _check_value(field: InputField, raw: object) -> InputValue | FieldError:
     match field.type:
-        case "string":
+        case "string" | "select":
             if not isinstance(raw, str):
                 return _error("type", field.name, field.type)
             if len(raw) > MAX_STRING:
                 return _error("too_long", field.name, field.type)
+            if field.type == "select" and raw not in field.options:
+                return _error("type", field.name, field.type)
             return raw
         case "number":
             number = _number(raw)
@@ -641,6 +667,8 @@ def _field_payload(field: InputField) -> dict:
     }
     if field.default is not None:
         body["default"] = _jsonable(field.default)
+    if field.type == "select":
+        body["options"] = list(field.options)
     return body
 
 
@@ -750,7 +778,7 @@ def _log_secrets(bound: BoundInput) -> list[str]:
     if not bound.sensitive or bound.empty:
         return []
     match bound.type:
-        case "string":
+        case "string" | "select":
             if isinstance(bound.value, str):
                 return _keep_secret(bound.value)
             return []
@@ -808,7 +836,7 @@ def _safe_leaf(name: str) -> str:
 
 def _type_message(name: str, type_: InputType | None) -> str:
     match type_:
-        case "string":
+        case "string" | "select":
             return f"{name} must be text"
         case "number":
             return f"{name} must be a number"

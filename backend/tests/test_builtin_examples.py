@@ -1,0 +1,280 @@
+"""Built-in examples: seed, idempotency, visibility switch, and real runs.
+
+The examples are part of the product: they must appear on a fresh database,
+survive a restart without duplicates, hide and return with the admin switch,
+and actually execute with no external connection.
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import pytest
+
+from app.config import get_settings
+from app.database import get_session_factory
+from app.models.system_setting import SystemSetting
+from app.services.builtin_examples import EXAMPLES, seed_builtin_examples
+from app.services.operators.registry import registry
+from app.worker import poll_once
+
+from tests.rbac_helpers import create_local_user, login
+
+NODE_ENV = {
+    "NODE_LEVEL_CONCURRENCY": "1",
+    "NODE_CANCEL_POLL_MS": "50",
+    "CANCEL_KILL_GRACE_SECONDS": "1",
+    "TIMEOUT_KILL_GRACE_SECONDS": "1",
+    "NODE_LEASE_TTL_SECONDS": "60",
+    "NODE_MAX_PARALLEL_PER_RUN": "4",
+    "WORKER_NODE_SLOTS": "4",
+    "NODE_MAX_PARALLEL_GLOBAL": "16",
+    "NODE_DEFAULT_MAX_RETRIES": "0",
+}
+
+
+@pytest.fixture()
+def node_env(monkeypatch):
+    for key, value in NODE_ENV.items():
+        monkeypatch.setenv(key, value)
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+@pytest.fixture()
+def plugin_dir(monkeypatch):
+    """Point the registry at the repository's read-only demo plugins."""
+    plugins = Path(__file__).resolve().parents[2] / "plugins"
+    monkeypatch.setenv("TASKOPS_PLUGINS_DIR", str(plugins))
+    get_settings.cache_clear()
+    registry.reset()
+    try:
+        yield
+    finally:
+        registry.reset()
+        get_settings.cache_clear()
+
+
+def _tasks(client) -> dict[str, dict]:
+    response = client.get("/dags")
+    assert response.status_code == 200, response.text
+    return {row["name"]: row for row in response.json()}
+
+
+def _example_tasks(client) -> dict[str, dict]:
+    return {
+        name: row
+        for name, row in _tasks(client).items()
+        if name in {spec.name for spec in EXAMPLES}
+    }
+
+
+def _run(client, dag_id: int, inputs: dict | None = None) -> int:
+    body: dict = {"triggered_by": "ada"}
+    if inputs is not None:
+        body["inputs"] = inputs
+    response = client.post(f"/dags/{dag_id}/trigger", json=body)
+    assert response.status_code == 201, response.text
+    return int(response.json()["id"])
+
+
+def _drain(client, run_id: int, timeout: float = 90.0) -> dict:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        body = client.get(f"/runs/{run_id}").json()
+        if body["status"] in {"success", "failed", "cancelled"}:
+            return body
+        poll_once()
+    raise AssertionError(f"run {run_id} did not finish: {body}")
+
+
+def _attempt(client, run_id: int, node_id: str) -> dict:
+    body = client.get(f"/runs/{run_id}").json()
+    return next(row for row in body["attempts"] if row["node_id"] == node_id)
+
+
+def _log(client, run_id: int, node_id: str) -> str:
+    row = _attempt(client, run_id, node_id)
+    response = client.get(f"/runs/{run_id}/attempts/{row['id']}/log")
+    assert response.status_code == 200, response.text
+    return response.json()["content"]
+
+
+def test_seed_creates_the_folder_and_eight_published_examples(client):
+    folders = {row["name"]: row for row in client.get("/folders").json()}
+    assert "Examples" in folders
+    assert folders["Examples"]["task_count"] == 8
+
+    with get_session_factory()() as session:
+        setting = session.get(SystemSetting, "show_builtin_examples")
+        assert setting is not None and setting.value is True
+
+    tasks = _example_tasks(client)
+    assert set(tasks) == {spec.name for spec in EXAMPLES}
+    for name, row in tasks.items():
+        assert row["published"] is True, name
+        versions = client.get(f"/dags/{row['id']}/versions").json()
+        assert [version["version"] for version in versions] == [1]
+
+
+def test_seed_is_idempotent_and_never_duplicates_a_renamed_example(client):
+    before = len(_tasks(client))
+    assert seed_builtin_examples() == 0
+    assert len(_tasks(client)) == before
+
+    first = _example_tasks(client)[EXAMPLES[0].name]
+    renamed = client.patch(
+        f"/dags/{first['id']}",
+        json={"name": "My edited Hello Parameters", "concurrency": first["concurrency"]},
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert seed_builtin_examples() == 0
+    tasks = _tasks(client)
+    assert len(tasks) == before
+    assert "My edited Hello Parameters" in tasks
+    assert EXAMPLES[0].name not in tasks
+
+
+def test_switch_hides_and_restores_examples_without_restart(client):
+    assert client.get("/admin/settings/examples").json() == {"show_builtin_examples": True}
+    first_example_id = _example_tasks(client)[EXAMPLES[0].name]["id"]
+
+    hidden = client.patch(
+        "/admin/settings/examples", json={"show_builtin_examples": False}
+    )
+    assert hidden.status_code == 200, hidden.text
+    assert hidden.json() == {"show_builtin_examples": False}
+
+    assert _example_tasks(client) == {}
+    assert "Examples" not in {row["name"] for row in client.get("/folders").json()}
+    dashboard = client.get("/dashboard/summary").json()
+    assert not any(
+        row["name"] in {spec.name for spec in EXAMPLES} for row in dashboard["tasks"]
+    )
+    assert dashboard["folders"] == []
+
+    # The rows are hidden, not deleted: a direct detail read still works.
+    assert client.get(f"/dags/{first_example_id}").status_code == 200
+
+    shown = client.patch(
+        "/admin/settings/examples", json={"show_builtin_examples": True}
+    )
+    assert shown.status_code == 200
+    assert len(_example_tasks(client)) == 8
+    assert "Examples" in {row["name"] for row in client.get("/folders").json()}
+
+
+def test_non_admin_cannot_read_or_change_the_switch(client):
+    create_local_user(client, "example-viewer", "secret")
+    headers = login(client, "example-viewer", "secret")
+    read = client.get("/admin/settings/examples", headers=headers)
+    assert read.status_code == 403
+    write = client.patch(
+        "/admin/settings/examples",
+        headers=headers,
+        json={"show_builtin_examples": False},
+    )
+    assert write.status_code == 403
+
+
+def test_hello_parameters_uses_the_input_form(client, node_env):
+    tasks = _example_tasks(client)
+    run_id = _run(
+        client,
+        tasks["01 Hello Parameters"]["id"],
+        {"name": "Grace", "greeting": "Welcome", "repeat": 1, "excited": False},
+    )
+    body = _drain(client, run_id)
+    assert body["status"] == "success", body
+    log = _log(client, run_id, "render")
+    assert "Welcome, Grace." in log
+
+
+def test_xcom_etl_pipeline_passes_values_between_nodes(client, node_env):
+    tasks = _example_tasks(client)
+    run_id = _run(client, tasks["02 XCom ETL Pipeline"]["id"])
+    body = _drain(client, run_id)
+    assert body["status"] == "success", body
+    assert "orders.csv normalized" in _log(client, run_id, "load")
+    assert _attempt(client, run_id, "transform")["status"] == "success"
+
+
+def test_fan_out_fan_in_waits_for_every_shard(client, node_env):
+    tasks = _example_tasks(client)
+    run_id = _run(client, tasks["03 Fan-out Fan-in"]["id"])
+    body = _drain(client, run_id)
+    assert body["status"] == "success", body
+    for node_id in ("shard-a", "shard-b", "shard-c", "collect"):
+        assert _attempt(client, run_id, node_id)["status"] == "success"
+    assert "60 rows from three shards" in _log(client, run_id, "collect")
+
+
+def test_branch_and_diamond_join_runs_both_lanes(client, node_env):
+    tasks = _example_tasks(client)
+    run_id = _run(
+        client, tasks["04 Branch and Diamond Join"]["id"], {"lane": "both"}
+    )
+    body = _drain(client, run_id)
+    assert body["status"] == "success", body
+    assert _attempt(client, run_id, "left")["status"] == "success"
+    assert _attempt(client, run_id, "right")["status"] == "success"
+    assert _attempt(client, run_id, "join")["status"] == "success"
+
+
+def test_partial_failure_still_runs_the_all_done_cleanup(client, node_env):
+    tasks = _example_tasks(client)
+    run_id = _run(client, tasks["05 Partial Failure and Cleanup"]["id"])
+    body = _drain(client, run_id)
+    assert body["status"] == "failed", body
+    assert _attempt(client, run_id, "branch-a")["status"] == "failed"
+    assert _attempt(client, run_id, "branch-b")["status"] == "success"
+    assert _attempt(client, run_id, "cleanup")["status"] == "success"
+    assert "Cleanup: runs even though Branch A failed" in _log(client, run_id, "cleanup")
+
+
+def test_retry_and_context_reads_the_attempt_number(client, node_env):
+    tasks = _example_tasks(client)
+    run_id = _run(client, tasks["06 Retry and Context"]["id"])
+    body = _drain(client, run_id)
+    assert body["status"] == "success", body
+    rows = [row for row in body["attempts"] if row["node_id"] == "flaky"]
+    assert [row["retry_index"] for row in rows] == [0, 1]
+    assert [row["status"] for row in rows] == ["failed", "success"]
+    retried = client.get(f"/runs/{run_id}/attempts/{rows[1]['id']}/log").json()
+    assert "Attempt 2" in retried["content"]
+
+
+def test_shell_and_python_hybrid_passes_stdout_data(client, node_env):
+    tasks = _example_tasks(client)
+    run_id = _run(client, tasks["07 Shell and Python Hybrid"]["id"])
+    body = _drain(client, run_id)
+    assert body["status"] == "success", body
+    assert "received 4 lines from the shell node" in _log(client, run_id, "python")
+
+
+def test_retry_and_context_works_without_node_mode(client):
+    """The shipped compose default has NODE_LEVEL_CONCURRENCY=0.
+
+    Example 06 must still retry there: the sequential executor keeps the same
+    attempt rows, retry_index, logs, and taskops.get_context() contract.
+    """
+    tasks = _example_tasks(client)
+    run_id = _run(client, tasks["06 Retry and Context"]["id"])
+    body = _drain(client, run_id)
+    assert body["status"] == "success", body
+    rows = [row for row in body["attempts"] if row["node_id"] == "flaky"]
+    assert [row["retry_index"] for row in rows] == [0, 1]
+    assert [row["status"] for row in rows] == ["failed", "success"]
+    retried = client.get(f"/runs/{run_id}/attempts/{rows[1]['id']}/log").json()
+    assert "Attempt 2" in retried["content"]
+
+
+def test_custom_plugin_demo_runs_the_mounted_plugin(client, node_env, plugin_dir):
+    tasks = _example_tasks(client)
+    run_id = _run(client, tasks["08 Custom Plugin Demo"]["id"])
+    body = _drain(client, run_id)
+    assert body["status"] == "success", body
+    log = _log(client, run_id, "report")
+    assert "Hello from a custom operator" in log

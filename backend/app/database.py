@@ -227,6 +227,7 @@ def _migrate_schema(connection: Connection) -> None:
     _ensure_dag_schedule(connection)
     _ensure_dag_draft(connection)
     _ensure_dag_folder(connection)
+    _ensure_builtin_example_columns(connection)
     _ensure_node_level_concurrency(connection)
     _ensure_run_node_dep_trigger_rule(connection)
     _ensure_hot_table_indexes(connection)
@@ -373,6 +374,46 @@ def _ensure_dag_folder(connection: Connection) -> None:
     connection.execute(
         text("CREATE INDEX IF NOT EXISTS ix_dags_folder_id ON dags (folder_id)")
     )
+
+
+def _ensure_builtin_example_columns(connection: Connection) -> None:
+    """Add the built-in example flags on databases created before the seed.
+
+    ``system_settings`` itself is created by ``create_all``; the two task
+    tables only need additive columns. Existing rows keep ``false`` and keep
+    their current visibility.
+    """
+    dag_columns = _table_columns(connection, "dags")
+    if dag_columns is not None:
+        if "is_example" not in dag_columns:
+            connection.execute(
+                text("ALTER TABLE dags ADD COLUMN is_example BOOLEAN NOT NULL DEFAULT FALSE")
+            )
+        if "example_key" not in dag_columns:
+            connection.execute(text("ALTER TABLE dags ADD COLUMN example_key VARCHAR(64)"))
+        connection.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_dags_is_example ON dags (is_example)")
+        )
+        connection.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_dags_example_key "
+                "ON dags (example_key) WHERE example_key IS NOT NULL"
+            )
+        )
+    folder_columns = _table_columns(connection, "task_folders")
+    if folder_columns is not None and "is_example" not in folder_columns:
+        connection.execute(
+            text(
+                "ALTER TABLE task_folders ADD COLUMN is_example "
+                "BOOLEAN NOT NULL DEFAULT FALSE"
+            )
+        )
+        connection.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_task_folders_is_example "
+                "ON task_folders (is_example)"
+            )
+        )
 
 
 def _ensure_connection_extra(connection: Connection) -> None:

@@ -58,6 +58,28 @@ export function InputFieldsTable({
                 />
               </label>
             </div>
+            {field.type === "select" ? (
+              <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>
+                  Options (comma separated)
+                </span>
+                <Input
+                  aria-label="Options"
+                  placeholder="fast, safe"
+                  disabled={readOnly}
+                  value={(field.options ?? []).join(", ")}
+                  onChange={(event) =>
+                    update(index, {
+                      options: event.target.value
+                        .split(",")
+                        .map((option) => option.trim())
+                        .filter(Boolean),
+                      default: undefined,
+                    })
+                  }
+                />
+              </label>
+            ) : null}
             <div style={{ display: "flex", gap: 16, alignItems: "center" }}>
               <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <span>Required</span>
@@ -188,6 +210,18 @@ function defaultControl(
           disabled={readOnly}
           value={typeof field.default === "string" ? field.default : ""}
           onChange={(event) => onChange(event.target.value === "" ? undefined : event.target.value)}
+        />
+      );
+    case "select":
+      return (
+        <Select
+          allowClear
+          style={{ width: "100%" }}
+          disabled={readOnly}
+          placeholder="Optional"
+          value={typeof field.default === "string" ? field.default : undefined}
+          options={(field.options ?? []).map((option) => ({ value: option, label: option }))}
+          onChange={(value: string | undefined) => onChange(value || undefined)}
         />
       );
     case "number":

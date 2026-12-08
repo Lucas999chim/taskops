@@ -1,6 +1,6 @@
 import type { DagDefinition } from "@/lib/dagDefinition";
 
-export const INPUT_TYPES = ["string", "number", "boolean", "file", "string[]", "number[]"] as const;
+export const INPUT_TYPES = ["string", "select", "number", "boolean", "file", "string[]", "number[]"] as const;
 
 export type InputType = (typeof INPUT_TYPES)[number];
 
@@ -12,6 +12,8 @@ export type InputField = {
   required: boolean;
   sensitive: boolean;
   default?: InputDefault;
+  /** Allowed values for a select field. */
+  options?: string[];
 };
 
 export type TaskVariable = {
@@ -69,6 +71,9 @@ export function writeInputFields(fields: InputField[]): InputField[] | undefined
     if (field.default !== undefined && !field.sensitive && field.type !== "file") {
       stored.default = field.default;
     }
+    if (field.type === "select") {
+      stored.options = [...(field.options ?? [])];
+    }
     return stored;
   });
 }
@@ -91,6 +96,15 @@ export function inputFieldError(fields: InputField[], index: number): string | n
   }
   if (field.sensitive && field.default !== undefined) return "Sensitive inputs cannot have a default";
   if (field.type === "file" && field.default !== undefined) return "File inputs cannot have a default";
+  if (field.type === "select") {
+    const options = field.options ?? [];
+    if (options.length === 0) return "Add at least one option";
+    if (options.some((option) => option.trim() === "")) return "Options cannot be blank";
+    if (new Set(options).size !== options.length) return "Options must be unique";
+    if (typeof field.default === "string" && !options.includes(field.default)) {
+      return "Default must be one of the options";
+    }
+  }
   return null;
 }
 
@@ -198,6 +212,9 @@ function readField(item: unknown): InputField | null {
   if (!sensitive && record.type !== "file" && record.default !== undefined && record.default !== null) {
     field.default = record.default as InputDefault;
   }
+  if (record.type === "select" && Array.isArray(record.options)) {
+    field.options = record.options.filter((option): option is string => typeof option === "string");
+  }
   return field;
 }
 
@@ -208,6 +225,7 @@ function isInputType(value: unknown): value is InputType {
 function submittedValue(field: InputField, value: InputFormValue | undefined): unknown {
   switch (field.type) {
     case "string":
+    case "select":
       return typeof value === "string" && value !== "" ? value : undefined;
     case "number":
       return typeof value === "number" ? value : undefined;

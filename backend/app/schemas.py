@@ -470,3 +470,9 @@ class LocalUserUpdate(BaseModel):
 
 class UserIdentityUpdate(BaseModel):
     is_active: bool
+
+
+class ExamplesSettingWrite(BaseModel):
+    """The Admin → Folders built-in examples switch."""
+
+    show_builtin_examples: bool

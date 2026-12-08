@@ -48,7 +48,7 @@ class XcomError(TemplateError):
     pass
 
 
-InputType = Literal["string", "number", "boolean", "file", "string[]", "number[]"]
+InputType = Literal["string", "select", "number", "boolean", "file", "string[]", "number[]"]
 _MASK = "***"
 
 
@@ -305,7 +305,7 @@ def _quote_plain(bound: BoundInput) -> str:
     if bound.masked:
         return _MASK
     match bound.type:
-        case "string" | "file":
+        case "string" | "select" | "file":
             return _text(bound)
         case "number":
             if bound.empty:
@@ -327,7 +327,7 @@ def _quote_plain(bound: BoundInput) -> str:
 def _quote_command(bound: BoundInput) -> str:
     if bound.masked:
         match bound.type:
-            case "string" | "file" | "string[]":
+            case "string" | "select" | "file" | "string[]":
                 return shlex.quote(_MASK)
             case "number" | "boolean" | "number[]":
                 return _MASK
@@ -335,7 +335,7 @@ def _quote_command(bound: BoundInput) -> str:
                 _never: Never = unreachable
                 raise AssertionError(_never)
     match bound.type:
-        case "string" | "file":
+        case "string" | "select" | "file":
             return shlex.quote(_text(bound))
         case "string[]":
             return " ".join(shlex.quote(item) for item in _string_items(bound))
@@ -357,7 +357,7 @@ def _quote_command(bound: BoundInput) -> str:
 def _quote_code(bound: BoundInput) -> str:
     if bound.masked:
         match bound.type:
-            case "string" | "file" | "string[]":
+            case "string" | "select" | "file" | "string[]":
                 return repr(_MASK)
             case "number" | "boolean" | "number[]":
                 return _MASK
@@ -365,7 +365,7 @@ def _quote_code(bound: BoundInput) -> str:
                 _never: Never = unreachable
                 raise AssertionError(_never)
     match bound.type:
-        case "string" | "file":
+        case "string" | "select" | "file":
             return repr(_text(bound))
         case "number":
             if bound.empty:
@@ -387,7 +387,7 @@ def _quote_code(bound: BoundInput) -> str:
 def _quote_sql(name: str, bound: BoundInput) -> str:
     if bound.masked:
         match bound.type:
-            case "string" | "file" | "string[]":
+            case "string" | "select" | "file" | "string[]":
                 return "'" + _MASK + "'"
             case "number" | "boolean" | "number[]":
                 return _MASK
@@ -395,7 +395,7 @@ def _quote_sql(name: str, bound: BoundInput) -> str:
                 _never: Never = unreachable
                 raise AssertionError(_never)
     match bound.type:
-        case "string" | "file":
+        case "string" | "select" | "file":
             return _sql_literal(name, _text(bound))
         case "number":
             if bound.empty:

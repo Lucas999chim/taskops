@@ -147,6 +147,7 @@ def _run(attempt_id: int) -> OperatorOutcome:
         xcom,
         typed,
         log_path,
+        attempt,
     ) = loaded
     try:
         with open_scope(run_id, definition, dry_run=False) as scope:
@@ -163,6 +164,7 @@ def _run(attempt_id: int) -> OperatorOutcome:
                 typed=typed,
                 log_path=log_path,
                 scope=scope,
+                attempt=attempt,
             )
     except CredentialError:
         append_log(log_path, "inputs decrypt failed", level="ERROR")
@@ -207,6 +209,7 @@ def _load(attempt_id: int):
             xcom,
             typed,
             attempt_log_file(run.dag_id, run.id, attempt.id),
+            int(attempt.retry_index or 0) + 1,
         )
 
 
@@ -224,6 +227,7 @@ def _run_operator(
     typed: dict[str, dict[str, object]],
     log_path: Path,
     scope,
+    attempt: int,
 ) -> OperatorOutcome:
     operator = node.get("operator")
     if operator in ("start", "branch"):
@@ -265,6 +269,8 @@ def _run_operator(
             typed=typed,
             outgoing=tuple(outgoing),
             downstream=downstream,
+            attempt=attempt,
+            retry_index=attempt - 1,
         )
     )
     if outcome.status == "failed" and not _is_retryable_failure(outcome.message):
