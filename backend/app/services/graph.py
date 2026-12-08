@@ -79,13 +79,41 @@ def isolate_operator_node(definition: object, node_id: str) -> dict:
         operator = node.get("operator")
         if operator == START_OPERATOR:
             raise StartNodeTryRun(node_id)
-        if operator not in OPERATORS:
+        if operator not in OPERATORS and not _is_plugin_operator(operator):
             raise TryNodeNotOperator(node_id)
         snapshot = {"nodes": [dict(node)], "edges": []}
         if isinstance(definition, dict) and isinstance(definition.get("variables"), list):
             snapshot["variables"] = definition["variables"]
         return snapshot
     raise TryNodeMissing(node_id)
+
+
+def is_branch_operator(operator: object) -> bool:
+    """True when a successful node publishes a direct-downstream selection.
+
+    ``python_branch`` is built in. A custom plugin with ``kind: branch`` uses
+    the same selection contract, so the graph walk must honour it too.
+    """
+    if operator == PYTHON_BRANCH_OPERATOR:
+        return True
+    if not isinstance(operator, str):
+        return False
+    if operator in OPERATORS:
+        return False
+    from app.services.operators.registry import registry
+
+    return registry.is_branch(operator)
+
+
+def _is_plugin_operator(operator: object) -> bool:
+    """A registered custom operator may be try-run like a built-in."""
+    if not isinstance(operator, str):
+        return False
+    # Imported lazily so the locked graph module does not import the registry
+    # (which imports the operator catalog) at import time.
+    from app.services.operators.registry import registry
+
+    return registry.get(operator) is not None
 
 
 def control_timeout_error(definition: object) -> str | None:
@@ -201,7 +229,7 @@ def reachable_node_ids(
         chosen_label: str | None = None
         if operator == BRANCH_OPERATOR and isinstance(decision, str):
             chosen_label = decision
-        elif operator == PYTHON_BRANCH_OPERATOR and isinstance(
+        elif is_branch_operator(operator) and isinstance(
             decision, (list, tuple)
         ):
             chosen_nodes = {item for item in decision if isinstance(item, str)}

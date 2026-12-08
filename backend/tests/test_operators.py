@@ -457,7 +457,7 @@ def test_unknown_operator_fails_the_attempt(client, tmp_path):
     assert by_node["later"]["status"] == "cancelled"
     assert marker.exists() is False
     log = client.get(f"/runs/{run_id}/attempts/{by_node['wait']['id']}/log").json()["content"]
-    assert "not executed" in log
+    assert "operator plugin 'nope' not found" in log
 
 
 def test_sql_execute_decrypts_in_backend_and_hides_the_password(client, tmp_path, pg_target):

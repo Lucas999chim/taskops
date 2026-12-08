@@ -1,0 +1,453 @@
+"""Custom operator plugins: isolated manifest parsing and sandboxed execution.
+
+A plugin is a Python file (or a package directory) under
+``TASKOPS_PLUGINS_DIR``. It exposes a ``MANIFEST`` mapping and a callable
+``run(params, ctx)`` (or ``execute``). Neither the manifest nor the entry point
+is ever executed in the API process:
+
+* ``read_manifest`` runs a short-lived, rlimited child interpreter and reads a
+  single sentinel line. A broken plugin only becomes one entry in the scan
+  error list.
+* ``execute`` reuses the exact ``python`` operator sandbox: a new ``python -I``
+  process, the parent-side ``ConnectionBroker``, ``LogMasker``, ``CancelWatch``,
+  timeout, process group, and rlimits. The plugin can therefore call
+  ``taskops.get_connection``, ``get_xcom``, ``push_xcom``, and ``get_context``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from app.config import get_settings
+from app.services.cancel_watch import kill_process_group
+from app.services.logs import append_log
+from app.services.operators.binding import AttemptCtx, CheckEnv, ParamSpec
+from app.services.operators.identity import OperatorIdentityError, operator_popen_kwargs
+from app.services.operators.log_text import failed_message, refused
+from app.services.operators.process_group import (
+    Budget,
+    kept_env,
+    rlimit_preexec,
+)
+from app.services.operators.python import run_python
+from app.services.operators.python_script import (
+    BranchOutputError,
+    branch_output_from_log,
+    injected_env,
+    with_context_env,
+)
+from app.services.operators.types import OperatorOutcome
+from app.services.python_sdk.broker import taskops_sdk_root
+from app.services.workdirs import OUTSIDE_WORKDIR, OutsideWorkdir, attempt_dir
+
+MANIFEST_SENTINEL = "__TASKOPS_MANIFEST__"
+PLUGIN_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,63}$")
+PARAM_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+CONNECTION_KINDS = ("data_source", "host", "http_connection", "smtp_connection")
+PARAM_TYPES = ("string", "text", "number", "boolean", "select", "connection")
+
+_PROBE = """\
+import importlib.util, json, os, sys
+
+path = sys.argv[1]
+root = sys.argv[2]
+sdk = sys.argv[3]
+package = os.environ.get("TASKOPS_PLUGIN_PACKAGE", "")
+sys.path.insert(0, root)
+sys.path.insert(0, os.path.dirname(path))
+# No broker is opened for a manifest probe, but the SDK itself is importable
+# so a plugin author can keep ``from taskops import ...`` at module top level.
+sys.path.insert(0, sdk)
+if package:
+    spec = importlib.util.spec_from_file_location(
+        package, path, submodule_search_locations=[os.path.dirname(path)]
+    )
+else:
+    spec = importlib.util.spec_from_file_location("taskops_manifest_probe", path)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+manifest = getattr(module, "MANIFEST", None)
+print("\\n%s" + json.dumps(manifest, ensure_ascii=False, default=str))
+""" % MANIFEST_SENTINEL
+
+# The plugin entry point is loaded after the shared bootstrap has already put
+# the taskops SDK on sys.path and published the broker file descriptor. Only
+# the plugin path, its import root, and the rendered parameter JSON travel in
+# the environment; no credential ever does.
+_ENTRY = """\
+import importlib.util, json, os, sys
+
+path = os.environ["TASKOPS_PLUGIN_FILE"]
+root = os.environ["TASKOPS_PLUGIN_ROOT"]
+package = os.environ.get("TASKOPS_PLUGIN_PACKAGE", "")
+sys.path.insert(0, root)
+sys.path.insert(0, os.path.dirname(path))
+if package:
+    spec = importlib.util.spec_from_file_location(
+        package, path, submodule_search_locations=[os.path.dirname(path)]
+    )
+else:
+    spec = importlib.util.spec_from_file_location("taskops_plugin_entry", path)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+import taskops
+
+class _Context:
+    def __init__(self, data):
+        self._data = data
+
+    def __getattr__(self, name):
+        try:
+            return self._data[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+    def get_context(self):
+        return dict(self._data)
+
+    def get_xcom(self, *args, **kwargs):
+        return taskops.get_xcom(*args, **kwargs)
+
+    def push_xcom(self, *args, **kwargs):
+        return taskops.push_xcom(*args, **kwargs)
+
+    def get_connection(self, *args, **kwargs):
+        return taskops.get_connection(*args, **kwargs)
+
+entry = getattr(module, "run", None)
+if not callable(entry):
+    entry = getattr(module, "execute", None)
+if not callable(entry):
+    raise RuntimeError("plugin does not define run(params, ctx)")
+
+params = json.loads(os.environ.get("TASKOPS_PLUGIN_PARAMS", "{}"))
+context = _Context(taskops.get_context())
+result = entry(params, context)
+if __KIND__ == "branch" and result is not None:
+    print("\\nBRANCH " + json.dumps(result, ensure_ascii=False, default=str))
+"""
+
+
+class ManifestError(Exception):
+    """A plugin manifest is missing or invalid. The message is safe to show."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(reason)
+
+
+@dataclass(frozen=True)
+class PluginSpec:
+    operator_id: str
+    path: Path
+    root: Path
+    package: str | None
+    kind: str
+    params: tuple[ParamSpec, ...]
+
+
+def package_name(directory: Path) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_]", "_", directory.name)
+    if not cleaned or cleaned[0].isdigit():
+        cleaned = f"plugin_{cleaned}"
+    return f"taskops_plugin_{cleaned}"
+
+
+def read_manifest(path: Path, root: Path, package: str | None) -> object:
+    """Parse ``MANIFEST`` in a separate interpreter with a short deadline.
+
+    The child gets the same operator rlimits and dropped account as a task
+    node, so a manifest that loops, allocates, or prints cannot take the API
+    down. Only the last sentinel line is read back.
+    """
+    timeout = float(get_settings().plugin_manifest_timeout_seconds)
+    env = kept_env({"TASKOPS_PLUGIN_PACKAGE": package or ""})
+    try:
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                _PROBE,
+                str(path),
+                str(root),
+                taskops_sdk_root(),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=str(root),
+            env=env,
+            start_new_session=True,
+            preexec_fn=rlimit_preexec(Budget.start(timeout)),
+            **operator_popen_kwargs(),
+        )
+    except (OSError, OperatorIdentityError) as exc:
+        raise ManifestError(_short(str(exc) or "manifest probe failed to start")) from None
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        kill_process_group(process.pid)
+        try:
+            process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        raise ManifestError("manifest probe timed out") from None
+    for line in reversed(stdout.decode("utf-8", "replace").splitlines()):
+        if not line.startswith(MANIFEST_SENTINEL):
+            continue
+        try:
+            return json.loads(line[len(MANIFEST_SENTINEL) :])
+        except json.JSONDecodeError:
+            raise ManifestError("manifest is not valid JSON") from None
+    detail = _last_line(stderr.decode("utf-8", "replace"))
+    if process.returncode:
+        raise ManifestError(detail or f"manifest probe exited {process.returncode}")
+    raise ManifestError(detail or "manifest is missing")
+
+
+def validate_manifest(raw: object) -> tuple[str, dict[str, object], tuple[ParamSpec, ...]]:
+    """Validate the public manifest shape and normalise parameter defaults."""
+    if not isinstance(raw, dict):
+        raise ManifestError("MANIFEST must be a mapping")
+    plugin_id = raw.get("id")
+    if not isinstance(plugin_id, str) or PLUGIN_ID.fullmatch(plugin_id.strip()) is None:
+        raise ManifestError("MANIFEST id must match [A-Za-z_][A-Za-z0-9_-]{0,63}")
+    plugin_id = plugin_id.strip()
+    label = raw.get("label")
+    if label is None:
+        label = plugin_id
+    if not isinstance(label, str) or not label.strip():
+        raise ManifestError("MANIFEST label must be a non-empty string")
+    category = raw.get("category", "Custom")
+    if not isinstance(category, str) or not category.strip():
+        raise ManifestError("MANIFEST category must be a non-empty string")
+    description = raw.get("description", "")
+    if not isinstance(description, str):
+        raise ManifestError("MANIFEST description must be a string")
+    icon = raw.get("icon", "")
+    if not isinstance(icon, str):
+        raise ManifestError("MANIFEST icon must be a string")
+    kind = raw.get("kind", "standard")
+    if kind not in ("standard", "branch"):
+        raise ManifestError("MANIFEST kind must be standard or branch")
+    params = _params(raw.get("params", []))
+    manifest = {
+        "id": plugin_id,
+        "label": label.strip(),
+        "category": category.strip(),
+        "description": description,
+        "icon": icon,
+        "kind": kind,
+        "params": [param.as_dict() for param in params],
+    }
+    return plugin_id, manifest, params
+
+
+def _params(raw: object) -> tuple[ParamSpec, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ManifestError("MANIFEST params must be a list")
+    seen: set[str] = set()
+    params: list[ParamSpec] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ManifestError("each param must be a mapping")
+        name = item.get("name")
+        if not isinstance(name, str) or PARAM_NAME.fullmatch(name.strip()) is None:
+            raise ManifestError("param name must match [A-Za-z_][A-Za-z0-9_]{0,63}")
+        name = name.strip()
+        if name in seen:
+            raise ManifestError(f"duplicate param name: {name}")
+        seen.add(name)
+        label = item.get("label", name)
+        if not isinstance(label, str) or not label.strip():
+            raise ManifestError(f"param {name} label must be a non-empty string")
+        param_type = item.get("type", "string")
+        if param_type not in PARAM_TYPES:
+            raise ManifestError(f"param {name} type must be one of {', '.join(PARAM_TYPES)}")
+        required = item.get("required", False)
+        if not isinstance(required, bool):
+            raise ManifestError(f"param {name} required must be a boolean")
+        options = item.get("options", [])
+        if not isinstance(options, list):
+            raise ManifestError(f"param {name} options must be a list")
+        connection_kind = item.get("connection_kind")
+        if param_type == "connection" and connection_kind not in (None, ""):
+            if connection_kind not in CONNECTION_KINDS:
+                raise ManifestError(
+                    f"param {name} connection_kind must be one of "
+                    f"{', '.join(CONNECTION_KINDS)}"
+                )
+        elif param_type != "connection":
+            connection_kind = None
+        templateable = item.get("templateable")
+        if templateable is None:
+            templateable = param_type in ("string", "text")
+        if not isinstance(templateable, bool):
+            raise ManifestError(f"param {name} templateable must be a boolean")
+        description = item.get("description", "")
+        if not isinstance(description, str):
+            raise ManifestError(f"param {name} description must be a string")
+        params.append(
+            ParamSpec(
+                name=name,
+                label=label.strip(),
+                type=param_type,
+                required=required,
+                default=item.get("default"),
+                options=tuple(options),
+                connection_kind=connection_kind or None,
+                templateable=templateable,
+                description=description,
+            )
+        )
+    return tuple(params)
+
+
+def resolve_plugin_file(spec: PluginSpec) -> Path:
+    """Re-check the plugin path at execution time.
+
+    The scan already rejected a symlink that escaped the root. A file replaced
+    by a symlink after the scan is rejected again here, before the interpreter
+    starts.
+    """
+    try:
+        root = spec.root.resolve(strict=True)
+        resolved = spec.path.resolve(strict=True)
+    except (OSError, RuntimeError):
+        raise ManifestError("plugin file is missing") from None
+    if not resolved.is_relative_to(root):
+        raise ManifestError("plugin path escapes the plugins directory")
+    if not resolved.is_file() or resolved.suffix != ".py":
+        raise ManifestError("plugin file is missing")
+    return resolved
+
+
+def execute(spec: PluginSpec, ctx: AttemptCtx) -> OperatorOutcome:
+    try:
+        path = resolve_plugin_file(spec)
+    except ManifestError:
+        return refused(
+            ctx.log_path,
+            spec.operator_id,
+            f"operator plugin '{spec.operator_id}' not found",
+        )
+    params = {
+        param.name: ctx.config.get(param.name, param.default)
+        for param in spec.params
+    }
+    try:
+        payload = json.dumps(params, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        append_log(
+            ctx.log_path,
+            failed_message(spec.operator_id, "plugin parameters are not JSON"),
+            level="ERROR",
+        )
+        return OperatorOutcome("failed", "plugin parameters are not JSON", retryable=False)
+    keep = ctx.config.get("keep_working_directory") is True
+    # Same injected environment the ``python`` operator gives its child:
+    # direct-parent XCom JSON and the direct downstream ids. Without this,
+    # ``taskops.get_xcom`` silently returns its default inside a plugin.
+    injected = injected_env(
+        parents=ctx.parents,
+        typed=ctx.typed,
+        downstream=ctx.downstream,
+    )
+    extra_env = {
+        **injected,
+        "TASKOPS_PLUGIN_FILE": str(path),
+        "TASKOPS_PLUGIN_ROOT": str(spec.root),
+        "TASKOPS_PLUGIN_PACKAGE": spec.package or "",
+        "TASKOPS_PLUGIN_PARAMS": payload,
+    }
+    source = _ENTRY.replace("__KIND__", repr(spec.kind))
+    try:
+        with attempt_dir(ctx.dag_id, ctx.attempt_id, ctx.node_id, keep=keep) as cwd:
+            ran = run_python(
+                source=source,
+                log_path=ctx.log_path,
+                cancel=ctx.cancel,
+                timeout_seconds=ctx.timeout_seconds,
+                cwd=cwd,
+                extra_env=with_context_env(
+                    extra_env,
+                    run_id=ctx.run_id,
+                    dag_id=ctx.dag_id,
+                    attempt_id=ctx.attempt_id,
+                    node_id=ctx.node_id,
+                    mode="plugin",
+                    workdir=cwd,
+                ),
+                operator=spec.operator_id,
+                run_dir=ctx.run_dir,
+            )
+    except OutsideWorkdir:
+        append_log(ctx.log_path, OUTSIDE_WORKDIR, level="ERROR")
+        return OperatorOutcome("failed", OUTSIDE_WORKDIR)
+    if ran.status != "success" or spec.kind != "branch":
+        return ran
+    try:
+        selection = branch_output_from_log(ctx.log_path, tuple(ctx.downstream))
+    except BranchOutputError as exc:
+        append_log(ctx.log_path, failed_message(spec.operator_id, exc.reason), level="ERROR")
+        return OperatorOutcome("failed", exc.reason, retryable=False)
+    chosen = list(selection.node_ids)
+    append_log(
+        ctx.log_path,
+        f"branch selected {json.dumps(chosen, ensure_ascii=False)}",
+        level="INFO",
+    )
+    return OperatorOutcome(
+        "success",
+        "selected " + (",".join(chosen) if chosen else "none"),
+        selected_downstream=tuple(chosen),
+    )
+
+
+def check(spec: PluginSpec, config: dict, _env: CheckEnv) -> str | None:
+    for param in spec.params:
+        value = config.get(param.name, param.default)
+        if _empty(value):
+            if param.required:
+                return f"{spec.operator_id}: {param.name} is required"
+            continue
+        if param.type in ("string", "text"):
+            if not isinstance(value, str):
+                return f"{spec.operator_id}: {param.name} must be text"
+        elif param.type == "number":
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                return f"{spec.operator_id}: {param.name} must be a number"
+        elif param.type == "boolean":
+            if not isinstance(value, bool):
+                return f"{spec.operator_id}: {param.name} must be a boolean"
+        elif param.type == "select":
+            if param.options and value not in param.options:
+                return f"{spec.operator_id}: {param.name} is not one of the allowed options"
+        elif param.type == "connection":
+            if isinstance(value, bool) or not isinstance(value, (str, int)):
+                return f"{spec.operator_id}: {param.name} must name a connection"
+    return None
+
+
+def _empty(value: object) -> bool:
+    return value is None or value == "" or value == []
+
+
+def _short(text: str, limit: int = 240) -> str:
+    line = " ".join(text.split())
+    return line[:limit]
+
+
+def _last_line(text: str) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return _short(lines[-1]) if lines else ""

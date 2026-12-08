@@ -53,6 +53,9 @@ services:
       HTTP_OPERATOR_ALLOWED_HOSTS: ${HTTP_OPERATOR_ALLOWED_HOSTS:-}
       # Read-only script root for python / python_branch Script file mode.
       PYTHON_SCRIPTS_DIR: ${PYTHON_SCRIPTS_DIR:-/scripts}
+      # Read-only root for custom operator plugins. Empty or missing means
+      # no custom operators; the catalog stays empty instead of failing.
+      TASKOPS_PLUGINS_DIR: ${TASKOPS_PLUGINS_DIR:-/plugins}
       API_HOST: 0.0.0.0
       API_PORT: "8765"
       ENVIRONMENT: ${ENVIRONMENT:-development}
@@ -90,6 +93,7 @@ services:
       - app-data:/app/data
       - attempt-logs:/app/logs
       - ${PYTHON_SCRIPTS_HOST_DIR:-./python-scripts}:/scripts:ro
+      - ${TASKOPS_PLUGINS_HOST_DIR:-./plugins}:/plugins:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -123,6 +127,9 @@ services:
       HTTP_OPERATOR_ALLOWED_HOSTS: ${HTTP_OPERATOR_ALLOWED_HOSTS:-}
       # Same read-only script root as the API container.
       PYTHON_SCRIPTS_DIR: ${PYTHON_SCRIPTS_DIR:-/scripts}
+      # Same read-only plugin root as the API container. The worker scans it
+      # too, so a plugin edit is picked up without restarting either service.
+      TASKOPS_PLUGINS_DIR: ${TASKOPS_PLUGINS_DIR:-/plugins}
       WORKER_POLL_INTERVAL_SECONDS: ${WORKER_POLL_INTERVAL_SECONDS:-2}
       # Idle run-directory sweep interval on the poll lane; 0 sweeps every poll.
       RUN_DIRECTORY_SWEEP_SECONDS: ${RUN_DIRECTORY_SWEEP_SECONDS:-60}
@@ -149,6 +156,7 @@ services:
       - app-data:/app/data
       - attempt-logs:/app/logs
       - ${PYTHON_SCRIPTS_HOST_DIR:-./python-scripts}:/scripts:ro
+      - ${TASKOPS_PLUGINS_HOST_DIR:-./plugins}:/plugins:ro
     depends_on:
       api:
         condition: service_healthy

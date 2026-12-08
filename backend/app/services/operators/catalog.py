@@ -22,6 +22,7 @@ from app.services.operators.python import check as check_python
 from app.services.operators.python import execute as execute_python
 from app.services.operators.python_branch import check as check_python_branch
 from app.services.operators.python_branch import execute as execute_python_branch
+from app.services.operators.registry import registry
 from app.services.operators.sql_execute import check as check_sql_execute
 from app.services.operators.sql_execute import execute as execute_sql_execute
 from app.services.operators.sql_export import check as check_sql_export
@@ -37,8 +38,6 @@ from app.services.operators.ssh import execute as execute_ssh
 from app.services.operators.timedelta import check as check_timedelta
 from app.services.operators.timedelta import execute as execute_timedelta
 from app.services.operators.types import OperatorOutcome
-
-_NOT_EXECUTED = "operator is not executed in this slice"
 
 _COMMAND = (ExpandSite(("command",), "command"),)
 _CODE = (
@@ -173,18 +172,25 @@ if _bound != _known:
         f"only in OPERATORS {sorted(_known - _bound)}"
     )
 
+# The built-ins are registered once, here, where the locked table is complete.
+registry.set_builtins(BINDINGS)
+
 
 def run_operator(ctx: AttemptCtx) -> OperatorOutcome:
-    binding = BINDINGS.get(ctx.operator)
+    binding = registry.get(ctx.operator)
     if binding is None:
-        return refused(ctx.log_path, ctx.operator, _NOT_EXECUTED)
+        return refused(
+            ctx.log_path,
+            ctx.operator,
+            f"operator plugin '{ctx.operator}' not found",
+        )
     return binding.run(ctx)
 
 
 def check_operator(operator: object, config: dict, env: CheckEnv) -> str | None:
     if not isinstance(operator, str):
         return f"operator {operator!r} is not executed in this slice"
-    binding = BINDINGS.get(operator)
+    binding = registry.get(operator)
     if binding is None:
         return f"operator {operator!r} is not executed in this slice"
     return binding.check(config, env)
@@ -193,7 +199,7 @@ def check_operator(operator: object, config: dict, env: CheckEnv) -> str | None:
 def expand_sites(operator: object) -> tuple[ExpandSite, ...]:
     if not isinstance(operator, str):
         return ()
-    binding = BINDINGS.get(operator)
+    binding = registry.get(operator)
     if binding is None:
         return ()
     return binding.expand

@@ -209,6 +209,7 @@ def _migrate_schema(connection: Connection) -> None:
     _ensure_slot_kind_http(connection)
     _ensure_slot_kind_smtp(connection)
     _ensure_connection_slot_schema(connection)
+    _ensure_connection_slot_multi_target(connection)
     _ensure_version_published(connection)
     _ensure_version_archived(connection)
     _ensure_run_debug(connection)
@@ -507,6 +508,47 @@ def _ensure_connection_slot_schema(connection: Connection) -> None:
                 "FOREIGN KEY (run_id) REFERENCES runs (id)"
             )
         )
+
+
+def _ensure_connection_slot_multi_target(connection: Connection) -> None:
+    """Allow several targets per attempt for custom operators.
+
+    Older databases had a single-column unique constraint on ``attempt_id``.
+    A custom operator can hold a data source and a host in the same node, so
+    that uniqueness is replaced by ``(attempt_id, kind, id)``. A non-unique
+    ``attempt_id`` index keeps the per-attempt sweep and wait lookup fast.
+    """
+    if _table_columns(connection, "connection_slots") is None:
+        return
+    inspector = inspect(connection)
+    for constraint in inspector.get_unique_constraints("connection_slots"):
+        if list(constraint.get("column_names") or []) != ["attempt_id"]:
+            continue
+        name = constraint.get("name")
+        if name:
+            connection.execute(
+                text(f'ALTER TABLE connection_slots DROP CONSTRAINT "{name}"')
+            )
+    for index in inspector.get_indexes("connection_slots"):
+        if not index.get("unique"):
+            continue
+        if list(index.get("column_names") or []) != ["attempt_id"]:
+            continue
+        name = index.get("name")
+        if name:
+            connection.execute(text(f'DROP INDEX IF EXISTS "{name}"'))
+    connection.execute(
+        text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_connection_slots_attempt_target "
+            "ON connection_slots (attempt_id, connection_kind, connection_id)"
+        )
+    )
+    connection.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_connection_slots_attempt_id "
+            "ON connection_slots (attempt_id)"
+        )
+    )
 
 
 def _ensure_run_node_dep_trigger_rule(connection: Connection) -> None:
