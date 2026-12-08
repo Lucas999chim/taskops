@@ -1,0 +1,344 @@
+"""Helpers shared by more than one API router module."""
+
+from __future__ import annotations
+
+from fastapi import HTTPException, Request
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
+
+from app.api.deps import (
+    current_actor,
+    require,
+)
+from app.api.pagination import PageParams, count_rows, page_payload
+from app.database import immediate_transaction
+from app.errors import (
+    BranchGraphError,
+    DagNotFound,
+    DagVersionArchived,
+    DagVersionMissing,
+    DagVersionNotFound,
+    DagVersionNotPublished,
+    DisplayNameRequired,
+    EmptyGraph,
+    InputSchemaInvalid,
+    InputsRejected,
+    InvalidTransition,
+    RunNotFound,
+    StartNodeTryRun,
+    TriggerRuleInvalid,
+    TryNodeMissing,
+    TryNodeNotOperator,
+)
+from app.models.access import (
+    TaskFolder,
+)
+from app.models.dag import Dag
+from app.models.dag_version import DagVersion
+from app.models.run import ListKind, Run, RunStatus
+from app.services.access import (
+    is_global_admin,
+    require_task_perm,
+    visible_dag_ids,
+)
+from app.services.connection_gate import connection_waits
+from app.services.graph import (
+    is_empty_graph,
+)
+from app.services.lifecycle import as_status, load_attempts, transition_run
+from app.services.node_executor import cancel_node_mode_run
+from app.services.rbac import Actor
+from app.services.schedule import (
+    summarize_schedule,
+)
+from app.services.serialization import (
+    dag_payload,
+    run_payload,
+    run_summary_payload,
+    version_payload,
+)
+from app.services.service_accounts import granted_published_task
+from app.services.trigger import (
+    is_formally_published,
+)
+
+_TRANSITION_LOCK_TIMEOUT_MS = 2_000
+
+
+def _raise_queue_error(exc: Exception) -> None:
+    if isinstance(exc, DagNotFound):
+        raise HTTPException(status_code=404, detail="dag not found") from None
+    if isinstance(exc, DagVersionNotFound):
+        raise HTTPException(status_code=404, detail="version not found") from None
+    if isinstance(exc, DagVersionArchived):
+        raise HTTPException(status_code=400, detail="version is archived") from None
+    if isinstance(exc, DagVersionNotPublished):
+        raise HTTPException(
+            status_code=400,
+            detail="This version is not published and cannot be run formally. You can debug or dry-run it.",
+        ) from None
+    if isinstance(exc, DagVersionMissing):
+        raise HTTPException(
+            status_code=400,
+            detail="This task is unpublished. You can only edit, debug, and dry-run it.",
+        ) from None
+    if isinstance(exc, EmptyGraph):
+        raise HTTPException(status_code=400, detail="empty graph") from None
+    if isinstance(exc, BranchGraphError):
+        raise HTTPException(status_code=400, detail=exc.detail) from None
+    if isinstance(exc, DisplayNameRequired):
+        raise HTTPException(status_code=400, detail=exc.detail) from None
+    if isinstance(exc, TriggerRuleInvalid):
+        raise HTTPException(status_code=422, detail=exc.detail) from None
+    if isinstance(exc, InputsRejected):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "inputs rejected",
+                "reason": "inputs_invalid",
+                "errors": [error.as_dict() for error in exc.errors],
+            },
+        ) from None
+    if isinstance(exc, InputSchemaInvalid):
+        if exc.reason == "node not found":
+            raise HTTPException(status_code=404, detail="node not found") from None
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    if isinstance(exc, StartNodeTryRun):
+        raise HTTPException(status_code=400, detail="start node cannot be try-run") from None
+    if isinstance(exc, TryNodeMissing):
+        raise HTTPException(status_code=400, detail="node not found") from None
+    if isinstance(exc, TryNodeNotOperator):
+        raise HTTPException(status_code=400, detail="node is not an operator") from None
+
+
+def _dag_runs(
+    dag_id: int,
+    actor,
+    session: Session,
+    page: PageParams,
+    *,
+    debug: bool,
+    dry_run: bool = False,
+) -> dict:
+    dag = session.get(Dag, dag_id)
+    if dag is None:
+        raise HTTPException(status_code=404, detail="dag not found")
+    if dry_run:
+        kind: ListKind = "dry"
+    elif debug:
+        kind = "debug"
+    else:
+        kind = "formal"
+    query = (
+        select(Run, DagVersion.version)
+        .join(DagVersion, DagVersion.id == Run.dag_version_id)
+        .where(Run.dag_id == dag_id, Run.listed_as(kind))
+    )
+    query = _visible_runs(query, actor, session, kind)
+    ordered = query.order_by(Run.id.desc())
+    total = count_rows(session, ordered)
+    rows = session.execute(ordered.limit(page.limit).offset(page.offset)).all()
+    items = [run_summary_payload(row, version=number) for row, number in rows]
+    return page_payload(items, total=total, limit=page.limit, offset=page.offset)
+
+
+def _dag_body(
+    dag: Dag,
+    latest: Run | None,
+    *,
+    published: bool,
+    version: int | None = None,
+    permissions: frozenset[str] | None = None,
+    folder_name: str | None = None,
+) -> dict:
+    payload = dag_payload(dag, latest, published=published, version=version)
+    payload.update(summarize_schedule(dag, published=published))
+    payload["folder_id"] = dag.folder_id
+    payload["folder_name"] = folder_name
+    payload["permissions"] = sorted(permissions or ())
+    return payload
+
+
+def _one_dag_body(
+    session: Session,
+    dag: Dag,
+    latest: Run | None,
+    *,
+    published: bool,
+    permissions: frozenset[str] | None = None,
+    folder_name: str | None = None,
+) -> dict:
+    version = None
+    if latest is not None:
+        version = _version_numbers(session, [latest]).get(latest.dag_version_id)
+    if folder_name is None and dag.folder_id is not None:
+        folder = session.get(TaskFolder, dag.folder_id)
+        folder_name = folder.name if folder is not None else None
+    return _dag_body(
+        dag,
+        latest,
+        published=published,
+        version=version,
+        permissions=permissions,
+        folder_name=folder_name,
+    )
+
+
+def _version_numbers(session: Session, runs: list[Run]) -> dict[int, int]:
+    ids = {run.dag_version_id for run in runs}
+    if not ids:
+        return {}
+    rows = session.execute(
+        select(DagVersion.id, DagVersion.version).where(DagVersion.id.in_(ids))
+    ).all()
+    return {row.id: int(row.version) for row in rows}
+
+
+def _visible_runs(query, actor, session: Session, kind: ListKind):
+    if is_global_admin(actor):
+        return query
+    if actor.service_account_id is not None:
+        return query.where(Run.triggered_by == actor.username)
+    ids = visible_dag_ids(session, actor)
+    if not ids:
+        return query.where(False)
+    return query.where(Run.dag_id.in_(ids))
+
+
+def _formal_visible_to(owner: str):
+    """Own formal runs, plus scheduled runs of tasks this user can read."""
+    return or_(Run.triggered_by == owner, Run.scheduled.is_(True))
+
+
+def _is_published(session: Session, dag_id: int) -> bool:
+    return is_formally_published(session, dag_id)
+
+
+def _require_service_task(session: Session, actor: Actor, dag_id: int) -> None:
+    account_id = actor.service_account_id
+    if account_id is None or not granted_published_task(session, account_id, dag_id):
+        raise HTTPException(status_code=403, detail="forbidden")
+
+
+def _run_reader(request: Request) -> Actor:
+    """Humans need read_runs. A service account is limited to runs it started."""
+    actor = current_actor(request)
+    if actor.service_account_id is not None:
+        return actor
+    return require(request, "read_runs")
+
+
+def require_task_perm_new_session(
+    dag_id: int, actor: Actor, permission: str
+) -> None:
+    """Check a task permission when the caller will open its own transaction."""
+    from app.database import get_session_factory
+
+    session = get_session_factory()()
+    try:
+        require_task_perm(session, actor, dag_id, permission)
+    finally:
+        session.close()
+
+
+def _service_version_payload(row: DagVersion) -> dict:
+    payload = version_payload(row)
+    payload.pop("definition", None)
+    return payload
+
+
+def _published_ids(session: Session) -> set[int]:
+    rows = session.scalars(
+        select(DagVersion).where(
+            DagVersion.published.is_(True),
+            DagVersion.archived.is_(False),
+        )
+    ).all()
+    return {row.dag_id for row in rows if not is_empty_graph(row.definition)}
+
+
+def _latest_run(session: Session, dag_id: int, owner: str | None = None) -> Run | None:
+    query = select(Run).where(Run.dag_id == dag_id, Run.listed_as("formal"))
+    if owner is not None:
+        query = query.where(_formal_visible_to(owner))
+    return session.scalar(query.order_by(Run.id.desc()).limit(1))
+
+
+def _with_latest_runs(
+    session: Session,
+    dags: list[Dag],
+    owner: str | None = None,
+) -> list[tuple[Dag, Run | None]]:
+    if not dags:
+        return []
+    ids = [dag.id for dag in dags]
+    filters = [Run.dag_id.in_(ids), Run.listed_as("formal")]
+    if owner is not None:
+        filters.append(_formal_visible_to(owner))
+    latest_id = (
+        select(Run.dag_id, func.max(Run.id).label("run_id"))
+        .where(*filters)
+        .group_by(Run.dag_id)
+        .subquery()
+    )
+    rows = session.scalars(select(Run).join(latest_id, Run.id == latest_id.c.run_id)).all()
+    by_dag = {row.dag_id: row for row in rows}
+    return [(dag, by_dag.get(dag.id)) for dag in dags]
+
+
+def _transition(session: Session, run_id: int, target: RunStatus) -> dict:
+    """Run one transition under a short write-lock transaction.
+
+    Cancel and complete used to upgrade the request's deferred transaction on
+    the first UPDATE, so a competing writer could stall the request on a lock
+    and then return 500. Release the request's read transaction, take the
+    advisory lock up front, and fail fast with 503 if another critical section
+    holds it.
+    """
+    session.rollback()
+    try:
+        with immediate_transaction(timeout_ms=_TRANSITION_LOCK_TIMEOUT_MS) as tx:
+            run = tx.session.get(Run, run_id)
+            if run is None:
+                raise HTTPException(status_code=404, detail="run not found")
+            try:
+                if (
+                    target is RunStatus.CANCELLED
+                    and bool(run.node_mode)
+                    and as_status(run.status) is RunStatus.RUNNING
+                ):
+                    # Node mode: the API never owns the child process. It marks
+                    # the run cancelled and requests cancel on running nodes;
+                    # each slot kills its own process group and writes the
+                    # attempt's terminal status.
+                    updated = cancel_node_mode_run(tx.session, run)
+                else:
+                    updated = transition_run(tx.session, run, target)
+            except InvalidTransition as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail={
+                        "message": "invalid transition",
+                        "current": exc.current.value,
+                        "target": exc.target.value,
+                    },
+                ) from None
+            except RunNotFound:
+                raise HTTPException(status_code=404, detail="run not found") from None
+            version = tx.session.get(DagVersion, updated.dag_version_id)
+            payload = run_payload(
+                updated,
+                load_attempts(tx.session, updated.id),
+                version,
+                connection_waits(tx.session, updated.id),
+                session=tx.session,
+            )
+            tx.commit()
+            return payload
+    except OperationalError:
+        raise HTTPException(
+            status_code=503,
+            detail="run is busy, retry",
+            headers={"Retry-After": "1"},
+        ) from None

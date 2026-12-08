@@ -1,0 +1,431 @@
+"""Team and RBAC role administration."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.api.deps import (
+    current_actor,
+    require,
+)
+from app.database import get_db
+from app.models.access import (
+    FolderAcl,
+    RbacRole,
+    TaskAcl,
+    Team,
+    TeamMember,
+)
+from app.schemas import (
+    RoleCreate,
+    RoleUpdate,
+    TeamCreate,
+    TeamMemberCreate,
+    TeamMemberUpdate,
+    TeamUpdate,
+)
+from app.services.access import (
+    ALL_PERMISSIONS,
+    can_manage_task_access,
+    can_manage_team_members,
+    ensure_system_roles,
+    is_global_admin,
+    is_service_account,
+    team_admin_team_ids,
+)
+from app.services.audit_log import append_audit
+from app.services.rbac import can
+
+router = APIRouter()
+
+
+def _clean_permissions(values: list[str]) -> list[str]:
+    unknown = sorted({value for value in values if value not in ALL_PERMISSIONS})
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unknown permission: {', '.join(unknown)}",
+        )
+    return sorted(set(values))
+
+
+@router.get("/teams")
+def list_teams(request: Request, session: Session = Depends(get_db)) -> list[dict]:
+    actor = current_actor(request)
+    ensure_system_roles(session)
+    if is_global_admin(actor):
+        teams = session.scalars(select(Team).order_by(Team.name.asc())).all()
+    elif actor.username and not is_service_account(actor):
+        team_ids = list(
+            session.scalars(
+                select(TeamMember.team_id).where(TeamMember.username == actor.username)
+            ).all()
+        )
+        teams = (
+            session.scalars(
+                select(Team).where(Team.id.in_(team_ids)).order_by(Team.name.asc())
+            ).all()
+            if team_ids
+            else []
+        )
+    else:
+        teams = []
+    admin_ids = set(team_admin_team_ids(session, actor))
+    result = []
+    for team in teams:
+        members = session.scalars(
+            select(TeamMember)
+            .where(TeamMember.team_id == team.id)
+            .order_by(TeamMember.username.asc())
+        ).all()
+        result.append(
+            {
+                "id": team.id,
+                "name": team.name,
+                "members": [
+                    {
+                        "id": member.id,
+                        "username": member.username,
+                        "is_team_admin": bool(member.is_team_admin),
+                    }
+                    for member in members
+                ],
+                "can_manage_members": is_global_admin(actor)
+                or team.id in admin_ids,
+                "is_team_admin": team.id in admin_ids,
+            }
+        )
+    session.commit()
+    return result
+
+
+@router.post("/teams", status_code=201)
+def create_team(
+    body: TeamCreate, request: Request, session: Session = Depends(get_db)
+) -> dict:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    row = Team(name=body.name.strip())
+    session.add(row)
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="team name already exists") from None
+    append_audit(
+        session,
+        actor=actor.username,
+        action="team_created",
+        resource_type="team",
+        resource_id=str(row.id),
+        detail={"name": row.name},
+    )
+    session.commit()
+    return {"id": row.id, "name": row.name, "members": []}
+
+
+@router.patch("/teams/{team_id}")
+def update_team(
+    team_id: int,
+    body: TeamUpdate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    row = session.get(Team, team_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="team not found")
+    row.name = body.name.strip()
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="team name already exists") from None
+    append_audit(
+        session,
+        actor=actor.username,
+        action="team_updated",
+        resource_type="team",
+        resource_id=str(row.id),
+        detail={"name": row.name},
+    )
+    session.commit()
+    return {"id": row.id, "name": row.name}
+
+
+@router.delete("/teams/{team_id}", status_code=204)
+def delete_team(
+    team_id: int, request: Request, session: Session = Depends(get_db)
+) -> None:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    row = session.get(Team, team_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="team not found")
+    from sqlalchemy import delete
+
+    subject = str(team_id)
+    session.execute(
+        delete(TaskAcl).where(
+            TaskAcl.subject_type == "team", TaskAcl.subject_id == subject
+        )
+    )
+    session.execute(
+        delete(FolderAcl).where(
+            FolderAcl.subject_type == "team", FolderAcl.subject_id == subject
+        )
+    )
+    session.delete(row)
+    append_audit(
+        session,
+        actor=actor.username,
+        action="team_deleted",
+        resource_type="team",
+        resource_id=str(team_id),
+        detail={"name": row.name},
+    )
+
+
+    session.commit()
+
+
+@router.post("/teams/{team_id}/members", status_code=201)
+def add_team_member(
+    team_id: int,
+    body: TeamMemberCreate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = current_actor(request)
+    if not can_manage_team_members(session, actor, team_id):
+        raise HTTPException(status_code=403, detail="forbidden")
+    if body.is_team_admin and not is_global_admin(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    if session.get(Team, team_id) is None:
+        raise HTTPException(status_code=404, detail="team not found")
+    row = TeamMember(
+        team_id=team_id,
+        username=body.username.strip(),
+        is_team_admin=bool(body.is_team_admin) if is_global_admin(actor) else False,
+    )
+    session.add(row)
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="username is already a member") from None
+    append_audit(
+        session,
+        actor=actor.username,
+        action="team_member_added",
+        resource_type="team",
+        resource_id=str(team_id),
+        detail={"username": row.username, "is_team_admin": row.is_team_admin},
+    )
+    session.commit()
+    return {
+        "id": row.id,
+        "username": row.username,
+        "is_team_admin": bool(row.is_team_admin),
+    }
+
+
+@router.patch("/teams/{team_id}/members/{member_id}")
+def update_team_member(
+    team_id: int,
+    member_id: int,
+    body: TeamMemberUpdate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    row = session.get(TeamMember, member_id)
+    if row is None or row.team_id != team_id:
+        raise HTTPException(status_code=404, detail="team member not found")
+    row.is_team_admin = bool(body.is_team_admin)
+    session.flush()
+    append_audit(
+        session,
+        actor=actor.username,
+        action="team_member_updated",
+        resource_type="team",
+        resource_id=str(team_id),
+        detail={"username": row.username, "is_team_admin": row.is_team_admin},
+    )
+    session.commit()
+    return {
+        "id": row.id,
+        "username": row.username,
+        "is_team_admin": bool(row.is_team_admin),
+    }
+
+
+@router.delete("/teams/{team_id}/members/{member_id}", status_code=204)
+def remove_team_member(
+    team_id: int,
+    member_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> None:
+    actor = current_actor(request)
+    if not can_manage_team_members(session, actor, team_id):
+        raise HTTPException(status_code=403, detail="forbidden")
+    row = session.get(TeamMember, member_id)
+    if row is None or row.team_id != team_id:
+        raise HTTPException(status_code=404, detail="team member not found")
+    if row.is_team_admin and not is_global_admin(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    username = row.username
+    # Teams are membership-only. Removing a member never changes the user
+    # directory row, its login timestamps, or an already issued session.
+    session.delete(row)
+    append_audit(
+        session,
+        actor=actor.username,
+        action="team_member_removed",
+        resource_type="team",
+        resource_id=str(team_id),
+        detail={"username": username},
+    )
+
+
+    session.commit()
+
+
+@router.get("/roles")
+def list_roles(request: Request, session: Session = Depends(get_db)) -> list[dict]:
+    actor = current_actor(request)
+    # Only role managers and people who can actually edit task access need the
+    # catalog. An ordinary viewer must not enumerate internal role rows.
+    if not can(actor.role, "manage_roles") and not can_manage_task_access(
+        session, actor
+    ):
+        raise HTTPException(status_code=403, detail="forbidden")
+    ensure_system_roles(session)
+    usage: dict[int, int] = {}
+    for model in (FolderAcl, TaskAcl):
+        for role_id, count in session.execute(
+            select(model.role_id, func.count(model.id)).group_by(model.role_id)
+        ).all():
+            usage[int(role_id)] = usage.get(int(role_id), 0) + int(count)
+    roles = session.scalars(
+        select(RbacRole).order_by(RbacRole.is_system.desc(), RbacRole.name.asc())
+    ).all()
+    session.commit()
+    return [
+        {
+            "id": role.id,
+            "name": role.name,
+            "permissions": sorted(
+                perm for perm in (role.permissions or []) if perm in ALL_PERMISSIONS
+            ),
+            "is_system": bool(role.is_system),
+            "in_use": usage.get(role.id, 0),
+        }
+        for role in roles
+    ]
+
+
+@router.post("/roles", status_code=201)
+def create_role(
+    body: RoleCreate, request: Request, session: Session = Depends(get_db)
+) -> dict:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    permissions = _clean_permissions(body.permissions)
+    row = RbacRole(name=body.name.strip(), permissions=permissions, is_system=False)
+    session.add(row)
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="role name already exists") from None
+    append_audit(
+        session,
+        actor=actor.username,
+        action="role_created",
+        resource_type="role",
+        resource_id=str(row.id),
+        detail={"name": row.name, "permissions": permissions},
+    )
+    session.commit()
+    return {
+        "id": row.id,
+        "name": row.name,
+        "permissions": permissions,
+        "is_system": False,
+        "in_use": 0,
+    }
+
+
+@router.patch("/roles/{role_id}")
+def update_role(
+    role_id: int,
+    body: RoleUpdate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    row = session.get(RbacRole, role_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="role not found")
+    if row.is_system:
+        raise HTTPException(status_code=409, detail="system role is protected")
+    if body.name is not None:
+        row.name = body.name.strip()
+    if body.permissions is not None:
+        row.permissions = _clean_permissions(body.permissions)
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="role name already exists") from None
+    append_audit(
+        session,
+        actor=actor.username,
+        action="role_updated",
+        resource_type="role",
+        resource_id=str(row.id),
+        detail={"name": row.name, "permissions": row.permissions},
+    )
+    session.commit()
+    return {
+        "id": row.id,
+        "name": row.name,
+        "permissions": sorted(row.permissions or []),
+        "is_system": False,
+    }
+
+
+@router.delete("/roles/{role_id}", status_code=204)
+def delete_role(
+    role_id: int, request: Request, session: Session = Depends(get_db)
+) -> None:
+    actor = current_actor(request)
+    require(request, "manage_roles")
+    row = session.get(RbacRole, role_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="role not found")
+    if row.is_system:
+        raise HTTPException(status_code=409, detail="system role is protected")
+    in_use = session.scalar(
+        select(func.count()).select_from(FolderAcl).where(FolderAcl.role_id == role_id)
+    ) or session.scalar(
+        select(func.count()).select_from(TaskAcl).where(TaskAcl.role_id == role_id)
+    )
+    if in_use:
+        raise HTTPException(status_code=409, detail="role is in use")
+    name = row.name
+    session.delete(row)
+    append_audit(
+        session,
+        actor=actor.username,
+        action="role_deleted",
+        resource_type="role",
+        resource_id=str(role_id),
+        detail={"name": name},
+    )
+
+
+    session.commit()

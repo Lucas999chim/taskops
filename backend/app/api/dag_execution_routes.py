@@ -1,0 +1,206 @@
+"""Task input schemas plus debug, dry-run, try-run, and trigger endpoints."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy.orm import Session
+
+from app.api.deps import (
+    current_actor,
+)
+from app.api.route_helpers import (
+    _raise_queue_error,
+    _require_service_task,
+    require_task_perm_new_session,
+)
+from app.database import get_db
+from app.errors import (
+    ConcurrencyConflict,
+    DagNotFound,
+    DagVersionArchived,
+    DagVersionMissing,
+    DagVersionNotFound,
+    DagVersionNotPublished,
+    InputSchemaInvalid,
+    StartNodeTryRun,
+)
+from app.schemas import (
+    DebugCreate,
+    DryRunCreate,
+    TriggerCreate,
+    TryRunCreate,
+)
+from app.services.access import (
+    require_task_perm,
+)
+from app.services.run_inputs import schema_payload
+from app.services.serialization import (
+    strip_run_definition,
+)
+from app.services.trigger import (
+    debug_dag,
+    dry_run_dag,
+    resolve_run_version,
+    trigger_dag,
+    try_run_node,
+)
+
+router = APIRouter()
+
+
+@router.get(
+    "/dags/{dag_id}/input-schema",
+    summary="Read the input schema for one task version",
+)
+def get_input_schema(
+    dag_id: int,
+    request: Request,
+    dag_version_id: int | None = None,
+    node_id: str | None = None,
+    session: Session = Depends(get_db),
+) -> dict:
+    """Task schema, or one node's Try schema when ``node_id`` is set.
+
+    A service account must send dag_version_id and cannot request a single node.
+    """
+    actor = current_actor(request)
+    if actor.service_account_id is not None:
+        if node_id is not None:
+            raise HTTPException(status_code=403, detail="forbidden")
+        if dag_version_id is None:
+            raise HTTPException(status_code=400, detail="dag_version_id is required")
+        _require_service_task(session, actor, dag_id)
+    else:
+        require_task_perm(session, actor, dag_id, "task.view")
+    try:
+        version = resolve_run_version(
+            session,
+            dag_id,
+            dag_version_id,
+            published_only=dag_version_id is None or actor.service_account_id is not None,
+        )
+        return schema_payload(dag_id, version.id, version.definition, node_id=node_id)
+    except DagNotFound:
+        raise HTTPException(status_code=404, detail="dag not found") from None
+    except DagVersionNotFound:
+        raise HTTPException(status_code=404, detail="version not found") from None
+    except DagVersionArchived:
+        raise HTTPException(status_code=400, detail="version is archived") from None
+    except DagVersionNotPublished:
+        raise HTTPException(
+            status_code=400,
+            detail="This version is not published and cannot be run formally. You can debug or dry-run it.",
+        ) from None
+    except DagVersionMissing:
+        raise HTTPException(
+            status_code=400,
+            detail="This task is unpublished. You can only edit, debug, and dry-run it.",
+        ) from None
+    except StartNodeTryRun:
+        raise HTTPException(
+            status_code=400,
+            detail="The task schema is the start node. Omit node_id.",
+        ) from None
+    except InputSchemaInvalid as exc:
+        if exc.reason == "node not found":
+            raise HTTPException(status_code=404, detail="node not found") from None
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.post("/dags/{dag_id}/debug", status_code=201)
+def debug_dag_route(dag_id: int, request: Request, body: DebugCreate | None = None) -> dict:
+    actor = current_actor(request)
+    require_task_perm_new_session(dag_id, actor, "task.edit")
+    payload = body or DebugCreate()
+    try:
+        return debug_dag(
+            dag_id=dag_id,
+            triggered_by=actor.username,
+            definition=payload.definition,
+            dag_version_id=payload.dag_version_id,
+            inputs=payload.inputs,
+        )
+    except Exception as exc:
+        _raise_queue_error(exc)
+        raise
+
+
+@router.post("/dags/{dag_id}/dry-run", status_code=201)
+def dry_run_route(dag_id: int, request: Request, body: DryRunCreate | None = None) -> dict:
+    actor = current_actor(request)
+    require_task_perm_new_session(dag_id, actor, "task.edit")
+    payload = body or DryRunCreate()
+    try:
+        return dry_run_dag(
+            dag_id=dag_id,
+            triggered_by=actor.username,
+            definition=payload.definition,
+            dag_version_id=payload.dag_version_id,
+            inputs=payload.inputs,
+        )
+    except Exception as exc:
+        _raise_queue_error(exc)
+        raise
+
+
+@router.post("/dags/{dag_id}/try-run", status_code=201)
+def try_run_route(dag_id: int, body: TryRunCreate, request: Request) -> dict:
+    actor = current_actor(request)
+    require_task_perm_new_session(dag_id, actor, "task.edit")
+    try:
+        return try_run_node(
+            dag_id=dag_id,
+            triggered_by=actor.username,
+            node_id=body.node_id,
+            definition=body.definition,
+            dag_version_id=body.dag_version_id,
+            inputs=body.inputs,
+        )
+    except Exception as exc:
+        _raise_queue_error(exc)
+        raise
+
+
+@router.post(
+    "/dags/{dag_id}/trigger",
+    status_code=201,
+    summary="Trigger a published task version",
+)
+def trigger_dag_route(
+    dag_id: int,
+    request: Request,
+    body: TriggerCreate | None = None,
+    session: Session = Depends(get_db),
+) -> dict:
+    """Queue a formal run. Humans may omit dag_version_id. Service accounts may not."""
+    actor = current_actor(request)
+    payload = body or TriggerCreate()
+    if actor.service_account_id is not None:
+        if payload.dag_version_id is None:
+            raise HTTPException(status_code=400, detail="dag_version_id is required")
+        _require_service_task(session, actor, dag_id)
+        # The request session must not hold a read lock across the trigger write.
+        session.rollback()
+    else:
+        require_task_perm(session, actor, dag_id, "task.trigger")
+    try:
+        queued = trigger_dag(
+            dag_id=dag_id,
+            triggered_by=actor.username,
+            dag_version_id=payload.dag_version_id,
+            inputs=payload.inputs,
+        )
+        if actor.service_account_id is not None:
+            strip_run_definition(queued)
+        return queued
+    except ConcurrencyConflict as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "concurrency conflict",
+                "holder": exc.holder.as_dict(),
+            },
+        ) from None
+    except Exception as exc:
+        _raise_queue_error(exc)
+        raise
