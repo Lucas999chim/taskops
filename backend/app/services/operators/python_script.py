@@ -39,6 +39,11 @@ from app.services.operators.process_group import (
     wait_process_group,
 )
 from app.services.operators.types import OperatorOutcome
+from app.services.python_sdk.broker import (
+    ConnectionBroker,
+    taskops_context,
+    taskops_sdk_root,
+)
 
 MODE_INLINE = "inline"
 MODE_FILE = "file"
@@ -233,6 +238,7 @@ def run_file(
     cwd: str,
     extra_env: dict[str, str],
     operator: str,
+    run_dir: Path | None = None,
 ) -> OperatorOutcome:
     append_log(log_path, started_message(operator), level="INFO")
     append_log(
@@ -247,30 +253,49 @@ def run_file(
     except OperatorIdentityError as exc:
         append_log(log_path, failed_message(operator, str(exc)), level="ERROR")
         return OperatorOutcome("failed", str(exc), retryable=False)
-    with logged_stdout(log_path) as handle:
-        try:
-            process = subprocess.Popen(
-                [sys.executable, str(launch), *args],
-                stdin=subprocess.DEVNULL,
-                stdout=handle,
-                stderr=subprocess.STDOUT,
-                cwd=cwd,
-                env=kept_env(extra_env),
-                start_new_session=operator_new_session(),
-                preexec_fn=rlimit_preexec(budget),
-                **identity,
-            )
-        except OSError:
-            append_log(log_path, failed_message(operator, "failed to start"), level="ERROR")
-            return OperatorOutcome("failed", "failed to start", retryable=False)
-        cancel.bind_process_group(process.pid)
-        end = wait_process_group(process, cancel, budget)
+    broker = ConnectionBroker(
+        log_path=log_path, workdir=cwd, run_dir=run_dir, cancel=cancel
+    )
+    broker.start()
+    try:
+        with logged_stdout(log_path, masker=broker.masker) as handle:
+            try:
+                process = subprocess.Popen(
+                    [sys.executable, str(launch), *args],
+                    stdin=subprocess.DEVNULL,
+                    stdout=handle,
+                    stderr=subprocess.STDOUT,
+                    cwd=cwd,
+                    env=_file_env(extra_env, broker),
+                    start_new_session=operator_new_session(),
+                    pass_fds=(broker.child_fd(),),
+                    preexec_fn=rlimit_preexec(budget),
+                    **identity,
+                )
+            except OSError:
+                append_log(log_path, failed_message(operator, "failed to start"), level="ERROR")
+                return OperatorOutcome("failed", "failed to start", retryable=False)
+            broker.child_started()
+            cancel.bind_process_group(process.pid)
+            end = wait_process_group(process, cancel, budget)
+    finally:
+        broker.close()
     return outcome_from_exit(
         log_path,
         end,
         operator=operator,
         detail=f"script {script.name}",
     )
+
+
+def _file_env(extra_env: dict[str, str], broker: ConnectionBroker) -> dict[str, str]:
+    """Environment for script-file mode: the SDK on PYTHONPATH, broker fd only."""
+    env = kept_env(extra_env)
+    sdk_root = taskops_sdk_root()
+    previous = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = sdk_root if not previous else sdk_root + os.pathsep + previous
+    env["TASKOPS_BROKER_FD"] = str(broker.child_fd())
+    return env
 
 
 def _operator_script(script: Path, cwd: str) -> Path:
@@ -364,6 +389,34 @@ def merged_env(config: dict, injected: dict[str, str]) -> dict[str, str] | None:
     if explicit:
         env.update(explicit)
     return env or None
+
+
+def context_env(
+    *,
+    run_id: int,
+    dag_id: int,
+    attempt_id: int,
+    node_id: str,
+    mode: str,
+    workdir: str,
+) -> str:
+    """JSON attempt identity the ``taskops`` SDK returns from ``get_context``."""
+    payload = taskops_context(
+        run_id=run_id,
+        dag_id=dag_id,
+        attempt_id=attempt_id,
+        node_id=node_id,
+        mode=mode,
+        workdir=workdir,
+    )
+    return json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+
+
+def with_context_env(extra_env: dict[str, str], **context: object) -> dict[str, str]:
+    """Add the attempt context after node env, so it cannot be overridden."""
+    merged = dict(extra_env)
+    merged["TASKOPS_CONTEXT_JSON"] = context_env(**context)  # type: ignore[arg-type]
+    return merged
 
 
 def parse_branch_output(text: str, downstream: tuple[str, ...]) -> BranchSelection:

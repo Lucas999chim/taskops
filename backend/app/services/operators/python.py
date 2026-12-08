@@ -11,8 +11,10 @@ Two modes are supported:
 
 Both modes inject direct-parent XCom JSON as ``TASKOPS_XCOM_JSON`` (and direct
 downstream ids as ``TASKOPS_DOWNSTREAM_IDS``). The interpreter is a new process
-group with the existing rlimits, timeout, and cancel handling. This module does
-not read host or data-source credentials.
+group with the existing rlimits, timeout, and cancel handling. A private socket
+pair carries ``taskops.get_connection`` requests back to a parent-side broker;
+this module never reads a credential and the child never sees the TaskOps
+database URL or the credential key.
 """
 
 from __future__ import annotations
@@ -51,17 +53,24 @@ from app.services.operators.python_script import (
     resolve_script,
     run_file,
     script_args,
+    with_context_env,
 )
 from app.services.operators.types import OperatorOutcome
+from app.services.python_sdk.broker import ConnectionBroker, taskops_sdk_root
 from app.services.workdirs import OUTSIDE_WORKDIR, OutsideWorkdir, attempt_dir
 from app.services.xcom import placeholder_spans
 
 # CPython exits 1 on MemoryError, EMFILE, and EFBIG rather than dying from a
-# signal, so the child reports those through a private pipe.
+# signal, so the child reports those through a private pipe. ``python -I``
+# ignores PYTHONPATH, so the bootstrap adds the SDK directory explicitly and
+# publishes only the broker file descriptor number in the child environment.
 _BOOTSTRAP = """\
 def _bootstrap():
     import errno, os, sys
     flag = int(sys.argv[1])
+    broker_fd = sys.argv[2]
+    os.environ["TASKOPS_BROKER_FD"] = broker_fd
+    sys.path.insert(0, sys.argv[3])
     sys.argv = ["-"]
     shown = sys.excepthook
     def hook(kind, value, traceback):
@@ -90,6 +99,7 @@ def run_python(
     cwd: str,
     extra_env: dict[str, str] | None = None,
     operator: str = "python",
+    run_dir: Path | None = None,
 ) -> OperatorOutcome:
     append_log(log_path, started_message(operator), level="INFO")
     if not isinstance(source, str) or source.strip() == "":
@@ -97,19 +107,31 @@ def run_python(
         return OperatorOutcome("failed", "inline source is required", retryable=False)
     append_log(log_path, running_message(operator, "inline interpreter"), level="INFO")
     flag_read, flag_write = os.pipe()
+    broker = ConnectionBroker(
+        log_path=log_path, workdir=cwd, run_dir=run_dir, cancel=cancel
+    )
+    broker.start()
     try:
-        with logged_stdout(log_path) as handle:
+        with logged_stdout(log_path, masker=broker.masker) as handle:
             budget = Budget.start(timeout_seconds)
             try:
                 process = subprocess.Popen(
-                    [sys.executable, "-I", "-c", _BOOTSTRAP, str(flag_write)],
+                    [
+                        sys.executable,
+                        "-I",
+                        "-c",
+                        _BOOTSTRAP,
+                        str(flag_write),
+                        str(broker.child_fd()),
+                        taskops_sdk_root(),
+                    ],
                     stdin=subprocess.PIPE,
                     stdout=handle,
                     stderr=subprocess.STDOUT,
                     cwd=cwd,
                     env=kept_env(extra_env),
                     start_new_session=operator_new_session(),
-                    pass_fds=(flag_write,),
+                    pass_fds=(flag_write, broker.child_fd()),
                     preexec_fn=rlimit_preexec(budget),
                     **operator_popen_kwargs(),
                 )
@@ -121,6 +143,7 @@ def run_python(
                 return OperatorOutcome("failed", "failed to start", retryable=False)
             finally:
                 os.close(flag_write)
+                broker.child_started()
             cancel.bind_process_group(process.pid)
             _feed(process, source.encode("utf-8"))
             end = wait_process_group(process, cancel, budget)
@@ -128,6 +151,7 @@ def run_python(
             end = Stopped.LIMIT
     finally:
         os.close(flag_read)
+        broker.close()
     return outcome_from_exit(log_path, end, operator=operator, detail="inline interpreter")
 
 
@@ -191,6 +215,23 @@ def check_python_syntax(source: str) -> PythonSyntax | None:
     return None
 
 
+def _context(cwd: str, ctx: AttemptCtx, mode: str) -> dict[str, str]:
+    return {
+        "run_id": ctx.run_id,
+        "dag_id": ctx.dag_id,
+        "attempt_id": ctx.attempt_id,
+        "node_id": ctx.node_id,
+        "mode": mode,
+        "workdir": cwd,
+    }
+
+
+def _with_context(
+    extra_env: dict[str, str], ctx: AttemptCtx, mode: str, cwd: str
+) -> dict[str, str]:
+    return with_context_env(extra_env, **_context(cwd, ctx, mode))
+
+
 def execute(ctx: AttemptCtx) -> OperatorOutcome:
     try:
         mode = mode_of(ctx.config)
@@ -224,8 +265,9 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
                     cancel=ctx.cancel,
                     timeout_seconds=ctx.timeout_seconds,
                     cwd=cwd,
-                    extra_env=extra_env,
+                    extra_env=_with_context(extra_env, ctx, mode, cwd),
                     operator="python",
+                    run_dir=ctx.run_dir,
                 )
         except OutsideWorkdir:
             append_log(ctx.log_path, OUTSIDE_WORKDIR, level="ERROR")
@@ -238,7 +280,8 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
                 cancel=ctx.cancel,
                 timeout_seconds=ctx.timeout_seconds,
                 cwd=cwd,
-                extra_env=extra_env,
+                extra_env=_with_context(extra_env, ctx, mode, cwd),
+                run_dir=ctx.run_dir,
             )
     except OutsideWorkdir:
         append_log(ctx.log_path, OUTSIDE_WORKDIR, level="ERROR")

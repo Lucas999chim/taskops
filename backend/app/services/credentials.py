@@ -8,6 +8,7 @@ see the secret. Operators must not read credential columns.
 
 from __future__ import annotations
 
+import base64
 import os
 import shutil
 import subprocess
@@ -510,3 +511,56 @@ def _blank_as_none(value: str | None) -> str | None:
         return None
     stripped = value.strip()
     return stripped or None
+
+
+# ---------------------------------------------------------------------------
+# Secret values for the connection broker's live log masker
+# ---------------------------------------------------------------------------
+#
+# The broker performs every operation in the parent, so plaintext never reaches
+# a task-node script. These helpers exist only so the broker can register each
+# decrypted value with the attempt's ``LogMasker`` before it opens a connection
+# and a driver error could echo it. They return strings, so the broker must not
+# put the result in a response or a log line.
+
+
+def data_source_secrets(session: Session, ref: str | int) -> list[str]:
+    row = _load(session, ref)
+    if row is None or not row.password_ciphertext:
+        return []
+    return [decrypt_secret(row.password_ciphertext)]
+
+
+def host_secrets(session: Session, ref: str | int) -> list[str]:
+    row = _load_host(session, ref)
+    if row is None:
+        return []
+    found: list[str] = []
+    if row.private_key_ciphertext:
+        found.append(decrypt_secret(row.private_key_ciphertext))
+    if row.password_ciphertext:
+        found.append(decrypt_secret(row.password_ciphertext))
+    return [value for value in found if value]
+
+
+def http_secrets(session: Session, ref: str | int) -> list[str]:
+    row = _load_http(session, ref)
+    if row is None or not row.password_ciphertext:
+        return []
+    password = decrypt_secret(row.password_ciphertext)
+    if not password:
+        return []
+    found = [password]
+    if row.username:
+        token = base64.b64encode(f"{row.username}:{password}".encode()).decode("ascii")
+        found.extend([token, f"Basic {token}"])
+    else:
+        found.append(f"Bearer {password}")
+    return found
+
+
+def smtp_secrets(session: Session, ref: str | int) -> list[str]:
+    row = _load_smtp(session, ref)
+    if row is None or not row.password_ciphertext:
+        return []
+    return [decrypt_secret(row.password_ciphertext)]

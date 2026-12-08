@@ -547,6 +547,7 @@ class _Sshd:
                     "StrictModes no",
                     "PermitRootLogin no",
                     f"AllowUsers {self.username}",
+                    "Subsystem sftp internal-sftp",
                     "",
                 ]
             ),
