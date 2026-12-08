@@ -24,6 +24,8 @@ import base64
 import html
 import io
 import json
+import os
+import signal
 import socket
 import subprocess
 import threading
@@ -40,6 +42,12 @@ from app.services.logs import LogMasker, append_log, redact, using_masker
 from app.services.mail_address import MailboxInvalid, parse_address_list
 from app.services.operators.process_group import Budget
 from app.services.operators.send_email import OutgoingMail, build_message_bytes
+from app.services.safe_local import (
+    AtomicWrite,
+    UnsafeLocalPath,
+    atomic_write,
+    open_read,
+)
 from app.services.sftp_session import SftpError
 
 MAX_REQUEST_BYTES = 1_048_576
@@ -121,11 +129,14 @@ class ConnectionBroker:
         log_path: Path,
         workdir: str | Path,
         run_dir: str | Path | None = None,
+        cancel: object | None = None,
     ) -> None:
         self.log_path = Path(log_path)
         self.workdir = Path(workdir).resolve()
         self.run_dir = Path(run_dir).resolve() if run_dir is not None else None
         self.masker = LogMasker()
+        self._cancel = cancel
+        self._closing = threading.Event()
         self._parent, self._child = socket.socketpair()
         self._thread: threading.Thread | None = None
         self._closed = False
@@ -135,6 +146,9 @@ class ConnectionBroker:
         self._sql_connections: dict[str, Any] = {}
         self._cursors: dict[int, Any] = {}
         self._next_cursor = 1
+        self._active_processes: set[subprocess.Popen[bytes]] = set()
+        self._active_smtp: set[Any] = set()
+        self._active_sftp: set[Any] = set()
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -162,6 +176,22 @@ class ConnectionBroker:
         if self._closed:
             return
         self._closed = True
+        # Wake in-flight host commands and SQL calls before the socket closes,
+        # so close() is not a five-second join behind a sleep or a lock wait.
+        self._closing.set()
+        with self._lock:
+            processes = list(self._active_processes)
+            connections = list(self._sql_connections.values())
+            smtps = list(self._active_smtp)
+            sftps = list(self._active_sftp)
+        for process in processes:
+            _stop_process(process)
+        for connection in connections:
+            _interrupt_connection(connection)
+        for smtp in smtps:
+            _quiet(smtp.close)
+        for sftp in sftps:
+            _quiet(sftp.close)
         try:
             self._parent.shutdown(socket.SHUT_RDWR)
         except OSError:
@@ -261,6 +291,18 @@ class ConnectionBroker:
 
     # -- operations --------------------------------------------------------
 
+    def _stop_requested(self) -> bool:
+        if self._closing.is_set():
+            return True
+        return bool(getattr(self._cancel, "cancelled", False))
+
+    def _cancel_proxy(self) -> "_BrokerCancel":
+        return _BrokerCancel(self)
+
+    def _check_stop(self) -> None:
+        if self._stop_requested():
+            raise ConnectionOperationError("cancelled")
+
     def _op_resolve(self, request: dict[str, object]) -> dict[str, object]:
         name = request.get("name")
         if isinstance(name, bool) or not isinstance(name, (str, int)) or str(name).strip() == "":
@@ -311,6 +353,7 @@ class ConnectionBroker:
         return token, descriptor
 
     def _op_sql_query(self, request: dict[str, object]) -> dict[str, object]:
+        self._check_stop()
         token = self._token(request)
         sql = _sql(request.get("sql"))
         params = _params(request.get("params"))
@@ -330,6 +373,7 @@ class ConnectionBroker:
         return {"rows": [_row_dict(description, row) for row in rows]}
 
     def _op_sql_execute(self, request: dict[str, object]) -> dict[str, object]:
+        self._check_stop()
         token = self._token(request)
         sql = _sql(request.get("sql"))
         params = _params(request.get("params"))
@@ -349,6 +393,7 @@ class ConnectionBroker:
         return {"rowcount": int(count) if isinstance(count, int) else 0}
 
     def _op_sql_connect(self, request: dict[str, object]) -> dict[str, object]:
+        self._check_stop()
         token = self._token(request)
         with get_session_factory()() as session:
             _register_secrets(self.masker, session, token)
@@ -357,6 +402,7 @@ class ConnectionBroker:
         return {"handle": token, "connection": connection is not None}
 
     def _op_sql_cursor_execute(self, request: dict[str, object]) -> dict[str, object]:
+        self._check_stop()
         token = self._token(request)
         sql = _sql(request.get("sql"))
         params = _params(request.get("params"))
@@ -420,6 +466,7 @@ class ConnectionBroker:
         return {}
 
     def _op_host_run(self, request: dict[str, object]) -> dict[str, object]:
+        self._check_stop()
         token = self._token(request)
         command = request.get("command")
         if not isinstance(command, str) or command.strip() == "":
@@ -427,6 +474,7 @@ class ConnectionBroker:
         with get_session_factory()() as session:
             _register_secrets(self.masker, session, token)
             launch = credentials.open_ssh_launch(session, token.connection_id)
+        process: subprocess.Popen[bytes] | None = None
         try:
             with using_masker(self.masker):
                 process = launch.start(
@@ -434,8 +482,25 @@ class ConnectionBroker:
                     subprocess.PIPE,
                     Budget.start(None),
                 )
-                output, _error = process.communicate()
+                with self._lock:
+                    self._active_processes.add(process)
+                output = b""
+                while True:
+                    if self._stop_requested():
+                        _stop_process(process)
+                        _reap_quiet(process)
+                        raise ConnectionOperationError("cancelled")
+                    try:
+                        output, _error = process.communicate(timeout=0.2)
+                        if self._stop_requested():
+                            raise ConnectionOperationError("cancelled")
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
         finally:
+            if process is not None:
+                with self._lock:
+                    self._active_processes.discard(process)
             launch.close()
         text = (output or b"").decode("utf-8", errors="replace")
         if len(text) > MAX_COMMAND_OUTPUT_BYTES:
@@ -443,69 +508,117 @@ class ConnectionBroker:
         return {"exit_code": int(process.returncode or 0), "stdout": text, "stderr": ""}
 
     def _op_host_get_file(self, request: dict[str, object]) -> dict[str, object]:
+        self._check_stop()
         token = self._token(request)
         remote = _remote_path(request.get("remote_path"))
-        local = self._local_path(request.get("local_path"))
-        with get_session_factory()() as session:
-            _register_secrets(self.masker, session, token)
-            sftp = credentials.open_sftp_session(session, token.connection_id)
+        writer = self._atomic_write(request.get("local_path"))
+        sftp: Any = None
         try:
-            local.parent.mkdir(parents=True, exist_ok=True)
-            size = sftp.get(remote, local)
-        except SftpError as exc:
-            raise ConnectionOperationError(_safe_error(exc)) from None
-        except OSError as exc:
-            raise ConnectionOperationError(_safe_error(exc)) from None
+            with get_session_factory()() as session:
+                _register_secrets(self.masker, session, token)
+                sftp = credentials.open_sftp_session(
+                    session,
+                    token.connection_id,
+                    cancel=self._cancel_proxy(),
+                )
+            with self._lock:
+                self._active_sftp.add(sftp)
+            try:
+                size = sftp.get_fo(remote, writer.file)
+                writer.commit()
+            except SftpError as exc:
+                raise ConnectionOperationError(_safe_error(exc)) from None
+            except OSError as exc:
+                raise ConnectionOperationError(_safe_error(exc)) from None
+            return {"byte_size": int(size)}
+        except BaseException:
+            writer.abort()
+            raise
         finally:
-            sftp.close()
-        return {"byte_size": int(size)}
+            if sftp is not None:
+                with self._lock:
+                    self._active_sftp.discard(sftp)
+                sftp.close()
 
     def _op_host_put_file(self, request: dict[str, object]) -> dict[str, object]:
+        self._check_stop()
         token = self._token(request)
-        local = self._local_path(request.get("local_path"), must_exist=True)
+        local = self._open_read(request.get("local_path"))
         remote = _remote_path(request.get("remote_path"))
-        with get_session_factory()() as session:
-            _register_secrets(self.masker, session, token)
-            sftp = credentials.open_sftp_session(session, token.connection_id)
+        sftp: Any = None
         try:
-            size = sftp.put(local, remote)
-        except SftpError as exc:
-            raise ConnectionOperationError(_safe_error(exc)) from None
-        except OSError as exc:
-            raise ConnectionOperationError(_safe_error(exc)) from None
+            with get_session_factory()() as session:
+                _register_secrets(self.masker, session, token)
+                sftp = credentials.open_sftp_session(
+                    session,
+                    token.connection_id,
+                    cancel=self._cancel_proxy(),
+                )
+            with self._lock:
+                self._active_sftp.add(sftp)
+            try:
+                with local:
+                    size = sftp.put_fo(local, remote)
+            except SftpError as exc:
+                raise ConnectionOperationError(_safe_error(exc)) from None
+            except OSError as exc:
+                raise ConnectionOperationError(_safe_error(exc)) from None
+            return {"byte_size": int(size)}
         finally:
-            sftp.close()
-        return {"byte_size": int(size)}
+            local.close()
+            if sftp is not None:
+                with self._lock:
+                    self._active_sftp.discard(sftp)
+                sftp.close()
 
     def _op_host_listdir(self, request: dict[str, object]) -> dict[str, object]:
+        self._check_stop()
         token = self._token(request)
         remote = _remote_path(request.get("remote_path"))
         with get_session_factory()() as session:
             _register_secrets(self.masker, session, token)
-            sftp = credentials.open_sftp_session(session, token.connection_id)
+            sftp = credentials.open_sftp_session(
+                session,
+                token.connection_id,
+                cancel=self._cancel_proxy(),
+            )
+        with self._lock:
+            self._active_sftp.add(sftp)
         try:
             entries = sftp.list_dir(remote)
         except SftpError as exc:
             raise ConnectionOperationError(_safe_error(exc)) from None
         finally:
+            with self._lock:
+                self._active_sftp.discard(sftp)
             sftp.close()
         return {"entries": [entry.name for entry in entries]}
 
     def _op_host_exists(self, request: dict[str, object]) -> dict[str, object]:
+        self._check_stop()
         token = self._token(request)
         remote = _remote_path(request.get("remote_path"))
         with get_session_factory()() as session:
             _register_secrets(self.masker, session, token)
-            sftp = credentials.open_sftp_session(session, token.connection_id)
+            sftp = credentials.open_sftp_session(
+                session,
+                token.connection_id,
+                cancel=self._cancel_proxy(),
+            )
+        with self._lock:
+            self._active_sftp.add(sftp)
         try:
             exists = sftp.exists(remote)
         except SftpError as exc:
             raise ConnectionOperationError(_safe_error(exc)) from None
         finally:
+            with self._lock:
+                self._active_sftp.discard(sftp)
             sftp.close()
         return {"exists": bool(exists)}
 
     def _op_http_request(self, request: dict[str, object]) -> dict[str, object]:
+        self._check_stop()
         token = self._token(request)
         method = request.get("method")
         if not isinstance(method, str) or method.strip() == "":
@@ -537,7 +650,7 @@ class ConnectionBroker:
                     body=None if body is None else io.BytesIO(body),
                     timeout_seconds=None,
                     sink=sink,
-                    cancel=_NotCancelled(),
+                    cancel=self._cancel_proxy(),
                 )
         except HttpUrlError as exc:
             raise ConnectionOperationError(str(exc.reason)) from None
@@ -557,6 +670,7 @@ class ConnectionBroker:
         }
 
     def _op_smtp_send(self, request: dict[str, object]) -> dict[str, object]:
+        self._check_stop()
         token = self._token(request)
         to = _addresses(request.get("to"), "to")
         if not to:
@@ -586,10 +700,15 @@ class ConnectionBroker:
             _register_secrets(self.masker, session, token)
             smtp = credentials.open_smtp(session, token.connection_id)
         failure: str | None = None
+        with self._lock:
+            self._active_smtp.add(smtp)
         try:
             smtp.send(payload, mail.envelope)
         except Exception as exc:
             failure = _safe_error(exc)
+        finally:
+            with self._lock:
+                self._active_smtp.discard(smtp)
         try:
             smtp.close()
         except Exception as exc:
@@ -624,24 +743,46 @@ class ConnectionBroker:
             self._sql_connections[f"data_source:{token.connection_id}"] = connection
         return connection
 
-    def _local_path(self, value: object, *, must_exist: bool = False) -> Path:
+    def _local_relative(self, value: object) -> tuple[Path, Path]:
         if not isinstance(value, str) or value.strip() == "":
             raise LocalPathError("local path is required")
         candidate = Path(value)
         if not candidate.is_absolute():
             candidate = self.workdir / candidate
-        try:
-            resolved = candidate.resolve(strict=False)
-        except (OSError, ValueError):
-            raise LocalPathError("local path is invalid") from None
+        candidate = Path(os.path.normpath(str(candidate)))
         roots = [self.workdir]
         if self.run_dir is not None:
             roots.append(self.run_dir)
-        if not any(resolved == root or resolved.is_relative_to(root) for root in roots):
-            raise LocalPathError("local path is outside the attempt work directory")
-        if must_exist and not resolved.exists():
-            raise LocalPathError("local file is missing")
-        return resolved
+        for root in roots:
+            try:
+                relative = candidate.relative_to(root)
+            except ValueError:
+                continue
+            if not relative.parts or any(part in {"", ".", ".."} for part in relative.parts):
+                continue
+            return root, relative
+        raise LocalPathError("local path is outside the attempt work directory")
+
+    def _local_path(self, value: object, *, must_exist: bool = False) -> Path:
+        root, relative = self._local_relative(value)
+        if must_exist:
+            with self._open_read(value):
+                pass
+        return root / relative
+
+    def _open_read(self, value: object) -> Any:
+        root, relative = self._local_relative(value)
+        try:
+            return open_read(root, root / relative)
+        except UnsafeLocalPath as exc:
+            raise LocalPathError(exc.reason) from None
+
+    def _atomic_write(self, value: object) -> AtomicWrite:
+        root, relative = self._local_relative(value)
+        try:
+            return atomic_write(root, root / relative)
+        except UnsafeLocalPath as exc:
+            raise LocalPathError(exc.reason) from None
 
     def _attachments(self, value: object) -> tuple[tuple[str, bytes], ...]:
         if value is None:
@@ -650,16 +791,68 @@ class ConnectionBroker:
             raise ConnectionOperationError("attachments must be a list of paths")
         loaded: list[tuple[str, bytes]] = []
         for item in value:
-            path = self._local_path(item, must_exist=True)
+            name = Path(str(item)).name or "attachment"
             try:
-                loaded.append((path.name, path.read_bytes()))
+                with self._open_read(item) as source:
+                    loaded.append((name, source.read()))
             except OSError:
                 raise ConnectionOperationError("attachment is missing") from None
         return tuple(loaded)
 
 
-class _NotCancelled:
-    cancelled = False
+class _BrokerCancel:
+    """Cancel flag shared by SFTP and HTTP calls; true on close or run cancel."""
+
+    def __init__(self, broker: ConnectionBroker) -> None:
+        self._broker = broker
+
+    @property
+    def cancelled(self) -> bool:
+        return self._broker._closing.is_set() or bool(
+            getattr(self._broker._cancel, "cancelled", False)
+        )
+
+
+def _stop_process(process: subprocess.Popen[bytes]) -> None:
+    """Signal one child without waiting; the handler reaps it."""
+    if process.poll() is not None:
+        return
+    try:
+        if os.getpgid(process.pid) == process.pid:
+            os.killpg(process.pid, signal.SIGTERM)
+            return
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+    try:
+        process.terminate()
+    except (ProcessLookupError, PermissionError, OSError):
+        return
+
+
+def _reap_quiet(process: subprocess.Popen[bytes]) -> None:
+    try:
+        process.communicate(timeout=2)
+    except subprocess.TimeoutExpired:
+        try:
+            process.kill()
+        except (ProcessLookupError, PermissionError, OSError):
+            return
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            return
+    except (OSError, ValueError):
+        return
+
+
+def _interrupt_connection(connection: object) -> None:
+    cancel = getattr(connection, "cancel", None)
+    if not callable(cancel):
+        return
+    try:
+        cancel()
+    except Exception:
+        return
 
 
 def _lookup(session: Any, name: str | int, kind: str | None) -> list[tuple[str, Any]]:

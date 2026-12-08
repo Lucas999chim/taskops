@@ -107,7 +107,9 @@ def run_python(
         return OperatorOutcome("failed", "inline source is required", retryable=False)
     append_log(log_path, running_message(operator, "inline interpreter"), level="INFO")
     flag_read, flag_write = os.pipe()
-    broker = ConnectionBroker(log_path=log_path, workdir=cwd, run_dir=run_dir)
+    broker = ConnectionBroker(
+        log_path=log_path, workdir=cwd, run_dir=run_dir, cancel=cancel
+    )
     broker.start()
     try:
         with logged_stdout(log_path, masker=broker.masker) as handle:

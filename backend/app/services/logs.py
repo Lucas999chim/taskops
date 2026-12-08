@@ -209,11 +209,27 @@ class LogMasker:
         self._values: frozenset[str] = frozenset()
 
     def add(self, values: Iterable[str | None]) -> None:
-        fresh = frozenset(value for value in values if value)
+        fresh: set[str] = set()
+        for value in values:
+            if not value:
+                continue
+            fresh.add(value)
+            # A private key is decrypted as one multi-line value, but child
+            # stdout is masked line by line. Register non-empty body lines too,
+            # skipping the PEM header/footer and trivially short fragments.
+            if "\n" not in value:
+                continue
+            for line in value.splitlines():
+                fragment = line.strip()
+                if len(fragment) < 4:
+                    continue
+                if fragment.startswith("-----BEGIN ") or fragment.startswith("-----END "):
+                    continue
+                fresh.add(fragment)
         if not fresh:
             return
         with self._lock:
-            self._values = self._values | fresh
+            self._values = self._values | frozenset(fresh)
 
     def snapshot(self) -> frozenset[str]:
         with self._lock:
