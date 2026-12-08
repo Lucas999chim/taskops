@@ -98,6 +98,13 @@ class Settings(BaseSettings):
     # Docker stack mounts a host folder here; a relative path is resolved from
     # the backend working directory. Inline mode never reads this folder.
     python_scripts_dir: str = Field(default="/scripts", min_length=1)
+    # Read-only root for custom operator plugins. Empty or a missing directory
+    # simply means no custom operators are loaded.
+    taskops_plugins_dir: str = ""
+    # A plugin MANIFEST is parsed in a separate interpreter. This is the hard
+    # wall-clock deadline for that probe; a slower plugin is reported as an
+    # error instead of delaying the catalog.
+    plugin_manifest_timeout_seconds: float = Field(default=5, gt=0, le=60)
     # Seats per Data Source or Host when its max_concurrency is unset.
     connection_max_concurrency_default: int = 10
     # Deployment label used only for safety warnings. Development and test

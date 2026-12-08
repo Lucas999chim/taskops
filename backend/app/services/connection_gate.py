@@ -20,8 +20,8 @@ from app.models.smtp_connection import SmtpConnection
 from app.models.run import Run, RunStatus
 from app.services.connection_refs import ConnectionKind, GateTarget
 from app.services.lifecycle import utcnow
-from app.services.operators.catalog import BINDINGS
 from app.services.operators.log_text import connection_wait_message
+from app.services.operators.registry import registry
 
 GATE_POLL_SECONDS = 1.0
 _ACTIVE_WINDOW = timedelta(seconds=3 * GATE_POLL_SECONDS)
@@ -31,12 +31,38 @@ _ACTIVE_WINDOW = timedelta(seconds=3 * GATE_POLL_SECONDS)
 class Seat:
     in_use: int
     limit: int
+    # The target that produced these numbers, for a stable log line.
+    target: GateTarget | None = None
 
 
 @dataclass(frozen=True)
 class Busy:
     in_use: int
     limit: int
+    # The target that is over its limit (or the first target when the whole
+    # batch does not fit). Used for the wait message.
+    target: GateTarget | None = None
+
+
+def order_targets(targets: object) -> tuple[GateTarget, ...]:
+    """Deduplicate and sort seats by ``(kind, connection_id)``.
+
+    A fixed order is the deadlock guard: every attempt asks for the same
+    connections in the same global order, so two plugins that name them in
+    opposite config order cannot hold one seat each while waiting for the
+    other.
+    """
+    if isinstance(targets, GateTarget):
+        raw = [targets]
+    elif isinstance(targets, (list, tuple, set, frozenset)):
+        raw = list(targets)
+    else:
+        return ()
+    unique: dict[tuple[str, int], GateTarget] = {}
+    for target in raw:
+        if isinstance(target, GateTarget):
+            unique[(target.kind, target.connection_id)] = target
+    return tuple(unique[key] for key in sorted(unique))
 
 
 @dataclass(frozen=True)
@@ -60,17 +86,24 @@ class ConnectionWait:
         }
 
 
-def target_for(node: dict, *, dry_run: bool) -> GateTarget | None:
+def targets_for(node: dict, *, dry_run: bool) -> tuple[GateTarget, ...]:
+    """Every connection seat a node must hold before it can run."""
     if dry_run:
-        return None
+        return ()
     operator = node.get("operator")
     if not isinstance(operator, str):
-        return None
-    binding = BINDINGS.get(operator)
+        return ()
+    binding = registry.get(operator)
     if binding is None or binding.seat is None:
-        return None
+        return ()
     config = node.get("config") if isinstance(node.get("config"), dict) else {}
-    return binding.seat.resolve(config)
+    return order_targets(binding.seat.resolve_all(config))
+
+
+def target_for(node: dict, *, dry_run: bool) -> GateTarget | None:
+    """First seat, kept for callers that only need one (and for old tests)."""
+    targets = targets_for(node, dry_run=dry_run)
+    return targets[0] if targets else None
 
 
 class RunGate:
@@ -93,38 +126,75 @@ class RunGate:
         self._worker = worker_id or ""
         self._attempt_id = attempt_id
 
-    def try_take(self, attempt_id: int, target: GateTarget) -> Seat | Busy:
+    def try_take(self, attempt_id: int, targets: object) -> Seat | Busy:
+        """Acquire every target atomically, in the fixed global order.
+
+        Either all seats are held, or none is: a partially held batch would
+        reintroduce the deadlock the sort exists to prevent. A target that is
+        already held by this attempt counts as acquired.
+        """
+        ordered = order_targets(targets)
+        if not ordered:
+            return Seat(in_use=0, limit=0)
         with immediate_transaction() as tx:
             session = tx.session
             now = utcnow()
-            self._sweep(session, target)
-            limit = _limit(session, target)
-            in_use = _in_use(session, target)
-            row = session.scalar(select(ConnectionSlot).where(ConnectionSlot.attempt_id == attempt_id))
-            if row is not None and row.state == SLOT_HELD:
-                tx.commit()
-                return Seat(in_use=in_use, limit=limit)
-            ahead = _ahead(session, target, before=row.id if row is not None else None, since=now - _ACTIVE_WINDOW)
-            fits = in_use + ahead < limit
-            if row is None:
-                row = ConnectionSlot(
-                    attempt_id=attempt_id,
-                    run_id=self._run_id,
-                    worker_id=self._worker,
-                    connection_kind=target.kind,
-                    connection_id=target.connection_id,
-                    state=SLOT_WAITING,
-                    polled_at=now,
+            self._sweep(session, ordered)
+            existing = {
+                (row.connection_kind, row.connection_id): row
+                for row in session.scalars(
+                    select(ConnectionSlot).where(
+                        ConnectionSlot.attempt_id == attempt_id
+                    )
+                ).all()
+            }
+            stats: dict[tuple[str, int], tuple[int, int]] = {}
+            fits = True
+            blocked: GateTarget | None = None
+            for target in ordered:
+                key = (target.kind, target.connection_id)
+                row = existing.get(key)
+                limit = _limit(session, target)
+                in_use = _in_use(session, target, exclude_attempt=attempt_id)
+                ahead = _ahead(
+                    session,
+                    target,
+                    before=row.id if row is not None else None,
+                    since=now - _ACTIVE_WINDOW,
+                    exclude_attempt=attempt_id,
                 )
-                session.add(row)
-            row.polled_at = now
-            if fits:
-                row.state = SLOT_HELD
+                stats[key] = (in_use, limit)
+                if row is not None and row.state == SLOT_HELD:
+                    continue
+                if in_use + ahead >= limit:
+                    fits = False
+                    blocked = target
+                    break
+            for target in ordered:
+                key = (target.kind, target.connection_id)
+                row = existing.get(key)
+                if row is None:
+                    row = ConnectionSlot(
+                        attempt_id=attempt_id,
+                        run_id=self._run_id,
+                        worker_id=self._worker,
+                        connection_kind=target.kind,
+                        connection_id=target.connection_id,
+                        state=SLOT_WAITING,
+                        polled_at=now,
+                    )
+                    session.add(row)
+                row.polled_at = now
+                row.state = SLOT_HELD if fits else SLOT_WAITING
             session.flush()
             tx.commit()
         if fits:
-            return Seat(in_use=in_use + 1, limit=limit)
-        return Busy(in_use=in_use, limit=limit)
+            first = ordered[0]
+            in_use, limit = stats.get((first.kind, first.connection_id), (0, 0))
+            return Seat(in_use=in_use + 1, limit=limit, target=first)
+        chosen = blocked or ordered[0]
+        in_use, limit = stats.get((chosen.kind, chosen.connection_id), (0, 0))
+        return Busy(in_use=in_use, limit=limit, target=chosen)
 
     def give_back(self, attempt_id: int) -> None:
         self._delete(ConnectionSlot.attempt_id == attempt_id)
@@ -149,16 +219,18 @@ class RunGate:
             )
             session.commit()
 
-    def _sweep(self, session: Session, target: GateTarget) -> None:
+    def _sweep(self, session: Session, targets: tuple[GateTarget, ...]) -> None:
         if self._attempt_id is not None:
-            # Per-attempt scope: remove only this attempt's dead row. Another
-            # node of the same run owns its own row and must not be touched.
+            # Per-attempt scope: remove only this attempt's dead rows. Another
+            # node of the same run owns its own rows and must not be touched.
             condition = and_(
                 ConnectionSlot.attempt_id == self._attempt_id,
                 ConnectionSlot.run_id == self._run_id,
             )
         else:
-            condition = or_(ConnectionSlot.run_id == self._run_id, _on(target))
+            conditions: list[ColumnElement[bool]] = [ConnectionSlot.run_id == self._run_id]
+            conditions.extend(_on(target) for target in targets)
+            condition = or_(*conditions)
         session.execute(
             delete(ConnectionSlot)
             .where(
@@ -201,13 +273,20 @@ def connection_waits(session: Session, run_id: int) -> Mapping[int, ConnectionWa
         target = _target_of(session, row)
         if target is None:
             continue
-        waits[row.attempt_id] = ConnectionWait(
+        candidate = ConnectionWait(
             kind=target.kind,
             connection=target.name,
             in_use=_in_use(session, target),
             limit=_limit(session, target),
         )
+        current = waits.get(row.attempt_id)
+        if current is None or _load(candidate) > _load(current):
+            waits[row.attempt_id] = candidate
     return waits
+
+
+def _load(wait: ConnectionWait) -> float:
+    return wait.in_use / wait.limit if wait.limit else 0.0
 
 
 def _live_ids():
@@ -237,18 +316,29 @@ def _on(target: GateTarget) -> ColumnElement[bool]:
     )
 
 
-def _in_use(session: Session, target: GateTarget) -> int:
-    return int(
-        session.scalar(
-            select(func.count())
-            .select_from(ConnectionSlot)
-            .where(_on(target), ConnectionSlot.state == SLOT_HELD, ConnectionSlot.id.in_(_live_ids()))
+def _in_use(session: Session, target: GateTarget, *, exclude_attempt: int | None = None) -> int:
+    query = (
+        select(func.count())
+        .select_from(ConnectionSlot)
+        .where(
+            _on(target),
+            ConnectionSlot.state == SLOT_HELD,
+            ConnectionSlot.id.in_(_live_ids()),
         )
-        or 0
     )
+    if exclude_attempt is not None:
+        query = query.where(ConnectionSlot.attempt_id != exclude_attempt)
+    return int(session.scalar(query) or 0)
 
 
-def _ahead(session: Session, target: GateTarget, *, before: int | None, since: datetime) -> int:
+def _ahead(
+    session: Session,
+    target: GateTarget,
+    *,
+    before: int | None,
+    since: datetime,
+    exclude_attempt: int | None = None,
+) -> int:
     query = (
         select(func.count())
         .select_from(ConnectionSlot)
@@ -261,6 +351,8 @@ def _ahead(session: Session, target: GateTarget, *, before: int | None, since: d
     )
     if before is not None:
         query = query.where(ConnectionSlot.id < before)
+    if exclude_attempt is not None:
+        query = query.where(ConnectionSlot.attempt_id != exclude_attempt)
     return int(session.scalar(query) or 0)
 
 

@@ -17,6 +17,7 @@ from app.api.dag_routes import router as dag_router
 from app.api.deps import require_session
 from app.api.folder_acl_routes import router as folder_acl_router
 from app.api.identity_routes import router as identity_router
+from app.api.operator_routes import router as operator_router
 from app.api.run_routes import router as run_router
 from app.api.service_account_routes import router as service_account_router
 from app.api.user_admin_routes import router as user_admin_router
@@ -26,6 +27,7 @@ router.include_router(service_account_router)
 router.include_router(dag_router)
 router.include_router(dag_execution_router)
 router.include_router(connection_router)
+router.include_router(operator_router)
 router.include_router(run_router)
 router.include_router(audit_router)
 router.include_router(identity_router)

@@ -23,6 +23,12 @@ from app.services.credentials import (
 )
 
 ConnectionKind = Literal["data_source", "host", "http_connection", "smtp_connection"]
+CONNECTION_KINDS: tuple[ConnectionKind, ...] = (
+    "data_source",
+    "host",
+    "http_connection",
+    "smtp_connection",
+)
 
 
 @dataclass(frozen=True)
@@ -38,7 +44,12 @@ def referencing_tasks(
     kind: ConnectionKind,
     row_id: int,
 ) -> list[dict[str, int | str]]:
-    """Task id and name for each dag that still references this connection."""
+    """Task id and name for each dag that still references this connection.
+
+    Both live versions (published and unpublished debug snapshots) and the
+    saved canvas draft block a delete. A draft that is not published can still
+    be published later, so it must not silently lose a connection.
+    """
     versions = session.scalars(
         select(DagVersion)
         .where(DagVersion.archived.is_(False))
@@ -50,6 +61,16 @@ def referencing_tasks(
             continue
         if _definition_references(session, version.definition, kind, row_id):
             dag_ids.add(version.dag_id)
+    drafts = session.scalars(
+        select(Dag)
+        .where(Dag.draft_definition.is_not(None))
+        .order_by(Dag.id.asc())
+    ).all()
+    for dag in drafts:
+        if dag.id in dag_ids:
+            continue
+        if _definition_references(session, dag.draft_definition, kind, row_id):
+            dag_ids.add(dag.id)
     if not dag_ids:
         return []
     dags = session.scalars(select(Dag).where(Dag.id.in_(dag_ids)).order_by(Dag.id.asc())).all()
@@ -67,10 +88,17 @@ def _definition_references(
     nodes = definition.get("nodes")
     if not isinstance(nodes, list):
         return False
+    keys_by_operator: dict[str, frozenset[str]] = {}
     for node in nodes:
         if not isinstance(node, dict):
             continue
-        if _config_references(session, node.get("config"), kind, row_id):
+        operator = node.get("operator")
+        operator_key = operator if isinstance(operator, str) else ""
+        keys = keys_by_operator.get(operator_key)
+        if keys is None:
+            keys = _reference_keys(kind) | _plugin_reference_keys(operator, kind)
+            keys_by_operator[operator_key] = keys
+        if _config_references(session, node.get("config"), kind, row_id, keys):
             return True
     return False
 
@@ -80,18 +108,35 @@ def _config_references(
     config: object,
     kind: ConnectionKind,
     row_id: int,
+    keys: frozenset[str],
 ) -> bool:
     if isinstance(config, dict):
-        keys = _reference_keys(kind)
         for key, item in config.items():
             if key in keys and _points_at(session, kind, row_id, item):
                 return True
-            if _config_references(session, item, kind, row_id):
+            if _config_references(session, item, kind, row_id, keys):
                 return True
         return False
     if isinstance(config, list):
-        return any(_config_references(session, item, kind, row_id) for item in config)
+        return any(
+            _config_references(session, item, kind, row_id, keys) for item in config
+        )
     return False
+
+
+def _plugin_reference_keys(operator: object, kind: ConnectionKind) -> frozenset[str]:
+    """Config keys that a custom operator declares as this connection kind."""
+    if not isinstance(operator, str) or operator == "":
+        return frozenset()
+    # Imported lazily: the registry itself reads connection kinds from this
+    # module, so a module-level import would be a cycle.
+    from app.services.operators.registry import registry
+
+    return frozenset(
+        param.name
+        for param in registry.connection_params(operator)
+        if param.connection_kind in (None, kind)
+    )
 
 
 def _reference_keys(kind: ConnectionKind) -> frozenset[str]:
