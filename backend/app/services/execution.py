@@ -36,7 +36,7 @@ from typing import Never
 
 from app.database import get_session_factory, immediate_transaction
 from app.errors import InvalidTransition, RunNotFound
-from app.models.attempt import Attempt
+from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
@@ -73,6 +73,7 @@ from app.services.node_runs import materialize_run_node_deps, materialize_run_no
 from app.services.run_files import remove_run_directory, run_dir_path
 from app.services.timeouts import effective_timeout
 from app.services.run_inputs import open_scope
+from app.services.retry_policy import node_retry_limit
 from app.services.trigger_rules import cancelled_by_rule, evaluate, trigger_rule_of
 from app.services.operators.binding import AttemptCtx
 from app.services.operators.catalog import expand_sites, run_operator
@@ -101,6 +102,7 @@ logger = logging.getLogger("task_orchestrator.worker")
 class _NodeAttempt:
     id: int
     node_id: str
+    retry_index: int = 0
 
 
 def execute_claimed_run(run_id: int) -> str:
@@ -135,7 +137,11 @@ def _execute(run_id: int) -> str:
             if not attempt.read_only and attempt.node_id
         ]
         existing = [
-            _NodeAttempt(id=attempt.id, node_id=attempt.node_id or "")
+            _NodeAttempt(
+                id=attempt.id,
+                node_id=attempt.node_id or "",
+                retry_index=int(attempt.retry_index or 0),
+            )
             for attempt in writable
         ]
         xcom, typed = load_run_xcom(session, run.id)
@@ -222,40 +228,71 @@ def _execute(run_id: int) -> str:
                         if scan.pending:
                             watch.wait(GATE_POLL_SECONDS)
                         continue
-                    pending = [later.id for later in scan.pending]
                     if not _touch_heartbeat(run_id, owner):
+                        pending = [later.id for later in scan.pending]
                         released = _unowned_status(
                             run_id, owner, pending, node_id=item.node_id, when="before"
                         )
                         if released is not None:
                             return released
-                    if not _move(item.id, RunStatus.RUNNING):
-                        released = _unowned_status(
-                            run_id, owner, pending, node_id=item.node_id, when="before"
-                        )
-                        if released is not None:
-                            return released
-                        _cancel_ids(pending)
-                        return RunStatus.CANCELLED.value
                     node = nodes[item.node_id]
-                    try:
-                        outcome = _run_node(
-                            run_id=run_id,
-                            dag_id=dag_id,
-                            item=item,
-                            node=node,
-                            definition=definition,
-                            dag_pass=dag_pass,
-                            watch=watch,
-                            xcom=xcom,
-                            typed=typed,
-                            parents=_direct_parents(definition, item.node_id),
-                            dry_run=dry_run,
-                            scope=scope,
-                        )
-                    finally:
-                        gate.give_back(item.id)
-                    scan.pending.remove(item)
+                    pending_entry = item
+                    # A transient failure may be retried in place. The retry
+                    # gets its own attempt row (retry_index + 1) so the log,
+                    # history, and taskops.get_context() match node mode.
+                    while True:
+                        pending = [
+                            later.id
+                            for later in scan.pending
+                            if later.node_id != item.node_id
+                        ]
+                        pending.append(item.id)
+                        if not _move(item.id, RunStatus.RUNNING):
+                            released = _unowned_status(
+                                run_id,
+                                owner,
+                                pending,
+                                node_id=item.node_id,
+                                when="before",
+                            )
+                            if released is not None:
+                                return released
+                            _cancel_ids(pending)
+                            return RunStatus.CANCELLED.value
+                        try:
+                            outcome = _run_node(
+                                run_id=run_id,
+                                dag_id=dag_id,
+                                item=item,
+                                node=node,
+                                definition=definition,
+                                dag_pass=dag_pass,
+                                watch=watch,
+                                xcom=xcom,
+                                typed=typed,
+                                parents=_direct_parents(definition, item.node_id),
+                                dry_run=dry_run,
+                                scope=scope,
+                            )
+                        finally:
+                            gate.give_back(item.id)
+                        retry = None
+                        if (
+                            outcome.status == "failed"
+                            and outcome.retryable
+                            and not dry_run
+                            and not watch.cancelled
+                        ):
+                            retry = _queue_retry(
+                                run_id=run_id,
+                                dag_id=dag_id,
+                                item=item,
+                                node=node,
+                            )
+                        if retry is None:
+                            break
+                        item = retry
+                    scan.pending.remove(pending_entry)
                     scan.finished.add(item.node_id)
                     later = [later_item.id for later_item in scan.pending]
                     rest = [item.id, *later]
@@ -421,6 +458,55 @@ def _cancel_trigger_node(
     scan.statuses[item.node_id] = "cancelled"
 
 
+def _queue_retry(
+    *,
+    run_id: int,
+    dag_id: int,
+    item: _NodeAttempt,
+    node: dict,
+) -> _NodeAttempt | None:
+    """Mark this attempt failed and queue its retry, or return None.
+
+    The sequential executor keeps the run claimed and executes the retry
+    immediately. The row shape is identical to node mode: same attempt_number
+    (the Clear generation), retry_index + 1, and its own log path.
+    """
+    limit = node_retry_limit(node)
+    old_log_path = attempt_log_file(dag_id, run_id, item.id)
+    with get_session_factory()() as session:
+        attempt = session.get(Attempt, item.id)
+        if attempt is None or attempt.read_only:
+            return None
+        current_index = int(attempt.retry_index or 0)
+        if current_index >= limit:
+            return None
+        try:
+            set_attempt_status(session, attempt, RunStatus.FAILED)
+        except InvalidTransition:
+            session.rollback()
+            return None
+        new_index = current_index + 1
+        retry = Attempt(
+            run_id=run_id,
+            node_id=item.node_id,
+            attempt_number=attempt.attempt_number,
+            retry_index=new_index,
+            status=RunStatus.QUEUED,
+            read_only=False,
+        )
+        session.add(retry)
+        session.flush()
+        retry.log_path = LOG_PATH_TEMPLATE.format(
+            dag_id=dag_id,
+            run_id=run_id,
+            attempt_id=retry.id,
+        )
+        retry_id = retry.id
+        session.commit()
+    append_log(old_log_path, f"retry {new_index}/{limit} queued", level="WARN")
+    return _NodeAttempt(id=retry_id, node_id=item.node_id, retry_index=new_index)
+
+
 def _run_node(
     *,
     run_id: int,
@@ -485,6 +571,8 @@ def _run_node(
             typed=typed,
             outgoing=tuple(outgoing),
             downstream=direct_downstream(definition, item.node_id),
+            attempt=item.retry_index + 1,
+            retry_index=item.retry_index,
         )
     )
     return _publish(
@@ -617,7 +705,11 @@ def _materialize(
         created = materialize_run_nodes(session, run, definition)
         session.flush()
         result = [
-            _NodeAttempt(id=attempt.id, node_id=attempt.node_id or "")
+            _NodeAttempt(
+                id=attempt.id,
+                node_id=attempt.node_id or "",
+                retry_index=int(attempt.retry_index or 0),
+            )
             for attempt in created
         ]
         session.commit()
