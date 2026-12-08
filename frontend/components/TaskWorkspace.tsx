@@ -5,17 +5,33 @@ import {
   ChevronDown,
   ChevronRight,
   Folder,
+  FolderPlus,
+  KeyRound,
   Layers,
   Loader2,
+  MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
+  Trash2,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 
 import { DesignView } from "@/components/DesignView";
 import { EmptyHint } from "@/components/EmptyHint";
@@ -36,10 +52,18 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { App, Select } from "@/components/ui/kit";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { apiFetch } from "@/lib/api";
 import { clampPage, pageSlice } from "@/lib/pagination";
 import { formatInZone } from "@/lib/runDisplay";
@@ -86,6 +110,36 @@ type TaskDetail = {
 export type WorkspaceTab = "run" | "history" | "design";
 
 const FOLDER_PAGE_SIZE = 10;
+const EXPLORER_WIDTH_KEY = "taskops.explorer.width";
+const EXPLORER_MIN_WIDTH = 200;
+const EXPLORER_DEFAULT_WIDTH = 260;
+
+/**
+ * The explorer may never take more than 32% of the viewport, so the task
+ * workspace always keeps a usable width even after a viewport shrink.
+ */
+function explorerMaxWidth(): number {
+  if (typeof window === "undefined") return 360;
+  return Math.max(EXPLORER_MIN_WIDTH, Math.min(360, Math.round(window.innerWidth * 0.32)));
+}
+
+function clampExplorerWidth(value: number): number {
+  return Math.min(Math.max(Math.round(value), EXPLORER_MIN_WIDTH), explorerMaxWidth());
+}
+
+function subscribeToMobileViewport(onChange: () => void): () => void {
+  const query = window.matchMedia("(max-width: 767px)");
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+function mobileViewportSnapshot(): boolean {
+  return window.matchMedia("(max-width: 767px)").matches;
+}
+
+function serverViewportSnapshot(): boolean {
+  return false;
+}
 
 function parseTab(value: string | undefined): WorkspaceTab {
   switch (value) {
@@ -122,7 +176,21 @@ export function TaskWorkspace({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [keyword, setKeyword] = useState("");
-  const [explorerCollapsed, setExplorerCollapsed] = useState(parseTab(initialTab) === "design");
+  const [desktopExplorerCollapsed, setDesktopExplorerCollapsed] = useState(
+    parseTab(initialTab) === "design",
+  );
+  const [mobileExplorerOpen, setMobileExplorerOpen] = useState(false);
+  const isMobile = useSyncExternalStore(
+    subscribeToMobileViewport,
+    mobileViewportSnapshot,
+    serverViewportSnapshot,
+  );
+  const explorerCollapsed = isMobile ? !mobileExplorerOpen : desktopExplorerCollapsed;
+  const [explorerWidth, setExplorerWidth] = useState(EXPLORER_DEFAULT_WIDTH);
+  const [resizingExplorer, setResizingExplorer] = useState(false);
+  const [folderAccess, setFolderAccess] = useState<{ id: number; name: string } | null>(null);
+  const explorerDrag = useRef<{ startX: number; startWidth: number } | null>(null);
+  const explorerWidthRef = useRef(EXPLORER_DEFAULT_WIDTH);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [detail, setDetail] = useState<TaskDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -225,7 +293,10 @@ export function TaskWorkspace({
           setViewRunId(next.latest_run?.id ?? null);
           setTab(parseTab(initialTab));
           setDesignMounted(parseTab(initialTab) === "design");
-          if (parseTab(initialTab) === "design") setExplorerCollapsed(true);
+          if (parseTab(initialTab) === "design") {
+            setDesktopExplorerCollapsed(true);
+            setMobileExplorerOpen(false);
+          }
         }
       } catch (cause: unknown) {
         if (cancelled) return;
@@ -241,6 +312,94 @@ export function TaskWorkspace({
       window.clearTimeout(timer);
     };
   }, [numericTaskId, initialTab, detailToken]);
+
+  useEffect(() => {
+    explorerWidthRef.current = explorerWidth;
+  }, [explorerWidth]);
+
+  useEffect(() => {
+    // Restore the persisted width after hydration: the server has no
+    // localStorage, so the default width is what it renders first.
+    const stored = Number.parseInt(window.localStorage.getItem(EXPLORER_WIDTH_KEY) ?? "", 10);
+    if (Number.isFinite(stored) && stored > 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setExplorerWidth(clampExplorerWidth(stored));
+    }
+    function onViewportResize() {
+      setExplorerWidth((width) => clampExplorerWidth(width));
+    }
+    window.addEventListener("resize", onViewportResize);
+    return () => window.removeEventListener("resize", onViewportResize);
+  }, []);
+
+  useEffect(() => {
+    if (!resizingExplorer) return;
+    const previousUserSelect = document.body.style.userSelect;
+    const previousCursor = document.body.style.cursor;
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "col-resize";
+
+    function onPointerMove(event: PointerEvent) {
+      const drag = explorerDrag.current;
+      if (!drag) return;
+      const next = clampExplorerWidth(drag.startWidth + event.clientX - drag.startX);
+      explorerWidthRef.current = next;
+      setExplorerWidth(next);
+    }
+    function stopResize() {
+      explorerDrag.current = null;
+      setResizingExplorer(false);
+      window.localStorage.setItem(EXPLORER_WIDTH_KEY, String(explorerWidthRef.current));
+    }
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", stopResize);
+    window.addEventListener("pointercancel", stopResize);
+    return () => {
+      document.body.style.userSelect = previousUserSelect;
+      document.body.style.cursor = previousCursor;
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", stopResize);
+      window.removeEventListener("pointercancel", stopResize);
+    };
+  }, [resizingExplorer]);
+
+  function startExplorerResize(event: ReactPointerEvent<HTMLDivElement>) {
+    if (isMobile) return;
+    event.preventDefault();
+    explorerDrag.current = { startX: event.clientX, startWidth: explorerWidth };
+    setResizingExplorer(true);
+  }
+
+  function resetExplorerWidth() {
+    setExplorerWidth(EXPLORER_DEFAULT_WIDTH);
+    explorerWidthRef.current = EXPLORER_DEFAULT_WIDTH;
+    window.localStorage.setItem(EXPLORER_WIDTH_KEY, String(EXPLORER_DEFAULT_WIDTH));
+  }
+
+  function resizeExplorerWithKeyboard(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const max = explorerMaxWidth();
+    let next = explorerWidth;
+    if (event.key === "ArrowLeft") next -= 16;
+    else if (event.key === "ArrowRight") next += 16;
+    else if (event.key === "Home") next = EXPLORER_MIN_WIDTH;
+    else if (event.key === "End") next = max;
+    else return;
+    event.preventDefault();
+    const clamped = clampExplorerWidth(next);
+    setExplorerWidth(clamped);
+    explorerWidthRef.current = clamped;
+    window.localStorage.setItem(EXPLORER_WIDTH_KEY, String(clamped));
+  }
+
+  function collapseExplorer() {
+    if (isMobile) setMobileExplorerOpen(false);
+    else setDesktopExplorerCollapsed(true);
+  }
+
+  function expandExplorer() {
+    if (isMobile) setMobileExplorerOpen(true);
+    else setDesktopExplorerCollapsed(false);
+  }
 
   const admin = isGlobalAdmin(me);
   const canCreateFolderIds = folders
@@ -353,7 +512,7 @@ export function TaskWorkspace({
     if (next === "design") {
       setDesignMounted(true);
       // The DAG canvas needs the width; the rail keeps the explorer one click away.
-      setExplorerCollapsed(true);
+      collapseExplorer();
     }
     setTab(next);
     if (numericTaskId !== null) {
@@ -380,6 +539,42 @@ export function TaskWorkspace({
       return;
     }
     message.success("Folder created");
+    await load();
+  }
+
+  async function renameFolder(folder: { id: number; name: string }) {
+    const next = window.prompt("Folder name", folder.name);
+    if (!next || !next.trim() || next.trim() === folder.name) return;
+    const response = await apiFetch(`/folders/${folder.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: next.trim() }),
+    });
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      message.error(explain(body, response.status));
+      return;
+    }
+    message.success("Folder renamed");
+    await load();
+  }
+
+  async function removeFolder(folder: { id: number; name: string }) {
+    if (
+      !window.confirm(
+        `Delete folder "${folder.name}"? Only an empty folder can be deleted.`,
+      )
+    ) {
+      return;
+    }
+    const response = await apiFetch(`/folders/${folder.id}`, { method: "DELETE" });
+    const body: unknown = response.status === 204 ? null : await response.json().catch(() => null);
+    if (!response.ok && response.status !== 204) {
+      message.error(explain(body, response.status));
+      return;
+    }
+    message.success("Folder deleted");
+    if (selectedFolderId === folder.id) router.push("/tasks");
     await load();
   }
 
@@ -448,67 +643,121 @@ export function TaskWorkspace({
   }
 
   return (
-    <div className="flex items-start gap-4">
+    <div className="relative flex min-h-0 w-full min-w-0 flex-1">
+      {isMobile && !explorerCollapsed ? (
+        <div
+          aria-hidden="true"
+          onClick={collapseExplorer}
+          className="fixed inset-x-0 bottom-0 top-[52px] z-30 bg-black/40"
+        />
+      ) : null}
+
       {explorerCollapsed ? (
-        <aside className="sticky top-20 flex w-10 shrink-0 flex-col items-center gap-2 rounded-xl border border-border bg-card py-2 shadow-sm">
+        isMobile ? (
           <button
             type="button"
             aria-label="Expand explorer"
-            onClick={() => setExplorerCollapsed(false)}
-            className="grid size-7 place-items-center rounded-md text-fg-muted outline-none hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+            onClick={expandExplorer}
+            className="fixed left-2 top-[60px] z-30 inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-2 text-xs font-medium text-fg-secondary shadow-sm outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
           >
             <PanelLeftOpen className="size-4" aria-hidden="true" />
-          </button>
-          <span className="text-[10px] uppercase tracking-wide text-fg-muted [writing-mode:vertical-rl]">
             Explorer
-          </span>
-        </aside>
+          </button>
+        ) : (
+          <aside className="flex h-full w-9 shrink-0 flex-col items-center border-r border-border bg-surface py-2">
+            <button
+              type="button"
+              aria-label="Expand explorer"
+              onClick={expandExplorer}
+              className="grid size-7 place-items-center rounded-md text-fg-muted outline-none hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+            >
+              <PanelLeftOpen className="size-4" aria-hidden="true" />
+            </button>
+            <span className="mt-1 text-[10px] uppercase tracking-wide text-fg-muted [writing-mode:vertical-rl]">
+              Explorer
+            </span>
+          </aside>
+        )
       ) : (
         <aside
           aria-label="Task explorer"
-          className="sticky top-20 flex max-h-[calc(100vh-7rem)] w-[260px] shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-sm"
+          style={{ width: isMobile ? "min(280px, 85vw)" : explorerWidth }}
+          className={cn(
+            "z-40 flex h-full min-h-0 shrink-0 flex-col bg-surface",
+            isMobile
+              ? "fixed bottom-0 left-0 top-[52px] border-r border-border shadow-2xl"
+              : "relative border-r border-border",
+          )}
         >
-          <div className="flex items-center justify-between gap-1 border-b border-border px-2.5 py-2">
-            <span className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
-              Explorer
-            </span>
-            <div className="flex items-center gap-0.5">
-              <button
-                type="button"
-                aria-label="Refresh tasks"
-                onClick={() => void load()}
-                className="grid size-7 place-items-center rounded-md text-fg-muted outline-none hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
-              >
-                <RefreshCw className={cn("size-3.5", loading && "animate-spin")} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                aria-label="Collapse explorer"
-                onClick={() => setExplorerCollapsed(true)}
-                className="grid size-7 place-items-center rounded-md text-fg-muted outline-none hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
-              >
-                <PanelLeftClose className="size-4" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-
-          <div className="space-y-2 border-b border-border p-2.5">
-            <div className="relative">
+          <div className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1.5">
+            <div className="relative min-w-0 flex-1">
               <Search
-                className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-muted"
+                className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-fg-muted"
                 aria-hidden="true"
               />
               <Input
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
-                placeholder="Search tasks"
-                aria-label="Search tasks"
-                className="h-8 pl-8 text-xs"
+                placeholder="Filter tasks…"
+                aria-label="Filter tasks"
+                className="h-7 border-transparent bg-surface-2/70 pl-7 pr-2 text-xs shadow-none focus-visible:border-ring"
               />
             </div>
+            {canCreateTask ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="Create task"
+                    onClick={() => startCreate()}
+                    className="grid size-7 shrink-0 place-items-center rounded-md text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+                  >
+                    <Plus className="size-3.5" aria-hidden="true" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>New task</TooltipContent>
+              </Tooltip>
+            ) : null}
+            {admin ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="Create folder"
+                    onClick={() => void createFolder()}
+                    className="grid size-7 shrink-0 place-items-center rounded-md text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+                  >
+                    <FolderPlus className="size-3.5" aria-hidden="true" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>New folder</TooltipContent>
+              </Tooltip>
+            ) : null}
+            <button
+              type="button"
+              aria-label="Collapse explorer"
+              onClick={collapseExplorer}
+              className="grid size-7 shrink-0 place-items-center rounded-md text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+            >
+              <PanelLeftClose className="size-4" aria-hidden="true" />
+            </button>
           </div>
 
-          <nav aria-label="Folders and tasks" className="min-h-0 flex-1 overflow-y-auto px-1.5 py-2">
+          <div className="flex shrink-0 items-center justify-between gap-1 px-3 pb-1 pt-2">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-fg-muted">
+              Folders
+            </span>
+            <button
+              type="button"
+              aria-label="Refresh tasks"
+              onClick={() => void load()}
+              className="grid size-5 place-items-center rounded text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+            >
+              <RefreshCw className={cn("size-3", loading && "animate-spin")} aria-hidden="true" />
+            </button>
+          </div>
+
+          <nav aria-label="Folders and tasks" className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
             {error ? (
               <div className="px-2 py-3 text-xs text-destructive" role="alert">
                 {error}
@@ -547,7 +796,7 @@ export function TaskWorkspace({
                   >
                     <div
                       className={cn(
-                        "group flex items-center gap-1 rounded-md px-1.5 py-1 text-xs",
+                        "group/row flex items-center gap-1 rounded-md px-1.5 py-1 text-xs",
                         group.id !== null && group.id === selectedFolderId && numericTaskId === null
                           ? "bg-surface-2 text-foreground"
                           : "text-fg-secondary hover:bg-surface-2/60",
@@ -572,7 +821,7 @@ export function TaskWorkspace({
                         <span className="flex min-w-0 flex-1 items-center gap-1.5 font-medium">
                           <Layers className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
                           <span className="truncate">{group.name}</span>
-                          <span className="tabular-nums text-[10px] text-fg-muted">
+                          <span className="ml-auto rounded-full bg-surface-2 px-1.5 py-px text-[10px] tabular-nums text-fg-muted">
                             {group.tasks.length}
                           </span>
                         </span>
@@ -585,20 +834,62 @@ export function TaskWorkspace({
                         >
                           <Folder className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
                           <span className="truncate">{group.name}</span>
-                          <span className="tabular-nums text-[10px] text-fg-muted">
+                          <span className="ml-auto rounded-full bg-surface-2 px-1.5 py-px text-[10px] tabular-nums text-fg-muted">
                             {group.tasks.length}
                           </span>
                         </button>
                       )}
-                      {group.id !== null && (admin || group.canCreateTask) && open ? (
-                        <button
-                          type="button"
-                          aria-label={`Create task in ${group.name}`}
-                          onClick={() => startCreate(group.id)}
-                          className="grid size-4 shrink-0 place-items-center rounded text-fg-muted opacity-0 hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
-                        >
-                          <Plus className="size-3" aria-hidden="true" />
-                        </button>
+                      {group.id !== null && (admin || group.canCreateTask) ? (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label={`Folder actions for ${group.name}`}
+                              className="grid size-5 shrink-0 place-items-center rounded text-fg-muted opacity-0 transition-opacity hover:bg-surface-2 hover:text-foreground focus-visible:opacity-100 group-hover/row:opacity-100 data-[state=open]:opacity-100"
+                            >
+                              <MoreHorizontal className="size-3.5" aria-hidden="true" />
+                            </button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="start" className="w-44">
+                            {admin || group.canCreateTask ? (
+                              <DropdownMenuItem onSelect={() => startCreate(group.id)}>
+                                <Plus className="size-3.5" aria-hidden="true" />
+                                New task
+                              </DropdownMenuItem>
+                            ) : null}
+                            {admin ? (
+                              <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  onSelect={() =>
+                                    void renameFolder({ id: group.id as number, name: group.name })
+                                  }
+                                >
+                                  <Pencil className="size-3.5" aria-hidden="true" />
+                                  Rename
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onSelect={() =>
+                                    setFolderAccess({ id: group.id as number, name: group.name })
+                                  }
+                                >
+                                  <KeyRound className="size-3.5" aria-hidden="true" />
+                                  Access
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  variant="destructive"
+                                  onSelect={() =>
+                                    void removeFolder({ id: group.id as number, name: group.name })
+                                  }
+                                >
+                                  <Trash2 className="size-3.5" aria-hidden="true" />
+                                  Delete folder
+                                </DropdownMenuItem>
+                              </>
+                            ) : null}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       ) : null}
                     </div>
                     {open ? (
@@ -618,15 +909,22 @@ export function TaskWorkspace({
                                 onDragEnd={onTaskDragEnd}
                                 onClick={(event) => {
                                   if (task.id === numericTaskId) event.preventDefault();
+                                  if (isMobile) setMobileExplorerOpen(false);
                                 }}
                                 className={cn(
-                                  "flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs outline-none transition-colors",
+                                  "relative flex items-center gap-1.5 rounded-md py-1 pl-2 pr-1.5 text-xs outline-none transition-colors",
                                   canDragTask(task) && "cursor-grab active:cursor-grabbing",
                                   task.id === numericTaskId
                                     ? "bg-primary/10 font-medium text-foreground"
                                     : "text-fg-secondary hover:bg-surface-2/70 hover:text-foreground",
                                 )}
                               >
+                                {task.id === numericTaskId ? (
+                                  <span
+                                    aria-hidden="true"
+                                    className="absolute left-0 top-1/2 h-3.5 w-0.5 -translate-y-1/2 rounded-full bg-primary"
+                                  />
+                                ) : null}
                                 <span
                                   aria-hidden="true"
                                   className={cn(
@@ -655,7 +953,35 @@ export function TaskWorkspace({
         </aside>
       )}
 
-      <section className="min-w-0 flex-1">
+      {!explorerCollapsed && !isMobile ? (
+        <div
+          role="separator"
+          aria-label="Resize explorer"
+          aria-orientation="vertical"
+          aria-valuemin={EXPLORER_MIN_WIDTH}
+          aria-valuemax={explorerMaxWidth()}
+          aria-valuenow={explorerWidth}
+          tabIndex={0}
+          onPointerDown={startExplorerResize}
+          onDoubleClick={resetExplorerWidth}
+          onKeyDown={resizeExplorerWithKeyboard}
+          className={cn(
+            "group relative z-20 -mx-0.5 w-1 shrink-0 cursor-col-resize touch-none select-none outline-none focus-visible:bg-primary/20",
+            resizingExplorer && "bg-primary/20",
+          )}
+        >
+          <span
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border transition-colors group-hover:bg-primary/60",
+              resizingExplorer && "bg-primary/70",
+            )}
+          />
+        </div>
+      ) : null}
+
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-14 md:px-6 md:py-5">
         {numericTaskId === null ? (
           selectedFolderId === null ? (
             <OverviewPane
@@ -783,7 +1109,7 @@ export function TaskWorkspace({
             {designMounted && canDesign ? (
               <div
                 className={cn(
-                  "h-[calc(100vh-17rem)] min-h-[560px]",
+                  "h-[calc(100dvh-14.5rem)] min-h-[520px]",
                   effectiveTab !== "design" && "hidden",
                 )}
               >
@@ -817,7 +1143,19 @@ export function TaskWorkspace({
         ) : (
           <EmptyHint title="Task not found" hint="Pick another task in the explorer." />
         )}
+        </div>
       </section>
+
+      {folderAccess ? (
+        <TaskAccessDialog
+          folderId={folderAccess.id}
+          open
+          onOpenChange={(open) => {
+            if (!open) setFolderAccess(null);
+          }}
+          onSaved={() => void load()}
+        />
+      ) : null}
 
       <Dialog open={createOpen} onOpenChange={(open) => (!creating ? setCreateOpen(open) : null)}>
         <DialogContent>
