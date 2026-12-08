@@ -181,6 +181,17 @@ function valueControl(
           onChange={(event) => onChange(event.target.value === "" ? undefined : event.target.value)}
         />
       );
+    case "select":
+      return (
+        <Select
+          allowClear
+          style={{ width: "100%" }}
+          placeholder={placeholder}
+          value={typeof value === "string" ? value : undefined}
+          options={(field.options ?? []).map((option) => ({ value: option, label: option }))}
+          onChange={(next: string | undefined) => onChange(next || undefined)}
+        />
+      );
     case "number":
       return (
         <InputNumber
