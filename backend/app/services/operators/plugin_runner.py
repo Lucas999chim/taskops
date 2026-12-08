@@ -39,9 +39,11 @@ from app.services.operators.python import run_python
 from app.services.operators.python_script import (
     BranchOutputError,
     branch_output_from_log,
+    injected_env,
     with_context_env,
 )
 from app.services.operators.types import OperatorOutcome
+from app.services.python_sdk.broker import taskops_sdk_root
 from app.services.workdirs import OUTSIDE_WORKDIR, OutsideWorkdir, attempt_dir
 
 MANIFEST_SENTINEL = "__TASKOPS_MANIFEST__"
@@ -55,9 +57,13 @@ import importlib.util, json, os, sys
 
 path = sys.argv[1]
 root = sys.argv[2]
+sdk = sys.argv[3]
 package = os.environ.get("TASKOPS_PLUGIN_PACKAGE", "")
 sys.path.insert(0, root)
 sys.path.insert(0, os.path.dirname(path))
+# No broker is opened for a manifest probe, but the SDK itself is importable
+# so a plugin author can keep ``from taskops import ...`` at module top level.
+sys.path.insert(0, sdk)
 if package:
     spec = importlib.util.spec_from_file_location(
         package, path, submodule_search_locations=[os.path.dirname(path)]
@@ -165,7 +171,15 @@ def read_manifest(path: Path, root: Path, package: str | None) -> object:
     env = kept_env({"TASKOPS_PLUGIN_PACKAGE": package or ""})
     try:
         process = subprocess.Popen(
-            [sys.executable, "-I", "-c", _PROBE, str(path), str(root)],
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                _PROBE,
+                str(path),
+                str(root),
+                taskops_sdk_root(),
+            ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -341,7 +355,16 @@ def execute(spec: PluginSpec, ctx: AttemptCtx) -> OperatorOutcome:
         )
         return OperatorOutcome("failed", "plugin parameters are not JSON", retryable=False)
     keep = ctx.config.get("keep_working_directory") is True
+    # Same injected environment the ``python`` operator gives its child:
+    # direct-parent XCom JSON and the direct downstream ids. Without this,
+    # ``taskops.get_xcom`` silently returns its default inside a plugin.
+    injected = injected_env(
+        parents=ctx.parents,
+        typed=ctx.typed,
+        downstream=ctx.downstream,
+    )
     extra_env = {
+        **injected,
         "TASKOPS_PLUGIN_FILE": str(path),
         "TASKOPS_PLUGIN_ROOT": str(spec.root),
         "TASKOPS_PLUGIN_PACKAGE": spec.package or "",

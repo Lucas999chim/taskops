@@ -427,6 +427,97 @@ def test_deleted_plugin_keeps_reads_working_and_fails_execution_clearly(client, 
     assert "operator plugin 'gone_plugin' not found" in log
 
 
+def test_top_level_taskops_import_is_usable_during_manifest_scan(client, plugins):
+    _write(
+        plugins,
+        "top_import.py",
+        "from taskops import get_connection, get_context, get_xcom, push_xcom\n"
+        "\n"
+        'MANIFEST = {"id": "top_import", "label": "Top Import"}\n'
+        "\n"
+        "\n"
+        "def run(params, ctx):\n"
+        '    push_xcom(ok="yes")\n',
+    )
+
+    catalog = _catalog(client)
+    plugin = _operator(catalog, "top_import")
+    assert plugin is not None
+    assert catalog["errors"] == []
+
+    dag_id = _dag(
+        client,
+        "plugin-top-import",
+        [
+            {
+                "id": "run",
+                "display_name": "run",
+                "operator": "top_import",
+                "config": {},
+            }
+        ],
+    )
+    run = _trigger(client, dag_id)
+    assert poll_once() == run["id"]
+    assert client.get(f"/runs/{run['id']}").json()["status"] == "success"
+
+
+def test_plugin_receives_parent_xcom_and_downstream_ids(client, plugins):
+    _write(
+        plugins,
+        "xcom_reader.py",
+        'MANIFEST = {"id": "xcom_reader", "label": "XCom Reader"}\n'
+        "\n"
+        "\n"
+        "def run(params, ctx):\n"
+        "    import json, os\n"
+        "    from taskops import get_xcom\n"
+        "    value = get_xcom('seed', 'v')\n"
+        "    downstream = os.environ.get('TASKOPS_DOWNSTREAM_IDS')\n"
+        "    print('XCOM_READ ' + json.dumps({'value': value, 'downstream': downstream}))\n"
+        "    if value != '41':\n"
+        "        raise SystemExit('xcom missing')\n",
+    )
+    created = client.post("/dags", json={"name": "plugin-xcom"})
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+    definition = {
+        "nodes": [
+            {"id": "start", "display_name": "start", "operator": "start", "config": {}},
+            {
+                "id": "seed",
+                "display_name": "seed",
+                "operator": "bash",
+                "config": {"command": """echo 'XCOM {"v": "41"}'"""},
+                "pass_output_to_downstream": True,
+            },
+            {
+                "id": "read",
+                "display_name": "read",
+                "operator": "xcom_reader",
+                "config": {},
+            },
+        ],
+        "edges": [
+            {"source": "start", "target": "seed"},
+            {"source": "seed", "target": "read"},
+        ],
+    }
+    published = client.post(f"/dags/{dag_id}/versions", json={"definition": definition})
+    assert published.status_code == 201, published.text
+
+    run = _trigger(client, dag_id)
+    assert poll_once() == run["id"]
+    body = client.get(f"/runs/{run['id']}").json()
+    assert body["status"] == "success", body
+    by_node = {row["node_id"]: row for row in body["attempts"]}
+    log = client.get(
+        f"/runs/{run['id']}/attempts/{by_node['read']['id']}/log"
+    ).json()["content"]
+    assert '"value": "41"' in log
+    assert '"downstream": "[]"' in log
+
+
 def test_catalog_is_open_to_users_but_admin_plugins_is_admin_only(client, plugins):
     from tests.rbac_helpers import create_local_user, login
 
