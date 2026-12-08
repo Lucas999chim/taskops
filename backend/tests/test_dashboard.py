@@ -148,7 +148,9 @@ def test_admin_summary_aggregates_kpis_and_task_health(client):
     assert payload["failure_alert"]["failed_nodes"] == 1
 
     tasks = {row["name"]: row for row in payload["tasks"]}
-    assert set(tasks) == {"alpha", "beta"}
+    # The seeded built-in examples are visible tasks with zero runs; the two
+    # user tasks below still carry every aggregated number.
+    assert {"alpha", "beta"} <= set(tasks)
     assert tasks["alpha"]["runs_in_range"] == 2
     assert tasks["alpha"]["failed_in_range"] == 1
     assert tasks["alpha"]["success_rate"] == 50.0

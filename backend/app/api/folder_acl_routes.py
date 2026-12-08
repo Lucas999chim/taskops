@@ -34,6 +34,7 @@ from app.services.access import (
     task_permissions_many,
 )
 from app.services.audit_log import append_audit
+from app.services.system_settings import show_builtin_examples
 
 router = APIRouter()
 
@@ -108,15 +109,16 @@ def list_folders(request: Request, session: Session = Depends(get_db)) -> list[d
     if is_service_account(actor):
         raise HTTPException(status_code=403, detail="forbidden")
     ensure_system_roles(session)
-    folders = session.scalars(
-        select(TaskFolder).order_by(TaskFolder.name.asc())
-    ).all()
+    examples_visible = show_builtin_examples(session)
+    folder_query = select(TaskFolder).order_by(TaskFolder.name.asc())
+    if not examples_visible:
+        folder_query = folder_query.where(TaskFolder.is_example.is_(False))
+    folders = session.scalars(folder_query).all()
     if is_global_admin(actor):
-        counts = dict(
-            session.execute(
-                select(Dag.folder_id, func.count(Dag.id)).group_by(Dag.folder_id)
-            ).all()
-        )
+        count_query = select(Dag.folder_id, func.count(Dag.id)).group_by(Dag.folder_id)
+        if not examples_visible:
+            count_query = count_query.where(Dag.is_example.is_(False))
+        counts = dict(session.execute(count_query).all())
         session.commit()
         return [
             {
@@ -132,9 +134,10 @@ def list_folders(request: Request, session: Session = Depends(get_db)) -> list[d
     # Rule: a non-admin sees a folder only when it holds an effective folder
     # ACL there, or when at least one task inside is visible. task_count counts
     # only tasks this actor may view, so hidden task names/counts never leak.
-    dags = session.scalars(
-        select(Dag).where(Dag.folder_id.is_not(None)).order_by(Dag.id.asc())
-    ).all()
+    dag_query = select(Dag).where(Dag.folder_id.is_not(None)).order_by(Dag.id.asc())
+    if not examples_visible:
+        dag_query = dag_query.where(Dag.is_example.is_(False))
+    dags = session.scalars(dag_query).all()
     by_folder: dict[int, list[Dag]] = {}
     for dag in dags:
         if dag.folder_id is not None:

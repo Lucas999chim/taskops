@@ -68,6 +68,15 @@ class TaskFolder(Base, TimestampMixin):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    # The seeded "Examples" folder. Hidden with its tasks when the admin
+    # switch is off; the row and its ACLs are kept.
+    is_example: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="0",
+        index=True,
+    )
 
 
 class RbacRole(Base, TimestampMixin):

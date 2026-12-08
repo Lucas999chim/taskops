@@ -399,6 +399,8 @@ def context_env(
     node_id: str,
     mode: str,
     workdir: str,
+    attempt: int = 1,
+    retry_index: int = 0,
 ) -> str:
     """JSON attempt identity the ``taskops`` SDK returns from ``get_context``."""
     payload = taskops_context(
@@ -408,6 +410,8 @@ def context_env(
         node_id=node_id,
         mode=mode,
         workdir=workdir,
+        attempt=attempt,
+        retry_index=retry_index,
     )
     return json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
 
