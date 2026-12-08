@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import time
+from datetime import datetime
 
 import pytest
 from sqlalchemy import select
@@ -576,3 +577,103 @@ def test_catalog_is_open_to_users_but_admin_plugins_is_admin_only(client, plugin
     assert client.get("/operators/catalog", headers=headers).status_code == 200
     assert client.get("/admin/plugins", headers=headers).status_code == 403
     assert client.post("/admin/plugins/reload", headers=headers).status_code == 403
+
+
+def test_package_plugin_mtime_uses_the_newest_module(client, plugins):
+    init = _write(
+        plugins,
+        "pkg/__init__.py",
+        'MANIFEST = {"id": "pkg_plugin", "label": "Package"}\n'
+        "def run(params, ctx):\n    pass\n",
+    )
+    helper = _write(plugins, "pkg/helper.py", "VALUE = 1\n")
+    os.utime(init, (1_600_000_000, 1_600_000_000))
+    os.utime(helper, (1_700_000_000, 1_700_000_000))
+
+    body = client.get("/admin/plugins").json()
+    row = next(item for item in body["loaded"] if item["id"] == "pkg_plugin")
+    assert row["file"] == "pkg/__init__.py"
+    assert row["path"] == str(init.resolve())
+    assert datetime.fromisoformat(row["modified_at"]).timestamp() == pytest.approx(
+        1_700_000_000, abs=1
+    )
+
+
+def test_editing_an_underscore_helper_forces_a_rescan(client, plugins):
+    _write(plugins, "_shared/__init__.py", "")
+    helper = _write(plugins, "_shared/helper.py", 'VALUE = "one"\n')
+    _write(
+        plugins,
+        "uses_helper.py",
+        "from _shared.helper import VALUE\n"
+        'MANIFEST = {"id": "uses_helper", "label": VALUE}\n'
+        "def run(params, ctx):\n    pass\n",
+    )
+    assert _operator(_catalog(client), "uses_helper")["label"] == "one"
+
+    helper.write_text('VALUE = "two"\n', encoding="utf-8")
+    stamp = time.time_ns() + 10_000_000_000
+    os.utime(helper, ns=(stamp, stamp))
+
+    assert _operator(_catalog(client), "uses_helper")["label"] == "two"
+
+
+def test_plugin_dry_run_checks_that_a_connection_exists(client, plugins, pg_target):
+    _write(
+        plugins,
+        "needs_source.py",
+        'MANIFEST = {\n'
+        '    "id": "needs_source",\n'
+        '    "label": "Needs Source",\n'
+        '    "params": [\n'
+        '        {"name": "source", "type": "connection", "connection_kind": "data_source", "required": True},\n'
+        "    ],\n"
+        "}\n"
+        "def run(params, ctx):\n    pass\n",
+    )
+    _write(
+        plugins,
+        "optional_source.py",
+        'MANIFEST = {\n'
+        '    "id": "optional_source",\n'
+        '    "label": "Optional Source",\n'
+        '    "params": [\n'
+        '        {"name": "source", "type": "connection", "connection_kind": "data_source"},\n'
+        "    ],\n"
+        "}\n"
+        "def run(params, ctx):\n    pass\n",
+    )
+    created = client.post("/dags", json={"name": "plugin-dry-run"})
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+
+    def dry(operator: str, config: dict) -> tuple[dict, str]:
+        definition = {
+            "nodes": [
+                {
+                    "id": "work",
+                    "display_name": "work",
+                    "operator": operator,
+                    "config": config,
+                }
+            ],
+            "edges": [],
+        }
+        queued = client.post(f"/dags/{dag_id}/dry-run", json={"definition": definition})
+        assert queued.status_code == 201, queued.text
+        run_id = queued.json()["id"]
+        body = client.get(f"/runs/{run_id}").json()
+        attempts = [row for row in body["attempts"] if row["node_id"] == "work"]
+        log = client.get(f"/runs/{run_id}/attempts/{attempts[0]['id']}/log").json()["content"]
+        return body, log
+
+    body, log = dry("needs_source", {"source": "ghost"})
+    assert body["status"] == "failed"
+    assert "needs_source: source data source not found" in log
+
+    _source(client, pg_target, "warehouse")
+    body, log = dry("needs_source", {"source": "warehouse"})
+    assert body["status"] == "success", log
+
+    body, log = dry("optional_source", {})
+    assert body["status"] == "success", log

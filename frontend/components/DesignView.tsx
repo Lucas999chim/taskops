@@ -42,7 +42,7 @@ import {
 } from "@/lib/dagFlow";
 import { autoLayout } from "@/lib/autoLayout";
 import { buildPlaceholderCatalog } from "@/lib/placeholderCatalog";
-import { knownOperatorIds, useOperatorCatalog } from "@/lib/operatorCatalog";
+import { useOperatorCatalog } from "@/lib/operatorCatalog";
 import { ScheduleSettings } from "@/components/ScheduleSettings";
 
 
@@ -135,10 +135,8 @@ export function DesignView({
   const { runWithInputs, modal: inputsModal } = useRunInputsModal();
   const connections = useConnectionLists(Boolean(me?.can_read_connections));
   const operatorCatalog = useOperatorCatalog(Boolean(me));
-  const knownOperators =
-    operatorCatalog.status === "ready"
-      ? knownOperatorIds(operatorCatalog.entries)
-      : null;
+  const catalogEntries =
+    operatorCatalog.status === "ready" ? operatorCatalog.entries : null;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
@@ -997,7 +995,7 @@ export function DesignView({
   if (ready && !allowed) return <Forbidden />;
 
   return (
-    <OperatorCatalogProvider known={knownOperators}>
+    <OperatorCatalogProvider entries={catalogEntries}>
     <div
       data-embedded={embedded ? "true" : undefined}
       style={{

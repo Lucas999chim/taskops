@@ -67,6 +67,7 @@ class LoadedPlugin:
     params: tuple[ParamSpec, ...]
     path: Path
     file: str
+    package: str | None
 
 
 def _plugins_dir() -> Path | None:
@@ -82,7 +83,11 @@ def _fingerprint(directory: Path | None) -> object:
             return (str(directory), "missing")
         parts: list[object] = [("__dir__", directory.stat().st_mtime_ns)]
         for child in sorted(directory.iterdir(), key=lambda item: item.name):
-            if child.name.startswith("_") or child.name.startswith("."):
+            # A leading underscore marks a helper (``_shared``), not a plugin,
+            # but edits under it still change what a plugin imports. Its mtime
+            # must therefore take part in the directory fingerprint. Only
+            # dot-entries are skipped.
+            if child.name.startswith("."):
                 continue
             try:
                 info = child.stat()
@@ -334,6 +339,7 @@ def _build_plugin(
         params=params,
         path=path,
         file=file_label,
+        package=package,
     )
 
 
@@ -439,7 +445,7 @@ def _plugin_payload(plugin: LoadedPlugin) -> dict[str, object]:
         "kind": manifest["kind"],
         "file": plugin.file,
         "path": str(plugin.path),
-        "modified_at": _modified_at(plugin.path),
+        "modified_at": _modified_at(plugin),
         "params": [param.as_dict() for param in plugin.params],
     }
 
@@ -454,11 +460,34 @@ def _directory_status(directory: str | None) -> str:
         return "missing"
 
 
-def _modified_at(path: Path) -> str | None:
-    try:
-        return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).isoformat()
-    except OSError:
+def _modified_at(plugin: LoadedPlugin) -> str | None:
+    """Newest ``.py`` mtime that belongs to one plugin.
+
+    A package plugin's entry point is ``__init__.py``, but its behaviour also
+    lives in sibling modules. The admin page should show when the whole
+    package last changed, so scan every module in the package directory.
+    """
+    paths = [plugin.path]
+    if plugin.package is not None:
+        try:
+            paths = [
+                item
+                for item in plugin.path.parent.rglob("*.py")
+                if "__pycache__" not in item.parts
+            ]
+        except OSError:
+            paths = [plugin.path]
+    newest: float | None = None
+    for path in paths:
+        try:
+            modified = path.stat().st_mtime
+        except OSError:
+            continue
+        if newest is None or modified > newest:
+            newest = modified
+    if newest is None:
         return None
+    return datetime.fromtimestamp(newest, tz=timezone.utc).isoformat()
 
 
 def _safe_error(exc: BaseException) -> str:
