@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import socket
 import threading
 import time
 from pathlib import Path
@@ -579,6 +580,84 @@ def test_put_file_rejects_a_swapped_symlink(client, tmp_path):
                 )
         finally:
             broker.close()
+
+
+class _HangingHttpServer:
+    """Accept a TCP connection and never write response headers."""
+
+    def __init__(self) -> None:
+        self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._socket.bind(("127.0.0.1", 0))
+        self._socket.listen(1)
+        self.port = int(self._socket.getsockname()[1])
+        self.accepted = threading.Event()
+        self._stop = threading.Event()
+        self._connection: socket.socket | None = None
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        try:
+            connection, _address = self._socket.accept()
+        except OSError:
+            return
+        self._connection = connection
+        self.accepted.set()
+        self._stop.wait(30)
+
+    def close(self) -> None:
+        self._stop.set()
+        if self._connection is not None:
+            try:
+                self._connection.close()
+            except OSError:
+                pass
+        try:
+            self._socket.close()
+        except OSError:
+            pass
+        self._thread.join(timeout=2)
+
+
+def test_broker_close_aborts_http_waiting_for_headers(client, tmp_path):
+    server = _HangingHttpServer()
+    try:
+        created = client.post(
+            "/http-connections",
+            json={
+                "name": "hang",
+                "base_url": f"http://127.0.0.1:{server.port}/api",
+                "password": "s3cret-http-pass",
+            },
+        )
+        assert created.status_code == 201, created.text
+        broker = ConnectionBroker(log_path=tmp_path / "attempt.log", workdir=tmp_path)
+        broker.start()
+        token, _descriptor = broker._resolve("hang", "http_connection")
+        errors: list[BaseException] = []
+
+        def call() -> None:
+            try:
+                broker._op_http_request({"token": token, "method": "GET", "path": "hang"})
+            except BaseException as exc:
+                errors.append(exc)
+
+        worker = threading.Thread(target=call, name="http-hang-test")
+        worker.start()
+        assert server.accepted.wait(5), "HTTP client never connected"
+
+        started = time.monotonic()
+        broker.close()
+        elapsed = time.monotonic() - started
+        worker.join(timeout=3)
+
+        assert elapsed < 3
+        assert worker.is_alive() is False
+        assert broker._thread is not None and broker._thread.is_alive() is False
+        assert errors and isinstance(errors[0], BrokerOperationError)
+    finally:
+        server.close()
 
 
 def test_python_branch_can_use_the_sdk(client):
