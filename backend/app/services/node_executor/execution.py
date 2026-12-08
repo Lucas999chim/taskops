@@ -19,7 +19,7 @@ from app.models.attempt import Attempt
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
-from app.services.connection_gate import GATE_POLL_SECONDS, Busy, RunGate, target_for
+from app.services.connection_gate import GATE_POLL_SECONDS, Busy, RunGate, targets_for
 from app.services.graph import node_map
 from app.services.heartbeat import current_worker_id
 from app.services.lifecycle import as_status
@@ -70,25 +70,26 @@ def _execute_claimed_node(attempt_id: int, worker_id: str | None = None) -> str:
     # Node mode is per-attempt: several executable nodes of one run may hold a
     # seat at the same time. Passing attempt_id keeps sweep/close scoped to this
     # node and never deletes a sibling's held seat.
-    target = target_for(context.node, dry_run=False)
+    targets = targets_for(context.node, dry_run=False)
     timeout = effective_timeout(
         context.node.get("config") if isinstance(context.node.get("config"), dict) else {}
     )
     # The deadline starts at claim, so time spent waiting for a connection seat
     # counts against an opted-in timeout (ADR §2.6).
     deadline = None if timeout is None else time.monotonic() + timeout
-    if target is not None:
+    if targets:
         gate = RunGate(context.run_id, identity, attempt_id=attempt_id)
         noted = False
         while True:
-            seat = gate.try_take(attempt_id, target)
+            seat = gate.try_take(attempt_id, targets)
             if not isinstance(seat, Busy):
                 break
             if not noted:
                 noted = True
+                blocked = seat.target or targets[0]
                 append_log(
                     context.log_path,
-                    connection_waiting_line(target.name, seat.in_use, seat.limit),
+                    connection_waiting_line(blocked.name, seat.in_use, seat.limit),
                     level="INFO",
                 )
             if deadline is not None and time.monotonic() >= deadline:

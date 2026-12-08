@@ -140,7 +140,7 @@ def test_unknown_operator_fails_without_opening_sql(client, tmp_path):
     log = client.get(f"/runs/{run_id}/attempts/{by_node['wait']['id']}/log").json()["content"]
     messages = [log_message(line) for line in log.splitlines()]
     assert "started not_sql" in messages
-    assert "not_sql failed: operator is not executed in this slice" in messages
+    assert "not_sql failed: operator plugin 'not_sql' not found" in messages
     assert "started sql_execute" not in messages
     assert "s3cret-db-pass" not in log
 

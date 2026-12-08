@@ -17,7 +17,7 @@ from app.models.run import Run
 from app.services.graph import (
     BRANCH_OPERATOR,
     CONTROL_OPERATORS,
-    PYTHON_BRANCH_OPERATOR,
+    is_branch_operator,
     operator_map,
 )
 from app.services.node_runs import ready_attempt_ids
@@ -134,9 +134,7 @@ def _decisions_from(
             if attempt.selected_edge in {"true", "false"}:
                 decisions[node_id] = attempt.selected_edge
             continue
-        if operator == PYTHON_BRANCH_OPERATOR and isinstance(
-            attempt.selected_nodes, list
-        ):
+        if is_branch_operator(operator) and isinstance(attempt.selected_nodes, list):
             decisions[node_id] = [
                 item for item in attempt.selected_nodes if isinstance(item, str)
             ]

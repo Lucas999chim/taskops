@@ -44,7 +44,13 @@ from app.services.audit_log import EXECUTE, append_audit
 from app.services.cancel_watch import CancelWatch
 from app.services.heartbeat import Heartbeat, record_heartbeat
 from app.services.cascade import TraversalError, plan_clear_nodes
-from app.services.connection_gate import GATE_POLL_SECONDS, Busy, RunGate, Seat, target_for
+from app.services.connection_gate import (
+    GATE_POLL_SECONDS,
+    Busy,
+    RunGate,
+    Seat,
+    targets_for,
+)
 from app.services.dry_run import check_node, graph_reason
 from app.services.graph import (
     START_OPERATOR,
@@ -362,20 +368,26 @@ def _pick(
             continue
         if evaluate(rule, statuses) != "run":
             continue
-        target = target_for(nodes[item.node_id], dry_run=dry_run)
-        if target is None:
+        targets = targets_for(nodes[item.node_id], dry_run=dry_run)
+        if not targets:
             return item
         log_path = attempt_log_file(dag_id, run_id, item.id)
-        match gate.try_take(item.id, target):
-            case Seat(in_use=in_use, limit=limit):
-                append_log(log_path, connection_seat_line(target.name, in_use, limit), level="INFO")
+        match gate.try_take(item.id, targets):
+            case Seat(in_use=in_use, limit=limit, target=held):
+                first = held or targets[0]
+                append_log(
+                    log_path,
+                    connection_seat_line(first.name, in_use, limit),
+                    level="INFO",
+                )
                 return item
-            case Busy(in_use=in_use, limit=limit):
+            case Busy(in_use=in_use, limit=limit, target=busy):
+                blocked = busy or targets[0]
                 if item.id not in scan.noted:
                     scan.noted.add(item.id)
                     append_log(
                         log_path,
-                        connection_waiting_line(target.name, in_use, limit),
+                        connection_waiting_line(blocked.name, in_use, limit),
                         level="INFO",
                     )
             case _ as unreachable:
