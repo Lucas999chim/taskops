@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 
 from app.config import get_settings
+from app.database import get_session_factory
+from app.models.system_setting import SystemSetting
 from app.services.builtin_examples import EXAMPLES, seed_builtin_examples
 from app.services.operators.registry import registry
 from app.worker import poll_once
@@ -104,6 +106,10 @@ def test_seed_creates_the_folder_and_eight_published_examples(client):
     folders = {row["name"]: row for row in client.get("/folders").json()}
     assert "Examples" in folders
     assert folders["Examples"]["task_count"] == 8
+
+    with get_session_factory()() as session:
+        setting = session.get(SystemSetting, "show_builtin_examples")
+        assert setting is not None and setting.value is True
 
     tasks = _example_tasks(client)
     assert set(tasks) == {spec.name for spec in EXAMPLES}
