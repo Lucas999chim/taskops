@@ -70,6 +70,8 @@ def taskops_context(
     node_id: str,
     mode: str,
     workdir: str,
+    attempt: int = 1,
+    retry_index: int = 0,
 ) -> dict[str, object]:
     return {
         "run_id": run_id,
@@ -78,6 +80,8 @@ def taskops_context(
         "node_id": node_id,
         "mode": mode,
         "workdir": workdir,
+        "attempt": attempt,
+        "retry_index": retry_index,
     }
 
 

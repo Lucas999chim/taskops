@@ -80,6 +80,10 @@ class AttemptCtx:
     # edge labels used by the comparison ``branch``; python_branch selects
     # these ids instead.
     downstream: tuple[str, ...] = ()
+    # Node retry history. ``attempt`` is 1 for the first try, 2 after one
+    # retry. ``attempt_number`` stays the Clear generation (unchanged here).
+    attempt: int = 1
+    retry_index: int = 0
 
 
 @dataclass(frozen=True)

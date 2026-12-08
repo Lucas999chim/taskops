@@ -7,7 +7,8 @@ import os
 
 
 def get_context() -> dict[str, object]:
-    """Return ``run_id``, ``dag_id``, ``attempt_id``, ``node_id``, ``mode``, ``workdir``.
+    """Return ``run_id``, ``dag_id``, ``attempt_id``, ``node_id``, ``mode``,
+    ``workdir``, ``attempt``, and ``retry_index``.
 
     Outside a TaskOps node the identity fields are ``None`` and ``workdir`` is
     the current directory, which keeps local unit tests simple.
@@ -28,4 +29,8 @@ def get_context() -> dict[str, object]:
         "node_id": parsed.get("node_id"),
         "mode": parsed.get("mode"),
         "workdir": parsed.get("workdir") or os.getcwd(),
+        # 1 on the first try, 2 after one automatic retry. Outside a node the
+        # fields are None, like every other identity field.
+        "attempt": parsed.get("attempt"),
+        "retry_index": parsed.get("retry_index"),
     }
