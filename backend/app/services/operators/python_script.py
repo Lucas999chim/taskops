@@ -253,7 +253,9 @@ def run_file(
     except OperatorIdentityError as exc:
         append_log(log_path, failed_message(operator, str(exc)), level="ERROR")
         return OperatorOutcome("failed", str(exc), retryable=False)
-    broker = ConnectionBroker(log_path=log_path, workdir=cwd, run_dir=run_dir)
+    broker = ConnectionBroker(
+        log_path=log_path, workdir=cwd, run_dir=run_dir, cancel=cancel
+    )
     broker.start()
     try:
         with logged_stdout(log_path, masker=broker.masker) as handle:

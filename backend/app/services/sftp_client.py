@@ -11,12 +11,13 @@ import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import TypeVar
+from typing import BinaryIO, TypeVar
 
 import paramiko
 
 from app.services.connection_extra import SshOptions
 from app.services.operators.process_group import kept_env, operator_new_session
+from app.services.safe_local import atomic_write, open_read
 from app.services.sftp_session import RemoteEntry, SftpError
 
 _CHUNK = 32 * 1024
@@ -67,21 +68,28 @@ class HostSftp:
         self._closed = False
 
     def put(self, local: Path, remote: str) -> int:
+        with open_read(local.parent, local) as source:
+            return self._put_stream(source, remote)
+
+    def put_fo(self, source: BinaryIO, remote: str) -> int:
+        """Upload an already-open file. The broker opens it with ``O_NOFOLLOW``."""
+        return self._put_stream(source, remote)
+
+    def _put_stream(self, source: BinaryIO, remote: str) -> int:
         partial = remote + ".partial"
         remote_file: paramiko.SFTPFile | None = None
         try:
             if self._is_dir(remote):
                 raise SftpError("not a directory")
             written = 0
-            with local.open("rb") as source:
-                opened = self._call(lambda: self._sftp.file(partial, "wb"))
-                remote_file = opened
-                while True:
-                    chunk = source.read(_CHUNK)
-                    if not chunk:
-                        break
-                    self._call(lambda data=chunk: opened.write(data))
-                    written += len(chunk)
+            opened = self._call(lambda: self._sftp.file(partial, "wb"))
+            remote_file = opened
+            while True:
+                chunk = source.read(_CHUNK)
+                if not chunk:
+                    break
+                self._call(lambda data=chunk: opened.write(data))
+                written += len(chunk)
             self._quiet(None if remote_file is None else remote_file.close)
             remote_file = None
             self._commit_rename(partial, remote)
@@ -93,29 +101,34 @@ class HostSftp:
             raise
 
     def get(self, remote: str, local: Path) -> int:
-        partial = local.with_name(local.name + ".partial")
+        writer = atomic_write(local.parent, local)
+        try:
+            size = self.get_fo(remote, writer.file)
+            writer.commit()
+            return size
+        except BaseException:
+            writer.abort()
+            raise
+
+    def get_fo(self, remote: str, sink: BinaryIO) -> int:
+        """Download into an already-open safe file. No local path is opened."""
         remote_file: paramiko.SFTPFile | None = None
+        written = 0
         try:
             opened = self._call(lambda: self._sftp.file(remote, "rb"))
             remote_file = opened
-            with partial.open("wb") as sink:
-                while True:
-                    chunk = self._call(lambda: opened.read(_CHUNK))
-                    if not chunk:
-                        break
-                    sink.write(chunk)
-                sink.flush()
-                os.fsync(sink.fileno())
-            size = partial.stat().st_size
-            self._quiet(remote_file.close)
-            remote_file = None
-            os.replace(partial, local)
-            return size
+            while True:
+                chunk = self._call(lambda: opened.read(_CHUNK))
+                if not chunk:
+                    break
+                sink.write(chunk)
+                written += len(chunk)
+            return written
         except Exception:
             self._allow_cleanup()
-            self._quiet(None if remote_file is None else remote_file.close)
-            _discard(partial)
             raise
+        finally:
+            self._quiet(None if remote_file is None else remote_file.close)
 
     def list_dir(self, remote_dir: str) -> tuple[RemoteEntry, ...]:
         attr = self._call(lambda: self._sftp.stat(remote_dir))

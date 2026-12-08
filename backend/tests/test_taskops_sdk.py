@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -12,8 +14,13 @@ import pytest
 from app.database import get_session_factory
 from app.config import get_settings
 from app.services.connection_kinds import CONNECTION_KINDS, KIND_ALIASES
-from app.services.logs import LogMasker, logged_stdout
-from app.services.python_sdk.broker import ConnectionBroker
+from app.services.logs import LogMasker, logged_stdout, redact, using_masker
+from app.services.python_sdk.broker import (
+    ConnectionBroker,
+    ConnectionOperationError as BrokerOperationError,
+    LocalPathError,
+)
+from app.services.safe_local import UnsafeLocalPath, open_read
 from app.worker import poll_once
 
 pytest.importorskip("taskops")
@@ -25,7 +32,7 @@ from taskops.testing import mock_connections
 from tests.test_http_operator import _connection as http_connection
 from tests.test_http_operator import _origin, _server, _stop
 from tests.test_smtp_connections import SmtpSink
-from tests.test_ssh_python import _Sshd
+from tests.test_ssh_python import _Sshd, _alive
 
 
 @pytest.fixture(autouse=True)
@@ -223,15 +230,65 @@ def test_broker_rejects_local_paths_outside_the_attempt_work_directory(tmp_path)
 
     broker = ConnectionBroker(log_path=tmp_path / "attempt.log", workdir=tmp_path / "work")
     try:
+        (tmp_path / "work").mkdir()
         assert broker._local_path("relative.txt") == (tmp_path / "work" / "relative.txt")
         with pytest.raises(LocalPathError):
             broker._local_path("/etc/passwd")
         with pytest.raises(LocalPathError):
             broker._local_path("../escape.txt")
-        (tmp_path / "work").mkdir()
         (tmp_path / "work" / "link").symlink_to(tmp_path)
+        # Lexical checks cannot see a symlink; the secure open must.
         with pytest.raises(LocalPathError):
-            broker._local_path("link/escape.txt")
+            broker._open_read("link/escape.txt")
+
+        outside = tmp_path / "outside.txt"
+        outside.write_text("keep", encoding="utf-8")
+        (tmp_path / "work" / "payload.txt").symlink_to(outside)
+        with pytest.raises(LocalPathError):
+            broker._open_read("payload.txt")
+        with pytest.raises(LocalPathError):
+            broker._attachments(["payload.txt"])
+    finally:
+        broker.close()
+
+
+def test_atomic_write_ignores_a_planted_partial_symlink(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside", encoding="utf-8")
+    (work / "down.txt.partial").symlink_to(outside)
+    broker = ConnectionBroker(log_path=tmp_path / "attempt.log", workdir=work)
+    try:
+        writer = broker._atomic_write("down.txt")
+        writer.file.write(b"safe-content")
+        writer.commit()
+        assert outside.read_text(encoding="utf-8") == "outside"
+        assert (work / "down.txt").read_text(encoding="utf-8") == "safe-content"
+        # The planted name is untouched: the real write used a random temp.
+        assert (work / "down.txt.partial").is_symlink()
+    finally:
+        broker.close()
+
+
+def test_secure_read_checks_the_symlink_at_open_time(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    outside = tmp_path / "secret.txt"
+    outside.write_text("secret", encoding="utf-8")
+    target = work / "payload.txt"
+    target.write_text("local", encoding="utf-8")
+    broker = ConnectionBroker(log_path=tmp_path / "attempt.log", workdir=work)
+    try:
+        root, relative = broker._local_relative("payload.txt")
+        target.unlink()
+        target.symlink_to(outside)
+        # A prior lexical validation now sees a symlink. The read itself must
+        # open with O_NOFOLLOW instead of following the swapped target.
+        with pytest.raises(UnsafeLocalPath):
+            open_read(root, root / relative)
+        with pytest.raises(LocalPathError):
+            broker._open_read("payload.txt")
     finally:
         broker.close()
 
@@ -312,6 +369,7 @@ Path("local.txt").write_text("from-broker", encoding="utf-8")
 print("PUT", edge.put_file("local.txt", {str(remote_dir / 'up.txt')!r}))
 print("EXISTS", edge.exists({str(remote_dir / 'up.txt')!r}))
 print("LIST", sorted(edge.listdir({str(remote_dir)!r})))
+Path("down.txt.partial").symlink_to({str(tmp_path / "outside.txt")!r})
 edge.get_file({str(remote_dir / 'up.txt')!r}, "down.txt")
 print("DOWN", Path("down.txt").read_text(encoding="utf-8"))
 ran = edge.run("printf ssh-ok")
@@ -322,7 +380,8 @@ response = http.post("echo", body=b"ping")
 print("HTTP", response.status_code, response.text)
 
 smtp = taskops.get_connection("notices", kind="smtp")
-print("MAIL", smtp.send_email("desk@example.com", "Hi", body_text="body"))
+Path("attach.txt").write_text("attachment-body", encoding="utf-8")
+print("MAIL", smtp.send_email("desk@example.com", "Hi", body_text="body", attachments=["attach.txt"]))
 print("EXTRA", edge.extra, edge.raw["hostname"])
 taskops.push_xcom(db_rows=2, http_status=response.status_code)
 """
@@ -340,6 +399,7 @@ taskops.push_xcom(db_rows=2, http_status=response.status_code)
     assert "EXISTS True" in log
     assert "LIST ['up.txt']" in log
     assert "DOWN from-broker" in log
+    assert (tmp_path / "outside.txt").exists() is False
     assert "RUN 0 ssh-ok" in log
     assert "HTTP 202" in log
     assert "MAIL 1" in log
@@ -352,6 +412,8 @@ taskops.push_xcom(db_rows=2, http_status=response.status_code)
     assert "PRIVATE KEY" not in log
     assert seen and seen[0]["path"] == "/api/echo"
     assert sink.messages and b"Hi" in sink.messages[0]
+    assert b"attach.txt" in sink.messages[0]
+    assert base64.b64encode(b"attachment-body") in sink.messages[0]
 
 
 def test_python_sdk_ambiguous_and_missing_names_fail_cleanly(client, tmp_path):
@@ -425,7 +487,96 @@ def test_broker_registers_decrypted_fields_with_the_masker(client, tmp_path):
             secrets = broker.masker.snapshot()
             assert "s3cret-host-pass" in secrets
             assert any("PRIVATE KEY" in value for value in secrets)
+            body_line = next(
+                line
+                for line in server.private_key.splitlines()
+                if line and not line.startswith("-----")
+            )
+            assert body_line in secrets
+            with using_masker(broker.masker):
+                assert body_line not in redact("prefix " + body_line + " suffix")
+                assert "***" in redact("prefix " + body_line + " suffix")
             assert descriptor["raw"]["hostname"] == "127.0.0.1"
+        finally:
+            broker.close()
+
+
+def test_broker_close_terminates_an_inflight_host_run(client, tmp_path):
+    with _Sshd(tmp_path) as server:
+        created = client.post(
+            "/hosts",
+            json={
+                "name": "edge",
+                "hostname": "127.0.0.1",
+                "port": server.port,
+                "username": server.username,
+                "private_key": server.private_key,
+            },
+        )
+        assert created.status_code == 201, created.text
+        broker = ConnectionBroker(log_path=tmp_path / "attempt.log", workdir=tmp_path)
+        token, _descriptor = broker._resolve("edge", "host")
+        errors: list[BaseException] = []
+
+        def call() -> None:
+            try:
+                broker._op_host_run({"token": token, "command": "sleep 30"})
+            except BaseException as exc:  # the broker thread is deliberately cancelled
+                errors.append(exc)
+
+        worker = threading.Thread(target=call, name="host-run-test")
+        worker.start()
+        deadline = time.monotonic() + 5
+        process = None
+        while time.monotonic() < deadline:
+            with broker._lock:
+                process = next(iter(broker._active_processes), None)
+            if process is not None:
+                break
+            time.sleep(0.02)
+        assert process is not None, "ssh never started"
+        pid = process.pid
+
+        started = time.monotonic()
+        broker.close()
+        elapsed = time.monotonic() - started
+        worker.join(timeout=3)
+
+        assert worker.is_alive() is False
+        assert elapsed < 3
+        assert broker._active_processes == set()
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and _alive(pid):
+            time.sleep(0.02)
+        assert _alive(pid) is False
+        assert errors and isinstance(errors[0], BrokerOperationError)
+
+
+def test_put_file_rejects_a_swapped_symlink(client, tmp_path):
+    with _Sshd(tmp_path) as server:
+        created = client.post(
+            "/hosts",
+            json={
+                "name": "edge",
+                "hostname": "127.0.0.1",
+                "port": server.port,
+                "username": server.username,
+                "private_key": server.private_key,
+            },
+        )
+        assert created.status_code == 201, created.text
+        broker = ConnectionBroker(log_path=tmp_path / "attempt.log", workdir=tmp_path)
+        try:
+            token, _descriptor = broker._resolve("edge", "host")
+            (tmp_path / "payload.txt").symlink_to("/etc/passwd")
+            with pytest.raises(LocalPathError):
+                broker._op_host_put_file(
+                    {
+                        "token": token,
+                        "local_path": "payload.txt",
+                        "remote_path": str(tmp_path / "upload.txt"),
+                    }
+                )
         finally:
             broker.close()
 
