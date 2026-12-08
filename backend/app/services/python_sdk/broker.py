@@ -149,6 +149,7 @@ class ConnectionBroker:
         self._active_processes: set[subprocess.Popen[bytes]] = set()
         self._active_smtp: set[Any] = set()
         self._active_sftp: set[Any] = set()
+        self._active_http: set[Any] = set()
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -184,6 +185,7 @@ class ConnectionBroker:
             connections = list(self._sql_connections.values())
             smtps = list(self._active_smtp)
             sftps = list(self._active_sftp)
+            calls = list(self._active_http)
         for process in processes:
             _stop_process(process)
         for connection in connections:
@@ -192,6 +194,10 @@ class ConnectionBroker:
             _quiet(smtp.close)
         for sftp in sftps:
             _quiet(sftp.close)
+        # HttpCall.abort() closes the active connection socket, not only the
+        # pool, so a request waiting for response headers fails immediately.
+        for call in calls:
+            _quiet(call.abort)
         try:
             self._parent.shutdown(socket.SHUT_RDWR)
         except OSError:
@@ -639,6 +645,8 @@ class ConnectionBroker:
         with get_session_factory()() as session:
             _register_secrets(self.masker, session, token)
             call = credentials.open_http(session, token.connection_id)
+        with self._lock:
+            self._active_http.add(call)
         try:
             url = join_base(call.base_url, path, auth=call.auth_kind() != "none")
             sink = io.BytesIO()
@@ -655,8 +663,12 @@ class ConnectionBroker:
         except HttpUrlError as exc:
             raise ConnectionOperationError(str(exc.reason)) from None
         except HttpCallError as exc:
+            if self._stop_requested():
+                raise ConnectionOperationError("cancelled") from None
             raise ConnectionOperationError(_safe_error(exc)) from None
         finally:
+            with self._lock:
+                self._active_http.discard(call)
             call.close()
         content = sink.getvalue()
         truncated = len(content) > MAX_BODY_BYTES
