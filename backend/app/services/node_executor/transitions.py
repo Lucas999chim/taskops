@@ -14,6 +14,7 @@ from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.graph import node_map
+from app.services.retry_policy import node_retry_limit
 from app.services.lifecycle import as_status, utcnow
 from app.services.logs import append_log, attempt_log_file
 from app.services.xcom import XcomError, parse_xcom_log, parse_xcom_typed
@@ -111,21 +112,7 @@ def _cancel_pending(attempt_id: int, identity: str) -> bool:
 
 
 def _retry_limit(node: dict | None) -> int:
-    """Node retry budget: config ``max_retries``, then the env default, capped at 5."""
-    raw = None
-    if isinstance(node, dict):
-        config = node.get("config")
-        if isinstance(config, dict):
-            raw = config.get("max_retries")
-    if isinstance(raw, bool):
-        value = int(raw)
-    elif isinstance(raw, int):
-        value = raw
-    elif isinstance(raw, str) and raw.strip().lstrip("-").isdigit():
-        value = int(raw.strip())
-    else:
-        value = int(get_settings().node_default_max_retries)
-    return max(0, min(value, 5))
+    return node_retry_limit(node)
 
 
 def _fail_with_retry(attempt_id: int, identity: str, cause: str) -> str | None:

@@ -254,6 +254,23 @@ def test_shell_and_python_hybrid_passes_stdout_data(client, node_env):
     assert "received 4 lines from the shell node" in _log(client, run_id, "python")
 
 
+def test_retry_and_context_works_without_node_mode(client):
+    """The shipped compose default has NODE_LEVEL_CONCURRENCY=0.
+
+    Example 06 must still retry there: the sequential executor keeps the same
+    attempt rows, retry_index, logs, and taskops.get_context() contract.
+    """
+    tasks = _example_tasks(client)
+    run_id = _run(client, tasks["06 Retry and Context"]["id"])
+    body = _drain(client, run_id)
+    assert body["status"] == "success", body
+    rows = [row for row in body["attempts"] if row["node_id"] == "flaky"]
+    assert [row["retry_index"] for row in rows] == [0, 1]
+    assert [row["status"] for row in rows] == ["failed", "success"]
+    retried = client.get(f"/runs/{run_id}/attempts/{rows[1]['id']}/log").json()
+    assert "Attempt 2" in retried["content"]
+
+
 def test_custom_plugin_demo_runs_the_mounted_plugin(client, node_env, plugin_dir):
     tasks = _example_tasks(client)
     run_id = _run(client, tasks["08 Custom Plugin Demo"]["id"])
