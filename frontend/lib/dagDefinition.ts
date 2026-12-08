@@ -45,6 +45,8 @@ export type OperatorName = (typeof OPERATORS)[number];
 export type NodeOperator = OperatorName | typeof START_OPERATOR;
 
 export type OperatorConfig = {
+  /** Custom plugin parameters, keyed by the manifest param name. */
+  [key: string]: unknown;
   command?: string;
   code?: string;
   /** Python and Python Branch: inline code or a mounted Script file. */
@@ -94,7 +96,11 @@ export type OperatorConfig = {
 
 export type DagNode = {
   id: string;
-  operator: NodeOperator;
+  /**
+   * A built-in operator id or a custom plugin id. Unknown ids are kept so a
+   * saved graph still renders (as unavailable) after its plugin is removed.
+   */
+  operator: string;
   /** Required canvas label. Edges and XCom keep using `id`. */
   display_name?: string;
   /** Optional note shown on the run hover card. */
@@ -119,8 +125,8 @@ export function isOperator(value: string): value is OperatorName {
   return (OPERATORS as readonly string[]).includes(value);
 }
 
-export function operatorLabel(operator: NodeOperator): string {
-  switch (operator) {
+export function operatorLabel(operator: string): string {
+  switch (operator as NodeOperator) {
     case "start":
       return "Start";
     case "bash":
@@ -147,15 +153,13 @@ export function operatorLabel(operator: NodeOperator): string {
       return "SFTP sensor";
     case "send_email":
       return "Send email";
-    default: {
-      const unknown: never = operator;
-      return unknown;
-    }
+    default:
+      return operator.trim() || "Operator";
   }
 }
 
-export function defaultConfig(operator: OperatorName): OperatorConfig {
-  switch (operator) {
+export function defaultConfig(operator: string): OperatorConfig {
+  switch (operator as OperatorName) {
     case "bash":
       return { command: "" };
     case "python":
@@ -196,10 +200,8 @@ export function defaultConfig(operator: OperatorName): OperatorConfig {
         body_html: "",
         attachments: "",
       };
-    default: {
-      const unknown: never = operator;
-      return unknown;
-    }
+    default:
+      return {};
   }
 }
 
@@ -230,7 +232,9 @@ export function parseDefinition(raw: unknown): DagDefinition {
         });
         return;
       }
-      if (!isOperator(operator)) return;
+      // Keep custom plugin ids and ids whose plugin has since been removed so
+      // the canvas can show them as unavailable instead of dropping the node.
+      if (operator === "" || !/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(operator)) return;
       seen.add(id);
       const position = readPosition(node.position, index);
       nodes.push({
@@ -372,6 +376,10 @@ export function parseAddressList(value: string): string[] | null {
 
 function configError(node: DagNode): string | null {
   if (node.operator === START_OPERATOR) return null;
+  // A custom plugin validates its own required params on the backend. Keeping
+  // unknown operators publishable lets an exported graph survive a plugin
+  // removal and keeps the canvas editable.
+  if (!isOperator(node.operator)) return null;
   const config = node.config;
   if (node.operator === "bash" && !config.command?.trim()) return "bash requires command";
   if (node.operator === "python" || node.operator === "python_branch") {
@@ -462,11 +470,8 @@ function configError(node: DagNode): string | null {
     case "sftp":
     case "sftp_sensor":
     case "send_email":
+    default:
       break;
-    default: {
-      const unknown: never = node.operator;
-      return unknown;
-    }
   }
   if (
     config.timeout_seconds !== undefined &&
@@ -546,7 +551,8 @@ function readMethod(value: unknown): HttpMethod | undefined {
   }
 }
 
-function readConfig(operator: OperatorName, raw: unknown): OperatorConfig {
+function readConfig(operator: string, raw: unknown): OperatorConfig {
+  if (!isOperator(operator)) return readGenericConfig(raw);
   const source = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const config: OperatorConfig = {};
   if (typeof source.command === "string") config.command = source.command;
@@ -617,8 +623,31 @@ function readConfig(operator: OperatorName, raw: unknown): OperatorConfig {
   return { ...defaultConfig(operator), ...config };
 }
 
-function compactConfig(operator: NodeOperator, config: OperatorConfig): OperatorConfig {
+/** Copy JSON-safe values for a custom plugin without applying built-in defaults. */
+function readGenericConfig(raw: unknown): OperatorConfig {
+  const source = raw && typeof raw === "object" && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : {};
+  const config: OperatorConfig = {};
+  for (const [key, value] of Object.entries(source)) {
+    // Keep explicit null: clearing an optional plugin parameter must not
+    // resurrect the manifest default after a save and reload.
+    if (value === undefined) continue;
+    config[key] = value;
+  }
+  return config;
+}
+
+function compactConfig(operator: string, config: OperatorConfig): OperatorConfig {
   if (operator === START_OPERATOR) return {};
+  if (!isOperator(operator)) {
+    const next: OperatorConfig = {};
+    for (const [key, value] of Object.entries(config)) {
+      if (value === undefined) continue;
+      next[key] = value;
+    }
+    return next;
+  }
   switch (operator) {
     case "bash":
     case "python":
@@ -632,11 +661,8 @@ function compactConfig(operator: NodeOperator, config: OperatorConfig): Operator
     case "sftp":
     case "sftp_sensor":
     case "send_email":
+    default:
       break;
-    default: {
-      const unknown: never = operator;
-      return unknown;
-    }
   }
   const next: OperatorConfig = {};
   if (operator === "bash" || operator === "ssh") next.command = config.command ?? "";

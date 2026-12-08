@@ -15,6 +15,7 @@ import { edgeId, labeledEdgeProps } from "@/lib/dagFlow";
 import { formatShortDuration, operatorAccent } from "@/lib/operatorVisuals";
 import { triggerRuleBadge, triggerRuleDescription, triggerRuleOf } from "@/lib/triggerRule";
 import { OperatorGlyph } from "@/components/OperatorGlyph";
+import { useOperatorMissing } from "@/components/OperatorCatalogProvider";
 import {
   Background,
   Controls,
@@ -120,6 +121,7 @@ export function snapshotNodeCount(definition: unknown): number {
 function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
   const openAttempts = useContext(SnapshotAttemptsContext);
   const accent = operatorAccent(data.operator);
+  const missing = useOperatorMissing(data.operator);
   const tone = snapshotTone(data.status);
   const statusLabel = snapshotStatusLabel(data.status);
   const duration = snapshotDuration(data.startedAt, data.finishedAt);
@@ -128,6 +130,7 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
     "snapshot-node",
     data.operator === "start" ? "is-start" : "",
     data.operator === "branch" ? "is-branch" : "",
+    missing ? "is-missing" : "",
     data.selected ? "is-selected" : "",
     tone ? "is-run" : "",
     tone ? `is-run-${tone}` : "",
@@ -163,6 +166,8 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
       <div
         aria-pressed={data.selected}
         className={className}
+        data-missing={missing ? "true" : undefined}
+        data-testid={`snapshot-node-${id}`}
         style={{ ["--operator-accent" as string]: accent }}
       >
         <span className="operator-node__accent" aria-hidden="true" />
@@ -177,7 +182,11 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
                 {data.label}
               </div>
               <div className="operator-node__type">
-                {data.label === data.operatorName ? "Operator" : data.operatorName}
+                {missing
+                  ? `Missing plugin · ${data.operator}`
+                  : data.label === data.operatorName
+                    ? "Operator"
+                    : data.operatorName}
               </div>
             </div>
             {tone ? <span className={`operator-node__dot is-run-${tone}`} aria-hidden="true" /> : null}

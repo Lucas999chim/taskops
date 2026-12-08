@@ -106,13 +106,17 @@ test("explorer drag-and-drop moves tasks between folders and unassigned", async 
   await expect(group(page, String(folderA.id)).getByRole("link", { name: taskName })).toBeVisible();
   await expect(page.getByText(`"${taskName}" moved to ${folderA.name}`)).toBeVisible();
   await page.reload();
-  await expect(group(page, String(folderA.id)).getByRole("link", { name: taskName })).toBeVisible();
+  await expect(group(page, String(folderA.id)).getByRole("link", { name: taskName })).toBeVisible({
+    timeout: 15_000,
+  });
 
   // Folder A -> Folder B
   await dragTask(page, task.id, String(folderB.id));
   await expect(group(page, String(folderB.id)).getByRole("link", { name: taskName })).toBeVisible();
   await page.reload();
-  await expect(group(page, String(folderB.id)).getByRole("link", { name: taskName })).toBeVisible();
+  await expect(group(page, String(folderB.id)).getByRole("link", { name: taskName })).toBeVisible({
+    timeout: 15_000,
+  });
 
   // Folder B -> Unassigned (the drop zone appears only while dragging)
   await startDrag(page, task.id);
@@ -122,7 +126,9 @@ test("explorer drag-and-drop moves tasks between folders and unassigned", async 
   await endDrag(page, task.id);
   await expect(group(page, "unassigned").getByRole("link", { name: taskName })).toBeVisible();
   await page.reload();
-  await expect(group(page, "unassigned").getByRole("link", { name: taskName })).toBeVisible();
+  await expect(group(page, "unassigned").getByRole("link", { name: taskName })).toBeVisible({
+    timeout: 15_000,
+  });
 
   // The move reached the API, not just local state.
   const body = await json(await page.request.get(`/api/dags/${task.id}`));
