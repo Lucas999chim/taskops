@@ -1,0 +1,575 @@
+"""Task (DAG) CRUD, drafts, versions, schedules, dashboard, and design leases."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.api.deps import (
+    current_actor,
+    require,
+)
+from app.api.pagination import PageParams, get_page_params
+from app.api.route_helpers import (
+    _dag_body,
+    _dag_runs,
+    _is_published,
+    _latest_run,
+    _one_dag_body,
+    _published_ids,
+    _require_service_task,
+    _service_version_payload,
+    _version_numbers,
+    _with_latest_runs,
+)
+from app.config import get_settings
+from app.database import get_db
+from app.errors import (
+    DagNotFound,
+    DagVersionIsLatest,
+    DagVersionNotFound,
+    DagVersionNotPublished,
+    DesignLeaseLost,
+    DesignLocked,
+    GuardedAction,
+    InvalidLeaseKey,
+    ScheduleRejected,
+)
+from app.models.access import (
+    TaskFolder,
+)
+from app.models.dag import Dag
+from app.models.dag_version import DagVersion
+from app.schemas import (
+    DagCreate,
+    DagUpdate,
+    DagVersionCreate,
+    DraftWrite,
+    PythonSyntaxHint,
+    PythonSyntaxIn,
+    PythonSyntaxOut,
+    ScheduleWrite,
+)
+from app.services.access import (
+    ALL_PERMISSIONS,
+    can_create_task,
+    folder_permissions,
+    is_global_admin,
+    is_service_account,
+    require_task_perm,
+    task_permissions_many,
+    visible_dag_ids,
+)
+from app.services.dashboard import RangeRejected, dashboard_summary
+from app.services.design_lock import LeaseKey, holding
+from app.services.design_lock import claim as claim_lease
+from app.services.design_lock import release as release_lease
+from app.services.graph import (
+    branch_edge_error,
+    control_timeout_error,
+    cycle_error,
+    display_name_error,
+    duplicate_node_id_error,
+    is_empty_graph,
+)
+from app.services.html_sanitize import sanitize_definition_html
+from app.services.operators.python import check_python_syntax
+from app.services.run_inputs import input_schema_error
+from app.services.schedule import (
+    preview_schedule,
+    read_schedule,
+    save_schedule,
+    tick_schedules,
+)
+from app.services.serialization import (
+    lease_payload,
+    version_payload,
+)
+from app.services.trigger import (
+    append_version,
+    archive_version,
+)
+from app.services.trigger_rules import trigger_rule_error
+
+router = APIRouter()
+
+
+LEASE_HEADER = "X-Design-Lease"
+
+
+def _lease_key(request: Request) -> LeaseKey | None:
+    try:
+        return LeaseKey.parse(request.headers.get(LEASE_HEADER))
+    except InvalidLeaseKey:
+        raise HTTPException(status_code=400, detail="invalid design lease key") from None
+
+
+def _required_lease_key(request: Request) -> LeaseKey:
+    key = _lease_key(request)
+    if key is None:
+        raise HTTPException(status_code=400, detail=f"{LEASE_HEADER} header is required")
+    return key
+
+
+@contextmanager
+def _design_guard(
+    dag_id: int,
+    request: Request,
+    username: str,
+    action: GuardedAction,
+    *,
+    permission: str = "task.edit",
+) -> Iterator[Session]:
+    key = _lease_key(request)
+    try:
+        with holding(dag_id, key, username, action) as session:
+            require_task_perm(session, current_actor(request), dag_id, permission)
+            yield session
+    except DagNotFound:
+        raise HTTPException(status_code=404, detail="dag not found") from None
+    except DesignLocked as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "design locked",
+                "reason": "design_locked",
+                "holder": exc.holder,
+                "action": exc.action,
+            },
+        ) from None
+    except DesignLeaseLost as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "design lease lost", "reason": "lease_lost", "action": exc.action},
+        ) from None
+
+
+@router.post("/dags", status_code=201)
+def create_dag(body: DagCreate, request: Request, session: Session = Depends(get_db)) -> dict:
+    actor = current_actor(request)
+    if is_service_account(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    if body.folder_id is not None and session.get(TaskFolder, body.folder_id) is None:
+        raise HTTPException(status_code=404, detail="folder not found")
+    # Option 1: creating a task is a task.edit action on a folder. A
+    # non-admin must name a folder they hold task.edit on and cannot create an
+    # ungrouped task; a global admin may create anywhere or ungrouped.
+    if not can_create_task(session, actor, body.folder_id):
+        raise HTTPException(
+            status_code=403,
+            detail="task.edit on the target folder is required",
+        )
+    dag = Dag(
+        name=body.name,
+        description=body.description,
+        concurrency=body.concurrency,
+        pass_output_to_downstream=body.pass_output_to_downstream,
+        folder_id=body.folder_id,
+    )
+    session.add(dag)
+    try:
+        session.flush()
+        permissions = (
+            ALL_PERMISSIONS
+            if is_global_admin(actor)
+            else folder_permissions(session, actor, body.folder_id)
+        )
+        payload = {
+            "id": dag.id,
+            "name": dag.name,
+            "concurrency": dag.concurrency,
+            "pass_output_to_downstream": dag.pass_output_to_downstream,
+            "folder_id": dag.folder_id,
+            "permissions": sorted(permissions),
+        }
+        # FastAPI sends the response before it closes the ``get_db`` dependency,
+        # so a flush alone would let the client request the new DAG (for example
+        # POST /dags/{id}/versions) while the row is still uncommitted and
+        # invisible to the next connection. Commit while the request is still
+        # inside the handler so creation is read-after-write safe.
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="dag name already exists") from None
+    return payload
+
+
+@router.get("/dags")
+def list_dags(request: Request, session: Session = Depends(get_db)) -> list[dict]:
+    actor = current_actor(request)
+    if is_service_account(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    visible = visible_dag_ids(session, actor)
+    if not visible:
+        return []
+    dags = session.scalars(
+        select(Dag).where(Dag.id.in_(visible)).order_by(Dag.id.asc())
+    ).all()
+    published_ids = _published_ids(session)
+    pairs = _with_latest_runs(session, dags, None)
+    versions = _version_numbers(session, [run for _, run in pairs if run is not None])
+    folders = {row.id: row.name for row in session.scalars(select(TaskFolder)).all()}
+    permissions = task_permissions_many(session, actor, [dag for dag, _run in pairs])
+    return [
+        _dag_body(
+            dag,
+            latest,
+            published=dag.id in published_ids,
+            version=versions[latest.dag_version_id] if latest is not None else None,
+            permissions=permissions.get(dag.id, frozenset()),
+            folder_name=folders.get(dag.folder_id) if dag.folder_id else None,
+        )
+        for dag, latest in pairs
+    ]
+
+
+@router.get("/dashboard/summary")
+def dashboard_summary_route(
+    request: Request,
+    session: Session = Depends(get_db),
+    range: str = "24h",
+    date_from: str | None = None,
+    date_to: str | None = None,
+    folder_id: int | None = None,
+) -> dict:
+    """One aggregate payload for the homepage dashboard.
+
+    Every widget is scoped here, at the server: the visible task ids come from
+    ``visible_dag_ids`` and every query filters on them, so restricted users
+    never learn about tasks they cannot view. A user with no visible task gets
+    a zero payload with HTTP 200, not a 403.
+
+    ``range`` is ``24h``, ``7d`` or ``custom``. Custom ranges use ``date_from``
+    and ``date_to`` calendar dates evaluated in the Macau time zone.
+    """
+    actor = current_actor(request)
+    if is_service_account(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    try:
+        return dashboard_summary(
+            session,
+            actor,
+            kind=range,
+            date_from=date_from,
+            date_to=date_to,
+            folder_id=folder_id,
+        )
+    except RangeRejected as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
+@router.get("/dags/{dag_id}")
+def get_dag(dag_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+    actor = current_actor(request)
+    dag, permissions = require_task_perm(session, actor, dag_id, "task.view")
+    folder_name = None
+    if dag.folder_id is not None:
+        folder = session.get(TaskFolder, dag.folder_id)
+        folder_name = folder.name if folder is not None else None
+    return _one_dag_body(
+        session,
+        dag,
+        _latest_run(session, dag_id, None),
+        published=_is_published(session, dag_id),
+        permissions=permissions,
+        folder_name=folder_name,
+    )
+
+
+@router.get("/dags/{dag_id}/schedule")
+def get_dag_schedule(dag_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+    actor = current_actor(request)
+    dag, _permissions = require_task_perm(session, actor, dag_id, "task.view")
+    published = _is_published(session, dag_id)
+    return read_schedule(session, dag, published=published)
+
+
+@router.put("/dags/{dag_id}/schedule")
+def put_dag_schedule(
+    dag_id: int,
+    body: ScheduleWrite,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = current_actor(request)
+    require_task_perm(session, actor, dag_id, "task.edit")
+    try:
+        return save_schedule(
+            dag_id=dag_id,
+            actor=actor.username,
+            enabled=body.enabled,
+            cron=body.cron,
+            daily_time=body.daily_time,
+            timezone_name=body.timezone,
+            catch_up=body.catch_up,
+            start=body.start,
+            end=body.end,
+        )
+    except DagNotFound:
+        raise HTTPException(status_code=404, detail="dag not found") from None
+    except ScheduleRejected as exc:
+        raise HTTPException(status_code=400, detail=exc.detail) from None
+
+
+@router.post("/dags/{dag_id}/schedule/validate")
+def validate_dag_schedule(
+    dag_id: int,
+    body: ScheduleWrite,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    """Check cron, daily time, and timezone without saving."""
+    actor = current_actor(request)
+    require_task_perm(session, actor, dag_id, "task.view")
+    try:
+        return preview_schedule(
+            enabled=body.enabled,
+            cron=body.cron,
+            daily_time=body.daily_time,
+            timezone_name=body.timezone,
+            catch_up=body.catch_up,
+            start=body.start,
+            end=body.end,
+        )
+    except ScheduleRejected as exc:
+        raise HTTPException(status_code=400, detail=exc.detail) from None
+
+
+@router.post("/scheduler/tick")
+def scheduler_tick(request: Request) -> dict:
+    """Queue formal runs that are due. A repeated call does not duplicate a fire."""
+    require(request, "manage_roles")
+    return tick_schedules()
+
+
+@router.post("/python-syntax")
+def python_syntax(body: PythonSyntaxIn, request: Request) -> PythonSyntaxOut:
+    require(request, "read_tasks")
+    found = check_python_syntax(body.source)
+    if found is None:
+        return PythonSyntaxOut(hint=None)
+    return PythonSyntaxOut(hint=PythonSyntaxHint(line=found.line, message=found.message))
+
+
+@router.patch("/dags/{dag_id}")
+def update_dag(
+    dag_id: int,
+    body: DagUpdate,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = current_actor(request)
+    dag, permissions = require_task_perm(session, actor, dag_id, "task.edit")
+    if "name" in body.model_fields_set:
+        if body.name is None:
+            raise HTTPException(status_code=422, detail="name is required")
+        dag.name = body.name
+    if "description" in body.model_fields_set:
+        dag.description = body.description
+    dag.concurrency = body.concurrency
+    if "folder_id" in body.model_fields_set and body.folder_id != dag.folder_id:
+        # Moving a task rewrites which folder ACL it inherits. Use the same
+        # Option 1 rule as POST /dags: only a global admin may leave a task
+        # ungrouped, and anyone else needs task.edit on the target folder, so
+        # a move cannot land in a folder the caller does not control.
+        if body.folder_id is None:
+            if not is_global_admin(actor):
+                raise HTTPException(
+                    status_code=403,
+                    detail="task.edit on the target folder is required",
+                )
+        else:
+            if session.get(TaskFolder, body.folder_id) is None:
+                raise HTTPException(status_code=404, detail="folder not found")
+            if not can_create_task(session, actor, body.folder_id):
+                raise HTTPException(
+                    status_code=403,
+                    detail="task.edit on the target folder is required",
+                )
+        dag.folder_id = body.folder_id
+    try:
+        session.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="dag name already exists") from None
+    # Commit before responding so a client that refreshes right after a PATCH
+    # cannot read the previous row (the get_db teardown runs after the send).
+    session.commit()
+    return _one_dag_body(
+        session,
+        dag,
+        _latest_run(session, dag_id, None),
+        published=_is_published(session, dag_id),
+        permissions=permissions,
+    )
+
+
+@router.get("/dags/{dag_id}/runs")
+def list_dag_runs(
+    dag_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+    page: PageParams = Depends(get_page_params),
+) -> dict:
+    """Formal run history for one task, newest id first."""
+    actor = current_actor(request)
+    require_task_perm(session, actor, dag_id, "task.view")
+    return _dag_runs(dag_id, actor, session, page, debug=False)
+
+
+@router.get("/dags/{dag_id}/debug-runs")
+def list_dag_debug_runs(
+    dag_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+    page: PageParams = Depends(get_page_params),
+) -> dict:
+    """Debug and try-run history for one task, newest id first."""
+    actor = current_actor(request)
+    require_task_perm(session, actor, dag_id, "task.view")
+    return _dag_runs(dag_id, actor, session, page, debug=True)
+
+
+@router.get("/dags/{dag_id}/dry-runs")
+def list_dag_dry_runs(
+    dag_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+    page: PageParams = Depends(get_page_params),
+) -> dict:
+    """Dry-run history for one task, newest id first."""
+    actor = current_actor(request)
+    require_task_perm(session, actor, dag_id, "task.view")
+    return _dag_runs(dag_id, actor, session, page, debug=False, dry_run=True)
+
+
+@router.get(
+    "/dags/{dag_id}/versions",
+    summary="List published versions of a task",
+)
+def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(get_db)) -> list[dict]:
+    """Published versions, newest first, including archived rows.
+
+    Archived rows stay visible and read-only. Trigger, debug, try-run, and
+    dry-run still reject an archived id. A service account receives the same
+    rows without the definition.
+    """
+    actor = current_actor(request)
+    if actor.service_account_id is not None:
+        _require_service_task(session, actor, dag_id)
+    else:
+        require_task_perm(session, actor, dag_id, "task.view")
+    rows = session.scalars(
+        select(DagVersion)
+        .where(
+            DagVersion.dag_id == dag_id,
+            DagVersion.published.is_(True),
+        )
+        .order_by(DagVersion.version.desc())
+    ).all()
+    if actor.service_account_id is not None:
+        return [_service_version_payload(row) for row in rows]
+    return [version_payload(row) for row in rows]
+
+
+@router.get("/dags/{dag_id}/draft")
+def get_dag_draft(dag_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+    actor = current_actor(request)
+    dag, _permissions = require_task_perm(session, actor, dag_id, "task.edit")
+    return {
+        "definition": sanitize_definition_html(dag.draft_definition),
+        "workdir_root": str(get_settings().operator_workdir_path()),
+    }
+
+
+@router.post("/dags/{dag_id}/design-lock")
+def claim_design_lock(dag_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+    """Acquire, renew, or watch the Design lease. Holder heartbeat and spectator poll."""
+    actor = current_actor(request)
+    require_task_perm(session, actor, dag_id, "task.edit")
+    try:
+        result = claim_lease(dag_id, _required_lease_key(request), actor.username)
+    except DagNotFound:
+        raise HTTPException(status_code=404, detail="dag not found") from None
+    return lease_payload(result)
+
+
+@router.delete("/dags/{dag_id}/design-lock", status_code=204)
+def release_design_lock(dag_id: int, request: Request, session: Session = Depends(get_db)) -> None:
+    """Free the lease when this tab holds it. Otherwise a no-op."""
+    actor = current_actor(request)
+    require_task_perm(session, actor, dag_id, "task.edit")
+    try:
+        release_lease(dag_id, _required_lease_key(request))
+    except DagNotFound:
+        raise HTTPException(status_code=404, detail="dag not found") from None
+
+
+@router.put("/dags/{dag_id}/draft")
+def put_dag_draft(dag_id: int, body: DraftWrite, request: Request) -> dict:
+    """Store the canvas without publishing a version."""
+    actor = current_actor(request)
+    with _design_guard(dag_id, request, actor.username, "save", permission="task.edit") as session:
+        dag = session.get(Dag, dag_id)
+        assert dag is not None
+        dag.draft_definition = sanitize_definition_html(body.definition)
+        session.flush()
+        return {"definition": dag.draft_definition}
+
+
+@router.post("/dags/{dag_id}/versions", status_code=201)
+def create_dag_version(dag_id: int, body: DagVersionCreate, request: Request) -> dict:
+    actor = current_actor(request)
+    with _design_guard(dag_id, request, actor.username, "publish", permission="task.publish") as session:
+        if is_empty_graph(body.definition):
+            raise HTTPException(status_code=400, detail="empty graph cannot be published")
+        name_problem = display_name_error(body.definition)
+        if name_problem:
+            raise HTTPException(status_code=400, detail=name_problem)
+        schema_problem = input_schema_error(body.definition)
+        if schema_problem:
+            raise HTTPException(status_code=400, detail=schema_problem)
+        problem = branch_edge_error(body.definition)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
+        problem = control_timeout_error(body.definition)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
+        problem = trigger_rule_error(body.definition)
+        if problem:
+            raise HTTPException(status_code=422, detail=problem)
+        problem = duplicate_node_id_error(body.definition)
+        if problem:
+            raise HTTPException(status_code=422, detail=problem)
+        problem = cycle_error(body.definition)
+        if problem:
+            raise HTTPException(status_code=422, detail=problem)
+        version = append_version(session, dag_id, body.definition, published=True)
+        return {"id": version.id, "dag_id": dag_id, "version": version.version}
+
+
+@router.post("/dags/{dag_id}/versions/{version_id}/archive")
+def archive_dag_version(dag_id: int, version_id: int, request: Request) -> dict:
+    actor = current_actor(request)
+    try:
+        with _design_guard(
+            dag_id, request, actor.username, "archive", permission="task.publish"
+        ) as session:
+            version = archive_version(session, dag_id, version_id)
+            return version_payload(version)
+    except DagVersionNotFound:
+        raise HTTPException(status_code=404, detail="version not found") from None
+    except DagVersionNotPublished:
+        raise HTTPException(
+            status_code=400,
+            detail="This version is not published and cannot be run formally. You can debug or dry-run it.",
+        ) from None
+    except DagVersionIsLatest:
+        raise HTTPException(
+            status_code=400,
+            detail="The latest version cannot be archived.",
+        ) from None
