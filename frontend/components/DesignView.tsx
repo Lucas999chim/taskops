@@ -12,6 +12,7 @@ import { DesignLeaseBanner, useDesignLease } from "@/components/DesignLease";
 import { DesignLeaveGuard } from "@/components/DesignLeaveGuard";
 import { Forbidden } from "@/components/Forbidden";
 import { OperatorConfigForm } from "@/components/OperatorConfigForm";
+import { OperatorCatalogProvider } from "@/components/OperatorCatalogProvider";
 import { TaskAccessDialog } from "@/components/TaskAccessDialog";
 import { OperatorPalette } from "@/components/OperatorPalette";
 import { InputFieldsTable, VariablesTable } from "@/components/RunInputsEditor";
@@ -27,7 +28,6 @@ import {
   parseDefinition,
   serializeDefinition,
   type OperatorConfig,
-  type OperatorName,
 } from "@/lib/dagDefinition";
 import { startFields, type InputField, type TaskVariable } from "@/lib/runInputs";
 import {
@@ -42,6 +42,7 @@ import {
 } from "@/lib/dagFlow";
 import { autoLayout } from "@/lib/autoLayout";
 import { buildPlaceholderCatalog } from "@/lib/placeholderCatalog";
+import { knownOperatorIds, useOperatorCatalog } from "@/lib/operatorCatalog";
 import { ScheduleSettings } from "@/components/ScheduleSettings";
 
 
@@ -133,6 +134,11 @@ export function DesignView({
   const [draftSignature, setDraftSignature] = useState(() => canvasSignature([], [], []));
   const { runWithInputs, modal: inputsModal } = useRunInputsModal();
   const connections = useConnectionLists(Boolean(me?.can_read_connections));
+  const operatorCatalog = useOperatorCatalog(Boolean(me));
+  const knownOperators =
+    operatorCatalog.status === "ready"
+      ? knownOperatorIds(operatorCatalog.entries)
+      : null;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
@@ -323,12 +329,20 @@ export function DesignView({
     applySnapshot(next);
   }
 
-  function addOperator(operator: OperatorName) {
+  function catalogEntry(operator: string) {
+    return operatorCatalog.byId.get(operator) ?? null;
+  }
+
+  function addOperator(operator: string) {
     if (editingBlocked()) return;
     pushHistory();
     const id = nextNodeId(nodes);
     const index = Number(id.slice(1));
-    const node = freshNode(operator, Number.isFinite(index) ? index : nodes.length + 1);
+    const node = freshNode(
+      operator,
+      Number.isFinite(index) ? index : nodes.length + 1,
+      catalogEntry(operator),
+    );
     node.id = id;
     const center = insertPointRef.current?.();
     if (center) {
@@ -362,12 +376,16 @@ export function DesignView({
     setSelectedId(id);
   }
 
-  function addOperatorAt(operator: OperatorName, position: { x: number; y: number }) {
+  function addOperatorAt(operator: string, position: { x: number; y: number }) {
     if (editingBlocked()) return;
     pushHistory();
     const id = nextNodeId(nodes);
     const index = Number(id.slice(1));
-    const node = freshNode(operator, Number.isFinite(index) ? index : nodes.length + 1);
+    const node = freshNode(
+      operator,
+      Number.isFinite(index) ? index : nodes.length + 1,
+      catalogEntry(operator),
+    );
     node.id = id;
     node.position = { x: position.x - 90, y: position.y - 24 };
     setNodes((current) => [...current, node]);
@@ -375,7 +393,7 @@ export function DesignView({
   }
 
   function quickAddOperator(
-    operator: OperatorName,
+    operator: string,
     position: { x: number; y: number },
     sourceId: string,
     sourceHandle: string | null,
@@ -388,7 +406,11 @@ export function DesignView({
     pushHistory();
     const id = nextNodeId(nodes);
     const index = Number(id.slice(1));
-    const node = freshNode(operator, Number.isFinite(index) ? index : nodes.length + 1);
+    const node = freshNode(
+      operator,
+      Number.isFinite(index) ? index : nodes.length + 1,
+      catalogEntry(operator),
+    );
     node.id = id;
     node.position = position;
     setNodes((current) => [...current, node]);
@@ -540,7 +562,11 @@ export function DesignView({
     pushHistory();
     const id = nextNodeId(nodes);
     const index = Number(id.slice(1));
-    const placed = freshNode(operator, Number.isFinite(index) ? index : nodes.length + 1);
+    const placed = freshNode(
+      operator,
+      Number.isFinite(index) ? index : nodes.length + 1,
+      catalogEntry(operator),
+    );
     const node: OperatorFlowNode = {
       ...placed,
       id,
@@ -862,6 +888,9 @@ export function DesignView({
   }
 
   const selected = nodes.find((node) => node.id === selectedId) ?? null;
+  const selectedEntry = selected
+    ? operatorCatalog.byId.get(selected.data.operator) ?? null
+    : null;
   const dirty = canvasSignature(nodes, edges, variables) !== savedSignature;
   const workCount = nodes.filter((node) => node.data.operator !== "start").length;
   const runsCanvas = runsCurrentCanvas(dirty, versionChoice);
@@ -968,6 +997,7 @@ export function DesignView({
   if (ready && !allowed) return <Forbidden />;
 
   return (
+    <OperatorCatalogProvider known={knownOperators}>
     <div
       data-embedded={embedded ? "true" : undefined}
       style={{
@@ -1173,6 +1203,7 @@ export function DesignView({
               <OperatorPalette
                 readOnly={readOnly}
                 nodeCount={workCount}
+                entries={operatorCatalog.entries}
                 onAdd={addOperator}
               />
               <div
@@ -1182,6 +1213,7 @@ export function DesignView({
                 <WatchedCanvas
                   nodes={nodes}
                   edges={edges}
+                  operatorEntries={operatorCatalog.entries}
                   onNodesChange={(changes) => {
                     onNodesChange(
                       changes.filter((change) => {
@@ -1247,6 +1279,8 @@ export function DesignView({
                 variables,
               })}
               connections={connections}
+              operatorEntry={selectedEntry}
+              operatorCatalogStatus={operatorCatalog.status}
               onChange={updateSelected}
               onDisplayName={updateDisplayName}
               onTriggerRule={updateTriggerRule}
@@ -1389,6 +1423,7 @@ export function DesignView({
         </div>
       </Drawer>
     </div>
+    </OperatorCatalogProvider>
   );
 }
 

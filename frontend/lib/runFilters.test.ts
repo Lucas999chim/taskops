@@ -246,8 +246,14 @@ describe("nodeFiltersFromParams", () => {
     expect(filters.operator).toBe("bash");
   });
 
-  it("ignores an unknown operator and keeps defaults", () => {
-    const filters = nodeFiltersFromParams(new URLSearchParams("operator=nope"));
+  it("keeps a custom plugin operator id from the URL", () => {
+    const filters = nodeFiltersFromParams(new URLSearchParams("operator=example_echo"));
+    expect(filters.operator).toBe("example_echo");
+    expect(filters.node).toBe("");
+  });
+
+  it("ignores an operator id that cannot come from a plugin", () => {
+    const filters = nodeFiltersFromParams(new URLSearchParams("operator=not%20an%20id!"));
     expect(filters.operator).toBe("");
     expect(filters.node).toBe("");
   });

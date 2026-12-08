@@ -10,6 +10,7 @@ import {
   attemptIdForNode,
   snapshotNodeCount,
 } from "@/components/RunSnapshotDiagram";
+import { OperatorCatalogProvider } from "@/components/OperatorCatalogProvider";
 import { useSession } from "@/components/SessionGate";
 import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
@@ -22,6 +23,7 @@ import {
 } from "@/lib/attemptStatus";
 import { formatInMacau, kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
 import { parseDefinition } from "@/lib/dagDefinition";
+import { knownOperatorIds, useOperatorCatalog } from "@/lib/operatorCatalog";
 import { downstreamInOrder } from "@/lib/retryPlan";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
 import { canMutateRun } from "@/lib/session";
@@ -115,6 +117,11 @@ export function RunDetailView({
 }) {
   const { message, modal } = App.useApp();
   const { me } = useSession();
+  const operatorCatalog = useOperatorCatalog(Boolean(me));
+  const knownOperators =
+    operatorCatalog.status === "ready"
+      ? knownOperatorIds(operatorCatalog.entries)
+      : null;
   const router = useRouter();
   const searchParams = useSearchParams();
   const [run, setRun] = useState<RunBody | null>(null);
@@ -654,15 +661,17 @@ export function RunDetailView({
                 }
               />
             ) : (
-              <RunSnapshotDiagram
-                definition={run.definition}
-                attempts={attempts}
-                selectedNodeId={selectedNodeId}
-                onSelectNode={selectNode}
-                onOpenAttempts={openNodeAttempts}
-                className="is-fill"
-                fitToken={fitToken}
-              />
+              <OperatorCatalogProvider known={knownOperators}>
+                <RunSnapshotDiagram
+                  definition={run.definition}
+                  attempts={attempts}
+                  selectedNodeId={selectedNodeId}
+                  onSelectNode={selectNode}
+                  onOpenAttempts={openNodeAttempts}
+                  className="is-fill"
+                  fitToken={fitToken}
+                />
+              </OperatorCatalogProvider>
             )}
           </div>
           <section

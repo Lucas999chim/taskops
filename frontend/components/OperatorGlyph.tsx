@@ -1,22 +1,131 @@
 "use client";
 
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode, SVGProps } from "react";
+import { lucideIconName } from "@/lib/operatorIcons";
 import {
+  Bot,
+  Boxes,
   Braces,
   Clock,
+  Cloud,
   Code,
+  Cog,
+  Cpu,
   Database,
+  Download,
+  FileCode,
   FileText,
+  Filter,
   GitBranch,
   GitFork,
   Globe,
+  HardDrive,
+  KeyRound,
+  Layers,
+  Link,
+  List,
+  Lock,
   Mail,
+  Map,
+  MessageSquare,
+  Network,
+  Package,
   Play,
+  Plug,
+  Puzzle,
   Radar,
+  Repeat,
+  Rocket,
+  Rss,
+  Save,
+  Scissors,
+  Search,
+  Send,
   Server,
+  Settings,
+  Shield,
+  Sliders,
+  Sparkles,
+  Split,
+  Table,
+  Tag,
   Terminal,
+  Timer,
+  Trash2,
   Upload,
+  User,
+  Wand2,
+  Webhook,
+  Workflow,
+  Wrench,
+  Zap,
 } from "lucide-react";
+
+type IconComponent = ComponentType<SVGProps<SVGSVGElement>>;
+
+/**
+ * A small, explicit whitelist of Lucide icons a plugin manifest may name.
+ * Anything else falls back to `Puzzle`, so an unknown icon can never break a
+ * render or pull an arbitrary module into the bundle.
+ */
+const LUCIDE_WHITELIST: Record<string, IconComponent> = {
+  bot: Bot,
+  boxes: Boxes,
+  braces: Braces,
+  clock: Clock,
+  cloud: Cloud,
+  code: Code,
+  cog: Cog,
+  cpu: Cpu,
+  database: Database,
+  download: Download,
+  filecode: FileCode,
+  filetext: FileText,
+  filter: Filter,
+  gitbranch: GitBranch,
+  gitfork: GitFork,
+  globe: Globe,
+  harddrive: HardDrive,
+  keyround: KeyRound,
+  layers: Layers,
+  link: Link,
+  list: List,
+  lock: Lock,
+  mail: Mail,
+  map: Map,
+  messagesquare: MessageSquare,
+  network: Network,
+  package: Package,
+  play: Play,
+  plug: Plug,
+  puzzle: Puzzle,
+  radar: Radar,
+  repeat: Repeat,
+  rocket: Rocket,
+  rss: Rss,
+  save: Save,
+  scissors: Scissors,
+  search: Search,
+  send: Send,
+  server: Server,
+  settings: Settings,
+  shield: Shield,
+  sliders: Sliders,
+  sparkles: Sparkles,
+  split: Split,
+  table: Table,
+  tag: Tag,
+  terminal: Terminal,
+  timer: Timer,
+  trash2: Trash2,
+  upload: Upload,
+  user: User,
+  wand2: Wand2,
+  webhook: Webhook,
+  workflow: Workflow,
+  wrench: Wrench,
+  zap: Zap,
+};
 
 const OPERATOR_ICONS: Record<string, ReactNode> = {
   start: <Play aria-hidden="true" />,
@@ -34,7 +143,21 @@ const OPERATOR_ICONS: Record<string, ReactNode> = {
   send_email: <Mail aria-hidden="true" />,
 };
 
-/** The icon that identifies an operator in the palette, canvas, and run snapshot. */
-export function OperatorGlyph({ operator }: { operator: string }) {
-  return <>{OPERATOR_ICONS[operator] ?? <Braces aria-hidden="true" />}</>;
+/**
+ * The icon that identifies an operator in the palette, canvas, and run
+ * snapshot. A plugin's `icon` string wins; unknown names become `Puzzle`.
+ */
+export function OperatorGlyph({
+  operator,
+  icon,
+}: {
+  operator: string;
+  icon?: string | null;
+}) {
+  const name = lucideIconName(icon);
+  const Icon = name ? LUCIDE_WHITELIST[name] : undefined;
+  if (Icon) {
+    return <Icon aria-hidden="true" />;
+  }
+  return <>{OPERATOR_ICONS[operator] ?? <Puzzle aria-hidden="true" />}</>;
 }

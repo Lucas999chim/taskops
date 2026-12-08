@@ -155,7 +155,7 @@ test("left operator palette adds nodes, collapses, and keyboard shortcuts fit an
   const palette = page.getByTestId("operator-palette");
   await expect(palette).toBeVisible();
   await expect(palette.getByRole("button", { name: "Bash" })).toBeEnabled();
-  await expect(palette.getByText("Data & Files")).toBeVisible();
+  await expect(palette.getByText("Database")).toBeVisible();
   await expect(page.locator(".react-flow__node")).toHaveCount(2);
 
   // Click-to-add from the palette.
@@ -185,10 +185,10 @@ test("left operator palette adds nodes, collapses, and keyboard shortcuts fit an
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByRole("button", { name: "Expand operator palette" })).toBeVisible();
-  await expect(palette.getByText("Compute")).toBeHidden();
+  await expect(palette.getByText("Code", { exact: true })).toBeHidden();
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  await expect(palette.getByText("Compute")).toBeVisible();
+  await expect(palette.getByText("Code", { exact: true })).toBeVisible();
 
   // F fits the view after the canvas has been zoomed in.
   await page.getByRole("button", { name: "Reset zoom to 100%" }).click();
