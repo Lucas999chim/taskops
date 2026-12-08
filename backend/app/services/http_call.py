@@ -14,6 +14,10 @@ import httpx
 from app.services.http_url import HttpUrlError, pin_target
 
 PROBE_TIMEOUT_SECONDS = 5
+# A caller may pass no overall deadline while a long upload or stream is
+# legitimate. Connecting is different: a blackholed TCP handshake must not
+# hang the broker forever, so every request keeps a finite connect timeout.
+CONNECT_TIMEOUT_SECONDS = 10.0
 PUBLISHED_HEADERS = (
     "content-type",
     "content-length",
@@ -119,13 +123,21 @@ class HttpCall:
             else None
         )
         content = None if body is None else _chunks(body)
+        # Keep an explicit overall timeout when the attempt has one, but cap
+        # the connect phase so a blackholed handshake cannot outlive it or
+        # block forever when there is no deadline at all.
+        connect_timeout = (
+            CONNECT_TIMEOUT_SECONDS
+            if timeout_seconds is None
+            else min(timeout_seconds, CONNECT_TIMEOUT_SECONDS)
+        )
         try:
             with self._client.stream(
                 method,
                 target.url,
                 headers=request_headers,
                 content=content,
-                timeout=httpx.Timeout(timeout_seconds),
+                timeout=httpx.Timeout(timeout_seconds, connect=connect_timeout),
                 follow_redirects=False,
                 extensions=extensions,
             ) as response:

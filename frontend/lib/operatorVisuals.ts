@@ -40,8 +40,16 @@ function customAccent(operator: string): string {
   return CUSTOM_ACCENTS[hash % CUSTOM_ACCENTS.length];
 }
 
-export function operatorAccent(operator: string): string {
-  return OPERATOR_ACCENTS[operator as NodeOperator] ?? customAccent(operator);
+export function operatorAccent(
+  operator: string,
+  kind?: "standard" | "branch" | null,
+): string {
+  const builtin = OPERATOR_ACCENTS[operator as NodeOperator];
+  if (builtin) return builtin;
+  // Custom branch operators select downstream nodes like `python_branch`, so
+  // they share its amber branch accent instead of the per-id custom hue.
+  if (kind === "branch") return OPERATOR_ACCENTS.python_branch;
+  return customAccent(operator);
 }
 
 /** Compact duration for a node badge, e.g. `820ms`, `4.2s`, `2m 08s`. */

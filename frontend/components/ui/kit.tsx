@@ -1701,8 +1701,15 @@ export function Upload({
 /* ------------------------------------------------------------------ */
 
 type ToastKind = "success" | "error" | "info" | "warning";
-type ToastItem = { id: number; kind: ToastKind; content: ReactNode; duration: number };
-type MessageConfig = string | { content: ReactNode; duration?: number };
+type ToastItem = {
+  id: number;
+  kind: ToastKind;
+  content: ReactNode;
+  duration: number;
+  /** A repeated call with the same key replaces the previous toast. */
+  key?: string;
+};
+type MessageConfig = string | { content: ReactNode; duration?: number; key?: string };
 
 type AppApi = {
   message: {
@@ -1766,8 +1773,14 @@ export function UIProvider({ children }: { children: ReactNode }) {
         kind,
         content: config.content,
         duration: config.duration ?? (kind === "error" ? 5 : 3.6),
+        key: config.key,
       };
-      setToasts((current) => [...current.slice(-4), item]);
+      setToasts((current) => {
+        const withoutSameKey = config.key
+          ? current.filter((toast) => toast.key !== config.key)
+          : current;
+        return [...withoutSameKey.slice(-4), item];
+      });
     },
     [],
   );

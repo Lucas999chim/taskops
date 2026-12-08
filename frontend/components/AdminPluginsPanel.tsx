@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, FolderX, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
   Alert,
@@ -23,6 +23,8 @@ import {
 import { apiFetch } from "@/lib/api";
 import { resetOperatorCatalogCache } from "@/lib/operatorCatalog";
 import { formatInMacau, formatMacauCompact } from "@/lib/runDisplay";
+
+const RELOAD_TOAST_KEY = "admin-plugins-reload";
 
 function explain(body: unknown, status: number): string {
   if (body && typeof body === "object" && "detail" in body) {
@@ -132,6 +134,9 @@ export function AdminPluginsPanel() {
   const [loading, setLoading] = useState(true);
   const [reloading, setReloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A ref, not only state: two clicks in the same tick would both read the
+  // old `reloading` value before React renders the disabled button.
+  const reloadingRef = useRef(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -164,6 +169,8 @@ export function AdminPluginsPanel() {
   }, [load]);
 
   async function reload() {
+    if (reloadingRef.current) return;
+    reloadingRef.current = true;
     setReloading(true);
     setError(null);
     try {
@@ -175,19 +182,25 @@ export function AdminPluginsPanel() {
           ? "The plugin registry returned an unexpected response."
           : explain(body, response.status);
         setError(detail);
-        message.error(detail);
+        // One stable key replaces an earlier reload toast instead of stacking
+        // duplicates when the button is clicked repeatedly.
+        message.error({ content: detail, key: RELOAD_TOAST_KEY });
         return;
       }
       setSnapshot(next);
       // The catalog is cached for 30 seconds in the browser. Drop it now so
       // the Design palette reads the registry on its next mount.
       resetOperatorCatalogCache();
-      message.success("Plugins reloaded. The operator catalog now uses the new scan.");
+      message.success({
+        content: "Plugins reloaded. The operator catalog now uses the new scan.",
+        key: RELOAD_TOAST_KEY,
+      });
     } catch (cause: unknown) {
       const detail = cause instanceof Error ? cause.message : "Request failed";
       setError(detail);
-      message.error(detail);
+      message.error({ content: detail, key: RELOAD_TOAST_KEY });
     } finally {
+      reloadingRef.current = false;
       setReloading(false);
     }
   }
@@ -214,6 +227,7 @@ export function AdminPluginsPanel() {
           type="primary"
           icon={<RefreshCw className="size-4" />}
           loading={reloading}
+          disabled={reloading}
           onClick={() => void reload()}
           data-testid="admin-plugins-reload"
         >
@@ -308,8 +322,8 @@ export function AdminPluginsPanel() {
                   </div>
                   <Typography.Paragraph type="secondary" className="mt-1 mb-0 text-xs">
                     Mount a host folder read-only and point <code>TASKOPS_PLUGINS_DIR</code> at it.
-                    In Docker Compose the default is <code>./plugins:/plugins:ro</code> with
-                    <code>TASKOPS_PLUGINS_DIR=/plugins</code>. Drop a Python file with a
+                    In Docker Compose the default is <code>./plugins:/plugins:ro</code> with{" "}
+                    <code>TASKOPS_PLUGINS_DIR=/plugins</code>. Drop a Python file with a{" "}
                     <code>MANIFEST</code> there, then reload.
                   </Typography.Paragraph>
                   <Typography.Paragraph type="secondary" className="mt-2 mb-0 text-xs">

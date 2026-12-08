@@ -172,6 +172,7 @@ export function OperatorConfigForm({
                   config={config}
                   connections={connections}
                   readOnly={readOnly}
+                  downstream={downstream}
                   onChange={(next) => onChange(next, node.data.passOutput)}
                 />
               </Fields>
