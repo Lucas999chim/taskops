@@ -15,7 +15,10 @@ import { edgeId, labeledEdgeProps } from "@/lib/dagFlow";
 import { formatShortDuration, operatorAccent } from "@/lib/operatorVisuals";
 import { triggerRuleBadge, triggerRuleDescription, triggerRuleOf } from "@/lib/triggerRule";
 import { OperatorGlyph } from "@/components/OperatorGlyph";
-import { useOperatorMissing } from "@/components/OperatorCatalogProvider";
+import {
+  useOperatorEntry,
+  useOperatorMissing,
+} from "@/components/OperatorCatalogProvider";
 import {
   Background,
   Controls,
@@ -120,7 +123,8 @@ export function snapshotNodeCount(definition: unknown): number {
 
 function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
   const openAttempts = useContext(SnapshotAttemptsContext);
-  const accent = operatorAccent(data.operator);
+  const entry = useOperatorEntry(data.operator);
+  const accent = operatorAccent(data.operator, entry?.kind);
   const missing = useOperatorMissing(data.operator);
   const tone = snapshotTone(data.status);
   const statusLabel = snapshotStatusLabel(data.status);
@@ -175,7 +179,13 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
         <div className="operator-node__body">
           <div className="operator-node__top">
             <span className="operator-node__icon" aria-hidden="true">
-              <OperatorGlyph operator={data.operator} />
+              <OperatorGlyph
+                operator={data.operator}
+                icon={
+                  entry?.icon ||
+                  (entry && !entry.builtin && entry.kind === "branch" ? "GitFork" : "")
+                }
+              />
             </span>
             <div className="operator-node__titles">
               <div className="operator-node__label" title={data.label}>

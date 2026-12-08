@@ -72,15 +72,23 @@ export function OperatorPalette({
               >
                 <span
                   className="operator-palette__icon"
-                  style={{ ["--operator-accent" as string]: operatorAccent(entry.id) }}
+                  style={{
+                    ["--operator-accent" as string]: operatorAccent(entry.id, entry.kind),
+                  }}
                   aria-hidden="true"
                 >
-                  <OperatorGlyph operator={entry.id} icon={entry.icon} />
+                  <OperatorGlyph
+                    operator={entry.id}
+                    icon={
+                      entry.icon ||
+                      (!entry.builtin && entry.kind === "branch" ? "GitFork" : "")
+                    }
+                  />
                 </span>
                 <span className="operator-palette__label">{entry.label}</span>
                 <span
                   className="operator-palette__dot"
-                  style={{ background: operatorAccent(entry.id) }}
+                  style={{ background: operatorAccent(entry.id, entry.kind) }}
                   aria-hidden="true"
                 />
               </button>

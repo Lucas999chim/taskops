@@ -3,7 +3,10 @@
 import { useEffect, useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { OperatorGlyph } from "@/components/OperatorGlyph";
-import { useOperatorMissing } from "@/components/OperatorCatalogProvider";
+import {
+  useOperatorEntry,
+  useOperatorMissing,
+} from "@/components/OperatorCatalogProvider";
 import { useCanvasRun } from "@/components/CanvasRunWatch";
 import { canvasToneLabel } from "@/lib/attemptStatus";
 import { operatorLabel } from "@/lib/dagDefinition";
@@ -20,6 +23,7 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
   const duration = nodeDuration(attempt, running ? now : null);
   const typeLabel = operatorLabel(data.operator);
   const customName = data.displayName?.trim() ?? "";
+  const entry = useOperatorEntry(data.operator);
   const missing = useOperatorMissing(data.operator);
   const title = customName || typeLabel;
   const typeLine = missing
@@ -27,12 +31,19 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
     : customName
       ? typeLabel
       : "Operator";
+  // A manifest `kind: "branch"` plugin selects downstream nodes exactly like
+  // `python_branch`; give it the same icon and accent so the canvas reads it
+  // as a branch, while the built-in comparison `branch` keeps its own ports.
+  const branchPlugin =
+    data.operator !== "branch" &&
+    (data.operator === "python_branch" || entry?.kind === "branch");
   const statusLabel = tone ? canvasToneLabel(tone) : null;
-  const accent = operatorAccent(data.operator);
+  const accent = operatorAccent(data.operator, entry?.kind);
   const className = [
     "operator-node",
     data.operator === "start" ? "is-start" : "",
     data.operator === "branch" ? "is-branch" : "",
+    branchPlugin ? "is-branch-plugin" : "",
     missing ? "is-missing" : "",
     selected ? "is-selected" : "",
     tone ? "is-run" : "",
@@ -62,13 +73,21 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
       <div className="operator-node__body">
         <div className="operator-node__top">
           <span className="operator-node__icon" aria-hidden="true">
-            <OperatorGlyph operator={data.operator} />
+            <OperatorGlyph
+              operator={data.operator}
+              icon={
+                entry?.icon ||
+                (branchPlugin && entry && !entry.builtin ? "GitFork" : "")
+              }
+            />
           </span>
           <div className="operator-node__titles">
             <div className="operator-node__label" title={title}>
               {title}
             </div>
-            <div className="operator-node__type">{typeLine}</div>
+            <div className="operator-node__type" title={typeLine}>
+              {typeLine}
+            </div>
           </div>
           {tone ? <span className={`operator-node__dot is-run-${tone}`} aria-hidden="true" /> : null}
         </div>

@@ -25,7 +25,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.config import get_settings
+from app.database import get_session_factory
 from app.services.cancel_watch import kill_process_group
+from app.services.connection_refs import CONNECTION_KINDS
+from app.services.credentials import (
+    find_data_source,
+    find_host,
+    find_http_connection,
+    find_smtp_connection,
+)
 from app.services.logs import append_log
 from app.services.operators.binding import AttemptCtx, CheckEnv, ParamSpec
 from app.services.operators.identity import OperatorIdentityError, operator_popen_kwargs
@@ -438,7 +446,41 @@ def check(spec: PluginSpec, config: dict, _env: CheckEnv) -> str | None:
         elif param.type == "connection":
             if isinstance(value, bool) or not isinstance(value, (str, int)):
                 return f"{spec.operator_id}: {param.name} must name a connection"
+            if not _connection_exists(value, param.connection_kind):
+                kind = _CONNECTION_LABELS.get(param.connection_kind, "connection")
+                return f"{spec.operator_id}: {param.name} {kind} not found"
     return None
+
+
+_CONNECTION_FINDERS = {
+    "data_source": find_data_source,
+    "host": find_host,
+    "http_connection": find_http_connection,
+    "smtp_connection": find_smtp_connection,
+}
+
+_CONNECTION_LABELS = {
+    "data_source": "data source",
+    "host": "host",
+    "http_connection": "http connection",
+    "smtp_connection": "smtp connection",
+}
+
+
+def _connection_exists(ref: str | int, kind: str | None) -> bool:
+    """Resolve a plugin connection parameter against the saved connections.
+
+    ``kind`` comes from the manifest's ``connection_kind``. Without it, the
+    parameter may name any of the four connection tables, matching the runtime
+    resolver used for a plugin seat.
+    """
+    kinds = (kind,) if kind else CONNECTION_KINDS
+    with get_session_factory()() as session:
+        for candidate in kinds:
+            finder = _CONNECTION_FINDERS.get(candidate)
+            if finder is not None and finder(session, ref) is not None:
+                return True
+    return False
 
 
 def _empty(value: object) -> bool:

@@ -23,7 +23,7 @@ import {
 } from "@/lib/attemptStatus";
 import { formatInMacau, kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
 import { parseDefinition } from "@/lib/dagDefinition";
-import { knownOperatorIds, useOperatorCatalog } from "@/lib/operatorCatalog";
+import { useOperatorCatalog } from "@/lib/operatorCatalog";
 import { downstreamInOrder } from "@/lib/retryPlan";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
 import { canMutateRun } from "@/lib/session";
@@ -118,10 +118,8 @@ export function RunDetailView({
   const { message, modal } = App.useApp();
   const { me } = useSession();
   const operatorCatalog = useOperatorCatalog(Boolean(me));
-  const knownOperators =
-    operatorCatalog.status === "ready"
-      ? knownOperatorIds(operatorCatalog.entries)
-      : null;
+  const catalogEntries =
+    operatorCatalog.status === "ready" ? operatorCatalog.entries : null;
   const router = useRouter();
   const searchParams = useSearchParams();
   const [run, setRun] = useState<RunBody | null>(null);
@@ -661,7 +659,7 @@ export function RunDetailView({
                 }
               />
             ) : (
-              <OperatorCatalogProvider known={knownOperators}>
+              <OperatorCatalogProvider entries={catalogEntries}>
                 <RunSnapshotDiagram
                   definition={run.definition}
                   attempts={attempts}
