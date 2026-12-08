@@ -129,6 +129,20 @@ class HostSftp:
         ]
         return tuple(entries)
 
+    def stat(self, remote: str) -> RemoteEntry | None:
+        """One remote entry, or ``None`` when the path does not exist."""
+        try:
+            attr = self._call(lambda: self._sftp.stat(remote))
+        except SftpError as exc:
+            if exc.reason == "no such file":
+                return None
+            raise
+        name = remote.rstrip("/").rsplit("/", 1)[-1] or "/"
+        return RemoteEntry(name, int(attr.st_size or 0))
+
+    def exists(self, remote: str) -> bool:
+        return self.stat(remote) is not None
+
     def close(self) -> None:
         if self._closed:
             return
@@ -291,10 +305,20 @@ def open_host_sftp(
 def _load_key(private_key: str | None) -> paramiko.PKey | None:
     if private_key is None:
         return None
-    try:
-        return paramiko.PKey.from_private_key(io.StringIO(private_key))
-    except (paramiko.SSHException, OSError, ValueError):
-        raise OSError("failed to start") from None
+    # Paramiko 5 removed the base-class ``PKey.from_private_key`` dispatch: the
+    # base constructor does not accept ``file_obj``. Try the concrete key types
+    # in the same order the old dispatcher did.
+    loaders = [
+        getattr(paramiko, name)
+        for name in ("Ed25519Key", "RSAKey", "ECDSAKey", "DSSKey")
+        if hasattr(paramiko, name)
+    ]
+    for loader in loaders:
+        try:
+            return loader.from_private_key(io.StringIO(private_key))
+        except (paramiko.SSHException, OSError, TypeError, ValueError):
+            continue
+    raise OSError("failed to start") from None
 
 
 def _open_jump(
