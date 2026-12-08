@@ -6,13 +6,57 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from app.database import get_session_factory
-from app.services.connection_refs import GateTarget
+from app.services.connection_refs import CONNECTION_KINDS, GateTarget
 from app.services.credentials import find_data_source, find_host, find_http_connection, find_smtp_connection
 from app.services.operators.types import OperatorOutcome
 from app.services.xcom import ExpandSite, TemplateScope
 
 if TYPE_CHECKING:
     from app.services.cancel_watch import CancelWatch
+
+
+PARAM_TYPES = ("string", "text", "number", "boolean", "select", "connection")
+
+
+@dataclass(frozen=True)
+class ParamSpec:
+    """One manifest parameter of a custom operator.
+
+    ``templateable`` controls whether the value is rendered through the normal
+    ``{{ ... }}`` pass. A plugin may set it on any type; ``string`` and ``text``
+    default to true, every other type defaults to false.
+    """
+
+    name: str
+    label: str
+    type: str = "string"
+    required: bool = False
+    default: object | None = None
+    options: tuple[object, ...] = ()
+    connection_kind: str | None = None
+    templateable: bool = False
+    description: str = ""
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "name": self.name,
+            "label": self.label,
+            "type": self.type,
+            "required": self.required,
+            "default": self.default,
+            "options": list(self.options),
+            "connection_kind": self.connection_kind,
+            "templateable": self.templateable,
+            "description": self.description,
+        }
+
+
+_FINDERS = {
+    "data_source": find_data_source,
+    "host": find_host,
+    "http_connection": find_http_connection,
+    "smtp_connection": find_smtp_connection,
+}
 
 
 @dataclass(frozen=True)
@@ -48,6 +92,16 @@ class CheckEnv:
 class Seat:
     def resolve(self, config: Mapping[str, object]) -> GateTarget | None:
         raise NotImplementedError
+
+    def resolve_all(self, config: Mapping[str, object]) -> tuple[GateTarget, ...]:
+        """Every connection this node holds a seat on.
+
+        Built-in operators hold at most one; a custom operator may declare
+        several ``connection`` parameters. The caller acquires them in the
+        fixed ``(kind, connection_id)`` order returned here.
+        """
+        target = self.resolve(config)
+        return () if target is None else (target,)
 
 
 @dataclass(frozen=True)
@@ -106,6 +160,47 @@ class SmtpSeat(Seat):
             if row is None:
                 return None
             return GateTarget(kind="smtp_connection", connection_id=row.id, name=row.name)
+
+
+@dataclass(frozen=True)
+class PluginSeat(Seat):
+    """Seat for every ``connection`` parameter of a custom operator.
+
+    Targets are resolved inside one session and returned sorted by
+    ``(kind, connection_id)``. The gate acquires them in that order, so two
+    plugins that name the same connections in opposite config order still
+    acquire them in the same global order and cannot deadlock.
+    """
+
+    params: tuple[ParamSpec, ...]
+
+    def resolve(self, config: Mapping[str, object]) -> GateTarget | None:
+        targets = self.resolve_all(config)
+        return targets[0] if targets else None
+
+    def resolve_all(self, config: Mapping[str, object]) -> tuple[GateTarget, ...]:
+        found: list[GateTarget] = []
+        with get_session_factory()() as session:
+            for param in self.params:
+                if param.type != "connection":
+                    continue
+                ref = _connection_ref(config, param.name)
+                if ref is None:
+                    continue
+                kinds = (param.connection_kind,) if param.connection_kind else CONNECTION_KINDS
+                for kind in kinds:
+                    finder = _FINDERS.get(kind)
+                    if finder is None:
+                        continue
+                    row = finder(session, ref)
+                    if row is None:
+                        continue
+                    target = GateTarget(kind=kind, connection_id=row.id, name=row.name)
+                    if target not in found:
+                        found.append(target)
+                    break
+        found.sort(key=lambda target: (target.kind, target.connection_id))
+        return tuple(found)
 
 
 @dataclass(frozen=True)
