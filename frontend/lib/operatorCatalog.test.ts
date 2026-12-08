@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ConnectionLists } from "@/lib/connectionCatalog";
 import {
@@ -10,10 +10,17 @@ import {
   mergeOperatorEntries,
   operatorFilterOptions,
   readOperatorCatalog,
+  requestOperatorCatalog,
+  resetOperatorCatalogCache,
   type OperatorCatalogEntry,
   type OperatorParam,
 } from "@/lib/operatorCatalog";
 import { OPERATORS } from "@/lib/dagDefinition";
+
+afterEach(() => {
+  resetOperatorCatalogCache();
+  vi.unstubAllGlobals();
+});
 
 const CUSTOM: OperatorCatalogEntry = {
   id: "example_echo",
@@ -209,5 +216,44 @@ describe("knownOperatorIds", () => {
     expect(known.has("start")).toBe(true);
     expect(known.has("example_echo")).toBe(true);
     expect(known.has("removed_plugin")).toBe(false);
+  });
+});
+
+describe("operator catalog cache", () => {
+  const body = {
+    operators: [{ id: "example_echo", label: "Example Echo", builtin: false }],
+    errors: [],
+  };
+
+  it("serves the TTL cache until resetOperatorCatalogCache clears it", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    resetOperatorCatalogCache();
+
+    const first = await requestOperatorCatalog();
+    const second = await requestOperatorCatalog();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(second).toBe(first);
+
+    resetOperatorCatalogCache();
+    await requestOperatorCatalog();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("never caches a failed read", async () => {
+    const fetchMock = vi.fn(async () => new Response("unavailable", { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+    resetOperatorCatalogCache();
+
+    const first = await requestOperatorCatalog();
+    expect(first.failed).toBe(true);
+    await requestOperatorCatalog();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

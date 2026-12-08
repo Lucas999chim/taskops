@@ -196,6 +196,49 @@ def test_broken_plugins_are_isolated_and_listed(client, plugins):
     }
 
 
+def test_admin_plugins_reports_path_mtime_and_directory_status(
+    client, tmp_path, monkeypatch
+):
+    directory = tmp_path / "plugins"
+    directory.mkdir()
+    path = _write(
+        directory,
+        "good.py",
+        'MANIFEST = {"id": "good_plugin", "label": "Good"}\n'
+        "def run(params, ctx):\n    pass\n",
+    )
+    monkeypatch.setenv("TASKOPS_PLUGINS_DIR", str(directory))
+    get_settings.cache_clear()
+    registry.reset()
+
+    try:
+        body = client.get("/admin/plugins").json()
+        assert body["directory_status"] == "ready"
+        row = body["loaded"][0]
+        assert row["path"] == str(path.resolve())
+        assert isinstance(row["modified_at"], str)
+        assert row["modified_at"].endswith("+00:00")
+
+        missing = tmp_path / "missing"
+        monkeypatch.setenv("TASKOPS_PLUGINS_DIR", str(missing))
+        get_settings.cache_clear()
+        registry.reset()
+        body = client.get("/admin/plugins").json()
+        assert body["directory_status"] == "missing"
+        assert body["loaded"] == []
+
+        monkeypatch.delenv("TASKOPS_PLUGINS_DIR")
+        get_settings.cache_clear()
+        registry.reset()
+        body = client.get("/admin/plugins").json()
+        assert body["directory_status"] == "unset"
+        assert body["plugins_dir"] is None
+    finally:
+        registry.reset()
+        monkeypatch.delenv("TASKOPS_PLUGINS_DIR", raising=False)
+        get_settings.cache_clear()
+
+
 def test_builtin_id_and_duplicate_ids_are_rejected_not_silently_overwritten(client, plugins):
     _write(plugins, "over_bash.py", 'MANIFEST = {"id": "bash", "label": "Not Bash"}\ndef run(params, ctx):\n    pass\n')
     _write(plugins, "dup_a.py", 'MANIFEST = {"id": "dup_op", "label": "A"}\ndef run(params, ctx):\n    pass\n')

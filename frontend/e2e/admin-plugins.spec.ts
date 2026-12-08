@@ -1,0 +1,85 @@
+import { expect, test, type Page } from "@playwright/test";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+const USERNAME = process.env.E2E_USERNAME ?? "admin";
+const PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
+
+const PLUGINS_DIR =
+  process.env.E2E_PLUGINS_DIR ?? path.resolve(process.cwd(), "..", "plugins");
+const BROKEN_PLUGIN = path.join(PLUGINS_DIR, "e2e_broken_plugin.py");
+const TEMP_PLUGIN = path.join(PLUGINS_DIR, "e2e_temp_plugin.py");
+
+const TEMP_SOURCE = `MANIFEST = {
+    "id": "e2e_temp_operator",
+    "label": "E2E Temp Operator",
+    "category": "Examples",
+    "description": "Added by the admin plugins end-to-end test.",
+    "kind": "standard",
+}
+
+
+def run(params, ctx):
+    return {"status": "ok"}
+`;
+
+async function signIn(page: Page) {
+  await page.goto("/login");
+  await page.getByPlaceholder("Username").fill(USERNAME);
+  await page.locator('input[type="password"]').fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/$/);
+}
+
+test("admin plugins lists loaded files and error cards, then reloads the catalog", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await mkdir(PLUGINS_DIR, { recursive: true });
+  await writeFile(BROKEN_PLUGIN, "def broken(:\n    pass\n", "utf8");
+
+  try {
+    await signIn(page);
+    await page.goto("/admin?tab=plugins");
+
+    await expect(
+      page.getByRole("heading", { name: "Custom operator plugins" }),
+    ).toBeVisible();
+
+    const loaded = page.getByTestId("admin-plugins-loaded");
+    await expect(loaded).toContainText("example_echo");
+    await expect(loaded).toContainText("Example Echo");
+    await expect(loaded).toContainText("example_echo.py");
+
+    const brokenCard = page.getByTestId("plugin-error-card").filter({
+      hasText: "e2e_broken_plugin.py",
+    });
+    await expect(brokenCard).toBeVisible();
+
+    const created = await page.request.post("/api/dags", {
+      data: { name: `E2E admin plugins ${Date.now()}`, concurrency: 1 },
+    });
+    expect(created.status()).toBe(201);
+    const dagId = (await created.json()).id as number;
+
+    await writeFile(TEMP_PLUGIN, TEMP_SOURCE, "utf8");
+    await page.getByTestId("admin-plugins-reload").click();
+    await expect(loaded).toContainText("e2e_temp_operator");
+    await expect(loaded).toContainText("E2E Temp Operator");
+
+    await rm(BROKEN_PLUGIN, { force: true });
+    await page.getByTestId("admin-plugins-reload").click();
+    await expect(page.getByTestId("plugin-error-card")).toHaveCount(0);
+
+    await page.goto(`/tasks/${dagId}/design`);
+    await expect(
+      page.getByTestId("operator-palette-item-e2e_temp_operator"),
+    ).toBeVisible();
+  } finally {
+    await rm(BROKEN_PLUGIN, { force: true });
+    await rm(TEMP_PLUGIN, { force: true });
+    await page.request
+      .post("/api/admin/plugins/reload")
+      .catch(() => undefined);
+  }
+});
