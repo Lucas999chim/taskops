@@ -40,7 +40,28 @@ test("admin plugins lists loaded files and error cards, then reloads the catalog
 
   try {
     await signIn(page);
-    await page.goto("/admin?tab=plugins");
+
+    const taskName = `E2E admin plugins ${Date.now()}`;
+    const created = await page.request.post("/api/dags", {
+      data: { name: taskName, concurrency: 1 },
+    });
+    expect(created.status()).toBe(201);
+    const dagId = (await created.json()).id as number;
+
+    // Fill the 30-second catalog cache before the new plugin exists.
+    await page.goto(`/tasks/${dagId}/design`);
+    const palette = page.getByTestId("operator-palette");
+    await expect(palette).toBeVisible();
+    await expect(
+      page.getByTestId("operator-palette-item-e2e_temp_operator"),
+    ).toHaveCount(0);
+
+    await writeFile(TEMP_PLUGIN, TEMP_SOURCE, "utf8");
+
+    // Client-side navigation keeps the module-level catalog cache alive.
+    await page.getByRole("button", { name: "Admin" }).click();
+    await expect(page).toHaveURL(/\/admin/);
+    await page.getByRole("tab", { name: "Plugins" }).click();
 
     await expect(
       page.getByRole("heading", { name: "Custom operator plugins" }),
@@ -56,13 +77,6 @@ test("admin plugins lists loaded files and error cards, then reloads the catalog
     });
     await expect(brokenCard).toBeVisible();
 
-    const created = await page.request.post("/api/dags", {
-      data: { name: `E2E admin plugins ${Date.now()}`, concurrency: 1 },
-    });
-    expect(created.status()).toBe(201);
-    const dagId = (await created.json()).id as number;
-
-    await writeFile(TEMP_PLUGIN, TEMP_SOURCE, "utf8");
     await page.getByTestId("admin-plugins-reload").click();
     await expect(loaded).toContainText("e2e_temp_operator");
     await expect(loaded).toContainText("E2E Temp Operator");
@@ -71,7 +85,11 @@ test("admin plugins lists loaded files and error cards, then reloads the catalog
     await page.getByTestId("admin-plugins-reload").click();
     await expect(page.getByTestId("plugin-error-card")).toHaveCount(0);
 
-    await page.goto(`/tasks/${dagId}/design`);
+    // The reload cleared the browser cache, so Design sees the operator now.
+    await page.getByRole("button", { name: "Tasks" }).click();
+    await page.getByPlaceholder("Search tasks").fill(taskName);
+    await page.getByRole("link", { name: taskName }).click();
+    await page.getByRole("tab", { name: "Design" }).click();
     await expect(
       page.getByTestId("operator-palette-item-e2e_temp_operator"),
     ).toBeVisible();
