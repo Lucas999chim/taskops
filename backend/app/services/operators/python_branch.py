@@ -34,11 +34,33 @@ from app.services.operators.python_script import (
     resolve_script,
     run_file,
     script_args,
+    with_context_env,
 )
 from app.services.operators.types import OperatorOutcome
 from app.services.workdirs import OUTSIDE_WORKDIR, OutsideWorkdir, attempt_dir
 
 OPERATOR = "python_branch"
+
+
+def _with_context(
+    extra_env: dict[str, str],
+    *,
+    run_id: int,
+    dag_id: int,
+    attempt_id: int,
+    node_id: str,
+    mode: str,
+    cwd: str,
+) -> dict[str, str]:
+    return with_context_env(
+        extra_env,
+        run_id=run_id,
+        dag_id=dag_id,
+        attempt_id=attempt_id,
+        node_id=node_id,
+        mode=mode,
+        workdir=cwd,
+    )
 
 
 def execute(ctx: AttemptCtx) -> OperatorOutcome:
@@ -73,8 +95,17 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
                     cancel=ctx.cancel,
                     timeout_seconds=ctx.timeout_seconds,
                     cwd=cwd,
-                    extra_env=extra_env,
+                    extra_env=_with_context(
+                        extra_env,
+                        run_id=ctx.run_id,
+                        dag_id=ctx.dag_id,
+                        attempt_id=ctx.attempt_id,
+                        node_id=ctx.node_id,
+                        mode=mode,
+                        cwd=cwd,
+                    ),
                     operator=OPERATOR,
+                    run_dir=ctx.run_dir,
                 )
         except OutsideWorkdir:
             append_log(ctx.log_path, OUTSIDE_WORKDIR, level="ERROR")
@@ -88,8 +119,17 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
                     cancel=ctx.cancel,
                     timeout_seconds=ctx.timeout_seconds,
                     cwd=cwd,
-                    extra_env=extra_env,
+                    extra_env=_with_context(
+                        extra_env,
+                        run_id=ctx.run_id,
+                        dag_id=ctx.dag_id,
+                        attempt_id=ctx.attempt_id,
+                        node_id=ctx.node_id,
+                        mode=mode,
+                        cwd=cwd,
+                    ),
                     operator=OPERATOR,
+                    run_dir=ctx.run_dir,
                 )
         except OutsideWorkdir:
             append_log(ctx.log_path, OUTSIDE_WORKDIR, level="ERROR")

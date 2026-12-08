@@ -192,6 +192,16 @@ def _message_bytes(
     return root.as_bytes(policy=policy.SMTP)
 
 
+def build_message_bytes(
+    mail: OutgoingMail,
+    *,
+    sender: str,
+    files: tuple[tuple[str, bytes], ...] = (),
+) -> bytes:
+    """Public wrapper used by the connection broker's SMTP hook."""
+    return _message_bytes(mail, sender=sender, files=files)
+
+
 def _connection(value: object) -> str:
     if isinstance(value, bool) or not isinstance(value, (str, int)) or str(value).strip() == "":
         raise EmailRejected("smtp connection is required")
