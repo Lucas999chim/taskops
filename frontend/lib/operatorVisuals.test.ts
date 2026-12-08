@@ -37,3 +37,18 @@ describe("formatShortDuration", () => {
     expect(formatShortDuration(Number.NaN)).toBe("—");
   });
 });
+
+describe("branch operator accents", () => {
+  it("gives a custom branch plugin the python_branch accent", () => {
+    expect(operatorAccent("my_branch_plugin", "branch")).toBe(
+      operatorAccent("python_branch"),
+    );
+  });
+
+  it("keeps built-in accents even when a branch kind is supplied", () => {
+    expect(operatorAccent("branch", "branch")).toBe(operatorAccent("branch"));
+    expect(operatorAccent("python_branch", "branch")).toBe(
+      operatorAccent("python_branch"),
+    );
+  });
+});

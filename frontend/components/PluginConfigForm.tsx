@@ -2,7 +2,8 @@
 
 import type { ReactNode } from "react";
 
-import { Input, InputNumber, Select, Switch } from "@/components/ui/kit";
+import { Button, Input, InputNumber, Select, Switch } from "@/components/ui/kit";
+import { copyText } from "@/lib/clipboard";
 import type { ConnectionLists } from "@/lib/connectionCatalog";
 import {
   configValue,
@@ -22,27 +23,36 @@ export function PluginConfigForm({
   connections,
   readOnly,
   onChange,
+  downstream = [],
 }: {
   entry: OperatorCatalogEntry;
   config: OperatorConfig;
   connections: ConnectionLists;
   readOnly: boolean;
   onChange: (next: OperatorConfig) => void;
+  downstream?: { id: string; label: string }[];
 }) {
   function setValue(name: string, value: unknown) {
     onChange({ ...config, [name]: value });
   }
 
+  const branchNote =
+    entry.kind === "branch" ? <BranchPluginNote downstream={downstream} /> : null;
+
   if (entry.params.length === 0) {
     return (
-      <p className="inspector-note">
-        This plugin declares no parameters. It will run with an empty config.
-      </p>
+      <>
+        {branchNote}
+        <p className="inspector-note">
+          This plugin declares no parameters. It will run with an empty config.
+        </p>
+      </>
     );
   }
 
   return (
     <>
+      {branchNote}
       {entry.params.map((param) => (
         <Field
           key={param.name}
@@ -239,6 +249,38 @@ function asSelectValue(value: unknown): string | number | undefined {
     return value;
   }
   return undefined;
+}
+
+function BranchPluginNote({
+  downstream,
+}: {
+  downstream: { id: string; label: string }[];
+}) {
+  return (
+    <div className="inspector-note" data-testid="plugin-branch-note">
+      <p style={{ marginTop: 0 }}>
+        This is a branch plugin. Its return value selects direct downstream nodes: one node id, a
+        list of ids, or an empty list to skip them all. It connects like{" "}
+        <code>python_branch</code>: one output handle, any number of downstream edges.
+      </p>
+      {downstream.length === 0 ? (
+        <span className="inspector-hint">
+          Connect this node to at least one downstream node first.
+        </span>
+      ) : (
+        <>
+          <p style={{ marginBottom: 4 }}>Direct downstream ids you can return:</p>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {downstream.map((item) => (
+              <Button key={item.id} size="small" onClick={() => void copyText(item.id)}>
+                {item.id}
+              </Button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 function Field({

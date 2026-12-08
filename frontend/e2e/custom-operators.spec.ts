@@ -175,6 +175,11 @@ test("a removed plugin degrades to a read-only missing node instead of a blank p
   await expect(missingNode).toBeVisible();
   await expect(missingNode).toContainText("Missing plugin");
   await expect(missingNode).toContainText(missingOperator);
+  // The type line truncates a long operator id; its title keeps the full text.
+  await expect(missingNode.locator(".operator-node__type")).toHaveAttribute(
+    "title",
+    `Missing plugin · ${missingOperator}`,
+  );
   await missingNode.click();
 
   const panel = page.getByTestId("missing-operator-panel");
