@@ -87,7 +87,7 @@ def _fingerprint(directory: Path | None) -> object:
             # but edits under it still change what a plugin imports. Its mtime
             # must therefore take part in the directory fingerprint. Only
             # dot-entries are skipped.
-            if child.name.startswith("."):
+            if child.name.startswith(".") or child.name == "__pycache__":
                 continue
             try:
                 info = child.stat()
