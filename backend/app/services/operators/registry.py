@@ -255,6 +255,7 @@ class OperatorRegistry:
             return {
                 "plugins_dir": self._directory,
                 "directory": self._directory,
+                "directory_status": _directory_status(self._directory),
                 "last_scan_at": self._last_scan_at,
                 "loaded": loaded,
                 "plugins": loaded,
@@ -437,8 +438,27 @@ def _plugin_payload(plugin: LoadedPlugin) -> dict[str, object]:
         "icon": manifest["icon"],
         "kind": manifest["kind"],
         "file": plugin.file,
+        "path": str(plugin.path),
+        "modified_at": _modified_at(plugin.path),
         "params": [param.as_dict() for param in plugin.params],
     }
+
+
+def _directory_status(directory: str | None) -> str:
+    """Classify the configured plugins root for the admin page."""
+    if directory is None:
+        return "unset"
+    try:
+        return "ready" if Path(directory).is_dir() else "missing"
+    except OSError:
+        return "missing"
+
+
+def _modified_at(path: Path) -> str | None:
+    try:
+        return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).isoformat()
+    except OSError:
+        return None
 
 
 def _safe_error(exc: BaseException) -> str:

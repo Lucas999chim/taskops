@@ -344,7 +344,7 @@ async function loadOperatorCatalog(): Promise<CatalogLoad> {
   }
 }
 
-function requestOperatorCatalog(): Promise<CatalogLoad> {
+export function requestOperatorCatalog(): Promise<CatalogLoad> {
   if (cached && Date.now() - cachedAt < CATALOG_TTL_MS) {
     return Promise.resolve(cached);
   }

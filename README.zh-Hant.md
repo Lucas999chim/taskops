@@ -16,6 +16,7 @@ Worker 會執行 `bash`、`python`、`python_branch`、`sql_execute`、`sql_expo
 - `docker-compose.live-sql.yml` — 僅供測試使用的 MySQL 8.4 與 PostgreSQL 16。`docker compose up` 不會啟動它
 - `docs/nginx.example.conf` — 可選的反向代理範例，應用程式本身不會讀取
 - `docs/attempt-log-standard.md` — attempt log 行格式與算子訊息（唯一權威來源）
+- `docs/custom-operators.zh-Hant.md` — 自訂算子外掛：manifest、SDK、掛載與管理頁重新載入
 
 ## Docker Desktop
 
@@ -393,6 +394,10 @@ Trigger 仍然會記錄一個 run-level attempt。當圖具有 node 且 run 尚�
 LDAP：設定 `LDAP_URL`。API 僅在此時 import `ldap3`。Bind 使用 `LDAP_USER_DN_TEMPLATE`（`{username}` 與 `{base}`）。來自 `LDAP_GROUP_ATTRIBUTE` 的群組值必須等於 `RoleMapping.ldap_group`。admin 會在 admin 頁面或以 `POST /role-mappings` 加入這些 row。沒有映射的群組會被拒絕。使用者名稱亦必須在登入白名單上。admin 會在 admin 頁面或以 `POST /login-whitelist`、正文 `{"username": "alice"}` 加入它。比對必須完全一致且區分大小寫，伺服器不會 trim。空白白名單會封鎖所有 LDAP 使用者。本地 admin（`LOCAL_ADMIN_USERNAME`）永遠不會接受白名單檢查。移除使用者名稱會封鎖該使用者的下一次登入。已開啟的 session 會在登入後 `SESSION_ABSOLUTE_TTL_HOURS`（預設 12 小時）到期，或在 `SESSION_IDLE_TIMEOUT_MINUTES`（預設 60 分鐘）沒有請求後失效，以先到者為準；logout 會即時撤銷。被拒絕的 token 會回傳 401，原因為 `session expired`、`session idle timeout` 或 `session revoked`，訊息永不包含 token。`last_used_at` 每分鐘最多更新一次。在新增這些欄位之前儲存的 session 會被拒絕，因此升級後需要重新登入。失效的 session 會在 `SESSION_PURGE_GRACE_DAYS`（預設 7；0 代表下一次掃描即刪）之後被刪除；API 於啟動時掃描一次，之後每個 process 最多每 24 小時一次。升級會建立空白白名單，因此請先以本地 admin 登入，加入 LDAP 使用者之後，他們才能再次登入。測試使用一個目錄替身（`set_directory`）而不是真實伺服器。
 
 trigger 上的 `triggered_by` 為已登入的使用者名稱。用戶端提供的 actor 會被忽略。
+
+## 自訂算子
+
+`TASKOPS_PLUGINS_DIR` 可在不重建映像的情況下加入 Python 算子。Admin → Plugins 頁面列出已載入檔案與隔離的載入錯誤，並提供重新載入按鈕，可即時更新 Design 算子面板。manifest、參數型別、`taskops` SDK、分支外掛與 `_shared/` 輔助模組的說明請參閱 [docs/custom-operators.zh-Hant.md](docs/custom-operators.zh-Hant.md)。
 
 ## XCom
 
