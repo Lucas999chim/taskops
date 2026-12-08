@@ -22,6 +22,11 @@ from app.database import immediate_transaction
 from app.models.access import TaskFolder
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
+from app.services.system_settings import (
+    DEFAULT_SHOW_BUILTIN_EXAMPLES,
+    SHOW_BUILTIN_EXAMPLES,
+    ensure_setting,
+)
 
 logger = logging.getLogger("task_orchestrator.builtin_examples")
 
@@ -555,6 +560,8 @@ def seed_builtin_examples() -> int:
     # start together cannot both create the folder or the same example.
     with immediate_transaction() as tx:
         session = tx.session
+        # Persist the documented default so the switch exists from day one.
+        ensure_setting(session, SHOW_BUILTIN_EXAMPLES, DEFAULT_SHOW_BUILTIN_EXAMPLES)
         folder = session.scalar(
             select(TaskFolder).where(TaskFolder.name == EXAMPLES_FOLDER_NAME)
         )

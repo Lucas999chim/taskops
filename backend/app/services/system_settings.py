@@ -19,6 +19,16 @@ def get_setting(session: Session, key: str, default: object = None) -> object:
     return default if row is None or row.value is None else row.value
 
 
+def ensure_setting(session: Session, key: str, default: object) -> SystemSetting:
+    """Insert the documented default once; an existing row is never touched."""
+    row = session.get(SystemSetting, key)
+    if row is None:
+        row = SystemSetting(key=key, value=default)
+        session.add(row)
+        session.flush()
+    return row
+
+
 def set_setting(session: Session, key: str, value: object) -> SystemSetting:
     row = session.get(SystemSetting, key)
     if row is None:
