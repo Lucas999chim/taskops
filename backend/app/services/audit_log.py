@@ -18,6 +18,8 @@ CLEAR_REJECTED = "clear_rejected"
 EXECUTE = "execute"
 STALE_FAILED = "stale_failed"
 RETENTION_SWEEP = "retention_sweep"
+MARK_SUCCESS = "mark_success"
+DEBUG_PRUNE = "debug_prune"
 
 
 def append_audit(

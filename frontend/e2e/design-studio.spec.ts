@@ -244,3 +244,46 @@ test("older published versions open read-only with a restore action", async ({ p
   await expect(page.getByText("Dry Run (no-op)")).toBeVisible();
   await expect(page.getByText(/Run Published v\d+/)).toBeVisible();
 });
+
+test("Test this node opens the inline test output drawer below the canvas", async ({ page }) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E inline test ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+
+  const definition = twoStepDefinition();
+  definition.nodes[1].config = { command: "echo hello-inline-drawer" };
+  const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition },
+  });
+  expect(draft.status()).toBe(200);
+
+  await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  await page.locator(".react-flow__node").filter({ hasText: "Bash" }).click();
+  await page.getByRole("button", { name: "Test this node" }).click();
+
+  const drawer = page.getByTestId("design-test-console");
+  await expect(drawer).toBeVisible();
+  await expect(drawer).toContainText("Test output");
+  await expect(page).toHaveURL(new RegExp(`/tasks/${dagId}/design`));
+  await expect(drawer.locator(".run-console__log")).toContainText("hello-inline-drawer", {
+    timeout: 20_000,
+  });
+  await expect(drawer.getByText("Succeeded")).toBeVisible({ timeout: 20_000 });
+
+  await drawer.getByRole("tab", { name: "XCom Output" }).click();
+  await expect(drawer.locator(".run-console__body")).toContainText(/no XCom/i, {
+    timeout: 10_000,
+  });
+
+  await drawer.getByRole("button", { name: "Collapse test output" }).click();
+  await expect(page.getByRole("button", { name: "Expand test output" })).toBeVisible();
+  await expect(drawer.locator(".run-console__body")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Expand test output" }).click();
+  await expect(drawer.locator(".run-console__body")).toBeVisible();
+});

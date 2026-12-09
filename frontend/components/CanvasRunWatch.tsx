@@ -3,23 +3,32 @@
 import { AttemptLog } from "@/components/AttemptLog";
 import { XcomPanel } from "@/components/XcomPanel";
 import { EmptyHint } from "@/components/EmptyHint";
+import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
 import {
+  attemptForNode,
   attemptIdForNode,
   canvasTone,
   snapshotNodeLabel,
   connectionWaitTag,
   nodeAttemptStatus,
   readConnectionWait,
-  type AttemptContext,
   type AttemptRef,
   type CanvasTone,
 } from "@/lib/attemptStatus";
 import { parseDefinition } from "@/lib/dagDefinition";
+import { formatDurationMs, formatRelativeTime, parseRunTime } from "@/lib/runDisplay";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
-import { Download } from "lucide-react";
-import { Alert, App, Button, Drawer, Empty, Space, Tag, Typography } from "@/components/ui/kit";
-import Link from "next/link";
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  GripHorizontal,
+  X,
+} from "lucide-react";
+import { Alert, App, Button, Empty, Select, Tag, Typography } from "@/components/ui/kit";
 import {
   createContext,
   useCallback,
@@ -40,10 +49,24 @@ type WatchedAttempt = AttemptRef & {
 type WatchedRun = {
   id: number;
   status: string;
+  kind?: string;
   dry_run: boolean;
   try_node_id: string | null;
   definition: unknown;
+  created_at?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
   attempts: WatchedAttempt[];
+};
+
+type HistoryRow = {
+  id: number;
+  kind: string;
+  status: string;
+  try_node_id: string | null;
+  created_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
 };
 
 type CanvasRunValue = {
@@ -57,30 +80,46 @@ type CanvasRunValue = {
 
 const CanvasRunContext = createContext<CanvasRunValue | null>(null);
 
+const CONSOLE_MIN_HEIGHT = 180;
+const CONSOLE_DEFAULT_HEIGHT = 300;
+const COLLAPSED_HEIGHT = 52;
+const HISTORY_LIMIT = 10;
+
 export function useCanvasRun(): CanvasRunValue | null {
   return useContext(CanvasRunContext);
 }
 
 export function CanvasRunProvider({
+  dagId,
   runId,
+  onSelectRun,
+  onClose,
   children,
 }: {
+  dagId: number;
   runId: number | null;
+  onSelectRun?: (runId: number) => void;
+  onClose?: () => void;
   children: ReactNode;
 }) {
   const { message } = App.useApp();
   const [run, setRun] = useState<WatchedRun | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(runId !== null);
+  const [panelHeight, setPanelHeight] = useState(CONSOLE_DEFAULT_HEIGHT);
+  const [consoleTab, setConsoleTab] = useState<"logs" | "xcom">("logs");
+  const [activeNodeOverride, setActiveNodeOverride] = useState<string | null>(null);
   const [logAttemptId, setLogAttemptId] = useState<number | null>(null);
-  const [logNodeId, setLogNodeId] = useState<string | null>(null);
   const [logText, setLogText] = useState("");
   const [logOffset, setLogOffset] = useState(0);
   const [logEof, setLogEof] = useState(false);
   const [logLoading, setLogLoading] = useState(false);
   const [logError, setLogError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [history, setHistory] = useState<HistoryRow[]>([]);
+  const [now, setNow] = useState(() => Date.now());
   const attemptsRef = useRef<WatchedAttempt[]>([]);
   const logAttemptRef = useRef<number | null>(null);
   const logNodeRef = useRef<string | null>(null);
@@ -135,6 +174,66 @@ export function CanvasRunProvider({
     };
   }, [runId, reloadToken]);
 
+  const live = run?.status === "queued" || run?.status === "running";
+
+  useEffect(() => {
+    if (!live) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [live]);
+
+  const tryNodeId = run?.try_node_id ?? null;
+  const activeNodeId = activeNodeOverride ?? tryNodeId;
+
+  useEffect(() => {
+    if (!tryNodeId) return;
+    let stopped = false;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await apiFetch(
+          `/dags/${dagId}/debug-runs?limit=50`,
+          { signal: controller.signal },
+        );
+        const body: unknown = await response.json().catch(() => null);
+        if (stopped || !response.ok) return;
+        const rows = readHistory(body);
+        if (!rows) return;
+        setHistory(
+          rows
+            .filter((row) => row.kind === "try" && row.try_node_id === tryNodeId)
+            .slice(0, HISTORY_LIMIT),
+        );
+      } catch {
+        if (!stopped) setHistory([]);
+      }
+    })();
+    return () => {
+      stopped = true;
+      controller.abort();
+    };
+  }, [dagId, tryNodeId, runId, run?.status]);
+
+  const startLog = useCallback((nodeId: string, attemptId: number | null) => {
+    logAttemptRef.current = attemptId;
+    logNodeRef.current = nodeId;
+    setLogAttemptId(attemptId);
+    setLogText("");
+    setLogOffset(0);
+    setLogEof(false);
+    setLogError(null);
+    setLogLoading(attemptId !== null);
+    setCopied(false);
+  }, []);
+
+  useEffect(() => {
+    if (!panelOpen || !run || !activeNodeId) return;
+    const attemptId = attemptIdForNode(run.attempts, activeNodeId);
+    if (attemptId === null) return;
+    if (logAttemptRef.current === attemptId && logNodeRef.current === activeNodeId) return;
+    startLog(activeNodeId, attemptId);
+  }, [activeNodeId, panelOpen, run, startLog]);
+
   useEffect(() => {
     if (logAttemptId === null || runId === null) return;
     const attemptId = logAttemptId;
@@ -171,13 +270,13 @@ export function CanvasRunProvider({
         setLogError(null);
         setLogLoading(false);
         const row = attemptsRef.current.find((item) => item.id === attemptId);
-        const live = row === undefined || row.status === "queued" || row.status === "running";
+        const attemptLive = row === undefined || row.status === "queued" || row.status === "running";
         if (stopped) return;
         if (!chunk.eof && advanced && chunk.content.length > 0) {
           timer = window.setTimeout(() => void pull(), 0);
           return;
         }
-        if (!chunk.eof || live) {
+        if (!chunk.eof || attemptLive) {
           timer = window.setTimeout(() => void pull(), 1000);
         }
       } catch (error: unknown) {
@@ -197,32 +296,19 @@ export function CanvasRunProvider({
 
   const marks = useMemo(() => marksFor(run), [run]);
 
-  const openLog = useCallback((context: AttemptContext) => {
-    if (!run || context.nodeId === "") return;
-    const inRun = parseDefinition(run.definition).nodes.some((node) => node.id === context.nodeId);
-    if (!inRun) return;
-    if (logAttemptRef.current === context.attemptId && logNodeRef.current === context.nodeId) {
-      setDrawerOpen(true);
-      return;
-    }
-    logAttemptRef.current = context.attemptId;
-    logNodeRef.current = context.nodeId;
-    setLogNodeId(context.nodeId);
-    setLogText("");
-    setLogOffset(0);
-    setLogEof(false);
-    setLogError(null);
-    setLogLoading(context.attemptId !== null);
-    setLogAttemptId(context.attemptId);
-    setDrawerOpen(true);
-  }, [run]);
-
   const openNode = useCallback(
     (nodeId: string) => {
       if (!run || nodeId === "") return;
-      openLog({ nodeId, attemptId: attemptIdForNode(run.attempts, nodeId) });
+      const inRun = parseDefinition(run.definition).nodes.some((node) => node.id === nodeId);
+      if (!inRun) return;
+      setPanelOpen(true);
+      setActiveNodeOverride(nodeId);
+      const attemptId = attemptIdForNode(run.attempts, nodeId);
+      if (logAttemptRef.current !== attemptId || logNodeRef.current !== nodeId) {
+        startLog(nodeId, attemptId);
+      }
     },
-    [openLog, run],
+    [run, startLog],
   );
 
   const retry = useCallback(() => {
@@ -234,189 +320,255 @@ export function CanvasRunProvider({
     () => ({ runId, marks, openNode, run, error: loadError, retry }),
     [runId, marks, openNode, run, loadError, retry],
   );
-  const logAttempt = run?.attempts.find((row) => row.id === logAttemptId) ?? null;
-  const dryRun = run?.dry_run === true;
+
+  const activeAttempt = run && activeNodeId ? attemptForNode(run.attempts, activeNodeId) : null;
+  const duration = durationMs(run, activeAttempt, live, now);
+  const title = panelTitle(run);
+  const nodeLabel = activeNodeId ? canvasLabel(run?.definition, activeNodeId) : "";
+  const historyOptions = history.map((row) => ({
+    value: row.id,
+    label: `#${row.id} · ${statusLabel(row.status)} · ${formatRelativeTime(
+      row.started_at ?? row.created_at,
+      now,
+    )}`,
+  }));
+  if (run && tryNodeId && !history.some((row) => row.id === run.id)) {
+    historyOptions.unshift({
+      value: run.id,
+      label: `#${run.id} · ${statusLabel(run.status)} · ${formatRelativeTime(
+        run.started_at ?? run.created_at,
+        now,
+      )}`,
+    });
+  }
+
+  function beginResize(event: React.PointerEvent<HTMLDivElement>) {
+    if (!panelOpen) return;
+    event.preventDefault();
+    const startY = event.clientY;
+    const startHeight = panelHeight;
+    const maxHeight = Math.max(CONSOLE_MIN_HEIGHT + 80, window.innerHeight - 260);
+    function onMove(moveEvent: PointerEvent) {
+      const next = startHeight + (startY - moveEvent.clientY);
+      setPanelHeight(Math.max(CONSOLE_MIN_HEIGHT, Math.min(maxHeight, next)));
+    }
+    function onUp() {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    }
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }
+
+  async function copyLog() {
+    if (logText === "") return;
+    try {
+      await navigator.clipboard.writeText(logText);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      message.error("Could not copy the log");
+    }
+  }
 
   return (
     <CanvasRunContext.Provider value={value}>
       {children}
-      <Drawer
-        title={logTitle(run?.definition, logNodeId, logAttempt)}
-        size={480}
-        open={drawerOpen}
-        onClose={() => {
-          logAttemptRef.current = null;
-          logNodeRef.current = null;
-          setDrawerOpen(false);
-          setLogAttemptId(null);
-        }}
-        styles={{ body: { background: "var(--surface)" } }}
-      >
-        {dryRun ? (
-          <Alert
-            type="info"
-            showIcon
-            style={{ marginBottom: 12 }}
-            title="Operators were not executed"
-            description="These lines are the check only. No command, query, or downstream write ran."
-          />
-        ) : null}
-        <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
-          <Button
-            icon={<Download />}
-            disabled={logAttemptId === null}
-            loading={downloading}
-            onClick={() => {
-              if (runId === null || logAttemptId === null) return;
-              void downloadLog(runId, logAttemptId, message, setDownloading);
-            }}
-          >
-            Download
-          </Button>
-        </div>
-        {runId !== null ? (
-          <XcomPanel
-            key={logAttemptId ?? "none"}
-            runId={runId}
-            attemptId={logAttemptId}
-            attemptStatus={logAttempt?.status ?? null}
-            open={drawerOpen}
-          />
-        ) : null}
-        {logError ? <Alert type="error" showIcon style={{ marginBottom: 12 }} title={logError} /> : null}
-        {logText === "" && !logLoading ? (
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={
-              <EmptyHint
-                title={dryRun ? "No check output yet" : "No log yet"}
-                hint={
-                  dryRun
-                    ? "A dry run records the check here. Operators are not executed."
-                    : "Log lines show up here after the attempt starts writing output."
-                }
-              />
-            }
-          />
-        ) : (
+      {runId !== null ? (
+        <section
+          className="run-console design-test-console"
+          data-testid="design-test-console"
+          style={{ height: panelOpen ? panelHeight : COLLAPSED_HEIGHT }}
+          aria-label="Test output"
+        >
           <div
-            ref={logBodyRef}
-            onScroll={onLogScroll}
-            style={{
-              margin: 0,
-              minHeight: 240,
-              maxHeight: "calc(100vh - 280px)",
-              overflow: "auto",
-              padding: 16,
-              borderRadius: 8,
-              background: "var(--surface-2)",
-              color: "var(--foreground)",
-            }}
+            className="run-console__resize"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Resize test output"
+            onPointerDown={beginResize}
           >
-            {logLoading && logText === "" ? "Reading log" : <AttemptLog text={logText} />}
+            <GripHorizontal aria-hidden="true" />
           </div>
-        )}
-        {logEof && logText !== "" ? (
-          <Typography.Paragraph type="secondary" style={{ margin: "12px 0 0", fontSize: 12 }}>
-            {`Read through the current end (${logOffset} bytes).`}
-          </Typography.Paragraph>
-        ) : null}
-      </Drawer>
-    </CanvasRunContext.Provider>
-  );
-}
-
-export function CanvasRunBanner({
-  nodeIds,
-  onDismiss,
-}: {
-  nodeIds: readonly string[];
-  onDismiss: () => void;
-}) {
-  const watched = useCanvasRun();
-  if (!watched) return null;
-  const { runId, run, error, retry, openNode } = watched;
-  if (runId === null && !error) return null;
-  if (error) {
-    return (
-      <Alert
-        type="error"
-        showIcon
-        style={{ marginBottom: 8 }}
-        title="Could not load this run"
-        description={error}
-        action={
-          <Space>
-            <Button size="small" onClick={retry}>
-              Retry
-            </Button>
-            <Button size="small" onClick={onDismiss}>
-              Dismiss
-            </Button>
-          </Space>
-        }
-      />
-    );
-  }
-  if (!run) {
-    return (
-      <Alert
-        type="info"
-        showIcon
-        style={{ marginBottom: 8 }}
-        title={runId === null ? "Loading run" : `Loading run ${runId}`}
-        description="Node status appears here as soon as the run is available."
-        action={
-          <Button size="small" onClick={onDismiss}>
-            Dismiss
-          </Button>
-        }
-      />
-    );
-  }
-  const canvasIds = new Set(nodeIds);
-  const model = bannerModel(run, canvasIds);
-  const offCanvas = run.attempts.filter((row) => row.node_id !== null && !canvasIds.has(row.node_id));
-  const waiting = run.attempts.filter((row) => row.node_id !== null && connectionWaitTag(row) !== null);
-  return (
-    <Alert
-      type={model.type}
-      showIcon
-      style={{ marginBottom: 8 }}
-      title={model.title}
-      description={
-        <div>
-          <div>{model.description}</div>
-          {waiting.map((row) => (
-            <div key={row.id} style={{ marginTop: 8 }}>
-              <Tag color="gold">{connectionWaitTag(row)}</Tag>
-              {`${row.node_id} · ${row.connection_wait?.message ?? ""}`}
+          <div className="run-console__header">
+            <div className="run-console__tabs" role="tablist" aria-label="Test output tabs">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={consoleTab === "logs"}
+                className={`run-console__tab${consoleTab === "logs" ? " is-active" : ""}`}
+                onClick={() => {
+                  setConsoleTab("logs");
+                  setPanelOpen(true);
+                }}
+              >
+                Attempt Logs
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={consoleTab === "xcom"}
+                className={`run-console__tab${consoleTab === "xcom" ? " is-active" : ""}`}
+                onClick={() => {
+                  setConsoleTab("xcom");
+                  setPanelOpen(true);
+                }}
+              >
+                XCom Output
+              </button>
             </div>
-          ))}
-          {offCanvas.length > 0 ? (
-            <Space wrap size={8} style={{ marginTop: 8 }}>
-              {offCanvas.map((row) => (
-                <Button
-                  key={row.id}
+            <div className="run-console__title">
+              <span>{nodeLabel ? `${title} · ${nodeLabel}` : title}</span>
+              {run?.try_node_id ? (
+                <span className="run-console__attempt">{`Run #${run.id}`}</span>
+              ) : null}
+            </div>
+            <div className="run-console__actions">
+              <StatusTag status={run?.status ?? "queued"} />
+              <span className="design-test-console__duration">{formatDurationMs(duration)}</span>
+              {history.length > 1 && onSelectRun ? (
+                <Select
                   size="small"
-                  onClick={() => openNode(row.node_id ?? "")}
+                  style={{ width: 220 }}
+                  aria-label="Recent tests"
+                  value={runId ?? undefined}
+                  options={historyOptions}
+                  onChange={(value: number) => onSelectRun(Number(value))}
+                />
+              ) : null}
+              <Button
+                size="small"
+                icon={copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+                aria-label="Copy logs"
+                disabled={logText === ""}
+                onClick={() => void copyLog()}
+              >
+                {copied ? "Copied" : "Copy"}
+              </Button>
+              <Button
+                size="small"
+                icon={<Download />}
+                disabled={logAttemptId === null}
+                loading={downloading}
+                onClick={() => {
+                  if (runId === null || logAttemptId === null) return;
+                  void downloadLog(runId, logAttemptId, message, setDownloading);
+                }}
+              >
+                Download
+              </Button>
+              <Button
+                size="small"
+                aria-label={panelOpen ? "Collapse test output" : "Expand test output"}
+                onClick={() => setPanelOpen((current) => !current)}
+              >
+                {panelOpen ? <ChevronDown aria-hidden="true" /> : <ChevronUp aria-hidden="true" />}
+              </Button>
+              {onClose ? (
+                <Button
+                  size="small"
+                  aria-label="Close test output"
+                  onClick={onClose}
                 >
-                  {`View log · ${row.node_id}`}
+                  <X aria-hidden="true" />
                 </Button>
-              ))}
-            </Space>
+              ) : null}
+            </div>
+          </div>
+          {panelOpen ? (
+            <div className="run-console__body">
+              {loadError ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  title="Could not load this run"
+                  description={loadError}
+                  action={
+                    <Button size="small" onClick={retry}>
+                      Retry
+                    </Button>
+                  }
+                />
+              ) : null}
+              {!run && !loadError ? (
+                <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
+                  Loading run…
+                </Typography.Paragraph>
+              ) : null}
+              {run && nodeLabel ? (
+                <div className="design-test-console__node">
+                  <span>{nodeLabel}</span>
+                  {activeAttempt ? (
+                    <span className="run-console__attempt">{`#${activeAttempt.attempt_number}`}</span>
+                  ) : null}
+                  {connectionWaitTag(activeAttempt) ? (
+                    <Tag color="gold">{connectionWaitTag(activeAttempt)}</Tag>
+                  ) : null}
+                </div>
+              ) : null}
+              {run && consoleTab === "logs" ? (
+                logError ? (
+                  <Alert type="error" showIcon style={{ marginBottom: 8 }} title={logError} />
+                ) : activeNodeId === null ? (
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description={
+                      <EmptyHint
+                        title="Pick a node"
+                        hint="Select a node in the DAG to read its test output here."
+                      />
+                    }
+                  />
+                ) : logText === "" && !logLoading ? (
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description={
+                      <EmptyHint
+                        title={live ? "Waiting for output" : "No log yet"}
+                        hint={
+                          live
+                            ? "The tested node is starting. Output appears here as it is written."
+                            : "This test did not write any log lines."
+                        }
+                      />
+                    }
+                  />
+                ) : (
+                  <div ref={logBodyRef} onScroll={onLogScroll} className="run-console__log">
+                    {logLoading && logText === "" ? "Reading log" : <AttemptLog text={logText} terminal />}
+                  </div>
+                )
+              ) : null}
+              {run && consoleTab === "xcom" ? (
+                activeNodeId === null ? (
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description={
+                      <EmptyHint
+                        title="Pick a node"
+                        hint="Select a node in the DAG to read its XCom output here."
+                      />
+                    }
+                  />
+                ) : (
+                  <XcomPanel
+                    runId={run.id}
+                    attemptId={logAttemptId}
+                    attemptStatus={activeAttempt?.status ?? null}
+                    open={panelOpen && consoleTab === "xcom"}
+                  />
+                )
+              ) : null}
+              {logEof && logText !== "" && consoleTab === "logs" ? (
+                <Typography.Paragraph type="secondary" className="run-console__eof">
+                  {`Read through the current end (${logOffset} bytes).`}
+                </Typography.Paragraph>
+              ) : null}
+            </div>
           ) : null}
-        </div>
-      }
-      action={
-        <Space>
-          <Link href={`/runs/${run.id}`}>Open run detail</Link>
-          <Button size="small" onClick={onDismiss}>
-            Dismiss
-          </Button>
-        </Space>
-      }
-    />
+        </section>
+      ) : null}
+    </CanvasRunContext.Provider>
   );
 }
 
@@ -431,86 +583,53 @@ function marksFor(run: WatchedRun | null): Map<string, CanvasTone> {
   return marks;
 }
 
-function bannerModel(
-  run: WatchedRun,
-  canvasIds: ReadonlySet<string>,
-): { type: "success" | "info" | "warning" | "error"; title: string; description: string } {
-  const onCanvas = parseDefinition(run.definition).nodes.some((node) => canvasIds.has(node.id));
-  if (run.dry_run) {
-    return {
-      type: dryAlertType(run.status),
-      title: `Dry run ${run.id} · ${dryStatusLabel(run.status)}`,
-      description: onCanvas
-        ? "Operators are not executed. Dashed nodes passed the check. Red means the check failed. No downstream data was changed."
-        : "Operators were not executed. This dry run's nodes are not on the current canvas, so nothing is colored.",
-    };
-  }
-  if (run.try_node_id) {
-    const placed = canvasIds.has(run.try_node_id);
-    return {
-      type: runAlertType(run.status),
-      title: `Try run ${run.id} · ${run.status}`,
-      description: placed
-        ? `Only ${run.try_node_id} runs. Other nodes are not part of this run. Click that node to read its log.`
-        : `Only ${run.try_node_id} is in this run, and that node is not on the current canvas.`,
-    };
-  }
-  return {
-    type: runAlertType(run.status),
-    title: `Debug run ${run.id} · ${run.status}`,
-    description: onCanvas
-      ? "Colors follow this run. Click a node to read its log."
-      : "This run's nodes are not on the current canvas, so nothing is colored.",
-  };
+function durationMs(
+  run: WatchedRun | null,
+  attempt: AttemptRef | null,
+  live: boolean,
+  now: number,
+): number | null {
+  if (!run) return null;
+  const start = parseRunTime(
+    attempt?.started_at ?? run.started_at ?? run.created_at,
+  );
+  if (!start) return null;
+  const end =
+    parseRunTime(attempt?.finished_at) ??
+    (live ? new Date(now) : parseRunTime(run.finished_at));
+  if (!end) return null;
+  return Math.max(0, end.getTime() - start.getTime());
 }
 
-function dryStatusLabel(status: string): string {
+function panelTitle(run: WatchedRun | null): string {
+  if (!run) return "Test output";
+  if (run.dry_run) return "Dry run output";
+  if (run.try_node_id) return "Test output";
+  if (run.kind === "debug") return "Debug run output";
+  return "Run output";
+}
+
+function canvasLabel(definition: unknown, nodeId: string): string {
+  const node = parseDefinition(definition).nodes.find((item) => item.id === nodeId);
+  if (!node) return nodeId;
+  return snapshotNodeLabel(node.operator, node.display_name);
+}
+
+function statusLabel(status: string): string {
   switch (status) {
     case "queued":
-      return "queued";
+      return "Queued";
     case "running":
-      return "checking";
+      return "Running";
     case "success":
-      return "checked";
+      return "Succeeded";
     case "failed":
-      return "check failed";
+      return "Failed";
     case "cancelled":
-      return "cancelled";
+      return "Cancelled";
     default:
       return status;
   }
-}
-
-function dryAlertType(status: string): "info" | "warning" | "error" {
-  switch (status) {
-    case "failed":
-      return "error";
-    case "cancelled":
-      return "warning";
-    default:
-      return "info";
-  }
-}
-
-function runAlertType(status: string): "success" | "info" | "warning" | "error" {
-  switch (status) {
-    case "success":
-      return "success";
-    case "failed":
-      return "error";
-    case "cancelled":
-      return "warning";
-    default:
-      return "info";
-  }
-}
-
-function logTitle(definition: unknown, nodeId: string | null, attempt: WatchedAttempt | null): string {
-  if (!nodeId) return "Log";
-  const node = parseDefinition(definition).nodes.find((item) => item.id === nodeId);
-  const label = node ? snapshotNodeLabel(node.operator, node.display_name) : snapshotNodeLabel("", undefined);
-  if (attempt) return `Log · ${label} · #${attempt.attempt_number}`;
-  return `Log · ${label}`;
 }
 
 function readRun(body: unknown): WatchedRun | null {
@@ -527,9 +646,13 @@ function readRun(body: unknown): WatchedRun | null {
   return {
     id: record.id,
     status: record.status,
+    kind: typeof record.kind === "string" ? record.kind : undefined,
     dry_run: record.dry_run === true,
     try_node_id: typeof record.try_node_id === "string" ? record.try_node_id : null,
     definition: record.definition,
+    created_at: typeof record.created_at === "string" ? record.created_at : null,
+    started_at: typeof record.started_at === "string" ? record.started_at : null,
+    finished_at: typeof record.finished_at === "string" ? record.finished_at : null,
     attempts,
   };
 }
@@ -551,6 +674,29 @@ function readAttempt(body: unknown): WatchedAttempt | null {
     started_at: typeof row.started_at === "string" ? row.started_at : null,
     finished_at: typeof row.finished_at === "string" ? row.finished_at : null,
   };
+}
+
+function readHistory(body: unknown): HistoryRow[] | null {
+  if (!body || typeof body !== "object") return null;
+  const record = body as Record<string, unknown>;
+  if (!Array.isArray(record.items)) return null;
+  const rows: HistoryRow[] = [];
+  for (const item of record.items) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    if (typeof row.id !== "number" || typeof row.kind !== "string") continue;
+    if (typeof row.status !== "string") continue;
+    rows.push({
+      id: row.id,
+      kind: row.kind,
+      status: row.status,
+      try_node_id: typeof row.try_node_id === "string" ? row.try_node_id : null,
+      created_at: typeof row.created_at === "string" ? row.created_at : null,
+      started_at: typeof row.started_at === "string" ? row.started_at : null,
+      finished_at: typeof row.finished_at === "string" ? row.finished_at : null,
+    });
+  }
+  return rows;
 }
 
 function parseLogChunk(body: unknown): { content: string; nextOffset: number; eof: boolean } | null {

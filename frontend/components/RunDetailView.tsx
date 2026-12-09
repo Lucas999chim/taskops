@@ -15,6 +15,7 @@ import { useSession } from "@/components/SessionGate";
 import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
 import {
+  attemptForNode,
   connectionWaitTag,
   retryLabel,
   snapshotNodeLabel,
@@ -57,6 +58,13 @@ const REASON_TEXT: Record<string, string> = {
   retry_nodes_empty: "Select at least one node to retry.",
   duplicate_retry_node: "The same node was listed twice.",
   node_not_in_downstream: "A selected node is not downstream of the node you clicked.",
+  mark_success_refused_while_queued_or_running:
+    "Mark Success is available after the run finishes. A queued or running run cannot be overridden.",
+  mark_success_requires_formal_run: "Mark Success is only available on formal runs.",
+  node_not_in_graph: "This node is not part of the run snapshot.",
+  node_already_succeeded: "This node already succeeded.",
+  run_snapshot_missing: "The run snapshot is missing, so this node cannot be marked.",
+  lost_update: "This run changed while the request was in flight. Reload and try again.",
 };
 
 type AttemptRow = {
@@ -146,6 +154,8 @@ export function RunDetailView({
   const [retryPlan, setRetryPlan] = useState<string[]>([]);
   const [retryChecked, setRetryChecked] = useState<string[]>([]);
   const [retrying, setRetrying] = useState(false);
+  const [markNodeId, setMarkNodeId] = useState<string | null>(null);
+  const [marking, setMarking] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [formalTotal, setFormalTotal] = useState<number | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -393,6 +403,15 @@ export function RunDetailView({
   const taskLabel = run?.dag_name?.trim() ? run.dag_name : "";
   const taskHref = run ? `/tasks/${run.dag_id}?tab=runs` : "/tasks";
   const attempts = run?.attempts ?? [];
+  const selectedAttempt = selectedNodeId
+    ? attemptForNode(attempts, selectedNodeId)
+    : null;
+  const allowMarkSuccess =
+    !inProgress && (permissions.includes("task.clear") || legacyMutate);
+  const canMarkSuccess =
+    allowMarkSuccess &&
+    selectedNodeId !== null &&
+    selectedAttempt?.status !== "success";
   const logAttempts = logNodeId
     ? attempts.filter((row) => row.node_id === logNodeId)
     : [];
@@ -461,6 +480,37 @@ export function RunDetailView({
     } finally {
       setRetrying(false);
     }
+  }
+
+  async function performMarkSuccess() {
+    if (marking || markNodeId === null) return;
+    setMarking(true);
+    try {
+      const response = await apiFetch(
+        `/runs/${runId}/nodes/${encodeURIComponent(markNodeId)}/mark-success`,
+        { method: "POST" },
+      );
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explainFailure(body, response.status));
+        return;
+      }
+      setRun(body as RunBody);
+      setReloadToken((value) => value + 1);
+      setMarkNodeId(null);
+      message.success(
+        (body as RunBody).status === "queued"
+          ? "Node marked succeeded. Downstream nodes queued."
+          : "Node marked succeeded",
+      );
+    } finally {
+      setMarking(false);
+    }
+  }
+
+  function confirmMarkSuccess() {
+    if (!selectedNodeId) return;
+    setMarkNodeId(selectedNodeId);
   }
 
   function confirmCancel() {
@@ -645,6 +695,14 @@ export function RunDetailView({
                   onClick={() => selectedNodeId && openRetry(selectedNodeId)}
                 >
                   Retry from node
+                </Button>
+                <Button
+                  size="small"
+                  icon={<Check aria-hidden="true" />}
+                  disabled={!canMarkSuccess}
+                  onClick={confirmMarkSuccess}
+                >
+                  Mark Success
                 </Button>
               </Space>
             </div>
@@ -867,6 +925,33 @@ export function RunDetailView({
             </Checkbox>
           ))}
         </Checkbox.Group>
+      </Modal>
+      <Modal
+        title={
+          markNodeId
+            ? `Mark ${canvasLabel(run?.definition, markNodeId)} as succeeded?`
+            : "Mark Success"
+        }
+        open={markNodeId !== null}
+        okText="Mark success"
+        cancelText="Cancel"
+        confirmLoading={marking}
+        onCancel={() => {
+          if (!marking) setMarkNodeId(null);
+        }}
+        onOk={() => void performMarkSuccess()}
+      >
+        <Typography.Paragraph style={{ marginTop: 0 }}>
+          The node is recorded as succeeded and an audit entry is written. Its
+          current output is kept. Downstream nodes that can now run are queued in
+          this same run; if every node has succeeded, the run becomes succeeded.
+        </Typography.Paragraph>
+        <Alert
+          type="warning"
+          showIcon
+          title="This overrides the recorded result"
+          description="Nothing is rolled back. Mark Success does not execute the node again."
+        />
       </Modal>
     </div>
   );

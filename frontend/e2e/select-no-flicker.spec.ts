@@ -139,10 +139,13 @@ test("run tables keep their top and rows while loading", async ({ page }) => {
   const nodeFiltered = await nodeTable.boundingBox();
   expect(nodeFiltered?.y).toBe(nodeBefore?.y);
 
-  // Switching the kind pill also keeps the toolbar height fixed.
-  await nodePanel.getByRole("group", { name: "Node run kind" }).getByRole("button", { name: "Debug" }).click();
-  const nodeDebug = await nodeTable.boundingBox();
-  expect(nodeDebug?.y).toBe(nodeBefore?.y);
+  // Changing another filter also keeps the toolbar height fixed.
+  await nodePanel
+    .getByRole("group", { name: "Time range" })
+    .getByRole("button", { name: "24h" })
+    .click();
+  const nodeRange = await nodeTable.boundingBox();
+  expect(nodeRange?.y).toBe(nodeBefore?.y);
   expect(await nodePanel.getByRole("row").count()).toBeGreaterThan(0);
 });
 
@@ -237,7 +240,10 @@ test("node runs filter bar stays a single row at 1280 and 1440", async ({ page }
     expect((await bar.boundingBox())?.height ?? 999).toBeLessThanOrEqual(68);
     expect((await table.boundingBox())?.y).toBe(before?.y);
 
-    await panel.getByRole("group", { name: "Node run kind" }).getByRole("button", { name: "Debug" }).click();
+    await panel
+      .getByRole("group", { name: "Time range" })
+      .getByRole("button", { name: "24h" })
+      .click();
     expect((await bar.boundingBox())?.height ?? 999).toBeLessThanOrEqual(68);
     expect((await table.boundingBox())?.y).toBe(before?.y);
   }

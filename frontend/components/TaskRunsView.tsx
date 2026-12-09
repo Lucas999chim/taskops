@@ -36,14 +36,12 @@ import {
 } from "@/lib/runFilters";
 import {
   formatDurationMs,
-  kindLabel,
   parseRunTime,
   queueDelayLabel,
   queueDelayTooltip,
   readDisplayKind,
   triggerLabel,
   type DisplayKind,
-  type ListKind,
 } from "@/lib/runDisplay";
 import { cn } from "@/lib/utils";
 
@@ -67,31 +65,15 @@ type RunRow = {
   nodes_running: number;
 };
 
-const KIND_OPTIONS: { label: string; value: ListKind }[] = [
-  { label: "Formal", value: "formal" },
-  { label: "Debug", value: "debug" },
-  { label: "Dry run", value: "dry" },
-];
-
 const TRIGGER_OPTIONS = [
   { label: "All triggers", value: "" },
   { label: "Scheduled", value: "scheduled" },
   { label: "Manual", value: "manual" },
 ];
 
-const EMPTY_COPY: Record<ListKind, { title: string; hint: string }> = {
-  formal: {
-    title: "No runs yet",
-    hint: "Publish a task, then use Run on the task list. Scheduled runs are listed here too.",
-  },
-  debug: {
-    title: "No debug runs yet",
-    hint: "Debug and try runs from Design show up here. Try is listed with Debug.",
-  },
-  dry: {
-    title: "No dry runs yet",
-    hint: "Dry runs from Design show up here. A dry run does not execute operators.",
-  },
+const EMPTY_COPY = {
+  title: "No runs yet",
+  hint: "Publish a task, then use Run on the task list. Scheduled runs are listed here too.",
 };
 
 const RUNNING_STATUSES = new Set(["running", "queued"]);
@@ -110,7 +92,10 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
   const searchParams = useSearchParams();
   const [runs, setRuns] = useState<RunRow[]>([]);
   // Dashboard links arrive pre-filtered: /runs?status=failed&started_from=…
-  const [filters, setFilters] = useState<RunFilters>(() => filtersFromParams(searchParams));
+  const [filters, setFilters] = useState<RunFilters>(() => ({
+    ...filtersFromParams(searchParams),
+    kind: "formal",
+  }));
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -208,12 +193,12 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
     ? "Runs could not be loaded"
     : total > 0
       ? "No runs match these filters"
-      : EMPTY_COPY[filters.kind].title;
+      : EMPTY_COPY.title;
   const emptyHint = error
     ? "Use Retry above to load the list again."
     : total > 0
       ? "Clear one of the structured filters to see more runs."
-      : EMPTY_COPY[filters.kind].hint;
+      : EMPTY_COPY.hint;
 
   return (
     <>
@@ -275,28 +260,6 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
           </>
         }
       >
-        <div
-          role="group"
-          aria-label="Run kind"
-          className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-surface-2/70 p-0.5"
-        >
-          {KIND_OPTIONS.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              aria-pressed={filters.kind === option.value}
-              onClick={() => update({ kind: option.value })}
-              className={cn(
-                "rounded-[6px] px-2.5 py-1 text-xs font-medium outline-none transition-[color,background-color,box-shadow] duration-150 ease-[var(--ease-precision)] focus-visible:ring-2 focus-visible:ring-ring/60",
-                filters.kind === option.value
-                  ? "bg-surface text-foreground shadow-sm"
-                  : "text-fg-muted hover:text-fg-secondary",
-              )}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
         <TaskSelect
           tasks={tasks}
           value={filters.dagId}
@@ -399,9 +362,6 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                           <Badge variant="outline" className="font-mono text-[11px] tabular-nums">
                             v{row.version}
                           </Badge>
-                          {kindLabel(row.kind) ? (
-                            <Badge variant="outline">{kindLabel(row.kind)}</Badge>
-                          ) : null}
                         </div>
                       </TableCell>
                       <TableCell>

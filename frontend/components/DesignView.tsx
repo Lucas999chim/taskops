@@ -6,7 +6,7 @@ import { addEdge, useEdgesState, useNodesState, type Connection, type Edge, type
 import { Alert, App, Button, Drawer, Dropdown, Input, InputNumber, Popconfirm, Select, Space, Tag, Typography } from "@/components/ui/kit";
 import type { MenuProps } from "@/components/ui/kit";
 import { Braces, ChevronDown, KeyRound, PlayCircle, Settings } from "lucide-react";
-import { CanvasRunBanner, CanvasRunProvider, useCanvasRun } from "@/components/CanvasRunWatch";
+import { CanvasRunProvider, useCanvasRun } from "@/components/CanvasRunWatch";
 import { DesignCanvas, type CanvasHint } from "@/components/DesignCanvas";
 import { DesignLeaseBanner, useDesignLease } from "@/components/DesignLease";
 import { DesignLeaveGuard } from "@/components/DesignLeaveGuard";
@@ -780,7 +780,7 @@ export function DesignView({
         },
         onAccepted: (run) => {
           if (run.id !== null) setWatched({ dagId, runId: run.id });
-          announceRun(message, "Try run", run.id);
+          message.success("Test started. Output opens below the canvas.");
         },
         onError: (body, status) => message.error(explain(body, status)),
       });
@@ -1201,11 +1201,13 @@ export function DesignView({
             overflow: "visible",
           }}
         >
-          <CanvasRunProvider key={watchedRunId ?? "none"} runId={watchedRunId}>
-            <CanvasRunBanner
-              nodeIds={nodes.map((node) => node.id)}
-              onDismiss={() => setWatched(null)}
-            />
+          <CanvasRunProvider
+            key={watchedRunId ?? "none"}
+            dagId={Number(dagId)}
+            runId={watchedRunId}
+            onSelectRun={(runId) => setWatched({ dagId, runId })}
+            onClose={() => setWatched(null)}
+          >
             <div className="design-canvas-row">
               <OperatorPalette
                 readOnly={readOnly}

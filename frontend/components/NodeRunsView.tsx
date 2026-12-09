@@ -75,11 +75,6 @@ type PreviewState = { includeDownstream: boolean; data: PreviewData };
 
 const BATCH_MAX = 200;
 
-const KIND_OPTIONS: { label: string; value: "formal" | "debug" }[] = [
-  { label: "Formal", value: "formal" },
-  { label: "Debug", value: "debug" },
-];
-
 const TRIGGER_OPTIONS = [
   { label: "All triggers", value: "" },
   { label: "Scheduled", value: "scheduled" },
@@ -96,7 +91,10 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
   const { me } = useSession();
   const canClearAny = Boolean(me?.is_global_admin || me?.can_clear_any);
   const { message } = App.useApp();
-  const [filters, setFilters] = useState<NodeRunFilters>(() => nodeFiltersFromParams(searchParams));
+  const [filters, setFilters] = useState<NodeRunFilters>(() => ({
+    ...nodeFiltersFromParams(searchParams),
+    kind: "formal",
+  }));
   const [nodeDraft, setNodeDraft] = useState("");
   const [rows, setRows] = useState<NodeRunRow[]>([]);
   const [page, setPage] = useState(1);
@@ -344,28 +342,6 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
           </>
         }
       >
-        <div
-          role="group"
-          aria-label="Node run kind"
-          className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-surface-2/70 p-0.5"
-        >
-          {KIND_OPTIONS.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              aria-pressed={filters.kind === option.value}
-              onClick={() => update({ kind: option.value })}
-              className={cn(
-                "rounded-[6px] px-2 py-1 text-xs font-medium outline-none transition-[color,background-color,box-shadow] duration-150 ease-[var(--ease-precision)] focus-visible:ring-2 focus-visible:ring-ring/60",
-                filters.kind === option.value
-                  ? "bg-surface text-foreground shadow-sm"
-                  : "text-fg-muted hover:text-fg-secondary",
-              )}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
         <TaskSelect tasks={tasks} value={filters.dagId} onChange={(dagId) => update({ dagId })} />
         <Input
           value={nodeDraft}

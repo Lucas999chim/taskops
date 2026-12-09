@@ -63,7 +63,7 @@ export function RunsView() {
     <>
       <PageHeader
         title="Runs"
-        description="Newest first across tasks. Filter task runs, or inspect and clear individual node attempts."
+        description="Formal runs newest first across tasks. Debug and test runs stay in each task's Run history."
       />
 
       <div

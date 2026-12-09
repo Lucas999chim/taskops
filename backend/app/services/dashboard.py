@@ -425,6 +425,7 @@ def _system_health(session: Session, actor: Actor, dag_ids: set[int]) -> dict | 
     last_heartbeat = session.scalar(
         select(func.max(Run.heartbeat_at)).where(
             Run.dag_id.in_(dag_ids) if dag_ids else False,
+            Run.listed_as("formal"),
             Run.status == RunStatus.RUNNING,
         )
     )

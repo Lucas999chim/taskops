@@ -119,3 +119,38 @@ test("cancel confirmation explains what happens to running and queued nodes", as
   await page.getByRole("button", { name: "Cancel run" }).click();
   await expect(page.getByText("Run cancelled")).toBeVisible({ timeout: 20_000 });
 });
+
+test("Mark Success overrides a failed node and finishes the run", async ({ page }) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  const { dagId, versionId } = await createPublishedTask(page, "exit 1");
+
+  const triggered = await page.request.post(`/api/dags/${dagId}/trigger`, {
+    data: { dag_version_id: versionId, inputs: {} },
+  });
+  expect(triggered.status()).toBe(201);
+  const runId = (await triggered.json()).id as number;
+
+  await page.goto(`/runs/${runId}`);
+  await expect(page.locator("[data-status='failed']").first()).toBeVisible({ timeout: 30_000 });
+  await page.locator(".react-flow__node").filter({ hasText: "say-hi" }).click();
+
+  const mark = page.getByRole("button", { name: "Mark Success" });
+  await expect(mark).toBeEnabled();
+  await mark.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("This overrides the recorded result");
+  await dialog.getByRole("button", { name: "Mark success" }).click();
+
+  await expect(page.getByText("Node marked succeeded")).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator("[data-status='success']").first()).toBeVisible({ timeout: 20_000 });
+  await expect(dialog).toHaveCount(0);
+
+  const detail = await (await page.request.get(`/api/runs/${runId}`)).json();
+  expect(detail.status).toBe("success");
+  const node = detail.attempts.find(
+    (row: { node_id: string | null }) => row.node_id === "n2",
+  );
+  expect(node.status).toBe("success");
+  expect(node.read_only).toBe(true);
+});
