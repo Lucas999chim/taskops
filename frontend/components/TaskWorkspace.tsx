@@ -120,7 +120,7 @@ const EXPLORER_DEFAULT_WIDTH = 260;
  */
 function explorerMaxWidth(): number {
   if (typeof window === "undefined") return 360;
-  return Math.max(EXPLORER_MIN_WIDTH, Math.min(360, Math.round(window.innerWidth * 0.32)));
+  return Math.max(EXPLORER_MIN_WIDTH, Math.min(360, Math.floor(window.innerWidth * 0.32)));
 }
 
 function clampExplorerWidth(value: number): number {
@@ -139,6 +139,19 @@ function mobileViewportSnapshot(): boolean {
 
 function serverViewportSnapshot(): boolean {
   return false;
+}
+
+function subscribeToViewportResize(onChange: () => void): () => void {
+  window.addEventListener("resize", onChange);
+  return () => window.removeEventListener("resize", onChange);
+}
+
+function explorerMaxWidthSnapshot(): number {
+  return explorerMaxWidth();
+}
+
+function serverExplorerMaxWidthSnapshot(): number {
+  return 360;
 }
 
 function parseTab(value: string | undefined): WorkspaceTab {
@@ -184,6 +197,11 @@ export function TaskWorkspace({
     subscribeToMobileViewport,
     mobileViewportSnapshot,
     serverViewportSnapshot,
+  );
+  const explorerMax = useSyncExternalStore(
+    subscribeToViewportResize,
+    explorerMaxWidthSnapshot,
+    serverExplorerMaxWidthSnapshot,
   );
   const explorerCollapsed = isMobile ? !mobileExplorerOpen : desktopExplorerCollapsed;
   const [explorerWidth, setExplorerWidth] = useState(EXPLORER_DEFAULT_WIDTH);
@@ -959,7 +977,7 @@ export function TaskWorkspace({
           aria-label="Resize explorer"
           aria-orientation="vertical"
           aria-valuemin={EXPLORER_MIN_WIDTH}
-          aria-valuemax={explorerMaxWidth()}
+          aria-valuemax={explorerMax}
           aria-valuenow={explorerWidth}
           tabIndex={0}
           onPointerDown={startExplorerResize}

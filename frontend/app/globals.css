@@ -1456,6 +1456,13 @@
   min-height: 640px;
 }
 
+@media (min-width: 768px) {
+  .run-detail-page {
+    /* 52px app header + 2 × 32px main padding */
+    height: calc(100dvh - 116px);
+  }
+}
+
 .run-detail-meta {
   flex: 0 0 auto;
   margin-bottom: 12px;
