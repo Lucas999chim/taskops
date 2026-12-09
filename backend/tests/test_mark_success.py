@@ -157,6 +157,20 @@ def test_mark_success_freezes_older_retry_rows(client):
     assert rows[-1]["retry_index"] == 2
 
 
+def test_mark_success_does_not_need_a_free_concurrency_slot(client):
+    dag_id = _dag(client, "mark slot", _two_node_graph("exit 1"))
+    failed = _run(client, dag_id)
+    assert failed["status"] == "failed"
+
+    occupant = client.post(f"/dags/{dag_id}/trigger", json={})
+    assert occupant.status_code == 201, occupant.text
+    assert claim_next_job() == occupant.json()["id"]
+
+    marked = client.post(f"/runs/{failed['id']}/nodes/a/mark-success")
+    assert marked.status_code == 200, marked.text
+    assert marked.json()["status"] == "success"
+
+
 def test_mark_success_requires_task_clear(client):
     from tests.rbac_helpers import create_local_user, grant_task_acl, login
 

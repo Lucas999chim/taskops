@@ -80,12 +80,6 @@ def _mark_locked(session: Session, *, run_id: int, node_id: str, actor: str) -> 
     if node_id not in nodes:
         raise MarkSuccessRejected("node_not_in_graph", status_code=404)
 
-    dag = session.get(Dag, run.dag_id)
-    if dag is not None:
-        others = [row for row in active_formal_runs(session, dag.id) if row.id != run.id]
-        if len(others) >= dag.concurrency:
-            raise MarkSuccessRejected("concurrency", status_code=409)
-
     attempts = load_attempts(session, run.id)
     latest = _latest_attempts(attempts)
     target = latest.get(node_id)
@@ -116,6 +110,13 @@ def _mark_locked(session: Session, *, run_id: int, node_id: str, actor: str) -> 
     )
 
     if dispatched and not remaining:
+        dag = session.get(Dag, run.dag_id)
+        if dag is not None:
+            others = [
+                row for row in active_formal_runs(session, dag.id) if row.id != run.id
+            ]
+            if len(others) >= dag.concurrency:
+                raise MarkSuccessRejected("concurrency", status_code=409)
         session.execute(
             update(Attempt)
             .where(
