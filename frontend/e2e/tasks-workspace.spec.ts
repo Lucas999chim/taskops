@@ -396,10 +396,18 @@ test("dragging a task to another folder updates the header badge immediately", a
 
   // The header reads detail.folder_name, so this must change without a reload.
   await expect(page.getByTestId("task-folder-badge")).toHaveText(to.name, { timeout: 10_000 });
-  const saved = (await json(await page.request.get(`/api/dags/${task.dagId}`))) as {
-    folder_id: number | null;
-  };
-  expect(saved.folder_id).toBe(to.id);
+  // The badge is optimistic; poll until the PATCH has persisted the move.
+  await expect
+    .poll(
+      async () => {
+        const saved = (await json(await page.request.get(`/api/dags/${task.dagId}`))) as {
+          folder_id: number | null;
+        };
+        return saved.folder_id;
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(to.id);
 
   expect(errors).toEqual([]);
 });

@@ -70,6 +70,17 @@ describe("failedRunsHref", () => {
     const href = failedRunsHref("2025-01-01T00:00:00Z", "2026-01-01T00:00:00Z");
     const params = new URLSearchParams(href.split("?")[1]);
     expect(params.get("started_to")).toBe("2026-01-01T00:00:00Z");
-    expect(params.get("started_from")).toBe("2025-10-03T00:00:00.000Z");
+    expect(params.get("started_from")).toBe("2025-10-03T00:01:00.000Z");
+  });
+
+  it("leaves room for the Runs form's minute-rounded end", () => {
+    // A dashboard day end has microseconds; the Runs form rounds it up to the
+    // next minute, so an exact 90-day clamp would land at 90 days + 1 minute.
+    const href = failedRunsHref(
+      "2026-09-11T15:59:59.999Z",
+      "2026-12-10T15:59:59.999999Z",
+    );
+    const params = new URLSearchParams(href.split("?")[1]);
+    expect(params.get("started_from")).toBe("2026-09-11T16:00:59.999Z");
   });
 });

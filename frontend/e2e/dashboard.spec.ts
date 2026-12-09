@@ -38,6 +38,12 @@ function macauToday(): string {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Macau" });
 }
 
+function macauDaysAgo(days: number): string {
+  return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toLocaleDateString("en-CA", {
+    timeZone: "Asia/Macau",
+  });
+}
+
 async function seedTask(
   page: Page,
   name: string,
@@ -299,6 +305,34 @@ test("dashboard Run pre-fills configured parameter defaults", async ({ page }) =
     repeat: 2,
     excited: true,
   });
+});
+
+test("dashboard window over 90 days still opens its failed runs", async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const name = `E2E long window ${suffix}`;
+  const dagId = await seedTask(page, name, "exit 9");
+  const runId = await triggerAndWait(page, dagId, "failed");
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Custom range" }).click();
+  await page.getByLabel("From date").fill(macauDaysAgo(100));
+  await page.getByLabel("To date").fill(macauToday());
+  await expect(page.getByTestId("failure-banner")).toBeVisible();
+  await page.getByRole("link", { name: "View failed runs" }).click();
+
+  await expect(page.getByRole("heading", { name: "Runs" })).toBeVisible();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Custom ranges are limited to 90 days" }),
+  ).toHaveCount(0);
+  await chooseSelect(
+    page.getByRole("tabpanel", { name: "Task Runs" }).getByLabel("Task filter"),
+    String(dagId),
+  );
+  await expect(
+    page.getByRole("row").filter({ has: page.getByRole("link", { name: `#${runId}` }) }),
+  ).toBeVisible();
 });
 
 test("restricted viewer only sees its granted task and no admin widgets", async ({ page }) => {
