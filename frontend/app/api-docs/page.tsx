@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
-import { IntegrationApiReference } from "@/components/IntegrationApiReference";
 
-export const metadata: Metadata = { title: "Integration API" };
+import { ApiDocsView } from "@/components/ApiDocsView";
+
+import "./swagger.css";
+
+export const metadata: Metadata = { title: "API Reference" };
 
 export default function ApiDocsPage() {
-  return <IntegrationApiReference />;
+  return <ApiDocsView />;
 }
