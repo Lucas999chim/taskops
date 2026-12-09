@@ -230,6 +230,19 @@ def _freeze_attempt(
         session.add(override)
         session.flush()
         return
+    # Older retry rows stay writable until their target row is frozen. They
+    # are superseded history now: freeze them too, so the newest-attempt rule
+    # in the API and the UI cannot fall back to a failed retry.
+    session.execute(
+        update(Attempt)
+        .where(
+            Attempt.run_id == run.id,
+            Attempt.node_id == node_id,
+            Attempt.read_only.is_(False),
+            Attempt.id != attempt.id,
+        )
+        .values(read_only=True)
+    )
     session.execute(
         update(Attempt)
         .where(Attempt.id == attempt.id, Attempt.read_only.is_(False))

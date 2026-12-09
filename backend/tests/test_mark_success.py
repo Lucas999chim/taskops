@@ -138,6 +138,25 @@ def test_mark_success_resumes_downstream_in_the_same_run(client):
     assert _attempt(finished, "b")["status"] == "success"
 
 
+def test_mark_success_freezes_older_retry_rows(client):
+    definition = _two_node_graph("exit 1")
+    definition["nodes"][1]["config"]["max_retries"] = 2
+    dag_id = _dag(client, "mark retries", definition)
+    failed = _run(client, dag_id)
+    assert failed["status"] == "failed"
+    rows = [row for row in failed["attempts"] if row["node_id"] == "a"]
+    assert [row["retry_index"] for row in rows] == [0, 1, 2]
+
+    marked = client.post(f"/runs/{failed['id']}/nodes/a/mark-success")
+    assert marked.status_code == 200, marked.text
+    body = marked.json()
+    assert body["status"] == "success"
+    rows = [row for row in body["attempts"] if row["node_id"] == "a"]
+    assert all(row["read_only"] is True for row in rows)
+    assert rows[-1]["status"] == "success"
+    assert rows[-1]["retry_index"] == 2
+
+
 def test_mark_success_requires_task_clear(client):
     from tests.rbac_helpers import create_local_user, grant_task_acl, login
 
