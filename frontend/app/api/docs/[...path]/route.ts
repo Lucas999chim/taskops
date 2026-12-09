@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { applyPrivateNoStore, backendBase, clientIp } from "@/lib/bff";
-import { isIntegrationOperation } from "@/lib/apiDocs";
+import { isPublishedOperation, isSafePathSegments } from "@/lib/apiDocs";
 
 const FORWARDED_REQUEST_HEADERS = ["accept", "accept-language", "content-type"] as const;
 const FORWARDED_RESPONSE_HEADERS = [
@@ -12,17 +12,21 @@ const FORWARDED_RESPONSE_HEADERS = [
 ] as const;
 
 /**
- * Swagger UI "Try it out" bridge for the public Integration schema.
+ * Swagger UI "Try it out" bridge for the public API reference.
  *
- * Calls are restricted to the eight whitelisted operations and forwarded
- * without the viewer's session cookie, exactly like an external integration
- * caller. The service-account bearer token from the Authorize box travels in
- * the Authorization header.
+ * Calls are restricted to the operations currently selected in the public
+ * schema. The bridge never reads the viewer's session cookie and forwards no
+ * credentials of its own, so an internal endpoint enabled in the reference
+ * still answers 401/403 unless the caller supplies a valid bearer token.
  */
 async function proxy(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
   const backendPath = `/${path.join("/")}`;
-  if (!isIntegrationOperation(request.method, backendPath)) {
+  const published = await fetchPublishedSpec();
+  if (
+    !isSafePathSegments(path) ||
+    !isPublishedOperation(request.method, backendPath, published)
+  ) {
     const response = NextResponse.json({ detail: "not found" }, { status: 404 });
     applyPrivateNoStore(response.headers);
     return response;
@@ -57,6 +61,24 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
     status: upstream.status,
     headers: responseHeaders,
   });
+}
+
+/**
+ * Read the public schema on every call so an Admin save applies to the next
+ * Try-it-out request without a restart or a stale client-side whitelist.
+ */
+async function fetchPublishedSpec(): Promise<unknown> {
+  try {
+    const upstream = await fetch(`${backendBase()}/openapi.json`, {
+      headers: { accept: "application/json" },
+      cache: "no-store",
+      redirect: "manual",
+    });
+    if (!upstream.ok) return null;
+    return await upstream.json();
+  } catch {
+    return null;
+  }
 }
 
 export async function GET(
