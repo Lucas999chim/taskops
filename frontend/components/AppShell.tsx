@@ -316,7 +316,12 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-dvh flex-col bg-background text-foreground">
+    <div
+      className={cn(
+        "flex flex-col bg-background text-foreground",
+        fullBleed ? "h-dvh overflow-hidden" : "min-h-dvh",
+      )}
+    >
       <header
         className="sticky top-0 z-40 flex shrink-0 items-center gap-2 border-b border-border bg-background/85 px-3 backdrop-blur md:px-5"
         style={{ height: TOP_BAR_HEIGHT }}
