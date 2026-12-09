@@ -1,0 +1,238 @@
+"use client";
+
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+
+import { SwaggerUi } from "@/components/SwaggerUi";
+import {
+  INTEGRATION_OPERATION_COUNT,
+  countOperations,
+  docsServerUrl,
+  type DocsScope,
+} from "@/lib/apiDocs";
+import { isGlobalAdmin, type SessionUser } from "@/lib/session";
+
+type LoadStatus = "loading" | "ready" | "error";
+
+export function ApiDocsView() {
+  const [admin, setAdmin] = useState(false);
+  const [viewer, setViewer] = useState<SessionUser | null>(null);
+  const [scope, setScope] = useState<DocsScope>("integration");
+  const [spec, setSpec] = useState<Record<string, unknown> | null>(null);
+  const [status, setStatus] = useState<LoadStatus>("loading");
+  const [switching, setSwitching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function bootstrap() {
+      let me: SessionUser | null = null;
+      try {
+        const response = await fetch("/api/auth/me", {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (response.ok) me = (await response.json()) as SessionUser;
+      } catch {
+        // Anonymous readers still get the public Integration schema.
+      }
+      if (cancelled) return;
+
+      const isAdmin = isGlobalAdmin(me);
+      const initial: DocsScope = isAdmin ? "full" : "integration";
+      setViewer(me);
+      setAdmin(isAdmin);
+      try {
+        const schema = await fetchSchema(initial);
+        if (cancelled) return;
+        setScope(initial);
+        setSpec(schema);
+        setStatus("ready");
+      } catch (caught) {
+        if (cancelled) return;
+        setError(caught instanceof Error ? caught.message : "The API schema is unavailable.");
+        setStatus("error");
+      }
+    }
+
+    void bootstrap();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function selectScope(next: DocsScope) {
+    if (next === scope || switching) return;
+    setSwitching(true);
+    setError(null);
+    try {
+      const schema = await fetchSchema(next);
+      setScope(next);
+      setSpec(schema);
+      setStatus("ready");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "The API schema is unavailable.");
+    } finally {
+      setSwitching(false);
+    }
+  }
+
+  const renderedSpec = useMemo(() => {
+    if (!spec) return null;
+    return {
+      ...spec,
+      servers: [
+        {
+          url: docsServerUrl(scope),
+          description:
+            scope === "full" ? "TaskOps session BFF" : "TaskOps Integration API",
+        },
+      ],
+    };
+  }, [spec, scope]);
+
+  const operations = countOperations(spec) || INTEGRATION_OPERATION_COUNT;
+  const badge =
+    scope === "full"
+      ? "Full API (Admin)"
+      : `Integration API (Public · ${operations} endpoints)`;
+
+  return (
+    <main className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:py-10">
+      <header className="mb-6 flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <p className="mb-1 text-xs font-medium uppercase tracking-[0.18em] text-fg-muted">
+            TaskOps developer
+          </p>
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+            API Reference
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm text-fg-secondary">
+            Explore the TaskOps HTTP API and call it directly from this page. The
+            public surface exposes the Integration operations used by external
+            systems.
+          </p>
+        </div>
+        <span
+          className={`inline-flex shrink-0 items-center gap-2 self-start rounded-full border px-3 py-1.5 text-xs font-medium ${
+            scope === "full"
+              ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
+              : "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-200"
+          }`}
+        >
+          <span
+            className={`size-1.5 rounded-full ${
+              scope === "full" ? "bg-emerald-500" : "bg-sky-500"
+            }`}
+            aria-hidden="true"
+          />
+          {badge}
+        </span>
+      </header>
+
+      <div className="mb-5 flex flex-wrap items-center gap-3">
+        {admin ? (
+          <div
+            className="inline-flex rounded-lg border border-border bg-surface-2 p-1"
+            role="group"
+            aria-label="Schema scope"
+          >
+            <ScopeButton
+              active={scope === "full"}
+              disabled={switching}
+              onClick={() => void selectScope("full")}
+            >
+              Full API
+            </ScopeButton>
+            <ScopeButton
+              active={scope === "integration"}
+              disabled={switching}
+              onClick={() => void selectScope("integration")}
+            >
+              Integration API
+            </ScopeButton>
+          </div>
+        ) : viewer ? (
+          <p className="text-sm text-fg-secondary">
+            Signed in as <span className="font-medium text-foreground">{viewer.username}</span>.
+            The full API requires a global admin role.
+          </p>
+        ) : (
+          <a
+            href="/login"
+            className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+          >
+            Sign in as a global admin to see the full API.
+          </a>
+        )}
+        {switching ? (
+          <span className="text-xs text-fg-muted">Switching schema…</span>
+        ) : null}
+      </div>
+
+      {error ? (
+        <p className="mb-5 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
+
+      {renderedSpec ? (
+        <SwaggerUi spec={renderedSpec} />
+      ) : status === "error" ? null : (
+        <div
+          className="rounded-xl border border-border bg-surface p-10 text-center text-sm text-fg-muted"
+          role="status"
+        >
+          Loading the API reference…
+        </div>
+      )}
+    </main>
+  );
+}
+
+async function fetchSchema(scope: DocsScope): Promise<Record<string, unknown>> {
+  const response = await fetch(`/api/openapi.json?scope=${scope}`, {
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    throw new Error(
+      response.status === 403
+        ? "The full API schema requires a global admin session."
+        : "The API schema is unavailable.",
+    );
+  }
+  const body: unknown = await response.json();
+  if (!body || typeof body !== "object") {
+    throw new Error("The API schema is unavailable.");
+  }
+  return body as Record<string, unknown>;
+}
+
+function ScopeButton({
+  active,
+  disabled,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  disabled: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      disabled={disabled}
+      onClick={onClick}
+      className={`rounded-md px-3 py-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-60 ${
+        active
+          ? "bg-surface text-foreground shadow-sm"
+          : "text-fg-secondary hover:text-foreground"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
