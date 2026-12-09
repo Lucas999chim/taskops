@@ -16,12 +16,38 @@ async function signIn(page: Page) {
   await expect(page).toHaveURL(/\/$/);
 }
 
-test("anonymous /api-docs shows the eight Integration operations", async ({ page }) => {
+/** Sidebar entries Scalar renders for HTTP operations. */
+function operationLinks(page: Page) {
+  return page.locator(
+    '.t-doc__sidebar a[href^="#GET/"], .t-doc__sidebar a[href^="#POST/"], .t-doc__sidebar a[href^="#PUT/"], .t-doc__sidebar a[href^="#PATCH/"], .t-doc__sidebar a[href^="#DELETE/"]',
+  );
+}
+
+test("anonymous /api-docs renders the eight Integration operations in Scalar", async ({
+  page,
+}) => {
+  const external: string[] = [];
+  page.on("request", (request) => {
+    const url = request.url();
+    if (
+      !url.startsWith(BASE_URL) &&
+      !url.startsWith("data:") &&
+      !url.startsWith("blob:")
+    ) {
+      external.push(url);
+    }
+  });
+
   await page.goto("/api-docs");
   await expect(page.getByRole("heading", { name: "API Reference" })).toBeVisible();
   await expect(page.getByText("Integration API (Public · 8 endpoints)")).toBeVisible();
-  await expect(page.locator(".swagger-ui .opblock")).toHaveCount(8);
-  await expect(page.locator(".swagger-ui .opblock").first()).toBeVisible();
+  await expect(page.getByTestId("scalar-api-reference")).toBeVisible();
+  await expect(page.locator(".scalar-app").first()).toBeVisible();
+  await expect(operationLinks(page)).toHaveCount(8);
+  await expect(page.locator(".t-doc__sidebar")).toContainText("Search");
+
+  // The whole reference is bundled locally: no CDN, font host or proxy.
+  expect(external).toEqual([]);
 });
 
 test("a global admin sees the full API and can switch to the Integration subset", async ({
@@ -30,13 +56,14 @@ test("a global admin sees the full API and can switch to the Integration subset"
   await signIn(page);
   await page.goto("/api-docs");
   await expect(page.getByText("Full API (Admin)")).toBeVisible();
-  await expect(page.locator(".swagger-ui .opblock").first()).toBeVisible();
-  const fullOperations = await page.locator(".swagger-ui .opblock").count();
+  await expect(page.getByTestId("scalar-api-reference")).toBeVisible();
+  await expect(operationLinks(page).first()).toBeVisible();
+  const fullOperations = await operationLinks(page).count();
   expect(fullOperations).toBeGreaterThan(8);
 
   await page.getByRole("button", { name: "Integration API" }).click();
   await expect(page.getByText("Integration API (Public · 8 endpoints)")).toBeVisible();
-  await expect(page.locator(".swagger-ui .opblock")).toHaveCount(8);
+  await expect(operationLinks(page)).toHaveCount(8);
 });
 
 test("Try it out exchanges a service account token through the Next.js docs bridge", async ({
@@ -54,25 +81,32 @@ test("Try it out exchanges a service account token through the Next.js docs brid
 
   await page.goto("/api-docs");
   await page.getByRole("button", { name: "Integration API" }).click();
-  const tokenOperation = page
-    .locator(".swagger-ui .opblock")
-    .filter({ hasText: "/auth/token" });
-  await tokenOperation.locator("button.opblock-summary-control").click();
-  const execute = tokenOperation.getByRole("button", { name: "Execute" });
-  if (!(await execute.isVisible().catch(() => false))) {
-    await tokenOperation.getByRole("button", { name: "Try it out" }).click();
-  }
-  await expect(execute).toBeVisible();
-  await tokenOperation.locator("textarea").fill(
+  await expect(page.getByText("Integration API (Public · 8 endpoints)")).toBeVisible();
+
+  const tokenRequest = page
+    .locator("button", { hasText: "Test Request" })
+    .filter({ hasText: "/auth/token" })
+    .first();
+  await expect(tokenRequest).toBeVisible();
+  await tokenRequest.scrollIntoViewIfNeeded();
+  await tokenRequest.click();
+
+  const editor = page.locator(".cm-content").first();
+  await expect(editor).toBeVisible();
+  await editor.click();
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type(
     JSON.stringify({
       client_id: account.client_id,
       client_secret: account.client_secret,
     }),
   );
-  await tokenOperation.getByRole("button", { name: "Execute" }).click();
-  const liveResponse = tokenOperation.locator(".live-responses-table");
-  await expect(liveResponse.getByRole("cell", { name: "200", exact: true })).toBeVisible();
-  await expect(liveResponse).toContainText("access_token");
+
+  await page.locator('button[data-addressbar-action="send"]:visible').first().click();
+  await expect(page.getByTestId("response-body-raw")).toContainText("access_token", {
+    timeout: 15_000,
+  });
+  await expect(page.getByText("200 OK", { exact: true })).toBeVisible();
 });
 
 test("an admin can publish an internal operation with a warning, then reset", async ({
