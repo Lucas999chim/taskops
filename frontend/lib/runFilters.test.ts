@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   NODE_STATUS_OPTIONS,
+  TIME_RANGE_OPTIONS,
   activeNodeFilterCount,
   activeRunFilterCount,
   buildNodeRunQuery,
@@ -12,17 +13,23 @@ import {
   filtersFromParams,
   isoToLocalInput,
   localInputToIso,
+  MAX_CUSTOM_RANGE_DAYS,
   nodeFilterBody,
   readNodeRun,
   rangeWindow,
+  runRangeError,
 } from "@/lib/runFilters";
 
 const NOW = Date.parse("2026-12-06T00:00:00.000Z");
 
 describe("run filter query builders", () => {
-  it("keeps the formal kind and omits empty filters", () => {
-    expect(buildRunQuery(defaultRunFilters(), NOW)).toBe("kind=formal");
-    expect(buildNodeRunQuery(defaultNodeRunFilters(), NOW)).toBe("kind=formal");
+  it("keeps the formal kind and starts on the bounded 24h preset", () => {
+    const runParams = new URLSearchParams(buildRunQuery(defaultRunFilters(), NOW));
+    expect(runParams.get("kind")).toBe("formal");
+    expect(runParams.get("started_from")).toBe("2026-12-05T00:00:00.000Z");
+    const nodeParams = new URLSearchParams(buildNodeRunQuery(defaultNodeRunFilters(), NOW));
+    expect(nodeParams.get("kind")).toBe("formal");
+    expect(nodeParams.get("started_from")).toBe("2026-12-05T00:00:00.000Z");
   });
 
   it("adds structured filters for the task runs list", () => {
@@ -82,6 +89,53 @@ describe("run filter query builders", () => {
     const params = new URLSearchParams(buildNodeRunQuery(filters, NOW));
     expect(params.get("node")).toBe("Extract");
     expect(params.get("dag_id")).toBe("3");
+  });
+
+  it("offers only bounded presets, without All", () => {
+    expect(TIME_RANGE_OPTIONS.map((option) => option.value)).toEqual([
+      "1h",
+      "6h",
+      "24h",
+      "7d",
+      "30d",
+      "custom",
+    ]);
+    expect(TIME_RANGE_OPTIONS.some((option) => option.value === ("all" as string))).toBe(false);
+  });
+
+  it("validates the custom window and its 90-day cap", () => {
+    expect(runRangeError({ range: "24h", from: "", to: "" })).toBeNull();
+    expect(runRangeError({ range: "custom", from: "2026-01-01T00:00", to: "" })).toBe(
+      "Choose both a start and an end for the custom range",
+    );
+    expect(
+      runRangeError({
+        range: "custom",
+        from: "2026-01-02T00:00",
+        to: "2026-01-01T00:00",
+      }),
+    ).toBe("The end cannot be before the start");
+    expect(
+      runRangeError({
+        range: "custom",
+        from: "2026-01-01T00:00",
+        to: "2026-01-02T00:00",
+      }),
+    ).toBeNull();
+    expect(
+      runRangeError({
+        range: "custom",
+        from: "2026-01-01T00:00",
+        to: "2026-04-01T00:00",
+      }),
+    ).toBeNull();
+    expect(
+      runRangeError({
+        range: "custom",
+        from: "2026-01-01T00:00",
+        to: "2026-04-02T00:00",
+      }),
+    ).toBe(`Custom ranges are limited to ${MAX_CUSTOM_RANGE_DAYS} days`);
   });
 
   it("counts only changed filters", () => {
@@ -151,8 +205,9 @@ describe("activeRunFilterCount custom range", () => {
     expect(activeRunFilterCount(filters)).toBe(1);
   });
 
-  it("ignores the default all range", () => {
+  it("ignores the default bounded preset", () => {
     expect(activeRunFilterCount(defaultRunFilters())).toBe(0);
+    expect(activeRunFilterCount({ ...defaultRunFilters(), range: "7d" })).toBe(1);
   });
 });
 

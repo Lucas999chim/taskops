@@ -75,8 +75,10 @@ import {
 } from "@/lib/session";
 import {
   buildExplorerTree,
+  oneTaskWithFolder,
   statusToneClass,
   taskStatusTone,
+  withTaskFolder,
   type ExplorerFolder,
   type ExplorerTask,
 } from "@/lib/taskWorkspace";
@@ -284,9 +286,16 @@ export function TaskWorkspace({
       if (numericTaskId === null || Number.isNaN(numericTaskId)) {
         loadedTaskId.current = null;
         setDetail(null);
+        setViewRunId(null);
         setDetailError(null);
         setDetailLoading(false);
         return;
+      }
+      // Switching tasks must not leave the previous task's header, Run tab or
+      // log console on screen while the new detail is still loading.
+      if (loadedTaskId.current !== numericTaskId) {
+        setDetail(null);
+        setViewRunId(null);
       }
       setDetailLoading(true);
       setDetailError(null);
@@ -308,7 +317,9 @@ export function TaskWorkspace({
         setDetail(next);
         if (loadedTaskId.current !== next.id) {
           loadedTaskId.current = next.id;
-          setViewRunId(next.latest_run?.id ?? null);
+          // A task switch starts with an empty console. The reader either runs
+          // the task or opens a run from History explicitly.
+          setViewRunId(null);
           setTab(parseTab(initialTab));
           setDesignMounted(parseTab(initialTab) === "design");
           if (parseTab(initialTab) === "design") {
@@ -490,13 +501,21 @@ export function TaskWorkspace({
     const task = tasks.find((row) => row.id === taskId);
     if (!task || task.folder_id === folderId) return;
     const previous = task.folder_id;
-    const rollback = () =>
-      setTasks((rows) =>
-        rows.map((row) => (row.id === taskId ? { ...row, folder_id: previous } : row)),
+    const previousName = task.folder_name ?? null;
+    const nextName =
+      folderId === null ? null : folders.find((folder) => folder.id === folderId)?.name ?? null;
+    const previousDetailName =
+      detail && detail.id === taskId ? detail.folder_name : undefined;
+    const rollback = () => {
+      setTasks((rows) => withTaskFolder(rows, taskId, previous, previousName));
+      setDetail((current) =>
+        oneTaskWithFolder(current, taskId, previous, previousDetailName ?? null),
       );
-    setTasks((rows) =>
-      rows.map((row) => (row.id === taskId ? { ...row, folder_id: folderId } : row)),
-    );
+    };
+    setTasks((rows) => withTaskFolder(rows, taskId, folderId, nextName));
+    // The header badge beside the task name reads from detail, not the
+    // explorer list, so move it in the same optimistic update.
+    setDetail((current) => oneTaskWithFolder(current, taskId, folderId, nextName));
     try {
       const response = await apiFetch(`/dags/${taskId}`, {
         method: "PATCH",
@@ -926,7 +945,15 @@ export function TaskWorkspace({
                                 onDragStart={(event) => onTaskDragStart(event, task)}
                                 onDragEnd={onTaskDragEnd}
                                 onClick={(event) => {
-                                  if (task.id === numericTaskId) event.preventDefault();
+                                  if (task.id === numericTaskId) {
+                                    event.preventDefault();
+                                  } else {
+                                    // Clear the previous task's Run tab before
+                                    // the route transition paints it again.
+                                    setDetail(null);
+                                    setViewRunId(null);
+                                    setDetailLoading(true);
+                                  }
                                   if (isMobile) setMobileExplorerOpen(false);
                                 }}
                                 className={cn(
@@ -1046,7 +1073,10 @@ export function TaskWorkspace({
                 <div className="flex flex-wrap items-center gap-1.5">
                   {detail.published ? null : <Badge variant="outline">Unpublished</Badge>}
                   {detail.folder_name ? (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[11px] text-fg-secondary">
+                    <span
+                      data-testid="task-folder-badge"
+                      className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[11px] text-fg-secondary"
+                    >
                       <Folder className="size-3" aria-hidden="true" />
                       {detail.folder_name}
                     </span>
@@ -1113,6 +1143,7 @@ export function TaskWorkspace({
 
             {effectiveTab === "run" ? (
               <TaskRunPanel
+                key={detail.id}
                 taskId={detail.id}
                 published={detail.published}
                 canTrigger={canTrigger}

@@ -4,7 +4,10 @@ The workspace console reads every node in one request instead of opening the
 attempt-log endpoint once per node. Segments follow the immutable version
 snapshot the run was queued against, so a later publish never changes labels
 or the order. The newest writable attempt per node wins, which collapses a
-retry and a Clear generation to what the console should show.
+retry and a Clear generation to what the console should show. When Clear leaves
+a node untouched it has only read-only attempts, so the newest read-only
+attempt is used instead: its segment stays visible with its last log rather
+than dropping back to "pending".
 
 One node's log is capped at ``NODE_LOG_MAX_BYTES`` and the response as a whole
 at ``TOTAL_LOG_MAX_BYTES``. A capped or omitted segment says so, and the
@@ -90,7 +93,6 @@ def _latest_attempts(session: Session, run_id: int) -> dict[str, Attempt]:
     rows = session.scalars(
         select(Attempt).where(
             Attempt.run_id == run_id,
-            Attempt.read_only.is_(False),
             Attempt.node_id.is_not(None),
         )
     ).all()
@@ -100,13 +102,20 @@ def _latest_attempts(session: Session, run_id: int) -> dict[str, Attempt]:
         if node_id is None:
             continue
         current = latest.get(node_id)
-        if current is None or (row.attempt_number, row.retry_index, row.id) > (
-            current.attempt_number,
-            current.retry_index,
-            current.id,
-        ):
+        if current is None or _preferred_attempt(row, current):
             latest[node_id] = row
     return latest
+
+
+def _preferred_attempt(candidate: Attempt, current: Attempt) -> bool:
+    """Writable beats read-only; inside a class the newest generation wins."""
+    if candidate.read_only != current.read_only:
+        return not candidate.read_only
+    return (candidate.attempt_number, candidate.retry_index, candidate.id) > (
+        current.attempt_number,
+        current.retry_index,
+        current.id,
+    )
 
 
 def _segment(

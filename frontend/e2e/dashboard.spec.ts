@@ -192,6 +192,115 @@ test("admin dashboard shows KPIs, task health, issues and both themes", async ({
   expect(errors).toEqual([]);
 });
 
+test("dashboard Run pre-fills configured parameter defaults", async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const name = `E2E defaults ${suffix}`;
+  const created = await page.request.post("/api/dags", {
+    data: { name, concurrency: 2 },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const version = await page.request.post(`/api/dags/${dagId}/versions`, {
+    data: {
+      definition: {
+        nodes: [
+          {
+            id: "start",
+            display_name: "Start",
+            operator: "start",
+            config: {},
+            position: { x: 0, y: 0 },
+            inputs: [
+              {
+                name: "name",
+                type: "string",
+                required: true,
+                default: "Ada",
+              },
+              {
+                name: "greeting",
+                type: "select",
+                required: true,
+                options: ["Hello", "Hi"],
+                default: "Hello",
+              },
+              {
+                name: "repeat",
+                type: "number",
+                required: true,
+                default: 2,
+              },
+              {
+                name: "excited",
+                type: "boolean",
+                required: false,
+                default: true,
+              },
+            ],
+          },
+          {
+            id: "run",
+            display_name: "Run",
+            operator: "bash",
+            config: { command: "true" },
+            position: { x: 260, y: 0 },
+          },
+        ],
+        edges: [{ source: "start", target: "run" }],
+      },
+    },
+  });
+  expect(version.status(), await version.text()).toBe(201);
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await page.getByLabel("Search tasks").fill(name);
+  const row = page.getByTestId("dashboard-task").filter({ hasText: name });
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "Run", exact: true }).click();
+
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator("label").filter({ hasText: "name" }).locator("input")).toHaveValue(
+    "Ada",
+  );
+  await expect(dialog.locator("label").filter({ hasText: "repeat" }).locator("input")).toHaveValue(
+    "2",
+  );
+  await expect(dialog.getByText("Hello", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("true", { exact: true })).toBeVisible();
+
+  // Submitting without edits uses those defaults in the queued run.
+  await dialog.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByText(/Run \d+ triggered/)).toBeVisible({ timeout: 20_000 });
+
+  let runId = 0;
+  await expect
+    .poll(
+      async () => {
+        const body = (await (
+          await page.request.get(`/api/runs?dag_id=${dagId}`)
+        ).json()) as { items: Array<{ id: number }> };
+        runId = body.items[0]?.id ?? 0;
+        return runId;
+      },
+      { timeout: 20_000 },
+    )
+    .toBeGreaterThan(0);
+  const run = (await (await page.request.get(`/api/runs/${runId}`)).json()) as {
+    inputs: Array<{ name: string; value?: unknown }>;
+  };
+  const values = Object.fromEntries(run.inputs.map((input) => [input.name, input.value]));
+  expect(values).toMatchObject({
+    name: "Ada",
+    greeting: "Hello",
+    repeat: 2,
+    excited: true,
+  });
+});
+
 test("restricted viewer only sees its granted task and no admin widgets", async ({ page }) => {
   test.setTimeout(180_000);
   const errors = watchErrors(page);

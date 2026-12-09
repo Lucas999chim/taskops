@@ -135,6 +135,23 @@ export function defaultsOf(fields: InputField[], current: InputFormValues): Inpu
   return next;
 }
 
+/**
+ * Values for a freshly opened Run form.
+ *
+ * A draft the reader already edited for this exact task/version is kept.
+ * Otherwise the configured defaults seed the form, so a Run started from the
+ * Dashboard or the task list shows the same values the task would use without
+ * edits instead of a blank form.
+ */
+export function seedInputValues(
+  fields: InputField[],
+  draft: { key: string; values: InputFormValues } | null,
+  formKey: string,
+): InputFormValues {
+  if (draft && draft.key === formKey) return draft.values;
+  return defaultsOf(fields, {});
+}
+
 /** Client-side required check before a trigger request leaves the page.
 
  * The server remains the authority; this only avoids a round trip for the

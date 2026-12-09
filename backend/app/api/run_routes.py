@@ -60,6 +60,7 @@ from app.services.node_run_explorer import (
 )
 from app.services.node_runs import run_node_progress_counts
 from app.services.run_logs import run_logs_payload
+from app.services.run_range import RangeError, validate_started_range
 from app.services.serialization import (
     run_list_payload,
     run_payload,
@@ -92,6 +93,10 @@ def list_runs(
     if actor.service_account_id is not None:
         raise HTTPException(status_code=403, detail="forbidden")
     require(request, "read_runs")
+    try:
+        validate_started_range(started_from, started_to)
+    except RangeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     if dag_id is not None and not is_global_admin(actor):
         if dag_id not in visible_dag_ids(session, actor):
             raise HTTPException(status_code=403, detail="forbidden")
@@ -163,6 +168,10 @@ def list_node_runs(
     if actor.service_account_id is not None:
         raise HTTPException(status_code=403, detail="forbidden")
     require(request, "read_runs")
+    try:
+        validate_started_range(started_from, started_to)
+    except RangeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     if (
         dag_id is not None
         and not is_global_admin(actor)
@@ -228,6 +237,12 @@ def batch_clear_node_runs(
             for target in body.targets
         ]
     elif body.filter is not None:
+        try:
+            validate_started_range(
+                body.filter.started_from, body.filter.started_to
+            )
+        except RangeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
         try:
             filters = node_run_filters(
                 kind=body.filter.kind,

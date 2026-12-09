@@ -40,6 +40,7 @@ import {
   nodeFiltersFromParams,
   nodeFilterBody,
   readNodeRun,
+  runRangeError,
   targetKey,
   type NodeRunFilters,
   type NodeRunRow,
@@ -119,11 +120,16 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
     [operatorCatalog.entries],
   );
   const catalogReady = operatorCatalog.status === "ready";
+  const rangeError = runRangeError(filters);
 
   const load = useCallback(
     async (silent = false) => {
       const seq = requestSeq.current + 1;
       requestSeq.current = seq;
+      if (runRangeError(filters)) {
+        setLoading(false);
+        return;
+      }
       if (!silent) setLoading(true);
       setError(null);
       try {
@@ -387,6 +393,7 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
           value={filters.range}
           from={filters.from}
           to={filters.to}
+          error={rangeError}
           onChange={(range: TimeRange) => update({ range })}
           onFromChange={(from) => update({ range: "custom", from })}
           onToChange={(to) => update({ range: "custom", to })}

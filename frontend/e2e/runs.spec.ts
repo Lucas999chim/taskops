@@ -150,6 +150,115 @@ test("Runs → Node Runs filters, selects all, previews, and clears a batch", as
   await expect(page.getByRole("tabpanel", { name: "Task Runs" }).getByLabel("Status filter")).toBeVisible();
 });
 
+test("Runs time filter has no All and rejects a custom window over 90 days", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/runs");
+  const range = page.getByRole("group", { name: "Time range" });
+  await expect(range.getByRole("button", { name: "24h", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(range.getByRole("button", { name: "All", exact: true })).toHaveCount(0);
+  await expect(range.getByRole("button", { name: "30d", exact: true })).toBeVisible();
+
+  await range.getByRole("button", { name: "Custom", exact: true }).click();
+  await page.getByLabel("Started from").fill("2026-01-01T00:00");
+  await page.getByLabel("Started to").fill("2026-04-02T00:00");
+  await expect(page.getByRole("alert").filter({ hasText: "Custom ranges are limited to 90 days" })).toBeVisible();
+
+  await page.getByLabel("Started to").fill("2026-04-01T00:00");
+  await expect(page.getByRole("alert").filter({ hasText: "Custom ranges are limited to 90 days" })).toHaveCount(0);
+});
+
+test("clearing one node keeps every other node in the table and log console", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+
+  const name = `E2E clear keeps graph ${Date.now()}`;
+  const created = await page.request.post("/api/dags", {
+    data: { name, concurrency: 10 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const version = await page.request.post(`/api/dags/${dagId}/versions`, {
+    data: { definition: chainDefinition() },
+  });
+  expect(version.status()).toBe(201);
+  const triggered = await page.request.post(`/api/dags/${dagId}/trigger`, {
+    data: {},
+  });
+  expect(triggered.status()).toBe(201);
+  const runId = (await triggered.json()).id as number;
+
+  await expect
+    .poll(
+      async () => {
+        const body = await (await page.request.get(`/api/runs/${runId}`)).json();
+        return body.status;
+      },
+      { timeout: 40_000 },
+    )
+    .toBe("success");
+
+  const cleared = await page.request.post(`/api/runs/${runId}/clear`, {
+    data: {
+      confirm_text: "I understand there is no automatic rollback, and I confirm.",
+      cascade: false,
+      node_id: "extract",
+    },
+  });
+  expect(cleared.status(), await cleared.text()).toBe(200);
+
+  await expect
+    .poll(
+      async () => {
+        const body = await (await page.request.get(`/api/runs/${runId}`)).json();
+        return body.status;
+      },
+      { timeout: 40_000 },
+    )
+    .toBe("success");
+
+  const nodeRuns = await (
+    await page.request.get(`/api/node-runs?kind=formal&dag_id=${dagId}`)
+  ).json();
+  const nodeIds = new Set(nodeRuns.items.map((row: { node_id: string }) => row.node_id));
+  expect(nodeIds).toEqual(new Set(["start", "extract", "load"]));
+
+  await page.goto("/runs?tab=node-runs");
+  await chooseSelect(
+    page.getByRole("tabpanel", { name: "Node Runs" }).getByLabel("Task filter"),
+    String(dagId),
+  );
+  await expect(
+    page.getByRole("tabpanel", { name: "Node Runs" }).getByRole("checkbox", {
+      name: /^Select node /,
+    }),
+  ).toHaveCount(3);
+
+  // The run list progress also keeps all three nodes after the partial clear.
+  await page.goto("/runs");
+  const runRow = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("link", { name: `#${runId}` }) });
+  await expect(runRow.getByRole("cell").nth(3)).toContainText("3/3");
+
+  // The task console keeps a segment per node with its last log.
+  await page.goto(`/tasks/${dagId}`);
+  await page.getByRole("tab", { name: "History" }).click();
+  await page.getByRole("button", { name: "View logs" }).first().click();
+  await expect(page.getByText(new RegExp(`^Run #${runId}$`))).toBeVisible();
+  await expect(page.getByRole("button", { name: /\[bash\] Start/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /\[bash\] Extract/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /\[bash\] Load/ })).toBeVisible();
+  await page.getByRole("button", { name: "Expand all" }).click();
+  await expect(page.locator(".attempt-log").first()).toBeVisible();
+});
+
 test("Task Runs shows exact Macau timestamps, node progress, and a queue delay badge", async ({
   page,
 }) => {

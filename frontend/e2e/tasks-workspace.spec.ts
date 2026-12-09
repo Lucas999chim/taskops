@@ -133,6 +133,21 @@ async function waitForRun(page: Page, runId: number, want: string) {
   throw new Error(`run ${runId} did not reach ${want}`);
 }
 
+async function triggerAndWait(
+  page: Page,
+  dagId: number,
+  want: string,
+  inputs: Record<string, unknown> = {},
+): Promise<number> {
+  const triggered = await page.request.post(`/api/dags/${dagId}/trigger`, {
+    data: { inputs },
+  });
+  expect(triggered.status(), await triggered.text()).toBe(201);
+  const runId = (await triggered.json()).id as number;
+  await waitForRun(page, runId, want);
+  return runId;
+}
+
 test("workspace runs inline parameters and streams segmented node logs", async ({ page }) => {
   test.setTimeout(120_000);
   const errors = watchErrors(page);
@@ -322,6 +337,106 @@ test("Design tab is hidden from Viewer and Runner but shown to Editor", async ({
   await page.getByRole("tab", { name: "Design" }).click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${task.dagId}\\?tab=design$`));
   await expect(page.locator(".react-flow")).toBeVisible({ timeout: 30_000 });
+});
+
+async function dragTaskToFolder(page: Page, taskId: number, folderKey: string) {
+  await page.evaluate((id) => {
+    const source = document.querySelector<HTMLElement>(`[data-task-id="${id}"]`);
+    if (!source) throw new Error(`task ${id} is not in the explorer`);
+    const dataTransfer = new DataTransfer();
+    (window as unknown as { __taskDrag?: DataTransfer }).__taskDrag = dataTransfer;
+    source.dispatchEvent(
+      new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer }),
+    );
+  }, taskId);
+  await page.evaluate((key) => {
+    const dataTransfer = (window as unknown as { __taskDrag?: DataTransfer }).__taskDrag;
+    const target = document.querySelector<HTMLElement>(`[data-drop-folder="${key}"]`);
+    if (!dataTransfer || !target) throw new Error(`drop target ${key} is not available`);
+    for (const type of ["dragenter", "dragover"]) {
+      target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
+    }
+  }, folderKey);
+  await expect(page.locator(`[data-drop-folder="${folderKey}"]`)).toHaveClass(/ring-primary/);
+  await page.evaluate((key) => {
+    const dataTransfer = (window as unknown as { __taskDrag?: DataTransfer }).__taskDrag;
+    const target = document.querySelector<HTMLElement>(`[data-drop-folder="${key}"]`);
+    if (!dataTransfer || !target) throw new Error(`drop target ${key} is not available`);
+    target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+  }, folderKey);
+  await page.evaluate((id) => {
+    const dataTransfer = (window as unknown as { __taskDrag?: DataTransfer }).__taskDrag;
+    const source = document.querySelector<HTMLElement>(`[data-task-id="${id}"]`);
+    source?.dispatchEvent(
+      new DragEvent("dragend", { bubbles: true, cancelable: true, dataTransfer }),
+    );
+  }, taskId);
+}
+
+test("dragging a task to another folder updates the header badge immediately", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const errors = watchErrors(page);
+  await signIn(page);
+  const suffix = `${Date.now()}-move`;
+  const from = (await json(
+    await page.request.post("/api/folders", { data: { name: `E2E move from ${suffix}` } }),
+  )) as { id: number; name: string };
+  const to = (await json(
+    await page.request.post("/api/folders", { data: { name: `E2E move to ${suffix}` } }),
+  )) as { id: number; name: string };
+  const task = await seedTask(page, suffix, from.id);
+
+  await page.goto(`/tasks/${task.dagId}`);
+  await expect(page.getByTestId("task-folder-badge")).toHaveText(from.name);
+  await expect(page.locator(`[data-task-id="${task.dagId}"]`)).toBeVisible();
+
+  await dragTaskToFolder(page, task.dagId, String(to.id));
+
+  // The header reads detail.folder_name, so this must change without a reload.
+  await expect(page.getByTestId("task-folder-badge")).toHaveText(to.name, { timeout: 10_000 });
+  const saved = (await json(await page.request.get(`/api/dags/${task.dagId}`))) as {
+    folder_id: number | null;
+  };
+  expect(saved.folder_id).toBe(to.id);
+
+  expect(errors).toEqual([]);
+});
+
+test("switching tasks clears the previous run log from the console", async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = watchErrors(page);
+  await signIn(page);
+  const suffix = `${Date.now()}-switch`;
+  const first = await seedTask(page, `${suffix}-a`);
+  const second = await seedTask(page, `${suffix}-b`);
+  const firstRun = await triggerAndWait(page, first.dagId, "success", { greeting: "first" });
+  const secondRun = await triggerAndWait(page, second.dagId, "success", { greeting: "second" });
+
+  await page.goto(`/tasks/${first.dagId}`);
+  await expect(page.getByRole("heading", { name: first.name })).toBeVisible();
+  await page.getByRole("tab", { name: "History" }).click();
+  await page.getByRole("button", { name: "View logs" }).first().click();
+  await expect(page.getByText(new RegExp(`^Run #${firstRun}$`))).toBeVisible();
+  await page.getByRole("button", { name: "Expand all" }).click();
+  await expect(page.locator(".attempt-log").last()).toContainText(`hello-workspace-${suffix}-a`);
+
+  await page.getByRole("link", { name: second.name, exact: true }).click();
+  await expect(page.getByRole("heading", { name: second.name })).toBeVisible();
+  await expect(page.getByText(/^Run #\d+$/)).toHaveCount(0);
+  await expect(
+    page.getByText("Run the task, or pick a run in History, to stream its node logs here."),
+  ).toBeVisible();
+  await expect(page.locator(".attempt-log")).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "History" }).click();
+  await page.getByRole("button", { name: "View logs" }).first().click();
+  await expect(page.getByText(new RegExp(`^Run #${secondRun}$`))).toBeVisible();
+  await page.getByRole("button", { name: "Expand all" }).click();
+  await expect(page.locator(".attempt-log").last()).toContainText(`hello-workspace-${suffix}-b`);
+
+  expect(errors).toEqual([]);
 });
 
 test("workspace keeps the light and dark themes readable without console errors", async ({

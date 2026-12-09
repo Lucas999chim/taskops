@@ -260,9 +260,10 @@ def run_node_progress_counts(
 ) -> dict[int, dict[str, int]]:
     """Node progress for many runs in one query.
 
-    Only the latest writable attempt per ``(run_id, node_id)`` counts, matching
-    the Node Runs explorer, so retries and Clear generations are not counted
-    twice. Returns an entry only for runs that have node attempts.
+    A writable attempt beats a read-only one, and the newest attempt inside a
+    class wins, matching the Node Runs explorer. The fallback to read-only keeps
+    nodes Clear left untouched in the progress count. Returns an entry only for
+    runs that have node attempts.
     """
     if not run_ids:
         return {}
@@ -272,11 +273,11 @@ def run_node_progress_counts(
           SELECT a.run_id, a.node_id, a.status,
                  row_number() OVER (
                    PARTITION BY a.run_id, a.node_id
-                   ORDER BY a.attempt_number DESC, a.retry_index DESC, a.id DESC
+                   ORDER BY a.read_only ASC, a.attempt_number DESC,
+                            a.retry_index DESC, a.id DESC
                  ) AS rn
           FROM attempts a
-          WHERE a.read_only = false
-            AND a.node_id IS NOT NULL
+          WHERE a.node_id IS NOT NULL
             AND a.run_id IN :run_ids
         )
         SELECT run_id,

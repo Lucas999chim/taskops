@@ -5,10 +5,12 @@ import {
   filterSegments,
   isRunActive,
   mergeCollapsedState,
+  oneTaskWithFolder,
   readRunLogs,
   segmentsAsText,
   summarizeSegments,
   taskStatusTone,
+  withTaskFolder,
   type ExplorerTask,
   type RunLogNode,
 } from "@/lib/taskWorkspace";
@@ -79,6 +81,29 @@ describe("buildExplorerTree", () => {
       "beta",
       "alpha",
     ]);
+  });
+});
+
+describe("folder move helpers", () => {
+  it("updates the moved task's folder id and badge name in one pass", () => {
+    const moved = withTaskFolder(tasks, 10, 2, "Ops");
+    expect(moved.find((task) => task.id === 10)).toMatchObject({
+      folder_id: 2,
+      folder_name: "Ops",
+    });
+    expect(moved.find((task) => task.id === 11)).toBe(tasks[1]);
+  });
+
+  it("updates the selected task header without touching another task", () => {
+    const detail = { id: 10, folder_id: 1, folder_name: "Finance", extra: "keep" };
+    expect(oneTaskWithFolder(detail, 10, null, null)).toEqual({
+      id: 10,
+      folder_id: null,
+      folder_name: null,
+      extra: "keep",
+    });
+    expect(oneTaskWithFolder(detail, 11, null, null)).toBe(detail);
+    expect(oneTaskWithFolder(null, 10, null, null)).toBeNull();
   });
 });
 

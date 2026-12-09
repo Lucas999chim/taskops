@@ -65,4 +65,11 @@ describe("failedRunsHref", () => {
     expect(href).toContain("status=failed");
     expect(href).toContain("started_from=2026-01-09T16%3A00%3A00");
   });
+
+  it("clamps a dashboard window longer than the Runs 90-day cap", () => {
+    const href = failedRunsHref("2025-01-01T00:00:00Z", "2026-01-01T00:00:00Z");
+    const params = new URLSearchParams(href.split("?")[1]);
+    expect(params.get("started_to")).toBe("2026-01-01T00:00:00Z");
+    expect(params.get("started_from")).toBe("2025-10-03T00:00:00.000Z");
+  });
 });
