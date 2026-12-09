@@ -1,13 +1,30 @@
-"""Public integration schema. The full product schema is not published."""
+"""Role-scoped API documentation.
+
+Unauthenticated callers and non-admin users only receive the eight public
+Integration operations. A global admin session receives the full FastAPI
+schema and may narrow it back down with ``?scope=integration``.
+"""
 
 from __future__ import annotations
 
-from fastapi import FastAPI
+import json
+from typing import Literal
+
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.services.access import is_global_admin
+from app.services.auth import SessionDenied, authenticate_token
 
 INTEGRATION_TITLE = "TaskOps Integration API"
+FULL_TITLE = "TaskOps"
+DocScope = Literal["full", "integration"]
+
+_NO_STORE = {"cache-control": "private, no-store", "vary": "Cookie, Authorization"}
 
 _OPERATIONS = {
     ("post", "/auth/token"),
@@ -44,15 +61,88 @@ _TOKEN_EXAMPLE = {
 
 def mount_integration_docs(app: FastAPI) -> None:
     @app.get("/openapi.json", include_in_schema=False)
-    def openapi() -> JSONResponse:
-        return JSONResponse(integration_schema(app))
+    def openapi(
+        request: Request,
+        scope: DocScope | None = Query(default=None),
+        session: Session = Depends(get_db),
+    ) -> JSONResponse:
+        resolved = resolve_scope(optional_actor(request, session), scope)
+        schema = app.openapi() if resolved == "full" else integration_schema(app)
+        return JSONResponse(schema, headers=_NO_STORE)
 
     @app.get("/docs", include_in_schema=False)
-    def docs() -> HTMLResponse:
-        return get_swagger_ui_html(
-            openapi_url="/openapi.json",
-            title=INTEGRATION_TITLE,
+    def docs(
+        request: Request,
+        scope: DocScope | None = Query(default=None),
+        session: Session = Depends(get_db),
+    ) -> HTMLResponse:
+        resolved = resolve_scope(optional_actor(request, session), scope)
+        if resolved == "full":
+            response = HTMLResponse(_full_docs_html(app.openapi()))
+        else:
+            response = get_swagger_ui_html(
+                openapi_url="/openapi.json",
+                title=INTEGRATION_TITLE,
+            )
+        response.headers.update(_NO_STORE)
+        return response
+
+
+def optional_actor(request: Request, session: Session):
+    """Return the caller when the Authorization header carries a live session.
+
+    An absent, malformed, expired or revoked token simply means "anonymous":
+    documentation stays public, only the visible scope is reduced.
+    """
+    header = request.headers.get("authorization", "")
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        return None
+    try:
+        return authenticate_token(session, token.strip())
+    except SessionDenied:
+        return None
+
+
+def resolve_scope(actor, scope: DocScope | None) -> DocScope:
+    admin = actor is not None and is_global_admin(actor)
+    if scope == "full" and not admin:
+        raise HTTPException(
+            status_code=403,
+            detail="full API documentation requires a global admin session",
         )
+    if admin and scope != "integration":
+        return "full"
+    return "integration"
+
+
+def _full_docs_html(schema: dict) -> str:
+    """Swagger UI with the schema inlined, so no second unauthenticated fetch
+    can silently downgrade an admin's view back to the public subset."""
+    spec = json.dumps(schema).replace("</", "<\\/")
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{FULL_TITLE} API</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css" />
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  <script>
+    window.addEventListener("load", function () {{
+      window.ui = SwaggerUIBundle({{
+        spec: {spec},
+        dom_id: "#swagger-ui",
+        deepLinking: true,
+        presets: [SwaggerUIBundle.presets.apis],
+      }});
+    }});
+  </script>
+</body>
+</html>"""
 
 
 def integration_schema(app: FastAPI) -> dict:
