@@ -1,0 +1,96 @@
+"""Every registered API route must require a session or be explicitly public.
+
+This guard fails CI when a new router or route is added without the shared
+``require_session`` dependency. The allowlist is deliberately tiny: liveness,
+login/token exchange, the documentation surface, and the three auth routes that
+authenticate their own bearer token inside the handler.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+from fastapi.routing import APIRoute
+
+from app.api.deps import require_session
+from app.main import app
+
+ALLOWED_ROUTES = {
+    ("GET", "/health"): "public liveness probe",
+    ("POST", "/auth/login"): "public password login",
+    ("POST", "/auth/token"): "public service-account token exchange",
+    ("POST", "/auth/logout"): "self-authenticates the bearer token",
+    ("GET", "/auth/me"): "self-authenticates the bearer token",
+    ("GET", "/auth/permissions"): "self-authenticates the bearer token",
+    ("GET", "/openapi.json"): "public documentation schema",
+    ("GET", "/docs"): "public documentation UI",
+}
+
+
+def _route_contexts() -> Iterator[tuple[str, set[str], object]]:
+    """Yield effective routes for both flattened and lazy FastAPI routers."""
+    for route in app.routes:
+        if isinstance(route, APIRoute):
+            yield route.path, route.methods or set(), route.dependant
+            continue
+        contexts = getattr(route, "effective_route_contexts", None)
+        if contexts is None:
+            continue
+        for context in contexts():
+            yield context.path, context.methods or set(), context.dependant
+
+
+def _dependency_calls(dependant, found: set[object]) -> None:
+    call = getattr(dependant, "call", None)
+    if call is not None:
+        found.add(call)
+    for child in getattr(dependant, "dependencies", []) or []:
+        _dependency_calls(child, found)
+
+
+def _registered_operations() -> set[tuple[str, str]]:
+    return {
+        (method.upper(), path)
+        for path, methods, _dependant in _route_contexts()
+        for method in methods
+    }
+
+
+def test_every_route_requires_a_session_or_is_allowlisted() -> None:
+    missing: list[tuple[str, str]] = []
+    for path, methods, dependant in _route_contexts():
+        for method in methods:
+            upper = method.upper()
+            if (upper, path) in ALLOWED_ROUTES or (
+                upper == "HEAD" and ("GET", path) in ALLOWED_ROUTES
+            ):
+                # Allow a framework-added HEAD for a public GET automatically.
+                continue
+            key = (upper, path)
+            calls: set[object] = set()
+            _dependency_calls(dependant, calls)
+            if require_session not in calls:
+                missing.append(key)
+
+    assert missing == [], (
+        "routes without require_session and without an allowlist entry: "
+        f"{sorted(missing)}"
+    )
+
+
+def test_allowlist_is_tiny_and_has_no_stale_entries() -> None:
+    registered = _registered_operations()
+    assert set(ALLOWED_ROUTES) <= registered, (
+        "allowlist entries that no longer match a route: "
+        f"{sorted(set(ALLOWED_ROUTES) - registered)}"
+    )
+    assert len(ALLOWED_ROUTES) <= 8
+
+
+def test_no_duplicate_method_and_path_pairs() -> None:
+    operations = [
+        (method.upper(), path)
+        for path, methods, _dependant in _route_contexts()
+        for method in methods
+    ]
+    assert len(operations) == len(set(operations))

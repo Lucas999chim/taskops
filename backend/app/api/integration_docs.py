@@ -1,7 +1,8 @@
 """Role-scoped API documentation.
 
-Unauthenticated callers and non-admin users only receive the eight public
-Integration operations. A global admin session receives the full FastAPI
+Unauthenticated callers and non-admin users only receive the operations a
+global admin selected in Admin -> API Docs (the eight Integration operations
+until the setting is changed). A global admin session receives the full FastAPI
 schema and may narrow it back down with ``?scope=integration``.
 """
 
@@ -18,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.services.access import is_global_admin
+from app.services.api_docs_settings import public_api_docs_operations
 from app.services.auth import SessionDenied, authenticate_token
 
 INTEGRATION_TITLE = "TaskOps Integration API"
@@ -25,17 +27,6 @@ FULL_TITLE = "TaskOps"
 DocScope = Literal["full", "integration"]
 
 _NO_STORE = {"cache-control": "private, no-store", "vary": "Cookie, Authorization"}
-
-_OPERATIONS = {
-    ("post", "/auth/token"),
-    ("get", "/auth/permissions"),
-    ("get", "/dags/{dag_id}/versions"),
-    ("get", "/dags/{dag_id}/input-schema"),
-    ("post", "/dags/{dag_id}/trigger"),
-    ("get", "/runs/{run_id}"),
-    ("post", "/runs/{run_id}/cancel"),
-    ("get", "/runs/{run_id}/attempts/{attempt_id}/log"),
-}
 
 _VERSION_SCHEMA = {
     "type": "array",
@@ -67,7 +58,11 @@ def mount_integration_docs(app: FastAPI) -> None:
         session: Session = Depends(get_db),
     ) -> JSONResponse:
         resolved = resolve_scope(optional_actor(request, session), scope)
-        schema = app.openapi() if resolved == "full" else integration_schema(app)
+        schema = (
+            app.openapi()
+            if resolved == "full"
+            else integration_schema(app, session)
+        )
         return JSONResponse(schema, headers=_NO_STORE)
 
     @app.get("/docs", include_in_schema=False)
@@ -145,7 +140,7 @@ def _full_docs_html(schema: dict) -> str:
 </html>"""
 
 
-def integration_schema(app: FastAPI) -> dict:
+def integration_schema(app: FastAPI, session: Session) -> dict:
     schema = get_openapi(
         title=INTEGRATION_TITLE,
         version=app.version,
@@ -158,7 +153,9 @@ def integration_schema(app: FastAPI) -> dict:
     paths = schema.get("paths")
     if not isinstance(paths, dict):
         paths = {}
-    schema["paths"] = _allowed_operations(paths)
+    schema["paths"] = _allowed_operations(
+        paths, public_api_docs_operations(session)
+    )
     _require_version_id(schema, "/dags/{dag_id}/trigger", "post")
     _require_version_id(schema, "/dags/{dag_id}/input-schema", "get")
     _set_version_response(schema)
@@ -170,9 +167,9 @@ def integration_schema(app: FastAPI) -> dict:
     return schema
 
 
-def _allowed_operations(paths: dict) -> dict:
+def _allowed_operations(paths: dict, operations) -> dict:
     kept: dict = {}
-    for method, path in _OPERATIONS:
+    for method, path in operations:
         item = paths.get(path)
         if not isinstance(item, dict):
             continue
