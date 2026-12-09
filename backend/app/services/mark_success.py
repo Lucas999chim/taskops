@@ -104,7 +104,16 @@ def _mark_locked(session: Session, *, run_id: int, node_id: str, actor: str) -> 
     ]
 
     dispatched = _downstream_plan(definition, node_id=node_id, statuses=statuses)
-    remaining = _remaining_nodes(nodes, statuses, dispatched)
+    remaining = _remaining_nodes(
+        nodes,
+        statuses,
+        dispatched,
+        # A failed run's cancelled attempts are skipped branches or work that
+        # was only cancelled because an ancestor failed. They do not block the
+        # success transition once nothing is left failed. A cancelled run still
+        # counts them: the operator only overrode one node there.
+        blocking_cancelled=current is RunStatus.CANCELLED,
+    )
 
     if dispatched and not remaining:
         session.execute(
@@ -305,6 +314,8 @@ def _remaining_nodes(
     nodes: set[str],
     statuses: dict[str, str],
     dispatched: list[str],
+    *,
+    blocking_cancelled: bool,
 ) -> set[str]:
     """Nodes that would still block a success transition after the plan runs."""
     planned = set(dispatched)
@@ -313,8 +324,11 @@ def _remaining_nodes(
         status = statuses.get(name, "pending")
         if name in planned:
             continue
-        if status != "success":
-            remaining.add(name)
+        if status == "success":
+            continue
+        if status == "cancelled" and not blocking_cancelled:
+            continue
+        remaining.add(name)
     return remaining
 
 
