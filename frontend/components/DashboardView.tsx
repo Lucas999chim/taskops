@@ -25,12 +25,14 @@ import { PageHeader } from "@/components/PageHeader";
 import { StatusTag } from "@/components/StatusTag";
 import { useTriggerRun } from "@/components/TriggerRunModal";
 import { Button } from "@/components/ui/button";
+import { DatePicker } from "@/components/ui/date-picker";
 import { Select } from "@/components/ui/kit";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import {
   healthCounts,
   orderHealthTasks,
+  taskHealthPageSize,
   type TaskHealthFilter,
 } from "@/lib/dashboardHealth";
 import {
@@ -137,8 +139,6 @@ const DOT_COLOR: Record<string, string> = {
   queued: "var(--tone-queued-dot)",
   cancelled: "var(--tone-cancelled-dot)",
 };
-
-const TASK_PAGE_SIZE = 5;
 
 function percent(value: number | null): string {
   return value === null ? "—" : `${value.toFixed(value % 1 === 0 ? 0 : 1)}%`;
@@ -264,8 +264,9 @@ export function DashboardView() {
         String(task.id).includes(needle),
     );
   }, [healthFilter, taskSearch, tasks]);
-  const safeTaskPage = clampPage(taskPage, visibleTasks.length, TASK_PAGE_SIZE);
-  const pagedTasks = pageSlice(visibleTasks, safeTaskPage, TASK_PAGE_SIZE);
+  const taskPageSize = useTaskHealthPageSize();
+  const safeTaskPage = clampPage(taskPage, visibleTasks.length, taskPageSize);
+  const pagedTasks = pageSlice(visibleTasks, safeTaskPage, taskPageSize);
 
   function pickHealthFilter(next: TaskHealthFilter) {
     setHealthFilter(next);
@@ -360,30 +361,24 @@ export function DashboardView() {
         </div>
         {kind === "custom" ? (
           <div className="flex flex-wrap items-center gap-2 sm:ml-1">
-            <label className="flex items-center gap-1.5 text-xs text-fg-muted" htmlFor="dashboard-from">
-              From
-              <input
-                id="dashboard-from"
-                aria-label="From date"
-                type="date"
+            <div className="flex items-center gap-1.5 text-xs text-fg-muted">
+              <span id="dashboard-from-label">From</span>
+              <DatePicker
+                ariaLabel="From date"
                 value={from}
                 max={to || undefined}
-                onChange={(event) => setFrom(event.target.value)}
-                className="h-8 rounded-md border border-border bg-surface px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                onChange={setFrom}
               />
-            </label>
-            <label className="flex items-center gap-1.5 text-xs text-fg-muted" htmlFor="dashboard-to">
-              To
-              <input
-                id="dashboard-to"
-                aria-label="To date"
-                type="date"
+            </div>
+            <div className="flex items-center gap-1.5 text-xs text-fg-muted">
+              <span id="dashboard-to-label">To</span>
+              <DatePicker
+                ariaLabel="To date"
                 value={to}
                 min={from || undefined}
-                onChange={(event) => setTo(event.target.value)}
-                className="h-8 rounded-md border border-border bg-surface px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                onChange={setTo}
               />
-            </label>
+            </div>
           </div>
         ) : null}
         <span className="text-[11px] text-fg-muted sm:ml-auto">
@@ -580,7 +575,7 @@ export function DashboardView() {
                 <ListPager
                   page={safeTaskPage}
                   total={visibleTasks.length}
-                  pageSize={TASK_PAGE_SIZE}
+                  pageSize={taskPageSize}
                   disabled={false}
                   onChange={setTaskPage}
                 />
@@ -623,6 +618,23 @@ export function DashboardView() {
       {modal}
     </>
   );
+}
+
+function useTaskHealthPageSize(): number {
+  const [size, setSize] = useState(() =>
+    typeof window === "undefined" ? taskHealthPageSize(800) : taskHealthPageSize(window.innerHeight),
+  );
+
+  useEffect(() => {
+    function onResize() {
+      setSize(taskHealthPageSize(window.innerHeight));
+    }
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  return size;
 }
 
 function KpiCard({

@@ -69,6 +69,12 @@ export const MAX_RUN_RANGE_DAYS = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 
+/** Parse a backend timestamp; a value without a zone is naive UTC. */
+function parseUtc(value: string): number {
+  const hasZone = /(?:Z|[+-]\d{2}:\d{2})$/.test(value);
+  return Date.parse(hasZone ? value : `${value}Z`);
+}
+
 /**
  * Link to the Runs page pre-filtered to the dashboard's failed runs.
  *
@@ -84,8 +90,8 @@ export function failedRunsHref(rangeFrom: string | null, rangeTo: string | null)
   params.set("status", "failed");
   let from = rangeFrom;
   if (rangeFrom && rangeTo) {
-    const start = Date.parse(rangeFrom);
-    const end = Date.parse(rangeTo);
+    const start = parseUtc(rangeFrom);
+    const end = parseUtc(rangeTo);
     if (
       Number.isFinite(start) &&
       Number.isFinite(end) &&

@@ -13,6 +13,32 @@ async function signIn(page: Page) {
   await expect(page).toHaveURL(/\/$/);
 }
 
+async function pickDateTime(
+  page: Page,
+  label: string,
+  ymd: string,
+  hour: string,
+  minute: string,
+) {
+  const [year, month, day] = ymd.split("-").map(Number);
+  await page.getByRole("button", { name: label }).click();
+  const dialog = page.getByRole("dialog", { name: "Choose date and time" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Month", { exact: true }).selectOption(String(month));
+  await dialog.getByLabel("Year", { exact: true }).selectOption(String(year));
+  const dayLabel = new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month - 1, day)));
+  await dialog.getByRole("button", { name: dayLabel }).click();
+  await dialog.getByLabel("Hour", { exact: true }).selectOption(hour);
+  await dialog.getByLabel("Minute", { exact: true }).selectOption(minute);
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog).toBeHidden();
+}
+
 function chainDefinition() {
   const node = (id: string, label: string) => ({
     id,
@@ -32,6 +58,28 @@ function chainDefinition() {
     variables: [],
   };
 }
+
+test("Runs custom datetime picker is English and caps the window at 90 days", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await signIn(page);
+  await page.goto("/runs");
+  await expect(page.getByRole("heading", { name: "Runs" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Custom", exact: true }).click();
+  await pickDateTime(page, "Started from", "2020-01-01", "00", "00");
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Macau" });
+  await pickDateTime(page, "Started to", today, "23", "59");
+  await expect(page.getByText("Custom ranges are limited to 90 days")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Started from" })).toContainText("00:00");
+
+  await page.getByRole("button", { name: "Reset" }).click();
+  await expect(page.getByRole("button", { name: "Custom", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+});
 
 test("Runs → Node Runs filters, selects all, previews, and clears a batch", async ({
   page,
@@ -164,11 +212,11 @@ test("Runs time filter has no All and rejects a custom window over 90 days", asy
   await expect(range.getByRole("button", { name: "30d", exact: true })).toBeVisible();
 
   await range.getByRole("button", { name: "Custom", exact: true }).click();
-  await page.getByLabel("Started from").fill("2026-01-01T00:00");
-  await page.getByLabel("Started to").fill("2026-04-02T00:00");
+  await pickDateTime(page, "Started from", "2026-01-01", "00", "00");
+  await pickDateTime(page, "Started to", "2026-04-02", "00", "00");
   await expect(page.getByRole("alert").filter({ hasText: "Custom ranges are limited to 90 days" })).toBeVisible();
 
-  await page.getByLabel("Started to").fill("2026-04-01T00:00");
+  await pickDateTime(page, "Started to", "2026-04-01", "00", "00");
   await expect(page.getByRole("alert").filter({ hasText: "Custom ranges are limited to 90 days" })).toHaveCount(0);
 });
 

@@ -4,6 +4,7 @@ import {
   directoryStatusLabel,
   directoryStatusTone,
   readAdminPlugins,
+  readPluginSource,
 } from "@/lib/adminPlugins";
 
 const ENVELOPE = {
@@ -42,6 +43,34 @@ const ENVELOPE = {
     "not-an-error",
   ],
 };
+
+describe("readPluginSource", () => {
+  it("reads the read-only source envelope", () => {
+    expect(
+      readPluginSource({
+        id: "example_echo",
+        file: "example_echo.py",
+        path: "example_echo.py",
+        content: "MANIFEST = {}\n",
+        bytes: 14,
+        modified_at: "2026-12-08T12:00:00+00:00",
+      }),
+    ).toEqual({
+      id: "example_echo",
+      file: "example_echo.py",
+      path: "example_echo.py",
+      content: "MANIFEST = {}\n",
+      bytes: 14,
+      modifiedAt: "2026-12-08T12:00:00+00:00",
+    });
+  });
+
+  it("rejects payloads without an id or content", () => {
+    expect(readPluginSource(null)).toBeNull();
+    expect(readPluginSource({ id: "", content: "x" })).toBeNull();
+    expect(readPluginSource({ id: "x", content: 3 })).toBeNull();
+  });
+});
 
 describe("readAdminPlugins", () => {
   it("parses loaded plugins, file paths, mtimes, and error cards", () => {

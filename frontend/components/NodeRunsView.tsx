@@ -132,6 +132,12 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
       }
       if (!silent) setLoading(true);
       setError(null);
+      if (runRangeError(filters) !== null) {
+        setRows([]);
+        setTotal(0);
+        if (!silent) setLoading(false);
+        return;
+      }
       try {
         const query = buildNodeRunQuery(filters, Date.now());
         const response = await apiFetch(pagePath(`/node-runs?${query}`, page));

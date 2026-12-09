@@ -1,5 +1,22 @@
 /** Health grouping, filtering and ordering for the dashboard task matrix. */
 
+export const TASK_HEALTH_ROW_HEIGHT = 57;
+export const TASK_HEALTH_MIN_ROWS = 3;
+export const TASK_HEALTH_MAX_ROWS = 12;
+
+/**
+ * Fit the task matrix to the viewport instead of leaving a fixed five-row
+ * block with dead space on a tall screen. The 460px estimate covers the top
+ * bar, page header, range bar, KPI row, card header and pager.
+ */
+export function taskHealthPageSize(viewportHeight: number): number {
+  if (!Number.isFinite(viewportHeight) || viewportHeight <= 0) {
+    return TASK_HEALTH_MIN_ROWS;
+  }
+  const rows = Math.floor((viewportHeight - 460) / TASK_HEALTH_ROW_HEIGHT);
+  return Math.min(TASK_HEALTH_MAX_ROWS, Math.max(TASK_HEALTH_MIN_ROWS, rows));
+}
+
 export type TaskHealth = "failed" | "running" | "succeeded" | "never";
 export type TaskHealthFilter = "all" | "issues" | "healthy";
 

@@ -461,6 +461,7 @@ class LocalUserCreate(BaseModel):
     username: str = Field(min_length=1, max_length=255)
     password: str = Field(min_length=6, max_length=256)
     is_global_admin: bool = False
+    team_ids: list[int] = Field(default_factory=list)
 
 
 class LocalUserUpdate(BaseModel):

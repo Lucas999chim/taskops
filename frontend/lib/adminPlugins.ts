@@ -108,6 +108,33 @@ export function readAdminPlugins(body: unknown): AdminPluginsSnapshot | null {
   };
 }
 
+export type PluginSource = {
+  id: string;
+  file: string;
+  path: string;
+  content: string;
+  bytes: number;
+  modifiedAt: string | null;
+};
+
+/** Tolerant reader for `GET /admin/plugins/{id}/source`. */
+export function readPluginSource(body: unknown): PluginSource | null {
+  if (!isRecord(body)) return null;
+  const id = readText(body.id).trim();
+  if (id === "" || typeof body.content !== "string") return null;
+  return {
+    id,
+    file: readText(body.file),
+    path: readText(body.path),
+    content: body.content,
+    bytes:
+      typeof body.bytes === "number" && Number.isFinite(body.bytes)
+        ? body.bytes
+        : body.content.length,
+    modifiedAt: readText(body.modified_at) || null,
+  };
+}
+
 export function directoryStatusLabel(status: PluginDirectoryStatus): string {
   switch (status) {
     case "ready":

@@ -961,9 +961,6 @@ export function ConnectionsView() {
             <Button icon={<RefreshCw />} onClick={() => refreshActive(tab)}>
               Refresh
             </Button>
-            <Button type="primary" onClick={() => openCreate(tab)}>
-              {createLabel(tab)}
-            </Button>
           </Space>
         }
       />
@@ -993,6 +990,13 @@ export function ConnectionsView() {
                   <span className="text-xs tabular-nums text-fg-muted">
                     {sourceList.filtered.length} of {sources.length}
                   </span>
+                  <Button
+                    type="primary"
+                    className="ml-auto"
+                    onClick={() => openCreate("sources")}
+                  >
+                    {`+ ${createLabel("sources")}`}
+                  </Button>
                 </div>
                 <Table<DataSourceRow>
                   size="middle"
@@ -1059,6 +1063,13 @@ export function ConnectionsView() {
                   <span className="text-xs tabular-nums text-fg-muted">
                     {hostList.filtered.length} of {hosts.length}
                   </span>
+                  <Button
+                    type="primary"
+                    className="ml-auto"
+                    onClick={() => openCreate("hosts")}
+                  >
+                    {`+ ${createLabel("hosts")}`}
+                  </Button>
                 </div>
                 <Table<HostRow>
                   size="middle"
@@ -1129,6 +1140,13 @@ export function ConnectionsView() {
                   <span className="text-xs tabular-nums text-fg-muted">
                     {httpList.filtered.length} of {httpConnections.length}
                   </span>
+                  <Button
+                    type="primary"
+                    className="ml-auto"
+                    onClick={() => openCreate("http")}
+                  >
+                    {`+ ${createLabel("http")}`}
+                  </Button>
                 </div>
                 <Table<HttpConnectionRow>
                   size="middle"
@@ -1195,6 +1213,13 @@ export function ConnectionsView() {
                   <span className="text-xs tabular-nums text-fg-muted">
                     {smtpList.filtered.length} of {smtpConnections.length}
                   </span>
+                  <Button
+                    type="primary"
+                    className="ml-auto"
+                    onClick={() => openCreate("smtp")}
+                  >
+                    {`+ ${createLabel("smtp")}`}
+                  </Button>
                 </div>
                 <Table<SmtpConnectionRow>
                   size="middle"

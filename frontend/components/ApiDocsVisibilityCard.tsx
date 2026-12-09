@@ -173,7 +173,7 @@ export function ApiDocsVisibilityCard() {
       className="rounded-lg border border-border bg-card p-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+        <div className="min-w-0 flex-1">
           <Typography.Title level={5} className="m-0 text-base">
             API Docs Public Visibility
           </Typography.Title>
@@ -185,9 +185,17 @@ export function ApiDocsVisibilityCard() {
             role checks.
           </Typography.Paragraph>
         </div>
-        <span className="shrink-0 rounded-full border border-border bg-surface-2 px-2.5 py-1 text-xs text-fg-secondary">
-          {customised ? "Custom selection" : "Using defaults"}
-        </span>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <a
+            href="/api-docs"
+            className="inline-flex h-8 items-center rounded-md border border-border bg-surface px-3 text-xs font-medium text-fg-secondary outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+          >
+            Open API Reference
+          </a>
+          <span className="rounded-full border border-border bg-surface-2 px-2.5 py-1 text-xs text-fg-secondary">
+            {customised ? "Custom selection" : "Using defaults"}
+          </span>
+        </div>
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-2">

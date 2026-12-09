@@ -44,6 +44,23 @@ function macauDaysAgo(days: number): string {
   });
 }
 
+async function pickDate(page: Page, label: string, ymd: string) {
+  const [year, month, day] = ymd.split("-").map(Number);
+  await page.getByRole("button", { name: label }).click();
+  const dialog = page.getByRole("dialog", { name: "Choose date" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Month", { exact: true }).selectOption(String(month));
+  await dialog.getByLabel("Year", { exact: true }).selectOption(String(year));
+  const dayLabel = new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month - 1, day)));
+  await dialog.getByRole("button", { name: dayLabel }).click();
+  await expect(dialog).toBeHidden();
+}
+
 async function seedTask(
   page: Page,
   name: string,
@@ -173,16 +190,15 @@ test("admin dashboard shows KPIs, task health, issues and both themes", async ({
 
   // Custom calendar picker uses Macau dates; today includes the new runs.
   await page.getByRole("button", { name: "Custom range" }).click();
-  const today = macauToday();
-  await page.getByLabel("From date").fill(today);
-  await page.getByLabel("To date").fill(today);
+  await pickDate(page, "From date", macauToday());
+  await pickDate(page, "To date", macauToday());
   await expect(failRow).toBeVisible();
   await expect(page.getByText(/Macau time ·/)).toBeVisible();
 
   // An old custom range has no runs; the matrix keeps the task but shows no
   // activity in range, and the failure alert disappears.
-  await page.getByLabel("From date").fill("2020-01-01");
-  await page.getByLabel("To date").fill("2020-01-01");
+  await pickDate(page, "From date", "2020-01-01");
+  await pickDate(page, "To date", "2020-01-01");
   await expect(page.getByTestId("kpi-total-runs")).toContainText("0");
   await expect(page.getByTestId("failure-banner")).toHaveCount(0);
   await expect(failRow).toContainText("(0 in range)");
@@ -307,32 +323,36 @@ test("dashboard Run pre-fills configured parameter defaults", async ({ page }) =
   });
 });
 
-test("dashboard window over 90 days still opens its failed runs", async ({ page }) => {
-  test.setTimeout(120_000);
-  await signIn(page, ADMIN_USERNAME, ADMIN_PASSWORD);
-  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-  const name = `E2E long window ${suffix}`;
-  const dagId = await seedTask(page, name, "exit 9");
-  const runId = await triggerAndWait(page, dagId, "failed");
+test.describe("dashboard long window in Macau", () => {
+  test.use({ timezoneId: "Asia/Macau" });
 
-  await page.goto("/");
-  await page.getByRole("button", { name: "Custom range" }).click();
-  await page.getByLabel("From date").fill(macauDaysAgo(100));
-  await page.getByLabel("To date").fill(macauToday());
-  await expect(page.getByTestId("failure-banner")).toBeVisible();
-  await page.getByRole("link", { name: "View failed runs" }).click();
+  test("dashboard window over 90 days still opens its failed runs", async ({ page }) => {
+    test.setTimeout(120_000);
+    await signIn(page, ADMIN_USERNAME, ADMIN_PASSWORD);
+    const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const name = `E2E long window ${suffix}`;
+    const dagId = await seedTask(page, name, "exit 9");
+    const runId = await triggerAndWait(page, dagId, "failed");
 
-  await expect(page.getByRole("heading", { name: "Runs" })).toBeVisible();
-  await expect(
-    page.getByRole("alert").filter({ hasText: "Custom ranges are limited to 90 days" }),
-  ).toHaveCount(0);
-  await chooseSelect(
-    page.getByRole("tabpanel", { name: "Task Runs" }).getByLabel("Task filter"),
-    String(dagId),
-  );
-  await expect(
-    page.getByRole("row").filter({ has: page.getByRole("link", { name: `#${runId}` }) }),
-  ).toBeVisible();
+    await page.goto("/");
+    await page.getByRole("button", { name: "Custom range" }).click();
+    await pickDate(page, "From date", macauDaysAgo(100));
+    await pickDate(page, "To date", macauToday());
+    await expect(page.getByTestId("failure-banner")).toBeVisible();
+    await page.getByRole("link", { name: "View failed runs" }).click();
+
+    await expect(page.getByRole("heading", { name: "Runs" })).toBeVisible();
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Custom ranges are limited to 90 days" }),
+    ).toHaveCount(0);
+    await chooseSelect(
+      page.getByRole("tabpanel", { name: "Task Runs" }).getByLabel("Task filter"),
+      String(dagId),
+    );
+    await expect(
+      page.getByRole("row").filter({ has: page.getByRole("link", { name: `#${runId}` }) }),
+    ).toBeVisible();
+  });
 });
 
 test("restricted viewer only sees its granted task and no admin widgets", async ({ page }) => {

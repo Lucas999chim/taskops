@@ -58,6 +58,15 @@ BUILTIN_CONNECTION_PARAMS: dict[str, tuple[tuple[str, str], ...]] = {
 }
 
 _UNSET = object()
+MAX_PLUGIN_SOURCE_BYTES = 512 * 1024
+
+
+class PluginNotFound(LookupError):
+    """The requested id is not one of the currently loaded plugins."""
+
+
+class PluginSourceError(RuntimeError):
+    """The plugin file exists but cannot be served read-only."""
 
 
 @dataclass(frozen=True)
@@ -265,6 +274,48 @@ class OperatorRegistry:
                 "loaded": loaded,
                 "plugins": loaded,
                 "errors": list(self._errors),
+            }
+
+    def plugin_source(self, plugin_id: str) -> dict[str, object]:
+        """Read one loaded plugin file, confined to the configured root.
+
+        The id is looked up in the loaded map, never joined into a path, and
+        the resolved file must still sit under the resolved plugins directory.
+        A symlink that escapes the root is rejected even when an earlier scan
+        cached it, so the endpoint is safe on its own.
+        """
+        self.ensure_fresh()
+        with self._lock:
+            plugin = self._plugins.get(plugin_id)
+            if plugin is None:
+                raise PluginNotFound(plugin_id)
+            directory = _plugins_dir()
+            if directory is None:
+                raise PluginSourceError("plugins directory is not configured")
+            try:
+                root = directory.resolve(strict=True)
+                path = plugin.path.resolve(strict=True)
+            except OSError as exc:
+                raise PluginSourceError("plugin file is not readable") from exc
+            if not path.is_relative_to(root) or not path.is_file():
+                raise PluginSourceError("plugin file escapes the plugins directory")
+            try:
+                size = path.stat().st_size
+            except OSError as exc:
+                raise PluginSourceError("plugin file is not readable") from exc
+            if size > MAX_PLUGIN_SOURCE_BYTES:
+                raise PluginSourceError("plugin file is too large to display")
+            try:
+                content = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                raise PluginSourceError("plugin file is not valid UTF-8 text") from exc
+            return {
+                "id": plugin_id,
+                "file": plugin.file,
+                "path": str(path.relative_to(root)),
+                "content": content,
+                "bytes": len(content.encode("utf-8")),
+                "modified_at": _modified_at(plugin),
             }
 
     def _metadata_locked(self) -> list[dict[str, object]]:

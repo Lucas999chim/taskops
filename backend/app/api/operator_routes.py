@@ -6,7 +6,11 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app.api.deps import current_actor
 from app.services.access import is_global_admin
-from app.services.operators.registry import registry
+from app.services.operators.registry import (
+    PluginNotFound,
+    PluginSourceError,
+    registry,
+)
 
 router = APIRouter()
 
@@ -31,6 +35,18 @@ def reload_plugins(request: Request) -> dict:
     _require_global_admin(request)
     registry.scan(force=True)
     return registry.admin_status()
+
+
+@router.get("/admin/plugins/{plugin_id}/source")
+def plugin_source(plugin_id: str, request: Request) -> dict:
+    """Read one loaded plugin file as UTF-8 text. Never writes."""
+    _require_global_admin(request)
+    try:
+        return registry.plugin_source(plugin_id)
+    except PluginNotFound:
+        raise HTTPException(status_code=404, detail="plugin not found") from None
+    except PluginSourceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
 
 
 def _require_global_admin(request: Request) -> None:

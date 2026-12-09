@@ -7,6 +7,7 @@ import {
   Alert,
   App,
   Button,
+  Modal,
   Spin,
   Table,
   Tag,
@@ -17,8 +18,10 @@ import {
   directoryStatusLabel,
   directoryStatusTone,
   readAdminPlugins,
+  readPluginSource,
   type AdminPlugin,
   type AdminPluginsSnapshot,
+  type PluginSource,
 } from "@/lib/adminPlugins";
 import { apiFetch } from "@/lib/api";
 import { resetOperatorCatalogCache } from "@/lib/operatorCatalog";
@@ -66,7 +69,10 @@ function Stat({
   );
 }
 
-const PLUGIN_COLUMNS: TableColumnsType<AdminPlugin> = [
+function pluginColumns(
+  onViewCode: (plugin: AdminPlugin) => void,
+): TableColumnsType<AdminPlugin> {
+  return [
   {
     title: "Name",
     dataIndex: "label",
@@ -126,7 +132,18 @@ const PLUGIN_COLUMNS: TableColumnsType<AdminPlugin> = [
       </span>
     ),
   },
-];
+  {
+    title: "Source",
+    key: "source",
+    width: 110,
+    render: (_value, row) => (
+      <Button type="link" size="small" className="px-0" onClick={() => onViewCode(row)}>
+        View code
+      </Button>
+    ),
+  },
+  ];
+}
 
 export function AdminPluginsPanel() {
   const { message } = App.useApp();
@@ -134,6 +151,10 @@ export function AdminPluginsPanel() {
   const [loading, setLoading] = useState(true);
   const [reloading, setReloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sourcePlugin, setSourcePlugin] = useState<AdminPlugin | null>(null);
+  const [source, setSource] = useState<PluginSource | null>(null);
+  const [sourceLoading, setSourceLoading] = useState(false);
+  const [sourceError, setSourceError] = useState<string | null>(null);
   // A ref, not only state: two clicks in the same tick would both read the
   // old `reloading` value before React renders the disabled button.
   const reloadingRef = useRef(false);
@@ -205,6 +226,40 @@ export function AdminPluginsPanel() {
     }
   }
 
+  async function viewCode(plugin: AdminPlugin) {
+    setSourcePlugin(plugin);
+    setSource(null);
+    setSourceError(null);
+    setSourceLoading(true);
+    try {
+      const response = await apiFetch(
+        `/admin/plugins/${encodeURIComponent(plugin.id)}/source`,
+      );
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        setSourceError(explain(body, response.status));
+        return;
+      }
+      const parsed = readPluginSource(body);
+      if (!parsed) {
+        setSourceError("The plugin source response has an unexpected format");
+        return;
+      }
+      setSource(parsed);
+    } catch (cause: unknown) {
+      setSourceError(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setSourceLoading(false);
+    }
+  }
+
+  function closeSource() {
+    if (sourceLoading) return;
+    setSourcePlugin(null);
+    setSource(null);
+    setSourceError(null);
+  }
+
   const loaded = snapshot?.loaded ?? [];
   const errors = snapshot?.errors ?? [];
   const status = snapshot?.directoryStatus ?? "unset";
@@ -218,10 +273,6 @@ export function AdminPluginsPanel() {
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border p-4">
         <div className="max-w-3xl">
           <Typography.Text strong>Plugin registry</Typography.Text>
-          <Typography.Paragraph type="secondary" className="mt-1 mb-0 text-xs">
-            The API and worker scan this read-only directory. Broken files are isolated and
-            listed below; they never stop the catalog or another plugin.
-          </Typography.Paragraph>
         </div>
         <Button
           type="primary"
@@ -338,7 +389,7 @@ export function AdminPluginsPanel() {
                   <Table<AdminPlugin>
                     size="middle"
                     rowKey="id"
-                    columns={PLUGIN_COLUMNS}
+                    columns={pluginColumns((plugin) => void viewCode(plugin))}
                     dataSource={loaded}
                     pagination={false}
                     scroll={{ x: 980 }}
@@ -369,14 +420,59 @@ export function AdminPluginsPanel() {
             </div>
           ) : null}
 
-          <div className="border-t border-border px-4 py-3">
-            <Typography.Paragraph type="secondary" className="m-0 text-xs">
-              Reload rescans immediately and clears the browser catalog cache, so new operators
-              appear in Design without waiting for the 30-second refresh window.
-            </Typography.Paragraph>
-          </div>
         </>
       ) : null}
+
+      <Modal
+        title={
+          sourcePlugin
+            ? `View code · ${sourcePlugin.label}`
+            : "Plugin source"
+        }
+        open={sourcePlugin !== null}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button
+              data-testid="plugin-source-close"
+              onClick={closeSource}
+              disabled={sourceLoading}
+            >
+              Close
+            </Button>
+          </div>
+        }
+        onCancel={closeSource}
+        width={860}
+      >
+        {sourceLoading ? (
+          <div className="grid place-items-center py-12">
+            <Spin />
+          </div>
+        ) : sourceError ? (
+          <Alert type="error" showIcon title="Could not read the plugin source" description={sourceError} />
+        ) : source ? (
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-fg-secondary">
+              <span className="rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono">
+                {source.path || source.file}
+              </span>
+              <span className="tabular-nums">{source.bytes} bytes</span>
+              {source.modifiedAt ? (
+                <span className="tabular-nums">Modified {formatInMacau(source.modifiedAt)}</span>
+              ) : null}
+              <span className="ml-auto rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[11px]">
+                Read-only
+              </span>
+            </div>
+            <pre
+              data-testid="plugin-source-code"
+              className="max-h-[60vh] overflow-auto rounded-lg border border-border bg-surface-2/50 p-3 font-mono text-xs leading-5 text-foreground"
+            >
+              <code>{source.content}</code>
+            </pre>
+          </div>
+        ) : null}
+      </Modal>
     </div>
   );
 }

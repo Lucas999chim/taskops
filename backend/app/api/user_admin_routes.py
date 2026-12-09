@@ -15,6 +15,8 @@ from app.config import get_settings
 from app.database import get_db
 from app.models.access import (
     LocalUser,
+    Team,
+    TeamMember,
 )
 from app.models.auth_session import AuthSession
 from app.models.user_identity import UserIdentity
@@ -169,6 +171,13 @@ def create_local_user(
     username = body.username.strip()
     if username == get_settings().local_admin_username:
         raise HTTPException(status_code=409, detail="username is reserved")
+    team_ids = sorted({team_id for team_id in body.team_ids})
+    teams: list[Team] = []
+    for team_id in team_ids:
+        team = session.get(Team, team_id)
+        if team is None:
+            raise HTTPException(status_code=422, detail=f"team {team_id} not found")
+        teams.append(team)
     row = LocalUser(
         username=username,
         password_hash=hash_password(body.password),
@@ -182,19 +191,32 @@ def create_local_user(
     row_identity = ensure_identity(session, row.username, "local")
     row_identity.auth_source = "local"
     row_identity.is_active = True
+    for team in teams:
+        session.add(
+            TeamMember(
+                team_id=team.id,
+                username=row.username,
+                is_team_admin=False,
+            )
+        )
     append_audit(
         session,
         actor=actor.username,
         action="local_user_created",
         resource_type="local_user",
         resource_id=str(row.id),
-        detail={"username": row.username, "is_global_admin": row.is_global_admin},
+        detail={
+            "username": row.username,
+            "is_global_admin": row.is_global_admin,
+            "team_ids": [team.id for team in teams],
+        },
     )
     session.commit()
     return {
         "id": row.id,
         "username": row.username,
         "is_global_admin": bool(row.is_global_admin),
+        "team_ids": [team.id for team in teams],
     }
 
 

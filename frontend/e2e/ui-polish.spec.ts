@@ -146,9 +146,23 @@ test("tasks offers New folder from the overview", async ({ page }) => {
   const name = `E2E folder polish ${Date.now()}`;
   await page.goto("/tasks");
   await expect(page.getByRole("button", { name: "New folder" }).first()).toBeVisible();
-  page.once("dialog", (dialog) => void dialog.accept(name));
   await page.getByRole("button", { name: "New folder" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("New folder");
+  await dialog.getByLabel("Folder name").fill(name);
+  await dialog.getByRole("button", { name: "Create folder" }).click();
   await expect(page.getByRole("button", { name: `Open folder ${name}` })).toBeVisible({
+    timeout: 20_000,
+  });
+
+  const renamed = `${name} renamed`;
+  await page.getByRole("button", { name: `Folder actions for ${name}` }).click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  const renameDialog = page.getByRole("dialog");
+  await expect(renameDialog).toContainText("Rename folder");
+  await renameDialog.getByLabel("Folder name").fill(renamed);
+  await renameDialog.getByRole("button", { name: "Save name" }).click();
+  await expect(page.getByRole("button", { name: `Open folder ${renamed}` })).toBeVisible({
     timeout: 20_000,
   });
 });

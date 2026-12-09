@@ -1,14 +1,12 @@
 "use client";
 
-import { Ban, Loader2, Play, RotateCcw, Sparkles } from "lucide-react";
+import { Ban, Loader2, Play, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { TaskRunLogs } from "@/components/TaskRunLogs";
 import { RunInputsForm } from "@/components/RunInputsForm";
-import { StatusTag } from "@/components/StatusTag";
 import { App, Alert, Button } from "@/components/ui/kit";
 import { apiFetch } from "@/lib/api";
-import { formatDurationMs, formatInMacau } from "@/lib/runDisplay";
 import {
   defaultsOf,
   fieldErrorsFrom,
@@ -30,6 +28,7 @@ export function TaskRunPanel({
   canTrigger,
   canCancel,
   viewRunId,
+  refreshToken,
   onViewRun,
 }: {
   taskId: number;
@@ -37,6 +36,7 @@ export function TaskRunPanel({
   canTrigger: boolean;
   canCancel: boolean;
   viewRunId: number | null;
+  refreshToken: number;
   onViewRun: (runId: number | null) => void;
 }) {
   const { message } = App.useApp();
@@ -208,7 +208,7 @@ export function TaskRunPanel({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [viewRunId, reloadToken]);
+  }, [viewRunId, reloadToken, refreshToken]);
 
   async function triggerRun() {
     if (submitting || versionId === null) return;
@@ -277,7 +277,7 @@ export function TaskRunPanel({
   const active = isRunActive(logs?.status);
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-h-[calc(100dvh-19rem)] flex-col gap-4">
       <section
         aria-label="Run parameters"
         className="rounded-xl border border-border bg-card p-4 shadow-sm"
@@ -359,44 +359,15 @@ export function TaskRunPanel({
         ) : null}
       </section>
 
-      {logs ? (
-        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface-2/40 px-3 py-2 text-xs text-fg-secondary">
-          <span className="font-medium text-foreground">Run #{logs.run_id}</span>
-          <StatusTag status={logs.status} />
-          {logs.version !== null ? <span>v{logs.version}</span> : null}
-          <span>Started {formatInMacau(logs.started_at)}</span>
-          <span>
-            Duration{" "}
-            {formatDurationMs(durationBetween(logs.started_at, logs.finished_at))}
-          </span>
-          <button
-            type="button"
-            onClick={() => setReloadToken((value) => value + 1)}
-            className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-primary hover:underline"
-          >
-            <RotateCcw className="size-3" aria-hidden="true" />
-            Refresh
-          </button>
-        </div>
-      ) : null}
-
       <TaskRunLogs
         runId={viewRunId}
         logs={logs}
         loading={logsLoading}
         error={logsError}
-        onRefresh={() => setReloadToken((value) => value + 1)}
+        onRetry={() => setReloadToken((value) => value + 1)}
       />
     </div>
   );
-}
-
-function durationBetween(start: string | null, end: string | null): number | null {
-  if (!start || !end) return null;
-  const started = Date.parse(start);
-  const finished = Date.parse(end);
-  if (Number.isNaN(started) || Number.isNaN(finished)) return null;
-  return Math.max(0, finished - started);
 }
 
 function explain(body: unknown, status: number): string {

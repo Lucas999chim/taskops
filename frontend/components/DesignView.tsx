@@ -169,6 +169,15 @@ export function DesignView({
   }, []);
   const watchedRunId = watched?.dagId === dagId ? watched.runId : null;
 
+  // The task header links straight to #schedule. Hydration keeps the server's
+  // false state, so read the hash once the page is interactive.
+  useEffect(() => {
+    if (window.location.hash === "#schedule") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSettingsOpen(true);
+    }
+  }, []);
+
   const applyDefinition = useCallback((definition: unknown) => {
     const flow = flowFromDefinition(definition);
     setSavedSignature(canvasSignature(flow.nodes, flow.edges, flow.variables));

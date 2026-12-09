@@ -7,7 +7,6 @@ import {
   Download,
   ExternalLink,
   Loader2,
-  RefreshCw,
   Terminal,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -33,13 +32,13 @@ export function TaskRunLogs({
   logs,
   loading,
   error,
-  onRefresh,
+  onRetry,
 }: {
   runId: number | null;
   logs: RunLogs | null;
   loading: boolean;
   error: string | null;
-  onRefresh: () => void;
+  onRetry: () => void;
 }) {
   const { message } = App.useApp();
   const [nodeFilter, setNodeFilter] = useState("all");
@@ -86,7 +85,7 @@ export function TaskRunLogs({
   return (
     <section
       aria-label="Run log console"
-      className="overflow-hidden rounded-xl border border-border bg-surface shadow-sm"
+      className="flex min-h-[260px] flex-1 flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-sm"
     >
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-fg-secondary">
@@ -94,14 +93,25 @@ export function TaskRunLogs({
           Log console
         </span>
         {runId !== null ? (
-          <span className="font-mono text-[11px] tabular-nums text-fg-muted">run #{runId}</span>
+          <span className="text-[11px] font-medium tabular-nums text-foreground">
+            Run #{runId}
+          </span>
         ) : null}
         {logs ? <StatusTag status={logs.status} /> : null}
+        {logs && logs.version !== null ? (
+          <span className="text-[11px] tabular-nums text-fg-muted">v{logs.version}</span>
+        ) : null}
         {logs ? (
           <span className="text-[11px] tabular-nums text-fg-muted">
             {summary.nodes} nodes · {summary.failed} failed
             {summary.active > 0 ? ` · ${summary.active} active` : ""}
             {summary.omitted > 0 ? ` · ${summary.omitted} omitted` : ""}
+          </span>
+        ) : null}
+        {logs ? (
+          <span className="text-[11px] tabular-nums text-fg-muted">
+            Started {formatInMacau(logs.started_at)} · Duration{" "}
+            {formatDurationMs(durationBetween(logs.started_at, logs.finished_at))}
           </span>
         ) : null}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
@@ -144,16 +154,13 @@ export function TaskRunLogs({
               Open DAG view
             </a>
           ) : null}
-          <ConsoleButton label="Refresh logs" onClick={onRefresh} disabled={runId === null || loading}>
-            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} aria-hidden="true" />
-          </ConsoleButton>
         </div>
       </div>
 
       <div
         ref={bodyRef}
         onScroll={onScroll}
-        className="max-h-[380px] min-h-[180px] overflow-auto px-3 py-2"
+        className="min-h-[180px] max-h-[calc(100dvh-30rem)] flex-1 overflow-auto px-3 py-2"
         tabIndex={0}
       >
         {summary.omitted > 0 ? (
@@ -181,7 +188,7 @@ export function TaskRunLogs({
             <p>{error}</p>
             <button
               type="button"
-              onClick={onRefresh}
+              onClick={onRetry}
               className="mt-2 rounded border border-border px-2 py-1 text-fg-secondary hover:bg-surface"
             >
               Retry
@@ -319,4 +326,12 @@ function NodeSegment({
       ) : null}
     </div>
   );
+}
+
+function durationBetween(start: string | null, end: string | null): number | null {
+  if (!start || !end) return null;
+  const started = Date.parse(start);
+  const finished = Date.parse(end);
+  if (Number.isNaN(started) || Number.isNaN(finished)) return null;
+  return Math.max(0, finished - started);
 }
