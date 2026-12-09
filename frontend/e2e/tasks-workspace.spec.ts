@@ -254,6 +254,13 @@ test("explorer resizes within bounds, persists, and opens as a mobile drawer", a
     "308",
   );
 
+  // The advertised maximum follows the same 32vw cap as drag and End key.
+  await page.setViewportSize({ width: 900, height: 800 });
+  await expect(handle).toHaveAttribute("aria-valuemax", "288");
+  await expect(handle).toHaveAttribute("aria-valuenow", "288");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(handle).toHaveAttribute("aria-valuemax", "360");
+
   // Double-click resets to the 260px default.
   await page.getByRole("separator", { name: "Resize explorer" }).dblclick();
   await expect(page.getByRole("separator", { name: "Resize explorer" })).toHaveAttribute(
