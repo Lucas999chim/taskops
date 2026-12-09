@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 import { ApiDocsView } from "@/components/ApiDocsView";
 
-import "./swagger.css";
+import "./scalar.css";
 
 export const metadata: Metadata = { title: "API Reference" };
 
