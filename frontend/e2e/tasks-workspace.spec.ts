@@ -229,6 +229,56 @@ test("explorer groups tasks by folder and opens the folder view", async ({ page 
   expect(errors).toEqual([]);
 });
 
+test("explorer resizes within bounds, persists, and opens as a mobile drawer", async ({ page }) => {
+  test.setTimeout(90_000);
+  const errors = watchErrors(page);
+  await signIn(page);
+  await page.goto("/tasks");
+  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
+
+  const explorer = page.locator('aside[aria-label="Task explorer"]');
+  await expect(explorer).toBeVisible();
+  const handle = page.getByRole("separator", { name: "Resize explorer" });
+  await expect(handle).toHaveAttribute("aria-valuenow", "260");
+
+  // Arrow keys resize by 16px and the width survives a reload.
+  await handle.focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await expect(handle).toHaveAttribute("aria-valuenow", "308");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
+  await expect(page.getByRole("separator", { name: "Resize explorer" })).toHaveAttribute(
+    "aria-valuenow",
+    "308",
+  );
+
+  // Double-click resets to the 260px default.
+  await page.getByRole("separator", { name: "Resize explorer" }).dblclick();
+  await expect(page.getByRole("separator", { name: "Resize explorer" })).toHaveAttribute(
+    "aria-valuenow",
+    "260",
+  );
+
+  // Collapse leaves only the compact rail.
+  await page.getByRole("button", { name: "Collapse explorer" }).click();
+  await expect(page.getByRole("button", { name: "Expand explorer" })).toBeVisible();
+  await expect(page.locator('aside[aria-label="Task explorer"]')).toHaveCount(0);
+  await page.getByRole("button", { name: "Expand explorer" }).click();
+  await expect(page.locator('aside[aria-label="Task explorer"]')).toBeVisible();
+
+  // Narrow viewports get a slide-over drawer with a backdrop.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("button", { name: "Expand explorer" })).toBeVisible();
+  await page.getByRole("button", { name: "Expand explorer" }).click();
+  await expect(page.locator('aside[aria-label="Task explorer"]')).toBeVisible();
+  await page.getByRole("button", { name: "Collapse explorer" }).click();
+  await expect(page.locator('aside[aria-label="Task explorer"]')).toHaveCount(0);
+
+  expect(errors).toEqual([]);
+});
+
 test("Design tab is hidden from Viewer and Runner but shown to Editor", async ({ page }) => {
   test.setTimeout(120_000);
   await signIn(page);

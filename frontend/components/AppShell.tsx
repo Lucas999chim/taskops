@@ -4,6 +4,7 @@ import {
   Cable,
   LayoutDashboard,
   LogOut,
+  Menu,
   Monitor,
   Moon,
   Play,
@@ -12,8 +13,10 @@ import {
   Settings,
   Sun,
   Workflow,
+  X,
   type LucideIcon,
 } from "lucide-react";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
@@ -24,13 +27,15 @@ import { useSession } from "@/components/SessionGate";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { apiFetch } from "@/lib/api";
 import type { RoleName } from "@/lib/session";
-import { beginSessionEnd, isGlobalAdmin, managesAnyTeam } from "@/lib/session";
+import { beginSessionEnd, canConfigure, isGlobalAdmin, managesAnyTeam } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 type NavItem = {
   href: string;
   label: string;
   icon: LucideIcon;
+  /** Audit stays out of the top bar; admins reach it from Admin and ⌘K. */
+  primary?: boolean;
 };
 
 const NAV_ITEMS: NavItem[] = [
@@ -38,9 +43,11 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/tasks", label: "Tasks", icon: Workflow },
   { href: "/runs", label: "Runs", icon: Play },
   { href: "/connections", label: "Connections", icon: Cable },
-  { href: "/audit", label: "Audit", icon: ScrollText },
+  { href: "/audit", label: "Audit", icon: ScrollText, primary: false },
   { href: "/admin", label: "Admin", icon: Settings },
 ];
+
+const TOP_BAR_HEIGHT = 52;
 
 function selectedKey(pathname: string, items: NavItem[]): string {
   const match = items.find(
@@ -49,31 +56,41 @@ function selectedKey(pathname: string, items: NavItem[]): string {
   return match?.href ?? "";
 }
 
-function visible(me: { role: RoleName; is_global_admin?: boolean; team_admin_of?: number[] }, href: string) {
-  if (href === "/connections") return isGlobalAdmin(me as never);
+function visible(
+  me: {
+    role: RoleName;
+    is_global_admin?: boolean;
+    team_admin_of?: number[];
+    can_read_connections?: boolean;
+  },
+  href: string,
+) {
+  if (href === "/connections") {
+    return (
+      canConfigure(me.role) || Boolean(me.can_read_connections) || isGlobalAdmin(me as never)
+    );
+  }
   if (href === "/admin") return isGlobalAdmin(me as never) || managesAnyTeam(me as never);
+  if (href === "/audit") return isGlobalAdmin(me as never);
   return true;
 }
 
 function Brand() {
-  const { requestNavigate } = useLeaveGuard();
   return (
-    <button
-      type="button"
-      onClick={() => requestNavigate("/")}
+    <Link
+      href="/"
       aria-label="TaskOps home"
-      className="flex min-w-0 items-center gap-2.5 rounded-md p-1 text-left outline-none transition-colors duration-150 ease-[var(--ease-precision)] hover:bg-surface-2/70 focus-visible:ring-2 focus-visible:ring-ring/60"
+      className="flex min-w-0 shrink-0 items-center gap-2 rounded-md p-1 text-left outline-none transition-colors duration-150 ease-[var(--ease-precision)] hover:bg-surface-2/70 focus-visible:ring-2 focus-visible:ring-ring/60"
     >
-      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-[11px] font-bold tracking-tight text-primary-foreground shadow-sm">
+      <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary text-[10px] font-bold tracking-tight text-primary-foreground shadow-sm">
         TO
       </span>
-      <span className="hidden min-w-0 md:block">
+      <span className="hidden min-w-0 sm:block">
         <span className="block truncate text-sm font-semibold leading-5 text-foreground">
           TaskOps
         </span>
-        <span className="block truncate text-[11px] leading-4 text-fg-muted">Task control</span>
       </span>
-    </button>
+    </Link>
   );
 }
 
@@ -258,11 +275,15 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const { requestNavigate } = useLeaveGuard();
   const { resolvedTheme, setTheme } = useTheme();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const items = useMemo(
     () => (me ? NAV_ITEMS.filter((item) => visible(me, item.href)) : []),
     [me],
   );
+  const topItems = useMemo(() => items.filter((item) => item.primary !== false), [items]);
+  const activeKey = selectedKey(pathname, items);
+  const fullBleed = pathname === "/tasks" || pathname.startsWith("/tasks/");
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -275,6 +296,15 @@ function AppShellFrame({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  useEffect(() => {
+    if (!menuOpen) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setMenuOpen(false);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [menuOpen]);
+
   function logout() {
     requestNavigate("/login", () => {
       void finishLogout();
@@ -286,79 +316,38 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <aside className="fixed inset-y-0 left-0 z-30 flex w-16 flex-col border-r border-border bg-sidebar md:w-60">
-        <div className="flex h-14 shrink-0 items-center px-2 md:px-3">
-          <Brand />
-        </div>
-        <nav aria-label="Primary" className="flex-1 space-y-0.5 overflow-y-auto px-2 py-2">
-          {items.map((item) => {
-            const Icon = item.icon;
-            const active = selectedKey(pathname, items) === item.href;
+    <div className="flex min-h-dvh flex-col bg-background text-foreground">
+      <header
+        className="sticky top-0 z-40 flex shrink-0 items-center gap-2 border-b border-border bg-background/85 px-3 backdrop-blur md:px-5"
+        style={{ height: TOP_BAR_HEIGHT }}
+      >
+        <Brand />
+
+        <nav aria-label="Primary" className="hidden min-w-0 items-center gap-0.5 lg:flex">
+          {topItems.map((item) => {
+            const active = activeKey === item.href;
             return (
-              <button
+              <Link
                 key={item.href}
-                type="button"
+                href={item.href}
                 aria-current={active ? "page" : undefined}
-                onClick={() => requestNavigate(item.href)}
                 className={cn(
-                  "relative flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium outline-none transition-[color,background-color] duration-150 ease-[var(--ease-precision)] focus-visible:ring-2 focus-visible:ring-ring/60",
+                  "relative inline-flex h-[51px] items-center rounded-t-md px-3 text-sm font-medium outline-none transition-colors duration-150 ease-[var(--ease-precision)] focus-visible:ring-2 focus-visible:ring-ring/60",
                   active
-                    ? "bg-surface-2 text-foreground"
-                    : "text-fg-secondary hover:bg-surface-2/60 hover:text-foreground",
+                    ? "text-foreground"
+                    : "text-fg-muted hover:bg-surface-2/60 hover:text-foreground",
                 )}
               >
+                {item.label}
                 {active ? (
-                  <span className="absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-full bg-primary" />
+                  <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-primary" />
                 ) : null}
-                <Icon className="size-4 shrink-0" aria-hidden="true" />
-                <span className="hidden truncate md:inline">{item.label}</span>
-              </button>
+              </Link>
             );
           })}
-          {!me ? <div className="mx-1 mt-2 h-8 animate-pulse rounded-md bg-surface-2" /> : null}
         </nav>
-        <div className="shrink-0 space-y-2 border-t border-border p-2 md:p-3">
-          <ThemeToggle className="hidden w-full justify-center md:inline-flex" />
-          <button
-            type="button"
-            onClick={toggleMobileTheme}
-            aria-label={resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-            className="inline-flex size-8 items-center justify-center rounded-md border border-border bg-surface-2/70 text-fg-muted outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 md:hidden"
-          >
-            {resolvedTheme === "dark" ? (
-              <Sun className="size-4" aria-hidden="true" />
-            ) : (
-              <Moon className="size-4" aria-hidden="true" />
-            )}
-          </button>
-          <div className="flex items-center gap-2">
-            <div className="hidden min-w-0 flex-1 items-center gap-2 md:flex">
-              <Avatar name={me?.username ?? "?"} />
-              <span className="min-w-0">
-                <span className="block truncate text-xs font-medium leading-4 text-foreground">
-                  {me?.username ?? "Loading…"}
-                </span>
-                <span className="block truncate text-[11px] leading-4 text-fg-muted">
-                  {me?.role ?? ""}
-                </span>
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => void logout()}
-              aria-label="Log out"
-              className="inline-flex size-8 shrink-0 items-center justify-center gap-2 rounded-md text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 md:ml-auto md:w-auto md:px-2"
-            >
-              <LogOut className="size-4" aria-hidden="true" />
-              <span className="hidden text-xs md:inline">Log out</span>
-            </button>
-          </div>
-        </div>
-      </aside>
 
-      <div className="flex min-h-screen min-w-0 flex-col pl-16 md:pl-60">
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-end gap-3 border-b border-border bg-background/85 px-4 backdrop-blur md:px-8">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
@@ -367,15 +356,142 @@ function AppShellFrame({ children }: { children: ReactNode }) {
           >
             <Search className="size-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">Search</span>
-            <kbd className="rounded border border-border bg-surface-2 px-1 py-px font-mono text-[10px] leading-4">
+            <kbd className="hidden rounded border border-border bg-surface-2 px-1 py-px font-mono text-[10px] leading-4 md:inline">
               ⌘K
             </kbd>
           </button>
-        </header>
-        <main className="w-full flex-1 px-4 py-6 md:px-8 md:py-8">
-          {children}
-        </main>
-      </div>
+
+          <ThemeToggle className="hidden md:inline-flex" />
+
+          <div className="hidden items-center gap-2 border-l border-border pl-2 xl:flex">
+            <Avatar name={me?.username ?? "?"} />
+            <span className="min-w-0">
+              <span className="block max-w-32 truncate text-xs font-medium leading-4 text-foreground">
+                {me?.username ?? "Loading…"}
+              </span>
+              <span className="block truncate text-[11px] leading-4 text-fg-muted">
+                {me?.role ?? ""}
+              </span>
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void logout()}
+            aria-label="Log out"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+          >
+            <LogOut className="size-4" aria-hidden="true" />
+            <span className="hidden text-xs lg:inline">Log out</span>
+          </button>
+
+          <button
+            type="button"
+            aria-label={menuOpen ? "Close navigation menu" : "Open navigation menu"}
+            aria-expanded={menuOpen}
+            aria-controls="mobile-navigation"
+            onClick={() => setMenuOpen((open) => !open)}
+            className="inline-flex size-8 items-center justify-center rounded-md text-fg-secondary outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 lg:hidden"
+          >
+            {menuOpen ? (
+              <X className="size-4" aria-hidden="true" />
+            ) : (
+              <Menu className="size-4" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      </header>
+
+      {menuOpen ? (
+        <>
+          <button
+            type="button"
+            aria-label="Close navigation menu"
+            onClick={() => setMenuOpen(false)}
+            className="fixed inset-x-0 bottom-0 top-[52px] z-50 bg-black/30 lg:hidden"
+          />
+          <div
+            id="mobile-navigation"
+            className="fixed right-2 top-[58px] z-50 w-64 rounded-xl border border-border bg-popover p-2 text-popover-foreground shadow-xl lg:hidden"
+          >
+            <nav aria-label="Primary mobile" className="flex flex-col gap-0.5">
+              {items.map((item) => {
+                const Icon = item.icon;
+                const active = activeKey === item.href;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => setMenuOpen(false)}
+                    className={cn(
+                      "flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60",
+                      active
+                        ? "bg-surface-2 text-foreground"
+                        : "text-fg-secondary hover:bg-surface-2/70 hover:text-foreground",
+                    )}
+                  >
+                    <Icon className="size-4 shrink-0 text-fg-muted" aria-hidden="true" />
+                    {item.label}
+                  </Link>
+                );
+              })}
+            </nav>
+            <div className="my-2 h-px bg-border" />
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span className="text-xs text-fg-muted">Theme</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={toggleMobileTheme}
+                  aria-label={
+                    resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme"
+                  }
+                  className="inline-flex size-7 items-center justify-center rounded-md border border-border bg-surface-2/70 text-fg-muted outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+                >
+                  {resolvedTheme === "dark" ? (
+                    <Sun className="size-4" aria-hidden="true" />
+                  ) : (
+                    <Moon className="size-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            </div>
+            <div className="mt-2 flex items-center gap-2 rounded-md border border-border px-2 py-1.5">
+              <Avatar name={me?.username ?? "?"} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-xs font-medium text-foreground">
+                  {me?.username ?? "Loading…"}
+                </span>
+                <span className="block truncate text-[11px] text-fg-muted">{me?.role ?? ""}</span>
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                void logout();
+              }}
+              className="mt-1 flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-fg-secondary outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+            >
+              <LogOut className="size-4" aria-hidden="true" />
+              Log out
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      <main
+        id="main-content"
+        className={cn(
+          "min-w-0 flex-1",
+          fullBleed
+            ? "flex min-h-0 overflow-hidden"
+            : "w-full px-4 py-6 md:px-8 md:py-8",
+        )}
+      >
+        {children}
+      </main>
 
       {paletteOpen ? (
         <CommandPalette onClose={() => setPaletteOpen(false)} items={items} />

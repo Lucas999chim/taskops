@@ -1,6 +1,7 @@
 "use client";
 
 import { Check, Copy } from "lucide-react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
@@ -104,15 +105,23 @@ export function AdminView() {
 
   return (
     <div className="flex flex-col gap-4">
-      <header>
-        <Typography.Title level={4} className="m-0 text-xl">
-          Admin
-        </Typography.Title>
-        <Typography.Paragraph type="secondary" className="mt-1.5 mb-0">
-          Strict allow-list: a global admin sees every task; everyone else needs a task or folder ACL
-          grant. Teams, folders, roles, and ACLs are managed here.
-        </Typography.Paragraph>
-      </header>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <header>
+          <Typography.Title level={4} className="m-0 text-xl">
+            Admin
+          </Typography.Title>
+          <Typography.Paragraph type="secondary" className="mt-1.5 mb-0">
+            Strict allow-list: a global admin sees every task; everyone else needs a task or folder
+            ACL grant. Teams, folders, roles, and ACLs are managed here.
+          </Typography.Paragraph>
+        </header>
+        <Link
+          href="/audit"
+          className="inline-flex h-8 shrink-0 items-center rounded-md border border-border bg-surface px-3 text-xs font-medium text-fg-secondary outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+        >
+          Audit log
+        </Link>
+      </div>
       <Tabs
         activeKey={tab}
         onChange={(key) => router.replace(`/admin?tab=${key}`, { scroll: false })}
