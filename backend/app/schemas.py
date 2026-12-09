@@ -476,3 +476,16 @@ class ExamplesSettingWrite(BaseModel):
     """The Admin → Folders built-in examples switch."""
 
     show_builtin_examples: bool
+
+
+class ApiDocsOperationWrite(BaseModel):
+    """One operation selected for the public API reference."""
+
+    method: str = Field(min_length=1, max_length=16)
+    path: str = Field(min_length=1, max_length=512)
+
+
+class ApiDocsSettingWrite(BaseModel):
+    """The complete public API documentation selection."""
+
+    operations: list[ApiDocsOperationWrite]
