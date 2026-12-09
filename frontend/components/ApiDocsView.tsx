@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { SwaggerUi } from "@/components/SwaggerUi";
+import { ScalarApiReference } from "@/components/ScalarApiReference";
+import { useTheme } from "@/components/theme-provider";
+import { ThemeToggle } from "@/components/theme-toggle";
 import {
   INTEGRATION_OPERATION_COUNT,
   countOperations,
@@ -14,6 +16,7 @@ import { isGlobalAdmin, type SessionUser } from "@/lib/session";
 type LoadStatus = "loading" | "ready" | "error";
 
 export function ApiDocsView() {
+  const { resolvedTheme } = useTheme();
   const [admin, setAdmin] = useState(false);
   const [viewer, setViewer] = useState<SessionUser | null>(null);
   const [scope, setScope] = useState<DocsScope>("integration");
@@ -98,95 +101,103 @@ export function ApiDocsView() {
       : `Integration API (Public · ${operations} endpoints)`;
 
   return (
-    <main className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:py-10">
-      <header className="mb-6 flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <p className="mb-1 text-xs font-medium uppercase tracking-[0.18em] text-fg-muted">
+    <div className="flex h-dvh min-h-0 w-full flex-col bg-background">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-3 border-b border-border bg-background px-4 py-3 md:px-6">
+        <div className="min-w-0">
+          <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-fg-muted">
             TaskOps developer
           </p>
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">
             API Reference
           </h1>
-          <p className="mt-2 max-w-2xl text-sm text-fg-secondary">
-            Explore the TaskOps HTTP API and call it directly from this page. The
-            public surface exposes the Integration operations used by external
-            systems.
-          </p>
         </div>
-        <span
-          className={`inline-flex shrink-0 items-center gap-2 self-start rounded-full border px-3 py-1.5 text-xs font-medium ${
-            scope === "full"
-              ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
-              : "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-200"
-          }`}
-        >
+
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
+          {admin ? (
+            <div
+              className="inline-flex rounded-lg border border-border bg-surface-2 p-1"
+              role="group"
+              aria-label="Schema scope"
+            >
+              <ScopeButton
+                active={scope === "full"}
+                disabled={switching}
+                onClick={() => void selectScope("full")}
+              >
+                Full API
+              </ScopeButton>
+              <ScopeButton
+                active={scope === "integration"}
+                disabled={switching}
+                onClick={() => void selectScope("integration")}
+              >
+                Integration API
+              </ScopeButton>
+            </div>
+          ) : viewer ? (
+            <p className="text-sm text-fg-secondary">
+              Signed in as{" "}
+              <span className="font-medium text-foreground">{viewer.username}</span>. The
+              full API requires a global admin role.
+            </p>
+          ) : (
+            <a
+              href="/login"
+              className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+            >
+              Sign in as a global admin to see the full API.
+            </a>
+          )}
+
+          {switching ? (
+            <span className="text-xs text-fg-muted">Switching schema…</span>
+          ) : null}
+
+          <ThemeToggle />
+
           <span
-            className={`size-1.5 rounded-full ${
-              scope === "full" ? "bg-emerald-500" : "bg-sky-500"
+            className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium ${
+              scope === "full"
+                ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
+                : "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-200"
             }`}
-            aria-hidden="true"
-          />
-          {badge}
-        </span>
+          >
+            <span
+              className={`size-1.5 rounded-full ${
+                scope === "full" ? "bg-emerald-500" : "bg-sky-500"
+              }`}
+              aria-hidden="true"
+            />
+            {badge}
+          </span>
+        </div>
       </header>
 
-      <div className="mb-5 flex flex-wrap items-center gap-3">
-        {admin ? (
-          <div
-            className="inline-flex rounded-lg border border-border bg-surface-2 p-1"
-            role="group"
-            aria-label="Schema scope"
-          >
-            <ScopeButton
-              active={scope === "full"}
-              disabled={switching}
-              onClick={() => void selectScope("full")}
-            >
-              Full API
-            </ScopeButton>
-            <ScopeButton
-              active={scope === "integration"}
-              disabled={switching}
-              onClick={() => void selectScope("integration")}
-            >
-              Integration API
-            </ScopeButton>
-          </div>
-        ) : viewer ? (
-          <p className="text-sm text-fg-secondary">
-            Signed in as <span className="font-medium text-foreground">{viewer.username}</span>.
-            The full API requires a global admin role.
-          </p>
-        ) : (
-          <a
-            href="/login"
-            className="text-sm font-medium text-primary underline-offset-4 hover:underline"
-          >
-            Sign in as a global admin to see the full API.
-          </a>
-        )}
-        {switching ? (
-          <span className="text-xs text-fg-muted">Switching schema…</span>
-        ) : null}
-      </div>
-
       {error ? (
-        <p className="mb-5 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+        <p
+          className="shrink-0 border-b border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive md:px-6"
+          role="alert"
+        >
           {error}
         </p>
       ) : null}
 
       {renderedSpec ? (
-        <SwaggerUi spec={renderedSpec} />
+        <div className="min-h-0 flex-1">
+          <ScalarApiReference
+            spec={renderedSpec}
+            dark={resolvedTheme === "dark"}
+          />
+        </div>
       ) : status === "error" ? null : (
         <div
-          className="rounded-xl border border-border bg-surface p-10 text-center text-sm text-fg-muted"
+          className="grid min-h-0 flex-1 place-items-center text-sm text-fg-muted"
           role="status"
         >
           Loading the API reference…
         </div>
       )}
-    </main>
+    </div>
   );
 }
 

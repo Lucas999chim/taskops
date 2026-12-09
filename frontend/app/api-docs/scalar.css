@@ -1,0 +1,48 @@
+/*
+ * Scalar ships a full-page layout that sizes itself against the viewport. The
+ * docs route is a standalone page, so give the component a fixed viewport
+ * height and let its own panes scroll instead of the document.
+ */
+.taskops-api-reference {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--card);
+  color-scheme: light;
+}
+
+.taskops-api-reference.dark-mode {
+  color-scheme: dark;
+}
+
+/* The React wrapper and Scalar's own mount node both need a definite height. */
+.taskops-api-reference > div,
+.taskops-api-reference > div > div {
+  height: 100%;
+  min-height: 0;
+}
+
+.taskops-api-reference .scalar-app {
+  height: 100%;
+  min-height: 0;
+}
+
+/* Keep the navigation and content in one fixed row; the content pane scrolls. */
+.taskops-api-reference .references-layout {
+  height: 100%;
+  min-height: 0;
+  grid-template-rows: 0 minmax(0, 1fr) auto;
+}
+
+.taskops-api-reference .references-rendered {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.taskops-api-reference .t-doc__sidebar {
+  position: static;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+}

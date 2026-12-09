@@ -12,7 +12,7 @@ const FORWARDED_RESPONSE_HEADERS = [
 ] as const;
 
 /**
- * Swagger UI "Try it out" bridge for the public API reference.
+ * API reference "Try it out" bridge for the public docs page.
  *
  * Calls are restricted to the operations currently selected in the public
  * schema. The bridge never reads the viewer's session cookie and forwards no
