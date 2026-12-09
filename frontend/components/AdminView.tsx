@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 
 import { FoldersPanel, RolesPanel, TeamsPanel, UsersPanel } from "@/components/AdminAccessPanels";
 import { AdminPluginsPanel } from "@/components/AdminPluginsPanel";
+import { ApiDocsVisibilityCard } from "@/components/ApiDocsVisibilityCard";
 import { BuiltinExamplesCard } from "@/components/BuiltinExamplesCard";
 import { Forbidden } from "@/components/Forbidden";
 import { HealthProbe } from "@/components/HealthProbe";
@@ -68,7 +69,7 @@ const roleOptions = [
   { value: "admin", label: "admin" },
 ] as const;
 
-const ADMIN_TAB_KEYS = ["users", "teams", "roles", "folders", "ldap", "api", "plugins", "health"] as const;
+const ADMIN_TAB_KEYS = ["users", "teams", "roles", "folders", "ldap", "api", "api-docs", "plugins", "health"] as const;
 
 export function AdminView() {
   const router = useRouter();
@@ -215,6 +216,11 @@ export function AdminView() {
                 <ServiceAccounts />
               </Section>
             ),
+          },
+          {
+            key: "api-docs",
+            label: "API Docs",
+            children: <ApiDocsVisibilityCard />,
           },
           {
             key: "plugins",

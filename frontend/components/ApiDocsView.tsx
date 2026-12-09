@@ -91,7 +91,7 @@ export function ApiDocsView() {
     };
   }, [spec, scope]);
 
-  const operations = countOperations(spec) || INTEGRATION_OPERATION_COUNT;
+  const operations = spec ? countOperations(spec) : INTEGRATION_OPERATION_COUNT;
   const badge =
     scope === "full"
       ? "Full API (Admin)"

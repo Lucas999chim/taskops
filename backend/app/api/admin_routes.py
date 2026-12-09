@@ -20,6 +20,7 @@ from app.models.access import (
     TeamMember,
 )
 from app.schemas import (
+    ApiDocsSettingWrite,
     ExamplesSettingWrite,
     RoleCreate,
     RoleUpdate,
@@ -36,6 +37,14 @@ from app.services.access import (
     is_global_admin,
     is_service_account,
     team_admin_team_ids,
+)
+from app.services.api_docs_settings import (
+    api_docs_setting_payload,
+    normalise_operations,
+    public_api_docs_operations,
+    reset_public_api_docs_operations,
+    set_public_api_docs_operations,
+    unknown_operations,
 )
 from app.services.audit_log import append_audit
 from app.services.rbac import can
@@ -473,3 +482,82 @@ def update_examples_setting(
         if isinstance(row.value, bool)
         else DEFAULT_SHOW_BUILTIN_EXAMPLES
     }
+
+
+@router.get("/admin/settings/api-docs")
+def get_api_docs_setting(
+    request: Request, session: Session = Depends(get_db)
+) -> dict:
+    """Public API reference selection. Global admin only."""
+    actor = current_actor(request)
+    if not is_global_admin(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    return api_docs_setting_payload(request.app, session)
+
+
+@router.put("/admin/settings/api-docs")
+def update_api_docs_setting(
+    body: ApiDocsSettingWrite,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    """Replace the public reference selection. Applies on the next request."""
+    actor = current_actor(request)
+    if not is_global_admin(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    operations = [(item.method, item.path) for item in body.operations]
+    parsed = normalise_operations(operations)
+    if parsed is None:
+        raise HTTPException(status_code=422, detail="invalid operations")
+    unknown = unknown_operations(request.app, parsed)
+    if unknown:
+        detail = ", ".join(
+            f"{method.upper()} {path}" for method, path in unknown
+        )
+        raise HTTPException(
+            status_code=422,
+            detail=f"unknown operation: {detail}",
+        )
+    previous = [
+        {"method": method.upper(), "path": path}
+        for method, path in public_api_docs_operations(session)
+    ]
+    set_public_api_docs_operations(session, parsed)
+    append_audit(
+        session,
+        actor=actor.username,
+        action="api_docs_visibility_changed",
+        resource_type="system_setting",
+        resource_id="public_api_docs_operations",
+        detail={
+            "from": previous,
+            "to": [{"method": method.upper(), "path": path} for method, path in parsed],
+        },
+    )
+    session.commit()
+    return api_docs_setting_payload(request.app, session)
+
+
+@router.post("/admin/settings/api-docs/reset")
+def reset_api_docs_setting(
+    request: Request, session: Session = Depends(get_db)
+) -> dict:
+    """Restore the eight documented Integration operations."""
+    actor = current_actor(request)
+    if not is_global_admin(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    previous = [
+        {"method": method.upper(), "path": path}
+        for method, path in public_api_docs_operations(session)
+    ]
+    reset_public_api_docs_operations(session)
+    append_audit(
+        session,
+        actor=actor.username,
+        action="api_docs_visibility_reset",
+        resource_type="system_setting",
+        resource_id="public_api_docs_operations",
+        detail={"from": previous, "to": "default"},
+    )
+    session.commit()
+    return api_docs_setting_payload(request.app, session)
