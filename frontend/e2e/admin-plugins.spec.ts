@@ -59,7 +59,7 @@ test("admin plugins lists loaded files and error cards, then reloads the catalog
     await writeFile(TEMP_PLUGIN, TEMP_SOURCE, "utf8");
 
     // Client-side navigation keeps the module-level catalog cache alive.
-    await page.getByRole("button", { name: "Admin" }).click();
+    await page.getByRole("link", { name: "Admin", exact: true }).click();
     await expect(page).toHaveURL(/\/admin/);
     await page.getByRole("tab", { name: "Plugins" }).click();
 
@@ -86,8 +86,8 @@ test("admin plugins lists loaded files and error cards, then reloads the catalog
     await expect(page.getByTestId("plugin-error-card")).toHaveCount(0);
 
     // The reload cleared the browser cache, so Design sees the operator now.
-    await page.getByRole("button", { name: "Tasks" }).click();
-    await page.getByPlaceholder("Search tasks").fill(taskName);
+    await page.getByRole("link", { name: "Tasks", exact: true }).click();
+    await page.getByLabel("Filter tasks").fill(taskName);
     await page.getByRole("link", { name: taskName }).click();
     await page.getByRole("tab", { name: "Design" }).click();
     await expect(

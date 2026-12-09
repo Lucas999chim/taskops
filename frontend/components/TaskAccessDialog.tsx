@@ -31,16 +31,20 @@ type Draft = {
 
 export function TaskAccessDialog({
   dagId,
+  folderId,
   open,
   onOpenChange,
   onSaved,
 }: {
-  dagId: number;
+  dagId?: number;
+  folderId?: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved?: () => void;
 }) {
   const { message } = App.useApp();
+  const isFolder = folderId !== undefined;
+  const endpoint = isFolder ? `/folders/${folderId}` : `/dags/${dagId}`;
   const [roles, setRoles] = useState<RoleRow[]>([]);
   const [teams, setTeams] = useState<TeamRow[]>([]);
   const [acls, setAcls] = useState<AclRow[]>([]);
@@ -57,7 +61,7 @@ export function TaskAccessDialog({
     setLoading(true);
     try {
       const [aclResponse, roleResponse, teamResponse] = await Promise.all([
-        apiFetch(`/dags/${dagId}/acls`),
+        apiFetch(`${endpoint}/acls`),
         apiFetch("/roles"),
         apiFetch("/teams"),
       ]);
@@ -68,7 +72,9 @@ export function TaskAccessDialog({
         message.error(
           aclBody && typeof aclBody === "object" && "detail" in aclBody
             ? String((aclBody as { detail: unknown }).detail)
-            : "Could not load task access",
+            : isFolder
+              ? "Could not load folder access"
+              : "Could not load task access",
         );
         return;
       }
@@ -96,7 +102,7 @@ export function TaskAccessDialog({
     } finally {
       setLoading(false);
     }
-  }, [dagId, message]);
+  }, [endpoint, isFolder, message]);
 
   useEffect(() => {
     if (!open) return;
@@ -107,7 +113,7 @@ export function TaskAccessDialog({
   async function save() {
     setSaving(true);
     try {
-      const response = await apiFetch(`/dags/${dagId}/acls`, {
+      const response = await apiFetch(`${endpoint}/acls`, {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ entries: acls }),
@@ -117,11 +123,13 @@ export function TaskAccessDialog({
         message.error(
           body && typeof body === "object" && "detail" in body
             ? String((body as { detail: unknown }).detail)
-            : "Could not save task access",
+            : isFolder
+              ? "Could not save folder access"
+              : "Could not save task access",
         );
         return;
       }
-      message.success("Task access saved");
+      message.success(isFolder ? "Folder access saved" : "Task access saved");
       onOpenChange(false);
       onSaved?.();
     } finally {
@@ -150,16 +158,19 @@ export function TaskAccessDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Task access</DialogTitle>
+          <DialogTitle>{isFolder ? "Folder access" : "Task access"}</DialogTitle>
           <DialogDescription>
-            A task ACL overrides any folder inheritance. Default deny: only the entries below can
-            reach this task. A global admin always has full access.
+            {isFolder
+              ? "A folder ACL grants roles to users and teams. Tasks inside inherit it unless a task ACL overrides it. A global admin always has full access."
+              : "A task ACL overrides any folder inheritance. Default deny: only the entries below can reach this task. A global admin always has full access."}
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-2">
           {loading ? <span className="text-xs text-fg-muted">Loading…</span> : null}
           {!loading && acls.length === 0 ? (
-            <span className="text-xs text-fg-muted">No task entries. Folder access still applies.</span>
+            <span className="text-xs text-fg-muted">
+              {isFolder ? "No folder entries." : "No task entries. Folder access still applies."}
+            </span>
           ) : null}
           {acls.map((entry, index) => (
             <div key={`${entry.subject_type}-${entry.subject_id}-${index}`} className="flex flex-wrap items-center gap-2 text-xs">

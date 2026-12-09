@@ -1001,7 +1001,7 @@ export function DesignView({
       style={{
         display: "flex",
         flexDirection: "column",
-        height: embedded ? "100%" : "calc(100vh - 120px)",
+        height: embedded ? "100%" : "calc(100dvh - 100px)",
         minHeight: embedded ? 0 : 560,
       }}
     >
