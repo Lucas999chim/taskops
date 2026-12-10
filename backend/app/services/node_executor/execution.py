@@ -351,9 +351,13 @@ def _execute_in_child(
             allow_cancelled_run=True,
         ):
             append_log(context.log_path, "node succeeded", level="INFO")
-            if payload.get("selected_downstream") is not None:
-                # A Python Branch decision prunes queued attempts in the same
-                # slot, before the next claim pass can start an unselected child.
+            if (
+                payload.get("selected_downstream") is not None
+                or payload.get("selected_edge") in ("true", "false")
+            ):
+                # A Python Branch or SQL Branch decision prunes queued attempts
+                # in the same slot, before the next claim pass can start an
+                # unselected child. Control `branch` never reaches this module.
                 facade("_prune_after_python_branch")(context.run_id, context.definition)
             return "success"
         # The success CAS can lose to a fail-fast that landed after the

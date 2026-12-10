@@ -6,15 +6,18 @@ export function supportsPassOutput(operator: string): boolean {
     case "python":
     case "python_branch":
     case "ssh":
+    case "sql_execute":
+    case "sql_check":
     case "timedelta":
     case "sql_export":
     case "http":
     case "sftp":
     case "sftp_sensor":
       return true;
-    case "sql_execute":
     case "start":
     case "branch":
+    case "sql_branch":
+    case "empty":
     case "send_email":
       return false;
     default:

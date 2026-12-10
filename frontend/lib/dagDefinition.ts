@@ -14,8 +14,11 @@ export const OPERATORS = [
   "python_branch",
   "ssh",
   "sql_execute",
+  "sql_check",
+  "sql_branch",
   "timedelta",
   "branch",
+  "empty",
   "sql_export",
   "http",
   "sftp",
@@ -35,6 +38,9 @@ export type BodySource = "text" | "file";
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 export type SftpDirection = "put" | "get";
 export type PythonMode = "inline" | "file";
+export type SqlBranchMode = "boolean" | "node_id";
+export type SqlCheckMode = "truthy" | "row_exists";
+export type SqlFetchMode = "none" | "scalar" | "first_row";
 export type HeaderPair = { name: string; value: string };
 export type SheetDraft = { name: string; sql: string };
 
@@ -50,7 +56,13 @@ export type OperatorConfig = {
   command?: string;
   code?: string;
   /** Python and Python Branch: inline code or a mounted Script file. */
-  mode?: PythonMode;
+  mode?: PythonMode | SqlBranchMode;
+  /** SQL check: first-row truthiness or row existence. */
+  check_mode?: SqlCheckMode;
+  /** SQL execute: optional result value published as XCom. */
+  fetch_mode?: SqlFetchMode;
+  allow_multi_statement?: boolean;
+  autocommit?: boolean;
   /** Script file path relative to PYTHON_SCRIPTS_DIR, e.g. etl/daily.py. */
   script?: string;
   /** Script file CLI arguments. Each item supports {{ var }}, {{ input }}, {{ xcom }}. */
@@ -139,10 +151,16 @@ export function operatorLabel(operator: string): string {
       return "SSH";
     case "sql_execute":
       return "SQL execute";
+    case "sql_check":
+      return "SQL check";
+    case "sql_branch":
+      return "SQL branch";
     case "timedelta":
       return "Timedelta";
     case "branch":
       return "Branch";
+    case "empty":
+      return "Empty";
     case "sql_export":
       return "SQL export";
     case "http":
@@ -169,11 +187,23 @@ export function defaultConfig(operator: string): OperatorConfig {
     case "ssh":
       return { host: "", command: "" };
     case "sql_execute":
-      return { data_source: "", sql: "" };
+      return {
+        data_source: "",
+        sql: "",
+        fetch_mode: "none",
+        allow_multi_statement: false,
+        autocommit: false,
+      };
+    case "sql_check":
+      return { data_source: "", sql: "", check_mode: "truthy" };
+    case "sql_branch":
+      return { data_source: "", sql: "", mode: "boolean" };
     case "timedelta":
       return { seconds: 1 };
     case "branch":
       return { left_node: "", left_field: "", op: "==", right: "", right_kind: "string" };
+    case "empty":
+      return {};
     case "sql_export":
       return { data_source: "", format: "csv", sql: "", encoding: "utf-8-sig" };
     case "http":
@@ -405,6 +435,35 @@ function configError(node: DagNode): string | null {
   if (node.operator === "sql_execute") {
     if (!config.data_source?.trim()) return "sql_execute requires data_source";
     if (!config.sql?.trim()) return "sql_execute requires sql";
+    if (
+      config.fetch_mode !== undefined &&
+      config.fetch_mode !== "none" &&
+      config.fetch_mode !== "scalar" &&
+      config.fetch_mode !== "first_row"
+    ) {
+      return "sql_execute fetch_mode must be none, scalar, or first_row";
+    }
+    if (config.allow_multi_statement === true && config.autocommit === true) {
+      return "sql_execute allow_multi_statement and autocommit cannot both be enabled";
+    }
+  }
+  if (node.operator === "sql_check") {
+    if (!config.data_source?.trim()) return "sql_check requires data_source";
+    if (!config.sql?.trim()) return "sql_check requires sql";
+    if (
+      config.check_mode !== undefined &&
+      config.check_mode !== "truthy" &&
+      config.check_mode !== "row_exists"
+    ) {
+      return "sql_check check_mode must be truthy or row_exists";
+    }
+  }
+  if (node.operator === "sql_branch") {
+    if (!config.data_source?.trim()) return "sql_branch requires data_source";
+    if (!config.sql?.trim()) return "sql_branch requires sql";
+    if (config.mode !== undefined && config.mode !== "boolean" && config.mode !== "node_id") {
+      return "sql_branch mode must be boolean or node_id";
+    }
   }
   if (node.operator === "timedelta") {
     if (typeof config.seconds !== "number" || !Number.isFinite(config.seconds) || config.seconds < 0) {
@@ -463,8 +522,11 @@ function configError(node: DagNode): string | null {
     case "python_branch":
     case "ssh":
     case "sql_execute":
+    case "sql_check":
+    case "sql_branch":
     case "timedelta":
     case "branch":
+    case "empty":
     case "sql_export":
     case "http":
     case "sftp":
@@ -557,7 +619,26 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
   const config: OperatorConfig = {};
   if (typeof source.command === "string") config.command = source.command;
   if (typeof source.code === "string") config.code = source.code;
-  if (source.mode === "inline" || source.mode === "file") config.mode = source.mode;
+  if (operator === "sql_branch") {
+    if (source.mode === "boolean" || source.mode === "node_id") config.mode = source.mode;
+  } else if (source.mode === "inline" || source.mode === "file") {
+    config.mode = source.mode;
+  }
+  if (
+    source.check_mode === "truthy" ||
+    source.check_mode === "row_exists"
+  ) {
+    config.check_mode = source.check_mode;
+  }
+  if (
+    source.fetch_mode === "none" ||
+    source.fetch_mode === "scalar" ||
+    source.fetch_mode === "first_row"
+  ) {
+    config.fetch_mode = source.fetch_mode;
+  }
+  if (source.allow_multi_statement === true) config.allow_multi_statement = true;
+  if (source.autocommit === true) config.autocommit = true;
   if (typeof source.script === "string") config.script = source.script;
   if (Array.isArray(source.args)) {
     const args = source.args.filter((item): item is string => typeof item === "string");
@@ -654,8 +735,11 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
     case "python_branch":
     case "ssh":
     case "sql_execute":
+    case "sql_check":
+    case "sql_branch":
     case "timedelta":
     case "branch":
+    case "empty":
     case "sql_export":
     case "http":
     case "sftp":
@@ -681,6 +765,26 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
   if (operator === "sql_execute") {
     next.data_source = config.data_source ?? "";
     next.sql = config.sql ?? "";
+    // Advanced options are written only when they change the default, so old
+    // snapshots stay byte-identical after a save.
+    if (config.fetch_mode === "scalar" || config.fetch_mode === "first_row") {
+      next.fetch_mode = config.fetch_mode;
+    }
+    if (config.allow_multi_statement === true) next.allow_multi_statement = true;
+    if (config.autocommit === true) next.autocommit = true;
+  }
+  if (operator === "sql_check") {
+    next.data_source = config.data_source ?? "";
+    next.sql = config.sql ?? "";
+    if (config.check_mode === "row_exists") next.check_mode = "row_exists";
+  }
+  if (operator === "sql_branch") {
+    next.data_source = config.data_source ?? "";
+    next.sql = config.sql ?? "";
+    if (config.mode === "node_id") next.mode = "node_id";
+  }
+  if (operator === "empty") {
+    return next;
   }
   if (operator === "timedelta") next.seconds = config.seconds ?? 0;
   if (operator === "sql_export") {
@@ -797,7 +901,10 @@ function rightIsLiteral(config: OperatorConfig): boolean {
 
 function branchDefinitionError(definition: DagDefinition): string | null {
   for (const node of definition.nodes) {
-    if (node.operator !== "branch") continue;
+    if (node.operator !== "branch" && node.operator !== "sql_branch") continue;
+    // node_id mode selects direct downstream ids like python_branch, so its
+    // edges do not carry true/false labels.
+    if (node.operator === "sql_branch" && node.config.mode === "node_id") continue;
     const outgoing = definition.edges.filter((edge) => edge.source === node.id);
     const labels = outgoing.map((edge) => edge.label);
     const labeled =
@@ -805,7 +912,10 @@ function branchDefinitionError(definition: DagDefinition): string | null {
       labels.includes("true") &&
       labels.includes("false") &&
       labels.every((label) => label === "true" || label === "false");
-    if (!labeled) return `${node.id}: branch requires outgoing edges labeled true and false`;
+    if (!labeled) {
+      return `${node.id}: ${node.operator} requires outgoing edges labeled true and false`;
+    }
+    if (node.operator !== "branch") continue;
     const parents = definition.edges.filter((edge) => edge.target === node.id).map((edge) => edge.source);
     if (!node.config.left_node || !parents.includes(node.config.left_node)) {
       return `${node.id}: branch left node must be a direct upstream node`;

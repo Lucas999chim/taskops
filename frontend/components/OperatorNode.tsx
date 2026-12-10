@@ -36,13 +36,19 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
   // as a branch, while the built-in comparison `branch` keeps its own ports.
   const branchPlugin =
     data.operator !== "branch" &&
+    data.operator !== "sql_branch" &&
     (data.operator === "python_branch" || entry?.kind === "branch");
+  // The comparison branch and a boolean-mode SQL branch both use the two
+  // labeled true/false source ports. node_id mode uses one plain port.
+  const labeledBranch =
+    data.operator === "branch" ||
+    (data.operator === "sql_branch" && data.config.mode !== "node_id");
   const statusLabel = tone ? canvasToneLabel(tone) : null;
   const accent = operatorAccent(data.operator, entry?.kind);
   const className = [
     "operator-node",
     data.operator === "start" ? "is-start" : "",
-    data.operator === "branch" ? "is-branch" : "",
+    labeledBranch ? "is-branch" : "",
     branchPlugin ? "is-branch-plugin" : "",
     missing ? "is-missing" : "",
     selected ? "is-selected" : "",
@@ -115,7 +121,7 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
           </span>
         ) : null}
       </div>
-      {data.operator === "branch" ? (
+      {labeledBranch ? (
         <>
           <span className="operator-node__port is-true" style={{ top: "36%" }}>
             true

@@ -11,8 +11,8 @@ lease-guarded compare-and-set. A timeout or cancel kills the child's whole
 process group, so the operator's descendants stay in that group: the helper
 ``operator_new_session`` returns false in this process.
 
-Control nodes (``start`` and ``branch``) never reach this module. The worker
-evaluates them inline in a short transaction.
+Control nodes (``start``, ``branch``, and ``empty``) never reach this module.
+The worker evaluates them inline in a short transaction.
 """
 
 from __future__ import annotations
@@ -230,7 +230,7 @@ def _run_operator(
     attempt: int,
 ) -> OperatorOutcome:
     operator = node.get("operator")
-    if operator in ("start", "branch"):
+    if operator in ("start", "branch", "empty"):
         append_log(log_path, "control node reached the node runner", level="ERROR")
         return OperatorOutcome("failed", "control node", retryable=False)
     config = node.get("config") if isinstance(node.get("config"), dict) else {}

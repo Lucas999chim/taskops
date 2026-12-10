@@ -7,7 +7,7 @@ queued; debug, try-run, and dry-run stay on the sequential executor.
 The implementation is split by responsibility into cohesive submodules:
 
 * :mod:`.activation` - queue activation and malformed-run repair
-* :mod:`.control` - inline ``start``/``branch`` evaluation and pruning
+* :mod:`.control` - inline ``start``/``branch``/``empty`` evaluation and pruning
 * :mod:`.claiming` - executable claims and the global runtime counter
 * :mod:`.execution` - child process groups, leases, and attempt watching
 * :mod:`.transitions` - terminal transitions, retries, and XCom publishing

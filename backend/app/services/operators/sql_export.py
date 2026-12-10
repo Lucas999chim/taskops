@@ -127,7 +127,8 @@ def parse_export(config: Mapping[str, object], shown: Mapping[str, object] | Non
     raise ExportRejected("format must be csv or xlsx")
 
 
-def single_result_statement(sql: str) -> str:
+def single_result_statement(sql: str, *, noun: str = "an export") -> str:
+    """One read-only statement. ``noun`` names the caller in the SELECT INTO error."""
     try:
         parts = split_statements(sql)
     except SqlStatementError as exc:
@@ -139,7 +140,7 @@ def single_result_statement(sql: str) -> str:
     if verb in _MUTATIONS:
         raise ExportRejected(f"{verb} is not a result set")
     if statement_selects_into(statement):
-        raise ExportRejected("SELECT INTO is not allowed in an export")
+        raise ExportRejected(f"SELECT INTO is not allowed in {noun}")
     return statement
 
 

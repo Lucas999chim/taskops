@@ -11,8 +11,8 @@
 
 Today a worker claims one whole run and executes its nodes sequentially. This ADR proposes
 making the **node** the unit of scheduling. Nodes fall into two classes: **control nodes**
-(`start`, `branch`) are evaluated inline in microseconds with no child process, no slot, and no
-timeout; **executable nodes** (every operator task) run in their own process group, hold a slot,
+(`start`, `branch`, `empty`) are evaluated inline in microseconds with no child process, no
+slot, and no timeout; **executable nodes** (every operator task) run in their own process group, hold a slot,
 and can be timed out and killed. Any worker may claim any *ready* node of any running run. A run
 can execute several independent executable nodes at once, bounded by a per-run cap (default 4),
 a per-worker slot count (default 4), and a global cap (default 16). Run admission
@@ -81,7 +81,7 @@ other runs. This reduces the blast radius but does not remove it:
 - PostgreSQL is the only supported metadata database after the prerequisite; there is no SQLite
   write bottleneck to design around.
 - Process-per-node adds spawn/IPC overhead. It is small compared with typical operator duration,
-  but it matters for very short `start`/`branch` nodes; a later optimization may run pure nodes
+  but it matters for very short `start`/`branch`/`empty` nodes; a later optimization may run pure nodes
   in-process if Lucas accepts a different kill guarantee for them.
 
 ### Why this ADR is PostgreSQL-only
@@ -187,12 +187,12 @@ Node-level scheduling does not mean every node gets a process. The DAG has two c
 
 | Class | Operators | Execution | Slot | Timeout / kill |
 | --- | --- | --- | --- | --- |
-| **Control** | `start`, `branch` | Inline in the worker, microseconds | No slot | No timeout, no process to kill |
-| **Executable** | `bash`, `sql_execute`, `ssh`, `python`, `timedelta`, `http`, `sftp`, `send_email`, ... | One child process group | One executable slot | Opt-in timeout; `SIGTERM` → grace → `SIGKILL` |
+| **Control** | `start`, `branch`, `empty` | Inline in the worker, microseconds | No slot | No timeout, no process to kill |
+| **Executable** | `bash`, `sql_execute`, `sql_check`, `sql_branch`, `ssh`, `python`, `python_branch`, `timedelta`, `http`, `sftp`, `send_email`, ... | One child process group | One executable slot | Opt-in timeout; `SIGTERM` → grace → `SIGKILL` |
 
-A **control node** is pure scheduling logic. `start` succeeds immediately. `branch` reads its
-parent's current pass/output, chooses the `true` or `false` edge, writes `selected_edge`, and
-prunes the unchosen subtree. Both are evaluated in the same short transaction that claims the
+A **control node** is pure scheduling logic. `start` and `empty` succeed immediately. `branch`
+reads its parent's current pass/output, chooses the `true` or `false` edge, writes
+`selected_edge`, and prunes the unchosen subtree. Both are evaluated in the same short transaction that claims the
 attempt, so they are idempotent and never expose a visible `running` state. A control node that
 is queued when its run is cancelled is simply marked `cancelled`; there is no process to signal.
 
@@ -215,7 +215,7 @@ remaining per-executable-node spawn/IPC overhead is small relative to a real ope
 ```
 control lane (inline, no child):
   claim one ready control attempt in a short transaction
-  start -> success; branch -> read parent output, write selected_edge, prune
+  start/empty -> success; branch -> read parent output, write selected_edge, prune
   write terminal status; commit
   never increments the slot/global counter
 
@@ -288,8 +288,8 @@ Details:
   their connections. The SQL runner also sets a driver statement timeout and installs a
   `SIGTERM` handler that calls `connection.cancel()`/`interrupt()` before exiting, so a
   well-behaved database query stops before `SIGKILL`.
-- `start` and `branch` do **not** run inside the runner; they are control nodes evaluated
-  inline (§2.1). Only executable operators cross the process boundary.
+- `start`, `branch`, and `empty` do **not** run inside the runner; they are control nodes
+  evaluated inline (§2.1). Only executable operators cross the process boundary.
 
 ### 2.5 Worker death and orphan prevention
 
@@ -308,7 +308,7 @@ transaction rolls back and the node stays queued for another worker.
 
 ### 2.6 Timeout (executable nodes only)
 
-- **Control nodes reject a timeout.** `start` and `branch` have no execution time to bound;
+- **Control nodes reject a timeout.** `start`, `branch`, and `empty` have no execution time to bound;
   validation fails with a clear error if a control node sets `timeout_seconds`. `max_retries`
   is likewise not applicable to control nodes.
 - **Executable nodes default to none.** `NODE_DEFAULT_TIMEOUT_SECONDS` defaults to `0`, meaning
@@ -623,7 +623,7 @@ and status check are in the same transaction; a crash rolls the transaction back
 stays queued. This is why control nodes need no heartbeat or kill path.
 
 The executable claim and the control lane are disjoint by operator class: the executable path
-filters `operator NOT IN ('start', 'branch')`; the control lane selects only those two. A row
+filters control operators out; the control lane selects `start`, `branch`, and `empty`. A row
 cannot be claimed by both.
 
 ### 3.7 Branch decisions
@@ -771,7 +771,7 @@ main loop:
   sweep_retention()             # at most hourly, as today
 
 control lane (one per worker):
-  evaluate_ready_control_nodes()   # start/branch inline; no slot, no child
+  evaluate_ready_control_nodes()   # start/branch/empty inline; no slot, no child
 
 slot loop (N = WORKER_NODE_SLOTS, executable only):
   attempt_id = claim_next_ready_executable_node(worker_id)
@@ -1383,7 +1383,7 @@ must not add a SQLite path.
 | Global cap | Several runs claim concurrently; `runtime_counters` and the real running count never exceed the cap |
 | Counter recovery | Kill a worker mid-node; reconcile restores the correct count; capacity is not leaked |
 | Idempotency | Duplicate claim after success/failure is a no-op; retry creates a new row, not a status reset |
-| Control nodes | `start` and `branch` evaluate inline: no child process, no slot, no global counter, no lease, no timeout |
+| Control nodes | `start`, `branch`, and `empty` evaluate inline: no child process, no slot, no global counter, no lease, no timeout |
 | Control validation | A control node that sets `timeout_seconds` is refused at publish/validation time |
 | Control cancel | Cancelling a run with a queued control node marks it `cancelled`; there is no process to kill |
 | Timeout default | An executable node with no `timeout_seconds` has no deadline and is not killed by a timer; `NODE_DEFAULT_TIMEOUT_SECONDS=0` |

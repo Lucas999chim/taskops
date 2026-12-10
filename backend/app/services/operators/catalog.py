@@ -15,6 +15,8 @@ from app.services.operators.binding import (
 )
 from app.services.operators.branch import check as check_branch
 from app.services.operators.branch import execute as execute_branch
+from app.services.operators.empty import check as check_empty
+from app.services.operators.empty import execute as execute_empty
 from app.services.operators.http_request import check as check_http
 from app.services.operators.http_request import execute as execute_http
 from app.services.operators.log_text import refused
@@ -23,6 +25,10 @@ from app.services.operators.python import execute as execute_python
 from app.services.operators.python_branch import check as check_python_branch
 from app.services.operators.python_branch import execute as execute_python_branch
 from app.services.operators.registry import registry
+from app.services.operators.sql_branch import check as check_sql_branch
+from app.services.operators.sql_branch import execute as execute_sql_branch
+from app.services.operators.sql_check import check as check_sql_check
+from app.services.operators.sql_check import execute as execute_sql_check
 from app.services.operators.sql_execute import check as check_sql_execute
 from app.services.operators.sql_execute import execute as execute_sql_execute
 from app.services.operators.sql_export import check as check_sql_export
@@ -112,6 +118,20 @@ BINDINGS: dict[str, Operator] = {
         check=check_sql_execute,
         run=execute_sql_execute,
     ),
+    "sql_check": Operator(
+        id="sql_check",
+        expand=_SQL,
+        seat=DataSourceSeat(),
+        check=check_sql_check,
+        run=execute_sql_check,
+    ),
+    "sql_branch": Operator(
+        id="sql_branch",
+        expand=_SQL,
+        seat=DataSourceSeat(),
+        check=check_sql_branch,
+        run=execute_sql_branch,
+    ),
     "sql_export": Operator(
         id="sql_export",
         expand=_EXPORT,
@@ -153,6 +173,13 @@ BINDINGS: dict[str, Operator] = {
         seat=None,
         check=check_branch,
         run=execute_branch,
+    ),
+    "empty": Operator(
+        id="empty",
+        expand=(),
+        seat=None,
+        check=check_empty,
+        run=execute_empty,
     ),
     "send_email": Operator(
         id="send_email",

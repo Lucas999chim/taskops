@@ -130,7 +130,7 @@ def test_plugin_loads_executes_with_connection_and_template(client, plugins, pg_
     assert plugin["category"] == "Custom"
     assert [param["name"] for param in plugin["params"]] == ["source", "sql"]
     assert plugin["params"][1]["templateable"] is True
-    assert len(catalog["operators"]) == 13
+    assert len(catalog["operators"]) == 16
 
     dag_id = _dag(
         client,
