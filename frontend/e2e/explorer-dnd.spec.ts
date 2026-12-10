@@ -158,8 +158,8 @@ test("task settings folder select keeps the explorer in sync", async ({ page }) 
     .poll(async () => (await (await page.request.get(`/api/dags/${task.id}`)).json()).folder_id)
     .toBe(folderA.id);
 
-  // The embedded explorer refreshes after the save.
-  await page.getByRole("button", { name: "Expand explorer" }).click();
+  // The embedded explorer refreshes after the save and stays open.
+  await expect(page.locator('aside[aria-label="Task explorer"]')).toBeVisible();
   await expect(group(page, String(folderA.id)).getByRole("link", { name: taskName })).toBeVisible();
 
   // Reopen settings and move it again, then confirm persistence after reload.
