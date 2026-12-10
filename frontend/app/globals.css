@@ -1645,6 +1645,26 @@
   padding: 2px 4px 8px;
 }
 
+.design-test-console {
+  margin-top: 8px;
+}
+
+.design-test-console__duration {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.design-test-console__node {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
 @media (max-width: 900px) {
   .run-console__header {
     flex-wrap: wrap;

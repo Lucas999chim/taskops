@@ -43,6 +43,7 @@ from app.models.run import Run, RunStatus
 from app.services.html_sanitize import sanitize_definition_html
 from app.services.audit_log import TRIGGER, TRIGGER_REJECTED, append_audit
 from app.services.connection_gate import connection_waits
+from app.services.debug_retention import prune_debug_attempts
 from app.services.execution import execute_claimed_run
 from app.services.graph import (
     branch_edge_error,
@@ -240,6 +241,12 @@ def try_run_node(
             try_node_id=node_id,
             source_version_id=source_id,
             inputs=pinned,
+        )
+        prune_debug_attempts(
+            tx.session,
+            dag_id=dag.id,
+            node_id=node_id,
+            actor=triggered_by,
         )
         tx.commit()
         return payload

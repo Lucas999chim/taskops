@@ -503,6 +503,8 @@ const ACTION_LABEL: Record<string, string> = {
   clear: "Clear",
   clear_rejected: "Clear rejected",
   execute: "Execute",
+  mark_success: "Mark success",
+  debug_prune: "Debug prune",
   stale_requeue: "Stale requeue",
   stale_failed: "Stale failed",
   audit_purged: "Audit purged",
