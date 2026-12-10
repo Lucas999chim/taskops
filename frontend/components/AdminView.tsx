@@ -251,8 +251,8 @@ function RoleMappings() {
   const [loading, setLoading] = useState(true);
   const [group, setGroup] = useState("");
   const [role, setRole] = useState<RoleName>("viewer");
+  const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [formKey, setFormKey] = useState(0);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -296,12 +296,19 @@ function RoleMappings() {
     return () => window.clearTimeout(timer);
   }, [load]);
 
+  function openCreateMapping() {
+    setGroup("");
+    setRole("viewer");
+    setCreateOpen(true);
+  }
+
   async function createMapping() {
     const ldapGroup = group.trim();
     if (!ldapGroup) {
       message.error("Enter an LDAP group");
       return;
     }
+    if (saving) return;
     setSaving(true);
     try {
       const response = await apiFetch("/role-mappings", {
@@ -314,10 +321,10 @@ function RoleMappings() {
         message.error(response.status === 409 ? "This LDAP group already has a mapping" : explain(body, response.status));
         return;
       }
+      message.success("Role mapping added");
       setGroup("");
       setRole("viewer");
-      setFormKey((value) => value + 1);
-      message.success("Role mapping added");
+      setCreateOpen(false);
       await load();
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
@@ -367,26 +374,11 @@ function RoleMappings() {
 
   return (
     <div className="p-4">
-      <Space key={formKey} className="mb-3" wrap>
-        <Input
-          aria-label="LDAP group"
-          placeholder="LDAP group"
-          maxLength={512}
-          value={group}
-          onChange={(event) => setGroup(event.target.value)}
-          style={{ width: 280 }}
-        />
-        <Select<RoleName>
-          aria-label="Role"
-          value={role}
-          options={roleOptions}
-          onChange={setRole}
-          style={{ width: 160 }}
-        />
-        <Button type="primary" loading={saving} onClick={() => void createMapping()}>
-          Add mapping
+      <div className="mb-3 flex justify-end">
+        <Button type="primary" onClick={openCreateMapping}>
+          + Add mapping
         </Button>
-      </Space>
+      </div>
       {error ? (
         <Typography.Paragraph type="danger" className="mb-3">
           {error}
@@ -403,6 +395,51 @@ function RoleMappings() {
           locale={{ emptyText: "No LDAP group mappings yet" }}
         />
       </div>
+      <Modal
+        title="Add LDAP mapping"
+        open={createOpen}
+        okText="Add mapping"
+        cancelText="Cancel"
+        confirmLoading={saving}
+        onCancel={() => {
+          if (saving) return;
+          setCreateOpen(false);
+          setGroup("");
+          setRole("viewer");
+        }}
+        onOk={() => void createMapping()}
+        destroyOnHidden
+      >
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void createMapping();
+          }}
+        >
+          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
+            LDAP group
+            <Input
+              aria-label="LDAP group"
+              autoFocus
+              maxLength={512}
+              placeholder="LDAP group"
+              value={group}
+              onChange={(event) => setGroup(event.target.value)}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
+            Role
+            <Select<RoleName>
+              aria-label="Role"
+              value={role}
+              options={roleOptions}
+              onChange={setRole}
+              style={{ width: "100%" }}
+            />
+          </label>
+        </form>
+      </Modal>
     </div>
   );
 }

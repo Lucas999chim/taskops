@@ -91,7 +91,7 @@ test("inspector defaults, copy/paste and the searchable timezone", async ({ page
   await page.goto(`/tasks/${dagId}?tab=design`);
   await page.locator(".react-flow__node").filter({ hasText: "Bash" }).click();
 
-  const trigger = page.getByLabel("Trigger rule");
+  const trigger = page.getByRole("combobox", { name: "Trigger rule" });
   await expect(trigger).toContainText("All upstream succeeded");
   const optionTexts = await trigger.locator("option").allTextContents();
   expect(optionTexts).not.toContain("Select");

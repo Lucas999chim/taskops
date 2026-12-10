@@ -447,7 +447,7 @@ test("switching tasks clears the previous run log from the console", async ({ pa
   expect(errors).toEqual([]);
 });
 
-test("task header shows the schedule and links into Design settings", async ({ page }) => {
+test("task header shows the schedule read-only", async ({ page }) => {
   test.setTimeout(90_000);
   await signIn(page);
   const suffix = `${Date.now()}-schedule`;
@@ -466,13 +466,49 @@ test("task header shows the schedule and links into Design settings", async ({ p
   const badge = page.getByTestId("task-schedule");
   await expect(badge).toContainText("0 9 * * *");
   await expect(badge).toContainText("Asia/Macau");
-  await badge.getByRole("link", { name: "Edit" }).click();
-  await expect(page).toHaveURL(new RegExp(`/tasks/${task.dagId}/design#schedule$`));
+  // The header badge is read-only; schedule changes live in Design → Settings.
+  await expect(badge.getByRole("link")).toHaveCount(0);
+  await expect(badge.getByRole("button")).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "Design" }).click();
+  await page.getByRole("button", { name: "Task settings" }).click();
   await expect(page.getByRole("heading", { name: "Task settings" })).toBeVisible({
     timeout: 20_000,
   });
   await expect(page.getByRole("switch", { name: "Schedule enabled" })).toBeVisible();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
+});
+
+test("Design keeps the explorer state and task switching keeps the active tab", async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const suffix = `${Date.now()}-tabs`;
+  const first = await seedTask(page, `${suffix}-a`);
+  const second = await seedTask(page, `${suffix}-b`);
+
+  await page.goto(`/tasks/${first.dagId}`);
+  await expect(page.getByRole("heading", { name: first.name })).toBeVisible();
+  const explorer = page.locator('aside[aria-label="Task explorer"]');
+  await expect(explorer).toBeVisible();
+
+  // Opening Design must not collapse the explorer on its own.
+  await page.getByRole("tab", { name: "Design" }).click();
+  await expect(page.getByRole("tab", { name: "Design" })).toHaveAttribute("aria-selected", "true");
+  await expect(explorer).toBeVisible();
+
+  // A manual collapse survives tab changes.
+  await page.getByRole("button", { name: "Collapse explorer" }).click();
+  await expect(page.getByRole("button", { name: "Expand explorer" })).toBeVisible();
+  await page.getByRole("tab", { name: "Run" }).click();
+  await page.getByRole("tab", { name: "Design" }).click();
+  await expect(page.getByRole("button", { name: "Expand explorer" })).toBeVisible();
+
+  // Picking another task in the explorer keeps the reader on Design.
+  await page.getByRole("button", { name: "Expand explorer" }).click();
+  await page.getByRole("link", { name: second.name }).click();
+  await expect(page).toHaveURL(new RegExp(`/tasks/${second.dagId}\\?tab=design$`));
+  await expect(page.getByRole("heading", { name: second.name })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Design" })).toHaveAttribute("aria-selected", "true");
 });
 
 test("workspace keeps the light and dark themes readable without console errors", async ({
