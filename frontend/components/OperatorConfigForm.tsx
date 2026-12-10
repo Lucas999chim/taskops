@@ -28,6 +28,9 @@ import {
   type PythonMode,
   type RightKind,
   type SftpDirection,
+  type SqlBranchMode,
+  type SqlCheckMode,
+  type SqlFetchMode,
 } from "@/lib/dagDefinition";
 import type { PlaceholderCatalog, SourceField } from "@/lib/placeholderCatalog";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
@@ -47,7 +50,7 @@ import {
 
 type InspectorTab = "config" | "advanced";
 
-const CONTROL_OPERATORS = new Set<string>(["start", "branch"]);
+const CONTROL_OPERATORS = new Set<string>(["start", "branch", "empty"]);
 
 export function OperatorConfigForm({
   node,
@@ -162,6 +165,11 @@ export function OperatorConfigForm({
             <Typography.Paragraph type="secondary" className="inspector-note">
               The Start node supplies the task inputs and opens every run.
             </Typography.Paragraph>
+          ) : operator === "empty" ? (
+            <Typography.Paragraph type="secondary" className="inspector-note">
+              The Empty node succeeds inline. Use it as a branch join or a terminal anchor; it
+              has no config.
+            </Typography.Paragraph>
           ) : operator === "branch" ? (
             <BranchFields node={node} nodes={nodes} onChange={onChange} readOnly={readOnly} />
           ) : pluginEntry ? (
@@ -186,7 +194,7 @@ export function OperatorConfigForm({
           ) : (
             <Block title="Operator">
               <Fields readOnly={readOnly}>
-                {operatorFields(operator, config, patch, connections)}
+                {operatorFields(operator, config, patch, connections, downstream)}
                 {operator === "python" || operator === "python_branch" ? (
                   <PythonToolFields
                     operator={operator as NodeOperator}
@@ -749,10 +757,13 @@ function sourceField(operator: NodeOperator): SourceField | null {
     case "python_branch":
       return "code";
     case "sql_execute":
+    case "sql_check":
+    case "sql_branch":
     case "sql_export":
       return "sql";
     case "start":
     case "branch":
+    case "empty":
     case "timedelta":
     case "http":
     case "sftp":
@@ -826,6 +837,7 @@ function operatorFields(
   config: OperatorConfig,
   patch: (partial: OperatorConfig) => void,
   connections: ConnectionLists,
+  downstream: { id: string; label: string }[],
 ): ReactNode {
   switch (operator as NodeOperator) {
     case "ssh":
@@ -839,13 +851,16 @@ function operatorFields(
         />
       );
     case "sql_execute":
+      return <SqlExecuteFields config={config} patch={patch} connections={connections} />;
+    case "sql_check":
+      return <SqlCheckFields config={config} patch={patch} connections={connections} />;
+    case "sql_branch":
       return (
-        <ResourceSelect
-          label="Data source"
-          saved={config.data_source ?? ""}
-          rows={connections.sources}
-          failed={connections.sourcesFailed}
-          onPick={(id) => patch({ data_source: id })}
+        <SqlBranchFields
+          config={config}
+          patch={patch}
+          connections={connections}
+          downstream={downstream}
         />
       );
     case "timedelta":
@@ -880,6 +895,189 @@ function operatorFields(
     default:
       return null;
   }
+}
+
+function SqlExecuteFields({
+  config,
+  patch,
+  connections,
+}: {
+  config: OperatorConfig;
+  patch: (partial: OperatorConfig) => void;
+  connections: ConnectionLists;
+}) {
+  const fetchMode: SqlFetchMode =
+    config.fetch_mode === "scalar" || config.fetch_mode === "first_row"
+      ? config.fetch_mode
+      : "none";
+  return (
+    <>
+      <ResourceSelect
+        label="Data source"
+        saved={config.data_source ?? ""}
+        rows={connections.sources}
+        failed={connections.sourcesFailed}
+        onPick={(id) => patch({ data_source: id })}
+      />
+      <Field
+        label="Publish result"
+        hint="Off by default. Scalar stores the first column; First row stores a JSON object. Values still follow the normal XCom size and safety limits."
+      >
+        <Select<SqlFetchMode>
+          style={{ width: "100%" }}
+          value={fetchMode}
+          options={[
+            { value: "none", label: "Do not publish" },
+            { value: "scalar", label: "Scalar (first row, first column)" },
+            { value: "first_row", label: "First row (JSON object)" },
+          ]}
+          onChange={(value) =>
+            patch({ fetch_mode: value === "none" ? undefined : value })
+          }
+        />
+      </Field>
+      <div className="inspector-checkbox">
+        <Checkbox
+          checked={config.allow_multi_statement === true}
+          onChange={(event) =>
+            patch({ allow_multi_statement: event.target.checked ? true : undefined })
+          }
+        >
+          Allow multiple statements
+        </Checkbox>
+        <span className="inspector-hint">
+          Runs every scanned statement in one transaction. Any error rolls the whole batch back.
+          Off keeps the single-statement guard.
+        </span>
+      </div>
+      <div className="inspector-checkbox">
+        <Checkbox
+          checked={config.autocommit === true}
+          onChange={(event) =>
+            patch({ autocommit: event.target.checked ? true : undefined })
+          }
+        >
+          Autocommit
+        </Checkbox>
+        <span className="inspector-hint">
+          Needed for DDL that cannot run inside a transaction, such as VACUUM or CREATE INDEX
+          CONCURRENTLY. Off keeps the normal commit.
+        </span>
+      </div>
+    </>
+  );
+}
+
+function SqlCheckFields({
+  config,
+  patch,
+  connections,
+}: {
+  config: OperatorConfig;
+  patch: (partial: OperatorConfig) => void;
+  connections: ConnectionLists;
+}) {
+  const mode: SqlCheckMode = config.check_mode === "row_exists" ? "row_exists" : "truthy";
+  return (
+    <>
+      <ResourceSelect
+        label="Data source"
+        saved={config.data_source ?? ""}
+        rows={connections.sources}
+        failed={connections.sourcesFailed}
+        onPick={(id) => patch({ data_source: id })}
+      />
+      <Field
+        label="Check mode"
+        hint="Truthy needs a first row whose values are all truthy. Row exists needs at least one row."
+      >
+        <Select<SqlCheckMode>
+          style={{ width: "100%" }}
+          value={mode}
+          options={[
+            { value: "truthy", label: "Truthy first row" },
+            { value: "row_exists", label: "At least one row" },
+          ]}
+          onChange={(value) =>
+            patch({ check_mode: value === "truthy" ? undefined : value })
+          }
+        />
+      </Field>
+    </>
+  );
+}
+
+function SqlBranchFields({
+  config,
+  patch,
+  connections,
+  downstream,
+}: {
+  config: OperatorConfig;
+  patch: (partial: OperatorConfig) => void;
+  connections: ConnectionLists;
+  downstream: { id: string; label: string }[];
+}) {
+  const mode: SqlBranchMode = config.mode === "node_id" ? "node_id" : "boolean";
+  return (
+    <>
+      <ResourceSelect
+        label="Data source"
+        saved={config.data_source ?? ""}
+        rows={connections.sources}
+        failed={connections.sourcesFailed}
+        onPick={(id) => patch({ data_source: id })}
+      />
+      <Field
+        label="Branch mode"
+        hint="Boolean reads the first column as true/false and follows the matching labeled edge. Node id keeps every returned value that names a direct downstream node."
+      >
+        <Select<SqlBranchMode>
+          style={{ width: "100%" }}
+          value={mode}
+          options={[
+            { value: "boolean", label: "Boolean (true / false edges)" },
+            { value: "node_id", label: "Node ids (direct downstream)" },
+          ]}
+          onChange={(value) =>
+            patch({ mode: value === "boolean" ? undefined : value })
+          }
+        />
+      </Field>
+      {mode === "node_id" ? (
+        <div className="inspector-note">
+          <p style={{ marginTop: 0 }}>
+            Every first-column value must be a direct downstream id. No rows skips every child.
+            Duplicate ids keep their first position.
+          </p>
+          <p style={{ marginBottom: 4 }}>Direct downstream ids you can copy:</p>
+          {downstream.length === 0 ? (
+            <span className="inspector-hint">
+              Connect this node to at least one downstream node first.
+            </span>
+          ) : (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+              {downstream.map((item) => (
+                <Button
+                  key={item.id}
+                  onClick={() => void copyText(item.id)}
+                  aria-label={`Copy ${item.id}`}
+                >
+                  <Typography.Text code>{item.id}</Typography.Text>
+                  <span className="inspector-hint">{item.label}</span>
+                </Button>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <span className="inspector-hint">
+          Label the two outgoing edges true and false; the selected label runs and the other is
+          cancelled.
+        </span>
+      )}
+    </>
+  );
 }
 
 function ExportFields({

@@ -1,4 +1,4 @@
-"""Inline evaluation of ready control nodes (``start`` and ``branch``)."""
+"""Inline evaluation of ready control nodes (``start``, ``branch``, ``empty``)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.services.graph import (
     BRANCH_OPERATOR,
+    EMPTY_OPERATOR,
     START_OPERATOR,
     direct_parents,
     node_map,
@@ -35,7 +36,7 @@ logger = logging.getLogger("task_orchestrator.worker")
 
 
 def evaluate_ready_control_nodes(limit: int = 100) -> int:
-    """Evaluate every ready ``start``/``branch`` attempt inline.
+    """Evaluate every ready ``start``/``branch``/``empty`` attempt inline.
 
     No child process, slot, lease, heartbeat, timeout, or global counter is
     involved. Returns how many attempts this call terminalized successfully.
@@ -95,6 +96,12 @@ def _evaluate_control(attempt_id: int) -> bool:
             append_log(log_path, started_message(START_OPERATOR), level="INFO")
             append_log(log_path, "running start", level="INFO")
             append_log(log_path, "start completed", level="INFO")
+            selected_edge = None
+            target = RunStatus.SUCCESS
+        elif operator == EMPTY_OPERATOR:
+            append_log(log_path, started_message(EMPTY_OPERATOR), level="INFO")
+            append_log(log_path, "running empty", level="INFO")
+            append_log(log_path, "empty completed", level="INFO")
             selected_edge = None
             target = RunStatus.SUCCESS
         elif operator == BRANCH_OPERATOR:

@@ -1,4 +1,4 @@
-"""Dynamic operator registry: the twelve built-ins plus custom plugins.
+"""Dynamic operator registry: the fifteen built-ins plus custom plugins.
 
 The built-in ``BINDINGS`` table stays the single source of truth for the
 locked operators. ``OperatorRegistry`` layers plugins on top:
@@ -33,7 +33,17 @@ from app.services.operators.plugin_runner import (
 from app.services.xcom import ExpandSite
 
 BUILTIN_META: dict[str, tuple[str, str, str]] = {
-    "sql_execute": ("SQL Execute", "Database", "Run a SQL statement against a data source."),
+    "sql_execute": ("SQL Execute", "Database", "Run SQL against a data source."),
+    "sql_check": (
+        "SQL Check",
+        "Database",
+        "Run a read-only query and fail unless it passes.",
+    ),
+    "sql_branch": (
+        "SQL Branch",
+        "Database",
+        "Pick a branch from a read-only SQL query.",
+    ),
     "sql_export": ("SQL Export", "Database", "Export SQL results to a spreadsheet file."),
     "ssh": ("SSH Command", "Remote", "Run a command on a host over SSH."),
     "bash": ("Bash", "Command", "Run a shell command on the worker."),
@@ -41,6 +51,7 @@ BUILTIN_META: dict[str, tuple[str, str, str]] = {
     "python_branch": ("Python Branch", "Code", "Run Python and select downstream nodes."),
     "timedelta": ("Wait", "Control", "Wait for a number of seconds."),
     "branch": ("Branch", "Control", "Compare two values and pick true or false."),
+    "empty": ("Empty", "Control", "Succeed immediately as a join or anchor."),
     "http": ("HTTP Request", "Network", "Call an HTTP connection."),
     "sftp": ("SFTP Transfer", "Network", "Transfer files over SFTP."),
     "sftp_sensor": ("SFTP Sensor", "Network", "Wait for a remote file to match."),
@@ -49,6 +60,8 @@ BUILTIN_META: dict[str, tuple[str, str, str]] = {
 
 BUILTIN_CONNECTION_PARAMS: dict[str, tuple[tuple[str, str], ...]] = {
     "sql_execute": (("data_source", "data_source"),),
+    "sql_check": (("data_source", "data_source"),),
+    "sql_branch": (("data_source", "data_source"),),
     "sql_export": (("data_source", "data_source"),),
     "ssh": (("host", "host"),),
     "sftp": (("host", "host"),),

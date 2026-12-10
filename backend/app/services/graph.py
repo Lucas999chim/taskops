@@ -8,6 +8,9 @@ edge. The start node is refused.
 
 A ``branch`` node publishes with exactly two outgoing edges, labeled ``true``
 and ``false``. Execution walks only the label selected by that node.
+``sql_branch`` in its default ``boolean`` mode uses the same labeled-edge
+contract; in ``node_id`` mode it selects direct downstream ids instead.
+``empty`` is a control node that succeeds inline, like ``start``.
 """
 
 from __future__ import annotations
@@ -20,10 +23,12 @@ from app.models.dag_version import OPERATORS
 START_OPERATOR = "start"
 BRANCH_OPERATOR = "branch"
 PYTHON_BRANCH_OPERATOR = "python_branch"
+SQL_BRANCH_OPERATOR = "sql_branch"
+EMPTY_OPERATOR = "empty"
 # Control nodes are evaluated inline without a lease, slot, child process, or
-# timeout. Every other operator is an executable node. python_branch runs
-# Python, so it is executable even though it steers the graph.
-CONTROL_OPERATORS = frozenset({START_OPERATOR, BRANCH_OPERATOR})
+# timeout. Every other operator is an executable node. python_branch and
+# sql_branch run work, so they are executable even though they steer the graph.
+CONTROL_OPERATORS = frozenset({START_OPERATOR, BRANCH_OPERATOR, EMPTY_OPERATOR})
 
 
 def display_name_error(definition: object) -> str | None:
@@ -91,10 +96,11 @@ def isolate_operator_node(definition: object, node_id: str) -> dict:
 def is_branch_operator(operator: object) -> bool:
     """True when a successful node publishes a direct-downstream selection.
 
-    ``python_branch`` is built in. A custom plugin with ``kind: branch`` uses
-    the same selection contract, so the graph walk must honour it too.
+    ``python_branch`` and ``sql_branch`` are built in. A custom plugin with
+    ``kind: branch`` uses the same selection contract, so the graph walk must
+    honour it too.
     """
-    if operator == PYTHON_BRANCH_OPERATOR:
+    if operator in (PYTHON_BRANCH_OPERATOR, SQL_BRANCH_OPERATOR):
         return True
     if not isinstance(operator, str):
         return False
@@ -119,9 +125,10 @@ def _is_plugin_operator(operator: object) -> bool:
 def control_timeout_error(definition: object) -> str | None:
     """Refuse ``timeout_seconds`` on a control node.
 
-    ``start`` and ``branch`` are evaluated inline and have no execution time to
-    bound. A deadline there would be silently ignored, so validation rejects it
-    instead. An executable node keeps its per-node opt-in deadline.
+    ``start``, ``branch``, and ``empty`` are evaluated inline and have no
+    execution time to bound. A deadline there would be silently ignored, so
+    validation rejects it instead. An executable node keeps its per-node
+    opt-in deadline.
     """
     if not isinstance(definition, dict):
         return None
@@ -131,7 +138,7 @@ def control_timeout_error(definition: object) -> str | None:
     for node in raw_nodes:
         if not isinstance(node, dict):
             continue
-        if node.get("operator") not in (START_OPERATOR, BRANCH_OPERATOR):
+        if node.get("operator") not in CONTROL_OPERATORS:
             continue
         config = node.get("config")
         if not isinstance(config, dict) or "timeout_seconds" not in config:
@@ -144,8 +151,22 @@ def control_timeout_error(definition: object) -> str | None:
     return None
 
 
+def _labels_true_false(labels: list[object]) -> bool:
+    return (
+        len(labels) == 2
+        and labels[0] in ("true", "false")
+        and labels[1] in ("true", "false")
+        and labels[0] != labels[1]
+    )
+
+
 def branch_edge_error(definition: object) -> str | None:
-    """Refuse a branch node whose outgoing labels are not exactly true and false."""
+    """Refuse a labeled branch whose outgoing edges are not true and false.
+
+    The comparison ``branch`` always needs both labels. ``sql_branch`` needs
+    them only in its default ``boolean`` mode; ``node_id`` mode selects direct
+    downstream ids instead, like ``python_branch``.
+    """
     if not isinstance(definition, dict):
         return None
     raw_nodes = definition.get("nodes")
@@ -153,23 +174,26 @@ def branch_edge_error(definition: object) -> str | None:
     if not isinstance(raw_nodes, list) or not isinstance(raw_edges, list):
         return None
     for node in raw_nodes:
-        if not isinstance(node, dict) or node.get("operator") != BRANCH_OPERATOR:
+        if not isinstance(node, dict):
             continue
+        operator = node.get("operator")
+        if operator not in (BRANCH_OPERATOR, SQL_BRANCH_OPERATOR):
+            continue
+        if operator == SQL_BRANCH_OPERATOR:
+            config = node.get("config")
+            if isinstance(config, dict) and config.get("mode") == "node_id":
+                continue
         node_id = node.get("id")
         if not isinstance(node_id, str) or node_id == "":
             continue
-        labels: list[object] = []
-        for edge in raw_edges:
-            if isinstance(edge, dict) and edge.get("source") == node_id:
-                labels.append(edge.get("label"))
-        if (
-            len(labels) == 2
-            and labels[0] in ("true", "false")
-            and labels[1] in ("true", "false")
-            and labels[0] != labels[1]
-        ):
+        labels = [
+            edge.get("label")
+            for edge in raw_edges
+            if isinstance(edge, dict) and edge.get("source") == node_id
+        ]
+        if _labels_true_false(labels):
             continue
-        return f"{node_id}: branch requires outgoing edges labeled true and false"
+        return f"{node_id}: {operator} requires outgoing edges labeled true and false"
     return None
 
 
@@ -179,11 +203,13 @@ def reachable_node_ids(
 ) -> set[str] | None:
     """Nodes reachable from roots after branch decisions.
 
-    A comparison ``branch`` decision is ``"true"`` or ``"false"`` and keeps
-    the edge with that label. A ``python_branch`` decision is a list of direct
-    downstream node ids and keeps only edges to those ids. A node that has not
-    been decided yet exposes every outgoing edge. Other operators always
-    expose every outgoing edge. Returns None when the graph cannot be read.
+    A comparison ``branch`` or a ``boolean``-mode ``sql_branch`` decision is
+    ``"true"`` or ``"false"`` and keeps the edge with that label. A
+    ``python_branch`` or ``node_id``-mode ``sql_branch`` decision is a list of
+    direct downstream node ids and keeps only edges to those ids. A node that
+    has not been decided yet exposes every outgoing edge. Other operators
+    always expose every outgoing edge. Returns None when the graph cannot be
+    read.
     """
     if not isinstance(definition, dict):
         return None
@@ -227,7 +253,9 @@ def reachable_node_ids(
         decision = decisions.get(name)
         chosen_nodes: set[str] | None = None
         chosen_label: str | None = None
-        if operator == BRANCH_OPERATOR and isinstance(decision, str):
+        if operator in (BRANCH_OPERATOR, SQL_BRANCH_OPERATOR) and isinstance(
+            decision, str
+        ):
             chosen_label = decision
         elif is_branch_operator(operator) and isinstance(
             decision, (list, tuple)

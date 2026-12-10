@@ -154,7 +154,10 @@ export function canConnect(
   if (!source || !target || source === target) return false;
   if (edges.some((edge) => edge.source === source && edge.target === target)) return false;
   const sourceNode = nodes.find((node) => node.id === source);
-  if (sourceNode?.data.operator === "branch") {
+  const labeledBranch =
+    sourceNode?.data.operator === "branch" ||
+    (sourceNode?.data.operator === "sql_branch" && sourceNode.data.config.mode !== "node_id");
+  if (labeledBranch) {
     if (sourceHandle !== "true" && sourceHandle !== "false") return false;
     const used = edges.filter((edge) => edge.source === source).map((edge) => edgeLabel(edge));
     if (used.includes(sourceHandle) || used.length >= 2) return false;

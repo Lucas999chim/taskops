@@ -22,7 +22,12 @@ from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
 from app.models.run import Run, RunStatus
 from app.models.run_node_dep import RunNodeDep
 from app.services.cascade import TraversalError, plan_clear_nodes
-from app.services.graph import BRANCH_OPERATOR, CONTROL_OPERATORS, operator_map
+from app.services.graph import (
+    BRANCH_OPERATOR,
+    CONTROL_OPERATORS,
+    SQL_BRANCH_OPERATOR,
+    operator_map,
+)
 from app.services.lifecycle import utcnow
 from app.services.trigger_rules import trigger_rule_of
 
@@ -95,6 +100,22 @@ def node_mode_enabled() -> bool:
     return get_settings().node_level_concurrency_enabled
 
 
+def _labels_true_false(parent_node: dict) -> bool:
+    """True when this parent follows labeled true/false edges.
+
+    The comparison ``branch`` always does. ``sql_branch`` does in its default
+    ``boolean`` mode; ``node_id`` mode selects direct downstream ids and is
+    pruned through ``selected_nodes`` instead.
+    """
+    operator = parent_node.get("operator")
+    if operator == BRANCH_OPERATOR:
+        return True
+    if operator != SQL_BRANCH_OPERATOR:
+        return False
+    config = parent_node.get("config")
+    return not (isinstance(config, dict) and config.get("mode") == "node_id")
+
+
 def materialize_run_node_deps(
     session: Session,
     run_id: int,
@@ -124,7 +145,7 @@ def materialize_run_node_deps(
         if key in existing:
             continue
         parent_node = nodes.get(parent, {})
-        is_branch = parent_node.get("operator") == BRANCH_OPERATOR
+        is_branch = _labels_true_false(parent_node)
         label = edge.get("label")
         dep = RunNodeDep(
             run_id=run_id,

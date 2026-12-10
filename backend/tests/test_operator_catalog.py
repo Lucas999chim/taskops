@@ -32,8 +32,11 @@ _EXPAND = {
         (("args", "*"), "plain"),
     ),
     "sql_execute": ((("sql",), "sql"),),
+    "sql_check": ((("sql",), "sql"),),
+    "sql_branch": ((("sql",), "sql"),),
     "timedelta": (),
     "branch": (),
+    "empty": (),
     "sql_export": (
         (("sql",), "sql"),
         (("filename_prefix",), "plain"),

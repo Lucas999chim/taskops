@@ -17,6 +17,7 @@ from app.models.run import Run
 from app.services.graph import (
     BRANCH_OPERATOR,
     CONTROL_OPERATORS,
+    SQL_BRANCH_OPERATOR,
     is_branch_operator,
     operator_map,
 )
@@ -130,10 +131,12 @@ def _decisions_from(
     decisions: dict[str, str | list[str]] = {}
     for node_id, attempt in current.items():
         operator = operators.get(node_id)
-        if operator == BRANCH_OPERATOR:
+        if operator in (BRANCH_OPERATOR, SQL_BRANCH_OPERATOR):
             if attempt.selected_edge in {"true", "false"}:
                 decisions[node_id] = attempt.selected_edge
-            continue
+                continue
+            if operator == BRANCH_OPERATOR:
+                continue
         if is_branch_operator(operator) and isinstance(attempt.selected_nodes, list):
             decisions[node_id] = [
                 item for item in attempt.selected_nodes if isinstance(item, str)

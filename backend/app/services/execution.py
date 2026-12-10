@@ -14,15 +14,14 @@ nodes can still read them. A direct child reads one key with
 ``{{ xcom.<node_id>.<key> }}`` in ``command``, ``code``, or ``sql``.
 Stdout is not copied into env or stdin. Clear does not read the flag.
 
-bash, sql_execute, ssh, python, timedelta, and branch run. The catalog
-dispatches each id. An id with no binding fails and does not open a SQL
-connection. Python is inline source only. ssh uses a host launch from
-``app.services.credentials`` and does not read the plaintext secret.
-timedelta waits for ``config.seconds`` in its own process group. branch
-compares one upstream pass_output field with a literal and then runs only
-the matching ``true`` or ``false`` edge. A ``start`` node succeeds immediately
-and, when it has no upstream, runs before the other roots. A graph with no
-nodes fails instead of staying running.
+Every executable operator runs through the catalog. An id with no binding
+fails and does not open a SQL connection. Python is inline source only. ssh
+uses a host launch from ``app.services.credentials`` and does not read the
+plaintext secret. timedelta waits for ``config.seconds`` in its own process
+group. branch compares one upstream pass_output field with a literal and then
+runs only the matching ``true`` or ``false`` edge. A ``start`` or ``empty``
+node succeeds immediately, and a ``start`` with no upstream runs before the
+other roots. A graph with no nodes fails instead of staying running.
 
 A dry-run uses the same order and only checks config and connection
 resolution. It does not start bash, python, ssh, sql, or timedelta.

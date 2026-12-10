@@ -2,7 +2,7 @@
 
 TaskOps can load custom operators from Python files outside the application
 image. The API and worker scan one directory, `TASKOPS_PLUGINS_DIR`, and merge
-the loaded plugins into `GET /operators/catalog` next to the twelve built-in
+the loaded plugins into `GET /operators/catalog` next to the fifteen built-in
 operators. Editing, adding, or deleting a file is picked up without a restart;
 the Admin → Plugins page also offers a one-click reload.
 
