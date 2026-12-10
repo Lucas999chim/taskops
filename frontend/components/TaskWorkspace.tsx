@@ -217,9 +217,10 @@ export function TaskWorkspace({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [keyword, setKeyword] = useState("");
-  const [desktopExplorerCollapsed, setDesktopExplorerCollapsed] = useState(
-    parseTab(initialTab) === "design",
-  );
+  // The explorer state belongs to the reader: only the collapse/expand buttons
+  // change it. Selecting a tab or another task must not resize the workspace
+  // under them.
+  const [desktopExplorerCollapsed, setDesktopExplorerCollapsed] = useState(false);
   const [mobileExplorerOpen, setMobileExplorerOpen] = useState(false);
   const isMobile = useSyncExternalStore(
     subscribeToMobileViewport,
@@ -360,11 +361,13 @@ export function TaskWorkspace({
           // A task switch starts with an empty console. The reader either runs
           // the task or opens a run from History explicitly.
           setViewRunId(null);
-          setTab(parseTab(initialTab));
-          setDesignMounted(parseTab(initialTab) === "design");
-          if (parseTab(initialTab) === "design") {
-            setDesktopExplorerCollapsed(true);
-            setMobileExplorerOpen(false);
+          // Keep the active tab when the explorer switches tasks. An explicit
+          // tab in the URL still wins, so deep links from Runs or Design open
+          // the tab they name.
+          if (initialTab !== undefined) {
+            const requestedTab = parseTab(initialTab);
+            setTab(requestedTab);
+            setDesignMounted(requestedTab === "design");
           }
         }
       } catch (cause: unknown) {
@@ -588,8 +591,6 @@ export function TaskWorkspace({
   function selectTab(next: WorkspaceTab) {
     if (next === "design") {
       setDesignMounted(true);
-      // The DAG canvas needs the width; the rail keeps the explorer one click away.
-      collapseExplorer();
     }
     setTab(next);
     if (numericTaskId !== null) {
@@ -990,7 +991,9 @@ export function TaskWorkspace({
                           group.tasks.map((task) => (
                             <li key={task.id}>
                               <Link
-                                href={`/tasks/${task.id}`}
+                                href={`/tasks/${task.id}${
+                                  effectiveTab === "run" ? "" : `?tab=${effectiveTab}`
+                                }`}
                                 aria-label={task.name}
                                 aria-current={task.id === numericTaskId ? "page" : undefined}
                                 draggable={canDragTask(task)}
@@ -1143,14 +1146,6 @@ export function TaskWorkspace({
                   >
                     <CalendarClock className="size-3" aria-hidden="true" />
                     <span className="font-mono">{scheduleLabel(schedule)}</span>
-                    {canDesign ? (
-                      <Link
-                        href={`/tasks/${detail.id}/design#schedule`}
-                        className="text-primary underline-offset-2 hover:underline"
-                      >
-                        Edit
-                      </Link>
-                    ) : null}
                   </span>
                 </div>
               }

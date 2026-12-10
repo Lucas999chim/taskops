@@ -504,6 +504,7 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
   const [teams, setTeams] = useState<TeamRow[]>([]);
   const [name, setName] = useState("");
   const [memberDrafts, setMemberDrafts] = useState<Record<number, string>>({});
+  const [createOpen, setCreateOpen] = useState(false);
   const [renameTeam, setRenameTeam] = useState<TeamRow | null>(null);
   const [renameName, setRenameName] = useState("");
   const [renameSaving, setRenameSaving] = useState(false);
@@ -529,20 +530,28 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
     return () => window.clearTimeout(timer);
   }, [load]);
 
+  function openCreateTeam() {
+    setName("");
+    setCreateOpen(true);
+  }
+
   async function createTeam() {
-    if (!name.trim()) return;
+    const next = name.trim();
+    if (!next || saving) return;
     setSaving(true);
     try {
       const response = await apiFetch("/teams", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: name.trim() }),
+        body: JSON.stringify({ name: next }),
       });
       if (!response.ok) {
         message.error(explain(await readJson(response), response.status));
         return;
       }
+      message.success("Team created");
       setName("");
+      setCreateOpen(false);
       await load();
     } finally {
       setSaving(false);
@@ -742,25 +751,16 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
   return (
     <div className="p-4">
       {error ? <Alert type="error" showIcon title={error} className="mb-3" /> : null}
-      {canCreate ? (
-        <Space className="mb-3" wrap>
-          <Input
-            aria-label="Team name"
-            placeholder="Team name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            style={{ width: 240 }}
-          />
-          <Button type="primary" loading={saving} onClick={() => void createTeam()}>
-            Create team
-          </Button>
-        </Space>
-      ) : null}
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <ListSearch label="Search teams" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
         <span className="text-xs tabular-nums text-fg-muted">
           {filtered.length} of {teams.length}
         </span>
+        {canCreate ? (
+          <Button type="primary" className="ml-auto" onClick={openCreateTeam}>
+            + Create team
+          </Button>
+        ) : null}
       </div>
       <div className="overflow-hidden rounded-lg border border-border">
         <Table<TeamRow>
@@ -785,6 +785,40 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
           onChange={setPage}
         />
       </div>
+      <Modal
+        title="Create team"
+        open={createOpen}
+        okText="Create team"
+        cancelText="Cancel"
+        confirmLoading={saving}
+        onCancel={() => {
+          if (saving) return;
+          setCreateOpen(false);
+          setName("");
+        }}
+        onOk={() => void createTeam()}
+        destroyOnHidden
+      >
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void createTeam();
+          }}
+        >
+          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
+            Team name
+            <Input
+              aria-label="Team name"
+              autoFocus
+              maxLength={255}
+              placeholder="Team name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </label>
+        </form>
+      </Modal>
       <Modal
         title="Rename team"
         open={renameTeam !== null}
@@ -821,6 +855,8 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
   const [roles, setRoles] = useState<RoleRow[]>([]);
   const [name, setName] = useState("");
   const [picked, setPicked] = useState<string[]>(["task.view"]);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [savedRoles, setSavedRoles] = useState<Record<number, string[]>>({});
@@ -845,20 +881,34 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
     return () => window.clearTimeout(timer);
   }, [load]);
 
-  async function create() {
-    if (!name.trim()) return;
-    const response = await apiFetch("/roles", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: name.trim(), permissions: picked }),
-    });
-    if (!response.ok) {
-      message.error(explain(await readJson(response), response.status));
-      return;
-    }
+  function openCreateRole() {
     setName("");
     setPicked(["task.view"]);
-    await load();
+    setCreateOpen(true);
+  }
+
+  async function create() {
+    const next = name.trim();
+    if (!next || saving) return;
+    setSaving(true);
+    try {
+      const response = await apiFetch("/roles", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: next, permissions: picked }),
+      });
+      if (!response.ok) {
+        message.error(explain(await readJson(response), response.status));
+        return;
+      }
+      message.success("Role created");
+      setName("");
+      setPicked(["task.view"]);
+      setCreateOpen(false);
+      await load();
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function savePermissions(row: RoleRow, permissions: string[]) {
@@ -963,40 +1013,16 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
   return (
     <div className="p-4">
       {error ? <Alert type="error" showIcon title={error} className="mb-3" /> : null}
-      {canManage ? (
-        <Space className="mb-3" wrap>
-          <Input
-            aria-label="Custom role name"
-            placeholder="Custom role name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            style={{ width: 220 }}
-          />
-          {PERMISSIONS.map(([key, label]) => (
-            <Checkbox
-              key={key}
-              checked={picked.includes(key)}
-              onChange={(event) =>
-                setPicked((current) =>
-                  event.target.checked
-                    ? [...current, key]
-                    : current.filter((item) => item !== key),
-                )
-              }
-            >
-              {label}
-            </Checkbox>
-          ))}
-          <Button type="primary" onClick={() => void create()}>
-            Create role
-          </Button>
-        </Space>
-      ) : null}
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <ListSearch label="Search roles" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
         <span className="text-xs tabular-nums text-fg-muted">
           {filtered.length} of {roles.length}
         </span>
+        {canManage ? (
+          <Button type="primary" className="ml-auto" onClick={openCreateRole}>
+            + Create role
+          </Button>
+        ) : null}
       </div>
       <div className="overflow-hidden rounded-lg border border-border">
         <Table<RoleRow>
@@ -1015,6 +1041,61 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
           onChange={setPage}
         />
       </div>
+      <Modal
+        title="Create role"
+        open={createOpen}
+        okText="Create role"
+        cancelText="Cancel"
+        confirmLoading={saving}
+        onCancel={() => {
+          if (saving) return;
+          setCreateOpen(false);
+          setName("");
+          setPicked(["task.view"]);
+        }}
+        onOk={() => void create()}
+        destroyOnHidden
+      >
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void create();
+          }}
+        >
+          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
+            Role name
+            <Input
+              aria-label="Custom role name"
+              autoFocus
+              maxLength={255}
+              placeholder="Custom role name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </label>
+          <fieldset className="flex flex-col gap-2">
+            <legend className="mb-1 text-xs text-fg-secondary">Permissions</legend>
+            <div className="flex flex-wrap gap-x-4 gap-y-2">
+              {PERMISSIONS.map(([key, label]) => (
+                <Checkbox
+                  key={key}
+                  checked={picked.includes(key)}
+                  onChange={(event) =>
+                    setPicked((current) =>
+                      event.target.checked
+                        ? [...current, key]
+                        : current.filter((item) => item !== key),
+                    )
+                  }
+                >
+                  {label}
+                </Checkbox>
+              ))}
+            </div>
+          </fieldset>
+        </form>
+      </Modal>
     </div>
   );
 }
@@ -1026,6 +1107,8 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
   const [teams, setTeams] = useState<TeamRow[]>([]);
   const [users, setUsers] = useState<UserRow[]>([]);
   const [name, setName] = useState("");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [renameFolder, setRenameFolder] = useState<FolderRow | null>(null);
   const [renameFolderName, setRenameFolderName] = useState("");
   const [renameFolderSaving, setRenameFolderSaving] = useState(false);
@@ -1078,19 +1161,32 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
     return () => window.clearTimeout(timer);
   }, [load]);
 
-  async function create() {
-    if (!name.trim()) return;
-    const response = await apiFetch("/folders", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: name.trim() }),
-    });
-    if (!response.ok) {
-      message.error(explain(await readJson(response), response.status));
-      return;
-    }
+  function openCreateFolder() {
     setName("");
-    await load();
+    setCreateOpen(true);
+  }
+
+  async function create() {
+    const next = name.trim();
+    if (!next || saving) return;
+    setSaving(true);
+    try {
+      const response = await apiFetch("/folders", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: next }),
+      });
+      if (!response.ok) {
+        message.error(explain(await readJson(response), response.status));
+        return;
+      }
+      message.success("Folder created");
+      setName("");
+      setCreateOpen(false);
+      await load();
+    } finally {
+      setSaving(false);
+    }
   }
 
   function openRenameFolder(row: FolderRow) {
@@ -1224,25 +1320,16 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
   return (
     <div className="p-4">
       {error ? <Alert type="error" showIcon title={error} className="mb-3" /> : null}
-      {canManage ? (
-        <Space className="mb-3" wrap>
-          <Input
-            aria-label="Folder name"
-            placeholder="Folder name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            style={{ width: 240 }}
-          />
-          <Button type="primary" onClick={() => void create()}>
-            Create folder
-          </Button>
-        </Space>
-      ) : null}
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <ListSearch label="Search folders" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
         <span className="text-xs tabular-nums text-fg-muted">
           {filtered.length} of {folders.length}
         </span>
+        {canManage ? (
+          <Button type="primary" className="ml-auto" onClick={openCreateFolder}>
+            + Create folder
+          </Button>
+        ) : null}
       </div>
       <div className="overflow-hidden rounded-lg border border-border">
         <Table<FolderRow>
@@ -1380,6 +1467,40 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
         </div>
       ) : null}
 
+      <Modal
+        title="Create folder"
+        open={createOpen}
+        okText="Create folder"
+        cancelText="Cancel"
+        confirmLoading={saving}
+        onCancel={() => {
+          if (saving) return;
+          setCreateOpen(false);
+          setName("");
+        }}
+        onOk={() => void create()}
+        destroyOnHidden
+      >
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void create();
+          }}
+        >
+          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
+            Folder name
+            <Input
+              aria-label="Folder name"
+              autoFocus
+              maxLength={255}
+              placeholder="Folder name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </label>
+        </form>
+      </Modal>
       <Modal
         title="Rename folder"
         open={renameFolder !== null}
