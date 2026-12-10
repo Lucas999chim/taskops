@@ -579,6 +579,72 @@ def test_catalog_is_open_to_users_but_admin_plugins_is_admin_only(client, plugin
     assert client.post("/admin/plugins/reload", headers=headers).status_code == 403
 
 
+def test_plugin_source_is_read_only_and_scoped_to_the_loaded_file(client, plugins):
+    source = (
+        'MANIFEST = {"id": "view_me", "label": "View me"}\n'
+        "def run(params, ctx):\n"
+        "    return {'status': 'ok'}\n"
+    )
+    _write(plugins, "view_me.py", source)
+
+    detail = client.get("/admin/plugins/view_me/source")
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert body["id"] == "view_me"
+    assert body["file"] == "view_me.py"
+    assert body["path"] == "view_me.py"
+    assert body["content"] == source
+    assert body["bytes"] == len(source.encode("utf-8"))
+    assert "plugins" not in body["path"]
+    # A read-only viewer exposes GET only.
+    assert client.post("/admin/plugins/view_me/source").status_code == 405
+
+
+def test_plugin_source_rejects_unknown_ids_and_traversal(client, plugins):
+    _write(
+        plugins,
+        "safe.py",
+        'MANIFEST = {"id": "safe_plugin", "label": "Safe"}\ndef run(params, ctx):\n    pass\n',
+    )
+
+    assert client.get("/admin/plugins/missing/source").status_code == 404
+    for bad_id in (
+        "..",
+        "../safe",
+        "..%2Fsafe",
+        "%2E%2E%2Fsafe",
+        "safe_plugin%00",
+    ):
+        response = client.get(f"/admin/plugins/{bad_id}/source")
+        assert response.status_code in {404, 422}, (bad_id, response.status_code, response.text)
+
+
+def test_plugin_source_requires_a_global_admin(client, plugins):
+    from tests.rbac_helpers import create_local_user, login
+
+    _write(
+        plugins,
+        "safe.py",
+        'MANIFEST = {"id": "safe_plugin", "label": "Safe"}\ndef run(params, ctx):\n    pass\n',
+    )
+    create_local_user(client, "plain-viewer")
+    headers = login(client, "plain-viewer")
+    assert client.get("/admin/plugins/safe_plugin/source", headers=headers).status_code == 403
+
+
+def test_plugin_source_package_entry_point(client, plugins):
+    source = (
+        'MANIFEST = {"id": "pkg_view", "label": "Package"}\n'
+        "def run(params, ctx):\n"
+        "    pass\n"
+    )
+    _write(plugins, "pkg_view/__init__.py", source)
+    body = client.get("/admin/plugins/pkg_view/source").json()
+    assert body["file"] == "pkg_view/__init__.py"
+    assert body["path"] == "pkg_view/__init__.py"
+    assert body["content"] == source
+
+
 def test_package_plugin_mtime_uses_the_newest_module(client, plugins):
     init = _write(
         plugins,

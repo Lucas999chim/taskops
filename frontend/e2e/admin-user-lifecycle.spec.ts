@@ -1,5 +1,7 @@
 import { expect, request as playwrightRequest, test, type APIResponse, type Page } from "@playwright/test";
 
+import { chooseSelect } from "./select";
+
 const ADMIN_USERNAME = process.env.E2E_USERNAME ?? "admin";
 const ADMIN_PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
 
@@ -60,26 +62,75 @@ test("unified users list shows source, login times and the enabled switch", asyn
   await expect(enabled).toHaveAttribute("aria-checked", "true");
 });
 
-test("ACL picker offers known users but still accepts a new LDAP name", async ({ page }) => {
+test("ACL picker only offers enabled users from the directory", async ({ page }) => {
   test.setTimeout(90_000);
   await signIn(page);
   const suffix = Date.now();
   const known = `e2e-acl-${suffix}`;
+  const disabled = `e2e-acl-off-${suffix}`;
+  for (const username of [known, disabled]) {
+    await json(
+      await page.request.post("/api/local-users", {
+        data: { username, password: "secret123", is_global_admin: false },
+      }),
+    );
+  }
   await json(
-    await page.request.post("/api/local-users", {
-      data: { username: known, password: "secret123", is_global_admin: false },
-    }),
+    await page.request.patch(`/api/users/${disabled}`, { data: { is_active: false } }),
   );
   const task = await json(
     await page.request.post("/api/dags", { data: { name: `E2E acl picker ${suffix}` } }),
   );
   await page.goto(`/tasks/${task.id}`);
   await page.getByRole("button", { name: "Access" }).click();
-  const picker = page.getByLabel("ACL username");
+  const picker = page.getByRole("combobox", { name: "ACL username" });
   await expect(picker).toBeVisible();
-  await expect(page.locator(`datalist option[value="${known}"]`)).toHaveCount(1);
+
+  await picker.click();
+  await expect(page.getByRole("option", { name: known, exact: true })).toBeVisible();
+  await expect(page.getByRole("option", { name: disabled, exact: true })).toHaveCount(0);
+
+  // Typing filters the list but can never create a free-text subject.
   await picker.fill(`ldap-unseen-${suffix}`);
-  await expect(picker).toHaveValue(`ldap-unseen-${suffix}`);
+  await expect(page.getByText("No matches")).toBeVisible();
+  await expect(
+    page.getByRole("option", { name: `ldap-unseen-${suffix}`, exact: true }),
+  ).toHaveCount(0);
+
+  await picker.fill("");
+  await chooseSelect(picker, known);
+  await expect(picker).toHaveValue(known);
+});
+
+test("create local user modal assigns the selected teams", async ({ page }) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  const suffix = Date.now();
+  const username = `e2e-created-${suffix}`;
+  const teamName = `E2E created team ${suffix}`;
+  const team = await json(
+    await page.request.post("/api/teams", { data: { name: teamName } }),
+  );
+
+  await page.goto("/admin?tab=users");
+  await page.getByRole("button", { name: "+ Create local user" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Create local user");
+  await dialog.getByLabel("Local username").fill(username);
+  await dialog.getByLabel("Local password").fill("secret123");
+  await chooseSelect(dialog.getByLabel("Teams"), teamName);
+  await dialog.getByText("Account level").click();
+  await dialog.getByRole("button", { name: "Create user" }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.getByLabel("Search users").fill(username);
+  await expect(page.getByRole("row").filter({ hasText: username })).toBeVisible();
+  const teams = (await json(await page.request.get("/api/teams"))) as Array<{
+    id: number;
+    members: Array<{ username: string }>;
+  }>;
+  const created = teams.find((row) => row.id === team.id);
+  expect(created?.members.some((member) => member.username === username)).toBe(true);
 });
 
 test("API client tasks can be edited after creation", async ({ page }) => {

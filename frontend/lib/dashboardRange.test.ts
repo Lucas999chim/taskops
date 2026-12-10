@@ -83,4 +83,16 @@ describe("failedRunsHref", () => {
     const params = new URLSearchParams(href.split("?")[1]);
     expect(params.get("started_from")).toBe("2026-09-11T16:00:59.999Z");
   });
+
+  it("clamps a naive-UTC window without shifting it by the browser zone", () => {
+    // The dashboard API returns naive UTC. Parsing it as local time would move
+    // the clamped start by the UTC offset and make a 90-day link 90 days + 8h.
+    const href = failedRunsHref(
+      "2026-09-01T16:00:00",
+      "2026-12-10T15:59:59.999999",
+    );
+    const params = new URLSearchParams(href.split("?")[1]);
+    expect(params.get("started_from")).toBe("2026-09-11T16:00:59.999Z");
+    expect(params.get("started_to")).toBe("2026-12-10T15:59:59.999999");
+  });
 });

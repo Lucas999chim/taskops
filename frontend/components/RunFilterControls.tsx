@@ -3,10 +3,13 @@
 import { RotateCcw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { DateTimePicker } from "@/components/ui/date-picker";
 import { Select } from "@/components/ui/kit";
-import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { TIME_RANGE_OPTIONS, type TimeRange } from "@/lib/runFilters";
+import {
+  TIME_RANGE_OPTIONS,
+  type TimeRange,
+} from "@/lib/runFilters";
 
 export type SelectOption = { label: string; value: string };
 
@@ -100,26 +103,18 @@ export function TimeRangeField({
       </div>
       {value === "custom" ? (
         <div className="flex flex-wrap items-center gap-1.5">
-          <label className="flex items-center gap-1 text-[11px] text-fg-muted">
-            From
-            <Input
-              type="datetime-local"
-              aria-label="Started from"
+          <div className="flex items-center gap-1 text-[11px] text-fg-muted">
+            <span>From</span>
+            <DateTimePicker
+              ariaLabel="Started from"
               value={from}
-              onChange={(event) => onFromChange(event.target.value)}
-              className="h-8 w-[11.5rem] px-2 text-xs"
+              onChange={onFromChange}
             />
-          </label>
-          <label className="flex items-center gap-1 text-[11px] text-fg-muted">
-            To
-            <Input
-              type="datetime-local"
-              aria-label="Started to"
-              value={to}
-              onChange={(event) => onToChange(event.target.value)}
-              className="h-8 w-[11.5rem] px-2 text-xs"
-            />
-          </label>
+          </div>
+          <div className="flex items-center gap-1 text-[11px] text-fg-muted">
+            <span>To</span>
+            <DateTimePicker ariaLabel="Started to" value={to} onChange={onToChange} />
+          </div>
         </div>
       ) : null}
       {error ? (

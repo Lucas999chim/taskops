@@ -130,6 +130,12 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
       }
       if (!silent) setLoading(true);
       setError(null);
+      if (runRangeError(filters) !== null) {
+        setRuns([]);
+        setTotal(0);
+        if (!silent) setLoading(false);
+        return;
+      }
       try {
         const query = buildRunQuery(filters, Date.now());
         const response = await apiFetch(pagePath(`/runs?${query}`, page));

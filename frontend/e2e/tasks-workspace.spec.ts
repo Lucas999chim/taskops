@@ -447,6 +447,34 @@ test("switching tasks clears the previous run log from the console", async ({ pa
   expect(errors).toEqual([]);
 });
 
+test("task header shows the schedule and links into Design settings", async ({ page }) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  const suffix = `${Date.now()}-schedule`;
+  const task = await seedTask(page, suffix);
+  const schedule = await page.request.put(`/api/dags/${task.dagId}/schedule`, {
+    data: {
+      enabled: true,
+      cron: "0 9 * * *",
+      timezone: "Asia/Macau",
+      catch_up: true,
+    },
+  });
+  expect(schedule.ok(), await schedule.text()).toBeTruthy();
+
+  await page.goto(`/tasks/${task.dagId}`);
+  const badge = page.getByTestId("task-schedule");
+  await expect(badge).toContainText("0 9 * * *");
+  await expect(badge).toContainText("Asia/Macau");
+  await badge.getByRole("link", { name: "Edit" }).click();
+  await expect(page).toHaveURL(new RegExp(`/tasks/${task.dagId}/design#schedule$`));
+  await expect(page.getByRole("heading", { name: "Task settings" })).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.getByRole("switch", { name: "Schedule enabled" })).toBeVisible();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+});
+
 test("workspace keeps the light and dark themes readable without console errors", async ({
   page,
 }) => {

@@ -67,6 +67,9 @@ async function expectPager(page: Page, text: string) {
 
 test("dashboard health filter and folder task list paginate long lists", async ({ page }) => {
   test.setTimeout(180_000);
+  // 768px gives the dashboard's dynamic task matrix five rows, matching the
+  // pager assertions below; a taller viewport intentionally shows more.
+  await page.setViewportSize({ width: 1280, height: 768 });
   await signIn(page);
 
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;

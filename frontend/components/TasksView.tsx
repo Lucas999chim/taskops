@@ -117,7 +117,7 @@ function matchesQuickFilter(row: TaskRow, filter: QuickFilter): boolean {
 }
 
 export function TasksView() {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const router = useRouter();
   const { me } = useSession();
   const [keyword, setKeyword] = useState("");
@@ -644,7 +644,15 @@ export function TasksView() {
                                 <DropdownMenuItem
                                   variant="destructive"
                                   onSelect={() => {
-                                    if (window.confirm(`Delete ${row.name}?`)) void removeTask(row);
+                                    modal.confirm({
+                                      title: `Delete ${row.name}?`,
+                                      content:
+                                        "The task definition is removed. This cannot be undone.",
+                                      okText: "Delete task",
+                                      cancelText: "Cancel",
+                                      okButtonProps: { danger: true },
+                                      onOk: () => removeTask(row),
+                                    });
                                   }}
                                 >
                                   <Trash2 className="size-4" aria-hidden="true" />

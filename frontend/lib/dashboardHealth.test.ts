@@ -5,6 +5,7 @@ import {
   matchesHealthFilter,
   orderHealthTasks,
   taskHealth,
+  taskHealthPageSize,
   type HealthTask,
 } from "./dashboardHealth";
 
@@ -15,6 +16,17 @@ const succeeded: HealthTask = { name: "alpha succeeded", last_run: { status: "su
 const never: HealthTask = { name: "gamma never", last_run: null };
 const cancelled: HealthTask = { name: "zulu cancelled", last_run: { status: "cancelled" } };
 const tasks = [succeeded, never, failed, running, queued, cancelled];
+
+describe("taskHealthPageSize", () => {
+  it("grows with the viewport and stays inside useful bounds", () => {
+    expect(taskHealthPageSize(600)).toBe(3);
+    expect(taskHealthPageSize(800)).toBe(5);
+    expect(taskHealthPageSize(900)).toBe(7);
+    expect(taskHealthPageSize(1080)).toBe(10);
+    expect(taskHealthPageSize(4000)).toBe(12);
+    expect(taskHealthPageSize(Number.NaN)).toBe(3);
+  });
+});
 
 describe("taskHealth", () => {
   it("maps run statuses to the four health buckets", () => {

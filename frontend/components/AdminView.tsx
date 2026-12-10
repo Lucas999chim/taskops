@@ -144,13 +144,6 @@ export function AdminView() {
                 >
                   <LoginWhitelist />
                 </Section>
-                <Section title="Local admin">
-                  <Typography.Paragraph className="m-0 p-4" type="secondary">
-                    One local emergency admin is created from server configuration. It is not a fifth role.
-                    The password is hashed on first startup, and later changes to that configuration do not
-                    reset it. The local admin is not checked against the login whitelist.
-                  </Typography.Paragraph>
-                </Section>
               </div>
             ),
           },
@@ -238,27 +231,11 @@ export function AdminView() {
             key: "health",
             label: "System Health",
             children: (
-              <div className="flex flex-col gap-4">
-                <Section title="API health" description="A live request from this browser through the BFF.">
-                  <div className="p-4">
-                    <HealthProbe />
-                  </div>
-                </Section>
-                <Section title="Integration reference">
-                  <Typography.Paragraph className="m-0 p-4">
-                    <a href="/api-docs" className="text-primary hover:underline">
-                      Open the integration API reference
-                    </a>
-                  </Typography.Paragraph>
-                </Section>
-                <Section title="Operational notes">
-                  <Typography.Paragraph className="m-0 p-4" type="secondary">
-                    Audits are append-only. Service account secrets are shown once at creation or rotation and
-                    cannot be viewed again. Disabling an API client stops new tokens immediately and
-                    invalidates tokens that have not expired, while its bound tasks and runs stay in place.
-                  </Typography.Paragraph>
-                </Section>
-              </div>
+              <Section title="API health" description="A live request from this browser through the BFF.">
+                <div className="p-4">
+                  <HealthProbe />
+                </div>
+              </Section>
             ),
           },
         ]}
@@ -628,6 +605,7 @@ function ServiceAccounts() {
   const [tasks, setTasks] = useState<PublishedTask[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
   const [dagIds, setDagIds] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
@@ -693,6 +671,7 @@ function ServiceAccounts() {
       if (secret) setRevealed(secret);
       setName("");
       setDagIds([]);
+      setCreateOpen(false);
       message.success("Service account created");
       await load();
     } catch (cause: unknown) {
@@ -926,37 +905,7 @@ function ServiceAccounts() {
 
   return (
     <div className="p-4">
-      <Typography.Paragraph className="mt-0">
-        Service accounts are for external systems. They are not user accounts and have no password login. A new
-        account is enabled.
-      </Typography.Paragraph>
-      <Typography.Paragraph type="secondary">
-        Turning it off stops new tokens immediately and invalidates tokens that have not expired. The task list,
-        credentials, and runs stay. Turning it back on does not issue a new secret.
-      </Typography.Paragraph>
       {revealed ? <SecretCard secret={revealed} onClose={() => setRevealed(null)} /> : null}
-      <Space className="mb-3" wrap>
-        <Input
-          aria-label="Service account name"
-          placeholder="Name"
-          maxLength={255}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          style={{ width: 240 }}
-        />
-        <Select<number>
-          aria-label="Tasks"
-          mode="multiple"
-          placeholder="Tasks"
-          value={dagIds}
-          options={tasks.map((task) => ({ value: task.id, label: task.name }))}
-          onChange={setDagIds}
-          style={{ minWidth: 280 }}
-        />
-        <Button type="primary" loading={saving} onClick={() => void createAccount()}>
-          Create service account
-        </Button>
-      </Space>
       {error ? (
         <Typography.Paragraph type="danger" className="mb-3">
           {error}
@@ -967,7 +916,59 @@ function ServiceAccounts() {
         <span className="text-xs tabular-nums text-fg-muted">
           {filtered.length} of {rows.length}
         </span>
+        <Button
+          type="primary"
+          className="ml-auto"
+          onClick={() => setCreateOpen(true)}
+        >
+          + Create service account
+        </Button>
       </div>
+      <Modal
+        title="Create service account"
+        open={createOpen}
+        okText="Create service account"
+        cancelText="Cancel"
+        confirmLoading={saving}
+        onCancel={() => {
+          if (!saving) setCreateOpen(false);
+        }}
+        onOk={() => void createAccount()}
+        destroyOnHidden
+      >
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void createAccount();
+          }}
+        >
+          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
+            Name
+            <Input
+              aria-label="Service account name"
+              placeholder="Name"
+              maxLength={255}
+              autoFocus
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
+            Allowed tasks
+            <Select<number>
+              aria-label="Tasks"
+              mode="multiple"
+              showSearch
+              placeholder="Tasks"
+              value={dagIds}
+              options={tasks.map((task) => ({ value: task.id, label: task.name }))}
+              onChange={(value) => setDagIds(Array.isArray(value) ? value : [])}
+              style={{ width: "100%" }}
+            />
+          </label>
+        </form>
+      </Modal>
       <div className="overflow-hidden rounded-lg border border-border">
         <Table<ServiceAccountRow>
           size="middle"

@@ -106,8 +106,9 @@ test("admin splits into four sections and shows the one-time API secret card", a
 
   await page.getByRole("tab", { name: "API Clients" }).click();
   const clientName = `E2E client ${Date.now()}`;
+  await page.getByRole("button", { name: "+ Create service account" }).click();
   await page.getByLabel("Service account name").fill(clientName);
-  await page.getByRole("button", { name: "Create service account" }).click();
+  await page.getByRole("button", { name: "Create service account", exact: true }).click();
   await expect(page.getByText(`Secret created for ${clientName}`)).toBeVisible();
   await expect(page.getByText(/cannot be viewed again/i)).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy Client secret" })).toBeVisible();

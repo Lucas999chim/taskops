@@ -41,6 +41,42 @@ def _ldap_user(client, username: str = "ldap-bob") -> None:
     assert logged.status_code == 200, logged.text
 
 
+def test_local_user_can_be_created_with_teams(client):
+    alpha = create_team(client, "Directory alpha")
+    beta = create_team(client, "Directory beta")
+    response = client.post(
+        "/local-users",
+        json={
+            "username": "dir-teamed",
+            "password": "secret",
+            "is_global_admin": False,
+            "team_ids": [beta, alpha, beta],
+        },
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["team_ids"] == [alpha, beta]
+
+    teams = client.get("/teams").json()
+    by_name = {team["name"]: team for team in teams}
+    assert [member["username"] for member in by_name["Directory alpha"]["members"]] == [
+        "dir-teamed"
+    ]
+    assert [member["username"] for member in by_name["Directory beta"]["members"]] == [
+        "dir-teamed"
+    ]
+
+    missing = client.post(
+        "/local-users",
+        json={
+            "username": "dir-no-team",
+            "password": "secret",
+            "team_ids": [999999],
+        },
+    )
+    assert missing.status_code == 422
+    assert missing.json()["detail"] == "team 999999 not found"
+
+
 def test_local_user_is_listed_before_and_after_first_login(client):
     create_local_user(client, "dir-local")
     before = _user(client, "dir-local")

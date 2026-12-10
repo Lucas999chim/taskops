@@ -3,6 +3,7 @@
 import { apiFetch } from "@/lib/api";
 import timeZones from "@/lib/ianaTimeZones.json";
 import { readMacauPreview, type MacauPreview } from "@/lib/macauPreview";
+import { DateTimePicker } from "@/components/ui/date-picker";
 import { Alert, Button, Input, Select, Switch, Tag, Typography } from "@/components/ui/kit";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
@@ -268,32 +269,52 @@ export function ScheduleSettings({
               />
             </div>
             <div>
-              <label htmlFor="schedule-start" style={{ display: "block", marginBottom: 4 }}>
+              <span id="schedule-start-label" style={{ display: "block", marginBottom: 4 }}>
                 Start
-              </label>
-              <Input
-                id="schedule-start"
-                aria-label="Start"
-                type="datetime-local"
-                step={60}
-                value={start}
-                disabled={!enabled}
-                onChange={(event) => setStart(event.target.value)}
-              />
+              </span>
+              <div className="flex items-center gap-2">
+                <DateTimePicker
+                  ariaLabel="Start"
+                  value={start}
+                  disabled={!enabled}
+                  onChange={setStart}
+                />
+                {start ? (
+                  <Button
+                    type="link"
+                    size="small"
+                    className="px-0"
+                    disabled={!enabled}
+                    onClick={() => setStart("")}
+                  >
+                    Clear
+                  </Button>
+                ) : null}
+              </div>
             </div>
             <div>
-              <label htmlFor="schedule-end" style={{ display: "block", marginBottom: 4 }}>
+              <span id="schedule-end-label" style={{ display: "block", marginBottom: 4 }}>
                 End
-              </label>
-              <Input
-                id="schedule-end"
-                aria-label="End"
-                type="datetime-local"
-                step={60}
-                value={end}
-                disabled={!enabled}
-                onChange={(event) => setEnd(event.target.value)}
-              />
+              </span>
+              <div className="flex items-center gap-2">
+                <DateTimePicker
+                  ariaLabel="End"
+                  value={end}
+                  disabled={!enabled}
+                  onChange={setEnd}
+                />
+                {end ? (
+                  <Button
+                    type="link"
+                    size="small"
+                    className="px-0"
+                    disabled={!enabled}
+                    onClick={() => setEnd("")}
+                  >
+                    Clear
+                  </Button>
+                ) : null}
+              </div>
             </div>
             <div>
               <Button type="primary" loading={saving || loading} onClick={() => void save()}>

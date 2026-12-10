@@ -94,6 +94,32 @@ type TaskRow = ExplorerTask & {
 
 type FolderRow = ExplorerFolder & { task_count?: number };
 
+type TaskSchedule = {
+  enabled: boolean;
+  cron: string | null;
+  daily_time: string | null;
+  timezone: string | null;
+};
+
+function readTaskSchedule(body: unknown): TaskSchedule | null {
+  if (!body || typeof body !== "object") return null;
+  const record = body as Record<string, unknown>;
+  return {
+    enabled: record.enabled === true,
+    cron: typeof record.cron === "string" ? record.cron : null,
+    daily_time: typeof record.daily_time === "string" ? record.daily_time : null,
+    timezone: typeof record.timezone === "string" ? record.timezone : null,
+  };
+}
+
+function scheduleLabel(schedule: TaskSchedule | null): string {
+  if (!schedule || !schedule.enabled) return "Manual";
+  const zone = schedule.timezone?.trim() || "UTC";
+  if (schedule.cron) return `${schedule.cron} · ${zone}`;
+  if (schedule.daily_time) return `Daily ${schedule.daily_time} · ${zone}`;
+  return `Scheduled · ${zone}`;
+}
+
 type TaskDetail = {
   id: number;
   name: string;
@@ -213,8 +239,16 @@ export function TaskWorkspace({
   const explorerWidthRef = useRef(EXPLORER_DEFAULT_WIDTH);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [detail, setDetail] = useState<TaskDetail | null>(null);
+  const [schedule, setSchedule] = useState<TaskSchedule | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [folderDialog, setFolderDialog] = useState<
+    { mode: "create" } | { mode: "rename"; folder: { id: number; name: string } } | null
+  >(null);
+  const [folderName, setFolderName] = useState("");
+  const [folderSaving, setFolderSaving] = useState(false);
+  const [folderToDelete, setFolderToDelete] = useState<{ id: number; name: string } | null>(null);
+  const [folderDeleting, setFolderDeleting] = useState(false);
   const [tab, setTab] = useState<WorkspaceTab>(parseTab(initialTab));
   const [designMounted, setDesignMounted] = useState(parseTab(initialTab) === "design");
   const [viewRunId, setViewRunId] = useState<number | null>(null);
@@ -287,6 +321,7 @@ export function TaskWorkspace({
         loadedTaskId.current = null;
         setDetail(null);
         setViewRunId(null);
+        setSchedule(null);
         setDetailError(null);
         setDetailLoading(false);
         return;
@@ -300,8 +335,12 @@ export function TaskWorkspace({
       setDetailLoading(true);
       setDetailError(null);
       try {
-        const response = await apiFetch(`/dags/${numericTaskId}`);
+        const [response, scheduleResponse] = await Promise.all([
+          apiFetch(`/dags/${numericTaskId}`),
+          apiFetch(`/dags/${numericTaskId}/schedule`),
+        ]);
         const body: unknown = await response.json().catch(() => null);
+        const scheduleBody: unknown = await scheduleResponse.json().catch(() => null);
         if (cancelled) return;
         if (!response.ok) {
           setDetail(null);
@@ -315,6 +354,7 @@ export function TaskWorkspace({
           return;
         }
         setDetail(next);
+        setSchedule(scheduleResponse.ok ? readTaskSchedule(scheduleBody) : null);
         if (loadedTaskId.current !== next.id) {
           loadedTaskId.current = next.id;
           // A task switch starts with an empty console. The reader either runs
@@ -562,57 +602,68 @@ export function TaskWorkspace({
     selectTab("run");
   }
 
-  async function createFolder() {
-    const name = window.prompt("New folder name");
-    if (!name || !name.trim()) return;
-    const response = await apiFetch("/folders", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: name.trim() }),
-    });
-    const body: unknown = await response.json().catch(() => null);
-    if (!response.ok) {
-      message.error(explain(body, response.status));
-      return;
-    }
-    message.success("Folder created");
-    await load();
+  function openCreateFolder() {
+    setFolderName("");
+    setFolderDialog({ mode: "create" });
   }
 
-  async function renameFolder(folder: { id: number; name: string }) {
-    const next = window.prompt("Folder name", folder.name);
-    if (!next || !next.trim() || next.trim() === folder.name) return;
-    const response = await apiFetch(`/folders/${folder.id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: next.trim() }),
-    });
-    const body: unknown = await response.json().catch(() => null);
-    if (!response.ok) {
-      message.error(explain(body, response.status));
-      return;
-    }
-    message.success("Folder renamed");
-    await load();
+  function openRenameFolder(folder: { id: number; name: string }) {
+    setFolderName(folder.name);
+    setFolderDialog({ mode: "rename", folder });
   }
 
-  async function removeFolder(folder: { id: number; name: string }) {
-    if (
-      !window.confirm(
-        `Delete folder "${folder.name}"? Only an empty folder can be deleted.`,
-      )
-    ) {
+  async function submitFolder() {
+    if (!folderDialog || folderSaving) return;
+    const name = folderName.trim();
+    if (!name) {
+      message.error("Enter a folder name");
       return;
     }
-    const response = await apiFetch(`/folders/${folder.id}`, { method: "DELETE" });
-    const body: unknown = response.status === 204 ? null : await response.json().catch(() => null);
-    if (!response.ok && response.status !== 204) {
-      message.error(explain(body, response.status));
-      return;
+    setFolderSaving(true);
+    try {
+      const create = folderDialog.mode === "create";
+      const response = await apiFetch(
+        create ? "/folders" : `/folders/${folderDialog.folder.id}`,
+        {
+          method: create ? "POST" : "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name }),
+        },
+      );
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      message.success(create ? "Folder created" : "Folder renamed");
+      setFolderDialog(null);
+      await load();
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setFolderSaving(false);
     }
-    message.success("Folder deleted");
-    if (selectedFolderId === folder.id) router.push("/tasks");
-    await load();
+  }
+
+  async function removeFolder() {
+    if (!folderToDelete || folderDeleting) return;
+    setFolderDeleting(true);
+    try {
+      const response = await apiFetch(`/folders/${folderToDelete.id}`, { method: "DELETE" });
+      const body: unknown = response.status === 204 ? null : await response.json().catch(() => null);
+      if (!response.ok && response.status !== 204) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      message.success("Folder deleted");
+      if (selectedFolderId === folderToDelete.id) router.push("/tasks");
+      setFolderToDelete(null);
+      await load();
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setFolderDeleting(false);
+    }
   }
 
   function startCreate(folder?: number | null) {
@@ -761,7 +812,7 @@ export function TaskWorkspace({
                   <button
                     type="button"
                     aria-label="Create folder"
-                    onClick={() => void createFolder()}
+                    onClick={openCreateFolder}
                     className="grid size-7 shrink-0 place-items-center rounded-md text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
                   >
                     <FolderPlus className="size-3.5" aria-hidden="true" />
@@ -784,14 +835,16 @@ export function TaskWorkspace({
             <span className="text-[10px] font-semibold uppercase tracking-wider text-fg-muted">
               Folders
             </span>
-            <button
-              type="button"
-              aria-label="Refresh tasks"
-              onClick={() => void load()}
-              className="grid size-5 place-items-center rounded text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
-            >
-              <RefreshCw className={cn("size-3", loading && "animate-spin")} aria-hidden="true" />
-            </button>
+            {numericTaskId === null ? (
+              <button
+                type="button"
+                aria-label="Refresh tasks"
+                onClick={() => void load()}
+                className="grid size-5 place-items-center rounded text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+              >
+                <RefreshCw className={cn("size-3", loading && "animate-spin")} aria-hidden="true" />
+              </button>
+            ) : null}
           </div>
 
           <nav aria-label="Folders and tasks" className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
@@ -899,7 +952,7 @@ export function TaskWorkspace({
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem
                                   onSelect={() =>
-                                    void renameFolder({ id: group.id as number, name: group.name })
+                                    openRenameFolder({ id: group.id as number, name: group.name })
                                   }
                                 >
                                   <Pencil className="size-3.5" aria-hidden="true" />
@@ -917,7 +970,7 @@ export function TaskWorkspace({
                                 <DropdownMenuItem
                                   variant="destructive"
                                   onSelect={() =>
-                                    void removeFolder({ id: group.id as number, name: group.name })
+                                    setFolderToDelete({ id: group.id as number, name: group.name })
                                   }
                                 >
                                   <Trash2 className="size-3.5" aria-hidden="true" />
@@ -1036,7 +1089,7 @@ export function TaskWorkspace({
               canCreateTask={canCreateTask}
               canCreateFolder={admin}
               onCreate={() => startCreate()}
-              onCreateFolder={() => void createFolder()}
+              onCreateFolder={openCreateFolder}
             />
           ) : (
             <FolderPane
@@ -1083,6 +1136,21 @@ export function TaskWorkspace({
                   ) : null}
                   <span className="font-mono text-[11px] tabular-nums text-fg-muted">
                     task #{detail.id}
+                  </span>
+                  <span
+                    data-testid="task-schedule"
+                    className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[11px] text-fg-secondary"
+                  >
+                    <CalendarClock className="size-3" aria-hidden="true" />
+                    <span className="font-mono">{scheduleLabel(schedule)}</span>
+                    {canDesign ? (
+                      <Link
+                        href={`/tasks/${detail.id}/design#schedule`}
+                        className="text-primary underline-offset-2 hover:underline"
+                      >
+                        Edit
+                      </Link>
+                    ) : null}
                   </span>
                 </div>
               }
@@ -1149,6 +1217,7 @@ export function TaskWorkspace({
                 canTrigger={canTrigger}
                 canCancel={canCancel}
                 viewRunId={viewRunId}
+                refreshToken={detailToken}
                 onViewRun={setViewRunId}
               />
             ) : null}
@@ -1205,6 +1274,100 @@ export function TaskWorkspace({
           onSaved={() => void load()}
         />
       ) : null}
+
+      <Dialog
+        open={folderDialog !== null}
+        onOpenChange={(open) => {
+          if (!open && !folderSaving) setFolderDialog(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {folderDialog?.mode === "rename" ? "Rename folder" : "New folder"}
+            </DialogTitle>
+            <DialogDescription>
+              {folderDialog?.mode === "rename"
+                ? "Rename this folder. Tasks inside it keep their place."
+                : "Folders group tasks and carry their own access rules."}
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            className="space-y-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submitFolder();
+            }}
+          >
+            <div className="space-y-1.5">
+              <Label htmlFor="folder-name">Folder name</Label>
+              <Input
+                id="folder-name"
+                autoFocus
+                maxLength={255}
+                placeholder="Folder name"
+                value={folderName}
+                onChange={(event) => setFolderName(event.target.value)}
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={folderSaving}
+                onClick={() => setFolderDialog(null)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={folderSaving || folderName.trim() === ""}>
+                {folderSaving
+                  ? "Saving…"
+                  : folderDialog?.mode === "rename"
+                    ? "Save name"
+                    : "Create folder"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={folderToDelete !== null}
+        onOpenChange={(open) => {
+          if (!open && !folderDeleting) setFolderToDelete(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete folder?</DialogTitle>
+            <DialogDescription>
+              Only an empty folder can be deleted. Tasks inside will not be removed; move them
+              out first.
+            </DialogDescription>
+          </DialogHeader>
+          <p className="rounded-lg border border-border bg-surface-2/60 px-3 py-2 font-mono text-xs">
+            {folderToDelete?.name}
+          </p>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={folderDeleting}
+              onClick={() => setFolderToDelete(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={folderDeleting}
+              onClick={() => void removeFolder()}
+            >
+              {folderDeleting ? "Deleting…" : "Delete folder"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={createOpen} onOpenChange={(open) => (!creating ? setCreateOpen(open) : null)}>
         <DialogContent>

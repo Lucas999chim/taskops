@@ -11,6 +11,7 @@ import {
   Button,
   Checkbox,
   Input,
+  Modal,
   Popconfirm,
   Select,
   Space,
@@ -124,16 +125,26 @@ function samePermissions(left: string[], right: string[]): boolean {
 export function UsersPanel() {
   const { message } = App.useApp();
   const [rows, setRows] = useState<UserRow[]>([]);
+  const [teams, setTeams] = useState<TeamRow[]>([]);
+  const [createOpen, setCreateOpen] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [accountLevel, setAccountLevel] = useState<"standard" | "admin">("standard");
+  const [teamIds, setTeamIds] = useState<number[]>([]);
+  const [resetUser, setResetUser] = useState<UserRow | null>(null);
+  const [resetValue, setResetValue] = useState("");
+  const [resetSaving, setResetSaving] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
-    const response = await apiFetch("/users");
+    const [response, teamResponse] = await Promise.all([
+      apiFetch("/users"),
+      apiFetch("/teams"),
+    ]);
     const body = await readJson(response);
+    const teamBody = await readJson(teamResponse);
     if (!response.ok) {
       setRows([]);
       setError(explain(body, response.status));
@@ -141,6 +152,7 @@ export function UsersPanel() {
     }
     setError(null);
     setRows(Array.isArray(body) ? (body as UserRow[]) : []);
+    setTeams(Array.isArray(teamBody) ? (teamBody as TeamRow[]) : []);
   }, []);
 
   useEffect(() => {
@@ -161,7 +173,8 @@ export function UsersPanel() {
         body: JSON.stringify({
           username: username.trim(),
           password,
-          is_global_admin: isAdmin,
+          is_global_admin: accountLevel === "admin",
+          team_ids: teamIds,
         }),
       });
       const body = await readJson(response);
@@ -172,7 +185,9 @@ export function UsersPanel() {
       message.success("Local user created");
       setUsername("");
       setPassword("");
-      setIsAdmin(false);
+      setAccountLevel("standard");
+      setTeamIds([]);
+      setCreateOpen(false);
       await load();
     } finally {
       setSaving(false);
@@ -206,24 +221,35 @@ export function UsersPanel() {
     await load();
   }
 
-  async function resetPassword(row: UserRow) {
+  function openResetPassword(row: UserRow) {
     if (row.local_user_id === null) return;
-    const next = window.prompt(`New password for ${row.username}`);
-    if (!next) return;
-    if (next.length < 6) {
+    setResetUser(row);
+    setResetValue("");
+  }
+
+  async function resetPassword() {
+    if (!resetUser || resetUser.local_user_id === null || resetSaving) return;
+    if (resetValue.length < 6) {
       message.error("Password must be at least 6 characters");
       return;
     }
-    const response = await apiFetch(`/local-users/${row.local_user_id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ password: next }),
-    });
-    if (!response.ok) {
-      message.error(explain(await readJson(response), response.status));
-      return;
+    setResetSaving(true);
+    try {
+      const response = await apiFetch(`/local-users/${resetUser.local_user_id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ password: resetValue }),
+      });
+      if (!response.ok) {
+        message.error(explain(await readJson(response), response.status));
+        return;
+      }
+      message.success("Password reset");
+      setResetUser(null);
+      setResetValue("");
+    } finally {
+      setResetSaving(false);
     }
-    message.success("Password reset");
   }
 
   async function remove(row: UserRow) {
@@ -311,7 +337,7 @@ export function UsersPanel() {
       render: (_value, row) =>
         row.local_user_id === null ? null : (
           <Space size={4}>
-            <Button type="link" size="small" className="px-0" onClick={() => void resetPassword(row)}>
+            <Button type="link" size="small" className="px-0" onClick={() => openResetPassword(row)}>
               Reset password
             </Button>
             <Popconfirm
@@ -338,39 +364,19 @@ export function UsersPanel() {
 
   return (
     <div className="p-4">
-      <Typography.Paragraph type="secondary" className="mt-0">
-        Every local account and every LDAP identity that has signed in. Enabled applies to both
-        sources and is checked on every request.
-      </Typography.Paragraph>
       {error ? <Alert type="error" showIcon title={error} className="mb-3" /> : null}
-      <Space className="mb-3" wrap>
-        <Input
-          aria-label="Local username"
-          placeholder="Username"
-          value={username}
-          onChange={(event) => setUsername(event.target.value)}
-          style={{ width: 200 }}
-        />
-        <Input
-          aria-label="Local password"
-          placeholder="Password (min 6)"
-          type="password"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          style={{ width: 200 }}
-        />
-        <Checkbox checked={isAdmin} onChange={(event) => setIsAdmin(event.target.checked)}>
-          Global admin
-        </Checkbox>
-        <Button type="primary" loading={saving} onClick={() => void create()}>
-          Create local user
-        </Button>
-      </Space>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <ListSearch label="Search users" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
         <span className="text-xs tabular-nums text-fg-muted">
           {filtered.length} of {rows.length}
         </span>
+        <Button
+          type="primary"
+          className="ml-auto"
+          onClick={() => setCreateOpen(true)}
+        >
+          + Create local user
+        </Button>
       </div>
       <div className="overflow-hidden rounded-lg border border-border">
         <Table<UserRow>
@@ -391,6 +397,104 @@ export function UsersPanel() {
           onChange={setPage}
         />
       </div>
+      <Modal
+        title="Create local user"
+        open={createOpen}
+        okText="Create user"
+        cancelText="Cancel"
+        confirmLoading={saving}
+        onCancel={() => {
+          if (!saving) setCreateOpen(false);
+        }}
+        onOk={() => void create()}
+        destroyOnHidden
+      >
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void create();
+          }}
+        >
+          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
+            Username
+            <Input
+              aria-label="Local username"
+              placeholder="Username"
+              value={username}
+              autoFocus
+              onChange={(event) => setUsername(event.target.value)}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
+            Password
+            <Input
+              aria-label="Local password"
+              placeholder="At least 6 characters"
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
+            Account level
+            <Select<"standard" | "admin">
+              aria-label="Account level"
+              value={accountLevel}
+              options={[
+                { value: "standard", label: "Standard user" },
+                { value: "admin", label: "Global Admin" },
+              ]}
+              onChange={(value) => setAccountLevel(value ?? "standard")}
+              style={{ width: "100%" }}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
+            Teams
+            <Select<number>
+              aria-label="Teams"
+              mode="multiple"
+              showSearch
+              placeholder="Select teams"
+              value={teamIds}
+              options={teams.map((team) => ({ value: team.id, label: team.name }))}
+              onChange={(value) => setTeamIds(Array.isArray(value) ? value : [])}
+              style={{ width: "100%" }}
+            />
+          </label>
+        </form>
+      </Modal>
+      <Modal
+        title={resetUser ? `Reset password for ${resetUser.username}` : "Reset password"}
+        open={resetUser !== null}
+        okText="Reset password"
+        cancelText="Cancel"
+        confirmLoading={resetSaving}
+        onCancel={() => {
+          if (!resetSaving) setResetUser(null);
+        }}
+        onOk={() => void resetPassword()}
+        destroyOnHidden
+      >
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void resetPassword();
+          }}
+        >
+          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
+            New password
+            <Input
+              aria-label="New password"
+              type="password"
+              autoFocus
+              placeholder="At least 6 characters"
+              value={resetValue}
+              onChange={(event) => setResetValue(event.target.value)}
+            />
+          </label>
+        </form>
+      </Modal>
     </div>
   );
 }
@@ -400,6 +504,9 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
   const [teams, setTeams] = useState<TeamRow[]>([]);
   const [name, setName] = useState("");
   const [memberDrafts, setMemberDrafts] = useState<Record<number, string>>({});
+  const [renameTeam, setRenameTeam] = useState<TeamRow | null>(null);
+  const [renameName, setRenameName] = useState("");
+  const [renameSaving, setRenameSaving] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -442,19 +549,34 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
     }
   }
 
-  async function rename(row: TeamRow) {
-    const next = window.prompt("Team name", row.name);
-    if (!next || next.trim() === row.name) return;
-    const response = await apiFetch(`/teams/${row.id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: next.trim() }),
-    });
-    if (!response.ok) {
-      message.error(explain(await readJson(response), response.status));
+  function openRename(row: TeamRow) {
+    setRenameTeam(row);
+    setRenameName(row.name);
+  }
+
+  async function rename() {
+    if (!renameTeam || renameSaving) return;
+    const next = renameName.trim();
+    if (!next || next === renameTeam.name) {
+      setRenameTeam(null);
       return;
     }
-    await load();
+    setRenameSaving(true);
+    try {
+      const response = await apiFetch(`/teams/${renameTeam.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: next }),
+      });
+      if (!response.ok) {
+        message.error(explain(await readJson(response), response.status));
+        return;
+      }
+      setRenameTeam(null);
+      await load();
+    } finally {
+      setRenameSaving(false);
+    }
   }
 
   async function remove(row: TeamRow) {
@@ -590,7 +712,7 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
       render: (_value, row) =>
         canCreate ? (
           <Space size={4}>
-            <Button type="link" size="small" className="px-0" onClick={() => void rename(row)}>
+            <Button type="link" size="small" className="px-0" onClick={() => openRename(row)}>
               Rename
             </Button>
             <Popconfirm
@@ -619,11 +741,6 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
 
   return (
     <div className="p-4">
-      <Typography.Paragraph type="secondary" className="mt-0">
-        Teams are membership only. A team admin can add and remove teammates, including an LDAP
-        username before that person first signs in; access to folders and tasks stays with a global
-        admin.
-      </Typography.Paragraph>
       {error ? <Alert type="error" showIcon title={error} className="mb-3" /> : null}
       {canCreate ? (
         <Space className="mb-3" wrap>
@@ -668,6 +785,33 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
           onChange={setPage}
         />
       </div>
+      <Modal
+        title="Rename team"
+        open={renameTeam !== null}
+        okText="Save name"
+        cancelText="Cancel"
+        confirmLoading={renameSaving}
+        onCancel={() => {
+          if (!renameSaving) setRenameTeam(null);
+        }}
+        onOk={() => void rename()}
+        destroyOnHidden
+      >
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void rename();
+          }}
+        >
+          <Input
+            aria-label="Team name"
+            autoFocus
+            maxLength={255}
+            value={renameName}
+            onChange={(event) => setRenameName(event.target.value)}
+          />
+        </form>
+      </Modal>
     </div>
   );
 }
@@ -818,10 +962,6 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
 
   return (
     <div className="p-4">
-      <Typography.Paragraph type="secondary" className="mt-0">
-        Eight atomic task permissions. Viewer, Runner, Operator, and Editor are protected defaults.
-        A custom role can be edited or deleted while no ACL references it.
-      </Typography.Paragraph>
       {error ? <Alert type="error" showIcon title={error} className="mb-3" /> : null}
       {canManage ? (
         <Space className="mb-3" wrap>
@@ -884,7 +1024,11 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
   const [folders, setFolders] = useState<FolderRow[]>([]);
   const [roles, setRoles] = useState<RoleRow[]>([]);
   const [teams, setTeams] = useState<TeamRow[]>([]);
+  const [users, setUsers] = useState<UserRow[]>([]);
   const [name, setName] = useState("");
+  const [renameFolder, setRenameFolder] = useState<FolderRow | null>(null);
+  const [renameFolderName, setRenameFolderName] = useState("");
+  const [renameFolderSaving, setRenameFolderSaving] = useState(false);
   const [acls, setAcls] = useState<AclRow[]>([]);
   const [aclFolder, setAclFolder] = useState<FolderRow | null>(null);
   const [draft, setDraft] = useState<AclDraft>({
@@ -897,14 +1041,16 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
   const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
-    const [folderResponse, roleResponse, teamResponse] = await Promise.all([
+    const [folderResponse, roleResponse, teamResponse, userResponse] = await Promise.all([
       apiFetch("/folders"),
       apiFetch("/roles"),
       apiFetch("/teams"),
+      apiFetch("/users"),
     ]);
     const folderBody = await readJson(folderResponse);
     const roleBody = await readJson(roleResponse);
     const teamBody = await readJson(teamResponse);
+    const userBody = await readJson(userResponse);
     if (!folderResponse.ok) {
       setError(explain(folderBody, folderResponse.status));
       return;
@@ -914,6 +1060,11 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
     const roleRows = Array.isArray(roleBody) ? (roleBody as RoleRow[]) : [];
     setRoles(roleRows);
     setTeams(Array.isArray(teamBody) ? (teamBody as TeamRow[]) : []);
+    setUsers(
+      Array.isArray(userBody)
+        ? (userBody as UserRow[]).filter((row) => row && row.is_active === true)
+        : [],
+    );
     setDraft((current) => ({
       ...current,
       role_id: roleRows.some((row) => row.id === current.role_id)
@@ -942,19 +1093,34 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
     await load();
   }
 
-  async function rename(row: FolderRow) {
-    const next = window.prompt("Folder name", row.name);
-    if (!next || next.trim() === row.name) return;
-    const response = await apiFetch(`/folders/${row.id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: next.trim() }),
-    });
-    if (!response.ok) {
-      message.error(explain(await readJson(response), response.status));
+  function openRenameFolder(row: FolderRow) {
+    setRenameFolder(row);
+    setRenameFolderName(row.name);
+  }
+
+  async function rename() {
+    if (!renameFolder || renameFolderSaving) return;
+    const next = renameFolderName.trim();
+    if (!next || next === renameFolder.name) {
+      setRenameFolder(null);
       return;
     }
-    await load();
+    setRenameFolderSaving(true);
+    try {
+      const response = await apiFetch(`/folders/${renameFolder.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: next }),
+      });
+      if (!response.ok) {
+        message.error(explain(await readJson(response), response.status));
+        return;
+      }
+      setRenameFolder(null);
+      await load();
+    } finally {
+      setRenameFolderSaving(false);
+    }
   }
 
   async function remove(row: FolderRow) {
@@ -1029,7 +1195,7 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
             <Button type="link" size="small" className="px-0" onClick={() => void openAcls(row)}>
               Access
             </Button>
-            <Button type="link" size="small" className="px-0" onClick={() => void rename(row)}>
+            <Button type="link" size="small" className="px-0" onClick={() => openRenameFolder(row)}>
               Rename
             </Button>
             <Popconfirm
@@ -1057,10 +1223,6 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
 
   return (
     <div className="p-4">
-      <Typography.Paragraph type="secondary" className="mt-0">
-        One folder per task at most. A folder ACL grants a role to a user or team; a task ACL
-        overrides it.
-      </Typography.Paragraph>
       {error ? <Alert type="error" showIcon title={error} className="mb-3" /> : null}
       {canManage ? (
         <Space className="mb-3" wrap>
@@ -1174,19 +1336,26 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
             />
             {draft.subject_type === "team" ? (
               <Select<number>
+                aria-label="ACL team"
                 value={Number(draft.subject_id) || undefined}
                 placeholder="Team"
+                showSearch
                 options={teams.map((team) => ({ value: team.id, label: team.name }))}
                 onChange={(value) => setDraft((current) => ({ ...current, subject_id: String(value) }))}
                 style={{ width: 180 }}
               />
             ) : (
-              <UserPicker
-                label="ACL username"
-                placeholder="Username"
-                value={draft.subject_id}
-                onChange={(value) => setDraft((current) => ({ ...current, subject_id: value }))}
-                width={180}
+              <Select<string>
+                aria-label="ACL username"
+                value={draft.subject_id || undefined}
+                placeholder="Enabled user"
+                showSearch
+                options={users.map((user) => ({
+                  value: user.username,
+                  label: user.username,
+                }))}
+                onChange={(value) => setDraft((current) => ({ ...current, subject_id: value ?? "" }))}
+                style={{ width: 180 }}
               />
             )}
             <Select<number>
@@ -1210,6 +1379,34 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
           </Space>
         </div>
       ) : null}
+
+      <Modal
+        title="Rename folder"
+        open={renameFolder !== null}
+        okText="Save name"
+        cancelText="Cancel"
+        confirmLoading={renameFolderSaving}
+        onCancel={() => {
+          if (!renameFolderSaving) setRenameFolder(null);
+        }}
+        onOk={() => void rename()}
+        destroyOnHidden
+      >
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void rename();
+          }}
+        >
+          <Input
+            aria-label="Folder name"
+            autoFocus
+            maxLength={255}
+            value={renameFolderName}
+            onChange={(event) => setRenameFolderName(event.target.value)}
+          />
+        </form>
+      </Modal>
     </div>
   );
 }

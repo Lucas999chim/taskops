@@ -81,6 +81,15 @@ test("admin plugins lists loaded files and error cards, then reloads the catalog
     await expect(loaded).toContainText("e2e_temp_operator");
     await expect(loaded).toContainText("E2E Temp Operator");
 
+    // The read-only viewer fetches the exact loaded file and never edits it.
+    const exampleRow = loaded.getByRole("row").filter({ hasText: "example_echo" });
+    await exampleRow.getByRole("button", { name: "View code" }).click();
+    const sourceDialog = page.getByRole("dialog");
+    await expect(sourceDialog).toContainText("Read-only");
+    await expect(sourceDialog.getByTestId("plugin-source-code")).toContainText("MANIFEST");
+    await sourceDialog.getByTestId("plugin-source-close").click();
+    await expect(sourceDialog).toBeHidden();
+
     await rm(BROKEN_PLUGIN, { force: true });
     await page.getByTestId("admin-plugins-reload").click();
     await expect(page.getByTestId("plugin-error-card")).toHaveCount(0);

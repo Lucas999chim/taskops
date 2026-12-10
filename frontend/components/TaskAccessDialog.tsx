@@ -11,11 +11,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { UserPicker } from "@/components/UserPicker";
 import { apiFetch } from "@/lib/api";
 
 type RoleRow = { id: number; name: string; permissions: string[]; is_system: boolean };
 type TeamRow = { id: number; name: string };
+type UserRow = { username: string; is_active: boolean };
 type AclRow = {
   subject_type: "user" | "team";
   subject_id: string;
@@ -47,6 +47,7 @@ export function TaskAccessDialog({
   const endpoint = isFolder ? `/folders/${folderId}` : `/dags/${dagId}`;
   const [roles, setRoles] = useState<RoleRow[]>([]);
   const [teams, setTeams] = useState<TeamRow[]>([]);
+  const [users, setUsers] = useState<UserRow[]>([]);
   const [acls, setAcls] = useState<AclRow[]>([]);
   const [draft, setDraft] = useState<Draft>({
     subject_type: "user",
@@ -60,14 +61,16 @@ export function TaskAccessDialog({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [aclResponse, roleResponse, teamResponse] = await Promise.all([
+      const [aclResponse, roleResponse, teamResponse, userResponse] = await Promise.all([
         apiFetch(`${endpoint}/acls`),
         apiFetch("/roles"),
         apiFetch("/teams"),
+        apiFetch("/users"),
       ]);
       const aclBody = await aclResponse.json().catch(() => null);
       const roleBody = await roleResponse.json().catch(() => null);
       const teamBody = await teamResponse.json().catch(() => null);
+      const userBody = await userResponse.json().catch(() => null);
       if (!aclResponse.ok) {
         message.error(
           aclBody && typeof aclBody === "object" && "detail" in aclBody
@@ -81,6 +84,16 @@ export function TaskAccessDialog({
       const roleRows = Array.isArray(roleBody) ? (roleBody as RoleRow[]) : [];
       setRoles(roleRows);
       setTeams(Array.isArray(teamBody) ? (teamBody as TeamRow[]) : []);
+      setUsers(
+        Array.isArray(userBody)
+          ? (userBody as UserRow[]).filter(
+              (row) =>
+                row &&
+                typeof row.username === "string" &&
+                row.is_active === true,
+            )
+          : [],
+      );
       const entries =
         aclBody && typeof aclBody === "object" && "entries" in aclBody
           ? ((aclBody as { entries: AclRow[] }).entries ?? [])
@@ -240,6 +253,7 @@ export function TaskAccessDialog({
                 aria-label="ACL team"
                 value={Number(draft.subject_id) || undefined}
                 placeholder="Team"
+                showSearch
                 options={teams.map((team) => ({ value: team.id, label: team.name }))}
                 onChange={(value) =>
                   setDraft((current) => ({ ...current, subject_id: String(value) }))
@@ -247,14 +261,19 @@ export function TaskAccessDialog({
                 style={{ width: 180 }}
               />
             ) : (
-              <UserPicker
-                label="ACL username"
-                placeholder="Username"
-                value={draft.subject_id}
+              <Select<string>
+                aria-label="ACL username"
+                value={draft.subject_id || undefined}
+                placeholder="Enabled user"
+                showSearch
+                options={users.map((user) => ({
+                  value: user.username,
+                  label: user.username,
+                }))}
                 onChange={(value) =>
-                  setDraft((current) => ({ ...current, subject_id: value }))
+                  setDraft((current) => ({ ...current, subject_id: value ?? "" }))
                 }
-                width={180}
+                style={{ width: 180 }}
               />
             )}
             <Select<number>
