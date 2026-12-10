@@ -29,6 +29,7 @@ import {
   buildRunQuery,
   defaultRunFilters,
   filtersFromParams,
+  runRangeError,
   type RunFilters,
   type TimeRange,
   type TriggerFilter,
@@ -117,11 +118,16 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [now, setNow] = useState(() => Date.now());
   const requestSeq = useRef(0);
+  const rangeError = runRangeError(filters);
 
   const load = useCallback(
     async (silent = false) => {
       const seq = requestSeq.current + 1;
       requestSeq.current = seq;
+      if (runRangeError(filters)) {
+        setLoading(false);
+        return;
+      }
       if (!silent) setLoading(true);
       setError(null);
       try {
@@ -306,6 +312,7 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
           value={filters.range}
           from={filters.from}
           to={filters.to}
+          error={rangeError}
           onChange={(range: TimeRange) => update({ range })}
           onFromChange={(from) => update({ range: "custom", from })}
           onToChange={(to) => update({ range: "custom", to })}

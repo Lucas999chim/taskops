@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.database import get_session_factory
 from app.models.attempt import Attempt
-from app.models.run import Run, RunStatus
+from app.models.run import CLEAR_CONFIRM_TEXT, Run, RunStatus
 from app.services.logs import attempt_log_file
 from tests.rbac_helpers import create_local_user, login
 
@@ -224,6 +224,47 @@ def test_run_logs_order_latest_attempt_and_errors(client):
     assert load["attempt_id"] == ids[("load", 0)]
     assert load["status"] == "cancelled"
     assert load["log"] == ""
+
+
+def test_clear_one_node_keeps_every_other_segment_and_log(client):
+    run_id, dag_id = _seed_run(
+        client,
+        name="logs-after-clear",
+        attempts=[
+            {"node_id": "start", "status": "success"},
+            {"node_id": "extract", "status": "success"},
+            {"node_id": "transform", "status": "success"},
+            {"node_id": "load", "status": "success"},
+        ],
+    )
+    ids = _attempt_ids(run_id)
+    _write_log(dag_id, run_id, ids[("start", 0)], "start output\n")
+    _write_log(dag_id, run_id, ids[("extract", 0)], "extract output\n")
+    _write_log(dag_id, run_id, ids[("transform", 0)], "transform output\n")
+    _write_log(dag_id, run_id, ids[("load", 0)], "load output\n")
+
+    cleared = client.post(
+        f"/runs/{run_id}/clear",
+        json={
+            "confirm_text": CLEAR_CONFIRM_TEXT,
+            "cascade": False,
+            "node_id": "transform",
+        },
+    )
+    assert cleared.status_code == 200, cleared.text
+
+    nodes = _segments(client, run_id)
+    by_node = {row["node_id"]: row for row in nodes}
+    assert set(by_node) == {"start", "extract", "transform", "load"}
+    assert by_node["start"]["status"] == "success"
+    assert by_node["start"]["log"] == "start output\n"
+    assert by_node["extract"]["log"] == "extract output\n"
+    assert by_node["load"]["status"] == "success"
+    assert by_node["load"]["log"] == "load output\n"
+    # The cleared node is the only one with a fresh queued generation.
+    assert by_node["transform"]["status"] == "queued"
+    assert by_node["transform"]["attempt_number"] == 2
+    assert by_node["transform"]["log"] == ""
 
 
 def test_run_logs_parallel_nodes_follow_start_time(client):

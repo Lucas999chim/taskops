@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { requiredFieldErrors, type InputField } from "@/lib/runInputs";
+import {
+  requiredFieldErrors,
+  seedInputValues,
+  type InputField,
+} from "@/lib/runInputs";
 
 const fields: InputField[] = [
   { name: "name", type: "string", required: true, sensitive: false },
@@ -9,6 +13,42 @@ const fields: InputField[] = [
   { name: "tags", type: "string[]", required: true, sensitive: false },
   { name: "note", type: "string", required: false, sensitive: false },
 ];
+
+describe("seedInputValues", () => {
+  const configured: InputField[] = [
+    { name: "greeting", type: "string", required: true, sensitive: false, default: "hello" },
+    { name: "retries", type: "number", required: false, sensitive: false, default: 0 },
+    { name: "flag", type: "boolean", required: false, sensitive: false, default: false },
+    { name: "empty", type: "string", required: false, sensitive: false },
+  ];
+
+  it("pre-fills every configured default for a freshly opened Run form", () => {
+    expect(seedInputValues(configured, null, "7:3")).toEqual({
+      greeting: "hello",
+      retries: 0,
+      flag: false,
+    });
+    expect(seedInputValues(configured, { key: "", values: {} }, "7:3")).toEqual({
+      greeting: "hello",
+      retries: 0,
+      flag: false,
+    });
+  });
+
+  it("keeps edits already made for the same task/version", () => {
+    const draft = { key: "7:3", values: { greeting: "changed" } };
+    expect(seedInputValues(configured, draft, "7:3")).toBe(draft.values);
+  });
+
+  it("re-seeds defaults when the task or version changes", () => {
+    const draft = { key: "7:3", values: { greeting: "changed" } };
+    expect(seedInputValues(configured, draft, "7:4")).toEqual({
+      greeting: "hello",
+      retries: 0,
+      flag: false,
+    });
+  });
+});
 
 describe("requiredFieldErrors", () => {
   it("reports every empty required field, not the optional one", () => {

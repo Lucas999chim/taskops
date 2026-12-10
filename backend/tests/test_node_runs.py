@@ -8,7 +8,7 @@ that cannot be cleared instead of failing the whole batch.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
@@ -17,7 +17,7 @@ from app.models.attempt import Attempt
 from app.models.audit import Audit
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
-from app.models.run import Run, RunStatus
+from app.models.run import CLEAR_CONFIRM_TEXT, Run, RunStatus
 from app.services.ldap_auth import set_directory
 from app.services.logs import attempt_log_file
 
@@ -166,6 +166,32 @@ def test_runs_structured_filters(client):
     assert client.get("/runs?status=bogus").status_code == 422
     assert client.get("/runs?trigger=hourly").status_code == 422
 
+    # Custom is capped at 90 days; a from-only preset must stay inside it.
+    exactly_90 = client.get(
+        "/runs?started_from=2026-01-01T00:00:00Z&started_to=2026-04-01T00:00:00Z"
+    )
+    assert exactly_90.status_code == 200, exactly_90.text
+    assert (
+        client.get(
+            "/runs?started_from=2026-01-01T00:00:00Z&started_to=2026-04-02T00:00:00Z"
+        ).status_code
+        == 400
+    )
+    recent = (datetime.now(timezone.utc) - timedelta(days=1)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+    preset = client.get(f"/runs?started_from={recent}")
+    assert preset.status_code == 200, preset.text
+    # A from-only window older than 90 days is an unbounded history scan.
+    assert client.get("/runs?started_from=2026-01-01T00:00:00Z").status_code == 400
+    assert client.get("/runs?started_to=2026-01-01T00:00:00Z").status_code == 400
+    assert (
+        client.get(
+            "/runs?started_from=2026-04-01T00:00:00Z&started_to=2026-01-01T00:00:00Z"
+        ).status_code
+        == 400
+    )
+
 
 def _node_rows(client, query: str = "") -> list[dict]:
     response = client.get(f"/node-runs{query}")
@@ -305,6 +331,81 @@ def test_node_runs_structured_filters_and_paging(client):
 
     assert client.get("/node-runs?status=bogus").status_code == 422
     assert client.get("/node-runs?trigger=hourly").status_code == 422
+
+    # The same 90-day and one-sided guard applies to Node Runs.
+    assert (
+        client.get(
+            "/node-runs?started_from=2026-01-01T00:00:00Z&started_to=2026-04-02T00:00:00Z"
+        ).status_code
+        == 400
+    )
+    recent = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+    assert client.get(f"/node-runs?started_from={recent}").status_code == 200
+    assert client.get("/node-runs?started_from=2026-01-01T00:00:00Z").status_code == 400
+    assert client.get("/node-runs?started_to=2026-01-01T00:00:00Z").status_code == 400
+    assert (
+        client.get(
+            "/node-runs?started_from=2026-01-01T00:00:00Z&started_to=2026-04-01T00:00:00Z"
+        ).status_code
+        == 200
+    )
+
+    # A clear-select-all filter with an over-long window is refused too.
+    assert (
+        client.post(
+            "/node-runs/batch-clear",
+            json={
+                "filter": {
+                    "kind": "formal",
+                    "started_from": "2026-01-01T00:00:00Z",
+                    "started_to": "2026-04-02T00:00:00Z",
+                },
+                "dry_run": True,
+            },
+        ).status_code
+        == 400
+    )
+
+
+def test_batch_clear_keeps_untouched_nodes_visible(client):
+    run_id, dag_id = _seed_run(
+        client,
+        name="clear-keeps-graph",
+        attempts=[
+            _attempts("start"),
+            _attempts("extract"),
+            _attempts("transform"),
+            _attempts("load"),
+        ],
+    )
+
+    cleared = client.post(
+        f"/runs/{run_id}/clear",
+        json={
+            "confirm_text": CLEAR_CONFIRM_TEXT,
+            "cascade": False,
+            "node_id": "transform",
+        },
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["status"] == "queued"
+
+    rows = _node_rows(client, f"?dag_id={dag_id}")
+    by_node = {row["node_id"]: row for row in rows}
+    # Only transform was re-planned; every other node keeps its last attempt
+    # instead of disappearing from the explorer.
+    assert set(by_node) == {"start", "extract", "transform", "load"}
+    assert by_node["extract"]["status"] == "success"
+    assert by_node["load"]["status"] == "success"
+    assert by_node["transform"]["status"] == "queued"
+    assert by_node["transform"]["attempt_no"] == 2
+
+    listing = client.get(f"/runs?dag_id={dag_id}").json()["items"][0]
+    assert listing["nodes_total"] == 4
+    assert listing["nodes_succeeded"] == 3
+    assert listing["nodes_running"] == 0
 
 
 def test_batch_clear_selected_only(client):

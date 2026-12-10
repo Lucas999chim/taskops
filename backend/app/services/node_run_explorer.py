@@ -1,9 +1,13 @@
 """Cross-run Node Runs explorer.
 
-One row per ``(run_id, node_id)``: only the latest writable attempt counts, so
-a retried node or a Clear generation does not duplicate a row. Run metadata is
-joined in, and the node label and operator come from the immutable version
-snapshot the run was queued against.
+One row per ``(run_id, node_id)``. A writable attempt always wins over a
+read-only one, and within a class the newest ``(attempt_number, retry_index,
+id)`` wins, so a retried node or a Clear generation does not duplicate a row.
+A node that Clear left untouched has no writable attempt left; it falls back to
+its newest read-only attempt so it stays visible in the table instead of
+shrinking the run to the node that was just cleared. Run metadata is joined in,
+and the node label and operator come from the immutable version snapshot the
+run was queued against.
 
 The list is server-filtered and paged. ``started_at`` / ``finished_at`` come
 from the attempt log when it exists; a row without a log falls back to the
@@ -37,22 +41,21 @@ _NODE_STATUSES = frozenset({"queued", "running", "success", "failed", "cancelled
 _TRIGGERS = ("scheduled", "manual")
 
 _CTE = """
-WITH current_attempt AS (
+WITH ranked_attempt AS (
   SELECT a.id, a.run_id, a.node_id, a.attempt_number, a.retry_index,
-         a.status, a.created_at
+         a.status, a.created_at,
+         row_number() OVER (
+           PARTITION BY a.run_id, a.node_id
+           ORDER BY a.read_only ASC, a.attempt_number DESC,
+                    a.retry_index DESC, a.id DESC
+         ) AS rn
   FROM attempts a
-  WHERE a.read_only = false
-    AND a.node_id IS NOT NULL
-    AND NOT EXISTS (
-      SELECT 1
-      FROM attempts newer
-      WHERE newer.run_id = a.run_id
-        AND newer.node_id = a.node_id
-        AND newer.read_only = false
-        AND (newer.attempt_number > a.attempt_number
-          OR (newer.attempt_number = a.attempt_number
-              AND newer.retry_index > a.retry_index))
-    )
+  WHERE a.node_id IS NOT NULL
+),
+current_attempt AS (
+  SELECT id, run_id, node_id, attempt_number, retry_index, status, created_at
+  FROM ranked_attempt
+  WHERE rn = 1
 )
 """
 

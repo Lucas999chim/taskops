@@ -121,6 +121,41 @@ export function buildExplorerTree(
   return groups;
 }
 
+type Foldered = {
+  id: number;
+  folder_id: number | null;
+  folder_name?: string | null;
+};
+
+/**
+ * Apply a successful or optimistic folder move to a task list.
+ *
+ * The explorer reads ``folder_id`` while the selected task header reads
+ * ``detail.folder_name``; both must change together so the badge beside the
+ * task name never waits for a page refresh.
+ */
+export function withTaskFolder<T extends Foldered>(
+  rows: T[],
+  taskId: number,
+  folderId: number | null,
+  folderName: string | null,
+): T[] {
+  return rows.map((row) =>
+    row.id === taskId ? { ...row, folder_id: folderId, folder_name: folderName } : row,
+  );
+}
+
+/** The single selected task's version of `withTaskFolder`. */
+export function oneTaskWithFolder<T extends Foldered>(
+  task: T | null,
+  taskId: number,
+  folderId: number | null,
+  folderName: string | null,
+): T | null {
+  if (task === null || task.id !== taskId) return task;
+  return { ...task, folder_id: folderId, folder_name: folderName };
+}
+
 function compareTasks(a: ExplorerTask, b: ExplorerTask): number {
   const tone = STATUS_RANK[taskStatusTone(a.latest_run?.status)] -
     STATUS_RANK[taskStatusTone(b.latest_run?.status)];

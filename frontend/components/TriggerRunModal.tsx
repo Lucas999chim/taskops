@@ -6,6 +6,7 @@ import { apiFetch } from "@/lib/api";
 import {
   fieldErrorsFrom,
   readSchemaFields,
+  seedInputValues,
   toSubmission,
   type InputField,
   type InputFieldErrors,
@@ -38,11 +39,12 @@ export function useTriggerRun(onTriggered: () => void | Promise<void>) {
   }>({ key: "", values: {}, errors: {} });
   const schema = useInputSchema(runTaskId, chosenVersionId);
   const formKey = runTaskId !== null && chosenVersionId !== null ? `${runTaskId}:${chosenVersionId}` : "";
-  const values = draft.key === formKey ? draft.values : {};
+  const values = seedInputValues(schema.fields, draft, formKey);
   const inputErrors = draft.key === formKey ? draft.errors : {};
 
   async function openRun(taskId: number) {
     if (!Number.isInteger(taskId) || taskId < 1) return;
+    setDraft({ key: "", values: {}, errors: {} });
     setRunTaskId(taskId);
     setVersionOptions([]);
     setChosenVersionId(null);

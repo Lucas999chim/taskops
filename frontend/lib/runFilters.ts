@@ -2,7 +2,7 @@ import type { DisplayKind, ListKind } from "@/lib/runDisplay";
 
 const OPERATOR_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
 
-export type TimeRange = "1h" | "6h" | "24h" | "7d" | "all" | "custom";
+export type TimeRange = "1h" | "6h" | "24h" | "7d" | "30d" | "custom";
 export type TriggerFilter = "" | "scheduled" | "manual";
 
 export type RunFilters = {
@@ -20,19 +20,25 @@ export type NodeRunFilters = RunFilters & {
   operator: string;
 };
 
-const RANGE_MS: Record<Exclude<TimeRange, "all" | "custom">, number> = {
+const RANGE_MS: Record<Exclude<TimeRange, "custom">, number> = {
   "1h": 60 * 60 * 1000,
   "6h": 6 * 60 * 60 * 1000,
   "24h": 24 * 60 * 60 * 1000,
   "7d": 7 * 24 * 60 * 60 * 1000,
+  "30d": 30 * 24 * 60 * 60 * 1000,
 };
+
+/** Custom windows are capped here in the form and on the backend. */
+export const MAX_CUSTOM_RANGE_DAYS = 90;
+
+export const DEFAULT_TIME_RANGE: TimeRange = "24h";
 
 export const TIME_RANGE_OPTIONS: { label: string; value: TimeRange }[] = [
   { label: "1h", value: "1h" },
   { label: "6h", value: "6h" },
   { label: "24h", value: "24h" },
   { label: "7d", value: "7d" },
-  { label: "All", value: "all" },
+  { label: "30d", value: "30d" },
   { label: "Custom", value: "custom" },
 ];
 
@@ -65,7 +71,7 @@ export const OPERATOR_OPTIONS = [
 ];
 
 export function defaultRunFilters(kind: ListKind = "formal"): RunFilters {
-  return { kind, dagId: "", status: "", trigger: "", range: "all", from: "", to: "" };
+  return { kind, dagId: "", status: "", trigger: "", range: DEFAULT_TIME_RANGE, from: "", to: "" };
 }
 
 export function defaultNodeRunFilters(): NodeRunFilters {
@@ -94,7 +100,7 @@ export function activeRunFilterCount(filters: RunFilters): number {
   if (filters.dagId) count += 1;
   if (filters.status) count += 1;
   if (filters.trigger) count += 1;
-  if (filters.range !== "all") count += 1;
+  if (filters.range !== DEFAULT_TIME_RANGE) count += 1;
   return count;
 }
 
@@ -114,9 +120,6 @@ export function rangeWindow(
       startedFrom: localInputToIso(filters.from),
       startedTo: localInputToIso(filters.to),
     };
-  }
-  if (filters.range === "all") {
-    return { startedFrom: null, startedTo: null };
   }
   return {
     startedFrom: new Date(now - RANGE_MS[filters.range]).toISOString(),
@@ -183,6 +186,28 @@ export function localInputToIso(value: string): string | null {
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return null;
   return parsed.toISOString();
+}
+
+/**
+ * Inline validation for the Custom window. A preset is always valid; Custom
+ * needs both ends and at most 90 days, matching the backend guard.
+ */
+export function runRangeError(
+  filters: Pick<RunFilters, "range" | "from" | "to">,
+): string | null {
+  if (filters.range !== "custom") return null;
+  if (!filters.from.trim() || !filters.to.trim()) {
+    return "Choose both a start and an end for the custom range";
+  }
+  const from = localInputToIso(filters.from);
+  const to = localInputToIso(filters.to);
+  if (from === null || to === null) return "Enter valid start and end times";
+  const span = Date.parse(to) - Date.parse(from);
+  if (span < 0) return "The end cannot be before the start";
+  if (span > MAX_CUSTOM_RANGE_DAYS * 24 * 60 * 60 * 1000) {
+    return `Custom ranges are limited to ${MAX_CUSTOM_RANGE_DAYS} days`;
+  }
+  return null;
 }
 
 export function buildRunQuery(filters: RunFilters, now: number): string {

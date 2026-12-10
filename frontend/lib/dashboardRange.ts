@@ -63,11 +63,38 @@ export function dashboardQuery(
   return params.toString();
 }
 
-/** Link to the Runs page pre-filtered to the dashboard's failed runs. */
+/** Runs and Node Runs refuse a Custom window longer than this many days. */
+export const MAX_RUN_RANGE_DAYS = 90;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
+
+/**
+ * Link to the Runs page pre-filtered to the dashboard's failed runs.
+ *
+ * The dashboard's own Custom range allows up to 366 days, so a long window is
+ * clamped to its last 90 days here instead of producing a link the Runs page
+ * must reject. The extra minute covers the Runs form's minute-precision end
+ * rounding: a dashboard end such as ``23:59:59.999`` is rounded up to the next
+ * minute when the link is opened, which would otherwise push an exact 90-day
+ * window over the limit and leave the page empty.
+ */
 export function failedRunsHref(rangeFrom: string | null, rangeTo: string | null): string {
   const params = new URLSearchParams();
   params.set("status", "failed");
-  if (rangeFrom) params.set("started_from", rangeFrom);
+  let from = rangeFrom;
+  if (rangeFrom && rangeTo) {
+    const start = Date.parse(rangeFrom);
+    const end = Date.parse(rangeTo);
+    if (
+      Number.isFinite(start) &&
+      Number.isFinite(end) &&
+      end - start > MAX_RUN_RANGE_DAYS * DAY_MS - MINUTE_MS
+    ) {
+      from = new Date(end - MAX_RUN_RANGE_DAYS * DAY_MS + MINUTE_MS).toISOString();
+    }
+  }
+  if (from) params.set("started_from", from);
   if (rangeTo) params.set("started_to", rangeTo);
   return `/runs?${params.toString()}`;
 }

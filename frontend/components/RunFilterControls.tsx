@@ -61,6 +61,7 @@ export function TimeRangeField({
   value,
   from,
   to,
+  error = null,
   onChange,
   onFromChange,
   onToChange,
@@ -68,6 +69,7 @@ export function TimeRangeField({
   value: TimeRange;
   from: string;
   to: string;
+  error?: string | null;
   onChange: (value: TimeRange) => void;
   onFromChange: (value: string) => void;
   onToChange: (value: string) => void;
@@ -119,6 +121,11 @@ export function TimeRangeField({
             />
           </label>
         </div>
+      ) : null}
+      {error ? (
+        <span role="alert" className="text-[11px] text-destructive">
+          {error}
+        </span>
       ) : null}
     </div>
   );
