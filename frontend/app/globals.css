@@ -1646,6 +1646,8 @@
 }
 
 .design-test-console {
+  max-width: 100%;
+  min-width: 0;
   margin-top: 8px;
 }
 
@@ -1665,12 +1667,19 @@
   font-weight: 600;
 }
 
-@media (max-width: 900px) {
+/* The design workspace keeps a fixed-width side panel, so the test-output
+   header runs out of room well before the mobile breakpoint. Wrap it early
+   enough that Collapse and Close stay inside the drawer at 1024px. */
+@media (max-width: 1100px) {
   .run-console__header {
     flex-wrap: wrap;
   }
   .run-console__actions {
     flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .design-test-console .run-console__actions {
+    flex: 1 1 100%;
   }
 }
 
