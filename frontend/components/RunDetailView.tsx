@@ -510,7 +510,7 @@ export function RunDetailView({
       setRun(body as RunBody);
       setReloadToken((value) => value + 1);
       setMarkNodeId(null);
-      message.success("Node marked succeeded");
+      message.success("Node status updated to Succeeded.");
     } finally {
       setMarking(false);
     }
@@ -531,7 +531,7 @@ export function RunDetailView({
       setRun(body as RunBody);
       setReloadToken((value) => value + 1);
       setMarkRunOpen(false);
-      message.success("Run marked succeeded");
+      message.success("Run status updated to Succeeded.");
     } finally {
       setMarkingRun(false);
     }
@@ -734,14 +734,16 @@ export function RunDetailView({
                 >
                   Retry from node
                 </Button>
-                <Button
-                  size="small"
-                  icon={<Check aria-hidden="true" />}
-                  disabled={!canMarkSuccess}
-                  onClick={confirmMarkSuccess}
-                >
-                  Mark Success
-                </Button>
+                {allowMarkSuccess ? (
+                  <Button
+                    size="small"
+                    icon={<Check aria-hidden="true" />}
+                    disabled={!canMarkSuccess}
+                    onClick={confirmMarkSuccess}
+                  >
+                    Mark Success
+                  </Button>
+                ) : null}
               </Space>
             </div>
             {snapshotNodeCount(run.definition) === 0 ? (
@@ -967,11 +969,11 @@ export function RunDetailView({
       <Modal
         title={
           markNodeId
-            ? `Mark ${canvasLabel(run?.definition, markNodeId)} as succeeded?`
+            ? `Mark "${canvasLabel(run?.definition, markNodeId)}" as Succeeded?`
             : "Mark Success"
         }
         open={markNodeId !== null}
-        okText="Mark success"
+        okText="Mark Node Succeeded"
         cancelText="Cancel"
         confirmLoading={marking}
         onCancel={() => {
@@ -980,22 +982,19 @@ export function RunDetailView({
         onOk={() => void performMarkSuccess()}
       >
         <Typography.Paragraph style={{ marginTop: 0 }}>
-          Only this node is recorded as succeeded and an audit entry is written.
-          Its current output is kept. Downstream nodes are not run automatically;
-          use Clear on those nodes if you want them to run. If every node in the
-          run has succeeded, the run becomes succeeded.
+          Updates this node&apos;s status to Succeeded and records an audit entry.
         </Typography.Paragraph>
         <Alert
           type="warning"
           showIcon
-          title="This overrides the recorded result"
-          description="Nothing is rolled back. Mark Success does not execute the node again or queue downstream nodes."
+          title="Status override only"
+          description="No execution is triggered. To run downstream nodes, clear them manually."
         />
       </Modal>
       <Modal
-        title="Mark the whole run as succeeded?"
+        title="Mark Entire Run as Succeeded?"
         open={markRunOpen}
-        okText="Mark run success"
+        okText="Mark Run Succeeded"
         cancelText="Cancel"
         confirmLoading={markingRun}
         onCancel={() => {
@@ -1004,15 +1003,14 @@ export function RunDetailView({
         onOk={() => void performMarkRunSuccess()}
       >
         <Typography.Paragraph style={{ marginTop: 0 }}>
-          The run and every node that is not already succeeded are recorded as
-          succeeded, including failed, cancelled, and pending nodes. An audit
-          entry is written. No operators run and no downstream nodes are queued.
+          Updates this run and all remaining unfinished nodes to Succeeded, and records an
+          audit entry.
         </Typography.Paragraph>
         <Alert
           type="warning"
           showIcon
-          title="This overrides the recorded result of the whole run"
-          description="Nothing is rolled back. Node outputs are kept and no node is executed again."
+          title="Status override only"
+          description="No nodes will be executed."
         />
       </Modal>
     </div>
