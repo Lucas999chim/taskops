@@ -524,6 +524,11 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                       </TableCell>
                       <TableCell>
                         <StatusTag status={row.status} />
+                        {row.status === "rescheduled" && row.reschedule_at ? (
+                          <div className="mt-1 max-w-[13rem] text-[11px] leading-4 text-fg-muted">
+                            Next check <TimestampCell value={row.reschedule_at} now={now} />
+                          </div>
+                        ) : null}
                       </TableCell>
                       <TableCell>
                         <div className="flex min-w-0 flex-wrap items-center gap-1.5">

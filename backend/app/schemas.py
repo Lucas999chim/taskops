@@ -372,7 +372,13 @@ class NodeRunFilter(BaseModel):
     node: str | None = None
     operator: str | None = None
     status: Literal[
-        "queued", "running", "success", "failed", "cancelled", "skipped"
+        "queued",
+        "running",
+        "rescheduled",
+        "success",
+        "failed",
+        "cancelled",
+        "skipped",
     ] | None = None
     trigger: Literal["scheduled", "manual"] | None = None
     started_from: datetime | None = None

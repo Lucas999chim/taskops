@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Never
 
 from app.database import get_session_factory, immediate_transaction
@@ -129,6 +130,9 @@ def _execute(run_id: int) -> str:
         dag_pass = bool(dag.pass_output_to_downstream)
         dag_id = run.dag_id
         dry_run = bool(run.dry_run)
+        preview = bool(run.debug or run.try_node_id)
+        scheduled_for = run.scheduled_for
+        run_created_at = run.created_at
         owner = run.worker_id
         writable = [
             attempt
@@ -272,6 +276,9 @@ def _execute(run_id: int) -> str:
                                 parents=_direct_parents(definition, item.node_id),
                                 dry_run=dry_run,
                                 scope=scope,
+                                preview=preview,
+                                run_scheduled_for=scheduled_for,
+                                run_created_at=run_created_at,
                             )
                         finally:
                             gate.give_back(item.id)
@@ -520,6 +527,9 @@ def _run_node(
     parents: set[str],
     scope: TemplateScope,
     dry_run: bool = False,
+    preview: bool = False,
+    run_scheduled_for: datetime | None = None,
+    run_created_at: datetime | None = None,
 ) -> OperatorOutcome:
     log_path = attempt_log_file(dag_id, run_id, item.id)
     outgoing = _outgoing_labels(definition, item.node_id)
@@ -553,6 +563,10 @@ def _run_node(
         return refused(log_path, operator, exc.reason)
     append_log(log_path, f"operator {operator} node {item.node_id}", level="INFO")
     operator_id = operator if isinstance(operator, str) else ""
+    with get_session_factory()() as session:
+        attempt = session.get(Attempt, item.id)
+        sensor_state = dict(attempt.sensor_state or {}) if attempt is not None else {}
+        first_started_at = attempt.first_started_at if attempt is not None else None
     outcome = run_operator(
         AttemptCtx(
             operator=operator_id,
@@ -572,8 +586,28 @@ def _run_node(
             downstream=direct_downstream(definition, item.node_id),
             attempt=item.retry_index + 1,
             retry_index=item.retry_index,
+            sensor_state=sensor_state,
+            node_mode=False,
+            preview=preview,
+            first_started_at=first_started_at,
+            run_scheduled_for=run_scheduled_for,
+            run_created_at=run_created_at,
         )
     )
+    if outcome.status == "reschedule":
+        if preview:
+            append_log(
+                log_path,
+                "preview: reschedule requested; debug/try run does not wait",
+                level="INFO",
+            )
+            return OperatorOutcome("success", outcome.message)
+        append_log(
+            log_path,
+            "reschedule is not supported by the sequential executor",
+            level="ERROR",
+        )
+        return OperatorOutcome("failed", "reschedule is not supported", retryable=False)
     return _publish(
         run_id=run_id,
         attempt_id=item.id,
@@ -720,10 +754,18 @@ def _move(attempt_id: int, target: RunStatus) -> bool:
         attempt = session.get(Attempt, attempt_id)
         if attempt is None or attempt.read_only:
             return False
-        if as_status(attempt.status) is target:
+        if status_value(attempt.status) == status_value(target):
+            if (
+                target is RunStatus.RUNNING
+                and attempt.first_started_at is None
+            ):
+                attempt.first_started_at = datetime.now(timezone.utc)
+                session.commit()
             return True
         try:
-            set_attempt_status(session, attempt, target)
+            moved = set_attempt_status(session, attempt, target)
+            if target is RunStatus.RUNNING and moved.first_started_at is None:
+                moved.first_started_at = datetime.now(timezone.utc)
         except InvalidTransition:
             session.rollback()
             return False

@@ -229,8 +229,37 @@ def _migrate_schema(connection: Connection) -> None:
     _ensure_dag_folder(connection)
     _ensure_builtin_example_columns(connection)
     _ensure_node_level_concurrency(connection)
+    _ensure_attempt_reschedule(connection)
     _ensure_run_node_dep_trigger_rule(connection)
     _ensure_hot_table_indexes(connection)
+
+
+def _ensure_attempt_reschedule(connection: Connection) -> None:
+    """Add the Phase B1 reschedule columns and wake index.
+
+    The attempt status column is a plain VARCHAR (``native_enum=False``), so
+    adding the Python-only ``rescheduled`` value needs no PostgreSQL type
+    change and takes no table lock beyond the additive column statements.
+    """
+    attempts = _table_columns(connection, "attempts")
+    if attempts is None:
+        return
+    additions = (
+        ("first_started_at", "TIMESTAMPTZ"),
+        ("reschedule_at", "TIMESTAMPTZ"),
+        ("sensor_state", "JSON"),
+    )
+    for column, sql_type in additions:
+        if column not in attempts:
+            connection.execute(
+                text(f"ALTER TABLE attempts ADD COLUMN {column} {sql_type}")
+            )
+    connection.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_attempts_reschedule "
+            "ON attempts (status, reschedule_at)"
+        )
+    )
 
 
 def _ensure_hot_table_indexes(connection: Connection) -> None:

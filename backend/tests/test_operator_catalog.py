@@ -34,7 +34,10 @@ _EXPAND = {
     "sql_execute": ((("sql",), "sql"),),
     "sql_check": ((("sql",), "sql"),),
     "sql_branch": ((("sql",), "sql"),),
-    "timedelta": (),
+    "timedelta": (
+        (("target_time",), "plain"),
+        (("timezone",), "plain"),
+    ),
     "branch": (),
     "empty": (),
     "sql_export": (

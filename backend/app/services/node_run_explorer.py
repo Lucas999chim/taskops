@@ -36,14 +36,24 @@ _KIND_WHERE: dict[str, str] = {
     "dry": "r.dry_run = true",
 }
 
-_STATUSES = ("queued", "running", "success", "failed", "cancelled", "skipped")
-_NODE_STATUSES = frozenset({"queued", "running", "success", "failed", "cancelled"})
+_STATUSES = (
+    "queued",
+    "running",
+    "rescheduled",
+    "success",
+    "failed",
+    "cancelled",
+    "skipped",
+)
+_NODE_STATUSES = frozenset(
+    {"queued", "running", "rescheduled", "success", "failed", "cancelled"}
+)
 _TRIGGERS = ("scheduled", "manual")
 
 _CTE = """
 WITH ranked_attempt AS (
   SELECT a.id, a.run_id, a.node_id, a.attempt_number, a.retry_index,
-         a.status, a.created_at,
+         a.status, a.created_at, a.reschedule_at, a.sensor_state,
          row_number() OVER (
            PARTITION BY a.run_id, a.node_id
            ORDER BY a.read_only ASC, a.attempt_number DESC,
@@ -53,7 +63,8 @@ WITH ranked_attempt AS (
   WHERE a.node_id IS NOT NULL
 ),
 current_attempt AS (
-  SELECT id, run_id, node_id, attempt_number, retry_index, status, created_at
+  SELECT id, run_id, node_id, attempt_number, retry_index, status, created_at,
+         reschedule_at, sensor_state
   FROM ranked_attempt
   WHERE rn = 1
 )
@@ -86,7 +97,9 @@ SELECT a.id AS attempt_id,
        a.attempt_number,
        a.retry_index,
        a.status,
-       a.created_at
+       a.created_at,
+       a.reschedule_at,
+       a.sensor_state
 FROM current_attempt a
 JOIN runs r ON r.id = a.run_id
 JOIN dags d ON d.id = r.dag_id
@@ -294,11 +307,20 @@ def _payload(row) -> dict:
         "attempt_no": int(row["attempt_number"] or 0),
         "retry_index": int(row["retry_index"] or 0),
         "status": status,
+        "reschedule_at": _iso(row["reschedule_at"]) if status == "rescheduled" else None,
+        "reschedule_summary": _reschedule_summary(row["sensor_state"]),
         "started_at": started_at,
         "finished_at": finished_at,
         "duration_ms": _duration_ms(started_at, finished_at),
         "error_summary": error_summary,
     }
+
+
+def _reschedule_summary(state: object) -> str | None:
+    if not isinstance(state, dict):
+        return None
+    summary = state.get("__summary__")
+    return summary if isinstance(summary, str) and summary else None
 
 
 def _run_kind(row) -> str:

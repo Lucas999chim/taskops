@@ -204,7 +204,9 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
           {statusLabel && tone ? (
             <div className={`operator-node__status is-run-${tone}`}>
               <span>{statusLabel}</span>
-              {data.status === "running" && !data.control ? <Spin size="small" /> : null}
+              {(data.status === "running" || data.status === "rescheduled") && !data.control ? (
+                <Spin size="small" />
+              ) : null}
               {duration ? <span className="operator-node__duration">{duration}</span> : null}
             </div>
           ) : null}
@@ -277,6 +279,7 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
 type SnapshotTone =
   | "queued"
   | "running"
+  | "rescheduled"
   | "success"
   | "failed"
   | "cancelled"
@@ -289,6 +292,8 @@ function snapshotTone(status: string | null): SnapshotTone | null {
       return "queued";
     case "running":
       return "running";
+    case "rescheduled":
+      return "rescheduled";
     case "success":
       return "success";
     case "failed":
@@ -309,6 +314,8 @@ function snapshotStatusLabel(status: string | null): string | null {
       return "Queued";
     case "running":
       return "Running";
+    case "rescheduled":
+      return "Rescheduled";
     case "success":
       return "Succeeded";
     case "failed":

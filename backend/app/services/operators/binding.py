@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -84,6 +85,15 @@ class AttemptCtx:
     # retry. ``attempt_number`` stays the Clear generation (unchanged here).
     attempt: int = 1
     retry_index: int = 0
+    # Reschedule support. ``sensor_state`` is the state a previous wake stored;
+    # ``node_mode`` operators poke once and return reschedule. ``preview`` is a
+    # debug/try run: one poke is allowed and a reschedule ends with a hint.
+    sensor_state: dict = field(default_factory=dict)
+    node_mode: bool = False
+    preview: bool = False
+    first_started_at: datetime | None = None
+    run_scheduled_for: datetime | None = None
+    run_created_at: datetime | None = None
 
 
 @dataclass(frozen=True)

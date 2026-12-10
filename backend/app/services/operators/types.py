@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Literal
 
-OperatorStatus = Literal["success", "failed", "cancelled"]
+OperatorStatus = Literal["success", "failed", "cancelled", "reschedule"]
 
 
 @dataclass(frozen=True)
@@ -21,3 +22,11 @@ class OperatorOutcome:
     # the failure is transient. Deterministic validation, template, timeout,
     # cancel, and refused-operator outcomes set this false.
     retryable: bool = True
+    # Reschedule outcome. ``wake_at`` is an aware datetime. ``sensor_state``
+    # is operator-owned state that survives the wake; the engine bounds it.
+    wake_at: datetime | None = None
+    sensor_state: dict = field(default_factory=dict)
+    # One short human line for the attempt log, shown only when it changes.
+    summary: str | None = None
+    # Timeout handling for a rescheduled operator: true lands on cancelled.
+    soft_fail: bool = False

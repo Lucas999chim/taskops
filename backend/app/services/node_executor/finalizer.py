@@ -5,18 +5,18 @@ from __future__ import annotations
 import logging
 from datetime import timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_session_factory, immediate_transaction
 from app.errors import InvalidTransition, RunNotFound
-from app.models.attempt import Attempt
+from app.models.attempt import Attempt, AttemptStatus
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.audit_log import EXECUTE, append_audit
 from app.services.graph import reachable_node_ids
-from app.services.lifecycle import as_status, utcnow
+from app.services.lifecycle import as_attempt_status, as_status, utcnow
 from app.services.node_runs import ready_attempt_ids
 from app.services.run_files import remove_run_directory
 
@@ -40,7 +40,7 @@ def recover_stale_nodes(actor: str = "worker") -> list[int]:
         rows = session.scalars(
             select(Attempt)
             .where(
-                Attempt.status == RunStatus.RUNNING,
+                Attempt.status == AttemptStatus.RUNNING,
                 Attempt.read_only.is_(False),
                 Attempt.node_id.is_not(None),
                 # Only node-mode claims carry a lease. A legacy sequential
@@ -59,9 +59,9 @@ def recover_stale_nodes(actor: str = "worker") -> list[int]:
             if as_status(run.status) is RunStatus.RUNNING:
                 released = session.execute(
                     update(Attempt)
-                    .where(Attempt.id == attempt.id, Attempt.status == RunStatus.RUNNING)
+                    .where(Attempt.id == attempt.id, Attempt.status == AttemptStatus.RUNNING)
                     .values(
-                        status=RunStatus.FAILED,
+                        status=AttemptStatus.FAILED,
                         failure_cause="stale_lease",
                         lease_owner=None,
                         lease_expires_at=None,
@@ -74,9 +74,9 @@ def recover_stale_nodes(actor: str = "worker") -> list[int]:
             elif as_status(run.status) is RunStatus.CANCELLED:
                 released = session.execute(
                     update(Attempt)
-                    .where(Attempt.id == attempt.id, Attempt.status == RunStatus.RUNNING)
+                    .where(Attempt.id == attempt.id, Attempt.status == AttemptStatus.RUNNING)
                     .values(
-                        status=RunStatus.CANCELLED,
+                        status=AttemptStatus.CANCELLED,
                         failure_cause="cancelled",
                         lease_owner=None,
                         lease_expires_at=None,
@@ -88,9 +88,9 @@ def recover_stale_nodes(actor: str = "worker") -> list[int]:
             else:
                 released = session.execute(
                     update(Attempt)
-                    .where(Attempt.id == attempt.id, Attempt.status == RunStatus.RUNNING)
+                    .where(Attempt.id == attempt.id, Attempt.status == AttemptStatus.RUNNING)
                     .values(
-                        status=RunStatus.FAILED,
+                        status=AttemptStatus.FAILED,
                         failure_cause="stale_lease",
                         lease_owner=None,
                         lease_expires_at=None,
@@ -169,9 +169,21 @@ def finalize_run_if_done(run_id: int) -> str | None:
                 Attempt.run_id == run.id,
                 Attempt.read_only.is_(False),
                 Attempt.node_id.is_not(None),
-                Attempt.status == RunStatus.QUEUED,
+                Attempt.status == AttemptStatus.QUEUED,
             )
-            .values(status=RunStatus.CANCELLED)
+            .values(status=AttemptStatus.CANCELLED)
+        )
+        # A safety net only: _decide keeps a RUNNING run alive while any
+        # rescheduled attempt is still waiting, so this normally matches none.
+        session.execute(
+            update(Attempt)
+            .where(
+                Attempt.run_id == run.id,
+                Attempt.read_only.is_(False),
+                Attempt.node_id.is_not(None),
+                Attempt.status == AttemptStatus.RESCHEDULED,
+            )
+            .values(status=AttemptStatus(target.value), reschedule_at=None)
         )
         if target is RunStatus.FAILED:
             # Fail-fast: stop siblings that are still executing. The slot owns
@@ -182,7 +194,7 @@ def finalize_run_if_done(run_id: int) -> str | None:
                     Attempt.run_id == run.id,
                     Attempt.read_only.is_(False),
                     Attempt.node_id.is_not(None),
-                    Attempt.status == RunStatus.RUNNING,
+                    Attempt.status == AttemptStatus.RUNNING,
                 )
                 .values(cancel_requested_at=utcnow())
             )
@@ -204,9 +216,9 @@ def finalize_run_if_done(run_id: int) -> str | None:
                 Attempt.run_id == run.id,
                 Attempt.read_only.is_(False),
                 Attempt.node_id.is_(None),
-                Attempt.status.in_((RunStatus.QUEUED, RunStatus.RUNNING)),
+                Attempt.status.in_((AttemptStatus.QUEUED, AttemptStatus.RUNNING)),
             )
-            .values(status=target)
+            .values(status=AttemptStatus(target.value))
         )
         append_audit(
             session,
@@ -237,9 +249,13 @@ def _decide(
         return RunStatus.FAILED, {"cause": "malformed_definition"}
     if not considered:
         return None, {}
-    statuses = {as_status(attempt.status) for attempt in considered}
+    statuses = {as_attempt_status(attempt.status) for attempt in considered}
     failed = next(
-        (attempt for attempt in considered if as_status(attempt.status) is RunStatus.FAILED),
+        (
+            attempt
+            for attempt in considered
+            if as_attempt_status(attempt.status) is AttemptStatus.FAILED
+        ),
         None,
     )
     stalled = facade("_stalled")(session, run)
@@ -250,9 +266,11 @@ def _decide(
         # going while any other branch is still live (an ``all_done`` tail
         # included) and fails once nothing executable is left. The first
         # failure supplies the terminal cause.
-        if RunStatus.RUNNING in statuses:
+        if AttemptStatus.RESCHEDULED in statuses:
             return None, {}
-        if RunStatus.QUEUED in statuses:
+        if AttemptStatus.RUNNING in statuses:
+            return None, {}
+        if AttemptStatus.QUEUED in statuses:
             if ready_attempt_ids(session, run_id=run.id):
                 return None, {}
             if stalled:
@@ -262,11 +280,16 @@ def _decide(
             "cause": failed.failure_cause or "operator_failed",
             "node_id": failed.node_id,
         }
-    if all(as_status(attempt.status) is RunStatus.SUCCESS for attempt in considered):
+    if all(
+        as_attempt_status(attempt.status) is AttemptStatus.SUCCESS
+        for attempt in considered
+    ):
         return RunStatus.SUCCESS, {}
-    if RunStatus.RUNNING in statuses:
+    if AttemptStatus.RESCHEDULED in statuses:
         return None, {}
-    if RunStatus.QUEUED in statuses:
+    if AttemptStatus.RUNNING in statuses:
+        return None, {}
+    if AttemptStatus.QUEUED in statuses:
         if ready_attempt_ids(session, run_id=run.id):
             return None, {}
         if stalled:
@@ -280,6 +303,19 @@ def _decide(
 def _stalled(session: Session, run: Run) -> bool:
     ready = ready_attempt_ids(session, run_id=run.id)
     if ready:
+        return False
+    # Stall guard exemption: a run that is deliberately waiting for a future
+    # reschedule is not stuck, however long the wait is.
+    waiting = session.scalar(
+        select(func.count())
+        .select_from(Attempt)
+        .where(
+            Attempt.run_id == run.id,
+            Attempt.read_only.is_(False),
+            Attempt.status == AttemptStatus.RESCHEDULED,
+        )
+    )
+    if waiting:
         return False
     stall = get_settings().node_run_stall_seconds
     last = facade("_naive")(run.last_progress_at)
@@ -345,9 +381,9 @@ def _cleanup_terminal_node_runs(limit: int = 50) -> None:
                     Attempt.run_id == run_id,
                     Attempt.read_only.is_(False),
                     Attempt.node_id.is_(None),
-                    Attempt.status.in_((RunStatus.QUEUED, RunStatus.RUNNING)),
+                    Attempt.status.in_((AttemptStatus.QUEUED, AttemptStatus.RUNNING)),
                 )
-                .values(status=status)
+                .values(status=AttemptStatus(status.value))
             )
             session.commit()
         remove_run_directory(dag_id, run_id)
@@ -380,9 +416,9 @@ def cancel_node_mode_run(session: Session, run: Run) -> Run:
             Attempt.run_id == run.id,
             Attempt.read_only.is_(False),
             Attempt.node_id.is_(None),
-            Attempt.status.in_((RunStatus.QUEUED, RunStatus.RUNNING)),
+            Attempt.status.in_((AttemptStatus.QUEUED, AttemptStatus.RUNNING, AttemptStatus.RESCHEDULED)),
         )
-        .values(status=RunStatus.CANCELLED)
+        .values(status=AttemptStatus.CANCELLED)
     )
     session.execute(
         update(Attempt)
@@ -390,9 +426,9 @@ def cancel_node_mode_run(session: Session, run: Run) -> Run:
             Attempt.run_id == run.id,
             Attempt.read_only.is_(False),
             Attempt.node_id.is_not(None),
-            Attempt.status == RunStatus.QUEUED,
+            Attempt.status.in_((AttemptStatus.QUEUED, AttemptStatus.RESCHEDULED)),
         )
-        .values(status=RunStatus.CANCELLED)
+        .values(status=AttemptStatus.CANCELLED)
     )
     session.execute(
         update(Attempt)
@@ -400,7 +436,7 @@ def cancel_node_mode_run(session: Session, run: Run) -> Run:
             Attempt.run_id == run.id,
             Attempt.read_only.is_(False),
             Attempt.node_id.is_not(None),
-            Attempt.status == RunStatus.RUNNING,
+            Attempt.status == AttemptStatus.RUNNING,
         )
         .values(cancel_requested_at=facade("_aware_now")())
     )

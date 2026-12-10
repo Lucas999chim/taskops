@@ -15,14 +15,14 @@ from sqlalchemy import select
 
 from app.config import BACKEND_ROOT, get_settings
 from app.database import get_session_factory
-from app.models.attempt import Attempt
+from app.models.attempt import Attempt, AttemptStatus
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.connection_gate import GATE_POLL_SECONDS, Busy, RunGate, targets_for
 from app.services.graph import node_map
 from app.services.heartbeat import current_worker_id
-from app.services.lifecycle import as_status
+from app.services.lifecycle import as_attempt_status, as_status
 from app.services.logs import append_log, attempt_log_file
 from app.services.operators.log_text import (
     cancelled_message,
@@ -30,6 +30,13 @@ from app.services.operators.log_text import (
     failed_message,
 )
 from app.services.operators.process_group import Budget, rlimit_preexec
+from app.services.reschedule import (
+    SensorStateTooLarge,
+    parse_wake_at,
+    park_running_attempt,
+    remaining_timeout,
+    timeout_target,
+)
 from app.services.timeouts import effective_timeout
 
 from ._lookup import facade
@@ -71,12 +78,31 @@ def _execute_claimed_node(attempt_id: int, worker_id: str | None = None) -> str:
     # seat at the same time. Passing attempt_id keeps sweep/close scoped to this
     # node and never deletes a sibling's held seat.
     targets = targets_for(context.node, dry_run=False)
-    timeout = effective_timeout(
+    config = (
         context.node.get("config") if isinstance(context.node.get("config"), dict) else {}
     )
-    # The deadline starts at claim, so time spent waiting for a connection seat
-    # counts against an opted-in timeout (ADR §2.6).
-    deadline = None if timeout is None else time.monotonic() + timeout
+    timeout = effective_timeout(config)
+    # The deadline counts from the attempt's first start, never from this wake.
+    remaining = remaining_timeout(context.first_started_at, timeout)
+    if timeout is not None and remaining is not None and remaining <= 0:
+        append_log(
+            context.log_path,
+            failed_message("node", "timeout; deadline reached before wake"),
+            level="ERROR",
+        )
+        target = timeout_target(config, context.sensor_state)
+        facade("_terminal_attempt")(
+            attempt_id,
+            identity,
+            RunStatus.FAILED if target is AttemptStatus.FAILED else RunStatus.CANCELLED,
+            "timeout",
+        )
+        facade("_touch_run_progress")(context.run_id)
+        facade("_finalize_quietly")(context.run_id)
+        return "cancelled" if target is AttemptStatus.CANCELLED else "failed"
+    deadline = (
+        None if remaining is None else time.monotonic() + remaining
+    )
     if targets:
         gate = RunGate(context.run_id, identity, attempt_id=attempt_id)
         noted = False
@@ -93,16 +119,26 @@ def _execute_claimed_node(attempt_id: int, worker_id: str | None = None) -> str:
                     level="INFO",
                 )
             if deadline is not None and time.monotonic() >= deadline:
+                target = timeout_target(config, context.sensor_state)
                 append_log(
                     context.log_path,
-                    failed_message("node", "timeout; process group killed"),
-                    level="ERROR",
+                    failed_message("node", "timeout; process group killed")
+                    if target is AttemptStatus.FAILED
+                    else "node cancelled: soft_fail timeout",
+                    level="ERROR" if target is AttemptStatus.FAILED else "WARN",
                 )
-                facade("_terminal_attempt")(attempt_id, identity, RunStatus.FAILED, "timeout")
+                facade("_terminal_attempt")(
+                    attempt_id,
+                    identity,
+                    RunStatus.FAILED
+                    if target is AttemptStatus.FAILED
+                    else RunStatus.CANCELLED,
+                    "timeout",
+                )
                 gate.give_back(attempt_id)
                 facade("_touch_run_progress")(context.run_id)
                 facade("_finalize_quietly")(context.run_id)
-                return "failed"
+                return "failed" if target is AttemptStatus.FAILED else "cancelled"
             watch = facade("_watch_attempt")(context.run_id, attempt_id, identity)
             if watch is None:
                 gate.give_back(attempt_id)
@@ -126,7 +162,7 @@ def _execute_claimed_node(attempt_id: int, worker_id: str | None = None) -> str:
             attempt_id,
             identity,
             context,
-            timeout=timeout,
+            timeout=remaining,
             deadline=deadline,
         )
     finally:
@@ -172,6 +208,8 @@ class _ExecutionContext:
         "definition",
         "dag_pass",
         "log_path",
+        "first_started_at",
+        "sensor_state",
     )
 
     def __init__(
@@ -184,6 +222,8 @@ class _ExecutionContext:
         definition: object,
         dag_pass: bool,
         log_path: Path,
+        first_started_at=None,
+        sensor_state=None,
     ) -> None:
         self.run_id = run_id
         self.dag_id = dag_id
@@ -192,6 +232,8 @@ class _ExecutionContext:
         self.definition = definition
         self.dag_pass = dag_pass
         self.log_path = log_path
+        self.first_started_at = first_started_at
+        self.sensor_state = sensor_state or {}
 
 
 def _load_execution_context(attempt_id: int, identity: str) -> _ExecutionContext | str | None:
@@ -201,7 +243,7 @@ def _load_execution_context(attempt_id: int, identity: str) -> _ExecutionContext
             attempt is None
             or attempt.read_only
             or attempt.node_id is None
-            or as_status(attempt.status) is not RunStatus.RUNNING
+            or as_attempt_status(attempt.status) is not AttemptStatus.RUNNING
             or attempt.lease_owner != identity
         ):
             return None
@@ -223,6 +265,8 @@ def _load_execution_context(attempt_id: int, identity: str) -> _ExecutionContext
             definition=version.definition,
             dag_pass=bool(dag.pass_output_to_downstream),
             log_path=attempt_log_file(run.dag_id, run.id, attempt.id),
+            first_started_at=attempt.first_started_at,
+            sensor_state=dict(attempt.sensor_state or {}),
         )
 
 
@@ -271,11 +315,24 @@ def _execute_in_child(
                     settings.timeout_kill_grace_seconds,
                     process=process,
                 )
-                override = (RunStatus.FAILED, "timeout")
+                target = timeout_target(
+                    context.node.get("config")
+                    if isinstance(context.node.get("config"), dict)
+                    else {},
+                    context.sensor_state,
+                )
+                override = (
+                    RunStatus.FAILED
+                    if target is AttemptStatus.FAILED
+                    else RunStatus.CANCELLED,
+                    "timeout",
+                )
                 append_log(
                     context.log_path,
-                    failed_message("node", "timeout; process group killed"),
-                    level="ERROR",
+                    failed_message("node", "timeout; process group killed")
+                    if target is AttemptStatus.FAILED
+                    else "node cancelled: soft_fail timeout",
+                    level="ERROR" if target is AttemptStatus.FAILED else "WARN",
                 )
                 break
             watch = facade("_watch_attempt")(context.run_id, attempt_id, identity)
@@ -325,6 +382,42 @@ def _execute_in_child(
         append_log(context.log_path, "node runner returned no result", level="ERROR")
         return facade("_apply_failure")(attempt_id, identity, "operator_failed")
     status = payload.get("status")
+    if status == "reschedule":
+        wake_at = parse_wake_at(payload.get("wake_at"))
+        sensor_state = payload.get("sensor_state")
+        summary = payload.get("summary")
+        if wake_at is None or not isinstance(sensor_state, dict):
+            append_log(
+                context.log_path,
+                "reschedule result is missing wake_at or sensor_state",
+                level="ERROR",
+            )
+            return facade("_apply_failure")(
+                attempt_id, identity, "operator_failed", retryable=False
+            )
+        try:
+            parked = park_running_attempt(
+                attempt_id=attempt_id,
+                identity=identity,
+                wake_at=wake_at,
+                operator_state=sensor_state,
+                summary=summary if isinstance(summary, str) else "",
+                log_path=context.log_path,
+                soft_fail=payload.get("soft_fail") is True,
+            )
+        except SensorStateTooLarge as exc:
+            append_log(context.log_path, str(exc), level="ERROR")
+            return facade("_apply_failure")(
+                attempt_id, identity, "sensor_state_limit", retryable=False
+            )
+        if parked == "parked":
+            return "rescheduled"
+        if parked == "cancelled":
+            facade("_terminal_attempt")(
+                attempt_id, identity, RunStatus.CANCELLED, "cancelled"
+            )
+            return "cancelled"
+        return "lost_lease"
     if status == "success":
         # A finished node may still settle success when a user cancel arrived
         # while its result was being published. A fail-fast (the run is already

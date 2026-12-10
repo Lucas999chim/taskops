@@ -21,7 +21,7 @@ function param(overrides: Partial<OperatorParam>): OperatorParam {
 describe("freshNode", () => {
   it("keeps the full built-in default config and label", () => {
     expect(freshNode("timedelta", 2).data.config).toEqual({ seconds: 1 });
-    expect(freshNode("timedelta", 2).data.displayName).toBe("Timedelta");
+    expect(freshNode("timedelta", 2).data.displayName).toBe("Wait");
     expect(freshNode("bash", 3).data.config).toMatchObject({ command: "" });
   });
 

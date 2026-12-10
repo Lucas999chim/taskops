@@ -24,6 +24,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 
 from app.config import get_settings
 from app.services.heartbeat import current_worker_id
+from app.services.reschedule import expire_due_timeouts, wake_due_reschedules
 
 from ._lookup import facade
 from .activation import _activation_run_cap, _fail_direct, activate_queued_node_run
@@ -161,6 +162,8 @@ __all__ = [
     "_ACTIVE_LOCK",
     "_CONTROL",
     "_TERMINAL",
+    "wake_due_reschedules",
+    "expire_due_timeouts",
     # tick
     "node_tick",
 ]
@@ -199,6 +202,12 @@ def node_tick(worker_id: str | None = None) -> int | None:
     last: int | None = started
     attempted: set[int] = set()
     pending: set[Future[str]] = set()
+    # A parked attempt can become due while sibling slots are still running.
+    try:
+        facade("expire_due_timeouts")()
+    except Exception:
+        logger.exception("reschedule timeout sweep failed")
+    facade("wake_due_reschedules")()
     with ThreadPoolExecutor(
         max_workers=slots,
         thread_name_prefix="node-slot",
@@ -216,7 +225,10 @@ def node_tick(worker_id: str | None = None) -> int | None:
                 pending.add(executor.submit(execute_claimed_node, attempt_id, identity))
             if not pending:
                 break
-            done, pending = wait(pending, return_when=FIRST_COMPLETED)
+            # A short wait lets a due Wait wake while long nodes still hold
+            # every slot; the normal case has no extra database work.
+            done, pending = wait(pending, timeout=1.0, return_when=FIRST_COMPLETED)
+            facade("wake_due_reschedules")()
             for future in done:
                 try:
                     future.result()

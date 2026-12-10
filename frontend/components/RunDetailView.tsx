@@ -86,6 +86,9 @@ type AttemptRow = {
   selected_edge?: string | null;
   failure_cause?: string | null;
   lease_expires_at?: string | null;
+  first_started_at?: string | null;
+  reschedule_at?: string | null;
+  reschedule_summary?: string | null;
 };
 
 type RunBody = {
@@ -283,7 +286,8 @@ export function RunDetailView({
         setLogError(null);
         setLogLoading(false);
         const row = attemptsRef.current.find((item) => item.id === attemptId);
-        const live = row === undefined || row.status === "queued" || row.status === "running";
+        const live =
+          row === undefined || row.status === "queued" || row.status === "running" || row.status === "rescheduled";
         if (stopped) return;
         if (!chunk.eof && advanced && chunk.content.length > 0) {
           timer = window.setTimeout(() => void pull(), 0);
@@ -407,6 +411,11 @@ export function RunDetailView({
   const taskLabel = run?.dag_name?.trim() ? run.dag_name : "";
   const taskHref = run ? `/tasks/${run.dag_id}?tab=runs` : "/tasks";
   const attempts = run?.attempts ?? [];
+  const rescheduled = attempts.filter((row) => row.status === "rescheduled");
+  const nextReschedule = rescheduled
+    .map((row) => row.reschedule_at)
+    .filter((value): value is string => typeof value === "string" && value !== "")
+    .sort()[0];
   const selectedAttempt = selectedNodeId
     ? attemptForNode(attempts, selectedNodeId)
     : null;
@@ -597,6 +606,13 @@ export function RunDetailView({
               {run.node_mode && inProgress && !stopping ? (
                 <Tag color="blue">
                   {`Running ${runningNodes} / ${run.node_max_parallel ?? 0}`}
+                </Tag>
+              ) : null}
+              {rescheduled.length > 0 ? (
+                <Tag color="purple">
+                  {`Rescheduled ${rescheduled.length}${
+                    nextReschedule ? ` · next ${formatInMacau(nextReschedule)}` : ""
+                  }`}
                 </Tag>
               ) : null}
               {stopping ? (

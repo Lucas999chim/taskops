@@ -50,13 +50,15 @@ export type OperatorName = (typeof OPERATORS)[number];
 
 export type NodeOperator = OperatorName | typeof START_OPERATOR;
 
+export type WaitMode = "duration" | "relative_schedule" | "target_time";
+
 export type OperatorConfig = {
   /** Custom plugin parameters, keyed by the manifest param name. */
   [key: string]: unknown;
   command?: string;
   code?: string;
-  /** Python and Python Branch: inline code or a mounted Script file. */
-  mode?: PythonMode | SqlBranchMode;
+  /** Python/SQL branch selection, or the Wait mode. */
+  mode?: PythonMode | SqlBranchMode | WaitMode;
   /** SQL check: first-row truthiness or row existence. */
   check_mode?: SqlCheckMode;
   /** SQL execute: optional result value published as XCom. */
@@ -72,6 +74,12 @@ export type OperatorConfig = {
   data_source?: string;
   host?: string;
   seconds?: number;
+  /** Wait: seconds after run.scheduled_for (or created_at for a manual run). */
+  offset_seconds?: number;
+  /** Wait: ISO-8601 datetime or a template string. */
+  target_time?: string;
+  /** Wait: IANA zone for a target_time without an offset. */
+  timezone?: string;
   timeout_seconds?: number;
   /** Automatic retries after a transient failure, 0-5. */
   max_retries?: number;
@@ -97,6 +105,9 @@ export type OperatorConfig = {
   local_path?: string;
   remote_path?: string;
   match_pattern?: string;
+  poke_interval_seconds?: number;
+  soft_fail?: boolean;
+  require_stable?: boolean;
   smtp_connection?: string;
   to?: string;
   cc?: string;
@@ -156,7 +167,7 @@ export function operatorLabel(operator: string): string {
     case "sql_branch":
       return "SQL branch";
     case "timedelta":
-      return "Timedelta";
+      return "Wait";
     case "branch":
       return "Branch";
     case "empty":
@@ -466,8 +477,36 @@ function configError(node: DagNode): string | null {
     }
   }
   if (node.operator === "timedelta") {
-    if (typeof config.seconds !== "number" || !Number.isFinite(config.seconds) || config.seconds < 0) {
-      return "timedelta seconds must be a number greater than or equal to 0";
+    const mode = config.mode ?? "duration";
+    if (mode === "duration") {
+      if (
+        typeof config.seconds !== "number" ||
+        !Number.isFinite(config.seconds) ||
+        config.seconds < 0
+      ) {
+        return "timedelta seconds must be a number greater than or equal to 0";
+      }
+    } else if (mode === "relative_schedule") {
+      if (
+        typeof config.offset_seconds !== "number" ||
+        !Number.isFinite(config.offset_seconds) ||
+        config.offset_seconds < 0
+      ) {
+        return "timedelta offset_seconds must be a number greater than or equal to 0";
+      }
+    } else if (mode === "target_time") {
+      if (!config.target_time?.trim()) return "timedelta target_time is required";
+      if (!config.target_time.includes("{{")) {
+        const parsed = new Date(config.target_time);
+        if (Number.isNaN(parsed.getTime())) {
+          return "timedelta target_time must be an ISO-8601 datetime";
+        }
+      }
+      if (config.timezone !== undefined && !config.timezone.trim()) {
+        return "timedelta timezone must not be empty";
+      }
+    } else {
+      return "timedelta mode must be duration, relative_schedule, or target_time";
     }
   }
   if (node.operator === "sql_export") {
@@ -506,6 +545,20 @@ function configError(node: DagNode): string | null {
     if (!config.match_pattern?.trim()) return "sftp_sensor requires match_pattern";
     if (config.match_pattern.includes("/") || config.match_pattern.includes("\\")) {
       return "sftp_sensor match_pattern is invalid";
+    }
+    if (
+      config.poke_interval_seconds !== undefined &&
+      (typeof config.poke_interval_seconds !== "number" ||
+        !Number.isFinite(config.poke_interval_seconds) ||
+        config.poke_interval_seconds < 5)
+    ) {
+      return "sftp_sensor poke_interval_seconds must be at least 5";
+    }
+    if (config.soft_fail !== undefined && typeof config.soft_fail !== "boolean") {
+      return "sftp_sensor soft_fail must be true or false";
+    }
+    if (config.require_stable !== undefined && typeof config.require_stable !== "boolean") {
+      return "sftp_sensor require_stable must be true or false";
     }
   }
   if (node.operator === "branch") {
@@ -786,7 +839,22 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
   if (operator === "empty") {
     return next;
   }
-  if (operator === "timedelta") next.seconds = config.seconds ?? 0;
+  if (operator === "timedelta") {
+    const mode: WaitMode =
+      config.mode === "relative_schedule" || config.mode === "target_time"
+        ? config.mode
+        : "duration";
+    if (mode === "duration") {
+      next.seconds = config.seconds ?? 0;
+    } else if (mode === "relative_schedule") {
+      next.mode = mode;
+      next.offset_seconds = config.offset_seconds ?? 0;
+    } else {
+      next.mode = mode;
+      next.target_time = config.target_time ?? "";
+      next.timezone = config.timezone?.trim() || "UTC";
+    }
+  }
   if (operator === "sql_export") {
     next.data_source = config.data_source ?? "";
     next.format = config.format === "xlsx" ? "xlsx" : "csv";
@@ -819,6 +887,11 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
     next.host = config.host ?? "";
     next.remote_path = config.remote_path ?? "";
     next.match_pattern = config.match_pattern ?? "";
+    if (config.poke_interval_seconds !== undefined) {
+      next.poke_interval_seconds = config.poke_interval_seconds;
+    }
+    if (config.soft_fail === true) next.soft_fail = true;
+    if (config.require_stable === false) next.require_stable = false;
   }
   if (operator === "send_email") {
     next.smtp_connection = config.smtp_connection ?? "";

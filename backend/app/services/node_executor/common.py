@@ -16,7 +16,7 @@ from app.models.dag_version import DagVersion
 from app.models.run import Run
 from app.services.graph import (
     BRANCH_OPERATOR,
-    CONTROL_OPERATORS,
+    INLINE_OPERATORS,
     SQL_BRANCH_OPERATOR,
     is_branch_operator,
     operator_map,
@@ -27,7 +27,7 @@ from ._lookup import facade
 
 logger = logging.getLogger("task_orchestrator.worker")
 
-_CONTROL = CONTROL_OPERATORS
+_CONTROL = INLINE_OPERATORS
 
 # Attempts this process is currently monitoring. A resumed/owned attempt is
 # skipped while its slot is still active, so a flag flip cannot double-run it.

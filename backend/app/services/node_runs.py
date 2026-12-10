@@ -18,7 +18,7 @@ from sqlalchemy import bindparam, select, text
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
+from app.models.attempt import LOG_PATH_TEMPLATE, Attempt, AttemptStatus
 from app.models.run import Run, RunStatus
 from app.models.run_node_dep import RunNodeDep
 from app.services.cascade import TraversalError, plan_clear_nodes
@@ -59,7 +59,7 @@ candidate AS (
            AS failed_count,
          count(d.id) FILTER (
            WHERE p.id IS NOT NULL
-             AND p.status IN ('queued', 'running', 'pending')
+             AND p.status IN ('queued', 'running', 'pending', 'rescheduled')
          ) AS open_count,
          count(d.id) FILTER (
            WHERE p.id IS NOT NULL
@@ -198,7 +198,7 @@ def materialize_run_nodes(
             node_id=node_id,
             attempt_number=1,
             retry_index=0,
-            status=RunStatus.QUEUED,
+            status=AttemptStatus.QUEUED,
             read_only=False,
             created_at=utcnow(),
         )
@@ -305,7 +305,8 @@ def run_node_progress_counts(
                count(*) AS nodes_total,
                count(*) FILTER (WHERE status = 'success') AS nodes_succeeded,
                count(*) FILTER (WHERE status = 'failed') AS nodes_failed,
-               count(*) FILTER (WHERE status = 'running') AS nodes_running
+               count(*) FILTER (WHERE status = 'running') AS nodes_running,
+               count(*) FILTER (WHERE status = 'rescheduled') AS nodes_rescheduled
         FROM current_attempt
         WHERE rn = 1
         GROUP BY run_id
@@ -318,6 +319,7 @@ def run_node_progress_counts(
             "nodes_succeeded": int(row["nodes_succeeded"]),
             "nodes_failed": int(row["nodes_failed"]),
             "nodes_running": int(row["nodes_running"]),
+            "nodes_rescheduled": int(row["nodes_rescheduled"]),
         }
         for row in rows
     }
@@ -336,12 +338,15 @@ def run_node_counts(
     operators = operator_map(definition)
     current = current_attempts_for_run(session, run.id)
     running = 0
+    rescheduled = 0
     control = 0
     for node_id, attempt in current.items():
         if operators.get(node_id) in CONTROL_OPERATORS:
             control += 1
-        elif attempt.status == RunStatus.RUNNING:
+        elif attempt.status == AttemptStatus.RUNNING:
             running += 1
+        elif attempt.status == AttemptStatus.RESCHEDULED:
+            rescheduled += 1
     node_by_attempt_id = {attempt.id: node_id for node_id, attempt in current.items()}
     ready = sum(
         1
@@ -350,6 +355,7 @@ def run_node_counts(
     )
     return {
         "running_nodes": running,
+        "rescheduled_nodes": rescheduled,
         "ready_nodes": ready,
         "control_nodes": control,
     }

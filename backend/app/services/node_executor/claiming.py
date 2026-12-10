@@ -9,13 +9,13 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_session_factory, immediate_transaction
-from app.models.attempt import Attempt
+from app.models.attempt import Attempt, AttemptStatus
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.models.runtime_counter import RUNTIME_COUNTER_ID, RuntimeCounter
 from app.services.graph import operator_map, reachable_node_ids
 from app.services.heartbeat import current_worker_id
-from app.services.lifecycle import as_status
+from app.services.lifecycle import as_attempt_status, as_status
 from app.services.node_runs import ready_attempt_ids
 
 from ._lookup import facade
@@ -71,7 +71,7 @@ def claim_next_ready_executable_node(worker_id: str | None = None) -> int | None
             attempt is None
             or attempt.read_only
             or attempt.node_id is None
-            or as_status(attempt.status) is not RunStatus.QUEUED
+            or as_attempt_status(attempt.status) is not AttemptStatus.QUEUED
         ):
             tx.commit()
             return None
@@ -112,7 +112,9 @@ def claim_next_ready_executable_node(worker_id: str | None = None) -> int | None
                 Attempt.status == RunStatus.QUEUED,
             )
             .values(
-                status=RunStatus.RUNNING,
+                status=AttemptStatus.RUNNING,
+                # A wake never restarts the deadline.
+                first_started_at=func.coalesce(Attempt.first_started_at, now),
                 lease_owner=identity,
                 lease_expires_at=now + timedelta(seconds=ttl),
                 heartbeat_at=now,

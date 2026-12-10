@@ -51,7 +51,15 @@ export const RUN_STATUS_OPTIONS = [
   { label: "Cancelled", value: "cancelled" },
 ];
 
-export const NODE_STATUS_OPTIONS = [...RUN_STATUS_OPTIONS];
+export const NODE_STATUS_OPTIONS = [
+  { label: "All statuses", value: "" },
+  { label: "Queued", value: "queued" },
+  { label: "Running", value: "running" },
+  { label: "Rescheduled", value: "rescheduled" },
+  { label: "Succeeded", value: "success" },
+  { label: "Failed", value: "failed" },
+  { label: "Cancelled", value: "cancelled" },
+];
 
 export const OPERATOR_OPTIONS = [
   { label: "All operators", value: "" },
@@ -70,7 +78,7 @@ export const OPERATOR_OPTIONS = [
   { label: "SFTP", value: "sftp" },
   { label: "SFTP sensor", value: "sftp_sensor" },
   { label: "Send email", value: "send_email" },
-  { label: "Timedelta", value: "timedelta" },
+  { label: "Wait", value: "timedelta" },
 ];
 
 export function defaultRunFilters(kind: ListKind = "formal"): RunFilters {
@@ -265,6 +273,8 @@ export type NodeRunRow = {
   attempt_no: number;
   retry_index: number;
   status: string;
+  reschedule_at: string | null;
+  reschedule_summary: string | null;
   started_at: string | null;
   finished_at: string | null;
   duration_ms: number | null;
@@ -302,6 +312,9 @@ export function readNodeRun(item: unknown): NodeRunRow | null {
     attempt_no: row.attempt_no,
     retry_index: typeof row.retry_index === "number" ? row.retry_index : 0,
     status: row.status,
+    reschedule_at: typeof row.reschedule_at === "string" ? row.reschedule_at : null,
+    reschedule_summary:
+      typeof row.reschedule_summary === "string" ? row.reschedule_summary : null,
     started_at: typeof row.started_at === "string" ? row.started_at : null,
     finished_at: typeof row.finished_at === "string" ? row.finished_at : null,
     duration_ms: typeof row.duration_ms === "number" ? row.duration_ms : null,

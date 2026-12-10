@@ -9,7 +9,7 @@ from sqlalchemy import select, update
 
 from app.config import get_settings
 from app.database import get_session_factory
-from app.models.attempt import Attempt
+from app.models.attempt import Attempt, AttemptStatus
 from app.models.run import Run, RunStatus
 from app.services.lifecycle import as_status
 
@@ -75,7 +75,7 @@ def _refresh_lease(attempt_id: int, identity: str) -> None:
                 update(Attempt)
                 .where(
                     Attempt.id == attempt_id,
-                    Attempt.status == RunStatus.RUNNING,
+                    Attempt.status == AttemptStatus.RUNNING,
                     Attempt.read_only.is_(False),
                     Attempt.lease_owner == identity,
                 )

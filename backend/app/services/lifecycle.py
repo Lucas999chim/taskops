@@ -18,7 +18,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.errors import InvalidTransition, RunNotFound
-from app.models.attempt import Attempt, AttemptReadOnlyError
+from app.models.attempt import Attempt, AttemptReadOnlyError, AttemptStatus
 from app.models.run import Run, RunStatus
 
 # queued → running → success | failed | cancelled
@@ -33,6 +33,34 @@ ALLOWED_TRANSITIONS: dict[RunStatus, frozenset[RunStatus]] = {
     RunStatus.CANCELLED: frozenset(),
 }
 
+# Attempts add one non-terminal state, rescheduled, that never appears on a run.
+ALLOWED_ATTEMPT_TRANSITIONS: dict[AttemptStatus, frozenset[AttemptStatus]] = {
+    AttemptStatus.QUEUED: frozenset(
+        {AttemptStatus.RUNNING, AttemptStatus.CANCELLED}
+    ),
+    AttemptStatus.RUNNING: frozenset(
+        {
+            AttemptStatus.SUCCESS,
+            AttemptStatus.FAILED,
+            AttemptStatus.CANCELLED,
+            AttemptStatus.RESCHEDULED,
+        }
+    ),
+    # A wake puts the attempt back in the ready queue. Terminal moves are kept
+    # for cancel and run-level finalization races.
+    AttemptStatus.RESCHEDULED: frozenset(
+        {
+            AttemptStatus.QUEUED,
+            AttemptStatus.SUCCESS,
+            AttemptStatus.FAILED,
+            AttemptStatus.CANCELLED,
+        }
+    ),
+    AttemptStatus.SUCCESS: frozenset(),
+    AttemptStatus.FAILED: frozenset(),
+    AttemptStatus.CANCELLED: frozenset(),
+}
+
 ACTIVE_STATUSES: frozenset[RunStatus] = frozenset(
     {RunStatus.QUEUED, RunStatus.RUNNING}
 )
@@ -45,9 +73,10 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def status_value(status: RunStatus | str) -> str:
-    if isinstance(status, RunStatus):
-        return status.value
+def status_value(status: RunStatus | AttemptStatus | str) -> str:
+    value = getattr(status, "value", None)
+    if isinstance(value, str):
+        return value
     return str(status)
 
 
@@ -55,6 +84,15 @@ def as_status(status: RunStatus | str) -> RunStatus:
     if isinstance(status, RunStatus):
         return status
     return RunStatus(status)
+
+
+def as_attempt_status(status: AttemptStatus | RunStatus | str) -> AttemptStatus:
+    """Convert a stored or in-memory attempt status, including rescheduled."""
+    if isinstance(status, AttemptStatus):
+        return status
+    if isinstance(status, RunStatus):
+        return AttemptStatus(status.value)
+    return AttemptStatus(status)
 
 
 def transition_run(session: Session, run: Run, target: RunStatus) -> Run:
@@ -80,11 +118,13 @@ def transition_run(session: Session, run: Run, target: RunStatus) -> Run:
     if result.rowcount != 1:
         raise InvalidTransition(current, target, lost_update=True)
     # Attempts already moved off ``current`` during operator execution keep
-    # that status. Queued nodes that have not started still follow a terminal
-    # run, including cancel.
-    attempt_statuses = [current]
+    # that status. Queued and rescheduled nodes that have not started still
+    # follow a terminal run, including cancel.
+    attempt_statuses = [AttemptStatus(current.value)]
     if current is RunStatus.RUNNING and target in TERMINAL_STATUSES:
-        attempt_statuses.append(RunStatus.QUEUED)
+        attempt_statuses.extend(
+            (AttemptStatus.QUEUED, AttemptStatus.RESCHEDULED)
+        )
     session.execute(
         update(Attempt)
         .where(
@@ -92,7 +132,7 @@ def transition_run(session: Session, run: Run, target: RunStatus) -> Run:
             Attempt.read_only.is_(False),
             Attempt.status.in_(tuple(attempt_statuses)),
         )
-        .values(status=target)
+        .values(status=AttemptStatus(target.value))
     )
     writable = session.scalar(
         select(func.count())
@@ -110,17 +150,21 @@ def transition_run(session: Session, run: Run, target: RunStatus) -> Run:
     return fresh
 
 
-def set_attempt_status(session: Session, attempt: Attempt, target: RunStatus) -> Attempt:
+def set_attempt_status(
+    session: Session, attempt: Attempt, target: RunStatus | AttemptStatus
+) -> Attempt:
     """Move one writable attempt. The run status is unchanged.
 
-    Allowed edges match ``transition_run``. Operator execution uses this so a
-    node can reach success or failed while the run is still running.
+    Run calls pass ``RunStatus``; reschedule wakes and operator outcomes may
+    pass ``AttemptStatus``. Operator execution uses this so a node can reach
+    success, failed, or rescheduled while the run is still running.
     """
     if attempt.read_only:
         raise AttemptReadOnlyError("attempt is read-only")
-    current = as_status(attempt.status)
-    if target not in ALLOWED_TRANSITIONS[current]:
-        raise InvalidTransition(current, target)
+    current = as_attempt_status(attempt.status)
+    wanted = as_attempt_status(target)
+    if wanted not in ALLOWED_ATTEMPT_TRANSITIONS[current]:
+        raise InvalidTransition(current, wanted)
     result = session.execute(
         update(Attempt)
         .where(
@@ -128,7 +172,7 @@ def set_attempt_status(session: Session, attempt: Attempt, target: RunStatus) ->
             Attempt.read_only.is_(False),
             Attempt.status == current,
         )
-        .values(status=target)
+        .values(status=wanted)
     )
     if result.rowcount != 1:
         raise InvalidTransition(current, target, lost_update=True)
@@ -177,5 +221,5 @@ def attempts_match_run(session: Session, run: Run) -> bool:
     )
     if not attempts:
         return False
-    expected = as_status(run.status)
-    return all(as_status(attempt.status) is expected for attempt in attempts)
+    expected = status_value(run.status)
+    return all(status_value(attempt.status) == expected for attempt in attempts)
