@@ -80,6 +80,14 @@ def run_sql_execute(
             log_path,
             "fetch_mode must be none, scalar, or first_row",
             "sql rejected",
+            retryable=False,
+        )
+    if allow_multi_statement and autocommit:
+        return _fail(
+            log_path,
+            "allow_multi_statement and autocommit cannot both be enabled",
+            "sql rejected",
+            retryable=False,
         )
     if allow_multi_statement:
         statements = parsed
@@ -338,9 +346,15 @@ def _scalar_value(value: object) -> object | None:
     return str(value)
 
 
-def _fail(log_path: Path, reason: str, outcome: str) -> OperatorOutcome:
+def _fail(
+    log_path: Path,
+    reason: str,
+    outcome: str,
+    *,
+    retryable: bool = True,
+) -> OperatorOutcome:
     append_log(log_path, failed_message("sql_execute", reason), level="ERROR")
-    return OperatorOutcome("failed", outcome)
+    return OperatorOutcome("failed", outcome, retryable=retryable)
 
 
 def _cancel(log_path: Path) -> OperatorOutcome:
@@ -377,14 +391,29 @@ def _bool_option(config: dict, key: str) -> bool:
     return value
 
 
+def _options(config: dict) -> tuple[str, bool, bool]:
+    """Validated advanced options: fetch mode, multi-statement, autocommit.
+
+    Autocommit and multi-statement are mutually exclusive: the former commits
+    each statement, so the latter's one-transaction rollback guarantee cannot
+    hold. Rejecting the pair keeps that guarantee unambiguous.
+    """
+    fetch_mode = _fetch_mode(config)
+    allow_multi_statement = _bool_option(config, "allow_multi_statement")
+    autocommit = _bool_option(config, "autocommit")
+    if allow_multi_statement and autocommit:
+        raise SqlExecuteRejected(
+            "allow_multi_statement and autocommit cannot both be enabled"
+        )
+    return fetch_mode, allow_multi_statement, autocommit
+
+
 def execute(ctx: AttemptCtx) -> OperatorOutcome:
     ref = ctx.config.get("data_source")
     if isinstance(ref, bool) or not isinstance(ref, (str, int)):
         return refused(ctx.log_path, "sql_execute", "data_source is required")
     try:
-        fetch_mode = _fetch_mode(ctx.config)
-        allow_multi_statement = _bool_option(ctx.config, "allow_multi_statement")
-        autocommit = _bool_option(ctx.config, "autocommit")
+        fetch_mode, allow_multi_statement, autocommit = _options(ctx.config)
     except SqlExecuteRejected as exc:
         return refused(ctx.log_path, "sql_execute", exc.reason)
     try:
@@ -414,9 +443,7 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
 
 def check(config: dict, _env: CheckEnv) -> str | None:
     try:
-        _fetch_mode(config)
-        allow_multi_statement = _bool_option(config, "allow_multi_statement")
-        _bool_option(config, "autocommit")
+        allow_multi_statement = _options(config)[1]
     except SqlExecuteRejected as exc:
         return f"sql_execute: {exc.reason}"
     problem = _sql_connection(config)

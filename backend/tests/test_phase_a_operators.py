@@ -393,6 +393,39 @@ def test_sql_branch_validation_requires_labels_only_in_boolean_mode(client):
     accepted = client.post(f"/dags/{dag_id}/versions", json={"definition": definition})
     assert accepted.status_code == 201, accepted.text
 
+    three = {
+        "nodes": [
+            _node("route", "sql_branch", {"data_source": "warehouse", "sql": "SELECT true"}),
+            _node("yes", "empty", {}),
+            _node("no", "empty", {}),
+            _node("third", "empty", {}),
+        ],
+        "edges": [
+            {"source": "route", "target": "yes", "label": "true"},
+            {"source": "route", "target": "no", "label": "false"},
+            {"source": "route", "target": "third", "label": "true"},
+        ],
+    }
+    rejected = client.post(f"/dags/{dag_id}/versions", json={"definition": three})
+    assert rejected.status_code == 400, rejected.text
+
+    duplicate = {
+        "nodes": [
+            _node("route", "sql_branch", {"data_source": "warehouse", "sql": "SELECT true"}),
+            _node("yes", "empty", {}),
+            _node("no", "empty", {}),
+        ],
+        "edges": [
+            {"source": "route", "target": "yes", "label": "true"},
+            {"source": "route", "target": "no", "label": "false"},
+            {"source": "route", "target": "yes", "label": "true"},
+        ],
+    }
+    # The canvas parser drops the repeated source→target edge and keeps the
+    # first, so the API must treat this as the same two labeled edges.
+    aligned = client.post(f"/dags/{dag_id}/versions", json={"definition": duplicate})
+    assert aligned.status_code == 201, aligned.text
+
 
 def test_sql_branch_node_id_mode_selects_and_skips_children(client, pg_target, monkeypatch):
     _node_mode(monkeypatch)
@@ -516,6 +549,36 @@ def test_sql_execute_multi_statement_and_rollback(client, pg_target):
     body = _run(client, rollback_dag)
     assert body["status"] == "failed", body
     assert "phase_a_rollback" not in pg_target.table_names()
+
+
+def test_sql_execute_rejects_multi_statement_with_autocommit(client, pg_target):
+    _source(client, pg_target)
+    dag_id = _publish(
+        client,
+        "phase-a-options-conflict",
+        [
+            _node(
+                "load",
+                "sql_execute",
+                {
+                    "data_source": "warehouse",
+                    "sql": "SELECT 1; SELECT 2",
+                    "allow_multi_statement": True,
+                    "autocommit": True,
+                    "max_retries": 2,
+                },
+            )
+        ],
+    )
+    body = _run(client, dag_id)
+    assert body["status"] == "failed", body
+    attempt = _attempt(body, "load")
+    messages = _messages(client, body["id"], attempt["id"])
+    assert (
+        "sql_execute failed: allow_multi_statement and autocommit cannot both be enabled"
+        in messages
+    )
+    assert len([row for row in body["attempts"] if row["node_id"] == "load"]) == 1
 
 
 def test_sql_execute_keeps_the_single_statement_default(client, pg_target):

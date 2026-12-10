@@ -939,29 +939,43 @@ function SqlExecuteFields({
       <div className="inspector-checkbox">
         <Checkbox
           checked={config.allow_multi_statement === true}
-          onChange={(event) =>
-            patch({ allow_multi_statement: event.target.checked ? true : undefined })
-          }
+          disabled={config.autocommit === true}
+          onChange={(event) => {
+            const checked = event.target.checked;
+            patch(
+              checked
+                ? { allow_multi_statement: true, autocommit: undefined }
+                : { allow_multi_statement: undefined },
+            );
+          }}
         >
           Allow multiple statements
         </Checkbox>
         <span className="inspector-hint">
-          Runs every scanned statement in one transaction. Any error rolls the whole batch back.
-          Off keeps the single-statement guard.
+          Runs every scanned statement in one transaction and commits once at the end. Any error
+          rolls the whole batch back. Autocommit is unavailable with this option because it would
+          commit each statement separately.
         </span>
       </div>
       <div className="inspector-checkbox">
         <Checkbox
           checked={config.autocommit === true}
-          onChange={(event) =>
-            patch({ autocommit: event.target.checked ? true : undefined })
-          }
+          disabled={config.allow_multi_statement === true}
+          onChange={(event) => {
+            const checked = event.target.checked;
+            patch(
+              checked
+                ? { autocommit: true, allow_multi_statement: undefined }
+                : { autocommit: undefined },
+            );
+          }}
         >
           Autocommit
         </Checkbox>
         <span className="inspector-hint">
           Needed for DDL that cannot run inside a transaction, such as VACUUM or CREATE INDEX
-          CONCURRENTLY. Off keeps the normal commit.
+          CONCURRENTLY. Each statement commits immediately, so it cannot be combined with
+          multi-statement. Off keeps the normal commit.
         </span>
       </div>
     </>

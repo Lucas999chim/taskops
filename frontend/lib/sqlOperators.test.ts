@@ -10,6 +10,7 @@ import {
   type DagDefinition,
 } from "@/lib/dagDefinition";
 import { canConnect, freshNode } from "@/lib/dagFlow";
+import { supportsPassOutput } from "@/lib/operatorHelp";
 
 function node(operator: string, config: Record<string, unknown>, id = "n1", index = 1) {
   const fresh = freshNode(operator, index);
@@ -144,6 +145,66 @@ describe("Phase A SQL operators", () => {
     });
     expect(saved.nodes[0].config.fetch_mode).toBe("first_row");
     expect(saved.nodes[1].config).toEqual({ data_source: "warehouse", sql: "SELECT 2" });
+  });
+
+  it("rejects multi-statement with autocommit and hides sql_branch XCom", () => {
+    expect(
+      definitionError(
+        definition("sql_execute", {
+          data_source: "warehouse",
+          sql: "SELECT 1; SELECT 2",
+          allow_multi_statement: true,
+          autocommit: true,
+        }),
+      ),
+    ).toContain("allow_multi_statement and autocommit cannot both be enabled");
+    expect(supportsPassOutput("sql_execute")).toBe(true);
+    expect(supportsPassOutput("sql_check")).toBe(true);
+    expect(supportsPassOutput("sql_branch")).toBe(false);
+  });
+
+  it("rejects three distinct labeled edges but accepts a duplicated canvas edge", () => {
+    const three = definition("sql_branch", {
+      data_source: "warehouse",
+      sql: "SELECT true",
+    });
+    three.nodes.push({
+      id: "third",
+      display_name: "third",
+      operator: "empty",
+      config: {},
+      pass_output_to_downstream: false,
+      inputs: [],
+      position: { x: 200, y: 240 },
+    });
+    three.edges = [
+      { source: "n1", target: "yes", label: "true" },
+      { source: "n1", target: "no", label: "false" },
+      { source: "n1", target: "third", label: "true" },
+    ];
+    expect(definitionError(three)).toContain(
+      "sql_branch requires outgoing edges labeled true and false",
+    );
+
+    const parsed = parseDefinition({
+      nodes: three.nodes.map((item) => ({
+        id: item.id,
+        display_name: item.display_name,
+        operator: item.operator,
+        config: item.config,
+        pass_output_to_downstream: false,
+        inputs: [],
+        position: item.position,
+      })),
+      edges: [
+        { source: "n1", target: "yes", label: "true" },
+        { source: "n1", target: "no", label: "false" },
+        { source: "n1", target: "yes", label: "true" },
+      ],
+      variables: [],
+    });
+    expect(parsed.edges).toHaveLength(2);
+    expect(definitionError(parsed)).toBeNull();
   });
 
   it("round-trips SQL check and node-id SQL branch config", () => {

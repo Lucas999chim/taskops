@@ -443,6 +443,9 @@ function configError(node: DagNode): string | null {
     ) {
       return "sql_execute fetch_mode must be none, scalar, or first_row";
     }
+    if (config.allow_multi_statement === true && config.autocommit === true) {
+      return "sql_execute allow_multi_statement and autocommit cannot both be enabled";
+    }
   }
   if (node.operator === "sql_check") {
     if (!config.data_source?.trim()) return "sql_check requires data_source";

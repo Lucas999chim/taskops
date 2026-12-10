@@ -186,11 +186,20 @@ def branch_edge_error(definition: object) -> str | None:
         node_id = node.get("id")
         if not isinstance(node_id, str) or node_id == "":
             continue
-        labels = [
-            edge.get("label")
-            for edge in raw_edges
-            if isinstance(edge, dict) and edge.get("source") == node_id
-        ]
+        # Count distinct targets, matching the canvas parser: it drops a
+        # duplicate source→target edge and keeps the first. A pasted definition
+        # with a duplicate edge must not be stricter here than on the canvas.
+        labels: list[object] = []
+        seen_targets: set[str] = set()
+        for edge in raw_edges:
+            if not isinstance(edge, dict) or edge.get("source") != node_id:
+                continue
+            target = edge.get("target")
+            if isinstance(target, str) and target != "":
+                if target in seen_targets:
+                    continue
+                seen_targets.add(target)
+            labels.append(edge.get("label"))
         if _labels_true_false(labels):
             continue
         return f"{node_id}: {operator} requires outgoing edges labeled true and false"

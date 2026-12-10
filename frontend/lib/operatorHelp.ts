@@ -8,7 +8,6 @@ export function supportsPassOutput(operator: string): boolean {
     case "ssh":
     case "sql_execute":
     case "sql_check":
-    case "sql_branch":
     case "timedelta":
     case "sql_export":
     case "http":
@@ -17,6 +16,7 @@ export function supportsPassOutput(operator: string): boolean {
       return true;
     case "start":
     case "branch":
+    case "sql_branch":
     case "empty":
     case "send_email":
       return false;
