@@ -1,14 +1,64 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIResponse, type Page } from "@playwright/test";
 
 const USERNAME = process.env.E2E_USERNAME ?? "admin";
 const PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
 
-async function signIn(page: Page) {
+async function signIn(page: Page, username = USERNAME, password = PASSWORD) {
   await page.goto("/login");
-  await page.getByPlaceholder("Username").fill(USERNAME);
-  await page.locator('input[type="password"]').fill(PASSWORD);
+  await page.getByPlaceholder("Username").fill(username);
+  await page.locator('input[type="password"]').fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/$/);
+}
+
+async function logOut(page: Page) {
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+}
+
+async function json(response: APIResponse) {
+  expect(response.ok(), `${response.url()} ${response.status()} ${await response.text()}`).toBeTruthy();
+  return response.json();
+}
+
+async function createViewer(page: Page, username: string) {
+  await json(
+    await page.request.post("/api/local-users", {
+      data: { username, password: "secret123", is_global_admin: false },
+    }),
+  );
+}
+
+async function grantTaskViewer(page: Page, dagId: number, username: string) {
+  const roles = (await json(await page.request.get("/api/roles"))) as Array<{
+    id: number;
+    name: string;
+  }>;
+  const viewerRole = roles.find((row) => row.name === "Viewer");
+  expect(viewerRole, "Viewer role").toBeTruthy();
+  const current = (await json(await page.request.get(`/api/dags/${dagId}/acls`))) as {
+    entries: Array<Record<string, unknown>>;
+  };
+  await json(
+    await page.request.put(`/api/dags/${dagId}/acls`, {
+      data: {
+        entries: [
+          ...current.entries.map((entry) => ({
+            subject_type: entry.subject_type,
+            subject_id: entry.subject_id,
+            role_id: entry.role_id,
+            effect: entry.effect,
+          })),
+          {
+            subject_type: "user",
+            subject_id: username,
+            role_id: viewerRole!.id,
+            effect: "allow",
+          },
+        ],
+      },
+    }),
+  );
 }
 
 function twoStepDefinition(command: string) {
@@ -182,11 +232,19 @@ test("Mark Success overrides a failed node and finishes the run", async ({ page 
   await expect(mark).toBeEnabled();
   await mark.click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("Downstream nodes are not run automatically");
-  await expect(dialog).toContainText("This overrides the recorded result");
-  await dialog.getByRole("button", { name: "Mark success" }).click();
+  await expect(dialog).toContainText('Mark "say-hi" as Succeeded?');
+  await expect(dialog).toContainText(
+    "Updates this node's status to Succeeded and records an audit entry.",
+  );
+  await expect(dialog).toContainText("Status override only");
+  await expect(dialog).toContainText(
+    "No execution is triggered. To run downstream nodes, clear them manually.",
+  );
+  await dialog.getByRole("button", { name: "Mark Node Succeeded" }).click();
 
-  await expect(page.getByText("Node marked succeeded")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Node status updated to Succeeded.")).toBeVisible({
+    timeout: 20_000,
+  });
   await expect(page.locator("[data-status='success']").first()).toBeVisible({ timeout: 20_000 });
   await expect(dialog).toHaveCount(0);
 
@@ -228,9 +286,13 @@ test("node Mark Success is state-only and leaves downstream cancelled", async ({
   await page.locator(".react-flow__node").filter({ hasText: "fail-step" }).click();
   await page.getByRole("button", { name: "Mark Success" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("Downstream nodes are not run automatically");
-  await dialog.getByRole("button", { name: "Mark success" }).click();
-  await expect(page.getByText("Node marked succeeded")).toBeVisible({ timeout: 20_000 });
+  await expect(dialog).toContainText(
+    "No execution is triggered. To run downstream nodes, clear them manually.",
+  );
+  await dialog.getByRole("button", { name: "Mark Node Succeeded" }).click();
+  await expect(page.getByText("Node status updated to Succeeded.")).toBeVisible({
+    timeout: 20_000,
+  });
 
   const detail = await (await page.request.get(`/api/runs/${runId}`)).json();
   expect(detail.status).toBe("failed");
@@ -282,10 +344,16 @@ test("Mark Run Success marks the run, every node, and the placeholder", async ({
   });
   await page.getByRole("button", { name: "Mark Run Success" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("every node that is not already succeeded");
-  await expect(dialog).toContainText("No operators run");
-  await dialog.getByRole("button", { name: "Mark run success" }).click();
-  await expect(page.getByText("Run marked succeeded")).toBeVisible({ timeout: 20_000 });
+  await expect(dialog).toContainText("Mark Entire Run as Succeeded?");
+  await expect(dialog).toContainText(
+    "Updates this run and all remaining unfinished nodes to Succeeded, and records an audit entry.",
+  );
+  await expect(dialog).toContainText("Status override only");
+  await expect(dialog).toContainText("No nodes will be executed.");
+  await dialog.getByRole("button", { name: "Mark Run Succeeded" }).click();
+  await expect(page.getByText("Run status updated to Succeeded.")).toBeVisible({
+    timeout: 20_000,
+  });
 
   const detail = await (await page.request.get(`/api/runs/${runId}`)).json();
   expect(detail.status).toBe("success");
@@ -304,5 +372,32 @@ test("Mark Run Success marks the run, every node, and the placeholder", async ({
 
   await page.reload();
   await expect(page.locator("[data-status='success']").first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Mark Run Success" })).toHaveCount(0);
+});
+
+test("Mark Success buttons stay hidden from a Viewer", async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const { dagId, versionId } = await createPublishedTask(page, "exit 1");
+
+  const triggered = await page.request.post(`/api/dags/${dagId}/trigger`, {
+    data: { dag_version_id: versionId, inputs: {} },
+  });
+  expect(triggered.status()).toBe(201);
+  const runId = (await triggered.json()).id as number;
+  await waitForRun(page, runId, "failed");
+
+  const viewer = `e2e-run-viewer-${suffix}`;
+  await createViewer(page, viewer);
+  await grantTaskViewer(page, dagId, viewer);
+
+  await logOut(page);
+  await signIn(page, viewer, "secret123");
+  await page.goto(`/runs/${runId}`);
+  await expect(page.locator("[data-status='failed']").first()).toBeVisible({ timeout: 30_000 });
+  await page.locator(".react-flow__node").filter({ hasText: "say-hi" }).click();
+
+  await expect(page.getByRole("button", { name: "Mark Success" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Mark Run Success" })).toHaveCount(0);
 });
