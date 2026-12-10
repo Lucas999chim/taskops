@@ -45,7 +45,11 @@ from app.services.clear import clear_run
 from app.services.connection_gate import connection_waits
 from app.services.lifecycle import load_attempts
 from app.services.logs import attempt_log_file, read_log_slice
-from app.services.mark_success import MarkSuccessRejected, mark_node_success
+from app.services.mark_success import (
+    MarkSuccessRejected,
+    mark_node_success,
+    mark_run_success,
+)
 from app.services.node_batch_clear import (
     MAX_BATCH_TARGETS,
     BatchClearSkipped,
@@ -507,8 +511,45 @@ def complete_run(
 
 
 @router.post(
+    "/runs/{run_id}/mark-success",
+    summary="Mark the run and every node in it succeeded",
+)
+def mark_run_success_route(
+    run_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    """Override a finished formal run and every node in it to succeeded.
+
+    The permission is ``task.clear``: the same recovery role that may reopen a
+    run. No operator runs and no downstream node is queued; the run-level
+    placeholder attempt is synced so it cannot keep a failed status. The audit
+    row records the previous status, the marked nodes, and the frozen attempts.
+    """
+    actor = current_actor(request)
+    if actor.service_account_id is not None:
+        raise HTTPException(status_code=403, detail="forbidden")
+    require(request, "read_runs")
+    run = session.get(Run, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    require_task_perm(session, actor, run.dag_id, "task.clear")
+    # The request session must not hold a read lock across the override write.
+    session.rollback()
+    try:
+        return mark_run_success(run_id=run_id, actor=actor.username)
+    except RunNotFound:
+        raise HTTPException(status_code=404, detail="run not found") from None
+    except MarkSuccessRejected as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"message": "mark success rejected", "reason": exc.reason},
+        ) from None
+
+
+@router.post(
     "/runs/{run_id}/nodes/{node_id}/mark-success",
-    summary="Mark one node succeeded and resume its downstream",
+    summary="Mark one node succeeded without dispatching downstream",
 )
 def mark_success(
     run_id: int,
@@ -519,8 +560,8 @@ def mark_success(
     """Override one non-succeeded node in a finished formal run.
 
     The permission is ``task.clear``: the same recovery role that may reopen a
-    run. The audit row records the previous status, the frozen attempt, and the
-    downstream attempts queued when the run is resumed.
+    run. Only the selected node changes; downstream nodes are not queued. The
+    audit row records the previous status and the attempts that were frozen.
     """
     actor = current_actor(request)
     if actor.service_account_id is not None:

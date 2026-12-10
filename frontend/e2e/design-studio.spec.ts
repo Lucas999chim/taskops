@@ -286,4 +286,14 @@ test("Test this node opens the inline test output drawer below the canvas", asyn
 
   await page.getByRole("button", { name: "Expand test output" }).click();
   await expect(drawer.locator(".run-console__body")).toBeVisible();
+
+  // The design workspace side panel leaves little room at 1024px. The header
+  // wraps so the collapse and close controls stay inside the viewport.
+  await page.setViewportSize({ width: 1024, height: 900 });
+  const close = drawer.getByRole("button", { name: "Close test output" });
+  await expect(close).toBeVisible();
+  const box = await close.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(1024);
 });

@@ -24,6 +24,7 @@ import {
 } from "@/lib/attemptStatus";
 import { formatInMacau, kindLabel, readDisplayKind, type DisplayKind } from "@/lib/runDisplay";
 import { parseDefinition } from "@/lib/dagDefinition";
+import { canMarkNodeSuccess, canMarkRunSuccess } from "@/lib/markSuccess";
 import { useOperatorCatalog } from "@/lib/operatorCatalog";
 import { downstreamInOrder } from "@/lib/retryPlan";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
@@ -63,6 +64,7 @@ const REASON_TEXT: Record<string, string> = {
   mark_success_requires_formal_run: "Mark Success is only available on formal runs.",
   node_not_in_graph: "This node is not part of the run snapshot.",
   node_already_succeeded: "This node already succeeded.",
+  run_already_succeeded: "This run already succeeded.",
   run_snapshot_missing: "The run snapshot is missing, so this node cannot be marked.",
   lost_update: "This run changed while the request was in flight. Reload and try again.",
 };
@@ -156,6 +158,8 @@ export function RunDetailView({
   const [retrying, setRetrying] = useState(false);
   const [markNodeId, setMarkNodeId] = useState<string | null>(null);
   const [marking, setMarking] = useState(false);
+  const [markRunOpen, setMarkRunOpen] = useState(false);
+  const [markingRun, setMarkingRun] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [formalTotal, setFormalTotal] = useState<number | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -406,8 +410,16 @@ export function RunDetailView({
   const selectedAttempt = selectedNodeId
     ? attemptForNode(attempts, selectedNodeId)
     : null;
-  const allowMarkSuccess =
-    !inProgress && (permissions.includes("task.clear") || legacyMutate);
+  const markAccess = {
+    inProgress,
+    debug: run?.debug === true,
+    dryRun: run?.dry_run === true,
+    status: run?.status ?? null,
+    permissions,
+    legacyMutate: Boolean(legacyMutate),
+  };
+  const allowMarkSuccess = canMarkNodeSuccess(markAccess);
+  const allowMarkRunSuccess = canMarkRunSuccess(markAccess);
   const canMarkSuccess =
     allowMarkSuccess &&
     selectedNodeId !== null &&
@@ -498,13 +510,30 @@ export function RunDetailView({
       setRun(body as RunBody);
       setReloadToken((value) => value + 1);
       setMarkNodeId(null);
-      message.success(
-        (body as RunBody).status === "queued"
-          ? "Node marked succeeded. Downstream nodes queued."
-          : "Node marked succeeded",
-      );
+      message.success("Node marked succeeded");
     } finally {
       setMarking(false);
+    }
+  }
+
+  async function performMarkRunSuccess() {
+    if (markingRun) return;
+    setMarkingRun(true);
+    try {
+      const response = await apiFetch(`/runs/${runId}/mark-success`, {
+        method: "POST",
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explainFailure(body, response.status));
+        return;
+      }
+      setRun(body as RunBody);
+      setReloadToken((value) => value + 1);
+      setMarkRunOpen(false);
+      message.success("Run marked succeeded");
+    } finally {
+      setMarkingRun(false);
     }
   }
 
@@ -580,10 +609,19 @@ export function RunDetailView({
           ) : null
         }
         extra={
-          allowCancel ? (
-            <Button danger loading={cancelling} onClick={confirmCancel}>
-              Cancel
-            </Button>
+          allowMarkRunSuccess || allowCancel ? (
+            <Space size={8}>
+              {allowMarkRunSuccess ? (
+                <Button icon={<Check aria-hidden="true" />} onClick={() => setMarkRunOpen(true)}>
+                  Mark Run Success
+                </Button>
+              ) : null}
+              {allowCancel ? (
+                <Button danger loading={cancelling} onClick={confirmCancel}>
+                  Cancel
+                </Button>
+              ) : null}
+            </Space>
           ) : null
         }
       />
@@ -942,15 +980,39 @@ export function RunDetailView({
         onOk={() => void performMarkSuccess()}
       >
         <Typography.Paragraph style={{ marginTop: 0 }}>
-          The node is recorded as succeeded and an audit entry is written. Its
-          current output is kept. Downstream nodes that can now run are queued in
-          this same run; if every node has succeeded, the run becomes succeeded.
+          Only this node is recorded as succeeded and an audit entry is written.
+          Its current output is kept. Downstream nodes are not run automatically;
+          use Clear on those nodes if you want them to run. If every node in the
+          run has succeeded, the run becomes succeeded.
         </Typography.Paragraph>
         <Alert
           type="warning"
           showIcon
           title="This overrides the recorded result"
-          description="Nothing is rolled back. Mark Success does not execute the node again."
+          description="Nothing is rolled back. Mark Success does not execute the node again or queue downstream nodes."
+        />
+      </Modal>
+      <Modal
+        title="Mark the whole run as succeeded?"
+        open={markRunOpen}
+        okText="Mark run success"
+        cancelText="Cancel"
+        confirmLoading={markingRun}
+        onCancel={() => {
+          if (!markingRun) setMarkRunOpen(false);
+        }}
+        onOk={() => void performMarkRunSuccess()}
+      >
+        <Typography.Paragraph style={{ marginTop: 0 }}>
+          The run and every node that is not already succeeded are recorded as
+          succeeded, including failed, cancelled, and pending nodes. An audit
+          entry is written. No operators run and no downstream nodes are queued.
+        </Typography.Paragraph>
+        <Alert
+          type="warning"
+          showIcon
+          title="This overrides the recorded result of the whole run"
+          description="Nothing is rolled back. Node outputs are kept and no node is executed again."
         />
       </Modal>
     </div>
