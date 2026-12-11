@@ -240,30 +240,42 @@ def outcome_from_exit(
     *,
     operator: str,
     detail: str,
+    announce: bool = True,
 ) -> OperatorOutcome:
+    """Map one process end to an outcome.
+
+    ``announce`` is false for a rescheduling sensor after its first wake: the
+    process still runs, but the operator start/exit bookkeeping is written once
+    instead of on every poke.
+    """
     match end:
         case Exited(code=0):
-            append_log(log_path, exited_message(operator, 0, detail), level="INFO")
+            if announce:
+                append_log(log_path, exited_message(operator, 0, detail), level="INFO")
             return OperatorOutcome("success", "exit 0")
         case Exited(code=code):
-            append_log(log_path, exited_message(operator, code, detail), level="ERROR")
+            if announce:
+                append_log(log_path, exited_message(operator, code, detail), level="ERROR")
             return OperatorOutcome("failed", f"exit {code}")
         case Stopped.TIMEOUT:
-            append_log(
-                log_path,
-                failed_message(operator, "timeout; process group killed"),
-                level="ERROR",
-            )
+            if announce:
+                append_log(
+                    log_path,
+                    failed_message(operator, "timeout; process group killed"),
+                    level="ERROR",
+                )
             return OperatorOutcome("failed", "timeout")
         case Stopped.LIMIT:
-            append_log(
-                log_path,
-                failed_message(operator, "resource limit exceeded"),
-                level="ERROR",
-            )
+            if announce:
+                append_log(
+                    log_path,
+                    failed_message(operator, "resource limit exceeded"),
+                    level="ERROR",
+                )
             return OperatorOutcome("failed", "resource limit exceeded")
         case Stopped.CANCELLED:
-            append_log(log_path, cancelled_message(operator), level="WARN")
+            if announce:
+                append_log(log_path, cancelled_message(operator), level="WARN")
             return OperatorOutcome("cancelled", "process group killed")
         case _ as unreachable:
             _never: Never = unreachable

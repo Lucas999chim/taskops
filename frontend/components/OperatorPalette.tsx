@@ -81,7 +81,11 @@ export function OperatorPalette({
                     operator={entry.id}
                     icon={
                       entry.icon ||
-                      (!entry.builtin && entry.kind === "branch" ? "GitFork" : "")
+                      (!entry.builtin && entry.kind === "branch"
+                        ? "GitFork"
+                        : !entry.builtin && entry.kind === "sensor"
+                          ? "Radar"
+                          : "")
                     }
                   />
                 </span>

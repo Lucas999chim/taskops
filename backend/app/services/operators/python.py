@@ -100,12 +100,20 @@ def run_python(
     extra_env: dict[str, str] | None = None,
     operator: str = "python",
     run_dir: Path | None = None,
+    announce: bool = True,
 ) -> OperatorOutcome:
-    append_log(log_path, started_message(operator), level="INFO")
+    """Run one source string in an isolated interpreter.
+
+    ``announce`` is false for a sensor poke after its first wake, so a waiting
+    node does not write a fresh start/exit pair to the log every interval.
+    """
+    if announce:
+        append_log(log_path, started_message(operator), level="INFO")
     if not isinstance(source, str) or source.strip() == "":
         append_log(log_path, failed_message(operator, "inline source is required"), level="ERROR")
         return OperatorOutcome("failed", "inline source is required", retryable=False)
-    append_log(log_path, running_message(operator, "inline interpreter"), level="INFO")
+    if announce:
+        append_log(log_path, running_message(operator, "inline interpreter"), level="INFO")
     flag_read, flag_write = os.pipe()
     broker = ConnectionBroker(
         log_path=log_path, workdir=cwd, run_dir=run_dir, cancel=cancel
@@ -152,7 +160,9 @@ def run_python(
     finally:
         os.close(flag_read)
         broker.close()
-    return outcome_from_exit(log_path, end, operator=operator, detail="inline interpreter")
+    return outcome_from_exit(
+        log_path, end, operator=operator, detail="inline interpreter", announce=announce
+    )
 
 
 def _flagged(flag_read: int) -> bool:

@@ -69,7 +69,7 @@ MANIFEST = {
 | `category` | No | Palette group; default `Custom`. Built-in categories include `Code`, `Command`, `Database`, `Network`, `Remote`, `Control`, `Messaging`, and `Examples`. |
 | `description` | No | One-line help text. |
 | `icon` | No | Lucide icon name. Unknown names fall back to `Puzzle`. |
-| `kind` | No | `standard` (default) or `branch`. |
+| `kind` | No | `standard` (default), `branch`, or `sensor`. |
 | `params` | No | List of parameter objects. |
 
 Each parameter accepts:
@@ -123,6 +123,49 @@ For a `standard` plugin the return value is ignored; publish outputs with
 `push_xcom`. For a `kind: "branch"` plugin the return value selects downstream
 nodes: return a node ID or a list of node IDs. An empty list follows no branch.
 Every returned node must be a direct downstream node.
+
+## Sensor plugins
+
+A plugin with `"kind": "sensor"` waits instead of holding a worker slot. It
+defines `poke(context)` and does not define the standard `run` entry point:
+
+```python
+MANIFEST = {
+    "id": "wait_for_file",
+    "label": "Wait for File",
+    "category": "Custom",
+    "kind": "sensor",
+    "params": [
+        {"name": "path", "label": "Path", "type": "string", "required": True},
+    ],
+}
+
+def poke(context):
+    import os
+    return os.path.exists(context.params["path"])
+```
+
+- `poke(context)` runs once per wake in the same isolated interpreter as the
+  `python` operator: same connection broker, log masking, limits, environment,
+  and working directory.
+- The return value follows normal Python truthiness. A truthy value succeeds
+  the attempt. A falsy value or `None` parks it as `rescheduled` and releases
+  all worker slots until the next check.
+- `context.params` holds the saved manifest parameters, with defaults filled
+  in. `context.push_xcom`, `context.get_xcom`, `context.get_connection`, and
+  `context.get_context` work exactly as they do for a standard plugin.
+- An exception follows the normal retry policy: the traceback is written to
+  the attempt log and the attempt fails (a retryable failure when retries are
+  configured).
+- The engine keys `poke_interval_seconds` (integer or float, 5–86400, default
+  30) and `soft_fail` (boolean, default false) are read from the node config.
+  The inspector shows both controls for a sensor plugin. With `soft_fail` on,
+  a timeout marks the attempt `cancelled` instead of `failed`.
+- A debug or try-run pokes once. If the condition is not ready, it finishes
+  as a successful preview and reports the would-be wake instead of waiting.
+- A tag in the Admin → Plugins table and the operator catalog shows the
+  `sensor` kind. A plugin without `kind` keeps the original `standard`
+  behaviour.
 
 ## TaskOps Python SDK
 

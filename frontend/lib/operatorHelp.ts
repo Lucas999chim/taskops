@@ -5,6 +5,7 @@ export function supportsPassOutput(operator: string): boolean {
     case "bash":
     case "python":
     case "python_branch":
+    case "python_sensor":
     case "ssh":
     case "sql_execute":
     case "sql_check":

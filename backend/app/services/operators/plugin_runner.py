@@ -17,11 +17,11 @@ is ever executed in the API process:
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import sys
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app.config import get_settings
@@ -37,7 +37,14 @@ from app.services.credentials import (
 from app.services.logs import append_log
 from app.services.operators.binding import AttemptCtx, CheckEnv, ParamSpec
 from app.services.operators.identity import OperatorIdentityError, operator_popen_kwargs
-from app.services.operators.log_text import failed_message, refused
+from app.services.operators.log_text import (
+    cancelled_message,
+    exited_message,
+    failed_message,
+    refused,
+    running_message,
+    started_message,
+)
 from app.services.operators.process_group import (
     Budget,
     kept_env,
@@ -50,8 +57,18 @@ from app.services.operators.python_script import (
     injected_env,
     with_context_env,
 )
+from app.services.operators.sensor_common import (
+    SensorConfigRejected,
+    bounded_interval,
+    first_round,
+    poke_timeout,
+    read_result,
+    result_path,
+    soft_fail_flag,
+)
 from app.services.operators.types import OperatorOutcome
 from app.services.python_sdk.broker import taskops_sdk_root
+from app.services.reschedule import remaining_timeout
 from app.services.workdirs import OUTSIDE_WORKDIR, OutsideWorkdir, attempt_dir
 
 MANIFEST_SENTINEL = "__TASKOPS_MANIFEST__"
@@ -59,6 +76,7 @@ PLUGIN_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,63}$")
 PARAM_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 CONNECTION_KINDS = ("data_source", "host", "http_connection", "smtp_connection")
 PARAM_TYPES = ("string", "text", "number", "boolean", "select", "connection")
+PLUGIN_KINDS = ("standard", "branch", "sensor")
 
 _PROBE = """\
 import importlib.util, json, os, sys
@@ -107,9 +125,12 @@ spec.loader.exec_module(module)
 
 import taskops
 
+_KIND = __KIND__
+
 class _Context:
-    def __init__(self, data):
+    def __init__(self, data, params):
         self._data = data
+        self.params = params
 
     def __getattr__(self, name):
         try:
@@ -129,17 +150,32 @@ class _Context:
     def get_connection(self, *args, **kwargs):
         return taskops.get_connection(*args, **kwargs)
 
-entry = getattr(module, "run", None)
-if not callable(entry):
-    entry = getattr(module, "execute", None)
-if not callable(entry):
-    raise RuntimeError("plugin does not define run(params, ctx)")
-
 params = json.loads(os.environ.get("TASKOPS_PLUGIN_PARAMS", "{}"))
-context = _Context(taskops.get_context())
-result = entry(params, context)
-if __KIND__ == "branch" and result is not None:
-    print("\\nBRANCH " + json.dumps(result, ensure_ascii=False, default=str))
+context = _Context(taskops.get_context(), params)
+
+if _KIND == "sensor":
+    entry = getattr(module, "poke", None)
+    result_path = os.environ["TASKOPS_SENSOR_RESULT"]
+    if not callable(entry):
+        with open(result_path, "w", encoding="utf-8") as handle:
+            json.dump({"error": "missing poke"}, handle)
+        raise RuntimeError("sensor plugin does not define poke(context)")
+    result = entry(context)
+    with open(result_path, "w", encoding="utf-8") as handle:
+        json.dump(
+            {"ready": bool(result), "result_type": type(result).__name__},
+            handle,
+            ensure_ascii=False,
+        )
+else:
+    entry = getattr(module, "run", None)
+    if not callable(entry):
+        entry = getattr(module, "execute", None)
+    if not callable(entry):
+        raise RuntimeError("plugin does not define run(params, ctx)")
+    result = entry(params, context)
+    if _KIND == "branch" and result is not None:
+        print("\\nBRANCH " + json.dumps(result, ensure_ascii=False, default=str))
 """
 
 
@@ -244,8 +280,8 @@ def validate_manifest(raw: object) -> tuple[str, dict[str, object], tuple[ParamS
     if not isinstance(icon, str):
         raise ManifestError("MANIFEST icon must be a string")
     kind = raw.get("kind", "standard")
-    if kind not in ("standard", "branch"):
-        raise ManifestError("MANIFEST kind must be standard or branch")
+    if kind not in PLUGIN_KINDS:
+        raise ManifestError("MANIFEST kind must be standard, branch, or sensor")
     params = _params(raw.get("params", []))
     manifest = {
         "id": plugin_id,
@@ -379,6 +415,8 @@ def execute(spec: PluginSpec, ctx: AttemptCtx) -> OperatorOutcome:
         "TASKOPS_PLUGIN_PARAMS": payload,
     }
     source = _ENTRY.replace("__KIND__", repr(spec.kind))
+    if spec.kind == "sensor":
+        return _execute_sensor(spec, ctx, source, extra_env, keep)
     try:
         with attempt_dir(ctx.dag_id, ctx.attempt_id, ctx.node_id, keep=keep) as cwd:
             ran = run_python(
@@ -424,6 +462,168 @@ def execute(spec: PluginSpec, ctx: AttemptCtx) -> OperatorOutcome:
     )
 
 
+def _execute_sensor(
+    spec: PluginSpec,
+    ctx: AttemptCtx,
+    source: str,
+    extra_env: dict[str, str],
+    keep: bool,
+) -> OperatorOutcome:
+    """Run a ``kind: sensor`` plugin with the built-in sensor contract."""
+    try:
+        interval = bounded_interval(ctx.config.get("poke_interval_seconds"))
+        soft_fail = soft_fail_flag(ctx.config.get("soft_fail"))
+    except SensorConfigRejected as exc:
+        return refused(ctx.log_path, spec.operator_id, exc.reason)
+    first = first_round(ctx.sensor_state)
+    if first:
+        append_log(ctx.log_path, started_message(spec.operator_id), level="INFO")
+        append_log(
+            ctx.log_path,
+            running_message(spec.operator_id, "poke(context)"),
+            level="INFO",
+        )
+    if ctx.node_mode or ctx.preview:
+        return _poke_sensor_once(
+            spec, ctx, source, extra_env, keep, interval, soft_fail
+        )
+    started = ctx.first_started_at or datetime.now(timezone.utc)
+    while True:
+        if ctx.cancel.cancelled:
+            append_log(ctx.log_path, cancelled_message(spec.operator_id), level="WARN")
+            return OperatorOutcome("cancelled", "cancelled")
+        remaining = remaining_timeout(
+            started,
+            ctx.timeout_seconds,
+            now=datetime.now(timezone.utc),
+        )
+        if remaining is not None and remaining <= 0:
+            return _sensor_timeout(spec, ctx, soft_fail)
+        outcome = _poke_sensor_once(
+            spec, ctx, source, extra_env, keep, interval, soft_fail
+        )
+        if outcome.status != "reschedule":
+            return outcome
+        wait_for = interval
+        if remaining is not None:
+            wait_for = min(wait_for, remaining)
+        if ctx.cancel.wait(max(0.0, wait_for)):
+            append_log(ctx.log_path, cancelled_message(spec.operator_id), level="WARN")
+            return OperatorOutcome("cancelled", "cancelled")
+
+
+def _poke_sensor_once(
+    spec: PluginSpec,
+    ctx: AttemptCtx,
+    source: str,
+    extra_env: dict[str, str],
+    keep: bool,
+    interval: float,
+    soft_fail: bool,
+) -> OperatorOutcome:
+    timeout = poke_timeout(ctx)
+    if timeout is not None and timeout <= 0:
+        return _sensor_timeout(spec, ctx, soft_fail)
+    payload: dict | None = None
+    try:
+        with attempt_dir(ctx.dag_id, ctx.attempt_id, ctx.node_id, keep=keep) as cwd:
+            target = result_path(cwd)
+            target.unlink(missing_ok=True)
+            try:
+                ran = run_python(
+                    source=source,
+                    log_path=ctx.log_path,
+                    cancel=ctx.cancel,
+                    timeout_seconds=timeout,
+                    cwd=cwd,
+                    extra_env=with_context_env(
+                        {
+                            **extra_env,
+                            "TASKOPS_SENSOR_RESULT": str(target),
+                        },
+                        run_id=ctx.run_id,
+                        dag_id=ctx.dag_id,
+                        attempt_id=ctx.attempt_id,
+                        node_id=ctx.node_id,
+                        mode="plugin_sensor",
+                        workdir=cwd,
+                        attempt=ctx.attempt,
+                        retry_index=ctx.retry_index,
+                    ),
+                    operator=spec.operator_id,
+                    run_dir=ctx.run_dir,
+                    announce=False,
+                )
+                payload = read_result(target)
+            finally:
+                target.unlink(missing_ok=True)
+    except OutsideWorkdir:
+        append_log(ctx.log_path, OUTSIDE_WORKDIR, level="ERROR")
+        return OperatorOutcome("failed", OUTSIDE_WORKDIR)
+    if ran.status == "cancelled":
+        append_log(ctx.log_path, cancelled_message(spec.operator_id), level="WARN")
+        return ran
+    if ran.status == "failed":
+        if ran.message == "timeout":
+            return _sensor_timeout(spec, ctx, soft_fail)
+        if isinstance(payload, dict) and payload.get("error") == "missing poke":
+            append_log(
+                ctx.log_path,
+                failed_message(spec.operator_id, "sensor plugin must define poke(context)"),
+                level="ERROR",
+            )
+            return OperatorOutcome(
+                "failed", "sensor plugin must define poke(context)", retryable=False
+            )
+        append_log(
+            ctx.log_path,
+            failed_message(spec.operator_id, "sensor poke raised an exception"),
+            level="ERROR",
+        )
+        return ran
+    marker = payload
+    if marker is None:
+        append_log(
+            ctx.log_path,
+            failed_message(spec.operator_id, "sensor poke did not report a result"),
+            level="ERROR",
+        )
+        return OperatorOutcome(
+            "failed", "sensor poke did not report a result", retryable=False
+        )
+    if marker.get("ready") is not True:
+        summary = "condition not met yet"
+        return OperatorOutcome(
+            "reschedule",
+            summary,
+            wake_at=datetime.now(timezone.utc) + timedelta(seconds=interval),
+            sensor_state={},
+            summary=summary,
+            soft_fail=soft_fail,
+            retryable=False,
+        )
+    append_log(
+        ctx.log_path,
+        exited_message(spec.operator_id, 0, "condition met"),
+        level="INFO",
+    )
+    return OperatorOutcome("success", "completed")
+
+
+def _sensor_timeout(
+    spec: PluginSpec, ctx: AttemptCtx, soft_fail: bool
+) -> OperatorOutcome:
+    if soft_fail:
+        append_log(ctx.log_path, cancelled_message(spec.operator_id), level="WARN")
+        return OperatorOutcome("cancelled", "timeout", retryable=False)
+    append_log(
+        ctx.log_path,
+        failed_message(spec.operator_id, "timeout; deadline reached"),
+        level="ERROR",
+    )
+    return OperatorOutcome("failed", "timeout", retryable=False)
+
+
 def check(spec: PluginSpec, config: dict, _env: CheckEnv) -> str | None:
     for param in spec.params:
         value = config.get(param.name, param.default)
@@ -449,6 +649,12 @@ def check(spec: PluginSpec, config: dict, _env: CheckEnv) -> str | None:
             if not _connection_exists(value, param.connection_kind):
                 kind = _CONNECTION_LABELS.get(param.connection_kind, "connection")
                 return f"{spec.operator_id}: {param.name} {kind} not found"
+    if spec.kind == "sensor":
+        try:
+            bounded_interval(config.get("poke_interval_seconds"))
+            soft_fail_flag(config.get("soft_fail"))
+        except SensorConfigRejected as exc:
+            return f"{spec.operator_id}: {exc.reason}"
     return None
 
 

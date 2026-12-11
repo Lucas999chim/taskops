@@ -10,7 +10,7 @@ export type AdminPlugin = {
   category: string;
   description: string;
   icon: string;
-  kind: "standard" | "branch";
+  kind: "standard" | "branch" | "sensor";
   /** Path relative to the plugins root, for packages `dir/__init__.py`. */
   file: string;
   /** Absolute path of the module the registry loaded. */
@@ -65,7 +65,8 @@ function readPlugin(raw: unknown): AdminPlugin | null {
     category: readText(raw.category).trim() || "Custom",
     description: readText(raw.description),
     icon: readText(raw.icon),
-    kind: raw.kind === "branch" ? "branch" : "standard",
+    kind:
+      raw.kind === "branch" || raw.kind === "sensor" ? raw.kind : "standard",
     file,
     path,
     modifiedAt: readText(raw.modified_at) || null,

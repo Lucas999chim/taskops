@@ -117,6 +117,32 @@ describe("custom and removed operators", () => {
     expect(definitionError(ok)).toBeNull();
   });
 
+  it("validates the Python sensor controls and keeps the code", () => {
+    for (const config of [
+      { code: "", poke_interval_seconds: 5 },
+      { code: "True", poke_interval_seconds: 4 },
+      { code: "True", poke_interval_seconds: 86_401 },
+    ]) {
+      const parsed = parseDefinition(definition("python_sensor", config));
+      expect(definitionError(parsed)).not.toBeNull();
+    }
+    const parsed = parseDefinition(
+      definition("python_sensor", {
+        code: "def poke(context):\n    return True",
+        poke_interval_seconds: 5,
+        soft_fail: true,
+      }),
+    );
+    expect(definitionError(parsed)).toBeNull();
+    const saved = serializeDefinition(parsed);
+    const node = saved.nodes.find((item) => item.id === "n2");
+    expect(node?.config).toEqual({
+      code: "def poke(context):\n    return True",
+      poke_interval_seconds: 5,
+      soft_fail: true,
+    });
+  });
+
   it("validates and round-trips the SQL sensor", () => {
     for (const config of [
       { data_source: "db", sql: "SELECT 1", poke_interval_seconds: 4 },

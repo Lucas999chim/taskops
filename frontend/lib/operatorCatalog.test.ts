@@ -134,6 +134,25 @@ describe("readOperatorCatalog", () => {
     expect(readOperatorCatalog(null)).toBeNull();
   });
 
+  it("keeps the sensor kind and labels built-in sensors", () => {
+    const parsed = readOperatorCatalog({
+      operators: [
+        {
+          id: "wait_file",
+          label: "Wait File",
+          kind: "sensor",
+          builtin: false,
+          params: [],
+        },
+      ],
+    });
+    expect(parsed?.operators[0].kind).toBe("sensor");
+    const fallback = fallbackOperatorEntries();
+    expect(fallback.find((entry) => entry.id === "python_sensor")?.kind).toBe("sensor");
+    expect(fallback.find((entry) => entry.id === "sql_sensor")?.kind).toBe("sensor");
+    expect(fallback.find((entry) => entry.id === "python_branch")?.kind).toBe("branch");
+  });
+
   it("skips entries with an invalid id or parameter", () => {
     const parsed = readOperatorCatalog({
       operators: [

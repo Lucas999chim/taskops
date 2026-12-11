@@ -38,6 +38,7 @@ OPERATORS = (
     "timedelta",
     "python",
     "python_branch",
+    "python_sensor",
     "branch",
     "empty",
     "sql_export",
