@@ -17,6 +17,12 @@ from app.services.operators.branch import check as check_branch
 from app.services.operators.branch import execute as execute_branch
 from app.services.operators.empty import check as check_empty
 from app.services.operators.empty import execute as execute_empty
+from app.services.operators.external_task_sensor import (
+    check as check_external_task_sensor,
+)
+from app.services.operators.external_task_sensor import (
+    execute as execute_external_task_sensor,
+)
 from app.services.operators.http_request import check as check_http
 from app.services.operators.http_request import execute as execute_http
 from app.services.operators.log_text import refused
@@ -39,6 +45,8 @@ from app.services.operators.sftp import check as check_sftp
 from app.services.operators.sftp import execute as execute_sftp
 from app.services.operators.sftp_sensor import check as check_sftp_sensor
 from app.services.operators.sftp_sensor import execute as execute_sftp_sensor
+from app.services.operators.sql_sensor import check as check_sql_sensor
+from app.services.operators.sql_sensor import execute as execute_sql_sensor
 from app.services.operators.ssh import check as check_ssh
 from app.services.operators.ssh import execute as execute_ssh
 from app.services.operators.timedelta import check as check_timedelta
@@ -73,6 +81,7 @@ _SENSOR = (
     ExpandSite(("remote_path",), "plain"),
     ExpandSite(("match_pattern",), "plain"),
 )
+_EXTERNAL_SENSOR = (ExpandSite(("external_run_id",), "plain"),)
 _WAIT = (
     ExpandSite(("target_time",), "plain"),
     ExpandSite(("timezone",), "plain"),
@@ -170,6 +179,20 @@ BINDINGS: dict[str, Operator] = {
         seat=None,
         check=check_timedelta,
         run=execute_timedelta,
+    ),
+    "sql_sensor": Operator(
+        id="sql_sensor",
+        expand=_SQL,
+        seat=DataSourceSeat(),
+        check=check_sql_sensor,
+        run=execute_sql_sensor,
+    ),
+    "external_task_sensor": Operator(
+        id="external_task_sensor",
+        expand=_EXTERNAL_SENSOR,
+        seat=None,
+        check=check_external_task_sensor,
+        run=execute_external_task_sensor,
     ),
     "branch": Operator(
         id="branch",

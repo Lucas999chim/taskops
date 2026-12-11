@@ -133,6 +133,8 @@ def _execute(run_id: int) -> str:
         preview = bool(run.debug or run.try_node_id)
         scheduled_for = run.scheduled_for
         run_created_at = run.created_at
+        run_triggered_by = run.triggered_by
+        run_scheduled_flag = bool(run.scheduled)
         owner = run.worker_id
         writable = [
             attempt
@@ -279,6 +281,8 @@ def _execute(run_id: int) -> str:
                                 preview=preview,
                                 run_scheduled_for=scheduled_for,
                                 run_created_at=run_created_at,
+                                run_triggered_by=run_triggered_by,
+                                run_scheduled=run_scheduled_flag,
                             )
                         finally:
                             gate.give_back(item.id)
@@ -530,6 +534,8 @@ def _run_node(
     preview: bool = False,
     run_scheduled_for: datetime | None = None,
     run_created_at: datetime | None = None,
+    run_triggered_by: str | None = None,
+    run_scheduled: bool = False,
 ) -> OperatorOutcome:
     log_path = attempt_log_file(dag_id, run_id, item.id)
     outgoing = _outgoing_labels(definition, item.node_id)
@@ -592,6 +598,8 @@ def _run_node(
             first_started_at=first_started_at,
             run_scheduled_for=run_scheduled_for,
             run_created_at=run_created_at,
+            run_triggered_by=run_triggered_by,
+            run_scheduled=run_scheduled,
         )
     )
     if outcome.status == "reschedule":

@@ -12,6 +12,7 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.database import get_session_factory
 from app.models.connection_slot import ConnectionSlot
+from app.models.dag_version import OPERATORS
 from app.services.connection_gate import GateTarget, order_targets
 from app.services.operators.registry import registry
 from app.worker import poll_once
@@ -130,7 +131,7 @@ def test_plugin_loads_executes_with_connection_and_template(client, plugins, pg_
     assert plugin["category"] == "Custom"
     assert [param["name"] for param in plugin["params"]] == ["source", "sql"]
     assert plugin["params"][1]["templateable"] is True
-    assert len(catalog["operators"]) == 16
+    assert len(catalog["operators"]) == len(OPERATORS) + 1
 
     dag_id = _dag(
         client,

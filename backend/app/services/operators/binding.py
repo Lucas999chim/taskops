@@ -94,6 +94,10 @@ class AttemptCtx:
     first_started_at: datetime | None = None
     run_scheduled_for: datetime | None = None
     run_created_at: datetime | None = None
+    # The run's triggering identity and schedule flag let a cross-task sensor
+    # re-check the target ACL at execution time.
+    run_triggered_by: str | None = None
+    run_scheduled: bool = False
 
 
 @dataclass(frozen=True)

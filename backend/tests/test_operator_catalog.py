@@ -61,6 +61,8 @@ _EXPAND = {
         (("remote_path",), "plain"),
         (("match_pattern",), "plain"),
     ),
+    "sql_sensor": ((("sql",), "sql"),),
+    "external_task_sensor": ((("external_run_id",), "plain"),),
     "send_email": (
         (("to",), "plain"),
         (("cc",), "plain"),

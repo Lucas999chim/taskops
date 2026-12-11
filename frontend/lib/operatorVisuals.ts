@@ -20,6 +20,8 @@ const OPERATOR_ACCENTS: Record<NodeOperator, string> = {
   http: "#6366f1",
   sftp: "#14b8a6",
   sftp_sensor: "#84cc16",
+  sql_sensor: "#0f766e",
+  external_task_sensor: "#7e22ce",
   send_email: "#ec4899",
 };
 

@@ -119,6 +119,7 @@ def debug_dag_route(dag_id: int, request: Request, body: DebugCreate | None = No
             definition=payload.definition,
             dag_version_id=payload.dag_version_id,
             inputs=payload.inputs,
+            actor=actor,
         )
     except Exception as exc:
         _raise_queue_error(exc)
@@ -137,6 +138,7 @@ def dry_run_route(dag_id: int, request: Request, body: DryRunCreate | None = Non
             definition=payload.definition,
             dag_version_id=payload.dag_version_id,
             inputs=payload.inputs,
+            actor=actor,
         )
     except Exception as exc:
         _raise_queue_error(exc)
@@ -155,6 +157,7 @@ def try_run_route(dag_id: int, body: TryRunCreate, request: Request) -> dict:
             definition=body.definition,
             dag_version_id=body.dag_version_id,
             inputs=body.inputs,
+            actor=actor,
         )
     except Exception as exc:
         _raise_queue_error(exc)
@@ -189,6 +192,7 @@ def trigger_dag_route(
             triggered_by=actor.username,
             dag_version_id=payload.dag_version_id,
             inputs=payload.inputs,
+            actor=actor,
         )
         if actor.service_account_id is not None:
             strip_run_definition(queued)

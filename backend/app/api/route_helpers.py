@@ -38,6 +38,7 @@ from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import ListKind, Run, RunStatus
 from app.services.access import (
+    AccessDenied,
     is_global_admin,
     require_task_perm,
     visible_dag_ids,
@@ -67,6 +68,8 @@ _TRANSITION_LOCK_TIMEOUT_MS = 2_000
 
 
 def _raise_queue_error(exc: Exception) -> None:
+    if isinstance(exc, AccessDenied):
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
     if isinstance(exc, DagNotFound):
         raise HTTPException(status_code=404, detail="dag not found") from None
     if isinstance(exc, DagVersionNotFound):

@@ -23,6 +23,8 @@ export const OPERATORS = [
   "http",
   "sftp",
   "sftp_sensor",
+  "sql_sensor",
+  "external_task_sensor",
   "send_email",
 ] as const;
 
@@ -41,6 +43,18 @@ export type PythonMode = "inline" | "file";
 export type SqlBranchMode = "boolean" | "node_id";
 export type SqlCheckMode = "truthy" | "row_exists";
 export type SqlFetchMode = "none" | "scalar" | "first_row";
+export type SqlSensorCondition = "truthy" | "row_exists";
+export type ExternalMatchMode =
+  | "aligned_schedule"
+  | "latest_within_window"
+  | "exact_run_id";
+export type ExternalSensorState =
+  | "queued"
+  | "running"
+  | "rescheduled"
+  | "success"
+  | "failed"
+  | "cancelled";
 export type HeaderPair = { name: string; value: string };
 export type SheetDraft = { name: string; sql: string };
 
@@ -110,6 +124,18 @@ export type OperatorConfig = {
   poke_interval_seconds?: number;
   soft_fail?: boolean;
   require_stable?: boolean;
+  /** SQL sensor: truthy first column or any row. */
+  success_condition?: SqlSensorCondition;
+  fail_on_empty?: boolean;
+  /** External task sensor. */
+  external_dag_id?: string;
+  external_node_id?: string;
+  match_mode?: ExternalMatchMode;
+  tolerance_seconds?: number;
+  window_seconds?: number;
+  external_run_id?: string;
+  allowed_states?: ExternalSensorState[];
+  failed_states?: ExternalSensorState[];
   smtp_connection?: string;
   to?: string;
   cc?: string;
@@ -182,6 +208,10 @@ export function operatorLabel(operator: string): string {
       return "SFTP";
     case "sftp_sensor":
       return "SFTP sensor";
+    case "sql_sensor":
+      return "SQL sensor";
+    case "external_task_sensor":
+      return "External task sensor";
     case "send_email":
       return "Send email";
     default:
@@ -233,6 +263,28 @@ export function defaultConfig(operator: string): OperatorConfig {
       return { host: "", direction: "put", local_path: "", remote_path: "" };
     case "sftp_sensor":
       return { host: "", remote_path: "", match_pattern: "" };
+    case "sql_sensor":
+      return {
+        data_source: "",
+        sql: "",
+        poke_interval_seconds: 30,
+        success_condition: "truthy",
+        fail_on_empty: false,
+        soft_fail: false,
+      };
+    case "external_task_sensor":
+      return {
+        external_dag_id: "",
+        external_node_id: "",
+        match_mode: "aligned_schedule",
+        offset_seconds: 0,
+        tolerance_seconds: 300,
+        window_seconds: 86400,
+        allowed_states: ["success"],
+        failed_states: ["failed", "cancelled"],
+        poke_interval_seconds: 30,
+        soft_fail: false,
+      };
     case "send_email":
       return {
         smtp_connection: "",
@@ -573,6 +625,121 @@ function configError(node: DagNode): string | null {
       return "sftp_sensor require_stable must be true or false";
     }
   }
+  if (node.operator === "sql_sensor") {
+    if (!config.data_source?.trim()) return "sql_sensor requires data_source";
+    if (!config.sql?.trim()) return "sql_sensor requires sql";
+    if (
+      config.success_condition !== undefined &&
+      config.success_condition !== "truthy" &&
+      config.success_condition !== "row_exists"
+    ) {
+      return "sql_sensor success_condition must be truthy or row_exists";
+    }
+    if (
+      config.poke_interval_seconds !== undefined &&
+      (typeof config.poke_interval_seconds !== "number" ||
+        !Number.isFinite(config.poke_interval_seconds) ||
+        config.poke_interval_seconds < 5 ||
+        config.poke_interval_seconds > MAX_SENSOR_POKE_SECONDS)
+    ) {
+      return `sql_sensor poke_interval_seconds must be between 5 and ${MAX_SENSOR_POKE_SECONDS}`;
+    }
+    if (config.fail_on_empty !== undefined && typeof config.fail_on_empty !== "boolean") {
+      return "sql_sensor fail_on_empty must be true or false";
+    }
+    if (config.soft_fail !== undefined && typeof config.soft_fail !== "boolean") {
+      return "sql_sensor soft_fail must be true or false";
+    }
+  }
+  if (node.operator === "external_task_sensor") {
+    if (!config.external_dag_id?.trim()) return "external_task_sensor requires external_dag_id";
+    if (!/^[1-9][0-9]*$/.test(config.external_dag_id.trim())) {
+      return "external_task_sensor external_dag_id must be a task id";
+    }
+    const mode = config.match_mode ?? "aligned_schedule";
+    if (
+      mode !== "aligned_schedule" &&
+      mode !== "latest_within_window" &&
+      mode !== "exact_run_id"
+    ) {
+      return "external_task_sensor match_mode is invalid";
+    }
+    if (
+      config.external_node_id !== undefined &&
+      config.external_node_id.length > 255
+    ) {
+      return "external_task_sensor external_node_id is invalid";
+    }
+    if (mode === "aligned_schedule") {
+      if (
+        config.offset_seconds !== undefined &&
+        (typeof config.offset_seconds !== "number" ||
+          !Number.isFinite(config.offset_seconds) ||
+          Math.abs(config.offset_seconds) > MAX_WAIT_SECONDS)
+      ) {
+        return `external_task_sensor offset_seconds must be between -${MAX_WAIT_SECONDS} and ${MAX_WAIT_SECONDS}`;
+      }
+      if (
+        config.tolerance_seconds !== undefined &&
+        (typeof config.tolerance_seconds !== "number" ||
+          !Number.isFinite(config.tolerance_seconds) ||
+          config.tolerance_seconds < 0 ||
+          config.tolerance_seconds > MAX_SENSOR_POKE_SECONDS)
+      ) {
+        return `external_task_sensor tolerance_seconds must be between 0 and ${MAX_SENSOR_POKE_SECONDS}`;
+      }
+    }
+    if (mode === "latest_within_window") {
+      if (
+        config.window_seconds !== undefined &&
+        (typeof config.window_seconds !== "number" ||
+          !Number.isFinite(config.window_seconds) ||
+          config.window_seconds < 60 ||
+          config.window_seconds > MAX_WAIT_SECONDS)
+      ) {
+        return `external_task_sensor window_seconds must be between 60 and ${MAX_WAIT_SECONDS}`;
+      }
+    }
+    if (mode === "exact_run_id") {
+      const runId = config.external_run_id?.trim() ?? "";
+      if (!runId) return "external_task_sensor requires external_run_id";
+      if (!runId.includes("{{") && !/^[1-9][0-9]*$/.test(runId)) {
+        return "external_task_sensor external_run_id must be a run id or template";
+      }
+    }
+    for (const [field, states] of [
+      ["allowed_states", config.allowed_states],
+      ["failed_states", config.failed_states],
+    ] as const) {
+      if (
+        states !== undefined &&
+        (states.length === 0 ||
+          states.some(
+            (state) =>
+              state !== "queued" &&
+              state !== "running" &&
+              state !== "rescheduled" &&
+              state !== "success" &&
+              state !== "failed" &&
+              state !== "cancelled",
+          ))
+      ) {
+        return `external_task_sensor ${field} is invalid`;
+      }
+    }
+    if (
+      config.poke_interval_seconds !== undefined &&
+      (typeof config.poke_interval_seconds !== "number" ||
+        !Number.isFinite(config.poke_interval_seconds) ||
+        config.poke_interval_seconds < 5 ||
+        config.poke_interval_seconds > MAX_SENSOR_POKE_SECONDS)
+    ) {
+      return `external_task_sensor poke_interval_seconds must be between 5 and ${MAX_SENSOR_POKE_SECONDS}`;
+    }
+    if (config.soft_fail !== undefined && typeof config.soft_fail !== "boolean") {
+      return "external_task_sensor soft_fail must be true or false";
+    }
+  }
   if (node.operator === "branch") {
     if (!config.left_node?.trim()) return "branch requires an upstream node";
     if (!config.left_field?.trim() || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(config.left_field.trim())) {
@@ -596,6 +763,8 @@ function configError(node: DagNode): string | null {
     case "http":
     case "sftp":
     case "sftp_sensor":
+    case "sql_sensor":
+    case "external_task_sensor":
     case "send_email":
     default:
       break;
@@ -650,6 +819,23 @@ function readSheets(raw: unknown): SheetDraft[] | undefined {
       sql: typeof row.sql === "string" ? row.sql : "",
     };
   });
+}
+
+const SENSOR_STATES: readonly ExternalSensorState[] = [
+  "queued",
+  "running",
+  "rescheduled",
+  "success",
+  "failed",
+  "cancelled",
+];
+
+function readSensorStates(raw: unknown): ExternalSensorState[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const states = raw.filter((item): item is ExternalSensorState =>
+    SENSOR_STATES.includes(item as ExternalSensorState),
+  );
+  return states;
 }
 
 function readHeaders(raw: unknown): HeaderPair[] | undefined {
@@ -774,6 +960,40 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
   if (typeof source.local_path === "string") config.local_path = source.local_path;
   if (typeof source.remote_path === "string") config.remote_path = source.remote_path;
   if (typeof source.match_pattern === "string") config.match_pattern = source.match_pattern;
+  if (source.success_condition === "truthy" || source.success_condition === "row_exists") {
+    config.success_condition = source.success_condition;
+  }
+  if (typeof source.fail_on_empty === "boolean") config.fail_on_empty = source.fail_on_empty;
+  if (typeof source.external_dag_id === "string" || typeof source.external_dag_id === "number") {
+    config.external_dag_id = String(source.external_dag_id);
+  }
+  if (typeof source.external_node_id === "string") config.external_node_id = source.external_node_id;
+  if (
+    source.match_mode === "aligned_schedule" ||
+    source.match_mode === "latest_within_window" ||
+    source.match_mode === "exact_run_id"
+  ) {
+    config.match_mode = source.match_mode;
+  }
+  if (
+    typeof source.tolerance_seconds === "number" &&
+    Number.isFinite(source.tolerance_seconds)
+  ) {
+    config.tolerance_seconds = source.tolerance_seconds;
+  }
+  if (
+    typeof source.window_seconds === "number" &&
+    Number.isFinite(source.window_seconds)
+  ) {
+    config.window_seconds = source.window_seconds;
+  }
+  if (typeof source.external_run_id === "string" || typeof source.external_run_id === "number") {
+    config.external_run_id = String(source.external_run_id);
+  }
+  const allowedStates = readSensorStates(source.allowed_states);
+  if (allowedStates) config.allowed_states = allowedStates;
+  const failedStates = readSensorStates(source.failed_states);
+  if (failedStates) config.failed_states = failedStates;
   if (typeof source.smtp_connection === "string" || typeof source.smtp_connection === "number") {
     config.smtp_connection = String(source.smtp_connection);
   }
@@ -833,6 +1053,8 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
     case "http":
     case "sftp":
     case "sftp_sensor":
+    case "sql_sensor":
+    case "external_task_sensor":
     case "send_email":
     default:
       break;
@@ -929,6 +1151,43 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
     }
     if (config.soft_fail === true) next.soft_fail = true;
     if (config.require_stable === false) next.require_stable = false;
+  }
+  if (operator === "sql_sensor") {
+    next.data_source = config.data_source ?? "";
+    next.sql = config.sql ?? "";
+    next.success_condition =
+      config.success_condition === "row_exists" ? "row_exists" : "truthy";
+    next.poke_interval_seconds = config.poke_interval_seconds ?? 30;
+    if (config.fail_on_empty === true) next.fail_on_empty = true;
+    if (config.soft_fail === true) next.soft_fail = true;
+  }
+  if (operator === "external_task_sensor") {
+    const mode: ExternalMatchMode =
+      config.match_mode === "latest_within_window" || config.match_mode === "exact_run_id"
+        ? config.match_mode
+        : "aligned_schedule";
+    next.external_dag_id = config.external_dag_id ?? "";
+    next.match_mode = mode;
+    const nodeId = config.external_node_id?.trim();
+    if (nodeId) next.external_node_id = nodeId;
+    if (mode === "aligned_schedule") {
+      next.offset_seconds = config.offset_seconds ?? 0;
+      next.tolerance_seconds = config.tolerance_seconds ?? 300;
+    } else if (mode === "latest_within_window") {
+      next.window_seconds = config.window_seconds ?? 86400;
+    } else {
+      next.external_run_id = config.external_run_id ?? "";
+    }
+    next.allowed_states =
+      config.allowed_states && config.allowed_states.length > 0
+        ? config.allowed_states
+        : ["success"];
+    next.failed_states =
+      config.failed_states && config.failed_states.length > 0
+        ? config.failed_states
+        : ["failed", "cancelled"];
+    next.poke_interval_seconds = config.poke_interval_seconds ?? 30;
+    if (config.soft_fail === true) next.soft_fail = true;
   }
   if (operator === "send_email") {
     next.smtp_connection = config.smtp_connection ?? "";

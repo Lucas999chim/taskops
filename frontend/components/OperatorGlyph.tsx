@@ -145,6 +145,8 @@ const OPERATOR_ICONS: Record<string, ReactNode> = {
   http: <Globe aria-hidden="true" />,
   sftp: <Upload aria-hidden="true" />,
   sftp_sensor: <Radar aria-hidden="true" />,
+  sql_sensor: <Radar aria-hidden="true" />,
+  external_task_sensor: <Workflow aria-hidden="true" />,
   send_email: <Mail aria-hidden="true" />,
 };
 

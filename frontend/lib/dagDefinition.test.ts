@@ -117,6 +117,77 @@ describe("custom and removed operators", () => {
     expect(definitionError(ok)).toBeNull();
   });
 
+  it("validates and round-trips the SQL sensor", () => {
+    for (const config of [
+      { data_source: "db", sql: "SELECT 1", poke_interval_seconds: 4 },
+      { data_source: "db", sql: "SELECT 1", poke_interval_seconds: 1e308 },
+    ]) {
+      const parsed = parseDefinition(definition("sql_sensor", config));
+      expect(definitionError(parsed)).not.toBeNull();
+    }
+    const parsed = parseDefinition(
+      definition("sql_sensor", {
+        data_source: "db",
+        sql: "SELECT 1",
+        success_condition: "row_exists",
+        poke_interval_seconds: 5,
+        fail_on_empty: true,
+        soft_fail: true,
+      }),
+    );
+    expect(definitionError(parsed)).toBeNull();
+    const saved = serializeDefinition(parsed);
+    const node = saved.nodes.find((item) => item.id === "n2");
+    expect(node?.config).toEqual({
+      data_source: "db",
+      sql: "SELECT 1",
+      success_condition: "row_exists",
+      poke_interval_seconds: 5,
+      fail_on_empty: true,
+      soft_fail: true,
+    });
+  });
+
+  it("validates and round-trips the external task sensor", () => {
+    for (const config of [
+      { external_dag_id: "" },
+      { external_dag_id: "abc" },
+      { external_dag_id: "1", match_mode: "latest_within_window", window_seconds: 10 },
+      { external_dag_id: "1", match_mode: "exact_run_id", external_run_id: "abc" },
+      { external_dag_id: "1", allowed_states: [] },
+      { external_dag_id: "1", failed_states: ["bogus"] },
+      { external_dag_id: "1", poke_interval_seconds: 4 },
+    ]) {
+      const parsed = parseDefinition(definition("external_task_sensor", config));
+      expect(definitionError(parsed)).not.toBeNull();
+    }
+    const parsed = parseDefinition(
+      definition("external_task_sensor", {
+        external_dag_id: "7",
+        external_node_id: "extract",
+        match_mode: "exact_run_id",
+        external_run_id: "{{ xcom.upstream.run_id }}",
+        allowed_states: ["success", "failed"],
+        failed_states: ["cancelled"],
+        poke_interval_seconds: 60,
+        soft_fail: true,
+      }),
+    );
+    expect(definitionError(parsed)).toBeNull();
+    const saved = serializeDefinition(parsed);
+    const node = saved.nodes.find((item) => item.id === "n2");
+    expect(node?.config).toMatchObject({
+      external_dag_id: "7",
+      external_node_id: "extract",
+      match_mode: "exact_run_id",
+      external_run_id: "{{ xcom.upstream.run_id }}",
+      allowed_states: ["success", "failed"],
+      failed_states: ["cancelled"],
+      poke_interval_seconds: 60,
+      soft_fail: true,
+    });
+  });
+
   it("labels an unknown operator with its raw id and has no built-in defaults", () => {
     expect(operatorLabel("removed_plugin")).toBe("removed_plugin");
     expect(defaultConfig("removed_plugin")).toEqual({});
