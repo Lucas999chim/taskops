@@ -50,6 +50,10 @@
   --tone-queued-border: #e4e4e7;
   --tone-queued-text: #52525b;
   --tone-queued-dot: #a1a1aa;
+  --tone-rescheduled-bg: #f5f3ff;
+  --tone-rescheduled-border: #ddd6fe;
+  --tone-rescheduled-text: #6d28d9;
+  --tone-rescheduled-dot: #8b5cf6;
 
   --radius: 0.5rem;
   --ease-precision: cubic-bezier(0.2, 0, 0, 1);
@@ -102,6 +106,10 @@
   --tone-queued-border: rgba(255, 255, 255, 0.12);
   --tone-queued-text: #d4d4d8;
   --tone-queued-dot: #71717a;
+  --tone-rescheduled-bg: rgba(139, 92, 246, 0.14);
+  --tone-rescheduled-border: rgba(139, 92, 246, 0.42);
+  --tone-rescheduled-text: #c4b5fd;
+  --tone-rescheduled-dot: #a78bfa;
 }
 
 @theme inline {
@@ -421,6 +429,12 @@
   border-color: var(--tone-running-border);
 }
 
+.react-flow__node .operator-node.is-run-rescheduled,
+.react-flow__node:hover .operator-node.is-run-rescheduled {
+  border-color: var(--tone-rescheduled-border);
+  border-style: dashed;
+}
+
 .react-flow__node .operator-node.is-run-success,
 .react-flow__node:hover .operator-node.is-run-success {
   border-color: var(--tone-success-border);
@@ -461,6 +475,12 @@
   border-color: var(--tone-running-border);
   background: var(--tone-running-bg);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent);
+}
+
+.react-flow__node .operator-node.is-selected.is-run-rescheduled {
+  border-color: var(--tone-rescheduled-border);
+  background: var(--tone-rescheduled-bg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone-rescheduled-dot) 18%, transparent);
 }
 
 .react-flow__node .operator-node.is-selected.is-run-success {
@@ -519,6 +539,10 @@
 .operator-node__status.is-run-running,
 .operator-node__status.is-run-checking {
   color: var(--tone-running-text);
+}
+
+.operator-node__status.is-run-rescheduled {
+  color: var(--tone-rescheduled-text);
 }
 
 .operator-node__status.is-run-success {
@@ -1074,6 +1098,11 @@
 .operator-node__dot.is-run-checking {
   background: var(--tone-running-dot);
   animation: status-pulse 1.4s ease-in-out infinite;
+}
+
+.operator-node__dot.is-run-rescheduled {
+  background: var(--tone-rescheduled-dot);
+  animation: status-pulse 1.8s ease-in-out infinite;
 }
 
 .operator-node__dot.is-run-success {

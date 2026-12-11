@@ -10,12 +10,12 @@ from sqlalchemy import select, update
 
 from app.config import get_settings
 from app.database import get_session_factory, immediate_transaction
-from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
+from app.models.attempt import LOG_PATH_TEMPLATE, Attempt, AttemptStatus
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.graph import node_map
 from app.services.retry_policy import node_retry_limit
-from app.services.lifecycle import as_status, utcnow
+from app.services.lifecycle import as_attempt_status, as_status, utcnow
 from app.services.logs import append_log, attempt_log_file
 from app.services.xcom import XcomError, parse_xcom_log, parse_xcom_typed
 from app.services.xcom_store import store_attempt_xcom
@@ -47,11 +47,12 @@ def _terminal_attempt(
     the run is cancelled, but a failed run still cannot receive a success.
     """
     values: dict[str, object] = {
-        "status": target,
+        "status": AttemptStatus(target.value),
         "failure_cause": cause,
         "lease_owner": None,
         "lease_expires_at": None,
         "heartbeat_at": None,
+        "reschedule_at": None,
     }
     if isinstance(selected_edge, str) and selected_edge in {"true", "false"}:
         values["selected_edge"] = selected_edge
@@ -137,7 +138,7 @@ def _fail_with_retry(attempt_id: int, identity: str, cause: str) -> str | None:
             attempt is None
             or attempt.read_only
             or attempt.node_id is None
-            or as_status(attempt.status) is not RunStatus.RUNNING
+            or as_attempt_status(attempt.status) is not AttemptStatus.RUNNING
             or attempt.lease_owner != identity
             or attempt.cancel_requested_at is not None
         ):
@@ -167,11 +168,12 @@ def _fail_with_retry(attempt_id: int, identity: str, cause: str) -> str | None:
                 Attempt.lease_owner == identity,
             )
             .values(
-                status=RunStatus.FAILED,
+                status=AttemptStatus.FAILED,
                 failure_cause=cause,
                 lease_owner=None,
                 lease_expires_at=None,
                 heartbeat_at=None,
+                reschedule_at=None,
             )
         )
         if result.rowcount != 1:
@@ -182,7 +184,7 @@ def _fail_with_retry(attempt_id: int, identity: str, cause: str) -> str | None:
             node_id=attempt.node_id,
             attempt_number=attempt.attempt_number,
             retry_index=new_index,
-            status=RunStatus.QUEUED,
+            status=AttemptStatus.QUEUED,
             read_only=False,
             created_at=utcnow(),
         )

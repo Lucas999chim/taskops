@@ -29,6 +29,11 @@ EMPTY_OPERATOR = "empty"
 # timeout. Every other operator is an executable node. python_branch and
 # sql_branch run work, so they are executable even though they steer the graph.
 CONTROL_OPERATORS = frozenset({START_OPERATOR, BRANCH_OPERATOR, EMPTY_OPERATOR})
+# Wait is evaluated by the node-mode control lane too, but it keeps its
+# timeout and pass_output support, so it is not a pure control node.
+WAIT_OPERATOR = "timedelta"
+INLINE_WAIT_OPERATORS = frozenset({WAIT_OPERATOR})
+INLINE_OPERATORS = CONTROL_OPERATORS | INLINE_WAIT_OPERATORS
 
 
 def display_name_error(definition: object) -> str | None:

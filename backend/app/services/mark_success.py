@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.database import immediate_transaction
 from app.errors import RunNotFound
-from app.models.attempt import Attempt
+from app.models.attempt import Attempt, AttemptStatus
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.audit_log import MARK_SUCCESS, append_audit
@@ -244,7 +244,7 @@ def _freeze_attempt(
             node_id=node_id,
             attempt_number=1,
             retry_index=0,
-            status=RunStatus.SUCCESS,
+            status=AttemptStatus.SUCCESS,
             read_only=True,
             created_at=utcnow(),
         )
@@ -259,7 +259,7 @@ def _freeze_attempt(
             node_id=node_id,
             attempt_number=int(attempt.attempt_number or 0) + 1,
             retry_index=0,
-            status=RunStatus.SUCCESS,
+            status=AttemptStatus.SUCCESS,
             read_only=True,
             created_at=utcnow(),
         )
@@ -295,7 +295,7 @@ def _set_writable_success(session: Session, attempt_ids: list[int]) -> None:
             Attempt.id.in_(attempt_ids),
             Attempt.read_only.is_(False),
         )
-        .values(status=RunStatus.SUCCESS, read_only=True, failure_cause=None)
+        .values(status=AttemptStatus.SUCCESS, read_only=True, failure_cause=None)
     )
     session.flush()
 

@@ -24,11 +24,11 @@ import sys
 from pathlib import Path
 
 from app.database import get_session_factory
-from app.models.attempt import Attempt
+from app.models.attempt import Attempt, AttemptStatus
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
-from app.services.lifecycle import as_status
+from app.services.lifecycle import as_attempt_status, as_status
 from app.services.logs import append_log, attempt_log_file
 from app.services.graph import direct_downstream, direct_parents, node_map, outgoing_labels
 from app.services.operators.binding import AttemptCtx
@@ -148,6 +148,10 @@ def _run(attempt_id: int) -> OperatorOutcome:
         typed,
         log_path,
         attempt,
+        sensor_state,
+        first_started_at,
+        run_scheduled_for,
+        run_created_at,
     ) = loaded
     try:
         with open_scope(run_id, definition, dry_run=False) as scope:
@@ -165,6 +169,10 @@ def _run(attempt_id: int) -> OperatorOutcome:
                 log_path=log_path,
                 scope=scope,
                 attempt=attempt,
+                sensor_state=sensor_state,
+                first_started_at=first_started_at,
+                run_scheduled_for=run_scheduled_for,
+                run_created_at=run_created_at,
             )
     except CredentialError:
         append_log(log_path, "inputs decrypt failed", level="ERROR")
@@ -183,7 +191,7 @@ def _load(attempt_id: int):
         attempt = session.get(Attempt, attempt_id)
         if attempt is None or attempt.read_only or not attempt.node_id:
             return OperatorOutcome("failed", "attempt is not an executable node", retryable=False)
-        if as_status(attempt.status) is not RunStatus.RUNNING:
+        if as_attempt_status(attempt.status) is not AttemptStatus.RUNNING:
             return OperatorOutcome("failed", "attempt is not running", retryable=False)
         run = session.get(Run, attempt.run_id)
         if run is None or as_status(run.status) is not RunStatus.RUNNING or not run.node_mode:
@@ -210,6 +218,10 @@ def _load(attempt_id: int):
             typed,
             attempt_log_file(run.dag_id, run.id, attempt.id),
             int(attempt.retry_index or 0) + 1,
+            dict(attempt.sensor_state or {}),
+            attempt.first_started_at,
+            run.scheduled_for,
+            run.created_at,
         )
 
 
@@ -228,6 +240,10 @@ def _run_operator(
     log_path: Path,
     scope,
     attempt: int,
+    sensor_state: dict,
+    first_started_at,
+    run_scheduled_for,
+    run_created_at,
 ) -> OperatorOutcome:
     operator = node.get("operator")
     if operator in ("start", "branch", "empty"):
@@ -271,6 +287,12 @@ def _run_operator(
             downstream=downstream,
             attempt=attempt,
             retry_index=attempt - 1,
+            sensor_state=sensor_state,
+            node_mode=True,
+            preview=False,
+            first_started_at=first_started_at,
+            run_scheduled_for=run_scheduled_for,
+            run_created_at=run_created_at,
         )
     )
     if outcome.status == "failed" and not _is_retryable_failure(outcome.message):
@@ -292,6 +314,10 @@ def _write_result(fd: int, outcome: OperatorOutcome) -> None:
         ),
         "failure_cause": None if outcome.status == "success" else "operator_failed",
         "retryable": bool(outcome.retryable),
+        "wake_at": outcome.wake_at.isoformat() if outcome.wake_at is not None else None,
+        "sensor_state": outcome.sensor_state,
+        "summary": outcome.summary,
+        "soft_fail": bool(outcome.soft_fail),
     }
     try:
         os.write(fd, json.dumps(payload).encode("utf-8"))

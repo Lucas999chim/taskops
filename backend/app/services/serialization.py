@@ -68,7 +68,19 @@ def attempt_payload(
         "selected_nodes": attempt.selected_nodes,
         "failure_cause": attempt.failure_cause,
         "lease_expires_at": _iso(attempt.lease_expires_at),
+        # Reschedule foundation. Additive for existing API clients.
+        "first_started_at": _iso(attempt.first_started_at),
+        "reschedule_at": _iso(attempt.reschedule_at),
+        "reschedule_summary": _reschedule_summary(attempt.sensor_state),
+        "sensor_state": attempt.sensor_state,
     }
+
+
+def _reschedule_summary(state: object) -> str | None:
+    if not isinstance(state, dict):
+        return None
+    summary = state.get("__summary__")
+    return summary if isinstance(summary, str) and summary else None
 
 
 def run_payload(
@@ -153,7 +165,17 @@ def _attempt_counts(
         if operators.get(node_id) not in CONTROL_OPERATORS
         and status_value(attempt.status) == "running"
     )
-    return {"running_nodes": running, "ready_nodes": 0, "control_nodes": control}
+    rescheduled = sum(
+        1
+        for attempt in current.values()
+        if status_value(attempt.status) == "rescheduled"
+    )
+    return {
+        "running_nodes": running,
+        "rescheduled_nodes": rescheduled,
+        "ready_nodes": 0,
+        "control_nodes": control,
+    }
 
 
 def run_summary_payload(run: Run, *, version: int) -> dict:

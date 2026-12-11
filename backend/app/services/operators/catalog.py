@@ -73,6 +73,10 @@ _SENSOR = (
     ExpandSite(("remote_path",), "plain"),
     ExpandSite(("match_pattern",), "plain"),
 )
+_WAIT = (
+    ExpandSite(("target_time",), "plain"),
+    ExpandSite(("timezone",), "plain"),
+)
 _EMAIL = (
     ExpandSite(("to",), "plain"),
     ExpandSite(("cc",), "plain"),
@@ -162,7 +166,7 @@ BINDINGS: dict[str, Operator] = {
     ),
     "timedelta": Operator(
         id="timedelta",
-        expand=(),
+        expand=_WAIT,
         seat=None,
         check=check_timedelta,
         run=execute_timedelta,

@@ -4,12 +4,20 @@ import type { CSSProperties } from "react";
 
 import { cn } from "@/lib/utils";
 
-type Tone = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "neutral";
+type Tone =
+  | "queued"
+  | "running"
+  | "rescheduled"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "neutral";
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {
   queued: { label: "Queued", tone: "queued" },
   pending: { label: "Queued", tone: "queued" },
   running: { label: "Running", tone: "running" },
+  rescheduled: { label: "Rescheduled", tone: "rescheduled" },
   success: { label: "Succeeded", tone: "succeeded" },
   succeeded: { label: "Succeeded", tone: "succeeded" },
   failed: { label: "Failed", tone: "failed" },
@@ -50,7 +58,8 @@ export function StatusTag({ status, className }: { status: string; className?: s
         style={{ backgroundColor: `var(--tone-${colorTone}-dot)` }}
         className={cn(
           "size-1.5 shrink-0 rounded-full",
-          tone === "running" && "animate-pulse motion-reduce:animate-none",
+          (tone === "running" || tone === "rescheduled") &&
+            "animate-pulse motion-reduce:animate-none",
         )}
       />
       {label}

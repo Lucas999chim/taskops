@@ -49,7 +49,11 @@ BUILTIN_META: dict[str, tuple[str, str, str]] = {
     "bash": ("Bash", "Command", "Run a shell command on the worker."),
     "python": ("Python", "Code", "Run inline or mounted Python."),
     "python_branch": ("Python Branch", "Code", "Run Python and select downstream nodes."),
-    "timedelta": ("Wait", "Control", "Wait for a number of seconds."),
+    "timedelta": (
+        "Wait",
+        "Control",
+        "Wait for a duration, after the schedule time, or until a specific time.",
+    ),
     "branch": ("Branch", "Control", "Compare two values and pick true or false."),
     "empty": ("Empty", "Control", "Succeed immediately as a join or anchor."),
     "http": ("HTTP Request", "Network", "Call an HTTP connection."),

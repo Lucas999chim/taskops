@@ -270,7 +270,8 @@ export function CanvasRunProvider({
         setLogError(null);
         setLogLoading(false);
         const row = attemptsRef.current.find((item) => item.id === attemptId);
-        const attemptLive = row === undefined || row.status === "queued" || row.status === "running";
+        const attemptLive =
+          row === undefined || row.status === "queued" || row.status === "running" || row.status === "rescheduled";
         if (stopped) return;
         if (!chunk.eof && advanced && chunk.content.length > 0) {
           timer = window.setTimeout(() => void pull(), 0);
@@ -621,6 +622,8 @@ function statusLabel(status: string): string {
       return "Queued";
     case "running":
       return "Running";
+    case "rescheduled":
+      return "Rescheduled";
     case "success":
       return "Succeeded";
     case "failed":

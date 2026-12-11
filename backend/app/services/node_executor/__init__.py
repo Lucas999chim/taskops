@@ -24,6 +24,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 
 from app.config import get_settings
 from app.services.heartbeat import current_worker_id
+from app.services.reschedule import expire_due_timeouts, wake_due_reschedules
 
 from ._lookup import facade
 from .activation import _activation_run_cap, _fail_direct, activate_queued_node_run
@@ -161,6 +162,8 @@ __all__ = [
     "_ACTIVE_LOCK",
     "_CONTROL",
     "_TERMINAL",
+    "wake_due_reschedules",
+    "expire_due_timeouts",
     # tick
     "node_tick",
 ]
@@ -199,12 +202,24 @@ def node_tick(worker_id: str | None = None) -> int | None:
     last: int | None = started
     attempted: set[int] = set()
     pending: set[Future[str]] = set()
+    # A parked attempt can become due while sibling slots are still running.
+    try:
+        facade("expire_due_timeouts")()
+    except Exception:
+        logger.exception("reschedule timeout sweep failed")
+    try:
+        facade("wake_due_reschedules")()
+    except Exception:
+        logger.exception("reschedule wake sweep failed")
     with ThreadPoolExecutor(
         max_workers=slots,
         thread_name_prefix="node-slot",
     ) as executor:
         while True:
-            facade("evaluate_ready_control_nodes")()
+            try:
+                facade("evaluate_ready_control_nodes")()
+            except Exception:
+                logger.exception("control lane failed")
             while len(pending) < slots:
                 attempt_id = facade("_next_owned_running")(attempted, identity)
                 if attempt_id is None:
@@ -216,14 +231,26 @@ def node_tick(worker_id: str | None = None) -> int | None:
                 pending.add(executor.submit(execute_claimed_node, attempt_id, identity))
             if not pending:
                 break
-            done, pending = wait(pending, return_when=FIRST_COMPLETED)
+            # A short wait lets a due Wait wake while long nodes still hold
+            # every slot; the normal case has no extra database work.
+            done, pending = wait(pending, timeout=1.0, return_when=FIRST_COMPLETED)
+            try:
+                facade("wake_due_reschedules")()
+            except Exception:
+                logger.exception("reschedule wake sweep failed")
             for future in done:
                 try:
                     future.result()
                 except Exception:
                     logger.exception("node slot failed")
-            facade("evaluate_ready_control_nodes")()
-    facade("finalize_completed_node_runs")()
+            try:
+                facade("evaluate_ready_control_nodes")()
+            except Exception:
+                logger.exception("control lane failed")
+    try:
+        facade("finalize_completed_node_runs")()
+    except Exception:
+        logger.exception("node run finalization failed")
     try:
         facade("reconcile_runtime_counter")()
     except Exception:

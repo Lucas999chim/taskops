@@ -1,6 +1,12 @@
 import { isOperator, operatorLabel, START_OPERATOR } from "@/lib/dagDefinition";
 
-export type AttemptStatus = "queued" | "running" | "success" | "failed" | "cancelled";
+export type AttemptStatus =
+  | "queued"
+  | "running"
+  | "rescheduled"
+  | "success"
+  | "failed"
+  | "cancelled";
 
 export type CanvasTone = AttemptStatus | "checking" | "checked" | "check-failed";
 
@@ -33,6 +39,9 @@ export type AttemptRef = {
   selected_edge?: string | null;
   failure_cause?: string | null;
   lease_expires_at?: string | null;
+  first_started_at?: string | null;
+  reschedule_at?: string | null;
+  reschedule_summary?: string | null;
 };
 
 export const CONNECTION_WAIT_TAG = "Waiting for connection";
@@ -58,7 +67,15 @@ export function readConnectionWait(value: unknown): ConnectionWaitRef | null {
 
 export type SnapshotBorder = { color: string; dashed: boolean };
 
-type BorderKind = "pending" | "running" | "success" | "failed" | "cancelled" | "skipped" | "none";
+type BorderKind =
+  | "pending"
+  | "running"
+  | "rescheduled"
+  | "success"
+  | "failed"
+  | "cancelled"
+  | "skipped"
+  | "none";
 
 /** Run-detail node border. Queued uses the pending color. No attempt is dashed. */
 export function snapshotNodeBorder(status: string | null): SnapshotBorder {
@@ -68,6 +85,8 @@ export function snapshotNodeBorder(status: string | null): SnapshotBorder {
       return { color: "#94a3b8", dashed: false };
     case "running":
       return { color: "#3b82f6", dashed: false };
+    case "rescheduled":
+      return { color: "#8b5cf6", dashed: true };
     case "success":
       return { color: "#22c55e", dashed: false };
     case "failed":
@@ -99,6 +118,7 @@ function borderKind(status: string | null): BorderKind {
     case "queued":
       return "pending";
     case "running":
+    case "rescheduled":
     case "success":
     case "failed":
     case "cancelled":
@@ -135,6 +155,8 @@ export function attemptStatusColor(status: AttemptStatus): string {
       return "#D1D5DB";
     case "running":
       return "#2563EB";
+    case "rescheduled":
+      return "#7C3AED";
     case "success":
       return "#16A34A";
     case "failed":
@@ -162,6 +184,7 @@ export function canvasTone(status: AttemptStatus, dryRun: boolean): CanvasTone {
     case "running":
       return "checking";
     case "queued":
+    case "rescheduled":
     case "cancelled":
       return status;
     default: {
@@ -177,6 +200,8 @@ export function canvasToneLabel(tone: CanvasTone): string {
       return "Queued";
     case "running":
       return "Running";
+    case "rescheduled":
+      return "Rescheduled";
     case "checking":
       return "Checking";
     case "success":
@@ -246,6 +271,7 @@ function isAttemptStatus(status: string): status is AttemptStatus {
   switch (status) {
     case "queued":
     case "running":
+    case "rescheduled":
     case "success":
     case "failed":
     case "cancelled":

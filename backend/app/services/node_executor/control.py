@@ -1,12 +1,22 @@
-"""Inline evaluation of ready control nodes (``start``, ``branch``, ``empty``)."""
+"""Inline evaluation of ready control nodes and Wait attempts.
+
+``start``, ``branch``, ``empty``, and ``timedelta`` never spawn a child in node
+mode. Wait is evaluated here: due means success, not due stores a rescheduled
+attempt with its wake time. The attempt keeps no lease and no executable slot.
+"""
 
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.database import get_session_factory, immediate_transaction
+from app.models.attempt import Attempt, AttemptStatus
+from app.models.dag_version import DagVersion
+from app.models.run import Run, RunStatus
 from app.services.graph import (
     BRANCH_OPERATOR,
     EMPTY_OPERATOR,
@@ -17,16 +27,34 @@ from app.services.graph import (
     outgoing_labels,
     reachable_node_ids,
 )
-from app.database import get_session_factory, immediate_transaction
-from app.models.attempt import Attempt
-from app.models.dag_version import DagVersion
-from app.models.run import Run, RunStatus
-from app.services.lifecycle import as_status
+from app.services.lifecycle import as_attempt_status, as_status, status_value
 from app.services.logs import append_log, attempt_log_file
 from app.services.operators.branch import run_branch
-from app.services.operators.log_text import failed_message, started_message
+from app.services.operators.catalog import expand_sites
+from app.services.operators.log_text import (
+    cancelled_message,
+    exited_message,
+    failed_message,
+    running_message,
+    started_message,
+)
+from app.services.operators.timedelta import (
+    OPERATOR as WAIT_OPERATOR,
+    WaitRejected,
+    resolve_wait,
+)
 from app.services.operators.types import OperatorOutcome
+from app.services.reschedule import (
+    SensorStateTooLarge,
+    aware,
+    park_control_attempt,
+    remaining_timeout,
+    timeout_target,
+)
+from app.services.run_inputs import open_scope
+from app.services.timeouts import effective_timeout
 from app.services.trigger_rules import cancelled_by_rule, trigger_rule_of
+from app.services.xcom import render_templates
 from app.services.xcom_store import load_run_xcom
 
 from ._lookup import facade
@@ -36,10 +64,10 @@ logger = logging.getLogger("task_orchestrator.worker")
 
 
 def evaluate_ready_control_nodes(limit: int = 100) -> int:
-    """Evaluate every ready ``start``/``branch``/``empty`` attempt inline.
+    """Evaluate every ready inline attempt (control and Wait).
 
-    No child process, slot, lease, heartbeat, timeout, or global counter is
-    involved. Returns how many attempts this call terminalized successfully.
+    No child process, slot, lease, heartbeat, or global counter is involved.
+    Returns how many attempts this call settled or parked.
     """
     done = 0
     for _ in range(limit):
@@ -61,6 +89,8 @@ def _next_ready_of_class(wanted: frozenset[str]) -> int | None:
 
 def _evaluate_control(attempt_id: int) -> bool:
     run_id: int | None = None
+    terminal = False
+    failed = False
     with immediate_transaction(advisory_lock=False) as tx:
         session = tx.session
         attempt = session.scalar(
@@ -72,7 +102,7 @@ def _evaluate_control(attempt_id: int) -> bool:
             attempt is None
             or attempt.read_only
             or attempt.node_id is None
-            or as_status(attempt.status) is not RunStatus.QUEUED
+            or as_attempt_status(attempt.status) is not AttemptStatus.QUEUED
         ):
             tx.commit()
             return False
@@ -86,24 +116,26 @@ def _evaluate_control(attempt_id: int) -> bool:
             tx.commit()
             return False
         definition = version.definition
-        node = node_map(definition).get(attempt.node_id)
-        if node is None:
-            tx.commit()
-            return False
+        node = node_map(definition).get(attempt.node_id) or {}
         operator = operator_map(definition).get(attempt.node_id, "")
         log_path = attempt_log_file(run.dag_id, run.id, attempt.id)
+        first_started_at: datetime | None = None
+        extra: dict[str, object] = {}
+
         if operator == START_OPERATOR:
             append_log(log_path, started_message(START_OPERATOR), level="INFO")
             append_log(log_path, "running start", level="INFO")
             append_log(log_path, "start completed", level="INFO")
             selected_edge = None
-            target = RunStatus.SUCCESS
+            target = AttemptStatus.SUCCESS
+            terminal = True
         elif operator == EMPTY_OPERATOR:
             append_log(log_path, started_message(EMPTY_OPERATOR), level="INFO")
             append_log(log_path, "running empty", level="INFO")
             append_log(log_path, "empty completed", level="INFO")
             selected_edge = None
-            target = RunStatus.SUCCESS
+            target = AttemptStatus.SUCCESS
+            terminal = True
         elif operator == BRANCH_OPERATOR:
             config = node.get("config") if isinstance(node.get("config"), dict) else {}
             xcom, typed = load_run_xcom(session, run.id)
@@ -121,42 +153,152 @@ def _evaluate_control(attempt_id: int) -> bool:
                 append_log(log_path, failed_message(BRANCH_OPERATOR, "internal"), level="ERROR")
                 outcome = OperatorOutcome("failed", "internal")
             selected_edge = outcome.selected_edge if outcome.status == "success" else None
-            target = RunStatus.SUCCESS if outcome.status == "success" else RunStatus.FAILED
+            target = (
+                AttemptStatus.SUCCESS
+                if outcome.status == "success"
+                else AttemptStatus.FAILED
+            )
+            terminal = True
+            failed = target is AttemptStatus.FAILED
+        elif operator == WAIT_OPERATOR:
+            result = _evaluate_wait(
+                session,
+                run,
+                definition,
+                node,
+                attempt,
+                log_path,
+            )
+            if result is None:
+                tx.commit()
+                return True
+            target, first_started_at, extra, terminal, failed = result
+            selected_edge = None
         else:
             tx.commit()
             return False
 
-        result = session.execute(
-            update(Attempt)
-            .where(
-                Attempt.id == attempt.id,
-                Attempt.read_only.is_(False),
-                Attempt.status == RunStatus.QUEUED,
+        if terminal:
+            values: dict[str, object] = {
+                "status": target,
+                "selected_edge": selected_edge,
+                "failure_cause": None if target is AttemptStatus.SUCCESS else "operator_failed",
+                **extra,
+            }
+            if first_started_at is not None:
+                values["first_started_at"] = first_started_at
+            result = session.execute(
+                update(Attempt)
+                .where(
+                    Attempt.id == attempt.id,
+                    Attempt.read_only.is_(False),
+                    Attempt.status == AttemptStatus.QUEUED,
+                )
+                .values(**values)
             )
-            .values(
-                status=target,
-                selected_edge=selected_edge,
-                failure_cause=None if target is RunStatus.SUCCESS else "operator_failed",
-            )
-        )
-        if result.rowcount != 1:
-            tx.rollback()
-            return False
-        session.expire_all()
-        if target is RunStatus.SUCCESS and selected_edge in {"true", "false"}:
-            facade("_prune_unreachable")(session, run, definition)
+            if result.rowcount != 1:
+                tx.rollback()
+                return False
+            session.expire_all()
+            if target is AttemptStatus.SUCCESS and selected_edge in {"true", "false"}:
+                facade("_prune_unreachable")(session, run, definition)
         tx.commit()
     # Progress is touched after the attempt transaction commits so the control
     # lane never holds an attempt lock while waiting for the run row (claim and
     # finalizer lock run → attempt).
-    if run_id is not None:
+    if run_id is not None and terminal:
         facade("_touch_run_progress")(run_id)
-        if target is RunStatus.FAILED:
+        if failed:
             # A failed branch has no child process, but running executable
             # siblings must still be stopped: the finalizer writes their
             # cancel_requested_at and fails the run immediately.
             facade("_finalize_quietly")(run_id)
     return True
+
+
+def _evaluate_wait(
+    session: Session,
+    run: Run,
+    definition: object,
+    node: dict,
+    attempt: Attempt,
+    log_path,
+) -> tuple[AttemptStatus, datetime, dict[str, object], bool, bool] | None:
+    """Resolve one Wait attempt; ``None`` means it was parked as rescheduled."""
+    now = datetime.now(timezone.utc)
+    raw = node.get("config") if isinstance(node.get("config"), dict) else {}
+    xcom, _typed = load_run_xcom(session, run.id)
+    try:
+        with open_scope(run.id, definition, dry_run=False) as scope:
+            config = render_templates(
+                dict(raw),
+                sites=expand_sites(WAIT_OPERATOR),
+                parents=direct_parents(definition, attempt.node_id or ""),
+                xcom=xcom,
+                scope=scope,
+            )
+    except Exception as exc:
+        append_log(log_path, failed_message(WAIT_OPERATOR, str(exc)), level="ERROR")
+        return AttemptStatus.FAILED, now, {}, True, True
+    started = aware(attempt.first_started_at)
+    first_log = started is None
+    if started is None:
+        started = now
+    try:
+        spec = resolve_wait(
+            config,
+            first_started_at=started,
+            run_scheduled_for=run.scheduled_for,
+            run_created_at=run.created_at,
+            now=now,
+        )
+    except WaitRejected as exc:
+        append_log(log_path, failed_message(WAIT_OPERATOR, exc.reason), level="ERROR")
+        return AttemptStatus.FAILED, started, {}, True, True
+    except (OverflowError, ValueError) as exc:
+        # A legacy snapshot with an out-of-range number must fail this one
+        # attempt, never escape into node_tick or the worker loop.
+        append_log(
+            log_path,
+            failed_message(WAIT_OPERATOR, f"wait target is out of range: {exc}"),
+            level="ERROR",
+        )
+        return AttemptStatus.FAILED, started, {}, True, True
+    if first_log:
+        append_log(log_path, started_message(WAIT_OPERATOR), level="INFO")
+        append_log(log_path, running_message(WAIT_OPERATOR, spec.detail), level="INFO")
+    timeout_seconds = effective_timeout(config)
+    remaining = remaining_timeout(started, timeout_seconds, now=now)
+    if remaining is not None and remaining <= 0:
+        target = timeout_target(config, attempt.sensor_state)
+        if target is AttemptStatus.CANCELLED:
+            append_log(log_path, cancelled_message(WAIT_OPERATOR), level="WARN")
+        else:
+            append_log(
+                log_path,
+                failed_message(WAIT_OPERATOR, "timeout; deadline reached"),
+                level="ERROR",
+            )
+        return target, started, {"failure_cause": "timeout"}, True, target is AttemptStatus.FAILED
+    if now >= spec.target:
+        append_log(log_path, exited_message(WAIT_OPERATOR, 0, spec.detail), level="INFO")
+        return AttemptStatus.SUCCESS, started, {}, True, False
+    try:
+        park_control_attempt(
+            session,
+            attempt,
+            run,
+            wake_at=spec.target,
+            operator_state={"summary": spec.summary},
+            summary=spec.summary,
+            log_path=log_path,
+            first_started_at=started,
+            soft_fail=config.get("soft_fail") is True,
+        )
+    except SensorStateTooLarge as exc:
+        append_log(log_path, str(exc), level="ERROR")
+        return AttemptStatus.FAILED, started, {"failure_cause": "sensor_state_limit"}, True, True
+    return None
 
 
 def _prune_unreachable(session: Session, run: Run, definition: object) -> None:
@@ -179,14 +321,14 @@ def _prune_unreachable(session: Session, run: Run, definition: object) -> None:
         changed = False
         current = facade("_current_attempts")(session, run.id)
         for node_id, attempt in current.items():
-            if as_status(attempt.status) is not RunStatus.QUEUED:
+            if as_attempt_status(attempt.status) is not AttemptStatus.QUEUED:
                 continue
             if node_id not in reachable:
                 reason = "branch"
             else:
                 parents = direct_parents(definition, node_id)
                 statuses = [
-                    as_status(current[parent].status).value
+                    status_value(current[parent].status)
                     for parent in parents
                     if parent in current
                 ]
@@ -203,9 +345,9 @@ def _prune_unreachable(session: Session, run: Run, definition: object) -> None:
                 .where(
                     Attempt.id == attempt.id,
                     Attempt.read_only.is_(False),
-                    Attempt.status == RunStatus.QUEUED,
+                    Attempt.status == AttemptStatus.QUEUED,
                 )
-                .values(status=RunStatus.CANCELLED)
+                .values(status=AttemptStatus.CANCELLED)
             )
             if result.rowcount == 1:
                 append_log(
@@ -216,7 +358,6 @@ def _prune_unreachable(session: Session, run: Run, definition: object) -> None:
                 changed = True
         if changed:
             session.expire_all()
-
 
 
 def _prune_after_python_branch(run_id: int, definition: object) -> None:

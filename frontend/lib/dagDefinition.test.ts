@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   defaultConfig,
   definitionError,
+  MAX_SENSOR_POKE_SECONDS,
+  MAX_WAIT_SECONDS,
   operatorLabel,
   parseDefinition,
   serializeDefinition,
@@ -63,6 +65,56 @@ describe("custom and removed operators", () => {
   it("does not block publishing a graph whose plugin is missing", () => {
     const parsed = parseDefinition(definition("removed_plugin", { old_value: "keep me" }));
     expect(definitionError(parsed)).toBeNull();
+  });
+
+  it("rejects overflowing Wait seconds and offsets", () => {
+    for (const config of [
+      { seconds: 1e308 },
+      { seconds: 86_400_000_000_000 },
+      { seconds: MAX_WAIT_SECONDS + 1 },
+      { seconds: -1 },
+      { mode: "relative_schedule", offset_seconds: 1e308 },
+      { mode: "relative_schedule", offset_seconds: MAX_WAIT_SECONDS + 1 },
+    ]) {
+      const parsed = parseDefinition(definition("timedelta", config));
+      expect(definitionError(parsed)).not.toBeNull();
+    }
+    const ok = parseDefinition(
+      definition("timedelta", { seconds: MAX_WAIT_SECONDS }),
+    );
+    expect(definitionError(ok)).toBeNull();
+  });
+
+  it("keeps Wait soft_fail when the definition is saved", () => {
+    const parsed = parseDefinition(
+      definition("timedelta", { seconds: 5, soft_fail: true }),
+    );
+    const saved = serializeDefinition(parsed);
+    const node = saved.nodes.find((item) => item.id === "n2");
+    expect(node?.config).toEqual({ seconds: 5, soft_fail: true });
+  });
+
+  it("rejects an sftp_sensor poke interval above one day", () => {
+    for (const value of [86_401, 1e308, MAX_SENSOR_POKE_SECONDS + 1]) {
+      const parsed = parseDefinition(
+        definition("sftp_sensor", {
+          host: "box",
+          remote_path: "/incoming",
+          match_pattern: "*.csv",
+          poke_interval_seconds: value,
+        }),
+      );
+      expect(definitionError(parsed)).not.toBeNull();
+    }
+    const ok = parseDefinition(
+      definition("sftp_sensor", {
+        host: "box",
+        remote_path: "/incoming",
+        match_pattern: "*.csv",
+        poke_interval_seconds: MAX_SENSOR_POKE_SECONDS,
+      }),
+    );
+    expect(definitionError(ok)).toBeNull();
   });
 
   it("labels an unknown operator with its raw id and has no built-in defaults", () => {

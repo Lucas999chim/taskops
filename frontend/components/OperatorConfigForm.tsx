@@ -15,6 +15,8 @@ import {
   BRANCH_OPS,
   formatEnv,
   isOperator,
+  MAX_SENSOR_POKE_SECONDS,
+  MAX_WAIT_SECONDS,
   operatorLabel,
   parseEnvText,
   rightKind,
@@ -31,6 +33,7 @@ import {
   type SqlBranchMode,
   type SqlCheckMode,
   type SqlFetchMode,
+  type WaitMode,
 } from "@/lib/dagDefinition";
 import type { PlaceholderCatalog, SourceField } from "@/lib/placeholderCatalog";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
@@ -864,19 +867,7 @@ function operatorFields(
         />
       );
     case "timedelta":
-      return (
-        <Field
-          label="Wait (seconds)"
-          hint="Pause execution before downstream nodes start."
-        >
-          <InputNumber
-            min={0}
-            style={{ width: "100%" }}
-            value={config.seconds}
-            onChange={(value) => patch({ seconds: typeof value === "number" ? value : undefined })}
-          />
-        </Field>
-      );
+      return <WaitFields config={config} patch={patch} />;
     case "sql_export":
       return <ExportFields config={config} patch={patch} connections={connections} />;
     case "http":
@@ -1383,6 +1374,104 @@ function SftpFields({
   );
 }
 
+function WaitFields({
+  config,
+  patch,
+}: {
+  config: OperatorConfig;
+  patch: (partial: OperatorConfig) => void;
+}) {
+  const mode: WaitMode =
+    config.mode === "relative_schedule" || config.mode === "target_time"
+      ? config.mode
+      : "duration";
+  return (
+    <>
+      <Field
+        label="Mode"
+        hint="Duration counts from the node's first start. Schedule-relative counts from the run's scheduled time. Target time waits for one instant."
+      >
+        <Select<WaitMode>
+          style={{ width: "100%" }}
+          value={mode}
+          aria-label="Wait mode"
+          options={[
+            { value: "duration", label: "Duration" },
+            { value: "relative_schedule", label: "After scheduled time" },
+            { value: "target_time", label: "Specific time" },
+          ]}
+          onChange={(value) => patch({ mode: value })}
+        />
+      </Field>
+      {mode === "duration" ? (
+        <Field
+          label="Wait (seconds)"
+          hint="The first start begins the countdown; a reschedule wake never restarts it."
+        >
+          <InputNumber
+            min={0}
+            max={MAX_WAIT_SECONDS}
+            style={{ width: "100%" }}
+            value={config.seconds}
+            onChange={(value) =>
+              patch({ seconds: typeof value === "number" ? value : undefined })
+            }
+          />
+        </Field>
+      ) : null}
+      {mode === "relative_schedule" ? (
+        <Field
+          label="Offset (seconds)"
+          hint="Waits until the scheduled time plus this offset. A manual run uses its created time."
+        >
+          <InputNumber
+            min={0}
+            max={MAX_WAIT_SECONDS}
+            style={{ width: "100%" }}
+            value={config.offset_seconds}
+            onChange={(value) =>
+              patch({ offset_seconds: typeof value === "number" ? value : undefined })
+            }
+          />
+        </Field>
+      ) : null}
+      {mode === "target_time" ? (
+        <>
+          <Field
+            label="Target time"
+            hint="ISO-8601, for example 2026-12-11T09:30:00, or a template such as {{ var.release_at }}."
+          >
+            <Input
+              value={config.target_time ?? ""}
+              placeholder="2026-12-11T09:30:00"
+              onChange={(event) => patch({ target_time: event.target.value })}
+            />
+          </Field>
+          <Field
+            label="Time zone"
+            hint="IANA zone used when the target time has no offset. Defaults to UTC."
+          >
+            <Input
+              value={config.timezone ?? ""}
+              placeholder="UTC"
+              onChange={(event) => patch({ timezone: event.target.value })}
+            />
+          </Field>
+        </>
+      ) : null}
+      <Field
+        label="Soft fail on timeout"
+        hint="Mark the attempt cancelled instead of failed when timeout_seconds is reached, so none_failed_min_one_success can continue."
+      >
+        <Switch
+          checked={config.soft_fail === true}
+          onChange={(checked) => patch({ soft_fail: checked })}
+        />
+      </Field>
+    </>
+  );
+}
+
 function SensorFields({
   config,
   patch,
@@ -1392,6 +1481,9 @@ function SensorFields({
   patch: (partial: OperatorConfig) => void;
   connections: ConnectionLists;
 }) {
+  const pokeInterval = config.poke_interval_seconds ?? 30;
+  const requireStable = config.require_stable ?? true;
+  const softFail = config.soft_fail === true;
   return (
     <>
       <ResourceSelect
@@ -1420,6 +1512,44 @@ function SensorFields({
           onChange={(event) => patch({ match_pattern: event.target.value })}
         />
       </Field>
+      <Field
+        label="Check every (seconds)"
+        hint="Each wake opens one short SFTP connection, checks once, then closes it. Minimum 5; default 30."
+      >
+        <InputNumber
+          min={5}
+          max={MAX_SENSOR_POKE_SECONDS}
+          style={{ width: "100%" }}
+          value={config.poke_interval_seconds ?? 30}
+          onChange={(value) =>
+            patch({
+              poke_interval_seconds:
+                typeof value === "number" ? value : undefined,
+            })
+          }
+        />
+      </Field>
+      <Field
+        label="Require stable size"
+        hint="Wait for two matching listings with the same file sizes, so a half-written file is not accepted."
+      >
+        <Switch
+          checked={requireStable}
+          onChange={(checked) => patch({ require_stable: checked })}
+        />
+      </Field>
+      <Field
+        label="Soft fail on timeout"
+        hint="Mark the attempt cancelled instead of failed, so none_failed_min_one_success can continue."
+      >
+        <Switch
+          checked={softFail}
+          onChange={(checked) => patch({ soft_fail: checked })}
+        />
+      </Field>
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        {`Current check interval: ${pokeInterval}s`}
+      </Typography.Text>
     </>
   );
 }
