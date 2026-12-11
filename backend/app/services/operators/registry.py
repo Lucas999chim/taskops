@@ -1,4 +1,4 @@
-"""Dynamic operator registry: the fifteen built-ins plus custom plugins.
+"""Dynamic operator registry: the built-in operators plus custom plugins.
 
 The built-in ``BINDINGS`` table stays the single source of truth for the
 locked operators. ``OperatorRegistry`` layers plugins on top:
@@ -59,6 +59,16 @@ BUILTIN_META: dict[str, tuple[str, str, str]] = {
     "http": ("HTTP Request", "Network", "Call an HTTP connection."),
     "sftp": ("SFTP Transfer", "Network", "Transfer files over SFTP."),
     "sftp_sensor": ("SFTP Sensor", "Network", "Wait for a remote file to match."),
+    "sql_sensor": (
+        "SQL Sensor",
+        "Database",
+        "Poll a read-only query until it passes.",
+    ),
+    "external_task_sensor": (
+        "External Task Sensor",
+        "Control",
+        "Wait for another task's run or node to reach a state.",
+    ),
     "send_email": ("Send Email", "Messaging", "Send an email through SMTP."),
 }
 
@@ -67,6 +77,7 @@ BUILTIN_CONNECTION_PARAMS: dict[str, tuple[tuple[str, str], ...]] = {
     "sql_check": (("data_source", "data_source"),),
     "sql_branch": (("data_source", "data_source"),),
     "sql_export": (("data_source", "data_source"),),
+    "sql_sensor": (("data_source", "data_source"),),
     "ssh": (("host", "host"),),
     "sftp": (("host", "host"),),
     "sftp_sensor": (("host", "host"),),

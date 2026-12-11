@@ -4,7 +4,7 @@
 
 JDBC 任務編排平台的骨架。它包含一個 FastAPI 程序、一個獨立的 worker 程序，以及一個 Next.js 外殼。
 
-Worker 會執行 `bash`、`python`、`python_branch`、`sql_execute`、`sql_export`、`http`、`sftp`、`sftp_sensor`、`send_email`、`ssh`、`timedelta` 與 `branch`。登入方式為一個本地緊急 admin，加上 LDAP 群組映射。
+Worker 會執行 `bash`、`python`、`python_branch`、`sql_execute`、`sql_export`、`http`、`sftp`、`sftp_sensor`、`sql_sensor`、`external_task_sensor`、`send_email`、`ssh`、`timedelta` 與 `branch`。登入方式為一個本地緊急 admin，加上 LDAP 群組映射。
 
 資料庫為 PostgreSQL 16。不使用 Celery。
 
@@ -144,7 +144,7 @@ python -m app.worker
 
 預設 poll 間隔為 2 秒（`WORKER_POLL_INTERVAL_SECONDS`），即架構鎖定範圍 1–2 秒內的具體值。迴圈出錯時仍會等待 `WORKER_RETRY_SECONDS`（預設 5）。Heartbeat 刷新維持 5 秒，短於 60 秒的 stale timeout。
 
-每次 poll 最多認領一個 `queued` run，並將該 run 及其現有的 attempts 轉為 `running`。然後依拓撲順序執行 `bash`、`python`、`python_branch`、`sql_execute`、`sql_export`、`http`、`sftp`、`sftp_sensor`、`send_email`、`ssh`、`timedelta` 與 `branch` attempts，最後將 run 標為 `success` 或 `failed`。分支 node 只會執行與其比較結果對應、標記為 `true` 或 `false` 的出邊。失敗時會寫入 log 並重試。使用 Ctrl+C 停止。
+每次 poll 最多認領一個 `queued` run，並將該 run 及其現有的 attempts 轉為 `running`。然後依拓撲順序執行 `bash`、`python`、`python_branch`、`sql_execute`、`sql_export`、`http`、`sftp`、`sftp_sensor`、`sql_sensor`、`external_task_sensor`、`send_email`、`ssh`、`timedelta` 與 `branch` attempts，最後將 run 標為 `success` 或 `failed`。分支 node 只會執行與其比較結果對應、標記為 `true` 或 `false` 的出邊。失敗時會寫入 log 並重試。使用 Ctrl+C 停止。
 
 此認領機制為 worker 的 job-claim 鎖，不是 API 的 `concurrency` 鎖：worker 不會回傳 409，也不會寫入 `trigger_rejected`。認領會儲存 `worker_id` 與 `heartbeat_at`。run 執行期間，worker 會刷新 `heartbeat_at`。API 啟動時及每次 poll，heartbeat 缺失或早於 `WORKER_STALE_TIMEOUT_SECONDS` 的 `running` run 會被標為 `failed`，`cause=stale_heartbeat`。沒有自動 requeue：已經成功的 node 不會再次執行。`WORKER_STALE_REQUEUE` 會被忽略；仍然設定該變數的舊 `.env` 照樣載入。請使用 Clear 選擇要重試的 node。佇列保留在 PostgreSQL。沒有 Celery，也沒有 Redis。
 

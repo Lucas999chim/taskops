@@ -33,7 +33,12 @@ CONTROL_OPERATORS = frozenset({START_OPERATOR, BRANCH_OPERATOR, EMPTY_OPERATOR})
 # timeout and pass_output support, so it is not a pure control node.
 WAIT_OPERATOR = "timedelta"
 INLINE_WAIT_OPERATORS = frozenset({WAIT_OPERATOR})
-INLINE_OPERATORS = CONTROL_OPERATORS | INLINE_WAIT_OPERATORS
+# The external task sensor is evaluated by the same control lane: it reads the
+# TaskOps tables directly, so it needs no child process, lease, or slot. It
+# keeps its timeout and pass_output support, like Wait.
+EXTERNAL_TASK_SENSOR_OPERATOR = "external_task_sensor"
+INLINE_SENSOR_OPERATORS = frozenset({EXTERNAL_TASK_SENSOR_OPERATOR})
+INLINE_OPERATORS = CONTROL_OPERATORS | INLINE_WAIT_OPERATORS | INLINE_SENSOR_OPERATORS
 
 
 def display_name_error(definition: object) -> str | None:

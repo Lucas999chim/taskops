@@ -77,6 +77,8 @@ export const OPERATOR_OPTIONS = [
   { label: "SSH", value: "ssh" },
   { label: "SFTP", value: "sftp" },
   { label: "SFTP sensor", value: "sftp_sensor" },
+  { label: "SQL sensor", value: "sql_sensor" },
+  { label: "External task sensor", value: "external_task_sensor" },
   { label: "Send email", value: "send_email" },
   { label: "Wait", value: "timedelta" },
 ];

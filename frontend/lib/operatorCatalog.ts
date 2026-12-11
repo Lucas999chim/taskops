@@ -105,6 +105,8 @@ const BUILTIN_FALLBACK: Record<
   http: { category: "Network", icon: "Globe" },
   sftp: { category: "Network", icon: "Upload" },
   sftp_sensor: { category: "Network", icon: "Radar" },
+  sql_sensor: { category: "Database", icon: "ShieldCheck" },
+  external_task_sensor: { category: "Control", icon: "Workflow" },
   send_email: { category: "Messaging", icon: "Mail" },
 };
 

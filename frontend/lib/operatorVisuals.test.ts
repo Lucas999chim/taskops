@@ -19,6 +19,8 @@ describe("operatorAccent", () => {
       "http",
       "sftp",
       "sftp_sensor",
+      "sql_sensor",
+      "external_task_sensor",
       "send_email",
     ] as const;
     const accents = operators.map((operator) => operatorAccent(operator));

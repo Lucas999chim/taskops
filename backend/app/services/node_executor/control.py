@@ -8,13 +8,15 @@ attempt with its wake time. The attempt keeps no lease and no executable slot.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.database import get_session_factory, immediate_transaction
 from app.models.attempt import Attempt, AttemptStatus
+from app.models.attempt_xcom import AttemptXcom
+from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.graph import (
@@ -31,6 +33,14 @@ from app.services.lifecycle import as_attempt_status, as_status, status_value
 from app.services.logs import append_log, attempt_log_file
 from app.services.operators.branch import run_branch
 from app.services.operators.catalog import expand_sites
+from app.services.operators.external_task_sensor import (
+    OPERATOR as EXTERNAL_TASK_SENSOR_OPERATOR,
+    ExternalSensorRejected,
+    evaluate as evaluate_external_sensor,
+    parse_spec as parse_external_sensor,
+    wait_detail as external_sensor_detail,
+    xcom_payload as external_sensor_xcom,
+)
 from app.services.operators.log_text import (
     cancelled_message,
     exited_message,
@@ -54,7 +64,7 @@ from app.services.reschedule import (
 from app.services.run_inputs import open_scope
 from app.services.timeouts import effective_timeout
 from app.services.trigger_rules import cancelled_by_rule, trigger_rule_of
-from app.services.xcom import render_templates
+from app.services.xcom import XcomError, render_templates, xcom_line
 from app.services.xcom_store import load_run_xcom
 
 from ._lookup import facade
@@ -162,6 +172,20 @@ def _evaluate_control(attempt_id: int) -> bool:
             failed = target is AttemptStatus.FAILED
         elif operator == WAIT_OPERATOR:
             result = _evaluate_wait(
+                session,
+                run,
+                definition,
+                node,
+                attempt,
+                log_path,
+            )
+            if result is None:
+                tx.commit()
+                return True
+            target, first_started_at, extra, terminal, failed = result
+            selected_edge = None
+        elif operator == EXTERNAL_TASK_SENSOR_OPERATOR:
+            result = _evaluate_external_sensor(
                 session,
                 run,
                 definition,
@@ -299,6 +323,157 @@ def _evaluate_wait(
         append_log(log_path, str(exc), level="ERROR")
         return AttemptStatus.FAILED, started, {"failure_cause": "sensor_state_limit"}, True, True
     return None
+
+
+def _evaluate_external_sensor(
+    session: Session,
+    run: Run,
+    definition: object,
+    node: dict,
+    attempt: Attempt,
+    log_path,
+) -> tuple[AttemptStatus, datetime, dict[str, object], bool, bool] | None:
+    """Resolve one external-task wait; ``None`` means it was parked."""
+    now = datetime.now(timezone.utc)
+    raw = node.get("config") if isinstance(node.get("config"), dict) else {}
+    xcom, _typed = load_run_xcom(session, run.id)
+    try:
+        with open_scope(run.id, definition, dry_run=False) as scope:
+            config = render_templates(
+                dict(raw),
+                sites=expand_sites(EXTERNAL_TASK_SENSOR_OPERATOR),
+                parents=direct_parents(definition, attempt.node_id or ""),
+                xcom=xcom,
+                scope=scope,
+            )
+    except Exception as exc:
+        append_log(
+            log_path,
+            failed_message(EXTERNAL_TASK_SENSOR_OPERATOR, str(exc)),
+            level="ERROR",
+        )
+        return AttemptStatus.FAILED, now, {}, True, True
+    started = aware(attempt.first_started_at)
+    first_log = started is None
+    if started is None:
+        started = now
+    try:
+        spec = parse_external_sensor(config)
+    except ExternalSensorRejected as exc:
+        append_log(
+            log_path,
+            failed_message(EXTERNAL_TASK_SENSOR_OPERATOR, exc.reason),
+            level="ERROR",
+        )
+        return AttemptStatus.FAILED, started, {}, True, True
+    timeout_seconds = effective_timeout(config)
+    remaining = remaining_timeout(started, timeout_seconds, now=now)
+    if remaining is not None and remaining <= 0:
+        target = timeout_target(config, attempt.sensor_state)
+        if target is AttemptStatus.CANCELLED:
+            append_log(log_path, cancelled_message(EXTERNAL_TASK_SENSOR_OPERATOR), level="WARN")
+        else:
+            append_log(
+                log_path,
+                failed_message(EXTERNAL_TASK_SENSOR_OPERATOR, "timeout; deadline reached"),
+                level="ERROR",
+            )
+        return target, started, {"failure_cause": "timeout"}, True, target is AttemptStatus.FAILED
+    if first_log:
+        append_log(log_path, started_message(EXTERNAL_TASK_SENSOR_OPERATOR), level="INFO")
+        append_log(
+            log_path,
+            running_message(EXTERNAL_TASK_SENSOR_OPERATOR, external_sensor_detail(spec)),
+            level="INFO",
+        )
+    decision = evaluate_external_sensor(
+        session,
+        spec,
+        current_run_id=run.id,
+        current_dag_id=run.dag_id,
+        scheduled_for=run.scheduled_for,
+        created_at=run.created_at,
+        now=now,
+    )
+    if decision.kind == "success":
+        payload = external_sensor_xcom(spec, decision)
+        if payload is not None:
+            try:
+                append_log(log_path, xcom_line(payload), level="INFO")
+            except XcomError as exc:
+                append_log(
+                    log_path,
+                    f"{EXTERNAL_TASK_SENSOR_OPERATOR} xcom skipped: {exc.reason}",
+                    level="WARN",
+                )
+            dag = session.get(Dag, run.dag_id)
+            requested = bool(dag and dag.pass_output_to_downstream) or bool(
+                node.get("pass_output_to_downstream", False)
+            )
+            if requested:
+                _store_control_xcom(
+                    session,
+                    run_id=run.id,
+                    node_id=attempt.node_id or "",
+                    attempt_id=attempt.id,
+                    payload=payload,
+                )
+        append_log(
+            log_path,
+            exited_message(EXTERNAL_TASK_SENSOR_OPERATOR, 0, decision.detail),
+            level="INFO",
+        )
+        return AttemptStatus.SUCCESS, started, {}, True, False
+    if decision.kind == "failed":
+        append_log(
+            log_path,
+            failed_message(EXTERNAL_TASK_SENSOR_OPERATOR, decision.detail),
+            level="ERROR",
+        )
+        return AttemptStatus.FAILED, started, {}, True, True
+    try:
+        park_control_attempt(
+            session,
+            attempt,
+            run,
+            wake_at=now + timedelta(seconds=spec.poke_interval_seconds),
+            operator_state={},
+            summary=decision.detail,
+            log_path=log_path,
+            first_started_at=started,
+            soft_fail=spec.soft_fail,
+        )
+    except SensorStateTooLarge as exc:
+        append_log(log_path, str(exc), level="ERROR")
+        return AttemptStatus.FAILED, started, {"failure_cause": "sensor_state_limit"}, True, True
+    return None
+
+
+def _store_control_xcom(
+    session: Session,
+    *,
+    run_id: int,
+    node_id: str,
+    attempt_id: int,
+    payload: dict[str, str],
+) -> None:
+    session.execute(
+        delete(AttemptXcom).where(
+            AttemptXcom.run_id == run_id,
+            AttemptXcom.node_id == node_id,
+        )
+    )
+    for key, value in payload.items():
+        session.add(
+            AttemptXcom(
+                run_id=run_id,
+                node_id=node_id,
+                key=key,
+                value=value,
+                typed_json=None,
+                attempt_id=attempt_id,
+            )
+        )
 
 
 def _prune_unreachable(session: Session, run: Run, definition: object) -> None:
