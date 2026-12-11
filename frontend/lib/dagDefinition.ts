@@ -45,6 +45,8 @@ export type HeaderPair = { name: string; value: string };
 export type SheetDraft = { name: string; sql: string };
 
 export const START_OPERATOR = "start";
+export const MAX_WAIT_SECONDS = 31_536_000;
+export const MAX_SENSOR_POKE_SECONDS = 86_400;
 
 export type OperatorName = (typeof OPERATORS)[number];
 
@@ -486,6 +488,9 @@ function configError(node: DagNode): string | null {
       ) {
         return "timedelta seconds must be a number greater than or equal to 0";
       }
+      if (config.seconds > MAX_WAIT_SECONDS) {
+        return `timedelta seconds must not exceed ${MAX_WAIT_SECONDS}`;
+      }
     } else if (mode === "relative_schedule") {
       if (
         typeof config.offset_seconds !== "number" ||
@@ -493,6 +498,9 @@ function configError(node: DagNode): string | null {
         config.offset_seconds < 0
       ) {
         return "timedelta offset_seconds must be a number greater than or equal to 0";
+      }
+      if (config.offset_seconds > MAX_WAIT_SECONDS) {
+        return `timedelta offset_seconds must not exceed ${MAX_WAIT_SECONDS}`;
       }
     } else if (mode === "target_time") {
       if (!config.target_time?.trim()) return "timedelta target_time is required";
@@ -507,6 +515,9 @@ function configError(node: DagNode): string | null {
       }
     } else {
       return "timedelta mode must be duration, relative_schedule, or target_time";
+    }
+    if (config.soft_fail !== undefined && typeof config.soft_fail !== "boolean") {
+      return "timedelta soft_fail must be true or false";
     }
   }
   if (node.operator === "sql_export") {
@@ -550,9 +561,10 @@ function configError(node: DagNode): string | null {
       config.poke_interval_seconds !== undefined &&
       (typeof config.poke_interval_seconds !== "number" ||
         !Number.isFinite(config.poke_interval_seconds) ||
-        config.poke_interval_seconds < 5)
+        config.poke_interval_seconds < 5 ||
+        config.poke_interval_seconds > MAX_SENSOR_POKE_SECONDS)
     ) {
-      return "sftp_sensor poke_interval_seconds must be at least 5";
+      return `sftp_sensor poke_interval_seconds must be between 5 and ${MAX_SENSOR_POKE_SECONDS}`;
     }
     if (config.soft_fail !== undefined && typeof config.soft_fail !== "boolean") {
       return "sftp_sensor soft_fail must be true or false";
@@ -674,6 +686,14 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
   if (typeof source.code === "string") config.code = source.code;
   if (operator === "sql_branch") {
     if (source.mode === "boolean" || source.mode === "node_id") config.mode = source.mode;
+  } else if (operator === "timedelta") {
+    if (
+      source.mode === "duration" ||
+      source.mode === "relative_schedule" ||
+      source.mode === "target_time"
+    ) {
+      config.mode = source.mode;
+    }
   } else if (source.mode === "inline" || source.mode === "file") {
     config.mode = source.mode;
   }
@@ -706,6 +726,22 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
     config.host = String(source.host);
   }
   if (typeof source.seconds === "number" && Number.isFinite(source.seconds)) config.seconds = source.seconds;
+  if (
+    typeof source.offset_seconds === "number" &&
+    Number.isFinite(source.offset_seconds)
+  ) {
+    config.offset_seconds = source.offset_seconds;
+  }
+  if (typeof source.target_time === "string") config.target_time = source.target_time;
+  if (typeof source.timezone === "string") config.timezone = source.timezone;
+  if (typeof source.soft_fail === "boolean") config.soft_fail = source.soft_fail;
+  if (typeof source.require_stable === "boolean") config.require_stable = source.require_stable;
+  if (
+    typeof source.poke_interval_seconds === "number" &&
+    Number.isFinite(source.poke_interval_seconds)
+  ) {
+    config.poke_interval_seconds = source.poke_interval_seconds;
+  }
   if (typeof source.left_node === "string") config.left_node = source.left_node;
   if (typeof source.left_field === "string") config.left_field = source.left_field;
   if (isBranchOp(source.op)) config.op = source.op;
@@ -854,6 +890,7 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
       next.target_time = config.target_time ?? "";
       next.timezone = config.timezone?.trim() || "UTC";
     }
+    if (config.soft_fail === true) next.soft_fail = true;
   }
   if (operator === "sql_export") {
     next.data_source = config.data_source ?? "";

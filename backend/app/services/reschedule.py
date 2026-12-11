@@ -338,11 +338,21 @@ def wake_due_reschedules(now: datetime | None = None, limit: int = 200) -> int:
                         .where(Run.id == run.id)
                         .values(last_progress_at=moment)
                     )
-                    append_log(
-                        attempt_log_file(run.dag_id, run.id, attempt.id),
-                        "wake: continuing after reschedule",
-                        level="INFO",
+                    state = (
+                        attempt.sensor_state
+                        if isinstance(attempt.sensor_state, dict)
+                        else {}
                     )
+                    round_no = int(state.get(ENGINE_ROUND_KEY) or 1)
+                    # Same throttle as the reschedule line: first wake and then
+                    # every N rounds, so a five-second sensor cannot write one
+                    # identical line per wake all day.
+                    if round_no == 1 or round_no % LOG_EVERY_ROUNDS == 0:
+                        append_log(
+                            attempt_log_file(run.dag_id, run.id, attempt.id),
+                            "wake: continuing after reschedule",
+                            level="INFO",
+                        )
                     woken += 1
             else:
                 session.execute(

@@ -255,6 +255,15 @@ def _evaluate_wait(
     except WaitRejected as exc:
         append_log(log_path, failed_message(WAIT_OPERATOR, exc.reason), level="ERROR")
         return AttemptStatus.FAILED, started, {}, True, True
+    except (OverflowError, ValueError) as exc:
+        # A legacy snapshot with an out-of-range number must fail this one
+        # attempt, never escape into node_tick or the worker loop.
+        append_log(
+            log_path,
+            failed_message(WAIT_OPERATOR, f"wait target is out of range: {exc}"),
+            level="ERROR",
+        )
+        return AttemptStatus.FAILED, started, {}, True, True
     if first_log:
         append_log(log_path, started_message(WAIT_OPERATOR), level="INFO")
         append_log(log_path, running_message(WAIT_OPERATOR, spec.detail), level="INFO")

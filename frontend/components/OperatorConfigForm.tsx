@@ -15,6 +15,8 @@ import {
   BRANCH_OPS,
   formatEnv,
   isOperator,
+  MAX_SENSOR_POKE_SECONDS,
+  MAX_WAIT_SECONDS,
   operatorLabel,
   parseEnvText,
   rightKind,
@@ -1408,6 +1410,7 @@ function WaitFields({
         >
           <InputNumber
             min={0}
+            max={MAX_WAIT_SECONDS}
             style={{ width: "100%" }}
             value={config.seconds}
             onChange={(value) =>
@@ -1423,6 +1426,7 @@ function WaitFields({
         >
           <InputNumber
             min={0}
+            max={MAX_WAIT_SECONDS}
             style={{ width: "100%" }}
             value={config.offset_seconds}
             onChange={(value) =>
@@ -1455,6 +1459,15 @@ function WaitFields({
           </Field>
         </>
       ) : null}
+      <Field
+        label="Soft fail on timeout"
+        hint="Mark the attempt cancelled instead of failed when timeout_seconds is reached, so none_failed_min_one_success can continue."
+      >
+        <Switch
+          checked={config.soft_fail === true}
+          onChange={(checked) => patch({ soft_fail: checked })}
+        />
+      </Field>
     </>
   );
 }
@@ -1505,6 +1518,7 @@ function SensorFields({
       >
         <InputNumber
           min={5}
+          max={MAX_SENSOR_POKE_SECONDS}
           style={{ width: "100%" }}
           value={config.poke_interval_seconds ?? 30}
           onChange={(value) =>

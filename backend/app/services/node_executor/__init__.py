@@ -207,13 +207,19 @@ def node_tick(worker_id: str | None = None) -> int | None:
         facade("expire_due_timeouts")()
     except Exception:
         logger.exception("reschedule timeout sweep failed")
-    facade("wake_due_reschedules")()
+    try:
+        facade("wake_due_reschedules")()
+    except Exception:
+        logger.exception("reschedule wake sweep failed")
     with ThreadPoolExecutor(
         max_workers=slots,
         thread_name_prefix="node-slot",
     ) as executor:
         while True:
-            facade("evaluate_ready_control_nodes")()
+            try:
+                facade("evaluate_ready_control_nodes")()
+            except Exception:
+                logger.exception("control lane failed")
             while len(pending) < slots:
                 attempt_id = facade("_next_owned_running")(attempted, identity)
                 if attempt_id is None:
@@ -228,14 +234,23 @@ def node_tick(worker_id: str | None = None) -> int | None:
             # A short wait lets a due Wait wake while long nodes still hold
             # every slot; the normal case has no extra database work.
             done, pending = wait(pending, timeout=1.0, return_when=FIRST_COMPLETED)
-            facade("wake_due_reschedules")()
+            try:
+                facade("wake_due_reschedules")()
+            except Exception:
+                logger.exception("reschedule wake sweep failed")
             for future in done:
                 try:
                     future.result()
                 except Exception:
                     logger.exception("node slot failed")
-            facade("evaluate_ready_control_nodes")()
-    facade("finalize_completed_node_runs")()
+            try:
+                facade("evaluate_ready_control_nodes")()
+            except Exception:
+                logger.exception("control lane failed")
+    try:
+        facade("finalize_completed_node_runs")()
+    except Exception:
+        logger.exception("node run finalization failed")
     try:
         facade("reconcile_runtime_counter")()
     except Exception:

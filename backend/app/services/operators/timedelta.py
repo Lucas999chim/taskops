@@ -29,6 +29,9 @@ from app.services.reschedule import aware
 OPERATOR = "timedelta"
 WAIT_MODES = ("duration", "relative_schedule", "target_time")
 DEFAULT_MODE = "duration"
+# A year is already far beyond any useful wait and keeps datetime arithmetic
+# comfortably inside the datetime range.
+MAX_WAIT_SECONDS = 31_536_000
 
 
 class WaitRejected(Exception):
@@ -51,8 +54,17 @@ def _seconds(raw: object) -> float | None:
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return None
     value = float(raw)
-    if value < 0 or value != value or value == float("inf"):
+    if value < 0 or value != value or value in (float("inf"), float("-inf")):
         return None
+    return value
+
+
+def _bounded_seconds(raw: object, field: str) -> float:
+    value = _seconds(raw)
+    if value is None:
+        raise WaitRejected(f"{field} must be a number >= 0")
+    if value > MAX_WAIT_SECONDS:
+        raise WaitRejected(f"{field} must not exceed {MAX_WAIT_SECONDS} seconds")
     return value
 
 
@@ -75,11 +87,12 @@ def resolve_wait(
     if mode not in WAIT_MODES:
         raise WaitRejected("mode must be duration, relative_schedule, or target_time")
     if mode == "duration":
-        seconds = _seconds(config.get("seconds"))
-        if seconds is None:
-            raise WaitRejected("seconds must be a number >= 0")
+        seconds = _bounded_seconds(config.get("seconds"), "seconds")
         base = aware(first_started_at) or moment
-        target = base + timedelta(seconds=seconds)
+        try:
+            target = base + timedelta(seconds=seconds)
+        except (OverflowError, ValueError):
+            raise WaitRejected("seconds is outside the supported datetime range") from None
         label = _format_seconds(seconds)
         return WaitSpec(
             mode=mode,
@@ -88,11 +101,14 @@ def resolve_wait(
             summary=f"wait {label}s from first start",
         )
     if mode == "relative_schedule":
-        offset = _seconds(config.get("offset_seconds"))
-        if offset is None:
-            raise WaitRejected("offset_seconds must be a number >= 0")
+        offset = _bounded_seconds(config.get("offset_seconds"), "offset_seconds")
         base = aware(run_scheduled_for) or aware(run_created_at) or moment
-        target = base + timedelta(seconds=offset)
+        try:
+            target = base + timedelta(seconds=offset)
+        except (OverflowError, ValueError):
+            raise WaitRejected(
+                "offset_seconds is outside the supported datetime range"
+            ) from None
         label = _format_seconds(offset)
         return WaitSpec(
             mode=mode,
@@ -117,7 +133,10 @@ def resolve_wait(
         raise WaitRejected("target_time must be an ISO-8601 datetime") from None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=zone)
-    target = parsed.astimezone(timezone.utc)
+    try:
+        target = parsed.astimezone(timezone.utc)
+    except (OverflowError, ValueError):
+        raise WaitRejected("target_time is outside the supported datetime range") from None
     shown = target.isoformat()
     return WaitSpec(
         mode=mode,

@@ -10,17 +10,26 @@ from sqlalchemy import update
 
 from app.config import get_settings
 from app.database import get_session_factory
-from app.models.attempt import AttemptStatus
+from app.models.attempt import Attempt
 from app.models.run import Run, RunStatus
 from app.models.runtime_counter import RUNTIME_COUNTER_ID, RuntimeCounter
 from app.services import node_executor
-from app.services.operators.binding import AttemptCtx
+from app.services.operators.binding import AttemptCtx, CheckEnv
 from app.services.operators.sftp_sensor import (
     Controls,
+    MAX_POKE_INTERVAL_SECONDS,
     Watch,
+    WatchRejected,
     _poke_once,
+    parse_controls,
 )
-from app.services.operators.timedelta import resolve_wait
+from app.services.operators.timedelta import (
+    MAX_WAIT_SECONDS,
+    WaitRejected,
+    check as check_timedelta,
+    resolve_wait,
+)
+from app.services.xcom import TemplateScope
 from app.worker import poll_once
 
 
@@ -155,6 +164,104 @@ def test_wait_modes_resolve_to_the_expected_instant():
     assert target.target == datetime(2026, 12, 11, 1, 30, tzinfo=timezone.utc)
 
 
+def test_wait_static_check_rejects_overflowing_values():
+    env = CheckEnv(parents=set(), scope=TemplateScope({}, {}))
+    overflows = (
+        {"seconds": 1e308},
+        {"seconds": 86_400_000_000_000},
+        {"seconds": float("inf")},
+        {"seconds": float("nan")},
+        {"seconds": -1},
+        {"mode": "relative_schedule", "offset_seconds": 1e308},
+        {"mode": "relative_schedule", "offset_seconds": 86_400_000_000_000},
+    )
+    for config in overflows:
+        reason = check_timedelta(config, env)
+        assert reason is not None, config
+    assert check_timedelta({"seconds": 0}, env) is None
+    assert check_timedelta({"seconds": MAX_WAIT_SECONDS}, env) is None
+    with pytest.raises(WaitRejected):
+        resolve_wait(
+            {"seconds": 1e308},
+            first_started_at=None,
+            run_scheduled_for=None,
+            run_created_at=None,
+        )
+
+
+def test_overflowing_wait_fails_one_attempt_without_stopping_the_worker(
+    client, node_mode, tmp_path
+):
+    bad_dag = _version(
+        client,
+        "b1-wait-overflow",
+        {
+            "nodes": [
+                _wait(seconds=1e308),
+                {
+                    "id": "later",
+                    "display_name": "later",
+                    "operator": "bash",
+                    "config": {"command": "echo no"},
+                },
+            ],
+            "edges": [{"source": "wait", "target": "later"}],
+        },
+    )
+    bad_run = _trigger(client, bad_dag)
+    started = time.monotonic()
+    assert poll_once() is not None
+    assert time.monotonic() - started < 5
+    bad = client.get(f"/runs/{bad_run}").json()
+    assert bad["status"] == "failed", bad
+    wait = _attempt(client, bad_run, "wait")
+    assert wait["status"] == "failed"
+    log = client.get(f"/runs/{bad_run}/attempts/{wait['id']}/log").json()["content"]
+    assert "must not exceed" in log
+
+    marker = tmp_path / "worker-alive"
+    good_dag = _version(
+        client,
+        "b1-worker-alive",
+        {
+            "nodes": [
+                {
+                    "id": "ok",
+                    "display_name": "ok",
+                    "operator": "bash",
+                    "config": {"command": f"echo alive > {marker}"},
+                }
+            ],
+            "edges": [],
+        },
+    )
+    good_run = _trigger(client, good_dag)
+    for _ in range(5):
+        poll_once()
+        good = client.get(f"/runs/{good_run}").json()
+        if good["status"] != "running":
+            break
+        time.sleep(0.1)
+    assert good["status"] == "success", good
+    assert marker.read_text(encoding="utf-8").strip() == "alive"
+
+
+def test_sftp_poke_interval_rejects_out_of_range_values():
+    for value in (
+        -1,
+        4.9,
+        86_401,
+        1e308,
+        86_400_000_000_000,
+        float("inf"),
+        float("nan"),
+    ):
+        with pytest.raises(WatchRejected):
+            parse_controls({"poke_interval_seconds": value})
+    controls = parse_controls({"poke_interval_seconds": MAX_POKE_INTERVAL_SECONDS})
+    assert controls.poke_interval_seconds == MAX_POKE_INTERVAL_SECONDS
+
+
 def test_wait_timeout_counts_from_first_start(client, node_mode):
     dag_id = _version(
         client,
@@ -259,6 +366,40 @@ def test_stall_guard_exempts_a_future_reschedule(client, node_mode):
     assert node_executor.finalize_run_if_done(run_id) is None
     body = client.get(f"/runs/{run_id}").json()
     assert body["status"] == "running"
+
+
+def test_wake_log_is_throttled_after_the_first_round(client, node_mode):
+    dag_id = _version(
+        client,
+        "b1-wake-log-throttle",
+        {
+            "nodes": [
+                _wait(seconds=120),
+                {
+                    "id": "later",
+                    "display_name": "later",
+                    "operator": "bash",
+                    "config": {"command": "echo no"},
+                },
+            ],
+            "edges": [{"source": "wait", "target": "later"}],
+        },
+    )
+    run_id = _trigger(client, dag_id)
+    assert poll_once() is not None
+    wait = _attempt(client, run_id, "wait")
+    assert wait["status"] == "rescheduled"
+    with get_session_factory()() as session:
+        attempt = session.get(Attempt, wait["id"])
+        assert attempt is not None
+        state = dict(attempt.sensor_state or {})
+        state["__round__"] = 2
+        attempt.sensor_state = state
+        attempt.reschedule_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        session.commit()
+    assert node_executor.wake_due_reschedules() == 1
+    log = client.get(f"/runs/{run_id}/attempts/{wait['id']}/log").json()["content"]
+    assert "wake: continuing after reschedule" not in log
 
 
 def test_cancel_and_clear_a_rescheduled_wait(client, node_mode):

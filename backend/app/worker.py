@@ -103,7 +103,13 @@ def poll_once() -> int | None:
             recover_stale_nodes()
         except Exception:
             logger.exception("stale node lease sweep failed")
-        node_work = node_tick()
+        try:
+            node_work = node_tick()
+        except Exception:
+            # One malformed legacy node must never stop the legacy lane below
+            # from claiming queued runs.
+            logger.exception("node tick failed")
+            node_work = None
     recover_stale_runs()
     try:
         sweep_dead_slots()

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import math
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -37,6 +38,7 @@ _OPERATOR = "sftp_sensor"
 SENSOR_POLL_SECONDS = 5
 DEFAULT_POKE_INTERVAL_SECONDS = 30
 MIN_POKE_INTERVAL_SECONDS = 5
+MAX_POKE_INTERVAL_SECONDS = 86_400
 
 
 class WatchRejected(Exception):
@@ -106,10 +108,18 @@ def parse_controls(config: Mapping[str, object]) -> Controls:
     interval: float | None = None
     if raw_interval is not None:
         if isinstance(raw_interval, bool) or not isinstance(raw_interval, (int, float)):
-            raise WatchRejected("poke_interval_seconds must be a number >= 5")
+            raise WatchRejected(
+                "poke_interval_seconds must be a number between 5 and 86400"
+            )
         interval = float(raw_interval)
-        if interval < MIN_POKE_INTERVAL_SECONDS or interval != interval:
-            raise WatchRejected("poke_interval_seconds must be a number >= 5")
+        if (
+            not math.isfinite(interval)
+            or interval < MIN_POKE_INTERVAL_SECONDS
+            or interval > MAX_POKE_INTERVAL_SECONDS
+        ):
+            raise WatchRejected(
+                "poke_interval_seconds must be a number between 5 and 86400"
+            )
     soft_fail = config.get("soft_fail", False)
     if not isinstance(soft_fail, bool):
         raise WatchRejected("soft_fail must be true or false")

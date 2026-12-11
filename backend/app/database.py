@@ -237,9 +237,10 @@ def _migrate_schema(connection: Connection) -> None:
 def _ensure_attempt_reschedule(connection: Connection) -> None:
     """Add the Phase B1 reschedule columns and wake index.
 
-    The attempt status column is a plain VARCHAR (``native_enum=False``), so
-    adding the Python-only ``rescheduled`` value needs no PostgreSQL type
-    change and takes no table lock beyond the additive column statements.
+    The attempt status column is a plain VARCHAR, so adding the Python-only
+    ``rescheduled`` value needs no PostgreSQL type change. The column
+    statements are additive. The wake index uses a normal ``CREATE INDEX``,
+    which can briefly block writes to ``attempts`` while it builds.
     """
     attempts = _table_columns(connection, "attempts")
     if attempts is None:
