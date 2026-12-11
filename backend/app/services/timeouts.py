@@ -15,6 +15,7 @@ deadline, not "fall back to the next source". Any non-zero value is clamped to
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 
 from app.config import get_settings
@@ -41,7 +42,13 @@ def effective_timeout(config: Mapping[str, object] | None) -> float | None:
 def _number(raw: object) -> float | None:
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return None
-    value = float(raw)
-    if value != value or value in (float("inf"), float("-inf")):
+    try:
+        value = float(raw)
+    except (OverflowError, ValueError):
+        # JSON can carry an integer too large for a float. The operators reject
+        # it with an English reason; the engine must not crash computing a
+        # deadline first.
+        return None
+    if not math.isfinite(value):
         return None
     return value

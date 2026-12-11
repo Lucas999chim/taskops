@@ -28,9 +28,14 @@ from app.models.attempt import Attempt, AttemptStatus
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
+from app.services.graph import (
+    direct_downstream,
+    direct_parents,
+    node_map,
+    outgoing_labels,
+)
 from app.services.lifecycle import as_attempt_status, as_status
 from app.services.logs import append_log, attempt_log_file
-from app.services.graph import direct_downstream, direct_parents, node_map, outgoing_labels
 from app.services.operators.binding import AttemptCtx
 from app.services.operators.catalog import expand_sites, run_operator
 from app.services.operators.log_text import failed_message

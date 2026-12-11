@@ -12,6 +12,7 @@ from app.services.operators.binding import AttemptCtx, CheckEnv
 from app.services.operators.log_text import (
     cancelled_message,
     exited_message,
+    failed_message,
     refused,
     running_message,
     started_message,
@@ -94,7 +95,9 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
         if exc.reason == "cancelled" or ctx.cancel.cancelled:
             append_log(ctx.log_path, cancelled_message(_OPERATOR), level="WARN")
             return OperatorOutcome("cancelled", "cancelled")
-        return refused(ctx.log_path, _OPERATOR, exc.reason)
+        append_log(ctx.log_path, started_message(_OPERATOR), level="INFO")
+        append_log(ctx.log_path, failed_message(_OPERATOR, exc.reason), level="ERROR")
+        return OperatorOutcome("failed", exc.reason, retryable=exc.reason != "timeout")
     except OSError:
         return refused(ctx.log_path, _OPERATOR, "failed to start")
     detail = _detail(ctx.visible, transfer)
@@ -106,16 +109,16 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
             line = xcom_line(_payload(transfer, size))
         except XcomError as exc:
             append_log(ctx.log_path, exited_message(_OPERATOR, 1, exc.reason), level="ERROR")
-            return OperatorOutcome("failed", exc.reason)
+            return OperatorOutcome("failed", exc.reason, retryable=False)
         except credentials.SftpError as exc:
             if exc.reason == "cancelled" or ctx.cancel.cancelled:
                 append_log(ctx.log_path, cancelled_message(_OPERATOR), level="WARN")
                 return OperatorOutcome("cancelled", "cancelled")
             append_log(ctx.log_path, exited_message(_OPERATOR, 1, exc.reason), level="ERROR")
-            return OperatorOutcome("failed", exc.reason)
+            return OperatorOutcome("failed", exc.reason, retryable=exc.reason != "timeout")
         except OSError:
             append_log(ctx.log_path, exited_message(_OPERATOR, 1, "file is missing"), level="ERROR")
-            return OperatorOutcome("failed", "file is missing")
+            return OperatorOutcome("failed", "file is missing", retryable=False)
         append_log(ctx.log_path, line, level="INFO")
     finally:
         sftp.close()

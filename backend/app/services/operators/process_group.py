@@ -6,8 +6,8 @@ group, not only the direct child.
 
 from __future__ import annotations
 
-import enum
 import ctypes
+import enum
 import math
 import os
 import resource
@@ -23,7 +23,11 @@ from app.config import Settings, get_settings
 from app.services.cancel_watch import CancelWatch, kill_process_group
 from app.services.logs import append_log
 from app.services.operators.identity import operator_env_overrides, operator_identity
-from app.services.operators.log_text import cancelled_message, exited_message, failed_message
+from app.services.operators.log_text import (
+    cancelled_message,
+    exited_message,
+    failed_message,
+)
 from app.services.operators.types import OperatorOutcome
 
 KEPT_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TZ", "USER")
@@ -264,7 +268,7 @@ def outcome_from_exit(
                     failed_message(operator, "timeout; process group killed"),
                     level="ERROR",
                 )
-            return OperatorOutcome("failed", "timeout")
+            return OperatorOutcome("failed", "timeout", retryable=False)
         case Stopped.LIMIT:
             if announce:
                 append_log(

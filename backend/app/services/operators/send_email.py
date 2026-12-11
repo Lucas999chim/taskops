@@ -7,14 +7,18 @@ from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from html.parser import HTMLParser
-from pathlib import Path
 
 from app.database import get_session_factory
 from app.services import credentials
 from app.services.logs import append_log
 from app.services.mail_address import MailboxInvalid, parse_address_list
 from app.services.operators.binding import AttemptCtx, CheckEnv
-from app.services.operators.log_text import exited_message, refused, running_message, started_message
+from app.services.operators.log_text import (
+    exited_message,
+    refused,
+    running_message,
+    started_message,
+)
 from app.services.operators.types import OperatorOutcome
 from app.services.run_files import RunFileError, resolve_run_file, run_directory
 
@@ -95,6 +99,15 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
     detail = f"{len(mail.envelope)} recipients"
     append_log(ctx.log_path, started_message(_OPERATOR), level="INFO")
     append_log(ctx.log_path, running_message(_OPERATOR, detail), level="INFO")
+    if ctx.preview:
+        # A debug or try-run validates the message without delivering it. The
+        # preview must stay safe even when the connection row is real.
+        append_log(
+            ctx.log_path,
+            f"preview: email not sent ({detail})",
+            level="INFO",
+        )
+        return OperatorOutcome("success", "preview: email not sent")
     try:
         with get_session_factory()() as session:
             smtp = credentials.open_smtp(session, mail.connection)
@@ -103,7 +116,7 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
         if reason is None:
             raise
         append_log(ctx.log_path, exited_message(_OPERATOR, 1, reason), level="ERROR")
-        return OperatorOutcome("failed", reason)
+        return _delivery_failure(reason)
     failure: str | None = None
     try:
         smtp.send(payload, mail.envelope)
@@ -116,7 +129,7 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
             failure = exc.reason
     if failure is not None:
         append_log(ctx.log_path, exited_message(_OPERATOR, 1, failure), level="ERROR")
-        return OperatorOutcome("failed", failure)
+        return _delivery_failure(failure)
     append_log(ctx.log_path, exited_message(_OPERATOR, 0, detail), level="INFO")
     return OperatorOutcome("success", "completed")
 
@@ -151,6 +164,16 @@ def _connection_reason(exc: Exception) -> str | None:
     if isinstance(exc, credentials.SmtpDeliveryError):
         return exc.reason
     return None
+
+
+def _delivery_failure(reason: str) -> OperatorOutcome:
+    """A failed delivery. A network timeout is deterministic, not retried."""
+    return OperatorOutcome("failed", reason, retryable=not _is_timeout(reason))
+
+
+def _is_timeout(reason: str) -> bool:
+    text = " ".join(reason.strip().lower().split())
+    return text == "timeout" or "timed out" in text
 
 
 def _files(ctx: AttemptCtx, relative_paths: tuple[str, ...]) -> tuple[tuple[str, bytes], ...]:

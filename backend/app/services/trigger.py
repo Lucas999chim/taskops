@@ -40,10 +40,9 @@ from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
-from app.services.html_sanitize import sanitize_definition_html
+from app.services.access import AccessDenied
 from app.services.audit_log import TRIGGER, TRIGGER_REJECTED, append_audit
 from app.services.connection_gate import connection_waits
-from app.services.access import AccessDenied
 from app.services.debug_retention import prune_debug_attempts
 from app.services.execution import execute_claimed_run
 from app.services.external_task_refs import external_task_access_error
@@ -53,9 +52,16 @@ from app.services.graph import (
     display_name_error,
     is_empty_graph,
     isolate_operator_node,
+    limits_error,
 )
+from app.services.html_sanitize import sanitize_definition_html
 from app.services.job_claim import claim_queued_run
-from app.services.lifecycle import active_formal_runs, load_attempts, status_value, utcnow
+from app.services.lifecycle import (
+    active_formal_runs,
+    load_attempts,
+    status_value,
+    utcnow,
+)
 from app.services.node_runs import node_mode_enabled
 from app.services.rbac import Actor
 from app.services.run_inputs import PinnedInputs, accept_inputs, input_schema_error
@@ -148,6 +154,7 @@ def debug_dag(
         _require_display_names(definition)
         _require_input_schema(definition)
         _require_trigger_rules(definition)
+        _require_limits(definition)
     with immediate_transaction() as tx:
         dag = tx.session.get(Dag, dag_id)
         if dag is None:
@@ -239,6 +246,8 @@ def try_run_node(
             _require_input_schema(definition)
         graph, source_id = _try_source(tx.session, dag.id, definition, dag_version_id)
         isolated = isolate_operator_node(graph, node_id)
+        if definition is not None and dag_version_id is None:
+            _require_limits(isolated)
         _require_external_targets(tx.session, actor, isolated)
         _require_trigger_rules(isolated)
         pinned = accept_inputs(isolated, inputs, try_node_id=node_id)
@@ -272,6 +281,13 @@ def _require_branch_edges(definition: object) -> None:
 def _require_control_timeouts(definition: object) -> None:
     """Control nodes are inline and cannot carry a deadline."""
     problem = control_timeout_error(definition)
+    if problem:
+        raise BranchGraphError(problem)
+
+
+def _require_limits(definition: object) -> None:
+    """A new definition is refused before it can carry an unusable timeout."""
+    problem = limits_error(definition)
     if problem:
         raise BranchGraphError(problem)
 
