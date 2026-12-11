@@ -49,6 +49,11 @@ BUILTIN_META: dict[str, tuple[str, str, str]] = {
     "bash": ("Bash", "Command", "Run a shell command on the worker."),
     "python": ("Python", "Code", "Run inline or mounted Python."),
     "python_branch": ("Python Branch", "Code", "Run Python and select downstream nodes."),
+    "python_sensor": (
+        "Python Sensor",
+        "Code",
+        "Run a Python snippet once per wake until it returns true.",
+    ),
     "timedelta": (
         "Wait",
         "Control",
@@ -83,6 +88,15 @@ BUILTIN_CONNECTION_PARAMS: dict[str, tuple[tuple[str, str], ...]] = {
     "sftp_sensor": (("host", "host"),),
     "http": (("http_connection", "http_connection"),),
     "send_email": (("smtp_connection", "smtp_connection"),),
+}
+
+# Sensors keep their operator category (Code, Database, Network, Control) and
+# add this marker so the palette and inspector can label the wait contract.
+BUILTIN_KINDS: dict[str, str] = {
+    "python_sensor": "sensor",
+    "sftp_sensor": "sensor",
+    "sql_sensor": "sensor",
+    "external_task_sensor": "sensor",
 }
 
 _UNSET = object()
@@ -360,7 +374,7 @@ class OperatorRegistry:
                     "category": category,
                     "description": description,
                     "icon": "",
-                    "kind": "standard",
+                    "kind": BUILTIN_KINDS.get(operator_id, "standard"),
                     "builtin": True,
                     "params": [
                         param.as_dict() for param in _builtin_params(binding)

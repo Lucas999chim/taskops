@@ -9,6 +9,7 @@ const OPERATOR_ACCENTS: Record<NodeOperator, string> = {
   bash: "#8b5cf6",
   python: "#f59e0b",
   python_branch: "#d97706",
+  python_sensor: "#b45309",
   ssh: "#06b6d4",
   sql_execute: "#3b82f6",
   sql_check: "#2563eb",
@@ -47,7 +48,7 @@ function customAccent(operator: string): string {
 
 export function operatorAccent(
   operator: string,
-  kind?: "standard" | "branch" | null,
+  kind?: "standard" | "branch" | "sensor" | null,
 ): string {
   const builtin = OPERATOR_ACCENTS[operator as NodeOperator];
   if (builtin) return builtin;

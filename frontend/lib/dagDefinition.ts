@@ -12,6 +12,7 @@ export const OPERATORS = [
   "bash",
   "python",
   "python_branch",
+  "python_sensor",
   "ssh",
   "sql_execute",
   "sql_check",
@@ -186,6 +187,8 @@ export function operatorLabel(operator: string): string {
       return "Python";
     case "python_branch":
       return "Python Branch";
+    case "python_sensor":
+      return "Python sensor";
     case "ssh":
       return "SSH";
     case "sql_execute":
@@ -227,6 +230,8 @@ export function defaultConfig(operator: string): OperatorConfig {
       return { mode: "inline", code: "" };
     case "python_branch":
       return { mode: "inline", code: "" };
+    case "python_sensor":
+      return { code: "", poke_interval_seconds: 30, soft_fail: false };
     case "ssh":
       return { host: "", command: "" };
     case "sql_execute":
@@ -651,6 +656,21 @@ function configError(node: DagNode): string | null {
       return "sql_sensor soft_fail must be true or false";
     }
   }
+  if (node.operator === "python_sensor") {
+    if (!config.code?.trim()) return "python_sensor requires code";
+    if (
+      config.poke_interval_seconds !== undefined &&
+      (typeof config.poke_interval_seconds !== "number" ||
+        !Number.isFinite(config.poke_interval_seconds) ||
+        config.poke_interval_seconds < 5 ||
+        config.poke_interval_seconds > MAX_SENSOR_POKE_SECONDS)
+    ) {
+      return `python_sensor poke_interval_seconds must be between 5 and ${MAX_SENSOR_POKE_SECONDS}`;
+    }
+    if (config.soft_fail !== undefined && typeof config.soft_fail !== "boolean") {
+      return "python_sensor soft_fail must be true or false";
+    }
+  }
   if (node.operator === "external_task_sensor") {
     if (!config.external_dag_id?.trim()) return "external_task_sensor requires external_dag_id";
     if (!/^[1-9][0-9]*$/.test(config.external_dag_id.trim())) {
@@ -752,6 +772,7 @@ function configError(node: DagNode): string | null {
     case "bash":
     case "python":
     case "python_branch":
+    case "python_sensor":
     case "ssh":
     case "sql_execute":
     case "sql_check":
@@ -1042,6 +1063,7 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
     case "bash":
     case "python":
     case "python_branch":
+    case "python_sensor":
     case "ssh":
     case "sql_execute":
     case "sql_check":
@@ -1071,6 +1093,11 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
     } else {
       next.code = config.code ?? "";
     }
+  }
+  if (operator === "python_sensor") {
+    next.code = config.code ?? "";
+    next.poke_interval_seconds = config.poke_interval_seconds ?? 30;
+    if (config.soft_fail === true) next.soft_fail = true;
   }
   if (operator === "ssh") next.host = config.host ?? "";
   if (operator === "sql_execute") {
@@ -1213,7 +1240,10 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
     }
   }
   if (
-    (operator === "bash" || operator === "python" || operator === "python_branch") &&
+    (operator === "bash" ||
+      operator === "python" ||
+      operator === "python_branch" ||
+      operator === "python_sensor") &&
     config.keep_working_directory === true
   ) {
     next.keep_working_directory = true;
@@ -1225,7 +1255,10 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
     next.max_retries = Math.max(0, Math.min(5, Math.trunc(config.max_retries)));
   }
   if (
-    (operator === "bash" || operator === "python" || operator === "python_branch") &&
+    (operator === "bash" ||
+      operator === "python" ||
+      operator === "python_branch" ||
+      operator === "python_sensor") &&
     config.env &&
     Object.keys(config.env).length > 0
   ) {

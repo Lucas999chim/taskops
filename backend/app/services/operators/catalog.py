@@ -30,6 +30,8 @@ from app.services.operators.python import check as check_python
 from app.services.operators.python import execute as execute_python
 from app.services.operators.python_branch import check as check_python_branch
 from app.services.operators.python_branch import execute as execute_python_branch
+from app.services.operators.python_sensor import check as check_python_sensor
+from app.services.operators.python_sensor import execute as execute_python_sensor
 from app.services.operators.registry import registry
 from app.services.operators.sql_branch import check as check_sql_branch
 from app.services.operators.sql_branch import execute as execute_sql_branch
@@ -116,6 +118,13 @@ BINDINGS: dict[str, Operator] = {
         seat=None,
         check=check_python_branch,
         run=execute_python_branch,
+    ),
+    "python_sensor": Operator(
+        id="python_sensor",
+        expand=(ExpandSite(("code",), "code"),),
+        seat=None,
+        check=check_python_sensor,
+        run=execute_python_sensor,
     ),
     "ssh": Operator(
         id="ssh",

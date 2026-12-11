@@ -52,7 +52,7 @@ export type OperatorCatalogEntry = {
   description: string;
   /** Lucide icon name chosen by the plugin manifest. Empty for built-ins. */
   icon: string;
-  kind: "standard" | "branch";
+  kind: "standard" | "branch" | "sensor";
   builtin: boolean;
   params: readonly OperatorParam[];
 };
@@ -83,6 +83,7 @@ const CATEGORY_ORDER = [
   "Remote",
   "Control",
   "Messaging",
+  "Sensor",
   "Examples",
   "Custom",
 ];
@@ -94,6 +95,7 @@ const BUILTIN_FALLBACK: Record<
   bash: { category: "Command", icon: "Terminal" },
   python: { category: "Code", icon: "Code" },
   python_branch: { category: "Code", icon: "GitFork" },
+  python_sensor: { category: "Code", icon: "Radar" },
   ssh: { category: "Remote", icon: "Server" },
   sql_execute: { category: "Database", icon: "Database" },
   sql_check: { category: "Database", icon: "ShieldCheck" },
@@ -110,6 +112,19 @@ const BUILTIN_FALLBACK: Record<
   send_email: { category: "Messaging", icon: "Mail" },
 };
 
+function fallbackKind(operator: OperatorName): "standard" | "branch" | "sensor" {
+  if (operator === "branch" || operator === "python_branch") return "branch";
+  if (
+    operator === "python_sensor" ||
+    operator === "sftp_sensor" ||
+    operator === "sql_sensor" ||
+    operator === "external_task_sensor"
+  ) {
+    return "sensor";
+  }
+  return "standard";
+}
+
 /**
  * The built-in catalogue used while the backend catalog loads and whenever it
  * cannot be read. Custom plugins are layered on top when the request succeeds.
@@ -123,7 +138,7 @@ export function fallbackOperatorEntries(): OperatorCatalogEntry[] {
       category: meta.category,
       description: "",
       icon: meta.icon,
-      kind: operator === "branch" || operator === "python_branch" ? "branch" : "standard",
+      kind: fallbackKind(operator),
       builtin: true,
       params: [],
     };
@@ -188,7 +203,10 @@ function readEntry(raw: unknown): OperatorCatalogEntry | null {
         : "Custom",
     description: typeof item.description === "string" ? item.description : "",
     icon: typeof item.icon === "string" ? item.icon : "",
-    kind: item.kind === "branch" ? "branch" : "standard",
+    kind:
+      item.kind === "branch" || item.kind === "sensor"
+        ? item.kind
+        : "standard",
     builtin: item.builtin === true,
     params,
   };

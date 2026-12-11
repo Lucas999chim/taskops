@@ -11,7 +11,7 @@ import {
   type OperatorCatalogEntry,
   type OperatorParam,
 } from "@/lib/operatorCatalog";
-import type { OperatorConfig } from "@/lib/dagDefinition";
+import { MAX_SENSOR_POKE_SECONDS, type OperatorConfig } from "@/lib/dagDefinition";
 
 /**
  * Schema-driven inspector for a custom plugin operator. Built-ins keep their
@@ -38,11 +38,16 @@ export function PluginConfigForm({
 
   const branchNote =
     entry.kind === "branch" ? <BranchPluginNote downstream={downstream} /> : null;
+  const sensorNote = entry.kind === "sensor" ? <SensorPluginNote /> : null;
 
   if (entry.params.length === 0) {
     return (
       <>
         {branchNote}
+        {sensorNote}
+        {entry.kind === "sensor" ? (
+          <SensorPluginFields config={config} readOnly={readOnly} onChange={onChange} />
+        ) : null}
         <p className="inspector-note">
           This plugin declares no parameters. It will run with an empty config.
         </p>
@@ -53,6 +58,7 @@ export function PluginConfigForm({
   return (
     <>
       {branchNote}
+      {sensorNote}
       {entry.params.map((param) => (
         <Field
           key={param.name}
@@ -70,6 +76,9 @@ export function PluginConfigForm({
           })}
         </Field>
       ))}
+      {entry.kind === "sensor" ? (
+        <SensorPluginFields config={config} readOnly={readOnly} onChange={onChange} />
+      ) : null}
     </>
   );
 }
@@ -249,6 +258,64 @@ function asSelectValue(value: unknown): string | number | undefined {
     return value;
   }
   return undefined;
+}
+
+function SensorPluginNote() {
+  return (
+    <div className="inspector-note" data-testid="plugin-sensor-note">
+      <p style={{ marginTop: 0, marginBottom: 0 }}>
+        This is a sensor plugin. <code>poke(context)</code> runs once per wake; a truthy
+        return succeeds, a falsy return releases the worker slot and checks again after
+        the interval below. An exception follows the normal retry policy.
+      </p>
+    </div>
+  );
+}
+
+function SensorPluginFields({
+  config,
+  readOnly,
+  onChange,
+}: {
+  config: OperatorConfig;
+  readOnly: boolean;
+  onChange: (next: OperatorConfig) => void;
+}) {
+  return (
+    <>
+      <Field label="Check every (seconds)" required={false} templateable={false} hint="Minimum 5; default 30.">
+        <InputNumber
+          min={5}
+          max={MAX_SENSOR_POKE_SECONDS}
+          style={{ width: "100%" }}
+          value={config.poke_interval_seconds ?? 30}
+          disabled={readOnly}
+          onChange={(value) =>
+            onChange({
+              ...config,
+              poke_interval_seconds:
+                typeof value === "number" ? value : undefined,
+            })
+          }
+        />
+      </Field>
+      <Field
+        label="Soft fail on timeout"
+        required={false}
+        templateable={false}
+        hint="Mark the attempt cancelled instead of failed."
+      >
+        <span className="inspector-switch-row">
+          <span className="inspector-hint">Enabled</span>
+          <Switch
+            checked={config.soft_fail === true}
+            disabled={readOnly}
+            onChange={(checked) => onChange({ ...config, soft_fail: checked })}
+          />
+        </span>
+      </Field>
+    </>
+  );
 }
 
 function BranchPluginNote({

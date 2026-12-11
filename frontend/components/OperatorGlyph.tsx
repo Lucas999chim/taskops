@@ -134,6 +134,7 @@ const OPERATOR_ICONS: Record<string, ReactNode> = {
   bash: <Terminal aria-hidden="true" />,
   python: <Code aria-hidden="true" />,
   python_branch: <GitFork aria-hidden="true" />,
+  python_sensor: <Radar aria-hidden="true" />,
   ssh: <Server aria-hidden="true" />,
   sql_execute: <Database aria-hidden="true" />,
   sql_check: <ShieldCheck aria-hidden="true" />,

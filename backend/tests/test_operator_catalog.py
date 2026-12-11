@@ -31,6 +31,7 @@ _EXPAND = {
         (("script",), "plain"),
         (("args", "*"), "plain"),
     ),
+    "python_sensor": ((("code",), "code"),),
     "sql_execute": ((("sql",), "sql"),),
     "sql_check": ((("sql",), "sql"),),
     "sql_branch": ((("sql",), "sql"),),

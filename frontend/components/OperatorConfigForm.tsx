@@ -112,7 +112,10 @@ export function OperatorConfigForm({
   const triggerRule: TriggerRule = node.data.triggerRule ?? "all_success";
   const isControl = CONTROL_OPERATORS.has(operator);
   const showEnv =
-    operator === "bash" || operator === "python" || operator === "python_branch";
+    operator === "bash" ||
+    operator === "python" ||
+    operator === "python_branch" ||
+    operator === "python_sensor";
   const showPass = supportsPassOutput(operator);
   const editor = builtin ? editorField(operator, config) : null;
 
@@ -762,6 +765,7 @@ function sourceField(operator: NodeOperator): SourceField | null {
       return "command";
     case "python":
     case "python_branch":
+    case "python_sensor":
       return "code";
     case "sql_execute":
     case "sql_check":
@@ -884,6 +888,8 @@ function operatorFields(
       return <SensorFields config={config} patch={patch} connections={connections} />;
     case "sql_sensor":
       return <SqlSensorFields config={config} patch={patch} connections={connections} />;
+    case "python_sensor":
+      return <PythonSensorFields config={config} patch={patch} />;
     case "external_task_sensor":
       return <ExternalTaskSensorFields config={config} patch={patch} />;
     case "send_email":
@@ -1651,6 +1657,52 @@ const SENSOR_STATE_OPTIONS: { value: ExternalSensorState; label: string }[] = [
   { value: "failed", label: "Failed" },
   { value: "cancelled", label: "Cancelled" },
 ];
+
+function PythonSensorFields({
+  config,
+  patch,
+}: {
+  config: OperatorConfig;
+  patch: (partial: OperatorConfig) => void;
+}) {
+  return (
+    <>
+      <div className="inspector-note">
+        <p style={{ marginTop: 0 }}>
+          Runs the snippet once per wake. A truthy result succeeds; a falsy result or{" "}
+          <code>None</code> parks the node until the next check. Define{" "}
+          <code>poke(context)</code>, or end the snippet with the value to test.
+        </p>
+      </div>
+      <Field
+        label="Check every (seconds)"
+        hint="Each wake runs one isolated Python process, checks once, then releases its worker slot. Minimum 5; default 30."
+      >
+        <InputNumber
+          min={5}
+          max={MAX_SENSOR_POKE_SECONDS}
+          style={{ width: "100%" }}
+          value={config.poke_interval_seconds ?? 30}
+          onChange={(value) =>
+            patch({
+              poke_interval_seconds:
+                typeof value === "number" ? value : undefined,
+            })
+          }
+        />
+      </Field>
+      <Field
+        label="Soft fail on timeout"
+        hint="Mark the attempt cancelled instead of failed, so none_failed_min_one_success can continue."
+      >
+        <Switch
+          checked={config.soft_fail === true}
+          onChange={(checked) => patch({ soft_fail: checked })}
+        />
+      </Field>
+    </>
+  );
+}
 
 function ExternalTaskSensorFields({
   config,

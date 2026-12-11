@@ -100,7 +100,9 @@ function pluginColumns(
     dataIndex: "kind",
     width: 100,
     render: (_value, row) => (
-      <Tag color={row.kind === "branch" ? "blue" : "default"}>{row.kind}</Tag>
+      <Tag color={row.kind === "branch" ? "blue" : row.kind === "sensor" ? "green" : "default"}>
+        {row.kind}
+      </Tag>
     ),
   },
   {
