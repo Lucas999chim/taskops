@@ -152,6 +152,8 @@ def _run(attempt_id: int) -> OperatorOutcome:
         first_started_at,
         run_scheduled_for,
         run_created_at,
+        run_triggered_by,
+        run_scheduled,
     ) = loaded
     try:
         with open_scope(run_id, definition, dry_run=False) as scope:
@@ -173,6 +175,8 @@ def _run(attempt_id: int) -> OperatorOutcome:
                 first_started_at=first_started_at,
                 run_scheduled_for=run_scheduled_for,
                 run_created_at=run_created_at,
+                run_triggered_by=run_triggered_by,
+                run_scheduled=run_scheduled,
             )
     except CredentialError:
         append_log(log_path, "inputs decrypt failed", level="ERROR")
@@ -222,6 +226,8 @@ def _load(attempt_id: int):
             attempt.first_started_at,
             run.scheduled_for,
             run.created_at,
+            run.triggered_by,
+            bool(run.scheduled),
         )
 
 
@@ -244,6 +250,8 @@ def _run_operator(
     first_started_at,
     run_scheduled_for,
     run_created_at,
+    run_triggered_by,
+    run_scheduled,
 ) -> OperatorOutcome:
     operator = node.get("operator")
     if operator in ("start", "branch", "empty"):
@@ -293,6 +301,8 @@ def _run_operator(
             first_started_at=first_started_at,
             run_scheduled_for=run_scheduled_for,
             run_created_at=run_created_at,
+            run_triggered_by=run_triggered_by,
+            run_scheduled=run_scheduled,
         )
     )
     if outcome.status == "failed" and not _is_retryable_failure(outcome.message):

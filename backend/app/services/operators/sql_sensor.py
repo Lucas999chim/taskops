@@ -322,9 +322,9 @@ def _success(ctx: AttemptCtx, spec: Spec, result: PokeResult) -> OperatorOutcome
 def _timeout(ctx: AttemptCtx, spec: Spec) -> OperatorOutcome:
     if spec.soft_fail:
         append_log(ctx.log_path, cancelled_message(OPERATOR), level="WARN")
-        return OperatorOutcome("cancelled", "timeout")
+        return OperatorOutcome("cancelled", "timeout", retryable=False)
     append_log(ctx.log_path, exited_message(OPERATOR, 1, "timeout"), level="ERROR")
-    return OperatorOutcome("failed", "timeout")
+    return OperatorOutcome("failed", "timeout", retryable=False)
 
 
 def _runtime_failure(ctx: AttemptCtx, exc: Exception) -> OperatorOutcome:

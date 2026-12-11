@@ -36,6 +36,7 @@ from app.models.attempt import Attempt
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run
+from app.services.external_task_refs import run_target_access
 from app.services.graph import node_map
 from app.services.lifecycle import status_value
 from app.services.logs import append_log
@@ -172,9 +173,20 @@ def evaluate(
     scheduled_for: datetime | None,
     created_at: datetime | None,
     now: datetime | None = None,
+    triggered_by: str | None = None,
+    scheduled: bool = False,
 ) -> Decision:
     """Read the target state once and decide whether to wait, pass, or fail."""
     moment = aware(now) or datetime.now(timezone.utc)
+    if not run_target_access(
+        session,
+        triggered_by=triggered_by,
+        scheduled=scheduled,
+        target_dag_id=spec.external_dag_id,
+    ):
+        # No target id, name, run id, or state is exposed. A revoked or
+        # unresolvable identity fails instead of reading the hidden task.
+        return Decision("failed", "target task is not readable by this run's actor")
     if (
         spec.external_dag_id == current_dag_id
         and spec.match_mode == "aligned_schedule"
@@ -349,6 +361,8 @@ def _poke_once(ctx: AttemptCtx, spec: Spec, *, first_log: bool) -> OperatorOutco
                 current_dag_id=ctx.dag_id,
                 scheduled_for=ctx.run_scheduled_for,
                 created_at=ctx.run_created_at,
+                triggered_by=ctx.run_triggered_by,
+                scheduled=ctx.run_scheduled,
             )
     except Exception as exc:
         return _runtime_failure(ctx, exc)
@@ -393,6 +407,8 @@ def _blocking_poll(ctx: AttemptCtx, spec: Spec) -> OperatorOutcome:
                     current_dag_id=ctx.dag_id,
                     scheduled_for=ctx.run_scheduled_for,
                     created_at=ctx.run_created_at,
+                    triggered_by=ctx.run_triggered_by,
+                    scheduled=ctx.run_scheduled,
                 )
         except Exception as exc:
             return _runtime_failure(ctx, exc)
@@ -420,9 +436,9 @@ def _blocking_poll(ctx: AttemptCtx, spec: Spec) -> OperatorOutcome:
 def _timeout(ctx: AttemptCtx, spec: Spec) -> OperatorOutcome:
     if spec.soft_fail:
         append_log(ctx.log_path, cancelled_message(OPERATOR), level="WARN")
-        return OperatorOutcome("cancelled", "timeout")
+        return OperatorOutcome("cancelled", "timeout", retryable=False)
     append_log(ctx.log_path, exited_message(OPERATOR, 1, "timeout"), level="ERROR")
-    return OperatorOutcome("failed", "timeout")
+    return OperatorOutcome("failed", "timeout", retryable=False)
 
 
 def _success(ctx: AttemptCtx, spec: Spec, decision: Decision) -> OperatorOutcome:

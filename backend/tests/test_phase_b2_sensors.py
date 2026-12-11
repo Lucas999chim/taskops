@@ -566,6 +566,310 @@ def test_external_task_sensor_can_wait_for_a_node_in_the_same_run(client, node_m
     assert _attempt(body, "watch")["status"] == "success"
 
 
+def test_external_task_sensor_execution_entrances_enforce_target_read(client, node_mode):
+    target = _publish(
+        client,
+        "b2-admission-secret-name",
+        [_node("work", "bash", {"command": "true"})],
+    )
+    target_run = _trigger(client, target)
+    assert _wait_for_status(client, target_run, {"success", "failed"})["status"] == "success"
+
+    create_local_user(client, "sensor-admission")
+    folder = create_folder(client, "Admission folder")
+    grant_folder_acl(client, folder, "sensor-admission", "Editor")
+    headers = login(client, "sensor-admission")
+    created = client.post(
+        "/dags",
+        headers=headers,
+        json={"name": "b2-admission-watch", "folder_id": folder},
+    )
+    assert created.status_code == 201, created.text
+    watcher = int(created.json()["id"])
+    definition = {
+        "nodes": [
+            _node(
+                "watch",
+                "external_task_sensor",
+                {
+                    "external_dag_id": str(target),
+                    "match_mode": "aligned_schedule",
+                    "tolerance_seconds": 3600,
+                    "poke_interval_seconds": 5,
+                    "timeout_seconds": 60,
+                },
+            )
+        ],
+        "edges": [],
+    }
+    # The admin publishes the watcher so the trigger path has a real version.
+    published = client.post(
+        f"/dags/{watcher}/versions",
+        json={"definition": definition},
+    )
+    assert published.status_code == 201, published.text
+    version_id = int(published.json()["id"])
+
+    def denied(response) -> None:
+        assert response.status_code in (403, 422), response.text
+        assert "b2-admission-secret-name" not in response.text
+        assert "external_run_id" not in response.text
+        assert "external_status" not in response.text
+
+    denied(
+        client.post(
+            f"/dags/{watcher}/debug",
+            headers=headers,
+            json={"definition": definition},
+        )
+    )
+    denied(
+        client.post(
+            f"/dags/{watcher}/debug",
+            headers=headers,
+            json={},
+        )
+    )
+    denied(
+        client.post(
+            f"/dags/{watcher}/dry-run",
+            headers=headers,
+            json={
+                "definition": {
+                    "nodes": [
+                        _node(
+                            "watch",
+                            "external_task_sensor",
+                            {
+                                "external_dag_id": str(target),
+                                "match_mode": "exact_run_id",
+                                "external_run_id": str(target_run),
+                                "poke_interval_seconds": 5,
+                                "timeout_seconds": 60,
+                            },
+                        )
+                    ],
+                    "edges": [],
+                }
+            },
+        )
+    )
+    denied(
+        client.post(
+            f"/dags/{watcher}/try-run",
+            headers=headers,
+            json={"node_id": "watch", "definition": definition},
+        )
+    )
+    denied(
+        client.post(
+            f"/dags/{watcher}/try-run",
+            headers=headers,
+            json={"node_id": "watch", "dag_version_id": version_id},
+        )
+    )
+    denied(
+        client.post(
+            f"/dags/{watcher}/trigger",
+            headers=headers,
+            json={},
+        )
+    )
+
+    grant_task_acl(client, target, "sensor-admission", "Viewer")
+    allowed_debug = client.post(
+        f"/dags/{watcher}/debug",
+        headers=headers,
+        json={"definition": definition},
+    )
+    assert allowed_debug.status_code == 201, allowed_debug.text
+    allowed_debug_published = client.post(
+        f"/dags/{watcher}/debug",
+        headers=headers,
+        json={},
+    )
+    assert allowed_debug_published.status_code == 201, allowed_debug_published.text
+    allowed_dry = client.post(
+        f"/dags/{watcher}/dry-run",
+        headers=headers,
+        json={"definition": definition},
+    )
+    assert allowed_dry.status_code == 201, allowed_dry.text
+    allowed_try = client.post(
+        f"/dags/{watcher}/try-run",
+        headers=headers,
+        json={"node_id": "watch", "dag_version_id": version_id},
+    )
+    assert allowed_try.status_code == 201, allowed_try.text
+    allowed_trigger = client.post(
+        f"/dags/{watcher}/trigger",
+        headers=headers,
+        json={},
+    )
+    assert allowed_trigger.status_code == 201, allowed_trigger.text
+
+
+def test_external_task_sensor_runtime_rechecks_revoked_acl(client, node_mode):
+    target = _publish(
+        client,
+        "b2-runtime-target",
+        [_node("work", "bash", {"command": "true"})],
+    )
+    target_run = _trigger(client, target)
+    assert _wait_for_status(client, target_run, {"success", "failed"})["status"] == "success"
+
+    create_local_user(client, "sensor-runtime")
+    folder = create_folder(client, "Runtime folder")
+    grant_folder_acl(client, folder, "sensor-runtime", "Editor")
+    headers = login(client, "sensor-runtime")
+    created = client.post(
+        "/dags",
+        headers=headers,
+        json={"name": "b2-runtime-watch", "folder_id": folder},
+    )
+    assert created.status_code == 201, created.text
+    watcher = int(created.json()["id"])
+    definition = {
+        "nodes": [
+            _node(
+                "watch",
+                "external_task_sensor",
+                {
+                    "external_dag_id": target,
+                    "match_mode": "aligned_schedule",
+                    "tolerance_seconds": 3600,
+                    "poke_interval_seconds": 30,
+                    "timeout_seconds": 60,
+                },
+            )
+        ],
+        "edges": [],
+    }
+    assert client.post(
+        f"/dags/{watcher}/versions", json={"definition": definition}
+    ).status_code == 201
+    grant_task_acl(client, target, "sensor-runtime", "Viewer")
+    queued = client.post(f"/dags/{watcher}/trigger", headers=headers, json={})
+    assert queued.status_code == 201, queued.text
+    run_id = int(queued.json()["id"])
+    # Revoke the target after admission but before the worker reads it.
+    client.put(f"/dags/{target}/acls", json={"entries": []})
+    poll_once()
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "failed"
+    watch = _attempt(body, "watch")
+    assert watch["status"] == "failed"
+    messages = _messages(client, run_id, watch["id"])
+    assert any("not readable by this run's actor" in line for line in messages)
+    joined = " ".join(messages)
+    assert "external_run_id" not in joined
+    assert "external_status" not in joined
+    assert _xcom(client, run_id) == {}
+
+
+def test_external_task_sensor_scheduled_run_keeps_publish_authorization(client, node_mode):
+    from uuid import uuid4
+
+    from app.database import immediate_transaction
+    from app.services.lifecycle import utcnow
+    from app.services.trigger import trigger_locked_run
+
+    target = _publish(
+        client,
+        "b2-scheduled-target",
+        [_node("work", "bash", {"command": "true"})],
+    )
+    target_run = _trigger(client, target)
+    assert _wait_for_status(client, target_run, {"success", "failed"})["status"] == "success"
+    watcher = _publish(
+        client,
+        "b2-scheduled-watch",
+        [
+            _node(
+                "watch",
+                "external_task_sensor",
+                {
+                    "external_dag_id": target,
+                    "match_mode": "aligned_schedule",
+                    "tolerance_seconds": 3600,
+                    "poke_interval_seconds": 30,
+                    "timeout_seconds": 60,
+                },
+                pass_output_to_downstream=True,
+            )
+        ],
+    )
+    with immediate_transaction() as tx:
+        payload = trigger_locked_run(
+            tx.session,
+            watcher,
+            "scheduler",
+            scheduled=True,
+            schedule_fire_key=f"test-{uuid4().hex}",
+            scheduled_for=utcnow(),
+        )
+        tx.commit()
+    run_id = int(payload["id"])
+    poll_once()
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success"
+    assert _xcom(client, run_id)["external_run_id"] == str(target_run)
+
+
+def test_blocking_timeouts_are_not_retryable(tmp_path):
+    from types import SimpleNamespace
+
+    from app.services.operators.external_task_sensor import (
+        Spec as ExternalSpec,
+        _timeout as external_timeout,
+    )
+    from app.services.operators.sql_sensor import Spec as SqlSpec
+    from app.services.operators.sql_sensor import _timeout as sql_timeout
+
+    ctx = SimpleNamespace(log_path=tmp_path / "timeout.log")
+    sql_spec = SqlSpec(
+        data_source="db",
+        sql="SELECT 1",
+        shown_sql="SELECT 1",
+        poke_interval_seconds=5,
+        soft_fail=False,
+        fail_on_empty=False,
+        success_condition="truthy",
+    )
+    hard = sql_timeout(ctx, sql_spec)
+    assert hard.status == "failed"
+    assert hard.retryable is False
+    soft_spec = SqlSpec(
+        data_source="db",
+        sql="SELECT 1",
+        shown_sql="SELECT 1",
+        poke_interval_seconds=5,
+        soft_fail=True,
+        fail_on_empty=False,
+        success_condition="truthy",
+    )
+    soft = sql_timeout(ctx, soft_spec)
+    assert soft.status == "cancelled"
+    assert soft.retryable is False
+
+    external_spec = ExternalSpec(
+        external_dag_id=1,
+        external_node_id=None,
+        match_mode="aligned_schedule",
+        offset_seconds=0,
+        tolerance_seconds=300,
+        window_seconds=86400,
+        external_run_id=None,
+        allowed_states=("success",),
+        failed_states=("failed", "cancelled"),
+        poke_interval_seconds=5,
+        soft_fail=False,
+    )
+    hard_external = external_timeout(ctx, external_spec)
+    assert hard_external.status == "failed"
+    assert hard_external.retryable is False
+
+
 def test_external_task_sensor_requires_read_access_to_target(client):
     target = _publish(
         client,
@@ -602,10 +906,12 @@ def test_external_task_sensor_requires_read_access_to_target(client):
     )
     assert draft.status_code == 422, draft.text
     assert "task.view" in draft.text
+    assert "b2-secure-target" not in draft.text
     denied = client.post(
         f"/dags/{watcher}/versions", headers=headers, json={"definition": definition}
     )
     assert denied.status_code == 422, denied.text
+    assert "b2-secure-target" not in denied.text
 
     grant_task_acl(client, target, "sensor-editor", "Viewer")
     allowed = client.post(

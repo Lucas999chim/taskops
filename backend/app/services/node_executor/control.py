@@ -394,6 +394,8 @@ def _evaluate_external_sensor(
         scheduled_for=run.scheduled_for,
         created_at=run.created_at,
         now=now,
+        triggered_by=run.triggered_by,
+        scheduled=bool(run.scheduled),
     )
     if decision.kind == "success":
         payload = external_sensor_xcom(spec, decision)

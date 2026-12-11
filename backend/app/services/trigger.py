@@ -43,8 +43,10 @@ from app.models.run import Run, RunStatus
 from app.services.html_sanitize import sanitize_definition_html
 from app.services.audit_log import TRIGGER, TRIGGER_REJECTED, append_audit
 from app.services.connection_gate import connection_waits
+from app.services.access import AccessDenied
 from app.services.debug_retention import prune_debug_attempts
 from app.services.execution import execute_claimed_run
+from app.services.external_task_refs import external_task_access_error
 from app.services.graph import (
     branch_edge_error,
     control_timeout_error,
@@ -55,6 +57,7 @@ from app.services.graph import (
 from app.services.job_claim import claim_queued_run
 from app.services.lifecycle import active_formal_runs, load_attempts, status_value, utcnow
 from app.services.node_runs import node_mode_enabled
+from app.services.rbac import Actor
 from app.services.run_inputs import PinnedInputs, accept_inputs, input_schema_error
 from app.services.serialization import run_payload
 from app.services.trigger_rules import trigger_rule_error
@@ -102,6 +105,7 @@ def trigger_dag(
     triggered_by: str,
     dag_version_id: int | None = None,
     inputs: object = None,
+    actor: Actor | None = None,
 ) -> dict:
     with immediate_transaction() as tx:
         try:
@@ -111,6 +115,7 @@ def trigger_dag(
                 triggered_by,
                 dag_version_id,
                 inputs=inputs,
+                actor=actor,
             )
         except ConcurrencyConflict:
             tx.commit()
@@ -126,6 +131,7 @@ def debug_dag(
     definition: dict | None = None,
     dag_version_id: int | None = None,
     inputs: object = None,
+    actor: Actor | None = None,
 ) -> dict:
     """Create a debug run and execute it in this request.
 
@@ -147,6 +153,7 @@ def debug_dag(
         if dag is None:
             raise DagNotFound(dag_id)
         version = _debug_version(tx.session, dag.id, definition, dag_version_id)
+        _require_external_targets(tx.session, actor, version.definition)
         pinned = accept_inputs(version.definition, inputs, try_node_id=None)
         payload = _queue_run(
             tx.session,
@@ -168,6 +175,7 @@ def dry_run_dag(
     definition: dict | None = None,
     dag_version_id: int | None = None,
     inputs: object = None,
+    actor: Actor | None = None,
 ) -> dict:
     """Create a dry-run and execute it in this request. Operators are not started.
 
@@ -189,6 +197,7 @@ def dry_run_dag(
         if dag is None:
             raise DagNotFound(dag_id)
         version = _debug_version(tx.session, dag.id, definition, dag_version_id)
+        _require_external_targets(tx.session, actor, version.definition)
         pinned = accept_inputs(version.definition, inputs, try_node_id=None)
         payload = _queue_run(
             tx.session,
@@ -212,6 +221,7 @@ def try_run_node(
     definition: dict | None = None,
     dag_version_id: int | None = None,
     inputs: object = None,
+    actor: Actor | None = None,
 ) -> dict:
     """Queue a debug run of one operator node.
 
@@ -229,6 +239,7 @@ def try_run_node(
             _require_input_schema(definition)
         graph, source_id = _try_source(tx.session, dag.id, definition, dag_version_id)
         isolated = isolate_operator_node(graph, node_id)
+        _require_external_targets(tx.session, actor, isolated)
         _require_trigger_rules(isolated)
         pinned = accept_inputs(isolated, inputs, try_node_id=node_id)
         version = append_version(tx.session, dag.id, isolated, published=False)
@@ -276,6 +287,23 @@ def _require_display_names(definition: object) -> None:
     problem = display_name_error(definition)
     if problem:
         raise DisplayNameRequired(problem)
+
+
+def _require_external_targets(
+    session: Session,
+    actor: Actor | None,
+    definition: object,
+) -> None:
+    """Refuse a manual debug/dry/try/trigger whose actor cannot read a target.
+
+    Scheduled and other actor-less callers keep the authorization recorded when
+    the version was published; only a current actor is re-checked here.
+    """
+    if actor is None:
+        return
+    problem = external_task_access_error(session, actor, definition)
+    if problem is not None:
+        raise AccessDenied(403, problem)
 
 
 def _require_input_schema(definition: object) -> None:
@@ -381,11 +409,13 @@ def _trigger_locked(
     scheduled_for: datetime | None = None,
     audit_conflict: bool = True,
     inputs: object = None,
+    actor: Actor | None = None,
 ) -> dict:
     dag = session.get(Dag, dag_id)
     if dag is None:
         raise DagNotFound(dag_id)
     version = resolve_run_version(session, dag.id, dag_version_id, published_only=True)
+    _require_external_targets(session, actor, version.definition)
     _require_control_timeouts(version.definition)
     if is_empty_graph(version.definition):
         if dag_version_id is None:
