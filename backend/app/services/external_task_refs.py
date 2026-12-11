@@ -84,17 +84,22 @@ def external_task_error(
                 "an offset or an external node"
             )
         if node_ref and "{{" not in node_ref:
-            version = session.scalars(
-                select(DagVersion)
-                .where(
-                    DagVersion.dag_id == target_id,
-                    DagVersion.published.is_(True),
-                    DagVersion.archived.is_(False),
-                )
-                .order_by(DagVersion.version.desc())
-                .limit(1)
-            ).first()
-            if version is not None and node_ref not in node_map(version.definition):
+            if target_id == dag_id:
+                # The node may be new in the very definition being saved.
+                known_nodes = node_map(definition)
+            else:
+                version = session.scalars(
+                    select(DagVersion)
+                    .where(
+                        DagVersion.dag_id == target_id,
+                        DagVersion.published.is_(True),
+                        DagVersion.archived.is_(False),
+                    )
+                    .order_by(DagVersion.version.desc())
+                    .limit(1)
+                ).first()
+                known_nodes = node_map(version.definition) if version is not None else {}
+            if known_nodes and node_ref not in known_nodes:
                 return (
                     f"{node_id}: node {node_ref} is not in target task "
                     f"{target_id}"

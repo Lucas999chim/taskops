@@ -530,6 +530,42 @@ def test_external_task_sensor_cancel_clears_a_parked_wait(client, node_mode):
     assert _attempt(body, "watch")["status"] == "cancelled"
 
 
+def test_external_task_sensor_can_wait_for_a_node_in_the_same_run(client, node_mode):
+    created = client.post("/dags", json={"name": "b2-watch-own-node", "concurrency": 4})
+    assert created.status_code == 201, created.text
+    dag_id = int(created.json()["id"])
+    version = client.post(
+        f"/dags/{dag_id}/versions",
+        json={
+            "definition": {
+                "nodes": [
+                    _node("prepare", "empty", {}),
+                    _node(
+                        "watch",
+                        "external_task_sensor",
+                        {
+                            "external_dag_id": str(dag_id),
+                            "external_node_id": "prepare",
+                            "match_mode": "aligned_schedule",
+                            "tolerance_seconds": 3600,
+                            "poke_interval_seconds": 5,
+                            "timeout_seconds": 60,
+                        },
+                    ),
+                ],
+                "edges": [{"source": "prepare", "target": "watch"}],
+            }
+        },
+    )
+    assert version.status_code == 201, version.text
+    run_id = _trigger(client, dag_id)
+    assert poll_once() is not None
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success"
+    assert _attempt(body, "prepare")["status"] == "success"
+    assert _attempt(body, "watch")["status"] == "success"
+
+
 def test_external_task_sensor_requires_read_access_to_target(client):
     target = _publish(
         client,

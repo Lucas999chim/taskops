@@ -463,21 +463,6 @@ def check(config: dict, _env: CheckEnv) -> str | None:
         dag = session.get(Dag, spec.external_dag_id)
         if dag is None:
             return f"{OPERATOR}: target task not found"
-        if spec.external_node_id is not None and "{{" not in spec.external_node_id:
-            version = session.scalars(
-                select(DagVersion)
-                .where(
-                    DagVersion.dag_id == spec.external_dag_id,
-                    DagVersion.published.is_(True),
-                    DagVersion.archived.is_(False),
-                )
-                .order_by(DagVersion.version.desc())
-                .limit(1)
-            ).first()
-            if version is not None and spec.external_node_id not in node_map(
-                version.definition
-            ):
-                return f"{OPERATOR}: node {spec.external_node_id} is not in the target task"
         raw_run_id = config.get("external_run_id")
         if (
             spec.match_mode == "exact_run_id"
