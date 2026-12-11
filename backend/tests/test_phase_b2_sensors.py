@@ -442,6 +442,94 @@ def test_external_task_sensor_pending_when_target_is_running(client, node_mode):
     assert body["status"] == "success"
 
 
+def test_external_task_sensor_timeout_honours_soft_fail(client, node_mode):
+    target = _publish(
+        client,
+        "b2-target-timeout",
+        [_node("wait", "timedelta", {"seconds": 60})],
+    )
+    _trigger(client, target)
+    poll_once()
+    watcher = _publish(
+        client,
+        "b2-watch-timeout",
+        [
+            _node(
+                "watch",
+                "external_task_sensor",
+                {
+                    "external_dag_id": target,
+                    "match_mode": "aligned_schedule",
+                    "tolerance_seconds": 3600,
+                    "poke_interval_seconds": 30,
+                    "timeout_seconds": 1,
+                    "soft_fail": True,
+                },
+            )
+        ],
+    )
+    run_id = _trigger(client, watcher)
+    poll_once()
+    body = client.get(f"/runs/{run_id}").json()
+    watch = _attempt(body, "watch")
+    assert watch["status"] == "rescheduled"
+    with get_session_factory()() as session:
+        session.execute(
+            update(Attempt)
+            .where(Attempt.id == watch["id"])
+            .values(
+                first_started_at=datetime.now(timezone.utc) - timedelta(seconds=10),
+                reschedule_at=datetime.now(timezone.utc) - timedelta(seconds=1),
+            )
+        )
+        session.commit()
+    poll_once()
+    body = client.get(f"/runs/{run_id}").json()
+    # soft_fail skips the node; with no other work left the run is a normal
+    # success, exactly like the Wait soft_fail contract.
+    assert body["status"] == "success"
+    watch = _attempt(body, "watch")
+    assert watch["status"] == "cancelled"
+    assert watch["failure_cause"] == "timeout"
+    messages = _messages(client, run_id, watch["id"])
+    assert any("soft_fail cancelled the wait" in line for line in messages)
+
+
+def test_external_task_sensor_cancel_clears_a_parked_wait(client, node_mode):
+    target = _publish(
+        client,
+        "b2-target-cancel",
+        [_node("wait", "timedelta", {"seconds": 60})],
+    )
+    _trigger(client, target)
+    poll_once()
+    watcher = _publish(
+        client,
+        "b2-watch-cancel",
+        [
+            _node(
+                "watch",
+                "external_task_sensor",
+                {
+                    "external_dag_id": target,
+                    "match_mode": "aligned_schedule",
+                    "tolerance_seconds": 3600,
+                    "poke_interval_seconds": 30,
+                    "timeout_seconds": 60,
+                },
+            )
+        ],
+    )
+    run_id = _trigger(client, watcher)
+    poll_once()
+    assert client.get(f"/runs/{run_id}").json()["status"] == "running"
+    cancelled = client.post(f"/runs/{run_id}/cancel", json={})
+    assert cancelled.status_code == 200, cancelled.text
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "cancelled"
+    assert _attempt(body, "watch")["status"] == "cancelled"
+
+
 def test_external_task_sensor_requires_read_access_to_target(client):
     target = _publish(
         client,
