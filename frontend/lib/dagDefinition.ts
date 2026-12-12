@@ -798,7 +798,7 @@ function configError(node: DagNode): string | null {
   return timeoutSecondsError(config.timeout_seconds);
 }
 
-function timeoutSecondsError(value: unknown): string | null {
+export function timeoutSecondsError(value: unknown): string | null {
   if (value === undefined || value === null) return null;
   if (
     typeof value !== "number" ||
@@ -806,9 +806,47 @@ function timeoutSecondsError(value: unknown): string | null {
     value < 0 ||
     value > MAX_TIMEOUT_SECONDS
   ) {
-    return `timeout_seconds must be between 0 and ${MAX_TIMEOUT_SECONDS}`;
+    return `timeout_seconds must be a finite number between 0 and ${MAX_TIMEOUT_SECONDS}`;
   }
   return null;
+}
+
+/**
+ * Text shown in the timeout input for a stored value.
+ * A legacy invalid string stays visible so the operator can see and fix it;
+ * a native number input would silently render it blank.
+ */
+export function timeoutFieldText(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  if (typeof value === "number") return String(value);
+  if (typeof value === "string") return value;
+  return String(value);
+}
+
+/**
+ * One decimal-input rule for the timeout field.
+ * Only blank (no limit) or plain decimal text is accepted; ``0x10``, ``0b10``,
+ * ``0o10``, ``abc``, ``Infinity`` and out-of-range numbers keep the raw string
+ * so the field can show an error and Publish keeps refusing it.
+ */
+export function timeoutInputValue(text: string): {
+  value: number | string | undefined;
+  error: string | null;
+} {
+  const trimmed = text.trim();
+  if (trimmed === "") return { value: undefined, error: null };
+  if (!DECIMAL_NUMBER.test(trimmed)) {
+    return { value: text, error: timeoutSecondsError(text) };
+  }
+  const parsed = Number(trimmed);
+  if (
+    !Number.isFinite(parsed) ||
+    parsed < 0 ||
+    parsed > MAX_TIMEOUT_SECONDS
+  ) {
+    return { value: text, error: timeoutSecondsError(text) };
+  }
+  return { value: parsed, error: null };
 }
 
 /**
