@@ -10,6 +10,9 @@ import {
   parseDefinition,
   serializeDefinition,
   timeoutDefinitionError,
+  timeoutFieldText,
+  timeoutInputValue,
+  timeoutSecondsError,
 } from "@/lib/dagDefinition";
 
 function definition(operator: string, config: Record<string, unknown>) {
@@ -256,7 +259,7 @@ describe("shared node timeout", () => {
         definition("bash", { command: "true", timeout_seconds: value }),
       );
       expect(definitionError(parsed)).toBe(
-        "n2: timeout_seconds must be between 0 and 86400",
+        "n2: timeout_seconds must be a finite number between 0 and 86400",
       );
     }
   });
@@ -299,10 +302,10 @@ describe("shared node timeout", () => {
     const node = parsed.nodes.find((item) => item.id === "n2");
     expect(node?.config.timeout_seconds).toBe("abc");
     expect(definitionError(parsed)).toBe(
-      "n2: timeout_seconds must be between 0 and 86400",
+      "n2: timeout_seconds must be a finite number between 0 and 86400",
     );
     expect(timeoutDefinitionError(parsed)).toBe(
-      "n2: timeout_seconds must be between 0 and 86400",
+      "n2: timeout_seconds must be a finite number between 0 and 86400",
     );
     const saved = serializeDefinition(parsed);
     expect(saved.nodes.find((item) => item.id === "n2")?.config.timeout_seconds).toBe("abc");
@@ -344,10 +347,10 @@ describe("shared node timeout", () => {
       const node = parsed.nodes.find((item) => item.id === "n2");
       expect(node?.config.timeout_seconds).toBe(raw);
       expect(definitionError(parsed)).toBe(
-        "n2: timeout_seconds must be between 0 and 86400",
+        "n2: timeout_seconds must be a finite number between 0 and 86400",
       );
       expect(timeoutDefinitionError(parsed)).toBe(
-        "n2: timeout_seconds must be between 0 and 86400",
+        "n2: timeout_seconds must be a finite number between 0 and 86400",
       );
       const saved = serializeDefinition(parsed);
       expect(saved.nodes.find((item) => item.id === "n2")?.config.timeout_seconds).toBe(raw);
@@ -371,10 +374,10 @@ describe("shared node timeout", () => {
       definition("bash", { command: "true", timeout_seconds: "1e308" }),
     );
     expect(definitionError(parsed)).toBe(
-      "n2: timeout_seconds must be between 0 and 86400",
+      "n2: timeout_seconds must be a finite number between 0 and 86400",
     );
     expect(timeoutDefinitionError(parsed)).toBe(
-      "n2: timeout_seconds must be between 0 and 86400",
+      "n2: timeout_seconds must be a finite number between 0 and 86400",
     );
   });
 
@@ -383,5 +386,50 @@ describe("shared node timeout", () => {
       definition("bash", { command: "", timeout_seconds: 30 }),
     );
     expect(timeoutDefinitionError(parsed)).toBeNull();
+  });
+});
+
+describe("timeout field input", () => {
+  const MESSAGE = "timeout_seconds must be a finite number between 0 and 86400";
+
+  it("shows a legacy invalid value instead of rendering it blank", () => {
+    for (const raw of ["0x10", "0b10", "0o10", "abc", "-1", "86401", "Infinity"]) {
+      expect(timeoutFieldText(raw)).toBe(raw);
+      expect(timeoutSecondsError(raw)).toBe(MESSAGE);
+    }
+    expect(timeoutFieldText(30)).toBe("30");
+    expect(timeoutFieldText(30.5)).toBe("30.5");
+    expect(timeoutFieldText(undefined)).toBe("");
+    expect(timeoutFieldText(null)).toBe("");
+  });
+
+  it("accepts blank and plain decimal text only", () => {
+    for (const blank of ["", "   "]) {
+      expect(timeoutInputValue(blank)).toEqual({ value: undefined, error: null });
+    }
+    for (const [text, expected] of [
+      ["30", 30],
+      ["30.5", 30.5],
+      ["1e3", 1000],
+      [" 30 ", 30],
+      ["010", 10],
+      ["86400", 86400],
+      ["0", 0],
+    ] as const) {
+      expect(timeoutInputValue(text)).toEqual({ value: expected, error: null });
+    }
+  });
+
+  it("keeps non-decimal and out-of-range text raw so Publish still refuses it", () => {
+    for (const text of ["0x10", "0b10", "0o10", "abc", "NaN", "Infinity", "-1", "86401", "1e3.5"]) {
+      const result = timeoutInputValue(text);
+      expect(result.value).toBe(text);
+      expect(result.error).toBe(MESSAGE);
+    }
+  });
+
+  it("does not silently read 0x10 as 10 or 16", () => {
+    expect(timeoutInputValue("0x10").value).toBe("0x10");
+    expect(timeoutInputValue("0x10").error).toBe(MESSAGE);
   });
 });
