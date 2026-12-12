@@ -27,6 +27,7 @@ import type { TaskPermission } from "@/lib/session";
 import {
   parseDefinition,
   serializeDefinition,
+  timeoutDefinitionError,
   type OperatorConfig,
 } from "@/lib/dagDefinition";
 import { startFields, type InputField, type TaskVariable } from "@/lib/runInputs";
@@ -832,6 +833,11 @@ export function DesignView({
     setSavingDraft(true);
     try {
       const definition = serializeDefinition(definitionFromFlow(nodes, edges, variables));
+      const timeoutProblem = timeoutDefinitionError(definition);
+      if (timeoutProblem) {
+        message.error(timeoutProblem);
+        return;
+      }
       const response = await lease.fetch(`/dags/${dagId}/draft`, {
         method: "PUT",
         headers: { "content-type": "application/json" },

@@ -9,6 +9,7 @@ import {
   operatorLabel,
   parseDefinition,
   serializeDefinition,
+  timeoutDefinitionError,
 } from "@/lib/dagDefinition";
 
 function definition(operator: string, config: Record<string, unknown>) {
@@ -239,10 +240,10 @@ describe("shared node timeout", () => {
     });
   });
 
-  it("rejects a timeout that is a bool, a string, non-finite, negative, or too large", () => {
+  it("rejects a timeout that is a bool, an invalid string, non-finite, negative, or too large", () => {
     for (const value of [
       true,
-      "30",
+      "abc",
       Number.NaN,
       Number.POSITIVE_INFINITY,
       Number.NEGATIVE_INFINITY,
@@ -278,5 +279,62 @@ describe("shared node timeout", () => {
     const saved = serializeDefinition(parsed);
     const config = saved.nodes.find((item) => item.id === "n2")?.config;
     expect(config?.timeout_seconds).toBeUndefined();
+  });
+
+  it("normalizes a finite legacy timeout string to a number when saving", () => {
+    const parsed = parseDefinition(
+      definition("bash", { command: "true", timeout_seconds: "30" }),
+    );
+    const node = parsed.nodes.find((item) => item.id === "n2");
+    expect(node?.config.timeout_seconds).toBe(30);
+    expect(definitionError(parsed)).toBeNull();
+    const saved = serializeDefinition(parsed);
+    expect(saved.nodes.find((item) => item.id === "n2")?.config.timeout_seconds).toBe(30);
+  });
+
+  it("keeps an invalid legacy timeout so saving refuses it instead of dropping it", () => {
+    const parsed = parseDefinition(
+      definition("bash", { command: "true", timeout_seconds: "abc" }),
+    );
+    const node = parsed.nodes.find((item) => item.id === "n2");
+    expect(node?.config.timeout_seconds).toBe("abc");
+    expect(definitionError(parsed)).toBe(
+      "n2: timeout_seconds must be between 0 and 86400",
+    );
+    expect(timeoutDefinitionError(parsed)).toBe(
+      "n2: timeout_seconds must be between 0 and 86400",
+    );
+    const saved = serializeDefinition(parsed);
+    expect(saved.nodes.find((item) => item.id === "n2")?.config.timeout_seconds).toBe("abc");
+  });
+
+  it("treats a legacy empty timeout string as no limit", () => {
+    const parsed = parseDefinition(
+      definition("bash", { command: "true", timeout_seconds: "" }),
+    );
+    const node = parsed.nodes.find((item) => item.id === "n2");
+    expect(node?.config.timeout_seconds).toBeUndefined();
+    expect(definitionError(parsed)).toBeNull();
+    const saved = serializeDefinition(parsed);
+    expect(saved.nodes.find((item) => item.id === "n2")?.config.timeout_seconds).toBeUndefined();
+  });
+
+  it("rejects a numeric legacy string above the maximum after normalization", () => {
+    const parsed = parseDefinition(
+      definition("bash", { command: "true", timeout_seconds: "1e308" }),
+    );
+    expect(definitionError(parsed)).toBe(
+      "n2: timeout_seconds must be between 0 and 86400",
+    );
+    expect(timeoutDefinitionError(parsed)).toBe(
+      "n2: timeout_seconds must be between 0 and 86400",
+    );
+  });
+
+  it("lets an incomplete draft keep a valid timeout when saving", () => {
+    const parsed = parseDefinition(
+      definition("bash", { command: "", timeout_seconds: 30 }),
+    );
+    expect(timeoutDefinitionError(parsed)).toBeNull();
   });
 });

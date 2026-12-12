@@ -791,15 +791,30 @@ function configError(node: DagNode): string | null {
     default:
       break;
   }
+  return timeoutSecondsError(config.timeout_seconds);
+}
+
+function timeoutSecondsError(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
   if (
-    config.timeout_seconds !== undefined &&
-    config.timeout_seconds !== null &&
-    (typeof config.timeout_seconds !== "number" ||
-      !Number.isFinite(config.timeout_seconds) ||
-      config.timeout_seconds < 0 ||
-      config.timeout_seconds > MAX_TIMEOUT_SECONDS)
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value < 0 ||
+    value > MAX_TIMEOUT_SECONDS
   ) {
-    return "timeout_seconds must be between 0 and 86400";
+    return `timeout_seconds must be between 0 and ${MAX_TIMEOUT_SECONDS}`;
+  }
+  return null;
+}
+
+/**
+ * The timeout-only part of ``definitionError``, so Save draft can refuse a
+ * value it cannot store without blocking other incomplete drafts.
+ */
+export function timeoutDefinitionError(definition: DagDefinition): string | null {
+  for (const node of definition.nodes) {
+    const problem = timeoutSecondsError(node.config.timeout_seconds);
+    if (problem) return `${node.id}: ${problem}`;
   }
   return null;
 }
@@ -961,9 +976,16 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
   if (typeof source.right === "string" || typeof source.right === "boolean") config.right = source.right;
   if (typeof source.right === "number" && Number.isFinite(source.right)) config.right = source.right;
   if ("timeout_seconds" in source && source.timeout_seconds !== null) {
-    // Keep the raw value so definitionError can refuse a string or a
-    // non-finite number instead of silently dropping it.
-    config.timeout_seconds = source.timeout_seconds as number;
+    // A legacy draft may store a finite number as text ("30"). Normalize it,
+    // and keep any other raw value so definitionError or Save draft can
+    // refuse it instead of silently dropping the timeout.
+    const raw = source.timeout_seconds;
+    if (typeof raw === "string" && raw.trim() !== "") {
+      const parsed = Number(raw);
+      config.timeout_seconds = Number.isFinite(parsed) ? parsed : (raw as unknown as number);
+    } else if (raw !== "") {
+      config.timeout_seconds = raw as number;
+    }
   }
   if (source.format === "csv" || source.format === "xlsx") config.format = source.format;
   if (source.encoding === "utf-8-sig" || source.encoding === "utf-8") config.encoding = source.encoding;
@@ -1253,7 +1275,9 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
   ) {
     next.keep_working_directory = true;
   }
-  if (config.timeout_seconds !== undefined && Number.isFinite(config.timeout_seconds)) {
+  if (config.timeout_seconds !== undefined && config.timeout_seconds !== null) {
+    // Keep an invalid legacy value too: the save then fails with an English
+    // error instead of dropping the timeout and reporting a false success.
     next.timeout_seconds = config.timeout_seconds;
   }
   if (typeof config.max_retries === "number" && Number.isFinite(config.max_retries)) {

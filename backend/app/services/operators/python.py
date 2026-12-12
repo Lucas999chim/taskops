@@ -117,6 +117,13 @@ def run_python(
     if not isinstance(source, str) or source.strip() == "":
         append_log(log_path, failed_message(operator, "inline source is required"), level="ERROR")
         return OperatorOutcome("failed", "inline source is required", retryable=False)
+    syntax = check_python_syntax(source)
+    if syntax is not None:
+        # The child's traceback would print the offending source line, so a
+        # snippet that cannot compile never starts a process.
+        detail = syntax_failure_text(source, syntax)
+        append_log(log_path, failed_message(operator, detail), level="ERROR")
+        return OperatorOutcome("failed", detail, retryable=False)
     if announce:
         append_log(log_path, running_message(operator, "inline interpreter"), level="INFO")
     flag_read, flag_write = os.pipe()
@@ -227,7 +234,23 @@ def check_python_syntax(source: str) -> PythonSyntax | None:
     except SyntaxError as err:
         detail = err.msg or "invalid syntax"
         return PythonSyntax(line=err.lineno or 1, message=f"{type(err).__name__}: {detail}")
+    except ValueError as err:
+        return PythonSyntax(line=1, message=f"SyntaxError: {err}")
     return None
+
+
+def syntax_failure_text(source: str, found: PythonSyntax) -> str:
+    """One log line in ``SyntaxError: <msg> (line N)`` form, never source text.
+
+    CPython usually keeps the offending line in ``SyntaxError.text`` and the
+    traceback prints it. ``check_python_syntax`` reads only ``msg``; as a
+    second guard, a message that happens to repeat a source line is replaced
+    with a generic one, so no snippet payload reaches the attempt log.
+    """
+    detail = found.message
+    if any(line.strip() and line.strip() in detail for line in source.splitlines()):
+        detail = "SyntaxError: invalid syntax"
+    return f"{detail} (line {found.line})"
 
 
 def _context(cwd: str, ctx: AttemptCtx, mode: str) -> dict[str, str]:
