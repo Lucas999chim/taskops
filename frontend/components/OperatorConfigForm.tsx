@@ -17,6 +17,7 @@ import {
   formatEnv,
   isOperator,
   MAX_SENSOR_POKE_SECONDS,
+  MAX_TIMEOUT_SECONDS,
   MAX_WAIT_SECONDS,
   operatorLabel,
   parseEnvText,
@@ -255,9 +256,14 @@ export function OperatorConfigForm({
             <>
               <Block title="Run limits">
                 <Fields readOnly={readOnly}>
-                  <Field label="Timeout (seconds)" hint="Leave empty for no limit.">
+                  <Field
+                    label="Timeout (seconds)"
+                    hint="Leave empty for no limit. Maximum 86400 seconds (24 hours)."
+                  >
                     <InputNumber
-                      min={0.1}
+                      min={0}
+                      max={MAX_TIMEOUT_SECONDS}
+                      step={1}
                       style={{ width: "100%" }}
                       value={config.timeout_seconds}
                       onChange={(value) =>

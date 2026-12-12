@@ -320,6 +320,41 @@ def test_ssh_failure_cancels_downstream(client, tmp_path):
         assert server.private_key not in log
 
 
+def test_ssh_timeout_is_not_retried(client, tmp_path):
+    with _Sshd(tmp_path) as server:
+        _host(client, "edge", server)
+        dag_id = _version(
+            client,
+            "ssh-timeout",
+            {
+                "nodes": [
+                    {
+                        "id": "slow",
+                        "display_name": "slow",
+                        "operator": "ssh",
+                        "config": {
+                            "host": "edge",
+                            "command": "sleep 5",
+                            "timeout_seconds": 1,
+                            "max_retries": 3,
+                        },
+                    }
+                ],
+                "edges": [],
+            },
+        )
+        run_id = _trigger(client, dag_id)["id"]
+        assert poll_once() == run_id
+        body = client.get(f"/runs/{run_id}").json()
+        assert body["status"] == "failed", body
+        rows = [row for row in body["attempts"] if row["node_id"] == "slow"]
+        assert len(rows) == 1, rows
+        assert rows[0]["status"] == "failed"
+        log = client.get(f"/runs/{run_id}/attempts/{rows[0]['id']}/log").json()["content"]
+        assert "ssh failed: timeout" in log
+        assert server.private_key not in log
+
+
 def test_ssh_cancel_kills_the_process_group(client, tmp_path):
     started = tmp_path / "ssh-started"
     marker = tmp_path / "ssh-finished"

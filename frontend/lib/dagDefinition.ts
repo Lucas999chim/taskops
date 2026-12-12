@@ -62,6 +62,7 @@ export type SheetDraft = { name: string; sql: string };
 export const START_OPERATOR = "start";
 export const MAX_WAIT_SECONDS = 31_536_000;
 export const MAX_SENSOR_POKE_SECONDS = 86_400;
+export const MAX_TIMEOUT_SECONDS = 86_400;
 
 export type OperatorName = (typeof OPERATORS)[number];
 
@@ -792,11 +793,13 @@ function configError(node: DagNode): string | null {
   }
   if (
     config.timeout_seconds !== undefined &&
+    config.timeout_seconds !== null &&
     (typeof config.timeout_seconds !== "number" ||
       !Number.isFinite(config.timeout_seconds) ||
-      config.timeout_seconds <= 0)
+      config.timeout_seconds < 0 ||
+      config.timeout_seconds > MAX_TIMEOUT_SECONDS)
   ) {
-    return "timeout_seconds must be a number greater than 0";
+    return "timeout_seconds must be between 0 and 86400";
   }
   return null;
 }
@@ -957,8 +960,10 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
   }
   if (typeof source.right === "string" || typeof source.right === "boolean") config.right = source.right;
   if (typeof source.right === "number" && Number.isFinite(source.right)) config.right = source.right;
-  if (typeof source.timeout_seconds === "number" && Number.isFinite(source.timeout_seconds)) {
-    config.timeout_seconds = source.timeout_seconds;
+  if ("timeout_seconds" in source && source.timeout_seconds !== null) {
+    // Keep the raw value so definitionError can refuse a string or a
+    // non-finite number instead of silently dropping it.
+    config.timeout_seconds = source.timeout_seconds as number;
   }
   if (source.format === "csv" || source.format === "xlsx") config.format = source.format;
   if (source.encoding === "utf-8-sig" || source.encoding === "utf-8") config.encoding = source.encoding;

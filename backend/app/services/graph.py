@@ -19,6 +19,7 @@ from collections.abc import Mapping
 
 from app.errors import StartNodeTryRun, TryNodeMissing, TryNodeNotOperator
 from app.models.dag_version import OPERATORS
+from app.services.operators.limits import timeout_error as config_timeout_error
 
 START_OPERATOR = "start"
 BRANCH_OPERATOR = "branch"
@@ -158,6 +159,36 @@ def control_timeout_error(definition: object) -> str | None:
         node_id = node.get("id")
         label = node_id if isinstance(node_id, str) and node_id else "node"
         return f"{label}: control nodes do not support timeout_seconds"
+    return None
+
+
+def limits_error(definition: object) -> str | None:
+    """Refuse a definition whose node timeout cannot be used at admission.
+
+    The rules are shared by every executable operator. Control nodes have no
+    deadline and keep their own refusal for ``timeout_seconds``. Published
+    definitions are checked here; execution still keeps its defensive fallback
+    and clamp for old snapshots that already carry a bad value.
+    """
+    if not isinstance(definition, dict):
+        return None
+    raw_nodes = definition.get("nodes")
+    if not isinstance(raw_nodes, list):
+        return None
+    for node in raw_nodes:
+        if not isinstance(node, dict):
+            continue
+        if node.get("operator") in CONTROL_OPERATORS:
+            continue
+        config = node.get("config")
+        if not isinstance(config, dict):
+            continue
+        problem = config_timeout_error(config)
+        if problem is None:
+            continue
+        operator = node.get("operator")
+        label = operator if isinstance(operator, str) and operator else "node"
+        return f"{label}: {problem}"
     return None
 
 

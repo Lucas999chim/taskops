@@ -4,6 +4,7 @@ import {
   defaultConfig,
   definitionError,
   MAX_SENSOR_POKE_SECONDS,
+  MAX_TIMEOUT_SECONDS,
   MAX_WAIT_SECONDS,
   operatorLabel,
   parseDefinition,
@@ -222,5 +223,60 @@ describe("custom and removed operators", () => {
   it("drops an operator id that cannot be a plugin id", () => {
     const parsed = parseDefinition(definition("not a valid id!", {}));
     expect(parsed.nodes.some((item) => item.id === "n2")).toBe(false);
+  });
+});
+
+describe("shared node timeout", () => {
+  it("keeps timeout_seconds when parsing and saving", () => {
+    const parsed = parseDefinition(
+      definition("bash", { command: "true", timeout_seconds: 30 }),
+    );
+    const node = parsed.nodes.find((item) => item.id === "n2");
+    expect(node?.config).toMatchObject({ timeout_seconds: 30 });
+    const saved = serializeDefinition(parsed);
+    expect(saved.nodes.find((item) => item.id === "n2")?.config).toMatchObject({
+      timeout_seconds: 30,
+    });
+  });
+
+  it("rejects a timeout that is a bool, a string, non-finite, negative, or too large", () => {
+    for (const value of [
+      true,
+      "30",
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      -1,
+      MAX_TIMEOUT_SECONDS + 0.1,
+      MAX_TIMEOUT_SECONDS + 1,
+      1e308,
+    ]) {
+      const parsed = parseDefinition(
+        definition("bash", { command: "true", timeout_seconds: value }),
+      );
+      expect(definitionError(parsed)).toBe(
+        "n2: timeout_seconds must be between 0 and 86400",
+      );
+    }
+  });
+
+  it("accepts 0, null, an absent value, and the maximum", () => {
+    for (const config of [
+      { command: "true", timeout_seconds: 0 },
+      { command: "true", timeout_seconds: null },
+      { command: "true" },
+      { command: "true", timeout_seconds: MAX_TIMEOUT_SECONDS },
+    ]) {
+      const parsed = parseDefinition(definition("bash", config));
+      expect(definitionError(parsed)).toBeNull();
+    }
+  });
+
+  it("loads an old snapshot without a timeout and executes with no limit", () => {
+    const parsed = parseDefinition(definition("bash", { command: "echo old" }));
+    expect(definitionError(parsed)).toBeNull();
+    const saved = serializeDefinition(parsed);
+    const config = saved.nodes.find((item) => item.id === "n2")?.config;
+    expect(config?.timeout_seconds).toBeUndefined();
   });
 });

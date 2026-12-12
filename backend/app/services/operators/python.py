@@ -30,7 +30,12 @@ from app.services.cancel_watch import CancelWatch
 from app.services.logs import append_log, logged_stdout
 from app.services.operators.binding import AttemptCtx, CheckEnv
 from app.services.operators.identity import OperatorIdentityError, operator_popen_kwargs
-from app.services.operators.log_text import failed_message, refused, running_message, started_message
+from app.services.operators.log_text import (
+    failed_message,
+    refused,
+    running_message,
+    started_message,
+)
 from app.services.operators.process_group import (
     Budget,
     Exited,

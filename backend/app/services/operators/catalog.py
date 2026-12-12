@@ -25,6 +25,7 @@ from app.services.operators.external_task_sensor import (
 )
 from app.services.operators.http_request import check as check_http
 from app.services.operators.http_request import execute as execute_http
+from app.services.operators.limits import timeout_error
 from app.services.operators.log_text import refused
 from app.services.operators.python import check as check_python
 from app.services.operators.python import execute as execute_python
@@ -33,6 +34,12 @@ from app.services.operators.python_branch import execute as execute_python_branc
 from app.services.operators.python_sensor import check as check_python_sensor
 from app.services.operators.python_sensor import execute as execute_python_sensor
 from app.services.operators.registry import registry
+from app.services.operators.send_email import check as check_send_email
+from app.services.operators.send_email import execute as execute_send_email
+from app.services.operators.sftp import check as check_sftp
+from app.services.operators.sftp import execute as execute_sftp
+from app.services.operators.sftp_sensor import check as check_sftp_sensor
+from app.services.operators.sftp_sensor import execute as execute_sftp_sensor
 from app.services.operators.sql_branch import check as check_sql_branch
 from app.services.operators.sql_branch import execute as execute_sql_branch
 from app.services.operators.sql_check import check as check_sql_check
@@ -41,12 +48,6 @@ from app.services.operators.sql_execute import check as check_sql_execute
 from app.services.operators.sql_execute import execute as execute_sql_execute
 from app.services.operators.sql_export import check as check_sql_export
 from app.services.operators.sql_export import execute as execute_sql_export
-from app.services.operators.send_email import check as check_send_email
-from app.services.operators.send_email import execute as execute_send_email
-from app.services.operators.sftp import check as check_sftp
-from app.services.operators.sftp import execute as execute_sftp
-from app.services.operators.sftp_sensor import check as check_sftp_sensor
-from app.services.operators.sftp_sensor import execute as execute_sftp_sensor
 from app.services.operators.sql_sensor import check as check_sql_sensor
 from app.services.operators.sql_sensor import execute as execute_sql_sensor
 from app.services.operators.ssh import check as check_ssh
@@ -256,6 +257,9 @@ def check_operator(operator: object, config: dict, env: CheckEnv) -> str | None:
     binding = registry.get(operator)
     if binding is None:
         return f"operator {operator!r} is not executed in this slice"
+    problem = timeout_error(config)
+    if problem:
+        return f"{operator}: {problem}"
     return binding.check(config, env)
 
 

@@ -67,9 +67,9 @@ from app.services.access import (
 )
 from app.services.dashboard import RangeRejected, dashboard_summary
 from app.services.design_lock import LeaseKey, holding
-from app.services.external_task_refs import external_task_error
 from app.services.design_lock import claim as claim_lease
 from app.services.design_lock import release as release_lease
+from app.services.external_task_refs import external_task_error
 from app.services.graph import (
     branch_edge_error,
     control_timeout_error,
@@ -77,6 +77,7 @@ from app.services.graph import (
     display_name_error,
     duplicate_node_id_error,
     is_empty_graph,
+    limits_error,
 )
 from app.services.html_sanitize import sanitize_definition_html
 from app.services.operators.python import check_python_syntax
@@ -517,6 +518,9 @@ def put_dag_draft(dag_id: int, body: DraftWrite, request: Request) -> dict:
     with _design_guard(dag_id, request, actor.username, "save", permission="task.edit") as session:
         dag = session.get(Dag, dag_id)
         assert dag is not None
+        problem = limits_error(body.definition)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
         problem = external_task_error(
             session,
             actor,
@@ -547,6 +551,9 @@ def create_dag_version(dag_id: int, body: DagVersionCreate, request: Request) ->
         if problem:
             raise HTTPException(status_code=400, detail=problem)
         problem = control_timeout_error(body.definition)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
+        problem = limits_error(body.definition)
         if problem:
             raise HTTPException(status_code=400, detail=problem)
         problem = trigger_rule_error(body.definition)

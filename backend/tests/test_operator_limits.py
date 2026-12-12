@@ -84,13 +84,18 @@ def _limit(monkeypatch, name: str, value: str) -> None:
 
 
 def test_a_node_timeout_above_the_clamp_runs_with_the_clamp(client, monkeypatch):
-    _limit(monkeypatch, "OPERATOR_TIMEOUT_MAX_SECONDS", "1.5")
-    began = time.monotonic()
-    attempt, log = _run_one(
+    # Admission uses the default ceiling; the runtime setting may clamp lower
+    # for snapshots that were already published.
+    dag_id = _dag(
         client,
         "clamped",
-        _node("bash", "sleep 30", timeout_seconds=600),
+        [_node("bash", "sleep 30", timeout_seconds=600)],
     )
+    _limit(monkeypatch, "OPERATOR_TIMEOUT_MAX_SECONDS", "1.5")
+    began = time.monotonic()
+    run_id = _queue(client, dag_id)
+    assert poll_once() == run_id
+    attempt, log = _result(client, run_id, "only")
     assert attempt["status"] == "failed"
     assert "bash failed: timeout; process group killed" in log
     assert time.monotonic() - began < 15
