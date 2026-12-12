@@ -319,6 +319,53 @@ describe("shared node timeout", () => {
     expect(saved.nodes.find((item) => item.id === "n2")?.config.timeout_seconds).toBeUndefined();
   });
 
+  it("normalizes decimal legacy timeout strings with surrounding space", () => {
+    for (const [raw, expected] of [
+      [" 30 ", 30],
+      ["30.5", 30.5],
+      ["1e3", 1000],
+    ] as const) {
+      const parsed = parseDefinition(
+        definition("bash", { command: "true", timeout_seconds: raw }),
+      );
+      const node = parsed.nodes.find((item) => item.id === "n2");
+      expect(node?.config.timeout_seconds).toBe(expected);
+      expect(definitionError(parsed)).toBeNull();
+      const saved = serializeDefinition(parsed);
+      expect(saved.nodes.find((item) => item.id === "n2")?.config.timeout_seconds).toBe(expected);
+    }
+  });
+
+  it("never reads a non-decimal legacy timeout string as a number", () => {
+    for (const raw of ["0x10", "0b10", "0o10", "Infinity", "NaN"]) {
+      const parsed = parseDefinition(
+        definition("bash", { command: "true", timeout_seconds: raw }),
+      );
+      const node = parsed.nodes.find((item) => item.id === "n2");
+      expect(node?.config.timeout_seconds).toBe(raw);
+      expect(definitionError(parsed)).toBe(
+        "n2: timeout_seconds must be between 0 and 86400",
+      );
+      expect(timeoutDefinitionError(parsed)).toBe(
+        "n2: timeout_seconds must be between 0 and 86400",
+      );
+      const saved = serializeDefinition(parsed);
+      expect(saved.nodes.find((item) => item.id === "n2")?.config.timeout_seconds).toBe(raw);
+    }
+  });
+
+  it("treats a whitespace-only legacy timeout as no limit", () => {
+    const parsed = parseDefinition(
+      definition("bash", { command: "true", timeout_seconds: "   " }),
+    );
+    const node = parsed.nodes.find((item) => item.id === "n2");
+    expect(node?.config.timeout_seconds).toBeUndefined();
+    expect(definitionError(parsed)).toBeNull();
+    expect(timeoutDefinitionError(parsed)).toBeNull();
+    const saved = serializeDefinition(parsed);
+    expect(saved.nodes.find((item) => item.id === "n2")?.config.timeout_seconds).toBeUndefined();
+  });
+
   it("rejects a numeric legacy string above the maximum after normalization", () => {
     const parsed = parseDefinition(
       definition("bash", { command: "true", timeout_seconds: "1e308" }),

@@ -64,6 +64,10 @@ export const MAX_WAIT_SECONDS = 31_536_000;
 export const MAX_SENSOR_POKE_SECONDS = 86_400;
 export const MAX_TIMEOUT_SECONDS = 86_400;
 
+// Plain decimal text only; Number() would also read "0x10", "0b10" and
+// "0o10" as 16, 2 and 8, which a legacy timeout must not silently become.
+const DECIMAL_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
 export type OperatorName = (typeof OPERATORS)[number];
 
 export type NodeOperator = OperatorName | typeof START_OPERATOR;
@@ -903,6 +907,12 @@ function readMethod(value: unknown): HttpMethod | undefined {
   }
 }
 
+function decimalTimeout(value: string): number | null {
+  if (!DECIMAL_NUMBER.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function readConfig(operator: string, raw: unknown): OperatorConfig {
   if (!isOperator(operator)) return readGenericConfig(raw);
   const source = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -980,9 +990,12 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
     // and keep any other raw value so definitionError or Save draft can
     // refuse it instead of silently dropping the timeout.
     const raw = source.timeout_seconds;
-    if (typeof raw === "string" && raw.trim() !== "") {
-      const parsed = Number(raw);
-      config.timeout_seconds = Number.isFinite(parsed) ? parsed : (raw as unknown as number);
+    if (typeof raw === "string") {
+      const text = raw.trim();
+      if (text !== "") {
+        const parsed = decimalTimeout(text);
+        config.timeout_seconds = parsed === null ? (raw as unknown as number) : parsed;
+      }
     } else if (raw !== "") {
       config.timeout_seconds = raw as number;
     }
