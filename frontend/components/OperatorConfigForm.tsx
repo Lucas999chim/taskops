@@ -1,7 +1,7 @@
 "use client";
 
 import { Button, Checkbox, Input, InputNumber, Select, Switch, Typography } from "@/components/ui/kit";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { apiFetch } from "@/lib/api";
 import { Trash2, Zap } from "lucide-react";
 import { HtmlMessageEditor } from "@/components/HtmlMessageEditor";
@@ -17,11 +17,13 @@ import {
   formatEnv,
   isOperator,
   MAX_SENSOR_POKE_SECONDS,
-  MAX_TIMEOUT_SECONDS,
   MAX_WAIT_SECONDS,
   operatorLabel,
   parseEnvText,
   rightKind,
+  timeoutFieldText,
+  timeoutInputValue,
+  timeoutSecondsError,
   withRightKind,
   type BodySource,
   type ExportFormat,
@@ -256,21 +258,14 @@ export function OperatorConfigForm({
             <>
               <Block title="Run limits">
                 <Fields readOnly={readOnly}>
-                  <Field
-                    label="Timeout (seconds)"
-                    hint="Leave empty for no limit. Maximum 86400 seconds (24 hours)."
-                  >
-                    <InputNumber
-                      min={0}
-                      max={MAX_TIMEOUT_SECONDS}
-                      step={1}
-                      style={{ width: "100%" }}
-                      value={config.timeout_seconds}
-                      onChange={(value) =>
-                        patch({ timeout_seconds: typeof value === "number" ? value : undefined })
-                      }
-                    />
-                  </Field>
+                  <TimeoutSecondsField
+                    key={node.id}
+                    value={config.timeout_seconds}
+                    readOnly={readOnly}
+                    onChange={(next) =>
+                      patch({ timeout_seconds: next as unknown as number })
+                    }
+                  />
                   <Field
                     label="Retries"
                     hint="Automatic retries after a transient failure. 0 to 5."
@@ -2133,19 +2128,97 @@ function ResourceSelect({
   );
 }
 
+function TimeoutSecondsField({
+  value,
+  readOnly,
+  onChange,
+}: {
+  value: unknown;
+  readOnly: boolean;
+  onChange: (value: number | string | undefined) => void;
+}) {
+  const [text, setText] = useState(() => timeoutFieldText(value));
+  const stored = useRef<unknown>(value);
+
+  useEffect(() => {
+    if (stored.current !== value) {
+      stored.current = value;
+      setText(timeoutFieldText(value));
+    }
+  }, [value]);
+
+  const error = timeoutSecondsError(value);
+
+  function commit(nextText: string) {
+    setText(nextText);
+    const parsed = timeoutInputValue(nextText);
+    stored.current = parsed.value;
+    onChange(parsed.value);
+  }
+
+  function normalize() {
+    const parsed = timeoutInputValue(text);
+    if (parsed.error === null) {
+      setText(parsed.value === undefined ? "" : String(parsed.value));
+    }
+  }
+
+  return (
+    <Field
+      label="Timeout (seconds)"
+      hint="Leave empty for no limit. Maximum 86400 seconds (24 hours)."
+      error={
+        error ? (
+          <>
+            {error}
+            <span className="inspector-error__raw">
+              Current value: <code>{text}</code>
+            </span>
+          </>
+        ) : undefined
+      }
+    >
+      <div className="inspector-inline">
+        <Input
+          type="text"
+          inputMode="decimal"
+          className="inspector-inline__control"
+          aria-label="Timeout (seconds)"
+          status={error ? "error" : undefined}
+          value={text}
+          disabled={readOnly}
+          onChange={(event) => commit(event.target.value)}
+          onBlur={normalize}
+        />
+        <Button
+          size="small"
+          htmlType="button"
+          disabled={readOnly || value === undefined}
+          onClick={() => commit("")}
+        >
+          Clear
+        </Button>
+      </div>
+    </Field>
+  );
+}
+
 function Field({
   label,
   hint,
+  error,
   children,
 }: {
   label: string;
   hint?: string;
+  error?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <label className="inspector-field">
       <span className="inspector-label">{label}</span>
       {children}
+      {error ? <span className="inspector-error" role="alert">{error}</span> : null}
       {hint ? <span className="inspector-hint">{hint}</span> : null}
     </label>
   );
