@@ -202,6 +202,13 @@ def _feed(process: subprocess.Popen[bytes], payload: bytes) -> None:
 
 _COMPILE_ATOM = "None"
 
+# One admission ceiling keeps the syntax pre-check and the interpreter start
+# from copying an unbounded source string. CPython can also exhaust its parser
+# stack on a much smaller but deeply nested program; ``check_python_syntax``
+# reports that as a fixed "too complex" hint instead of raising.
+MAX_PYTHON_SOURCE_BYTES = 1024 * 1024
+TOO_COMPLEX_MESSAGE = "SyntaxError: source is too complex to compile"
+
 
 @dataclass(frozen=True)
 class PythonSyntax:
@@ -228,9 +235,19 @@ def _mask_copy(source: str) -> str:
 def check_python_syntax(source: str) -> PythonSyntax | None:
     if source == "":
         return None
-    masked = _mask_copy(source)
+    if len(source.encode("utf-8", errors="surrogatepass")) > MAX_PYTHON_SOURCE_BYTES:
+        return PythonSyntax(
+            line=1,
+            message=f"SyntaxError: source exceeds {MAX_PYTHON_SOURCE_BYTES} bytes",
+        )
     try:
+        masked = _mask_copy(source)
         compile(masked, "<stdin>", "exec")
+    except (MemoryError, RecursionError):
+        # CPython 3.14 raises MemoryError for a parser stack overflow and
+        # RecursionError for compiler recursion; neither may reach the API or
+        # the worker as an internal error.
+        return PythonSyntax(line=1, message=TOO_COMPLEX_MESSAGE)
     except SyntaxError as err:
         detail = err.msg or "invalid syntax"
         return PythonSyntax(line=err.lineno or 1, message=f"{type(err).__name__}: {detail}")
