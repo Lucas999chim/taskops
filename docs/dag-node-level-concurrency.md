@@ -265,8 +265,9 @@ terminate_process_group(pgid, grace_seconds):
 Details:
 
 - `grace_seconds` is `CANCEL_KILL_GRACE_SECONDS` (default 2) for a user cancel and
-  `TIMEOUT_KILL_GRACE_SECONDS` (default 5) for a timeout. Cancel is deliberately more
-  aggressive; timeout keeps a little longer for a graceful flush.
+  `TIMEOUT_KILL_GRACE_SECONDS` (default 1, capped at 1 second) for a timeout. A timeout is
+  capped so a node that ignored `SIGTERM` releases its worker slot promptly; cancel keeps its
+  own grace.
 - `pgid` is the node runner's pid because it called `start_new_session=True`.
 - Operator subprocesses must **not** call `start_new_session=True` in node mode. They inherit the
   node runner's process group, so one `killpg` reaches the whole tree. The existing bash, python,
@@ -330,7 +331,7 @@ transaction rolls back and the node stays queued for another worker.
   process-group wait must accept an unbounded mode; `Budget.start(0)` would otherwise mark every
   node as already expired.
 - On expiry, the slot calls `terminate_process_group(pgid, TIMEOUT_KILL_GRACE_SECONDS)`:
-  `SIGTERM`, 5-second grace, `SIGKILL`.
+  `SIGTERM`, a grace of at most 1 second, `SIGKILL`.
 - The attempt is marked `failed` with `failure_cause='timeout'`, and failure isolation runs (§5.1).
 - Timeouts do **not** consume `max_retries` in Phase 1. Lucas's instruction is timeout → failed
   cause=timeout → failure isolation; a future phase may make timeout retryable.
@@ -722,7 +723,7 @@ directory, and reconcile the counter, without changing the run status.
 | `NODE_HEARTBEAT_INTERVAL_SECONDS` | `5` | 1–300 | Lease refresh interval |
 | `NODE_CANCEL_POLL_MS` | `200` | 50–2000 | Cancel/lease watcher poll interval, in milliseconds |
 | `CANCEL_KILL_GRACE_SECONDS` | `2` | 0–60 | Cancel `SIGTERM` → `SIGKILL` grace period |
-| `TIMEOUT_KILL_GRACE_SECONDS` | `5` | 0–60 | Timeout `SIGTERM` → `SIGKILL` grace period |
+| `TIMEOUT_KILL_GRACE_SECONDS` | `1` | 0–60 | Timeout `SIGTERM` → `SIGKILL` grace period (capped at 1 second) |
 | `NODE_DEFAULT_TIMEOUT_SECONDS` | `0` | 0–86400 | Default node deadline; `0` means no deadline |
 | `OPERATOR_TIMEOUT_SECONDS` | `0` | 0–86400 | Default fallback in all modes; `0` means no deadline |
 | `OPERATOR_TIMEOUT_MAX_SECONDS` | `86400` | 1–86400 | Upper clamp for any non-zero deadline |
