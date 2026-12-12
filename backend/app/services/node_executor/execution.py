@@ -312,7 +312,9 @@ def _execute_in_child(
             if deadline is not None and now >= deadline:
                 facade("terminate_process_group")(
                     process.pid,
-                    settings.timeout_kill_grace_seconds,
+                    # A timed-out node holds its worker slot; never wait longer
+                    # than one second for SIGTERM before SIGKILL.
+                    min(settings.timeout_kill_grace_seconds, 1.0),
                     process=process,
                 )
                 target = timeout_target(

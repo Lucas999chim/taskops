@@ -68,7 +68,7 @@ class Settings(BaseSettings):
     node_heartbeat_interval_seconds: int = Field(default=5, ge=1, le=300)
     node_cancel_poll_ms: int = Field(default=200, ge=50, le=2000)
     cancel_kill_grace_seconds: int = Field(default=2, ge=0, le=60)
-    timeout_kill_grace_seconds: int = Field(default=5, ge=0, le=60)
+    timeout_kill_grace_seconds: int = Field(default=1, ge=0, le=60)
     node_default_timeout_seconds: int = Field(default=0, ge=0, le=86400)
     node_default_max_retries: int = Field(default=0, ge=0, le=5)
     node_run_stall_seconds: int = Field(default=300, ge=30, le=86400)

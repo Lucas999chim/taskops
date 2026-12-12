@@ -32,7 +32,11 @@ from app.services.operators.log_text import (
     started_message,
     truncate_log_text,
 )
-from app.services.operators.python import run_python
+from app.services.operators.python import (
+    check_python_syntax,
+    run_python,
+    syntax_failure_text,
+)
 from app.services.operators.python_script import (
     injected_env,
     merged_env,
@@ -132,6 +136,12 @@ def parse_spec(config: dict) -> Spec:
     code = config.get("code")
     if not isinstance(code, str) or code.strip() == "":
         raise PythonSensorRejected("code is required")
+    # The harness parses the snippet inside the child, whose SyntaxError would
+    # print the offending line. Refuse it here so the log carries only the
+    # fixed message and line number.
+    syntax = check_python_syntax(code)
+    if syntax is not None:
+        raise PythonSensorRejected(syntax_failure_text(code, syntax))
     try:
         interval = bounded_interval(config.get("poke_interval_seconds"))
         soft_fail = soft_fail_flag(config.get("soft_fail"))
