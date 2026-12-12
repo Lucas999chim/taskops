@@ -1016,7 +1016,12 @@ export function DesignView({
       style={{
         display: "flex",
         flexDirection: "column",
-        height: embedded ? "100%" : "calc(100dvh - 100px)",
+        // The console layout gives /tasks a full-bleed flex main. Standalone
+        // design must claim that row instead of sizing itself to its content.
+        flex: embedded ? undefined : "1 1 0%",
+        width: embedded ? undefined : "100%",
+        height: "100%",
+        minWidth: 0,
         minHeight: embedded ? 0 : 560,
       }}
     >
