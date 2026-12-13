@@ -30,6 +30,7 @@ from app.services.logs import (
     attempt_log_file,
     log_error_summary,
     log_time_bounds,
+    log_timestamp,
     read_log_tail,
 )
 
@@ -149,7 +150,22 @@ def _segment(
         return base
 
     path = attempt_log_file(run.dag_id, run.id, attempt.id)
-    started_at, finished_at = log_time_bounds(path)
+    status = attempt.status.value
+    started_at = log_timestamp(attempt.started_at) if attempt.started_at else None
+    finished_at = log_timestamp(attempt.finished_at) if attempt.finished_at else None
+    failure = (
+        attempt.error_summary
+        if attempt.status.value in {"failed", "cancelled"}
+        else None
+    )
+    # Persisted timing wins. The log is opened only for a legacy row or a
+    # failure whose summary has not been stored yet.
+    if started_at is None or finished_at is None or (status == "failed" and failure is None):
+        log_started, log_finished = log_time_bounds(path)
+        started_at = started_at or log_started
+        finished_at = finished_at or log_finished
+    if failure is None and status == "failed":
+        failure = log_error_summary(path)
     limit = min(NODE_LOG_MAX_BYTES, remaining)
     omitted = limit <= 0
     if omitted:
@@ -164,7 +180,6 @@ def _segment(
         if truncated and content == "" and remaining < NODE_LOG_MAX_BYTES:
             omitted = True
             truncated = False
-    failure = log_error_summary(path) if attempt.status.value == "failed" else None
     base.update(
         {
             "attempt_id": attempt.id,

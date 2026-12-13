@@ -28,7 +28,7 @@ from app.models.attempt import Attempt, AttemptStatus
 from app.models.run import Run, RunStatus
 from app.models.runtime_counter import RUNTIME_COUNTER_ID, RuntimeCounter
 from app.services.lifecycle import status_value, utcnow
-from app.services.logs import append_log, attempt_log_file
+from app.services.logs import append_log, attempt_log_file, bounded_error_summary
 
 MAX_SENSOR_STATE_BYTES = 4096
 ENGINE_SUMMARY_KEY = "__summary__"
@@ -279,6 +279,8 @@ def park_control_attempt(
             reschedule_at=wake,
             sensor_state=state,
             first_started_at=first_started_at,
+            started_at=func.coalesce(Attempt.started_at, first_started_at),
+            error_summary=None,
             failure_cause=None,
         )
     )
@@ -328,9 +330,16 @@ def wake_due_reschedules(now: datetime | None = None, limit: int = 200) -> int:
                     update(Attempt)
                     .where(
                         Attempt.id == attempt.id,
+                        Attempt.read_only.is_(False),
                         Attempt.status == AttemptStatus.RESCHEDULED,
                     )
-                    .values(status=AttemptStatus.QUEUED, reschedule_at=None)
+                    .values(
+                        status=AttemptStatus.QUEUED,
+                        reschedule_at=None,
+                        started_at=func.coalesce(
+                            Attempt.started_at, attempt.first_started_at
+                        ),
+                    )
                 )
                 if result.rowcount == 1:
                     session.execute(
@@ -359,11 +368,19 @@ def wake_due_reschedules(now: datetime | None = None, limit: int = 200) -> int:
                     update(Attempt)
                     .where(
                         Attempt.id == attempt.id,
+                        Attempt.read_only.is_(False),
                         Attempt.status == AttemptStatus.RESCHEDULED,
                     )
                     .values(
                         status=AttemptStatus(status_value(run.status)),
                         reschedule_at=None,
+                        finished_at=moment,
+                        error_summary=(
+                            bounded_error_summary(status_value(run.status))
+                            if status_value(run.status)
+                            in {"failed", "cancelled"}
+                            else None
+                        ),
                     )
                 )
         tx.commit()
@@ -403,29 +420,35 @@ def expire_due_timeouts(now: datetime | None = None, limit: int = 200) -> int:
             target = timeout_target(
                 _node_config(session, run, attempt), attempt.sensor_state
             )
+            message = (
+                "wait timeout: deadline reached before the next wake"
+                if target is AttemptStatus.FAILED
+                else "wait timeout: soft_fail cancelled the wait"
+            )
+            append_log(
+                attempt_log_file(run.dag_id, run.id, attempt.id),
+                message,
+                level="ERROR" if target is AttemptStatus.FAILED else "WARN",
+            )
             session.execute(
                 update(Attempt)
                 .where(
                     Attempt.id == attempt.id,
+                    Attempt.read_only.is_(False),
                     Attempt.status == AttemptStatus.RESCHEDULED,
                 )
                 .values(
                     status=target,
                     reschedule_at=None,
                     failure_cause="timeout",
+                    finished_at=moment,
+                    error_summary=bounded_error_summary(message),
                 )
             )
             session.execute(
                 update(Run)
                 .where(Run.id == run.id)
                 .values(last_progress_at=moment)
-            )
-            append_log(
-                attempt_log_file(run.dag_id, run.id, attempt.id),
-                "wait timeout: deadline reached before the next wake"
-                if target is AttemptStatus.FAILED
-                else "wait timeout: soft_fail cancelled the wait",
-                level="ERROR" if target is AttemptStatus.FAILED else "WARN",
             )
             expired += 1
         tx.commit()

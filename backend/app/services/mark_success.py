@@ -21,7 +21,7 @@ scope, the statuses before and after, and the attempt ids that were frozen.
 
 from __future__ import annotations
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.database import immediate_transaction
@@ -239,6 +239,7 @@ def _freeze_attempt(
     candidates.
     """
     if attempt is None:
+        now = utcnow()
         attempt = Attempt(
             run_id=run.id,
             node_id=node_id,
@@ -246,7 +247,9 @@ def _freeze_attempt(
             retry_index=0,
             status=AttemptStatus.SUCCESS,
             read_only=True,
-            created_at=utcnow(),
+            started_at=now,
+            finished_at=now,
+            created_at=now,
         )
         session.add(attempt)
         session.flush()
@@ -254,6 +257,7 @@ def _freeze_attempt(
     if attempt.read_only:
         # A read-only attempt cannot be updated in place. Append the override
         # as a newer frozen row so the UI's newest-attempt rule shows success.
+        now = utcnow()
         override = Attempt(
             run_id=run.id,
             node_id=node_id,
@@ -261,7 +265,9 @@ def _freeze_attempt(
             retry_index=0,
             status=AttemptStatus.SUCCESS,
             read_only=True,
-            created_at=utcnow(),
+            started_at=attempt.started_at or now,
+            finished_at=now,
+            created_at=now,
         )
         session.add(override)
         session.flush()
@@ -289,13 +295,21 @@ def _freeze_attempt(
 def _set_writable_success(session: Session, attempt_ids: list[int]) -> None:
     if not attempt_ids:
         return
+    now = utcnow()
     session.execute(
         update(Attempt)
         .where(
             Attempt.id.in_(attempt_ids),
             Attempt.read_only.is_(False),
         )
-        .values(status=AttemptStatus.SUCCESS, read_only=True, failure_cause=None)
+        .values(
+            status=AttemptStatus.SUCCESS,
+            read_only=True,
+            failure_cause=None,
+            started_at=func.coalesce(Attempt.started_at, now),
+            finished_at=func.coalesce(Attempt.finished_at, now),
+            error_summary=None,
+        )
     )
     session.flush()
 

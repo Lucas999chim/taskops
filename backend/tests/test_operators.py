@@ -66,6 +66,17 @@ def test_bash_runs_in_topological_order_and_writes_logs(client, tmp_path):
     assert [row["status"] for row in nodes] == ["success", "success"]
     assert marker.read_text(encoding="utf-8").split() == ["first", "second"]
 
+    with get_session_factory()() as session:
+        stored = session.scalars(
+            select(Attempt).where(
+                Attempt.run_id == body["id"], Attempt.node_id.is_not(None)
+            )
+        ).all()
+    for attempt in stored:
+        assert attempt.started_at is not None
+        assert attempt.finished_at is not None
+        assert attempt.error_summary is None
+
     for row in nodes:
         log = client.get(f"/runs/{body['id']}/attempts/{row['id']}/log")
         assert log.status_code == 200, log.text
@@ -142,6 +153,13 @@ def test_bash_failure_cancels_downstream(client, tmp_path):
     log = client.get(f"/runs/{run_id}/attempts/{by_node['bad']['id']}/log").json()["content"]
     assert "bash exited with code 3" in log
     assert "no" in log
+    with get_session_factory()() as session:
+        failed = session.get(Attempt, by_node["bad"]["id"])
+        cancelled = session.get(Attempt, by_node["later"]["id"])
+    assert failed.started_at is not None
+    assert failed.finished_at is not None
+    assert failed.error_summary is not None
+    assert cancelled.finished_at is not None
 
 
 def test_pass_output_true_does_not_forward(client):

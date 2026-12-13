@@ -17,6 +17,7 @@ from app.models.run import Run, RunStatus
 from app.services.audit_log import EXECUTE, append_audit
 from app.services.graph import reachable_node_ids
 from app.services.lifecycle import as_attempt_status, as_status, utcnow
+from app.services.logs import bounded_error_summary
 from app.services.node_runs import ready_attempt_ids
 from app.services.run_files import remove_run_directory
 
@@ -59,10 +60,16 @@ def recover_stale_nodes(actor: str = "worker") -> list[int]:
             if as_status(run.status) is RunStatus.RUNNING:
                 released = session.execute(
                     update(Attempt)
-                    .where(Attempt.id == attempt.id, Attempt.status == AttemptStatus.RUNNING)
+                    .where(
+                        Attempt.id == attempt.id,
+                        Attempt.read_only.is_(False),
+                        Attempt.status == AttemptStatus.RUNNING,
+                    )
                     .values(
                         status=AttemptStatus.FAILED,
                         failure_cause="stale_lease",
+                        finished_at=now,
+                        error_summary=bounded_error_summary("stale_lease"),
                         lease_owner=None,
                         lease_expires_at=None,
                         heartbeat_at=None,
@@ -74,10 +81,16 @@ def recover_stale_nodes(actor: str = "worker") -> list[int]:
             elif as_status(run.status) is RunStatus.CANCELLED:
                 released = session.execute(
                     update(Attempt)
-                    .where(Attempt.id == attempt.id, Attempt.status == AttemptStatus.RUNNING)
+                    .where(
+                        Attempt.id == attempt.id,
+                        Attempt.read_only.is_(False),
+                        Attempt.status == AttemptStatus.RUNNING,
+                    )
                     .values(
                         status=AttemptStatus.CANCELLED,
                         failure_cause="cancelled",
+                        finished_at=now,
+                        error_summary=bounded_error_summary("cancelled"),
                         lease_owner=None,
                         lease_expires_at=None,
                         heartbeat_at=None,
@@ -88,10 +101,16 @@ def recover_stale_nodes(actor: str = "worker") -> list[int]:
             else:
                 released = session.execute(
                     update(Attempt)
-                    .where(Attempt.id == attempt.id, Attempt.status == AttemptStatus.RUNNING)
+                    .where(
+                        Attempt.id == attempt.id,
+                        Attempt.read_only.is_(False),
+                        Attempt.status == AttemptStatus.RUNNING,
+                    )
                     .values(
                         status=AttemptStatus.FAILED,
                         failure_cause="stale_lease",
+                        finished_at=now,
+                        error_summary=bounded_error_summary("stale_lease"),
                         lease_owner=None,
                         lease_expires_at=None,
                         heartbeat_at=None,
@@ -171,7 +190,7 @@ def finalize_run_if_done(run_id: int) -> str | None:
                 Attempt.node_id.is_not(None),
                 Attempt.status == AttemptStatus.QUEUED,
             )
-            .values(status=AttemptStatus.CANCELLED)
+            .values(status=AttemptStatus.CANCELLED, finished_at=now)
         )
         # A safety net only: _decide keeps a RUNNING run alive while any
         # rescheduled attempt is still waiting, so this normally matches none.
@@ -183,7 +202,11 @@ def finalize_run_if_done(run_id: int) -> str | None:
                 Attempt.node_id.is_not(None),
                 Attempt.status == AttemptStatus.RESCHEDULED,
             )
-            .values(status=AttemptStatus(target.value), reschedule_at=None)
+            .values(
+                status=AttemptStatus(target.value),
+                reschedule_at=None,
+                finished_at=now,
+            )
         )
         if target is RunStatus.FAILED:
             # Fail-fast: stop siblings that are still executing. The slot owns
@@ -218,7 +241,7 @@ def finalize_run_if_done(run_id: int) -> str | None:
                 Attempt.node_id.is_(None),
                 Attempt.status.in_((AttemptStatus.QUEUED, AttemptStatus.RUNNING)),
             )
-            .values(status=AttemptStatus(target.value))
+            .values(status=AttemptStatus(target.value), finished_at=now)
         )
         append_audit(
             session,
@@ -383,7 +406,7 @@ def _cleanup_terminal_node_runs(limit: int = 50) -> None:
                     Attempt.node_id.is_(None),
                     Attempt.status.in_((AttemptStatus.QUEUED, AttemptStatus.RUNNING)),
                 )
-                .values(status=AttemptStatus(status.value))
+                .values(status=AttemptStatus(status.value), finished_at=utcnow())
             )
             session.commit()
         remove_run_directory(dag_id, run_id)
@@ -418,7 +441,11 @@ def cancel_node_mode_run(session: Session, run: Run) -> Run:
             Attempt.node_id.is_(None),
             Attempt.status.in_((AttemptStatus.QUEUED, AttemptStatus.RUNNING, AttemptStatus.RESCHEDULED)),
         )
-        .values(status=AttemptStatus.CANCELLED)
+        .values(
+            status=AttemptStatus.CANCELLED,
+            finished_at=now,
+            error_summary=bounded_error_summary("cancelled"),
+        )
     )
     session.execute(
         update(Attempt)
@@ -428,7 +455,11 @@ def cancel_node_mode_run(session: Session, run: Run) -> Run:
             Attempt.node_id.is_not(None),
             Attempt.status.in_((AttemptStatus.QUEUED, AttemptStatus.RESCHEDULED)),
         )
-        .values(status=AttemptStatus.CANCELLED)
+        .values(
+            status=AttemptStatus.CANCELLED,
+            finished_at=now,
+            error_summary=bounded_error_summary("cancelled"),
+        )
     )
     session.execute(
         update(Attempt)

@@ -104,6 +104,20 @@ class Attempt(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+    # Wall-clock first start and terminal finish, persisted so the read paths
+    # never have to open the attempt log for a row that has already finished.
+    # Old rows stay null and readers fall back to the log file.
+    started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    # One-line failure summary, bounded to the same 240 characters the log
+    # reader produces. Old rows stay null and readers fall back to the log.
+    error_summary: Mapped[str | None] = mapped_column(String(256), nullable=True)
     # Operator-owned state that survives a reschedule wake (for example the
     # sftp_sensor file-size snapshot). Engine bookkeeping keys use "__" and the
     # engine enforces a 4 KiB bound.

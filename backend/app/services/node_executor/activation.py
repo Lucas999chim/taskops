@@ -15,6 +15,7 @@ from app.models.run import Run, RunStatus
 from app.services.audit_log import EXECUTE, append_audit
 from app.services.heartbeat import current_worker_id
 from app.services.lifecycle import utcnow
+from app.services.logs import bounded_error_summary
 from app.services.node_runs import materialize_run_nodes
 
 from ._lookup import facade
@@ -140,7 +141,11 @@ def _fail_direct(session: Session, run: Run, cause: str) -> None:
     session.execute(
         update(Attempt)
         .where(Attempt.run_id == run.id, Attempt.read_only.is_(False))
-        .values(status=RunStatus.FAILED)
+        .values(
+            status=RunStatus.FAILED,
+            finished_at=now,
+            error_summary=bounded_error_summary(cause),
+        )
     )
     append_audit(
         session,

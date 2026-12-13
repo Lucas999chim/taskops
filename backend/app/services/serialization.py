@@ -22,7 +22,7 @@ from app.services.connection_gate import ConnectionWait
 from app.services.design_lock import HEARTBEAT_SECONDS, LEASE_TTL_SECONDS, ClaimResult, Holding, Watching
 from app.services.graph import CONTROL_OPERATORS
 from app.services.lifecycle import status_value
-from app.services.logs import attempt_log_file, log_time_bounds
+from app.services.logs import attempt_log_file, log_row_details, log_timestamp
 from app.services.html_sanitize import sanitize_definition_html
 from app.services.node_runs import ready_attempt_ids, run_node_counts
 from app.services.run_inputs import inputs_payload
@@ -42,23 +42,37 @@ def attempt_payload(
     wait: ConnectionWait | None = None,
     ready: bool = False,
 ) -> dict:
-    started_at = None
-    finished_at = None
-    if dag_id is not None:
-        started_at, finished_at = log_time_bounds(
+    started_at = log_timestamp(attempt.started_at) if attempt.started_at else None
+    finished_at = log_timestamp(attempt.finished_at) if attempt.finished_at else None
+    status = status_value(attempt.status)
+    error_summary = (
+        attempt.error_summary if status in {"failed", "cancelled"} else None
+    )
+    # Persisted columns are the source of truth. Only a row that predates them
+    # (or has not been written yet) is allowed to touch the log file.
+    needs_summary = status in {"failed", "cancelled"} and error_summary is None
+    if dag_id is not None and (
+        started_at is None or finished_at is None or needs_summary
+    ):
+        log_started, log_finished, log_error = log_row_details(
             attempt_log_file(dag_id, attempt.run_id, attempt.id)
         )
+        started_at = started_at or log_started
+        finished_at = finished_at or log_finished
+        if status in {"failed", "cancelled"}:
+            error_summary = error_summary or log_error
     return {
         "id": attempt.id,
         "run_id": attempt.run_id,
         "node_id": attempt.node_id,
         "operator": operator,
         "attempt_number": attempt.attempt_number,
-        "status": status_value(attempt.status),
+        "status": status,
         "read_only": bool(attempt.read_only),
         "log_path": attempt.log_path,
         "started_at": started_at,
         "finished_at": finished_at,
+        "error_summary": error_summary,
         "connection_wait": wait.as_dict() if wait is not None else None,
         # Node-level additive fields (ADR §8.1). lease_owner stays internal.
         "node_class": "control" if operator in CONTROL_OPERATORS else "executable",
