@@ -15,8 +15,11 @@ attempt's ``created_at``. The time-range filters use ``created_at`` because it
 is the only start marker stored in the database.
 
 Query shape: every run-level predicate (kind, visibility, task, trigger) runs
-inside ``candidate_run`` before the window function, and every attempt-level
-predicate (status, created-at window) runs before ``row_number()``. A list
+inside ``candidate_run`` before the window function. Node/operator predicates
+are also safe to apply before ``row_number()`` because they are constant for a
+given ``(run, node)`` partition. ``status`` and the created-at window instead
+apply to the selected latest attempt (``rn = 1``): filtering them earlier could
+resurrect a superseded attempt after a retry or a Clear generation. A list
 request without a node/operator filter never touches ``dag_versions`` before
 pagination: it fetches at most one page of rows, then resolves the node label
 and operator for only the versions on that page.
@@ -211,13 +214,16 @@ def _list_sql(
     offset: int,
 ) -> tuple[str, dict, bool]:
     """List statement plus its bind params and whether JSON was pre-filtered."""
-    run_where, attempt_where, params = _where_parts(filters, actor, visible_dags)
+    run_where, attempt_where, post_where, params = _where_parts(
+        filters, actor, visible_dags
+    )
     with_meta = bool(filters.node or filters.operator)
     statement = (
-        _cte(run_where, attempt_where, with_meta=with_meta)
-        + _LIST_SELECT
-        + _ORDER_AND_PAGE
+        _cte(run_where, attempt_where, with_meta=with_meta) + _LIST_SELECT
     )
+    if post_where:
+        statement += f"WHERE {post_where}\n"
+    statement += _ORDER_AND_PAGE
     return statement, {**params, "limit": limit, "offset": offset}, with_meta
 
 
@@ -227,7 +233,9 @@ def _count_sql(
     visible_dags: set[int] | None,
 ) -> tuple[str, dict]:
     """Count statement; it never selects a payload column."""
-    run_where, attempt_where, params = _where_parts(filters, actor, visible_dags)
+    run_where, attempt_where, post_where, params = _where_parts(
+        filters, actor, visible_dags
+    )
     statement = (
         _cte(
             run_where,
@@ -236,6 +244,8 @@ def _count_sql(
         )
         + "\nSELECT count(*) AS total\nFROM current_attempt a"
     )
+    if post_where:
+        statement += f"\nWHERE {post_where}"
     return statement, params
 
 
@@ -340,10 +350,16 @@ def _definition_node_meta(
 
 def _where_parts(
     filters: NodeRunFilters, actor: Actor, visible_dags: set[int] | None = None
-) -> tuple[str, str, dict]:
-    """Split predicates by the relation they can be applied to first."""
+) -> tuple[str, str, str, dict]:
+    """Split predicates by the stage that preserves the base semantics.
+
+    Returns ``(run_where, pre_rank_where, post_rank_where, params)``. The
+    post-rank predicates run against ``current_attempt`` (``rn = 1``), so a
+    status or time-window filter can never select a superseded attempt.
+    """
     run_clauses = [_KIND_WHERE[filters.kind]]
-    attempt_clauses: list[str] = []
+    pre_rank_clauses: list[str] = []
+    post_rank_clauses: list[str] = []
     params: dict[str, object] = {}
     if visible_dags is not None:
         if not visible_dags:
@@ -361,33 +377,34 @@ def _where_parts(
         run_clauses.append("r.dag_id = :dag_id")
         params["dag_id"] = int(filters.dag_id)
     if filters.node:
-        attempt_clauses.append(
+        pre_rank_clauses.append(
             "(a.node_id ILIKE :node_like ESCAPE '\\' "
             "OR node_meta.label ILIKE :node_like ESCAPE '\\')"
         )
         params["node_like"] = f"%{_escape_like(filters.node)}%"
     if filters.operator:
-        attempt_clauses.append("node_meta.operator = :operator")
+        pre_rank_clauses.append("node_meta.operator = :operator")
         params["operator"] = filters.operator
-    if filters.status:
-        if filters.status not in _NODE_STATUSES:
-            attempt_clauses.append("1 = 0")
-        else:
-            attempt_clauses.append("a.status = :status")
-            params["status"] = filters.status
     if filters.trigger == "scheduled":
         run_clauses.append("r.scheduled = true")
     elif filters.trigger == "manual":
         run_clauses.append("r.scheduled = false")
+    if filters.status:
+        if filters.status not in _NODE_STATUSES:
+            post_rank_clauses.append("1 = 0")
+        else:
+            post_rank_clauses.append("a.status = :status")
+            params["status"] = filters.status
     if filters.started_from is not None:
-        attempt_clauses.append("a.created_at >= :started_from")
+        post_rank_clauses.append("a.created_at >= :started_from")
         params["started_from"] = filters.started_from
     if filters.started_to is not None:
-        attempt_clauses.append("a.created_at <= :started_to")
+        post_rank_clauses.append("a.created_at <= :started_to")
         params["started_to"] = filters.started_to
     return (
         " AND ".join(f"({clause})" for clause in run_clauses),
-        " AND ".join(f"({clause})" for clause in attempt_clauses),
+        " AND ".join(f"({clause})" for clause in pre_rank_clauses),
+        " AND ".join(f"({clause})" for clause in post_rank_clauses),
         params,
     )
 
