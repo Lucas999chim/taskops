@@ -161,8 +161,9 @@ class Run(Base):
         server_default=text("'{}'"),
     )
     # Node-mode snapshot. Set when a formal/scheduled run is queued; debug,
-    # try-run, and dry-run stay false. Phase 2 leaves this false unless the
-    # NODE_LEVEL_CONCURRENCY flag is explicitly enabled.
+    # try-run, and dry-run stay false. Defaults to true because
+    # NODE_LEVEL_CONCURRENCY defaults to 1; setting the flag to 0 keeps new
+    # formal runs on the sequential executor.
     node_mode: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

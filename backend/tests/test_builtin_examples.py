@@ -254,12 +254,15 @@ def test_shell_and_python_hybrid_passes_stdout_data(client, node_env):
     assert "received 4 lines from the shell node" in _log(client, run_id, "python")
 
 
-def test_retry_and_context_works_without_node_mode(client):
-    """The shipped compose default has NODE_LEVEL_CONCURRENCY=0.
+def test_retry_and_context_works_without_node_mode(client, monkeypatch):
+    """The sequential executor still retries when NODE_LEVEL_CONCURRENCY=0.
 
-    Example 06 must still retry there: the sequential executor keeps the same
-    attempt rows, retry_index, logs, and taskops.get_context() contract.
+    Node mode is the shipped default since RFC-1 PR #3, so this test pins the
+    rollback flag explicitly. Example 06 must keep the same attempt rows,
+    retry_index, logs, and taskops.get_context() contract on that path.
     """
+    monkeypatch.setenv("NODE_LEVEL_CONCURRENCY", "0")
+    get_settings.cache_clear()
     tasks = _example_tasks(client)
     run_id = _run(client, tasks["06 Retry and Context"]["id"])
     body = _drain(client, run_id)

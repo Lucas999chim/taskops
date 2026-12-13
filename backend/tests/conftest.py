@@ -16,6 +16,22 @@ _TEST_CREDENTIAL_KEY = Fernet.generate_key().decode()
 
 
 @pytest.fixture(autouse=True)
+def sequential_executor_for_legacy_tests(monkeypatch):
+    """Keep the suite on the sequential executor unless a test opts in.
+
+    The product default is ``NODE_LEVEL_CONCURRENCY=1`` since RFC-1 PR #3.
+    Most tests predate node mode and drive ``claim_next_job`` or
+    ``execute_claimed_run`` directly, so they pin the flag to 0 explicitly.
+    Node-mode tests set ``NODE_LEVEL_CONCURRENCY=1`` through their own
+    fixtures, which run after this autouse fixture.
+    """
+    monkeypatch.setenv("NODE_LEVEL_CONCURRENCY", "0")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
 def fresh_run_directory_sweep(monkeypatch):
     """Each test starts like a fresh worker, so its first poll sweeps once."""
     from app import worker

@@ -1,6 +1,6 @@
 """Node-level execution: activation, claims, control lane, and finalizer.
 
-The feature flag ``NODE_LEVEL_CONCURRENCY`` (default 0) decides which runs use
+The feature flag ``NODE_LEVEL_CONCURRENCY`` (default 1) decides which runs use
 this package. A formal/scheduled run snapshots ``node_mode=1`` when it is
 queued; debug, try-run, and dry-run stay on the sequential executor.
 
