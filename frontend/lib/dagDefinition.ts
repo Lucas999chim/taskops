@@ -74,6 +74,13 @@ export type NodeOperator = OperatorName | typeof START_OPERATOR;
 
 export type WaitMode = "duration" | "relative_schedule" | "target_time";
 
+/**
+ * Timeout in seconds.
+ * A legacy draft may store a decimal string, or an invalid raw value that the
+ * inspector must keep visible and validation must refuse instead of dropping.
+ */
+export type TimeoutSeconds = number | string | boolean;
+
 export type OperatorConfig = {
   /** Custom plugin parameters, keyed by the manifest param name. */
   [key: string]: unknown;
@@ -102,7 +109,7 @@ export type OperatorConfig = {
   target_time?: string;
   /** Wait: IANA zone for a target_time without an offset. */
   timezone?: string;
-  timeout_seconds?: number;
+  timeout_seconds?: TimeoutSeconds;
   /** Automatic retries after a transient failure, 0-5. */
   max_retries?: number;
   env?: Record<string, string>;
@@ -1032,10 +1039,10 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
       const text = raw.trim();
       if (text !== "") {
         const parsed = decimalTimeout(text);
-        config.timeout_seconds = parsed === null ? (raw as unknown as number) : parsed;
+        config.timeout_seconds = parsed === null ? raw : parsed;
       }
-    } else if (raw !== "") {
-      config.timeout_seconds = raw as number;
+    } else if (typeof raw === "number" || typeof raw === "boolean") {
+      config.timeout_seconds = raw;
     }
   }
   if (source.format === "csv" || source.format === "xlsx") config.format = source.format;

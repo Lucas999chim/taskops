@@ -1,0 +1,228 @@
+"use client";
+
+import { Button, Input, Select } from "@/components/ui/kit";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Zap } from "lucide-react";
+import { matchingConnection, type NamedConnection } from "@/lib/connectionCatalog";
+import {
+  operatorLabel,
+  timeoutFieldText,
+  timeoutInputValue,
+  timeoutSecondsError,
+} from "@/lib/dagDefinition";
+import type { OperatorFlowNode } from "@/lib/dagFlow";
+import { operatorAccent } from "@/lib/operatorVisuals";
+
+export type InspectorTab = "config" | "advanced";
+
+export function InspectorHeader({
+  node,
+  onTryRun,
+  trying,
+  tryHint,
+}: {
+  node: OperatorFlowNode;
+  onTryRun?: () => void;
+  trying: boolean;
+  tryHint?: string;
+}) {
+  const accent = operatorAccent(node.data.operator);
+  return (
+    <div className="inspector-header">
+      <div className="inspector-header__title">
+        <span className="inspector-header__stripe" style={{ background: accent }} aria-hidden="true" />
+        <div>
+          <div className="inspector-header__name">{operatorLabel(node.data.operator)}</div>
+          <span className="inspector-header__id">{`ID ${node.id}`}</span>
+        </div>
+      </div>
+      <div className="inspector-header__actions">
+        {onTryRun ? (
+          <Button type="primary" ghost loading={trying} onClick={onTryRun}>
+            <Zap aria-hidden="true" />
+            Test this node
+          </Button>
+        ) : null}
+      </div>
+      {onTryRun && tryHint ? <p className="inspector-hint inspector-header__hint">{tryHint}</p> : null}
+    </div>
+  );
+}
+
+export function InspectorTabButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      className={`inspector-tab${active ? " is-active" : ""}`}
+      onClick={onClick}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function Block({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="inspector-block">
+      <div className="inspector-block__title">{title}</div>
+      {children}
+    </section>
+  );
+}
+
+export function Fields({ readOnly, children }: { readOnly: boolean; children: ReactNode }) {
+  return (
+    <div inert={readOnly ? true : undefined} className="inspector-fields">
+      {children}
+    </div>
+  );
+}
+
+export function ResourceSelect({
+  label,
+  saved,
+  rows,
+  failed,
+  onPick,
+}: {
+  label: string;
+  saved: string;
+  rows: readonly NamedConnection[];
+  failed: boolean;
+  onPick: (id: string) => void;
+}) {
+  const current = saved.trim();
+  const matched = failed ? null : matchingConnection(current, rows);
+  const options = failed
+    ? current
+      ? [{ value: current, label: current }]
+      : []
+    : rows.map((row) => ({ value: row.id, label: row.name }));
+  if (!failed && current && matched === null && !options.some((option) => option.value === current)) {
+    options.unshift({ value: current, label: current });
+  }
+  const hint = failed
+    ? "Saved connections could not be loaded. Check the Connections page."
+    : options.length === 0
+      ? "No connections yet. Add one on the Connections page."
+      : undefined;
+  return (
+    <Field label={label} hint={hint}>
+      <Select
+        showSearch
+        optionFilterProp="label"
+        allowClear
+        style={{ width: "100%" }}
+        value={matched ? matched.id : current || undefined}
+        options={options}
+        onChange={(next) => onPick(typeof next === "string" ? next : "")}
+      />
+    </Field>
+  );
+}
+
+export function TimeoutSecondsField({
+  value,
+  readOnly,
+  onChange,
+}: {
+  value: unknown;
+  readOnly: boolean;
+  onChange: (value: number | string | undefined) => void;
+}) {
+  const [text, setText] = useState(() => timeoutFieldText(value));
+  const stored = useRef<unknown>(value);
+
+  useEffect(() => {
+    if (stored.current !== value) {
+      stored.current = value;
+      setText(timeoutFieldText(value));
+    }
+  }, [value]);
+
+  const error = timeoutSecondsError(value);
+
+  function commit(nextText: string) {
+    setText(nextText);
+    const parsed = timeoutInputValue(nextText);
+    stored.current = parsed.value;
+    onChange(parsed.value);
+  }
+
+  function normalize() {
+    const parsed = timeoutInputValue(text);
+    if (parsed.error === null) {
+      setText(parsed.value === undefined ? "" : String(parsed.value));
+    }
+  }
+
+  return (
+    <Field
+      label="Timeout (seconds)"
+      hint="Leave empty for no limit. Maximum 86400 seconds (24 hours)."
+      error={
+        error ? (
+          <>
+            {error}
+            <span className="inspector-error__raw">
+              Current value: <code>{text}</code>
+            </span>
+          </>
+        ) : undefined
+      }
+    >
+      <div className="inspector-inline">
+        <Input
+          type="text"
+          inputMode="decimal"
+          className="inspector-inline__control"
+          aria-label="Timeout (seconds)"
+          status={error ? "error" : undefined}
+          value={text}
+          disabled={readOnly}
+          onChange={(event) => commit(event.target.value)}
+          onBlur={normalize}
+        />
+        <Button
+          size="small"
+          htmlType="button"
+          disabled={readOnly || value === undefined}
+          onClick={() => commit("")}
+        >
+          Clear
+        </Button>
+      </div>
+    </Field>
+  );
+}
+
+export function Field({
+  label,
+  hint,
+  error,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  error?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <label className="inspector-field">
+      <span className="inspector-label">{label}</span>
+      {children}
+      {error ? <span className="inspector-error" role="alert">{error}</span> : null}
+      {hint ? <span className="inspector-hint">{hint}</span> : null}
+    </label>
+  );
+}

@@ -1,0 +1,145 @@
+export const LIST_PAGE_SIZE = 15;
+
+export type DataSourceRow = {
+  id: number;
+  name: string;
+  jdbc_url: string | null;
+  driver: string | null;
+  username: string | null;
+  has_password: boolean;
+  extra: Record<string, unknown>;
+  max_concurrency: number | null;
+  max_concurrency_default: number | null;
+};
+
+export type HostRow = {
+  id: number;
+  name: string;
+  hostname: string;
+  port: number;
+  username: string | null;
+  has_password: boolean;
+  has_private_key: boolean;
+  extra: Record<string, unknown>;
+  max_concurrency: number | null;
+  max_concurrency_default: number | null;
+};
+
+export type SourceDraft = {
+  name: string;
+  jdbc_url: string;
+  driver: string;
+  username: string;
+  password: string;
+  extraText: string;
+  maxConcurrency: number | null;
+};
+
+export type HttpConnectionRow = {
+  id: number;
+  name: string;
+  base_url: string;
+  username: string | null;
+  has_password: boolean;
+  max_concurrency: number | null;
+  max_concurrency_default: number | null;
+};
+
+export type HostDraft = {
+  name: string;
+  hostname: string;
+  port: number | null;
+  username: string;
+  password: string;
+  private_key: string;
+  extraText: string;
+  maxConcurrency: number | null;
+};
+
+export const emptySource = (): SourceDraft => ({
+  name: "",
+  jdbc_url: "",
+  driver: "postgresql",
+  username: "",
+  password: "",
+  extraText: "{}",
+  maxConcurrency: null,
+});
+
+export type HttpDraft = {
+  name: string;
+  base_url: string;
+  username: string;
+  password: string;
+  maxConcurrency: number | null;
+};
+
+export type SmtpSecurity = "starttls" | "ssl" | "none";
+
+export type SmtpConnectionRow = {
+  id: number;
+  name: string;
+  host: string;
+  port: number;
+  security: SmtpSecurity;
+  username: string | null;
+  has_password: boolean;
+  from_address: string;
+  max_concurrency: number | null;
+  max_concurrency_default: number | null;
+};
+
+export type SmtpDraft = {
+  name: string;
+  host: string;
+  port: number | null;
+  security: SmtpSecurity;
+  username: string;
+  password: string;
+  fromAddress: string;
+  maxConcurrency: number | null;
+};
+
+export type ConnectionKind = "source" | "host" | "http" | "smtp";
+
+export type ConnectionTab = "sources" | "hosts" | "http" | "smtp";
+
+export type ProbeState = {
+  status: "idle" | "testing" | "ok" | "error";
+  latency: number | null;
+  error: string | null;
+};
+
+export const IDLE_PROBE: ProbeState = { status: "idle", latency: null, error: null };
+
+export const emptyHttp = (): HttpDraft => ({
+  name: "",
+  base_url: "",
+  username: "",
+  password: "",
+  maxConcurrency: null,
+});
+
+export const emptySmtp = (): SmtpDraft => ({
+  name: "",
+  host: "",
+  port: 587,
+  security: "starttls",
+  username: "",
+  password: "",
+  fromAddress: "",
+  maxConcurrency: null,
+});
+
+export const emptyHost = (): HostDraft => ({
+  name: "",
+  hostname: "",
+  port: 22,
+  username: "",
+  password: "",
+  private_key: "",
+  extraText: "{}",
+  maxConcurrency: null,
+});
+
+export const CONNECTION_TABS = ["sources", "hosts", "http", "smtp"] as const;
