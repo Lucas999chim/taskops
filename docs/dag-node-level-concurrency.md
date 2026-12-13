@@ -718,6 +718,7 @@ directory, and reconcile the counter, without changing the run status.
 | `NODE_LEVEL_CONCURRENCY` | `0` | 0/1 | Feature flag; `1` enables node mode for new runs |
 | `NODE_MAX_PARALLEL_PER_RUN` | `4` | 1–64 | Maximum running executable nodes in one run |
 | `WORKER_NODE_SLOTS` | `4` | 1–64 | Executable execution slots in one worker process |
+| `WORKER_SHUTDOWN_GRACE_SECONDS` | `10` | 0–300 | SIGTERM/SIGINT grace for in-flight node slots before exit |
 | `NODE_MAX_PARALLEL_GLOBAL` | `16` | 1–1024 | Maximum running executable nodes across all runs |
 | `NODE_LEASE_TTL_SECONDS` | `60` | 5–3600 | Lease lifetime; must exceed the heartbeat interval |
 | `NODE_HEARTBEAT_INTERVAL_SECONDS` | `5` | 1–300 | Lease refresh interval |
@@ -757,36 +758,42 @@ in Phase 1.
 
 ### 4.3 Worker loop
 
-`worker.py` keeps one maintenance loop and adds a fixed-size executor:
+`worker.py` keeps one maintenance loop and a persistent slot pool that survives across polls:
 
 ```
-main loop:
+main loop (never waits for a node):
   init_db()
-  tick_schedules()
-  activate_queued_node_run()    # queued -> running + materialize attempts/deps
-  recover_stale_nodes()
-  recover_stale_runs()          # skips node_mode=1 runs
-  reconcile_runtime_counter()   # startup and periodically, not every poll
-  sweep_idle_run_directories()
-  finalize_completed_runs()     # completion sweep
-  sweep_retention()             # at most hourly, as today
+  pool = NodeSlotPool(WORKER_NODE_SLOTS)   # persistent executor
+  while not stopping:
+    tick_schedules()
+    recover_stale_nodes()
+    pool.reap()                 # collect finished futures, log failures
+    evaluate_ready_control_nodes()   # start/branch/empty inline; no slot
+    pool.fill()                 # activate queued runs + claim free slots
+    finalize_completed_runs()   # completion sweep
+    reconcile_runtime_counter()
+    recover_stale_runs()        # skips node_mode=1 runs
+    sweep_dead_slots()
+    sweep_idle_run_directories()
+    sweep_retention()           # at most hourly, as today
+    wait(poll_interval)         # SIGTERM/SIGINT interrupts the wait
 
-control lane (one per worker):
-  evaluate_ready_control_nodes()   # start/branch/empty inline; no slot, no child
+slot threads (N = WORKER_NODE_SLOTS, executable only):
+  execute_claimed_node(attempt_id)   # one child process group per slot
 
-slot loop (N = WORKER_NODE_SLOTS, executable only):
-  attempt_id = claim_next_ready_executable_node(worker_id)
-  if attempt_id is None: sleep(poll_interval); continue
-  execute_claimed_node(attempt_id)   # one child process group
-
-legacy lane (while old runs drain):
+legacy lane (only while no node-mode work is pending and the pool is empty):
   run_id = claim_next_job()          # filters node_mode=0
   if run_id is not None: execute_claimed_run(run_id)
 ```
 
-`execute_claimed_run()` stays for `node_mode=0` runs and for debug/try/dry. The worker can run
-both paths while old runs drain. `activate_queued_node_run()` only needs to run when the flag is
-on; with the flag off the worker loop is exactly today's loop.
+A future that raises is logged and removed by `pool.reap()`, so one bad node never leaks a slot
+or stops the loop. `execute_claimed_run()` stays for debug/try/dry runs, which execute on demand
+rather than through the worker poll. `--once` and direct `node_tick()` calls keep the blocking
+drain-all semantics for deterministic CLI use and tests.
+
+On `SIGTERM`/`SIGINT` the loop stops claiming, waits up to `WORKER_SHUTDOWN_GRACE_SECONDS` for
+in-flight node futures, then exits. A node that outlives the grace window keeps its lease, so the
+stale sweep in this or the next worker recovers it.
 
 ### 4.4 Non-goals
 
