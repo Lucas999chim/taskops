@@ -1,0 +1,345 @@
+"use client";
+
+import { Button, Checkbox, Input, Select, Typography } from "@/components/ui/kit";
+import type { ReactNode } from "react";
+import { SourceEditor } from "@/components/SourceEditor";
+import { copyText } from "@/lib/clipboard";
+import type { ConnectionLists } from "@/lib/connectionCatalog";
+import type {
+  ExportFormat,
+  OperatorConfig,
+  SqlBranchMode,
+  SqlCheckMode,
+  SqlFetchMode,
+} from "@/lib/dagDefinition";
+import type { PlaceholderCatalog } from "@/lib/placeholderCatalog";
+import {
+  Field,
+  Fields,
+  ResourceSelect,
+} from "@/components/operators/OperatorFieldPrimitives";
+
+export function SqlExecuteFields({
+  config,
+  patch,
+  connections,
+}: {
+  config: OperatorConfig;
+  patch: (partial: OperatorConfig) => void;
+  connections: ConnectionLists;
+}) {
+  const fetchMode: SqlFetchMode =
+    config.fetch_mode === "scalar" || config.fetch_mode === "first_row"
+      ? config.fetch_mode
+      : "none";
+  return (
+    <>
+      <ResourceSelect
+        label="Data source"
+        saved={config.data_source ?? ""}
+        rows={connections.sources}
+        failed={connections.sourcesFailed}
+        onPick={(id) => patch({ data_source: id })}
+      />
+      <Field
+        label="Publish result"
+        hint="Off by default. Scalar stores the first column; First row stores a JSON object. Values still follow the normal XCom size and safety limits."
+      >
+        <Select<SqlFetchMode>
+          style={{ width: "100%" }}
+          value={fetchMode}
+          options={[
+            { value: "none", label: "Do not publish" },
+            { value: "scalar", label: "Scalar (first row, first column)" },
+            { value: "first_row", label: "First row (JSON object)" },
+          ]}
+          onChange={(value) =>
+            patch({ fetch_mode: value === "none" ? undefined : value })
+          }
+        />
+      </Field>
+      <div className="inspector-checkbox">
+        <Checkbox
+          checked={config.allow_multi_statement === true}
+          disabled={config.autocommit === true}
+          onChange={(event) => {
+            const checked = event.target.checked;
+            patch(
+              checked
+                ? { allow_multi_statement: true, autocommit: undefined }
+                : { allow_multi_statement: undefined },
+            );
+          }}
+        >
+          Allow multiple statements
+        </Checkbox>
+        <span className="inspector-hint">
+          Runs every scanned statement in one transaction and commits once at the end. Any error
+          rolls the whole batch back. Autocommit is unavailable with this option because it would
+          commit each statement separately.
+        </span>
+      </div>
+      <div className="inspector-checkbox">
+        <Checkbox
+          checked={config.autocommit === true}
+          disabled={config.allow_multi_statement === true}
+          onChange={(event) => {
+            const checked = event.target.checked;
+            patch(
+              checked
+                ? { autocommit: true, allow_multi_statement: undefined }
+                : { autocommit: undefined },
+            );
+          }}
+        >
+          Autocommit
+        </Checkbox>
+        <span className="inspector-hint">
+          Needed for DDL that cannot run inside a transaction, such as VACUUM or CREATE INDEX
+          CONCURRENTLY. Each statement commits immediately, so it cannot be combined with
+          multi-statement. Off keeps the normal commit.
+        </span>
+      </div>
+    </>
+  );
+}
+
+export function SqlCheckFields({
+  config,
+  patch,
+  connections,
+}: {
+  config: OperatorConfig;
+  patch: (partial: OperatorConfig) => void;
+  connections: ConnectionLists;
+}) {
+  const mode: SqlCheckMode = config.check_mode === "row_exists" ? "row_exists" : "truthy";
+  return (
+    <>
+      <ResourceSelect
+        label="Data source"
+        saved={config.data_source ?? ""}
+        rows={connections.sources}
+        failed={connections.sourcesFailed}
+        onPick={(id) => patch({ data_source: id })}
+      />
+      <Field
+        label="Check mode"
+        hint="Truthy needs a first row whose values are all truthy. Row exists needs at least one row."
+      >
+        <Select<SqlCheckMode>
+          style={{ width: "100%" }}
+          value={mode}
+          options={[
+            { value: "truthy", label: "Truthy first row" },
+            { value: "row_exists", label: "At least one row" },
+          ]}
+          onChange={(value) =>
+            patch({ check_mode: value === "truthy" ? undefined : value })
+          }
+        />
+      </Field>
+    </>
+  );
+}
+
+export function SqlBranchFields({
+  config,
+  patch,
+  connections,
+  downstream,
+}: {
+  config: OperatorConfig;
+  patch: (partial: OperatorConfig) => void;
+  connections: ConnectionLists;
+  downstream: { id: string; label: string }[];
+}) {
+  const mode: SqlBranchMode = config.mode === "node_id" ? "node_id" : "boolean";
+  return (
+    <>
+      <ResourceSelect
+        label="Data source"
+        saved={config.data_source ?? ""}
+        rows={connections.sources}
+        failed={connections.sourcesFailed}
+        onPick={(id) => patch({ data_source: id })}
+      />
+      <Field
+        label="Branch mode"
+        hint="Boolean reads the first column as true/false and follows the matching labeled edge. Node id keeps every returned value that names a direct downstream node."
+      >
+        <Select<SqlBranchMode>
+          style={{ width: "100%" }}
+          value={mode}
+          options={[
+            { value: "boolean", label: "Boolean (true / false edges)" },
+            { value: "node_id", label: "Node ids (direct downstream)" },
+          ]}
+          onChange={(value) =>
+            patch({ mode: value === "boolean" ? undefined : value })
+          }
+        />
+      </Field>
+      {mode === "node_id" ? (
+        <div className="inspector-note">
+          <p style={{ marginTop: 0 }}>
+            Every first-column value must be a direct downstream id. No rows skips every child.
+            Duplicate ids keep their first position.
+          </p>
+          <p style={{ marginBottom: 4 }}>Direct downstream ids you can copy:</p>
+          {downstream.length === 0 ? (
+            <span className="inspector-hint">
+              Connect this node to at least one downstream node first.
+            </span>
+          ) : (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+              {downstream.map((item) => (
+                <Button
+                  key={item.id}
+                  onClick={() => void copyText(item.id)}
+                  aria-label={`Copy ${item.id}`}
+                >
+                  <Typography.Text code>{item.id}</Typography.Text>
+                  <span className="inspector-hint">{item.label}</span>
+                </Button>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <span className="inspector-hint">
+          Label the two outgoing edges true and false; the selected label runs and the other is
+          cancelled.
+        </span>
+      )}
+    </>
+  );
+}
+
+export function ExportFields({
+  config,
+  patch,
+  connections,
+}: {
+  config: OperatorConfig;
+  patch: (partial: OperatorConfig) => void;
+  connections: ConnectionLists;
+}) {
+  const format: ExportFormat = config.format === "xlsx" ? "xlsx" : "csv";
+  return (
+    <>
+      <ResourceSelect
+        label="Data source"
+        saved={config.data_source ?? ""}
+        rows={connections.sources}
+        failed={connections.sourcesFailed}
+        onPick={(id) => patch({ data_source: id })}
+      />
+      <Field label="Format" hint="CSV writes one table. Excel writes one worksheet per query.">
+        <Select<ExportFormat>
+          style={{ width: "100%" }}
+          value={format}
+          options={[
+            { value: "csv", label: "CSV" },
+            { value: "xlsx", label: "Excel (XLSX)" },
+          ]}
+          onChange={(value) => {
+            if (value === "xlsx" && (config.sheets ?? []).length === 0) {
+              patch({ format: value, sheets: [{ name: "", sql: "" }] });
+              return;
+            }
+            patch({ format: value });
+          }}
+        />
+      </Field>
+      {format === "csv" ? (
+        <Field
+          label="Encoding"
+          hint="UTF-8 with BOM opens correctly in Excel for non-ASCII text."
+        >
+          <Select
+            style={{ width: "100%" }}
+            value={config.encoding === "utf-8" ? "utf-8" : "utf-8-sig"}
+            options={[
+              { value: "utf-8-sig", label: "UTF-8 with BOM" },
+              { value: "utf-8", label: "UTF-8" },
+            ]}
+            onChange={(value: "utf-8-sig" | "utf-8") => patch({ encoding: value })}
+          />
+        </Field>
+      ) : (
+        <Field label="Sheets" hint="Each sheet runs its own SQL and becomes one worksheet.">
+          <Button
+            onClick={() => patch({ sheets: [...(config.sheets ?? []), { name: "", sql: "" }] })}
+          >
+            Add sheet
+          </Button>
+        </Field>
+      )}
+      <Field
+        label="File name prefix"
+        hint="Saved in the run working directory for downstream nodes. A timestamp is added to each file."
+      >
+        <Input
+          value={config.filename_prefix ?? ""}
+          onChange={(event) => patch({ filename_prefix: event.target.value })}
+        />
+      </Field>
+    </>
+  );
+}
+
+export function sheetEditors({
+  nodeId,
+  catalog,
+  readOnly,
+  sheets,
+  patch,
+}: {
+  nodeId: string;
+  catalog: PlaceholderCatalog;
+  readOnly: boolean;
+  sheets: { name: string; sql: string }[];
+  patch: (partial: OperatorConfig) => void;
+}): ReactNode {
+  return sheets.map((sheet, index) => (
+    <div key={`${nodeId}:sheet:${index}`} className="inspector-sheet">
+      <Fields readOnly={readOnly}>
+        <Field label="Sheet name" hint="Worksheet name shown in the Excel file.">
+          <Input
+            value={sheet.name}
+            onChange={(event) =>
+              patch({
+                sheets: sheets.map((item, itemIndex) =>
+                  itemIndex === index ? { ...item, name: event.target.value } : item,
+                ),
+              })
+            }
+          />
+          {sheets.length > 1 ? (
+            <Button
+              type="link"
+              style={{ paddingInline: 0, alignSelf: "flex-start" }}
+              onClick={() => patch({ sheets: sheets.filter((_, itemIndex) => itemIndex !== index) })}
+            >
+              Remove
+            </Button>
+          ) : null}
+        </Field>
+      </Fields>
+      <span className="inspector-label">SQL</span>
+      <SourceEditor
+        key={`${nodeId}:sheet:${index}`}
+        field="sql"
+        initialSource={sheet.sql}
+        catalog={catalog}
+        readOnly={readOnly}
+        onSource={(source) =>
+          patch({
+            sheets: sheets.map((item, itemIndex) => (itemIndex === index ? { ...item, sql: source } : item)),
+          })
+        }
+      />
+    </div>
+  ));
+}
