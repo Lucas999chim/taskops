@@ -28,7 +28,10 @@ exits. See ``app.services.retention``.
 from __future__ import annotations
 
 import logging
+import os
+import signal
 import sys
+import threading
 import time
 
 from app.config import get_settings
@@ -38,7 +41,9 @@ from app.services.execution import execute_claimed_run
 from app.services.heartbeat import recover_stale_runs
 from app.services.job_claim import claim_next_job
 from app.services.node_executor import (
+    NodeSlotPool,
     node_mode_work_pending,
+    node_pool_tick,
     node_tick,
     recover_stale_nodes,
 )
@@ -76,8 +81,13 @@ def sweep_run_directories_if_due(now: float | None = None) -> bool:
     return True
 
 
-def poll_once() -> int | None:
+def poll_once(pool: NodeSlotPool | None = None) -> int | None:
     """Claim and execute at most one unit of work.
+
+    With a :class:`NodeSlotPool` the node lane is non-blocking: the poll submits
+    ready nodes into free slots and returns without waiting for them. Without a
+    pool the legacy deterministic ``node_tick()`` drains every ready/owned node,
+    which keeps ``--once`` and direct test calls unchanged.
 
     Schema creation and migrations belong to startup only. Running ``init_db``
     on every two-second poll takes AccessExclusiveLock on ``runs`` and
@@ -93,21 +103,33 @@ def poll_once() -> int | None:
     # Existing node-mode runs must drain even after it is turned back to 0.
     flag_on = get_settings().node_level_concurrency_enabled
     try:
-        drain_nodes = flag_on or node_mode_work_pending()
+        pending_nodes = node_mode_work_pending()
     except Exception:
         # A database error here must not stop the legacy lane; the loop retries.
         logger.exception("could not check for pending node work")
-        drain_nodes = flag_on
+        pending_nodes = flag_on
+    drain_nodes = flag_on or pending_nodes
     if drain_nodes:
         try:
             recover_stale_nodes()
         except Exception:
             logger.exception("stale node lease sweep failed")
         try:
-            node_work = node_tick()
+            if pool is None:
+                node_work = node_tick()
+            else:
+                node_work = node_pool_tick(pool)
         except Exception:
             # One malformed legacy node must never stop the legacy lane below
             # from claiming queued runs.
+            logger.exception("node tick failed")
+            node_work = None
+    elif pool is not None and pool.in_flight:
+        # The flag or the run set changed while attempts are still draining.
+        # Keep reaping their futures and finalizing them, but claim nothing.
+        try:
+            node_work = node_pool_tick(pool, claim=False)
+        except Exception:
             logger.exception("node tick failed")
             node_work = None
     recover_stale_runs()
@@ -116,6 +138,13 @@ def poll_once() -> int | None:
     except Exception:
         logger.exception("dead connection-slot sweep failed")
     sweep_run_directories_if_due()
+    # The legacy lane (debug/try-run/dry-run, which always stay sequential)
+    # blocks until its run finishes. With a pool, never start it while node
+    # work is queued or running, or the non-blocking poll lane would stall
+    # again. Without a pool the blocking node_tick() has already drained the
+    # node lane, so the legacy claim keeps its original semantics.
+    if pool is not None and (pool.in_flight or pending_nodes):
+        return node_work
     claimed = claim_next_job()
     if claimed is None:
         return node_work
@@ -138,12 +167,43 @@ def sweep_retention_logged() -> dict:
     return swept
 
 
+def _install_shutdown_handlers(stop: threading.Event) -> dict[int, object]:
+    """Turn SIGTERM/SIGINT into a stop flag instead of an abrupt exit."""
+
+    def request_stop(signum: int, _frame: object) -> None:
+        logger.info("received signal %s; stopping after the current poll", signum)
+        stop.set()
+
+    previous: dict[int, object] = {}
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        try:
+            previous[signum] = signal.getsignal(signum)
+            signal.signal(signum, request_stop)
+        except (ValueError, OSError):
+            # Tests can run the loop outside the main thread; the caller then
+            # drives the stop event directly.
+            logger.debug("cannot install a handler for signal %s", signum)
+    return previous
+
+
+def _restore_shutdown_handlers(previous: dict[int, object]) -> None:
+    for signum, handler in previous.items():
+        try:
+            signal.signal(signum, handler)  # type: ignore[arg-type]
+        except (ValueError, OSError):
+            pass
+
+
 def run_loop() -> None:
     settings = get_settings()
+    stop = threading.Event()
+    previous_handlers = _install_shutdown_handlers(stop)
+    pool = NodeSlotPool()
     logger.info(
-        "worker starting (poll=%ss, retry=%ss)",
+        "worker starting (poll=%ss, retry=%ss, node slots=%s)",
         settings.worker_poll_interval_seconds,
         settings.worker_retry_seconds,
+        pool.slots,
     )
     if settings.worker_stale_timeout_seconds <= settings.worker_heartbeat_interval_seconds:
         logger.warning(
@@ -157,29 +217,43 @@ def run_loop() -> None:
         settings.worker_heartbeat_interval_seconds,
         settings.worker_stale_timeout_seconds,
     )
-    init_db()
     try:
-        sweep_retention_logged()
-    except Exception:
-        logger.exception("retention sweep failed")
-    next_sweep = time.monotonic() + SWEEP_INTERVAL_SECONDS
-    while True:
+        init_db()
         try:
-            claimed = poll_once()
-            if claimed is None:
-                logger.info("no queued run to claim")
-            else:
-                logger.info("claimed run %s", claimed)
-            if time.monotonic() >= next_sweep:
-                try:
-                    sweep_retention_logged()
-                except Exception:
-                    logger.exception("retention sweep failed")
-                next_sweep = time.monotonic() + SWEEP_INTERVAL_SECONDS
-            time.sleep(settings.worker_poll_interval_seconds)
+            sweep_retention_logged()
         except Exception:
-            logger.exception("worker loop failed; retrying")
-            time.sleep(settings.worker_retry_seconds)
+            logger.exception("retention sweep failed")
+        next_sweep = time.monotonic() + SWEEP_INTERVAL_SECONDS
+        while not stop.is_set():
+            try:
+                claimed = poll_once(pool)
+                if claimed is None:
+                    logger.info("no queued run to claim")
+                else:
+                    logger.info("claimed run %s", claimed)
+                if stop.is_set():
+                    break
+                if time.monotonic() >= next_sweep:
+                    try:
+                        sweep_retention_logged()
+                    except Exception:
+                        logger.exception("retention sweep failed")
+                    next_sweep = time.monotonic() + SWEEP_INTERVAL_SECONDS
+                stop.wait(settings.worker_poll_interval_seconds)
+            except Exception:
+                logger.exception("worker loop failed; retrying")
+                stop.wait(settings.worker_retry_seconds)
+    finally:
+        drained = pool.close(settings.worker_shutdown_grace_seconds)
+        _restore_shutdown_handlers(previous_handlers)
+        if not drained:
+            logger.error(
+                "node slots did not finish within %ss; exiting so their "
+                "leases expire for the next worker",
+                settings.worker_shutdown_grace_seconds,
+            )
+            logging.shutdown()
+            os._exit(1)
 
 
 def main(argv: list[str] | None = None) -> None:

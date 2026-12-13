@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     # a whole number of seconds, and still well under the heartbeat interval.
     worker_poll_interval_seconds: float = 2
     worker_retry_seconds: float = 5
+    # SIGTERM/SIGINT stops new claims and waits up to this long for in-flight
+    # node slots before the process exits; their leases then expire for the
+    # next worker to recover.
+    worker_shutdown_grace_seconds: float = Field(default=10, ge=0, le=300)
     # How often a live worker refreshes heartbeat_at while it executes a run.
     # Keep this shorter than worker_stale_timeout_seconds.
     worker_heartbeat_interval_seconds: float = 5

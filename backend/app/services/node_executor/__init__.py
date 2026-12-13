@@ -20,8 +20,6 @@ Every helper is re-exported here so existing imports and monkeypatches on
 
 from __future__ import annotations
 
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-
 from app.config import get_settings
 from app.services.heartbeat import current_worker_id
 from app.services.reschedule import expire_due_timeouts, wake_due_reschedules
@@ -76,6 +74,7 @@ from .execution import (
     terminate_process_group,
 )
 from .leasing import _aware, _refresh_lease, _run_status, _watch_attempt
+from .pool import NodeSlotPool
 from .finalizer import (
     _cleanup_terminal_node_runs,
     _decide,
@@ -164,22 +163,69 @@ __all__ = [
     "_TERMINAL",
     "wake_due_reschedules",
     "expire_due_timeouts",
-    # tick
+    # tick and persistent pool
     "node_tick",
+    "node_pool_tick",
+    "NodeSlotPool",
 ]
 
 
+def node_pool_tick(pool: NodeSlotPool, *, claim: bool = True) -> int | None:
+    """One non-blocking node-mode pass for a persistent :class:`NodeSlotPool`.
+
+    The pass sweeps due timeouts/reschedules, collects finished futures,
+    evaluates ready control nodes, and (when ``claim`` is true) submits new
+    nodes into free slots. It never waits for a node to finish, so the worker
+    poll lane stays responsive while long operators run. The next poll reaps
+    their futures and finalizes the runs they complete.
+    """
+    # A parked attempt can become due while sibling slots are still running.
+    try:
+        facade("expire_due_timeouts")()
+    except Exception:
+        logger.exception("reschedule timeout sweep failed")
+    try:
+        facade("wake_due_reschedules")()
+    except Exception:
+        logger.exception("reschedule wake sweep failed")
+    pool.reap()
+    try:
+        facade("evaluate_ready_control_nodes")()
+    except Exception:
+        logger.exception("control lane failed")
+    claimed = pool.fill() if claim else None
+    # A run activated by the fill above can start with control nodes only;
+    # evaluate them now so executable children can claim the next free slot.
+    try:
+        facade("evaluate_ready_control_nodes")()
+    except Exception:
+        logger.exception("control lane failed")
+    if claim:
+        again = pool.fill()
+        if claimed is None:
+            claimed = again
+    try:
+        facade("finalize_completed_node_runs")()
+    except Exception:
+        logger.exception("node run finalization failed")
+    try:
+        facade("reconcile_runtime_counter")()
+    except Exception:
+        logger.exception("runtime counter reconciliation failed")
+    return claimed
+
+
 def node_tick(worker_id: str | None = None) -> int | None:
-    """One node-mode maintenance pass with ``WORKER_NODE_SLOTS`` slots.
+    """One blocking node-mode maintenance pass with ``WORKER_NODE_SLOTS`` slots.
 
     Activates queued node runs, evaluates ready control nodes inline, then
     keeps up to ``WORKER_NODE_SLOTS`` executable node groups running in
     parallel. A slot claims the next ready node (any run) when it frees, so
     independent nodes of one DAG overlap and a wide DAG cannot exceed the
-    per-run or global cap. The call returns after no ready or owned node is
-    left, which keeps ``poll_once`` and ``--once`` deterministic; the long
-    operator itself still blocks this worker's later polls, exactly as a
-    saturated slot pool does in the ADR.
+    per-run or global cap. The call returns only after no ready or owned node
+    is left, which keeps ``poll_once()`` without a pool and ``--once``
+    deterministic. ``run_loop()`` uses :func:`node_pool_tick` instead so long
+    nodes do not block the poll lane.
 
     ``worker_id`` is for tests that simulate more than one worker; production
     uses this process's identity.
@@ -192,16 +238,6 @@ def node_tick(worker_id: str | None = None) -> int | None:
         facade("reconcile_runtime_counter")()
     except Exception:
         logger.exception("runtime counter reconciliation failed")
-    started: int | None = None
-    for _ in range(slots):
-        activated = facade("activate_queued_node_run")(identity)
-        if activated is None:
-            break
-        if started is None:
-            started = activated
-    last: int | None = started
-    attempted: set[int] = set()
-    pending: set[Future[str]] = set()
     # A parked attempt can become due while sibling slots are still running.
     try:
         facade("expire_due_timeouts")()
@@ -211,42 +247,36 @@ def node_tick(worker_id: str | None = None) -> int | None:
         facade("wake_due_reschedules")()
     except Exception:
         logger.exception("reschedule wake sweep failed")
-    with ThreadPoolExecutor(
-        max_workers=slots,
-        thread_name_prefix="node-slot",
-    ) as executor:
+    pool = NodeSlotPool(worker_id=identity, slots=slots)
+    try:
         while True:
             try:
                 facade("evaluate_ready_control_nodes")()
             except Exception:
                 logger.exception("control lane failed")
-            while len(pending) < slots:
-                attempt_id = facade("_next_owned_running")(attempted, identity)
-                if attempt_id is None:
-                    attempt_id = facade("claim_next_ready_executable_node")(identity)
-                if attempt_id is None:
+            pool.reap()
+            claimed = pool.fill()
+            if pool.in_flight == 0:
+                # A fill can activate a run whose first nodes are control
+                # nodes. Evaluate them and try once more before declaring the
+                # lane drained.
+                try:
+                    facade("evaluate_ready_control_nodes")()
+                except Exception:
+                    logger.exception("control lane failed")
+                again = pool.fill()
+                if pool.in_flight == 0 and claimed is None and again is None:
                     break
-                attempted.add(attempt_id)
-                last = attempt_id
-                pending.add(executor.submit(execute_claimed_node, attempt_id, identity))
-            if not pending:
-                break
+                continue
             # A short wait lets a due Wait wake while long nodes still hold
             # every slot; the normal case has no extra database work.
-            done, pending = wait(pending, timeout=1.0, return_when=FIRST_COMPLETED)
+            pool.wait(1.0)
             try:
                 facade("wake_due_reschedules")()
             except Exception:
                 logger.exception("reschedule wake sweep failed")
-            for future in done:
-                try:
-                    future.result()
-                except Exception:
-                    logger.exception("node slot failed")
-            try:
-                facade("evaluate_ready_control_nodes")()
-            except Exception:
-                logger.exception("control lane failed")
+    finally:
+        pool.shutdown()
     try:
         facade("finalize_completed_node_runs")()
     except Exception:
@@ -255,4 +285,4 @@ def node_tick(worker_id: str | None = None) -> int | None:
         facade("reconcile_runtime_counter")()
     except Exception:
         logger.exception("runtime counter reconciliation failed")
-    return last
+    return pool.last_claimed or pool.last_activated

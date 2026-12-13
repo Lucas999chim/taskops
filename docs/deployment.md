@@ -105,6 +105,7 @@ Use placeholders in documentation and inject real values from a secret manager o
 | `WORKER_POLL_INTERVAL_SECONDS` | worker | `2` |
 | `WORKER_HEARTBEAT_INTERVAL_SECONDS` | worker | `5`; must stay below the stale timeout |
 | `WORKER_STALE_TIMEOUT_SECONDS` | api, worker | `60` |
+| `WORKER_SHUTDOWN_GRACE_SECONDS` | worker | `10`; SIGTERM/SIGINT grace for in-flight node slots before exit |
 | `NODE_LEVEL_CONCURRENCY` | api, worker | `0` (default, sequential executor); `1` makes new formal/scheduled runs use node mode |
 | `NODE_MAX_PARALLEL_PER_RUN` | api, worker | `4`; executable nodes of one run that may run at once |
 | `WORKER_NODE_SLOTS` | worker | `4`; executable node groups one worker process runs at once |
