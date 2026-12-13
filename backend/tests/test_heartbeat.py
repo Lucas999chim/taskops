@@ -4,16 +4,24 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 
 from app.config import get_settings
-from app.database import get_engine, get_session_factory
+from app.database import get_session_factory
 from app.main import app, lifespan
 from app.models.attempt import Attempt
 from app.models.run import CLEAR_CONFIRM_TEXT, Run, RunStatus
-from app.services.heartbeat import Heartbeat, record_heartbeat, recover_stale_runs
+from app.models.worker_heartbeat import WorkerHeartbeat
+from app.services.heartbeat import (
+    Heartbeat,
+    current_worker_id,
+    latest_worker_heartbeat,
+    record_heartbeat,
+    record_worker_heartbeat,
+    recover_stale_runs,
+)
 from app.services.job_claim import claim_next_job
 from app.services.lifecycle import utcnow
 from app.worker import poll_once
@@ -295,3 +303,51 @@ async def _boot() -> None:
     async with lifespan(app):
         return None
 
+
+
+def test_worker_heartbeat_upsert_keeps_the_first_start_time(client):
+    started = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    record_worker_heartbeat(
+        "worker-upsert", active_slots=1, max_slots=4, started_at=started
+    )
+    record_worker_heartbeat("worker-upsert", active_slots=3, max_slots=8)
+
+    with get_session_factory()() as session:
+        row = session.get(WorkerHeartbeat, "worker-upsert")
+        assert row is not None
+        assert row.active_slots == 3
+        assert row.max_slots == 8
+        assert row.started_at == started
+        assert latest_worker_heartbeat(session) is not None
+
+
+def test_worker_poll_records_a_heartbeat_without_any_run(client):
+    """AC3: an idle worker is visible on the dashboard with no run at all."""
+    assert poll_once() is None
+
+    with get_session_factory()() as session:
+        row = session.get(WorkerHeartbeat, current_worker_id())
+        assert row is not None
+        assert row.active_slots == 0
+        assert row.max_slots >= 1
+        assert latest_worker_heartbeat(session) is not None
+
+    payload = client.get("/dashboard/summary?range=24h").json()
+    assert payload["system_health"]["last_worker_heartbeat_at"] is not None
+
+
+def test_worker_healthcheck_fails_without_a_fresh_heartbeat(client):
+    from app import worker_healthcheck
+
+    assert worker_healthcheck.main() == 1
+
+    record_worker_heartbeat(current_worker_id(), active_slots=0, max_slots=4)
+    assert worker_healthcheck.main() == 0
+
+    with get_session_factory()() as session:
+        row = session.get(WorkerHeartbeat, current_worker_id())
+        assert row is not None
+        row.last_seen_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+        session.commit()
+
+    assert worker_healthcheck.main() == 1

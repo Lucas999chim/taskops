@@ -103,6 +103,9 @@ services:
       context: ./backend
     init: true
     command: ["python", "-m", "app.worker"]
+    # Above WORKER_SHUTDOWN_GRACE_SECONDS (default 10s) so in-flight node
+    # slots finish before Docker sends SIGKILL.
+    stop_grace_period: 15s
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://orchestrator:change-me@postgres:5432/orchestrator}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
@@ -165,7 +168,13 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
-      disable: true
+      # Healthy only while this worker refreshes worker_heartbeats. An idle
+      # worker still polls, so it stays healthy; a wedged worker does not.
+      test: ["CMD", "python", "-m", "app.worker_healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
 
   frontend:
     build:

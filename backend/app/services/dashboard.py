@@ -22,12 +22,12 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models.access import TaskFolder
-from app.models.attempt import Attempt
+from app.models.attempt import Attempt, AttemptStatus
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
@@ -39,6 +39,7 @@ from app.services.access import (
     visible_dag_ids,
 )
 from app.services.graph import is_empty_graph
+from app.services.heartbeat import latest_worker_heartbeat
 from app.services.rbac import Actor
 from app.services.schedule import summarize_schedule
 
@@ -422,32 +423,27 @@ def _system_health(session: Session, actor: Actor, dag_ids: set[int]) -> dict | 
             Run.status == RunStatus.QUEUED,
         )
     )
-    last_heartbeat = session.scalar(
-        select(func.max(Run.heartbeat_at)).where(
-            Run.dag_id.in_(dag_ids) if dag_ids else False,
-            Run.listed_as("formal"),
-            Run.status == RunStatus.RUNNING,
+    last_heartbeat = latest_worker_heartbeat(session)
+    if last_heartbeat is None:
+        # Backward compatibility: an installation that has not polled a new
+        # worker yet still reports the newest run heartbeat.
+        last_heartbeat = session.scalar(
+            select(func.max(Run.heartbeat_at)).where(
+                Run.dag_id.in_(dag_ids) if dag_ids else False,
+                Run.listed_as("formal"),
+                Run.status == RunStatus.RUNNING,
+            )
         )
-    )
     counter = session.get(RuntimeCounter, RUNTIME_COUNTER_ID)
     stale_after = get_settings().worker_stale_timeout_seconds
 
     stale = 0
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
     if running:
-        stale = int(
-            session.scalar(
-                select(func.count(Run.id)).where(
-                    Run.dag_id.in_(dag_ids) if dag_ids else False,
-                    Run.listed_as("formal"),
-                    Run.status == RunStatus.RUNNING,
-                    or_(
-                        Run.heartbeat_at.is_(None),
-                        Run.heartbeat_at < now - timedelta(seconds=stale_after),
-                    ),
-                )
-            )
-            or 0
+        stale = _stale_runs(
+            session,
+            dag_ids,
+            stale_after=stale_after,
+            node_stall_after=get_settings().node_run_stall_seconds,
         )
     return {
         "queue_depth": int(queued or 0),
@@ -457,6 +453,68 @@ def _system_health(session: Session, actor: Actor, dag_ids: set[int]) -> dict | 
         "stale_after_seconds": int(stale_after),
         "stale_runs": stale,
     }
+
+
+def _stale_runs(
+    session: Session,
+    dag_ids: set[int],
+    *,
+    stale_after: int,
+    node_stall_after: int,
+) -> int:
+    """Running formal runs whose worker is gone.
+
+    Sequential runs move ``runs.heartbeat_at`` during execution, so the run
+    heartbeat is the proof of life. Node-mode runs refresh attempt leases
+    instead: their run heartbeat is legitimately old while a long node runs, so
+    only an expired executable lease or a stalled progress clock counts.
+    """
+    if not dag_ids:
+        return 0
+    now = datetime.now(timezone.utc)
+    now_naive = now.replace(tzinfo=None)
+    base = (
+        Run.dag_id.in_(dag_ids),
+        Run.listed_as("formal"),
+        Run.status == RunStatus.RUNNING,
+    )
+    legacy = session.scalar(
+        select(func.count(Run.id)).where(
+            *base,
+            Run.node_mode.is_(False),
+            or_(
+                Run.heartbeat_at.is_(None),
+                Run.heartbeat_at < now_naive - timedelta(seconds=stale_after),
+            ),
+        )
+    )
+    expired_lease = (
+        select(Attempt.id)
+        .where(
+            Attempt.run_id == Run.id,
+            Attempt.read_only.is_(False),
+            Attempt.status == AttemptStatus.RUNNING,
+            Attempt.lease_owner.is_not(None),
+            Attempt.lease_expires_at.is_not(None),
+            Attempt.lease_expires_at < now,
+        )
+        .exists()
+    )
+    node_mode = session.scalar(
+        select(func.count(Run.id)).where(
+            *base,
+            Run.node_mode.is_(True),
+            or_(
+                expired_lease,
+                and_(
+                    Run.last_progress_at.is_not(None),
+                    Run.last_progress_at
+                    < now - timedelta(seconds=node_stall_after),
+                ),
+            ),
+        )
+    )
+    return int(legacy or 0) + int(node_mode or 0)
 
 
 def _folders(session: Session, dag_ids: set[int]) -> list[dict]:
@@ -516,7 +574,6 @@ def dashboard_summary(
     issues = _issues(session, actor, visible, window)
     tasks = _task_rows(session, actor, visible, window)
 
-    total = status["total_runs"]
     finished = status["succeeded"] + status["failed"] + status["cancelled"]
     return {
         "range": {

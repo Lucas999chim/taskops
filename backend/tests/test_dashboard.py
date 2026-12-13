@@ -10,8 +10,9 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
+from app.config import get_settings
 from app.database import get_session_factory
-from app.models.attempt import Attempt
+from app.models.attempt import Attempt, AttemptStatus
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 
@@ -50,6 +51,8 @@ def _seed_run(
     scheduled_for: datetime | None = None,
     failed_node: str | None = None,
     heartbeat_at: datetime | None = None,
+    node_mode: bool = False,
+    last_progress_at: datetime | None = None,
 ) -> int:
     with get_session_factory()() as session:
         version = session.scalars(
@@ -73,6 +76,8 @@ def _seed_run(
                 else None
             ),
             heartbeat_at=heartbeat_at,
+            node_mode=node_mode,
+            last_progress_at=last_progress_at,
         )
         session.add(run)
         session.flush()
@@ -90,6 +95,30 @@ def _seed_run(
             )
         session.commit()
         return run.id
+
+
+def _seed_attempt(
+    run_id: int,
+    *,
+    status: AttemptStatus,
+    lease_owner: str | None,
+    lease_expires_at: datetime | None,
+    created_at: datetime,
+) -> int:
+    with get_session_factory()() as session:
+        attempt = Attempt(
+            run_id=run_id,
+            node_id="n",
+            attempt_number=1,
+            retry_index=0,
+            status=status,
+            lease_owner=lease_owner,
+            lease_expires_at=lease_expires_at,
+            created_at=created_at,
+        )
+        session.add(attempt)
+        session.commit()
+        return attempt.id
 
 
 def _now() -> datetime:
@@ -302,3 +331,94 @@ def test_folder_filter_scopes_every_widget(client):
     assert payload["kpis"]["failed"] == 0
     assert [row["name"] for row in payload["tasks"]] == ["folder-task"]
     assert [row["name"] for row in payload["folders"]] == ["Ops"]
+
+
+def test_node_mode_run_with_a_live_lease_is_not_stale(client):
+    """AC1: an old run heartbeat alone never marks a node-mode run stale."""
+    dag_id = _dag(client, "node-live")
+    now = datetime.now(timezone.utc)
+    run_id = _seed_run(
+        dag_id,
+        status=RunStatus.RUNNING,
+        created_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        started_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        heartbeat_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        node_mode=True,
+        last_progress_at=now,
+    )
+    _seed_attempt(
+        run_id,
+        status=AttemptStatus.RUNNING,
+        lease_owner="worker-live",
+        lease_expires_at=now + timedelta(seconds=30),
+        created_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+    )
+
+    payload = client.get("/dashboard/summary?range=24h").json()
+    health = payload["system_health"]
+    assert health["running_runs"] == 1
+    assert health["stale_runs"] == 0
+    # Backward-compatible fallback still reports a run heartbeat.
+    assert health["last_worker_heartbeat_at"] is not None
+
+
+def test_node_mode_run_with_an_expired_lease_is_stale(client):
+    """AC2: an expired executable lease marks the node-mode run stale once."""
+    dag_id = _dag(client, "node-stale")
+    now = datetime.now(timezone.utc)
+    run_id = _seed_run(
+        dag_id,
+        status=RunStatus.RUNNING,
+        created_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        started_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        heartbeat_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        node_mode=True,
+        last_progress_at=now,
+    )
+    _seed_attempt(
+        run_id,
+        status=AttemptStatus.RUNNING,
+        lease_owner="worker-gone",
+        lease_expires_at=now - timedelta(seconds=30),
+        created_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+    )
+
+    payload = client.get("/dashboard/summary?range=24h").json()
+    assert payload["system_health"]["stale_runs"] == 1
+
+
+def test_node_mode_run_with_a_stalled_progress_clock_is_stale(client):
+    """A live run clock that stopped moving also makes the run stale."""
+    dag_id = _dag(client, "node-stalled")
+    now = datetime.now(timezone.utc)
+    stale_progress = now - timedelta(
+        seconds=get_settings().node_run_stall_seconds + 60
+    )
+    _seed_run(
+        dag_id,
+        status=RunStatus.RUNNING,
+        created_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        started_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        heartbeat_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        node_mode=True,
+        last_progress_at=stale_progress,
+    )
+
+    payload = client.get("/dashboard/summary?range=24h").json()
+    assert payload["system_health"]["stale_runs"] == 1
+
+
+def test_legacy_run_with_an_expired_heartbeat_is_still_stale(client):
+    """Sequential runs keep the original heartbeat-based stale check."""
+    dag_id = _dag(client, "legacy-stale")
+    now = _now()
+    _seed_run(
+        dag_id,
+        status=RunStatus.RUNNING,
+        created_at=now - timedelta(minutes=10),
+        started_at=now - timedelta(minutes=10),
+        heartbeat_at=now - timedelta(minutes=10),
+    )
+
+    payload = client.get("/dashboard/summary?range=24h").json()
+    assert payload["system_health"]["stale_runs"] == 1
