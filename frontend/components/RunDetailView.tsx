@@ -28,6 +28,11 @@ import { canMarkNodeSuccess, canMarkRunSuccess } from "@/lib/markSuccess";
 import { useOperatorCatalog } from "@/lib/operatorCatalog";
 import { downstreamInOrder } from "@/lib/retryPlan";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
+import {
+  documentIsVisible,
+  subscribeDocumentVisibility,
+  useDocumentVisible,
+} from "@/lib/useDocumentVisible";
 import { canMutateRun } from "@/lib/session";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
@@ -167,12 +172,14 @@ export function RunDetailView({
   const [formalTotal, setFormalTotal] = useState<number | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [fitToken, setFitToken] = useState(0);
+  const visible = useDocumentVisible();
   const attemptsRef = useRef<AttemptRow[]>([]);
   const logBodyRef = useRef<HTMLDivElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const onLogScroll = usePinnedLogScroll(logBodyRef, logText, logAttemptId);
 
   useEffect(() => {
+    if (!visible) return;
     let stopped = false;
     let timer = 0;
     const controller = new AbortController();
@@ -221,7 +228,7 @@ export function RunDetailView({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [runId, reloadToken]);
+  }, [runId, reloadToken, visible]);
 
   useEffect(() => {
     attemptsRef.current = run?.attempts ?? [];
@@ -254,12 +261,15 @@ export function RunDetailView({
     if (logAttemptId === null) return;
     const attemptId = logAttemptId;
     let stopped = false;
+    let pulling = false;
     let timer = 0;
     let offset = 0;
     let text = "";
     const controller = new AbortController();
 
     async function pull() {
+      if (stopped || pulling || !documentIsVisible()) return;
+      pulling = true;
       try {
         const response = await apiFetch(`/runs/${runId}/attempts/${attemptId}/log?offset=${offset}`,
           { signal: controller.signal },
@@ -300,13 +310,22 @@ export function RunDetailView({
         if (stopped || (error instanceof DOMException && error.name === "AbortError")) return;
         setLogError(error instanceof Error ? error.message : "Request failed");
         setLogLoading(false);
+      } finally {
+        pulling = false;
       }
     }
+
+    const stopVisibilityWatch = subscribeDocumentVisibility((nextVisible) => {
+      if (stopped) return;
+      window.clearTimeout(timer);
+      if (nextVisible) void pull();
+    });
 
     void pull();
     return () => {
       stopped = true;
       window.clearTimeout(timer);
+      stopVisibilityWatch();
       controller.abort();
     };
   }, [logAttemptId, runId]);

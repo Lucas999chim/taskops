@@ -20,6 +20,11 @@ import { parseDefinition } from "@/lib/dagDefinition";
 import { formatDurationMs, formatRelativeTime, parseRunTime } from "@/lib/runDisplay";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
 import {
+  documentIsVisible,
+  subscribeDocumentVisibility,
+  useDocumentVisible,
+} from "@/lib/useDocumentVisible";
+import {
   Check,
   ChevronDown,
   ChevronUp,
@@ -120,6 +125,7 @@ export function CanvasRunProvider({
   const [copied, setCopied] = useState(false);
   const [history, setHistory] = useState<HistoryRow[]>([]);
   const [now, setNow] = useState(() => Date.now());
+  const visible = useDocumentVisible();
   const attemptsRef = useRef<WatchedAttempt[]>([]);
   const logAttemptRef = useRef<number | null>(null);
   const logNodeRef = useRef<string | null>(null);
@@ -131,7 +137,7 @@ export function CanvasRunProvider({
   }, [run]);
 
   useEffect(() => {
-    if (runId === null) return;
+    if (runId === null || !visible) return;
     let stopped = false;
     let timer = 0;
     const controller = new AbortController();
@@ -172,15 +178,15 @@ export function CanvasRunProvider({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [runId, reloadToken]);
+  }, [runId, reloadToken, visible]);
 
   const live = run?.status === "queued" || run?.status === "running";
 
   useEffect(() => {
-    if (!live) return;
+    if (!live || !visible) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [live]);
+  }, [live, visible]);
 
   const tryNodeId = run?.try_node_id ?? null;
   const activeNodeId = activeNodeOverride ?? tryNodeId;
@@ -238,12 +244,15 @@ export function CanvasRunProvider({
     if (logAttemptId === null || runId === null) return;
     const attemptId = logAttemptId;
     let stopped = false;
+    let pulling = false;
     let timer = 0;
     let offset = 0;
     let text = "";
     const controller = new AbortController();
 
     async function pull() {
+      if (stopped || pulling || !documentIsVisible()) return;
+      pulling = true;
       try {
         const response = await apiFetch(`/runs/${runId}/attempts/${attemptId}/log?offset=${offset}`, {
           signal: controller.signal,
@@ -284,13 +293,22 @@ export function CanvasRunProvider({
         if (stopped || (error instanceof DOMException && error.name === "AbortError")) return;
         setLogError(error instanceof Error ? error.message : "Request failed");
         setLogLoading(false);
+      } finally {
+        pulling = false;
       }
     }
+
+    const stopVisibilityWatch = subscribeDocumentVisibility((nextVisible) => {
+      if (stopped) return;
+      window.clearTimeout(timer);
+      if (nextVisible) void pull();
+    });
 
     void pull();
     return () => {
       stopped = true;
       window.clearTimeout(timer);
+      stopVisibilityWatch();
       controller.abort();
     };
   }, [logAttemptId, runId]);

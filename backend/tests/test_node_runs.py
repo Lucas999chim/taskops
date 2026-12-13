@@ -20,6 +20,8 @@ from app.models.dag_version import DagVersion
 from app.models.run import CLEAR_CONFIRM_TEXT, Run, RunStatus
 from app.services.ldap_auth import set_directory
 from app.services.logs import attempt_log_file
+from app.services.node_run_explorer import NodeRunFilters, _count_sql, _list_sql
+from app.services.rbac import Actor
 
 
 class FakeDirectory:
@@ -228,6 +230,101 @@ def test_node_runs_latest_attempt_per_node(client):
     assert all("attempts" not in row for row in rows)
 
 
+def test_node_runs_status_filter_only_matches_the_latest_attempt(client):
+    """A failed attempt superseded by a retry must not resurface."""
+    _, dag_id = _seed_run(
+        client,
+        name="retry-status",
+        attempts=[
+            _attempts("extract", status="failed"),
+            _attempts("extract", status="success", retry_index=1),
+        ],
+    )
+
+    assert _node_rows(client, f"?dag_id={dag_id}&status=failed") == []
+    rows = _node_rows(client, f"?dag_id={dag_id}")
+    assert len(rows) == 1
+    assert rows[0]["status"] == "success"
+
+    preview = client.post(
+        "/node-runs/batch-clear",
+        json={"filter": {"kind": "formal", "status": "failed"}, "dry_run": True},
+    )
+    assert preview.status_code == 400
+    assert preview.json()["detail"] == "no_matching_targets"
+
+
+def test_node_runs_clear_generation_hides_the_old_failed_attempt(client):
+    """The queued Clear generation is the latest attempt, not the old failure."""
+    run_id, dag_id = _seed_run(
+        client,
+        name="clear-status",
+        attempts=[
+            _attempts("start"),
+            _attempts("extract", status="failed"),
+            _attempts("load"),
+        ],
+    )
+
+    cleared = client.post(
+        f"/runs/{run_id}/clear",
+        json={
+            "confirm_text": CLEAR_CONFIRM_TEXT,
+            "cascade": False,
+            "node_id": "extract",
+        },
+    )
+    assert cleared.status_code == 200, cleared.text
+
+    assert _node_rows(client, f"?dag_id={dag_id}&status=failed") == []
+    rows = _node_rows(client, f"?dag_id={dag_id}")
+    by_node = {row["node_id"]: row for row in rows}
+    assert by_node["extract"]["status"] == "queued"
+
+    preview = client.post(
+        "/node-runs/batch-clear",
+        json={"filter": {"kind": "formal", "status": "failed"}, "dry_run": True},
+    )
+    assert preview.status_code == 400
+    assert preview.json()["detail"] == "no_matching_targets"
+
+
+def test_node_runs_started_to_filter_only_matches_the_latest_attempt(client):
+    """A newer attempt outside the window must not fall back to an older one."""
+    base = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=2)
+    _, dag_id = _seed_run(
+        client,
+        name="window-latest",
+        attempts=[
+            _attempts("extract", status="failed", created_at=base),
+            _attempts(
+                "extract",
+                status="success",
+                retry_index=1,
+                created_at=base + timedelta(minutes=30),
+            ),
+        ],
+        base=base,
+    )
+
+    started_from = (base - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    narrow_to = (base + timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert (
+        _node_rows(
+            client,
+            f"?dag_id={dag_id}&started_from={started_from}&started_to={narrow_to}",
+        )
+        == []
+    )
+
+    wide_to = (base + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows = _node_rows(
+        client,
+        f"?dag_id={dag_id}&started_from={started_from}&started_to={wide_to}",
+    )
+    assert [row["status"] for row in rows] == ["success"]
+
+
 def test_node_runs_error_summary_and_terminal_timestamps(client):
     base = datetime(2026, 1, 1, 0, 0, 0)
     run_id, dag_id = _seed_run(
@@ -277,6 +374,63 @@ def test_node_runs_error_summary_and_terminal_timestamps(client):
     assert rows["load"]["error_summary"] is None
     assert rows["transform"]["error_summary"] is None
     assert rows["transform"]["finished_at"] is None
+    # A historical attempt whose node left the snapshot still falls back to
+    # its node id and has no operator metadata.
+    assert rows["cleanup"]["node_label"] == "cleanup"
+    assert rows["cleanup"]["operator"] is None
+
+
+def test_node_run_query_pushes_filters_before_the_window():
+    """AC1: runs and attempts are narrowed before row_number() runs."""
+    actor = Actor(username="perf-admin", role="admin", auth_source="local")
+    filters = NodeRunFilters(
+        kind="formal",
+        dag_id=7,
+        status="failed",
+        started_from=datetime(2026, 1, 1, 0, 0, 0),
+        started_to=datetime(2026, 2, 1, 0, 0, 0),
+    )
+    statement, params, with_meta = _list_sql(filters, actor, None, limit=50, offset=100)
+
+    assert with_meta is False
+    assert "jsonb_array_elements" not in statement
+    assert "JOIN candidate_run cr ON cr.id = a.run_id" in statement
+    assert statement.index("candidate_run") < statement.index("row_number()")
+    assert "r.dag_id = :dag_id" in statement
+    assert "LIMIT :limit OFFSET :offset" in statement
+    assert params["dag_id"] == 7
+
+    # Status and the time window belong to the selected latest attempt, so a
+    # retried or re-planned node cannot fall back to a superseded attempt.
+    selected = statement.index("WHERE rn = 1")
+    assert selected < statement.index("a.status = :status")
+    assert selected < statement.index("a.created_at >= :started_from")
+    assert selected < statement.index("a.created_at <= :started_to")
+
+    count_statement, _ = _count_sql(filters, actor, None)
+    assert "jsonb_array_elements" not in count_statement
+    assert "dag_versions" not in count_statement
+    assert "FROM current_attempt a" in count_statement
+    count_selected = count_statement.index("WHERE rn = 1")
+    assert count_selected < count_statement.index("a.status = :status")
+    assert count_selected < count_statement.index("a.created_at <= :started_to")
+
+    # JSON expansion only appears when the filter itself needs a node label or
+    # operator, and then it is applied before pagination and count.
+    node_statement, _, with_meta = _list_sql(
+        NodeRunFilters(kind="formal", node="extract"), actor, None, limit=50, offset=0
+    )
+    assert with_meta is True
+    assert "jsonb_array_elements" in node_statement
+    node_count, _ = _count_sql(
+        NodeRunFilters(kind="formal", operator="bash"), actor, None
+    )
+    assert "jsonb_array_elements" in node_count
+
+    empty_scope, _, _ = _list_sql(
+        NodeRunFilters(kind="formal"), actor, set(), limit=50, offset=0
+    )
+    assert "1 = 0" in empty_scope
 
 
 def test_node_runs_structured_filters_and_paging(client):

@@ -44,6 +44,7 @@ import {
   type DashboardRangeKind,
 } from "@/lib/dashboardRange";
 import { clampPage, pageSlice } from "@/lib/pagination";
+import { useDocumentVisible } from "@/lib/useDocumentVisible";
 import {
   formatInMacau,
   formatMacauCompact,
@@ -192,6 +193,7 @@ export function DashboardView() {
   const [healthFilter, setHealthFilter] = useState<TaskHealthFilter>("all");
   const [taskSearch, setTaskSearch] = useState("");
   const [taskPage, setTaskPage] = useState(1);
+  const visible = useDocumentVisible();
   const requestSeq = useRef(0);
 
   const rangeError = kind === "custom" ? customRangeError(from, to) : null;
@@ -239,14 +241,16 @@ export function DashboardView() {
   );
 
   useEffect(() => {
+    if (!visible) return;
     const timer = window.setTimeout(() => void load(), 0);
     return () => window.clearTimeout(timer);
-  }, [load]);
+  }, [load, visible]);
 
   useEffect(() => {
+    if (!visible) return;
     const timer = window.setInterval(() => void load(true), 45_000);
     return () => window.clearInterval(timer);
-  }, [load]);
+  }, [load, visible]);
 
   const { openRun, triggeringId, modal } = useTriggerRun(() => load(true));
 

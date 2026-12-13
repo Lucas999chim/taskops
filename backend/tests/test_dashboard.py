@@ -13,6 +13,7 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.database import get_session_factory
 from app.models.attempt import Attempt, AttemptStatus
+from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 
@@ -195,6 +196,49 @@ def test_admin_summary_aggregates_kpis_and_task_health(client):
     assert payload["system_health"] is not None
     assert payload["system_health"]["queue_depth"] == 0
     assert payload["system_health"]["running_runs"] == 1
+
+
+def test_dashboard_published_flag_skips_empty_and_archived_versions(client):
+    """Only a published, archived-free, non-empty graph counts as published."""
+    with get_session_factory()() as session:
+        empty = Dag(name="empty-graph-task", concurrency=1)
+        archived = Dag(name="archived-graph-task", concurrency=1)
+        session.add_all([empty, archived])
+        session.flush()
+        session.add_all(
+            [
+                DagVersion(
+                    dag_id=empty.id,
+                    version=1,
+                    definition={"nodes": [], "edges": []},
+                    published=True,
+                    archived=False,
+                ),
+                DagVersion(
+                    dag_id=archived.id,
+                    version=1,
+                    definition={
+                        "nodes": [
+                            {
+                                "id": "n",
+                                "display_name": "n",
+                                "operator": "bash",
+                                "config": {"command": "true"},
+                            }
+                        ],
+                        "edges": [],
+                    },
+                    published=True,
+                    archived=True,
+                ),
+            ]
+        )
+        session.commit()
+
+    payload = client.get("/dashboard/summary?range=24h").json()
+    tasks = {row["name"]: row for row in payload["tasks"]}
+    assert tasks["empty-graph-task"]["published"] is False
+    assert tasks["archived-graph-task"]["published"] is False
 
 
 def test_custom_range_uses_macau_calendar_boundaries(client):
