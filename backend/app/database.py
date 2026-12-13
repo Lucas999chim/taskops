@@ -43,6 +43,10 @@ _POSTGRES_STARTUP_LOCK_KEY = 0x746F7269
 _BACKEND_ROOT = Path(__file__).resolve().parents[1]
 _ALEMBIC_INI = _BACKEND_ROOT / "alembic.ini"
 _ALEMBIC_SCRIPTS = _BACKEND_ROOT / "alembic"
+# The revision that describes the schema every pre-Alembic database already
+# has. Adoption stamps exactly this revision, never "head": if a later
+# revision is added, the following upgrade must still apply it.
+_ALEMBIC_BASELINE_REVISION = "0001_baseline"
 
 
 def get_engine() -> Engine:
@@ -197,8 +201,9 @@ def init_db() -> None:
       the baseline revision and creates every table.
     * **Legacy**: business tables exist but ``alembic_version`` does not.
       ``create_all`` adds missing tables, the idempotent ``_migrate_schema``
-      helpers add missing columns, then Alembic is stamped at head and any
-      revision after the baseline is applied. Existing rows are never dropped.
+      helpers add missing columns, then Alembic is stamped at the baseline
+      revision and any revision after it is applied. Existing rows are never
+      dropped.
     * **Versioned**: ``alembic_version`` exists. Alembic upgrades from the
       recorded revision.
 
@@ -268,8 +273,9 @@ def _upgrade_to_head(connection: Connection) -> None:
     command.upgrade(_alembic_config(connection), "head")
 
 
-def _stamp_head(connection: Connection) -> None:
-    command.stamp(_alembic_config(connection), "head")
+def _stamp_baseline(connection: Connection) -> None:
+    """Record the baseline as applied without skipping future revisions."""
+    command.stamp(_alembic_config(connection), _ALEMBIC_BASELINE_REVISION)
 
 
 def _adopt_legacy_schema(connection: Connection) -> None:
@@ -277,12 +283,12 @@ def _adopt_legacy_schema(connection: Connection) -> None:
 
     ``create_all`` creates tables that the column-level helpers do not, and
     ``_migrate_schema`` adds every historical column and index in place. Once
-    the shape matches the models, stamping head records that the baseline is
-    already present. Any later revision still applies through ``upgrade``.
+    the shape matches the models, stamping the baseline records that revision
+    as applied; any later revision still applies through ``upgrade``.
     """
     Base.metadata.create_all(bind=connection)
     _migrate_schema(connection)
-    _stamp_head(connection)
+    _stamp_baseline(connection)
     _upgrade_to_head(connection)
 
 

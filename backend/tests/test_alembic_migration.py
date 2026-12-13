@@ -14,6 +14,7 @@ import uuid
 import pytest
 from alembic import command
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import IntegrityError
 
 from app.config import get_settings
 from app.models import Base
@@ -105,6 +106,23 @@ def _triggers(url: str) -> set[str]:
         engine.dispose()
 
 
+def _index_definition(url: str, name: str) -> str:
+    return _scalar(
+        url,
+        "SELECT indexdef FROM pg_indexes "
+        f"WHERE schemaname = current_schema() AND indexname = '{name}'",
+    ) or ""
+
+
+def _example_key_index_is_partial(url: str) -> bool:
+    definition = _index_definition(url, "ux_dags_example_key")
+    return (
+        "UNIQUE INDEX" in definition
+        and "example_key" in definition
+        and "WHERE (example_key IS NOT NULL)" in definition
+    )
+
+
 def test_fresh_database_starts_at_head_with_triggers(database):
     from app.database import init_db
 
@@ -124,6 +142,7 @@ def test_fresh_database_starts_at_head_with_triggers(database):
     } <= _triggers(database)
     assert _scalar(database, "SELECT flag FROM audit_purge_guard WHERE id = 1") == 0
     assert _scalar(database, "SELECT running_nodes FROM runtime_counters WHERE id = 1") == 0
+    assert _example_key_index_is_partial(database)
 
 
 def test_unversioned_database_is_adopted_without_losing_rows(database):
@@ -137,6 +156,9 @@ def test_unversioned_database_is_adopted_without_losing_rows(database):
             connection.execute(text("ALTER TABLE attempts DROP COLUMN read_only"))
             connection.execute(text("DROP TABLE run_node_deps"))
             connection.execute(text("DROP TABLE runtime_counters"))
+            # A pre-Alembic database has the partial unique index, but the
+            # model and the baseline revision must also declare it.
+            connection.execute(text("DROP INDEX ux_dags_example_key"))
             connection.execute(
                 text(
                     "INSERT INTO dags (name, concurrency, pass_output_to_downstream) "
@@ -154,6 +176,7 @@ def test_unversioned_database_is_adopted_without_losing_rows(database):
     assert "read_only" in _columns(database, "attempts")
     assert {"run_node_deps", "runtime_counters"} <= _tables(database)
     assert _scalar(database, "SELECT concurrency FROM dags WHERE name = 'kept'") == 2
+    assert _example_key_index_is_partial(database)
     assert {
         "audits_no_update",
         "audits_no_delete",
@@ -162,6 +185,53 @@ def test_unversioned_database_is_adopted_without_losing_rows(database):
         "run_input_files_no_update",
         "run_input_files_no_delete",
     } <= _triggers(database)
+
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text("INSERT INTO dags (name, example_key) VALUES ('one', 'same-key')")
+            )
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.execute(
+                    text("INSERT INTO dags (name, example_key) VALUES ('two', 'same-key')")
+                )
+    finally:
+        engine.dispose()
+
+    from app.database import _alembic_config, get_engine, reset_engine
+
+    engine = get_engine()
+    try:
+        with engine.begin() as connection:
+            command.check(_alembic_config(connection))
+    finally:
+        reset_engine()
+
+
+def test_legacy_adoption_stamps_the_baseline_revision(database, monkeypatch):
+    import app.database as database_module
+
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            Base.metadata.create_all(bind=connection)
+            connection.execute(text("ALTER TABLE dags DROP COLUMN schedule_cron"))
+    finally:
+        engine.dispose()
+
+    stamps: list[str] = []
+    original = database_module.command.stamp
+
+    def record_stamp(config, revision):
+        stamps.append(revision)
+        return original(config, revision)
+
+    monkeypatch.setattr(database_module.command, "stamp", record_stamp)
+    database_module.init_db()
+
+    assert stamps == ["0001_baseline"]
 
 
 def test_models_match_the_alembic_head(database):

@@ -262,6 +262,13 @@ def upgrade() -> None:
     )
     op.create_index(op.f('ix_dags_folder_id'), 'dags', ['folder_id'], unique=False)
     op.create_index(op.f('ix_dags_is_example'), 'dags', ['is_example'], unique=False)
+    op.create_index(
+        'ux_dags_example_key',
+        'dags',
+        ['example_key'],
+        unique=True,
+        postgresql_where=sa.text('example_key IS NOT NULL'),
+    )
     op.create_table('folder_acls',
     sa.Column('id', sa.Integer(), nullable=False),
     sa.Column('folder_id', sa.Integer(), nullable=False),
@@ -555,6 +562,7 @@ def downgrade() -> None:
     op.drop_index(op.f('ix_folder_acls_folder_id'), table_name='folder_acls')
     op.drop_table('folder_acls')
     op.drop_index(op.f('ix_dags_is_example'), table_name='dags')
+    op.drop_index('ux_dags_example_key', table_name='dags')
     op.drop_index(op.f('ix_dags_folder_id'), table_name='dags')
     op.drop_table('dags')
     op.drop_table('worker_heartbeats')
