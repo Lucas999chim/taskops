@@ -45,6 +45,7 @@ from app.models.service_account import (
     ServiceAccountSecret,
     ServiceToken,
 )
+from app.models.worker_heartbeat import WorkerHeartbeat
 
 __all__ = [
     "DEFAULT_CONCURRENCY",
@@ -92,5 +93,7 @@ __all__ = [
     "ServiceAccountGrant",
     "ServiceAccountSecret",
     "ServiceToken",
+    "SystemSetting",
     "UserIdentity",
+    "WorkerHeartbeat",
 ]

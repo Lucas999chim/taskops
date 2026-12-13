@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 
 from app.config import get_settings
@@ -29,11 +30,19 @@ logger = logging.getLogger("task_orchestrator.worker")
 class NodeSlotPool:
     """A fixed-size executor that holds node attempts across worker polls."""
 
-    def __init__(self, worker_id: str | None = None, slots: int | None = None) -> None:
+    def __init__(
+        self,
+        worker_id: str | None = None,
+        slots: int | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> None:
         self.worker_id = current_worker_id() if worker_id is None else worker_id
         if slots is None:
             slots = int(get_settings().worker_node_slots)
         self.slots = max(1, slots)
+        # Optional shutdown predicate, checked before every new claim, so a
+        # SIGTERM between two fills never starts another node.
+        self.should_stop = should_stop
         self._executor = ThreadPoolExecutor(
             max_workers=self.slots,
             thread_name_prefix="node-slot",
@@ -86,17 +95,23 @@ class NodeSlotPool:
 
         The method never waits for a node to finish. It returns the last attempt
         id it submitted in this pass, or ``None`` when no slot could be filled.
+        With a ``should_stop`` predicate it stops claiming as soon as that
+        returns true, so a shutdown signal never starts new work.
         """
-        if self._closed:
+        if self._closed or self._stopping():
             return None
         claimed: int | None = None
         free = self.slots - len(self._pending)
         for _ in range(max(0, free)):
+            if self._stopping():
+                break
             activated = facade("activate_queued_node_run")(self.worker_id)
             if activated is None:
                 break
             self.last_activated = activated
         while len(self._pending) < self.slots:
+            if self._stopping():
+                break
             attempt_id = facade("_next_owned_running")(
                 self._attempted, self.worker_id
             )
@@ -114,6 +129,9 @@ class NodeSlotPool:
             claimed = attempt_id
             self.last_claimed = attempt_id
         return claimed
+
+    def _stopping(self) -> bool:
+        return self.should_stop is not None and self.should_stop()
 
     def wait(self, timeout: float = 1.0) -> None:
         """Wait for the first running future to finish, at most ``timeout``."""

@@ -38,7 +38,11 @@ from app.config import get_settings
 from app.database import init_db
 from app.services.connection_gate import sweep_dead_slots
 from app.services.execution import execute_claimed_run
-from app.services.heartbeat import recover_stale_runs
+from app.services.heartbeat import (
+    current_worker_id,
+    record_worker_heartbeat,
+    recover_stale_runs,
+)
 from app.services.job_claim import claim_next_job
 from app.services.node_executor import (
     NodeSlotPool,
@@ -59,6 +63,37 @@ SWEEP_INTERVAL_SECONDS = 3600.0
 # Last run-directory sweep (time.monotonic). The sweep walks the filesystem and
 # asks the database for running runs, so it cannot change between two polls.
 _run_directory_sweep_at = 0.0
+
+# Set by SIGTERM/SIGINT. A poll still finishes what it already owns, but it
+# never claims new work once this is set.
+_stop_event = threading.Event()
+
+
+def stop_requested() -> bool:
+    """True once a shutdown signal asked this process to stop claiming work."""
+    return _stop_event.is_set()
+
+
+def _record_worker_heartbeat(pool: NodeSlotPool | None) -> None:
+    """Upsert this worker's liveness row.
+
+    A database hiccup must never stop the poll lane or the shutdown path, so
+    the failure is logged and swallowed here rather than raised to the loop.
+    """
+    try:
+        if pool is not None:
+            active_slots, max_slots = pool.in_flight, pool.slots
+        else:
+            active_slots = 0
+            max_slots = int(getattr(get_settings(), "worker_node_slots", 4))
+        record_worker_heartbeat(
+            current_worker_id(),
+            active_slots=active_slots,
+            max_slots=max_slots,
+        )
+    except Exception:
+        logger.exception("worker heartbeat update failed")
+
 
 
 def sweep_run_directories_if_due(now: float | None = None) -> bool:
@@ -82,6 +117,19 @@ def sweep_run_directories_if_due(now: float | None = None) -> bool:
 
 
 def poll_once(pool: NodeSlotPool | None = None) -> int | None:
+    """One poll with a liveness heartbeat on each side of it.
+
+    The first write keeps the worker visible while a long legacy run blocks
+    this poll; the second makes ``last_seen_at`` current when the poll returns.
+    """
+    _record_worker_heartbeat(pool)
+    try:
+        return _poll_once(pool)
+    finally:
+        _record_worker_heartbeat(pool)
+
+
+def _poll_once(pool: NodeSlotPool | None = None) -> int | None:
     """Claim and execute at most one unit of work.
 
     With a :class:`NodeSlotPool` the node lane is non-blocking: the poll submits
@@ -109,6 +157,11 @@ def poll_once(pool: NodeSlotPool | None = None) -> int | None:
         logger.exception("could not check for pending node work")
         pending_nodes = flag_on
     drain_nodes = flag_on or pending_nodes
+    if stop_requested():
+        # SIGTERM arrived between the schedule tick and the claim: do not pick
+        # up new node work on the way out.
+        logger.info("shutdown requested; skipping node claims")
+        return None
     if drain_nodes:
         try:
             recover_stale_nodes()
@@ -144,6 +197,9 @@ def poll_once(pool: NodeSlotPool | None = None) -> int | None:
     # again. Without a pool the blocking node_tick() has already drained the
     # node lane, so the legacy claim keeps its original semantics.
     if pool is not None and (pool.in_flight or pending_nodes):
+        return node_work
+    if stop_requested():
+        # Same guard for the legacy lane: no fresh run after SIGTERM.
         return node_work
     claimed = claim_next_job()
     if claimed is None:
@@ -196,9 +252,10 @@ def _restore_shutdown_handlers(previous: dict[int, object]) -> None:
 
 def run_loop() -> None:
     settings = get_settings()
-    stop = threading.Event()
+    stop = _stop_event
+    stop.clear()
     previous_handlers = _install_shutdown_handlers(stop)
-    pool = NodeSlotPool()
+    pool = NodeSlotPool(should_stop=stop_requested)
     logger.info(
         "worker starting (poll=%ss, retry=%ss, node slots=%s)",
         settings.worker_poll_interval_seconds,
@@ -219,6 +276,7 @@ def run_loop() -> None:
     )
     try:
         init_db()
+        _record_worker_heartbeat(pool)
         try:
             sweep_retention_logged()
         except Exception:
@@ -245,6 +303,14 @@ def run_loop() -> None:
                 stop.wait(settings.worker_retry_seconds)
     finally:
         drained = pool.close(settings.worker_shutdown_grace_seconds)
+        try:
+            record_worker_heartbeat(
+                current_worker_id(),
+                active_slots=0,
+                max_slots=pool.slots,
+            )
+        except Exception:
+            logger.warning("could not record the shutdown heartbeat", exc_info=True)
         _restore_shutdown_handlers(previous_handlers)
         if not drained:
             logger.error(

@@ -266,3 +266,39 @@ def test_sigterm_stops_the_worker_without_claiming_again(tmp_path):
         if process.poll() is None:
             process.kill()
             process.communicate()
+
+
+def test_poll_does_not_claim_after_a_stop_request(client, monkeypatch):
+    """A SIGTERM between polls must not start another run."""
+    claims: list[str] = []
+    monkeypatch.setattr(worker, "tick_schedules", lambda: None)
+    monkeypatch.setattr(worker, "node_mode_work_pending", lambda: False)
+    monkeypatch.setattr(worker, "recover_stale_runs", lambda: None)
+    monkeypatch.setattr(worker, "sweep_dead_slots", lambda: None)
+    monkeypatch.setattr(worker, "sweep_idle_run_directories", lambda: None)
+    monkeypatch.setattr(worker, "claim_next_job", lambda: claims.append("claim"))
+    worker._stop_event.set()
+    try:
+        assert worker.poll_once() is None
+    finally:
+        worker._stop_event.clear()
+    assert claims == []
+
+
+def test_pool_fill_does_not_claim_after_a_stop_request(monkeypatch):
+    """The pool's own claim loop honours the shutdown predicate too."""
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("claimed work after shutdown")
+
+    monkeypatch.setattr(node_executor, "activate_queued_node_run", forbidden)
+    monkeypatch.setattr(node_executor, "claim_next_ready_executable_node", forbidden)
+    pool = NodeSlotPool(
+        worker_id="worker-stop",
+        slots=2,
+        should_stop=lambda: True,
+    )
+    try:
+        assert pool.fill() is None
+    finally:
+        pool.shutdown()

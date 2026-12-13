@@ -9,6 +9,10 @@ failed through ``transition_run`` with ``cause=stale_heartbeat``. There is no
 automatic requeue: a live node that already succeeded is not run again. Use
 Clear to pick the nodes to retry.
 
+``worker_heartbeats`` is separate from run heartbeats: one row per worker
+process, refreshed on every poll. It answers "is a worker alive while idle?"
+for the dashboard and the compose healthcheck.
+
 ``WORKER_STALE_REQUEUE`` is ignored. Old ``.env`` files that still set it keep
 loading because unknown settings are ignored.
 """
@@ -21,13 +25,15 @@ import socket
 import threading
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_session_factory, immediate_transaction
 from app.errors import InvalidTransition
 from app.models.run import Run, RunStatus
+from app.models.worker_heartbeat import WorkerHeartbeat
 from app.services.audit_log import STALE_FAILED, append_audit
 from app.services.lifecycle import as_status, transition_run, utcnow
 
@@ -37,6 +43,50 @@ logger = logging.getLogger("task_orchestrator.worker")
 def current_worker_id() -> str:
     """Identity of this worker process. Stable until the process exits."""
     return f"{socket.gethostname()}:{os.getpid()}"
+
+
+def record_worker_heartbeat(
+    worker_id: str,
+    *,
+    active_slots: int = 0,
+    max_slots: int = 4,
+    started_at: datetime | None = None,
+) -> None:
+    """Upsert this worker's row so idle workers stay visible.
+
+    ``ON CONFLICT (worker_id) DO UPDATE`` keeps concurrent workers and repeated
+    polls race-free. ``started_at`` is written only by the first insert.
+    """
+    now = datetime.now(timezone.utc)
+    statement = postgres_insert(WorkerHeartbeat).values(
+        worker_id=worker_id,
+        last_seen_at=now,
+        active_slots=max(0, int(active_slots)),
+        max_slots=max(1, int(max_slots)),
+        started_at=started_at or now,
+    )
+    statement = statement.on_conflict_do_update(
+        index_elements=[WorkerHeartbeat.worker_id],
+        set_={
+            "last_seen_at": statement.excluded.last_seen_at,
+            "active_slots": statement.excluded.active_slots,
+            "max_slots": statement.excluded.max_slots,
+        },
+    )
+    session = get_session_factory()()
+    try:
+        session.execute(statement)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+def latest_worker_heartbeat(session: Session) -> datetime | None:
+    """Newest ``last_seen_at`` across every worker, or ``None`` on an old DB."""
+    return session.scalar(select(func.max(WorkerHeartbeat.last_seen_at)))
 
 
 def record_heartbeat(run_id: int, worker_id: str | None) -> bool:
