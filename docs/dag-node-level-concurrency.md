@@ -7,6 +7,10 @@
 - **Base:** `main` @ `4389012`
 - **This PR:** documentation only. No code, schema, configuration, CI, or compose changes.
 
+> **Update 2026-12-13 (RFC-1 PR #3):** `NODE_LEVEL_CONCURRENCY` now defaults to
+> `1`; `0` remains the emergency rollback to the sequential executor. The
+> phased rollout notes below describe the original gated design.
+
 ## Summary
 
 Today a worker claims one whole run and executes its nodes sequentially. This ADR proposes
@@ -18,9 +22,10 @@ can execute several independent executable nodes at once, bounded by a per-run c
 a per-worker slot count (default 4), and a global cap (default 16). Run admission
 (`Dag.concurrency`) is unchanged.
 
-The change is gated by `NODE_LEVEL_CONCURRENCY=1`, default **off**. When off, the existing
-run-level claim and sequential executor remain the only path. When on, new runs snapshot
-`node_mode=1` and use the node executor; in-flight old runs finish on the sequential path.
+The change was introduced gated by `NODE_LEVEL_CONCURRENCY=1`, default **off**; it now defaults
+**on** (RFC-1 PR #3). With the flag at `0`, the existing run-level claim and sequential executor
+remain the only path. With it at `1`, new runs snapshot `node_mode=1` and use the node executor;
+in-flight old runs finish on the sequential path.
 
 Two requirements drive the design:
 
@@ -148,7 +153,7 @@ Adopt **node-level scheduling** behind a feature flag:
 | Connection slots | One held slot per run | One held slot per attempt |
 | Retry | Clear only | Optional per-node `max_retries`, then failure isolation |
 | Metadata DB | SQLite and PostgreSQL | PostgreSQL only (after prerequisite) |
-| Feature flag | None | `NODE_LEVEL_CONCURRENCY`, default 0 |
+| Feature flag | None | `NODE_LEVEL_CONCURRENCY`, default 1 (`0` rolls back) |
 
 ### Benefits
 
@@ -715,7 +720,7 @@ directory, and reconcile the counter, without changing the run status.
 
 | Setting | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `NODE_LEVEL_CONCURRENCY` | `0` | 0/1 | Feature flag; `1` enables node mode for new runs |
+| `NODE_LEVEL_CONCURRENCY` | `1` | 0/1 | Feature flag; `1` (default) enables node mode for new runs, `0` rolls back to sequential |
 | `NODE_MAX_PARALLEL_PER_RUN` | `4` | 1–64 | Maximum running executable nodes in one run |
 | `WORKER_NODE_SLOTS` | `4` | 1–64 | Executable execution slots in one worker process |
 | `WORKER_SHUTDOWN_GRACE_SECONDS` | `10` | 0–300 | SIGTERM/SIGINT grace for in-flight node slots before exit |
@@ -1231,10 +1236,10 @@ fields (`node_mode=false`, `retry_index=0`) but no behaviour change.
 
 ### 9.1 Feature flag
 
-- `NODE_LEVEL_CONCURRENCY=0` (default): exact current behaviour. `claim_next_job()` and
-  `execute_claimed_run()` are unchanged.
-- `NODE_LEVEL_CONCURRENCY=1`: new formal/scheduled runs get `node_mode=1`; the worker uses slot
-  claims for those runs. Runs already in flight with `node_mode=0` finish sequentially.
+- `NODE_LEVEL_CONCURRENCY=1` (default): new formal/scheduled runs get `node_mode=1`; the worker
+  uses slot claims for those runs. Runs already in flight with `node_mode=0` finish sequentially.
+- `NODE_LEVEL_CONCURRENCY=0`: emergency rollback. `claim_next_job()` and
+  `execute_claimed_run()` handle new runs unchanged; in-flight node-mode runs keep draining.
 - The flag is read when a run is queued; it is not re-read for an in-flight run. To stop new
   node-mode work, set the flag to 0 and restart workers; in-flight node-mode runs continue until
   they finish or are cancelled.
@@ -1250,8 +1255,9 @@ fields (`node_mode=false`, `retry_index=0`) but no behaviour change.
   replacement is only safe when those runs may fail and be retried with Clear.
 - Debug/try/dry stay `node_mode=0` regardless of the flag in Phase 1.
 - `NODE_LEVEL_CONCURRENCY` is a **temporary rollout flag**, not a permanent product option.
-  Remove it once node mode has been stable for a release, old runs have drained, and the
-  sequential executor is deleted. At that point node mode is the only path.
+  It defaults to `1` since RFC-1 PR #3. Remove it once node mode has been stable for a release,
+  old runs have drained, and the sequential executor is deleted. At that point node mode is the
+  only path.
 
 ### 9.2 Schema migration
 

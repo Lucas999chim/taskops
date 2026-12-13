@@ -106,7 +106,7 @@ Use placeholders in documentation and inject real values from a secret manager o
 | `WORKER_HEARTBEAT_INTERVAL_SECONDS` | worker | `5`; must stay below the stale timeout |
 | `WORKER_STALE_TIMEOUT_SECONDS` | api, worker | `60` |
 | `WORKER_SHUTDOWN_GRACE_SECONDS` | worker | `10`; SIGTERM/SIGINT grace for in-flight node slots before exit |
-| `NODE_LEVEL_CONCURRENCY` | api, worker | `0` (default, sequential executor); `1` makes new formal/scheduled runs use node mode |
+| `NODE_LEVEL_CONCURRENCY` | api, worker | `1` (default, node mode); `0` rolls new formal/scheduled runs back to the sequential executor |
 | `NODE_MAX_PARALLEL_PER_RUN` | api, worker | `4`; executable nodes of one run that may run at once |
 | `WORKER_NODE_SLOTS` | worker | `4`; executable node groups one worker process runs at once |
 | `NODE_MAX_PARALLEL_GLOBAL` | api, worker | `16`; global executable node cap across all runs and workers |
@@ -134,9 +134,9 @@ Use placeholders in documentation and inject real values from a secret manager o
 
 `NODE_LEVEL_CONCURRENCY` is a snapshot flag: it is read when a run is queued, never for an in-flight run. Turning it back to `0` therefore stops new runs from entering node mode while every existing node-mode run still drains normally.
 
-1. **Deploy with the flag off.** Keep `NODE_LEVEL_CONCURRENCY=0` for the first release. `init_db` adds the node columns and tables in place; no data migration or downtime is required.
+1. **Deploy with the default on.** The API and worker default to `NODE_LEVEL_CONCURRENCY=1`; override it to `0` only when you need the sequential path for the first release. `init_db` adds the node columns and tables in place; no data migration or downtime is required.
 2. **Verify the additive contract.** `GET /runs/{id}` must include `node_mode`, `node_max_parallel`, `running_nodes`, `ready_nodes`, and `control_nodes`; each attempt must include `node_class`, `retry_index`, `ready`, `selected_edge`, `failure_cause`, and `lease_expires_at`, and must never include `lease_owner`.
-3. **Stage with conservative caps.** Set `NODE_LEVEL_CONCURRENCY=1`, `NODE_MAX_PARALLEL_PER_RUN=2`, `WORKER_NODE_SLOTS=2`, and `NODE_MAX_PARALLEL_GLOBAL=4`, then restart the API and worker. Keep `NODE_LEASE_TTL_SECONDS` at least twice `NODE_HEARTBEAT_INTERVAL_SECONDS`.
+3. **Stage with conservative caps.** Keep `NODE_LEVEL_CONCURRENCY=1`, set `NODE_MAX_PARALLEL_PER_RUN=2`, `WORKER_NODE_SLOTS=2`, and `NODE_MAX_PARALLEL_GLOBAL=4`, then restart the API and worker. Keep `NODE_LEASE_TTL_SECONDS` at least twice `NODE_HEARTBEAT_INTERVAL_SECONDS`.
 4. **Exercise one parallel DAG.** Run a task with two empty downstream nodes. The header shows `Running 2 / 2`; both nodes finish, the run is `success`, and the runtime counter returns to zero. Cancel another run and confirm `Stopping N running nodes` followed by `cancelled`. A node with `config.timeout_seconds` must show `Timed out` and fail the run fast.
 5. **Exercise retries.** Set `max_retries` on one node (or `NODE_DEFAULT_MAX_RETRIES` as a fallback) and confirm a transient failure creates a new attempt with `retry_index=1` and a separate log. A timeout, cancel, template error, or invalid configuration must not create a retry.
 6. **Promote to production.** Raise `NODE_MAX_PARALLEL_PER_RUN` and `WORKER_NODE_SLOTS` to `4`, and `NODE_MAX_PARALLEL_GLOBAL` to `16`. Watch `running_nodes` against the global cap, claim latency, and the `no_ready_nodes` stall counter before raising them further.

@@ -391,6 +391,49 @@ def test_flag_off_keeps_runs_sequential_and_flag_on_marks_formal_only(client, mo
     get_settings.cache_clear()
 
 
+def test_default_flag_marks_formal_runs_node_mode(client, monkeypatch):
+    """With no NODE_LEVEL_CONCURRENCY set, formal runs snapshot node_mode=true."""
+    monkeypatch.delenv("NODE_LEVEL_CONCURRENCY", raising=False)
+    get_settings.cache_clear()
+    assert node_mode_enabled() is True
+
+    dag = client.post("/dags", json={"name": "default-flag-snapshot", "concurrency": 5})
+    assert dag.status_code == 201, dag.text
+    dag_id = dag.json()["id"]
+    version = client.post(
+        f"/dags/{dag_id}/versions",
+        json={
+            "definition": {
+                "nodes": [
+                    {
+                        "id": "one",
+                        "display_name": "one",
+                        "operator": "bash",
+                        "config": {"command": "true"},
+                    }
+                ],
+                "edges": [],
+            }
+        },
+    )
+    assert version.status_code == 201, version.text
+
+    session_factory = get_session_factory()
+
+    def run_node_mode(run_id: int) -> bool:
+        with session_factory() as session:
+            return bool(session.get(Run, run_id).node_mode)
+
+    formal = client.post(f"/dags/{dag_id}/trigger", json={})
+    assert formal.status_code == 201, formal.text
+    assert run_node_mode(formal.json()["id"]) is True
+
+    debug = client.post(f"/dags/{dag_id}/debug", json={})
+    assert debug.status_code == 201, debug.text
+    assert run_node_mode(debug.json()["id"]) is False
+    get_settings.cache_clear()
+
+
 def test_normal_execution_and_clear_materialize_dependencies(client):
     from app.database import get_session_factory
     from app.models.run import CLEAR_CONFIRM_TEXT

@@ -60,11 +60,11 @@ class Settings(BaseSettings):
     operator_timeout_seconds: float = 0
     # Upper clamp for any non-zero node/default/legacy deadline.
     operator_timeout_max_seconds: float = Field(default=86400, gt=0, le=86400)
-    # Node-level concurrency rollout flag. 0 keeps the sequential executor
-    # exactly as it is. 1 makes new formal/scheduled runs snapshot node_mode=1;
-    # Phase 2 only writes the schema and readiness foundation, so workers keep
-    # using the sequential path until Phase 3 lands.
-    node_level_concurrency: int = Field(default=0, ge=0, le=1)
+    # Node-level concurrency flag. 1 (the default) makes new formal and
+    # scheduled runs snapshot node_mode=1 and execute through the node
+    # executor. Set it to 0 for the legacy sequential executor as an
+    # emergency rollback; debug, try-run, and dry-run always stay sequential.
+    node_level_concurrency: int = Field(default=1, ge=0, le=1)
     node_max_parallel_per_run: int = Field(default=4, ge=1, le=64)
     worker_node_slots: int = Field(default=4, ge=1, le=64)
     node_max_parallel_global: int = Field(default=16, ge=1, le=1024)
