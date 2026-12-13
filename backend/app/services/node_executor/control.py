@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.database import get_session_factory, immediate_transaction
@@ -30,7 +30,12 @@ from app.services.graph import (
     reachable_node_ids,
 )
 from app.services.lifecycle import as_attempt_status, as_status, status_value
-from app.services.logs import append_log, attempt_log_file
+from app.services.logs import (
+    append_log,
+    attempt_error_summary,
+    attempt_log_file,
+    bounded_error_summary,
+)
 from app.services.operators.branch import run_branch
 from app.services.operators.catalog import expand_sites
 from app.services.operators.external_task_sensor import (
@@ -203,12 +208,27 @@ def _evaluate_control(attempt_id: int) -> bool:
             return False
 
         if terminal:
+            now = datetime.now(timezone.utc)
             values: dict[str, object] = {
                 "status": target,
                 "selected_edge": selected_edge,
                 "failure_cause": None if target is AttemptStatus.SUCCESS else "operator_failed",
+                "started_at": func.coalesce(
+                    Attempt.started_at, first_started_at or now
+                ),
+                "finished_at": now,
                 **extra,
             }
+            if target is AttemptStatus.SUCCESS:
+                values["error_summary"] = None
+            else:
+                values["error_summary"] = attempt_error_summary(
+                    run.dag_id,
+                    run.id,
+                    attempt.id,
+                    fallback=extra.get("failure_cause")
+                    or ("operator_failed" if failed else "cancelled"),
+                )
             if first_started_at is not None:
                 values["first_started_at"] = first_started_at
             result = session.execute(
@@ -524,7 +544,11 @@ def _prune_unreachable(session: Session, run: Run, definition: object) -> None:
                     Attempt.read_only.is_(False),
                     Attempt.status == AttemptStatus.QUEUED,
                 )
-                .values(status=AttemptStatus.CANCELLED)
+                .values(
+                    status=AttemptStatus.CANCELLED,
+                    finished_at=datetime.now(timezone.utc),
+                    error_summary=bounded_error_summary(f"cancelled: {reason}"),
+                )
             )
             if result.rowcount == 1:
                 append_log(

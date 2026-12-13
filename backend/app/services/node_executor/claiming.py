@@ -95,7 +95,10 @@ def claim_next_ready_executable_node(worker_id: str | None = None) -> int | None
                     Attempt.read_only.is_(False),
                     Attempt.status == RunStatus.QUEUED,
                 )
-                .values(status=RunStatus.CANCELLED)
+                .values(
+                    status=RunStatus.CANCELLED,
+                    finished_at=func.now(),
+                )
             )
             tx.commit()
             return None
@@ -113,12 +116,14 @@ def claim_next_ready_executable_node(worker_id: str | None = None) -> int | None
             )
             .values(
                 status=AttemptStatus.RUNNING,
-                # A wake never restarts the deadline.
+                # A wake never restarts the deadline or the wall-clock start.
                 first_started_at=func.coalesce(Attempt.first_started_at, now),
+                started_at=func.coalesce(Attempt.started_at, now),
                 lease_owner=identity,
                 lease_expires_at=now + timedelta(seconds=ttl),
                 heartbeat_at=now,
                 failure_cause=None,
+                error_summary=None,
                 cancel_requested_at=None,
             )
         )

@@ -68,7 +68,12 @@ from app.services.lifecycle import (
     status_value,
     transition_run,
 )
-from app.services.logs import append_log, attempt_log_file
+from app.services.logs import (
+    append_log,
+    attempt_error_summary,
+    attempt_log_file,
+    bounded_error_summary,
+)
 from app.services.node_runs import materialize_run_node_deps, materialize_run_nodes
 from app.services.run_files import remove_run_directory, run_dir_path
 from app.services.timeouts import effective_timeout
@@ -322,7 +327,11 @@ def _execute(run_id: int) -> str:
                         # own downstream is affected, and ``_pick`` settles each
                         # of those by its trigger rule (``all_done`` still
                         # runs). The run ends failed once nothing is left.
-                        _move(item.id, RunStatus.FAILED)
+                        _move(
+                            item.id,
+                            RunStatus.FAILED,
+                            error_summary=outcome.message or None,
+                        )
                         scan.statuses[item.node_id] = "failed"
                         logger.info("run %s failed on node %s", run_id, item.node_id)
                         if failed is None:
@@ -757,28 +766,72 @@ def _materialize(
     return result
 
 
-def _move(attempt_id: int, target: RunStatus) -> bool:
+def _move(
+    attempt_id: int,
+    target: RunStatus,
+    *,
+    error_summary: str | None = None,
+) -> bool:
     with get_session_factory()() as session:
         attempt = session.get(Attempt, attempt_id)
         if attempt is None or attempt.read_only:
             return False
+        now = datetime.now(timezone.utc)
         if status_value(attempt.status) == status_value(target):
-            if (
-                target is RunStatus.RUNNING
-                and attempt.first_started_at is None
-            ):
-                attempt.first_started_at = datetime.now(timezone.utc)
+            changed = False
+            if target is RunStatus.RUNNING:
+                if attempt.first_started_at is None:
+                    attempt.first_started_at = now
+                    changed = True
+                if attempt.started_at is None:
+                    attempt.started_at = now
+                    changed = True
+            elif target in (RunStatus.FAILED, RunStatus.CANCELLED):
+                if attempt.finished_at is None:
+                    attempt.finished_at = now
+                    changed = True
+                if attempt.error_summary is None:
+                    attempt.error_summary = _move_error_summary(
+                        session, attempt, target, error_summary
+                    )
+                    changed = True
+            if changed:
                 session.commit()
             return True
         try:
             moved = set_attempt_status(session, attempt, target)
             if target is RunStatus.RUNNING and moved.first_started_at is None:
-                moved.first_started_at = datetime.now(timezone.utc)
+                moved.first_started_at = now
+            if target in (RunStatus.FAILED, RunStatus.CANCELLED):
+                if moved.error_summary is None:
+                    moved.error_summary = _move_error_summary(
+                        session, moved, target, error_summary
+                    )
+            elif target is RunStatus.SUCCESS:
+                moved.error_summary = None
         except InvalidTransition:
             session.rollback()
             return False
         session.commit()
         return True
+
+
+def _move_error_summary(
+    session,
+    attempt: Attempt,
+    target: RunStatus,
+    reason: str | None,
+) -> str | None:
+    """Persist one failure line without making the read path open the log."""
+    fallback = reason or (
+        "operator_failed" if target is RunStatus.FAILED else "cancelled"
+    )
+    run = session.get(Run, attempt.run_id)
+    if run is None:
+        return bounded_error_summary(fallback)
+    return attempt_error_summary(
+        run.dag_id, run.id, attempt.id, fallback=fallback
+    )
 
 
 def _store_selected_nodes(attempt_id: int, selected: tuple[str, ...]) -> None:

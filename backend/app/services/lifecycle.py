@@ -95,6 +95,30 @@ def as_attempt_status(status: AttemptStatus | RunStatus | str) -> AttemptStatus:
     return AttemptStatus(status)
 
 
+_TERMINAL_ATTEMPT_STATUSES: frozenset[AttemptStatus] = frozenset(
+    {AttemptStatus.SUCCESS, AttemptStatus.FAILED, AttemptStatus.CANCELLED}
+)
+
+
+def attempt_transition_values(
+    target: RunStatus | AttemptStatus, now: datetime | None = None
+) -> dict[str, object]:
+    """Timing columns that every attempt transition writes.
+
+    A start timestamp is written once and never overwritten by a reschedule
+    wake; a terminal target stamps the finish. ``error_summary`` is written by
+    the caller that knows the failure message, not by a generic transition.
+    """
+    wanted = as_attempt_status(target)
+    values: dict[str, object] = {"status": wanted}
+    moment = utcnow() if now is None else now
+    if wanted is AttemptStatus.RUNNING:
+        values["started_at"] = func.coalesce(Attempt.started_at, moment)
+    elif wanted in _TERMINAL_ATTEMPT_STATUSES:
+        values["finished_at"] = moment
+    return values
+
+
 def transition_run(session: Session, run: Run, target: RunStatus) -> Run:
     """Move ``run`` and writable attempts that are still on its current status.
 
@@ -132,7 +156,7 @@ def transition_run(session: Session, run: Run, target: RunStatus) -> Run:
             Attempt.read_only.is_(False),
             Attempt.status.in_(tuple(attempt_statuses)),
         )
-        .values(status=AttemptStatus(target.value))
+        .values(**attempt_transition_values(target, now))
     )
     writable = session.scalar(
         select(func.count())
@@ -172,7 +196,7 @@ def set_attempt_status(
             Attempt.read_only.is_(False),
             Attempt.status == current,
         )
-        .values(status=wanted)
+        .values(**attempt_transition_values(wanted))
     )
     if result.rowcount != 1:
         raise InvalidTransition(current, target, lost_update=True)

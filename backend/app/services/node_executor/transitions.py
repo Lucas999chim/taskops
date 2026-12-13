@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from app.config import get_settings
 from app.database import get_session_factory, immediate_transaction
@@ -16,7 +16,12 @@ from app.models.run import Run, RunStatus
 from app.services.graph import node_map
 from app.services.retry_policy import node_retry_limit
 from app.services.lifecycle import as_attempt_status, as_status, utcnow
-from app.services.logs import append_log, attempt_log_file
+from app.services.logs import (
+    append_log,
+    attempt_error_summary,
+    attempt_log_file,
+    bounded_error_summary,
+)
 from app.services.xcom import XcomError, parse_xcom_log, parse_xcom_typed
 from app.services.xcom_store import store_attempt_xcom
 
@@ -46,6 +51,7 @@ def _terminal_attempt(
     path: a node that already finished execution may settle ``success`` while
     the run is cancelled, but a failed run still cannot receive a success.
     """
+    now = utcnow()
     values: dict[str, object] = {
         "status": AttemptStatus(target.value),
         "failure_cause": cause,
@@ -53,7 +59,13 @@ def _terminal_attempt(
         "lease_expires_at": None,
         "heartbeat_at": None,
         "reschedule_at": None,
+        "finished_at": now,
+        "started_at": func.coalesce(Attempt.started_at, now),
     }
+    if target in {RunStatus.FAILED, RunStatus.CANCELLED}:
+        values["error_summary"] = bounded_error_summary(cause or target.value)
+    elif target is RunStatus.SUCCESS:
+        values["error_summary"] = None
     if isinstance(selected_edge, str) and selected_edge in {"true", "false"}:
         values["selected_edge"] = selected_edge
     if isinstance(selected_nodes, list) and all(
@@ -82,6 +94,21 @@ def _terminal_attempt(
             )
         )
     with get_session_factory()() as session:
+        if target in {RunStatus.FAILED, RunStatus.CANCELLED}:
+            # The operator writes its own failure line before calling this, so
+            # the log tail is the best summary; the engine cause is the floor.
+            attempt_row = session.execute(
+                select(Attempt.run_id).where(Attempt.id == attempt_id)
+            ).first()
+            if attempt_row is not None:
+                run = session.get(Run, attempt_row.run_id)
+                if run is not None:
+                    values["error_summary"] = attempt_error_summary(
+                        run.dag_id,
+                        run.id,
+                        attempt_id,
+                        fallback=cause or target.value,
+                    )
         result = session.execute(statement.values(**values))
         if result.rowcount == 1:
             # The winning terminal transition owns exactly one decrement. A
@@ -170,6 +197,11 @@ def _fail_with_retry(attempt_id: int, identity: str, cause: str) -> str | None:
             .values(
                 status=AttemptStatus.FAILED,
                 failure_cause=cause,
+                started_at=func.coalesce(Attempt.started_at, attempt.first_started_at, now),
+                finished_at=now,
+                error_summary=attempt_error_summary(
+                    run.dag_id, run.id, attempt.id, fallback=cause
+                ),
                 lease_owner=None,
                 lease_expires_at=None,
                 heartbeat_at=None,

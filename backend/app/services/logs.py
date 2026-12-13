@@ -147,6 +147,49 @@ def log_row_details(
     return started, finished, _error_summary(tail, drop_partial=drop_partial, max_chars=max_chars)
 
 
+def bounded_error_summary(
+    summary: str | None, fallback: str | None = None, *, max_chars: int = 240
+) -> str | None:
+    """Normalize one failure summary and bound it to ``attempts.error_summary``.
+
+    The log tail wins; ``fallback`` is an engine cause used when the file has
+    no text. Whitespace is collapsed so the column always holds one line, and
+    a value longer than ``max_chars`` ends with an ellipsis.
+    """
+    chosen = summary or fallback
+    if not chosen:
+        return None
+    single = " ".join(chosen.split())
+    if not single:
+        return None
+    if len(single) <= max_chars:
+        return single
+    return single[: max_chars - 1].rstrip() + "…"
+
+
+def attempt_error_summary(
+    dag_id: int,
+    run_id: int,
+    attempt_id: int,
+    *,
+    fallback: str | None = None,
+    max_chars: int = 240,
+) -> str | None:
+    """Failure summary to store on the attempt row.
+
+    The tail of the attempt log carries the operator's own message, so it wins.
+    A missing or empty file falls back to the engine cause (for example
+    ``timeout``). The result always fits the bounded column.
+    """
+    return bounded_error_summary(
+        log_error_summary(
+            attempt_log_file(dag_id, run_id, attempt_id), max_chars=max_chars
+        ),
+        fallback,
+        max_chars=max_chars,
+    )
+
+
 def _error_summary(raw: bytes, *, drop_partial: bool, max_chars: int) -> str | None:
     lines = raw.decode("utf-8", errors="replace").splitlines()
     if drop_partial and lines:

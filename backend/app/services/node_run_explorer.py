@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 
 from app.api.pagination import PageParams
 from app.models.run import ListKind
-from app.services.logs import attempt_log_file, log_row_details
+from app.services.logs import attempt_log_file, log_row_details, log_timestamp
 from app.services.rbac import Actor, sees_all_runs
 
 MAX_PAGE_LIMIT = 200
@@ -99,11 +99,15 @@ SELECT a.id AS attempt_id,
        a.status,
        a.created_at,
        a.reschedule_at,
-       a.sensor_state
+       a.sensor_state,
+       t.started_at,
+       t.finished_at,
+       t.error_summary
 FROM current_attempt a
 JOIN runs r ON r.id = a.run_id
 JOIN dags d ON d.id = r.dag_id
 JOIN dag_versions v ON v.id = r.dag_version_id
+JOIN attempts t ON t.id = a.id
 LEFT JOIN LATERAL (
   SELECT n ->> 'display_name' AS label, n ->> 'operator' AS operator
   FROM jsonb_array_elements(v.definition::jsonb -> 'nodes') AS n
@@ -283,8 +287,24 @@ def _payload(row) -> dict:
     path = attempt_log_file(
         int(row["dag_id"]), int(row["run_id"]), int(row["attempt_id"])
     )
-    started_at, finished_at, error_summary = log_row_details(path)
     status = str(row["status"])
+    terminal = status in {"success", "failed", "cancelled"}
+    started_at = log_timestamp(row["started_at"]) if row["started_at"] else None
+    finished_at = log_timestamp(row["finished_at"]) if row["finished_at"] else None
+    error_summary = row["error_summary"]
+    # The database row is authoritative; the log is only a fallback for rows
+    # written before the summary columns existed and for a value not yet set.
+    needs_log = (
+        started_at is None
+        or (terminal and finished_at is None)
+        or (status in {"failed", "cancelled"} and error_summary is None)
+    )
+    if needs_log:
+        log_started, log_finished, log_error = log_row_details(path)
+        started_at = started_at or log_started
+        finished_at = finished_at or log_finished
+        if error_summary is None:
+            error_summary = log_error
     if started_at is None and status != "queued":
         started_at = _iso(row["created_at"])
     if status not in {"success", "failed", "cancelled"}:

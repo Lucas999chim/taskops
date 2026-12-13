@@ -135,6 +135,9 @@ def test_start_control_node_is_inline_and_spawns_no_child(client, node_mode, mon
     assert row.lease_owner is None
     assert row.lease_expires_at is None
     assert row.cancel_requested_at is None
+    assert row.started_at is not None
+    assert row.finished_at is not None
+    assert row.error_summary is None
 
 
 def test_control_node_timeout_is_refused_at_publish(client, node_mode):
@@ -369,6 +372,11 @@ def test_no_deadline_does_not_cut_a_short_node(client, node_mode):
     body = client.get(f"/runs/{run_id}").json()
     assert body["status"] == "success", body
     assert elapsed >= 1.1
+    attempt = _db_attempt(_attempt(client, run_id, "wait")["id"])
+    assert attempt.started_at is not None
+    assert attempt.finished_at is not None
+    assert attempt.finished_at >= attempt.started_at
+    assert attempt.error_summary is None
 
 
 def test_opt_in_timeout_kills_the_group_and_fails_the_run(client, node_mode, tmp_path):
@@ -403,6 +411,9 @@ def test_opt_in_timeout_kills_the_group_and_fails_the_run(client, node_mode, tmp
     attempt = _db_attempt(_attempt(client, run_id, "slow")["id"])
     assert as_status(attempt.status) is RunStatus.FAILED
     assert attempt.failure_cause == "timeout"
+    assert attempt.started_at is not None
+    assert attempt.finished_at is not None
+    assert attempt.error_summary is not None
     assert _wait_until(lambda: _gone(pid), timeout=5)
 
 

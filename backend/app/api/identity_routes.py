@@ -1,4 +1,10 @@
-"""Role mappings and the login allow-list."""
+"""Role mappings and the login allow-list.
+
+Writes commit before they return. The ``get_db`` dependency commits in its
+teardown, which FastAPI runs after the response has been sent, so a client
+that reads immediately after a 201/204 can otherwise observe the pre-write
+state.
+"""
 
 from __future__ import annotations
 
@@ -50,7 +56,9 @@ def create_role_mapping(
         session.flush()
     except IntegrityError:
         raise HTTPException(status_code=409, detail="ldap group already mapped") from None
-    return _mapping_payload(row)
+    payload = _mapping_payload(row)
+    session.commit()
+    return payload
 
 
 @router.delete("/role-mappings/{mapping_id}", status_code=204)
@@ -65,6 +73,7 @@ def delete_role_mapping(
         raise HTTPException(status_code=404, detail="role mapping not found")
     session.delete(row)
     session.flush()
+    session.commit()
 
 
 @router.get("/login-whitelist")
@@ -87,7 +96,9 @@ def create_login_whitelist_entry(
         session.flush()
     except IntegrityError:
         raise HTTPException(status_code=409, detail="username already whitelisted") from None
-    return _whitelist_payload(row)
+    payload = _whitelist_payload(row)
+    session.commit()
+    return payload
 
 
 @router.delete("/login-whitelist/{entry_id}", status_code=204)
@@ -102,3 +113,4 @@ def delete_login_whitelist_entry(
         raise HTTPException(status_code=404, detail="whitelist entry not found")
     session.delete(row)
     session.flush()
+    session.commit()

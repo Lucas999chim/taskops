@@ -230,6 +230,7 @@ def _migrate_schema(connection: Connection) -> None:
     _ensure_builtin_example_columns(connection)
     _ensure_node_level_concurrency(connection)
     _ensure_attempt_reschedule(connection)
+    _ensure_attempt_summary_columns(connection)
     _ensure_run_node_dep_trigger_rule(connection)
     _ensure_hot_table_indexes(connection)
 
@@ -261,6 +262,29 @@ def _ensure_attempt_reschedule(connection: Connection) -> None:
             "ON attempts (status, reschedule_at)"
         )
     )
+
+
+def _ensure_attempt_summary_columns(connection: Connection) -> None:
+    """Add persisted attempt timing and failure-summary columns.
+
+    Every column is nullable and has no default, so adding it to an existing
+    table is an additive metadata change with no table rewrite. Rows that
+    predate the columns keep ``NULL`` and the read paths fall back to the
+    attempt log file.
+    """
+    attempts = _table_columns(connection, "attempts")
+    if attempts is None:
+        return
+    additions = (
+        ("started_at", "TIMESTAMPTZ"),
+        ("finished_at", "TIMESTAMPTZ"),
+        ("error_summary", "VARCHAR(256)"),
+    )
+    for column, sql_type in additions:
+        if column not in attempts:
+            connection.execute(
+                text(f"ALTER TABLE attempts ADD COLUMN {column} {sql_type}")
+            )
 
 
 def _ensure_hot_table_indexes(connection: Connection) -> None:
