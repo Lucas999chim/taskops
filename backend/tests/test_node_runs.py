@@ -20,6 +20,8 @@ from app.models.dag_version import DagVersion
 from app.models.run import CLEAR_CONFIRM_TEXT, Run, RunStatus
 from app.services.ldap_auth import set_directory
 from app.services.logs import attempt_log_file
+from app.services.node_run_explorer import NodeRunFilters, _count_sql, _list_sql
+from app.services.rbac import Actor
 
 
 class FakeDirectory:
@@ -277,6 +279,54 @@ def test_node_runs_error_summary_and_terminal_timestamps(client):
     assert rows["load"]["error_summary"] is None
     assert rows["transform"]["error_summary"] is None
     assert rows["transform"]["finished_at"] is None
+    # A historical attempt whose node left the snapshot still falls back to
+    # its node id and has no operator metadata.
+    assert rows["cleanup"]["node_label"] == "cleanup"
+    assert rows["cleanup"]["operator"] is None
+
+
+def test_node_run_query_pushes_filters_before_the_window():
+    """AC1: runs and attempts are narrowed before row_number() runs."""
+    actor = Actor(username="perf-admin", role="admin", auth_source="local")
+    filters = NodeRunFilters(
+        kind="formal",
+        dag_id=7,
+        started_from=datetime(2026, 1, 1, 0, 0, 0),
+        started_to=datetime(2026, 2, 1, 0, 0, 0),
+    )
+    statement, params, with_meta = _list_sql(filters, actor, None, limit=50, offset=100)
+
+    assert with_meta is False
+    assert "jsonb_array_elements" not in statement
+    assert "JOIN candidate_run cr ON cr.id = a.run_id" in statement
+    assert statement.index("candidate_run") < statement.index("row_number()")
+    assert "r.dag_id = :dag_id" in statement
+    assert "a.created_at >= :started_from" in statement
+    assert "a.created_at <= :started_to" in statement
+    assert "LIMIT :limit OFFSET :offset" in statement
+    assert params["dag_id"] == 7
+
+    count_statement, _ = _count_sql(filters, actor, None)
+    assert "jsonb_array_elements" not in count_statement
+    assert "dag_versions" not in count_statement
+    assert "FROM current_attempt a" in count_statement
+
+    # JSON expansion only appears when the filter itself needs a node label or
+    # operator, and then it is applied before pagination and count.
+    node_statement, _, with_meta = _list_sql(
+        NodeRunFilters(kind="formal", node="extract"), actor, None, limit=50, offset=0
+    )
+    assert with_meta is True
+    assert "jsonb_array_elements" in node_statement
+    node_count, _ = _count_sql(
+        NodeRunFilters(kind="formal", operator="bash"), actor, None
+    )
+    assert "jsonb_array_elements" in node_count
+
+    empty_scope, _, _ = _list_sql(
+        NodeRunFilters(kind="formal"), actor, set(), limit=50, offset=0
+    )
+    assert "1 = 0" in empty_scope
 
 
 def test_node_runs_structured_filters_and_paging(client):

@@ -156,16 +156,22 @@ def _queue_delay_ms(run: Run) -> int | None:
 
 
 def _published_ids(session: Session, dag_ids: set[int]) -> set[int]:
+    """Task ids with at least one published, non-empty graph version.
+
+    Only the two columns needed for the decision are read, so the dashboard
+    never hydrates a whole ``DagVersion`` ORM object (and its large JSON
+    snapshot) for every published version of every visible task.
+    """
     if not dag_ids:
         return set()
-    rows = session.scalars(
-        select(DagVersion).where(
+    rows = session.execute(
+        select(DagVersion.dag_id, DagVersion.definition).where(
             DagVersion.dag_id.in_(dag_ids),
             DagVersion.published.is_(True),
             DagVersion.archived.is_(False),
         )
     ).all()
-    return {row.dag_id for row in rows if not is_empty_graph(row.definition)}
+    return {int(dag_id) for dag_id, definition in rows if not is_empty_graph(definition)}
 
 
 def _status_counts(session: Session, dag_ids: set[int], window: Window) -> dict:
