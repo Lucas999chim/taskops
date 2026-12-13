@@ -422,3 +422,92 @@ def test_legacy_run_with_an_expired_heartbeat_is_still_stale(client):
 
     payload = client.get("/dashboard/summary?range=24h").json()
     assert payload["system_health"]["stale_runs"] == 1
+
+
+def test_node_mode_run_with_a_long_live_lease_is_not_stale(client):
+    """A running node refreshes its lease, so an old progress clock is fine."""
+    dag_id = _dag(client, "node-long-live")
+    now = datetime.now(timezone.utc)
+    stale_progress = now - timedelta(
+        seconds=get_settings().node_run_stall_seconds + 60
+    )
+    run_id = _seed_run(
+        dag_id,
+        status=RunStatus.RUNNING,
+        created_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        started_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        heartbeat_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        node_mode=True,
+        last_progress_at=stale_progress,
+    )
+    _seed_attempt(
+        run_id,
+        status=AttemptStatus.RUNNING,
+        lease_owner="worker-live",
+        lease_expires_at=now + timedelta(seconds=30),
+        created_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+    )
+
+    payload = client.get("/dashboard/summary?range=24h").json()
+    assert payload["system_health"]["stale_runs"] == 0
+
+
+def test_node_mode_run_waiting_for_a_reschedule_is_not_stale(client):
+    """A parked attempt is deliberately waiting, so it is never stalled."""
+    dag_id = _dag(client, "node-rescheduled")
+    now = datetime.now(timezone.utc)
+    stale_progress = now - timedelta(
+        seconds=get_settings().node_run_stall_seconds + 60
+    )
+    run_id = _seed_run(
+        dag_id,
+        status=RunStatus.RUNNING,
+        created_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        started_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        heartbeat_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        node_mode=True,
+        last_progress_at=stale_progress,
+    )
+    _seed_attempt(
+        run_id,
+        status=AttemptStatus.RESCHEDULED,
+        lease_owner=None,
+        lease_expires_at=None,
+        created_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+    )
+
+    payload = client.get("/dashboard/summary?range=24h").json()
+    assert payload["system_health"]["stale_runs"] == 0
+
+
+def test_node_mode_stall_clock_falls_back_to_the_start(client):
+    """Without a progress mark, the run start clock decides the stall."""
+    dag_id = _dag(client, "node-no-progress")
+    now = _now()
+    recent = now - timedelta(seconds=5)
+    _seed_run(
+        dag_id,
+        status=RunStatus.RUNNING,
+        created_at=now - timedelta(days=1),
+        started_at=recent,
+        heartbeat_at=now - timedelta(minutes=10),
+        node_mode=True,
+    )
+
+    payload = client.get("/dashboard/summary?range=24h").json()
+    assert payload["system_health"]["stale_runs"] == 0
+
+    stalled = now - timedelta(
+        seconds=get_settings().node_run_stall_seconds + 60
+    )
+    _seed_run(
+        dag_id,
+        status=RunStatus.RUNNING,
+        created_at=stalled - timedelta(minutes=1),
+        started_at=stalled,
+        heartbeat_at=now - timedelta(minutes=10),
+        node_mode=True,
+    )
+
+    payload = client.get("/dashboard/summary?range=24h").json()
+    assert payload["system_health"]["stale_runs"] == 1

@@ -467,7 +467,9 @@ def _stale_runs(
     Sequential runs move ``runs.heartbeat_at`` during execution, so the run
     heartbeat is the proof of life. Node-mode runs refresh attempt leases
     instead: their run heartbeat is legitimately old while a long node runs, so
-    only an expired executable lease or a stalled progress clock counts.
+    only an expired executable lease or a fully stalled run counts. The stall
+    branch mirrors ``finalizer._stalled()``: a live lease or a parked
+    ``RESCHEDULED`` attempt proves someone is still driving the run.
     """
     if not dag_ids:
         return 0
@@ -488,6 +490,8 @@ def _stale_runs(
             ),
         )
     )
+    # (a) A claim that never renewed its lease. A missing expiry cannot be
+    # proven live, so a claimed attempt without one counts as expired.
     expired_lease = (
         select(Attempt.id)
         .where(
@@ -495,10 +499,45 @@ def _stale_runs(
             Attempt.read_only.is_(False),
             Attempt.status == AttemptStatus.RUNNING,
             Attempt.lease_owner.is_not(None),
-            Attempt.lease_expires_at.is_not(None),
-            Attempt.lease_expires_at < now,
+            or_(
+                Attempt.lease_expires_at.is_(None),
+                Attempt.lease_expires_at < now,
+            ),
         )
         .exists()
+    )
+    # (b) Nobody holds a renewed lease and no node is parked for a future wake.
+    live_lease = (
+        select(Attempt.id)
+        .where(
+            Attempt.run_id == Run.id,
+            Attempt.read_only.is_(False),
+            Attempt.status == AttemptStatus.RUNNING,
+            Attempt.lease_expires_at.is_not(None),
+            Attempt.lease_expires_at >= now,
+        )
+        .exists()
+    )
+    waiting_reschedule = (
+        select(Attempt.id)
+        .where(
+            Attempt.run_id == Run.id,
+            Attempt.read_only.is_(False),
+            Attempt.status == AttemptStatus.RESCHEDULED,
+        )
+        .exists()
+    )
+    stall_cutoff = timedelta(seconds=node_stall_after)
+    stalled_progress = or_(
+        and_(
+            Run.last_progress_at.is_not(None),
+            Run.last_progress_at < now - stall_cutoff,
+        ),
+        and_(
+            Run.last_progress_at.is_(None),
+            func.coalesce(Run.started_at, Run.created_at)
+            < now_naive - stall_cutoff,
+        ),
     )
     node_mode = session.scalar(
         select(func.count(Run.id)).where(
@@ -506,11 +545,7 @@ def _stale_runs(
             Run.node_mode.is_(True),
             or_(
                 expired_lease,
-                and_(
-                    Run.last_progress_at.is_not(None),
-                    Run.last_progress_at
-                    < now - timedelta(seconds=node_stall_after),
-                ),
+                and_(~live_lease, ~waiting_reschedule, stalled_progress),
             ),
         )
     )
