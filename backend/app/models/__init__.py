@@ -3,6 +3,7 @@
 from app.models.attempt import LOG_PATH_TEMPLATE, Attempt, AttemptReadOnlyError
 from app.models.attempt_xcom import AttemptXcom
 from app.models.audit import Audit, AuditAppendOnlyError
+from app.models.audit_purge_guard import AUDIT_PURGE_GUARD_ID, AuditPurgeGuard
 from app.models.auth_session import AuthSession
 from app.models.access import (
     FolderAcl,
@@ -56,11 +57,13 @@ __all__ = [
     "CLEAR_CONFIRM_TEXT",
     "CLEAR_CASCADE_DEFAULT",
     "CLEAR_BLOCKED_STATUSES",
+    "AUDIT_PURGE_GUARD_ID",
     "Attempt",
     "AttemptReadOnlyError",
     "AttemptXcom",
     "Audit",
     "AuditAppendOnlyError",
+    "AuditPurgeGuard",
     "Base",
     "ConnectionSlot",
     "Dag",

@@ -84,6 +84,16 @@ host     orchestrator   orchestrator    10.0.0.0/24      scram-sha-256
 
 The database owner can create the schema and run the idempotent `init_db` migrations at API startup. Replication uses the separate `replicator` role described in Section B; the application role does not need replication privileges.
 
+Schema changes are Alembic revisions under `backend/alembic/versions/`. `init_db` runs `alembic upgrade head` at startup; a pre-Alembic database is adopted in place (missing tables and columns are added, then the baseline is stamped) without deleting rows. To inspect a database manually from `backend/`:
+
+```bash
+DATABASE_URL=... alembic upgrade head
+DATABASE_URL=... alembic current
+DATABASE_URL=... alembic check
+```
+
+`alembic check` fails when `Base.metadata` and the latest revision disagree; the backend test suite runs the same check against a real PostgreSQL schema.
+
 ### Required environment variables
 
 Use placeholders in documentation and inject real values from a secret manager or the host environment. Never commit a password, token, or private key.

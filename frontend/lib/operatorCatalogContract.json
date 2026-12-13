@@ -1,0 +1,1124 @@
+{
+  "enums": {
+    "body_sources": [
+      "text",
+      "file"
+    ],
+    "branch_ops": [
+      "==",
+      "!=",
+      ">",
+      ">=",
+      "<",
+      "<="
+    ],
+    "csv_encodings": [
+      "utf-8-sig",
+      "utf-8"
+    ],
+    "export_formats": [
+      "csv",
+      "xlsx"
+    ],
+    "external_match_modes": [
+      "aligned_schedule",
+      "latest_within_window",
+      "exact_run_id"
+    ],
+    "external_sensor_states": [
+      "queued",
+      "running",
+      "rescheduled",
+      "success",
+      "failed",
+      "cancelled"
+    ],
+    "http_methods": [
+      "GET",
+      "POST",
+      "PUT",
+      "PATCH",
+      "DELETE"
+    ],
+    "python_modes": [
+      "inline",
+      "file"
+    ],
+    "right_kinds": [
+      "number",
+      "string",
+      "bool"
+    ],
+    "sftp_directions": [
+      "put",
+      "get"
+    ],
+    "sql_branch_modes": [
+      "boolean",
+      "node_id"
+    ],
+    "sql_check_modes": [
+      "truthy",
+      "row_exists"
+    ],
+    "sql_fetch_modes": [
+      "none",
+      "scalar",
+      "first_row"
+    ],
+    "sql_sensor_conditions": [
+      "truthy",
+      "row_exists"
+    ],
+    "wait_modes": [
+      "duration",
+      "relative_schedule",
+      "target_time"
+    ]
+  },
+  "operators": [
+    {
+      "category": "Database",
+      "description": "Run SQL against a data source.",
+      "id": "sql_execute",
+      "kind": "standard",
+      "label": "SQL Execute",
+      "params": [
+        {
+          "connection_kind": "data_source",
+          "default": "",
+          "description": "",
+          "label": "Data source",
+          "name": "data_source",
+          "options": [],
+          "required": true,
+          "templateable": false,
+          "type": "connection"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "SQL",
+          "name": "sql",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "text"
+        },
+        {
+          "connection_kind": null,
+          "default": "none",
+          "description": "",
+          "label": "Fetch mode",
+          "name": "fetch_mode",
+          "options": [
+            "none",
+            "scalar",
+            "first_row"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        },
+        {
+          "connection_kind": null,
+          "default": false,
+          "description": "",
+          "label": "Allow multiple statements",
+          "name": "allow_multi_statement",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "boolean"
+        },
+        {
+          "connection_kind": null,
+          "default": false,
+          "description": "",
+          "label": "Autocommit",
+          "name": "autocommit",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "category": "Database",
+      "description": "Run a read-only query and fail unless it passes.",
+      "id": "sql_check",
+      "kind": "standard",
+      "label": "SQL Check",
+      "params": [
+        {
+          "connection_kind": "data_source",
+          "default": "",
+          "description": "",
+          "label": "Data source",
+          "name": "data_source",
+          "options": [],
+          "required": true,
+          "templateable": false,
+          "type": "connection"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "SQL",
+          "name": "sql",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "text"
+        },
+        {
+          "connection_kind": null,
+          "default": "truthy",
+          "description": "",
+          "label": "Check mode",
+          "name": "check_mode",
+          "options": [
+            "truthy",
+            "row_exists"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        }
+      ]
+    },
+    {
+      "category": "Database",
+      "description": "Pick a branch from a read-only SQL query.",
+      "id": "sql_branch",
+      "kind": "branch",
+      "label": "SQL Branch",
+      "params": [
+        {
+          "connection_kind": "data_source",
+          "default": "",
+          "description": "",
+          "label": "Data source",
+          "name": "data_source",
+          "options": [],
+          "required": true,
+          "templateable": false,
+          "type": "connection"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "SQL",
+          "name": "sql",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "text"
+        },
+        {
+          "connection_kind": null,
+          "default": "boolean",
+          "description": "",
+          "label": "Mode",
+          "name": "mode",
+          "options": [
+            "boolean",
+            "node_id"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        }
+      ]
+    },
+    {
+      "category": "Remote",
+      "description": "Run a command on a host over SSH.",
+      "id": "ssh",
+      "kind": "standard",
+      "label": "SSH Command",
+      "params": [
+        {
+          "connection_kind": "host",
+          "default": "",
+          "description": "",
+          "label": "Host",
+          "name": "host",
+          "options": [],
+          "required": true,
+          "templateable": false,
+          "type": "connection"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Command",
+          "name": "command",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "category": "Command",
+      "description": "Run a shell command on the worker.",
+      "id": "bash",
+      "kind": "standard",
+      "label": "Bash",
+      "params": [
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Command",
+          "name": "command",
+          "options": [],
+          "required": true,
+          "templateable": true,
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "category": "Control",
+      "description": "Wait for a duration, after the schedule time, or until a specific time.",
+      "id": "timedelta",
+      "kind": "standard",
+      "label": "Wait",
+      "params": [
+        {
+          "connection_kind": null,
+          "default": 1,
+          "description": "",
+          "label": "Seconds",
+          "name": "seconds",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "number"
+        },
+        {
+          "connection_kind": null,
+          "default": null,
+          "description": "",
+          "label": "Mode",
+          "name": "mode",
+          "options": [
+            "duration",
+            "relative_schedule",
+            "target_time"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        },
+        {
+          "connection_kind": null,
+          "default": null,
+          "description": "",
+          "label": "Offset seconds",
+          "name": "offset_seconds",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "number"
+        },
+        {
+          "connection_kind": null,
+          "default": null,
+          "description": "",
+          "label": "Target time",
+          "name": "target_time",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": null,
+          "description": "",
+          "label": "Timezone",
+          "name": "timezone",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "category": "Code",
+      "description": "Run inline or mounted Python.",
+      "id": "python",
+      "kind": "standard",
+      "label": "Python",
+      "params": [
+        {
+          "connection_kind": null,
+          "default": "inline",
+          "description": "",
+          "label": "Mode",
+          "name": "mode",
+          "options": [
+            "inline",
+            "file"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Code",
+          "name": "code",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "text"
+        },
+        {
+          "connection_kind": null,
+          "default": null,
+          "description": "",
+          "label": "Script",
+          "name": "script",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": null,
+          "description": "",
+          "label": "Keep working directory",
+          "name": "keep_working_directory",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "category": "Code",
+      "description": "Run Python and select downstream nodes.",
+      "id": "python_branch",
+      "kind": "branch",
+      "label": "Python Branch",
+      "params": [
+        {
+          "connection_kind": null,
+          "default": "inline",
+          "description": "",
+          "label": "Mode",
+          "name": "mode",
+          "options": [
+            "inline",
+            "file"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Code",
+          "name": "code",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "text"
+        },
+        {
+          "connection_kind": null,
+          "default": null,
+          "description": "",
+          "label": "Script",
+          "name": "script",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": null,
+          "description": "",
+          "label": "Keep working directory",
+          "name": "keep_working_directory",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "category": "Code",
+      "description": "Run a Python snippet once per wake until it returns true.",
+      "id": "python_sensor",
+      "kind": "sensor",
+      "label": "Python Sensor",
+      "params": [
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Code",
+          "name": "code",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "text"
+        },
+        {
+          "connection_kind": null,
+          "default": 30,
+          "description": "",
+          "label": "Poke interval seconds",
+          "name": "poke_interval_seconds",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "number"
+        },
+        {
+          "connection_kind": null,
+          "default": false,
+          "description": "",
+          "label": "Soft fail",
+          "name": "soft_fail",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "category": "Control",
+      "description": "Compare two values and pick true or false.",
+      "id": "branch",
+      "kind": "branch",
+      "label": "Branch",
+      "params": [
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Left node",
+          "name": "left_node",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Left field",
+          "name": "left_field",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "==",
+          "description": "",
+          "label": "Operator",
+          "name": "op",
+          "options": [
+            "==",
+            "!=",
+            ">",
+            ">=",
+            "<",
+            "<="
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Right",
+          "name": "right",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "string",
+          "description": "",
+          "label": "Right kind",
+          "name": "right_kind",
+          "options": [
+            "number",
+            "string",
+            "bool"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        }
+      ]
+    },
+    {
+      "category": "Control",
+      "description": "Succeed immediately as a join or anchor.",
+      "id": "empty",
+      "kind": "standard",
+      "label": "Empty",
+      "params": []
+    },
+    {
+      "category": "Database",
+      "description": "Export SQL results to a spreadsheet file.",
+      "id": "sql_export",
+      "kind": "standard",
+      "label": "SQL Export",
+      "params": [
+        {
+          "connection_kind": "data_source",
+          "default": "",
+          "description": "",
+          "label": "Data source",
+          "name": "data_source",
+          "options": [],
+          "required": true,
+          "templateable": false,
+          "type": "connection"
+        },
+        {
+          "connection_kind": null,
+          "default": "csv",
+          "description": "",
+          "label": "Format",
+          "name": "format",
+          "options": [
+            "csv",
+            "xlsx"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "SQL",
+          "name": "sql",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "text"
+        },
+        {
+          "connection_kind": null,
+          "default": "utf-8-sig",
+          "description": "",
+          "label": "Encoding",
+          "name": "encoding",
+          "options": [
+            "utf-8-sig",
+            "utf-8"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        },
+        {
+          "connection_kind": null,
+          "default": null,
+          "description": "",
+          "label": "Filename prefix",
+          "name": "filename_prefix",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "category": "Network",
+      "description": "Call an HTTP connection.",
+      "id": "http",
+      "kind": "standard",
+      "label": "HTTP Request",
+      "params": [
+        {
+          "connection_kind": "http_connection",
+          "default": "",
+          "description": "",
+          "label": "HTTP connection",
+          "name": "http_connection",
+          "options": [],
+          "required": true,
+          "templateable": false,
+          "type": "connection"
+        },
+        {
+          "connection_kind": null,
+          "default": "GET",
+          "description": "",
+          "label": "Method",
+          "name": "method",
+          "options": [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Path",
+          "name": "path",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "text",
+          "description": "",
+          "label": "Body source",
+          "name": "body_source",
+          "options": [
+            "text",
+            "file"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Body",
+          "name": "body",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "text"
+        },
+        {
+          "connection_kind": null,
+          "default": null,
+          "description": "",
+          "label": "Body file",
+          "name": "body_file",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "2xx",
+          "description": "",
+          "label": "Expected status",
+          "name": "expected_status",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "category": "Network",
+      "description": "Transfer files over SFTP.",
+      "id": "sftp",
+      "kind": "standard",
+      "label": "SFTP Transfer",
+      "params": [
+        {
+          "connection_kind": "host",
+          "default": "",
+          "description": "",
+          "label": "Host",
+          "name": "host",
+          "options": [],
+          "required": true,
+          "templateable": false,
+          "type": "connection"
+        },
+        {
+          "connection_kind": null,
+          "default": "put",
+          "description": "",
+          "label": "Direction",
+          "name": "direction",
+          "options": [
+            "put",
+            "get"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Local path",
+          "name": "local_path",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Remote path",
+          "name": "remote_path",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "category": "Network",
+      "description": "Wait for a remote file to match.",
+      "id": "sftp_sensor",
+      "kind": "sensor",
+      "label": "SFTP Sensor",
+      "params": [
+        {
+          "connection_kind": "host",
+          "default": "",
+          "description": "",
+          "label": "Host",
+          "name": "host",
+          "options": [],
+          "required": true,
+          "templateable": false,
+          "type": "connection"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Remote path",
+          "name": "remote_path",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Match pattern",
+          "name": "match_pattern",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "category": "Database",
+      "description": "Poll a read-only query until it passes.",
+      "id": "sql_sensor",
+      "kind": "sensor",
+      "label": "SQL Sensor",
+      "params": [
+        {
+          "connection_kind": "data_source",
+          "default": "",
+          "description": "",
+          "label": "Data source",
+          "name": "data_source",
+          "options": [],
+          "required": true,
+          "templateable": false,
+          "type": "connection"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "SQL",
+          "name": "sql",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "text"
+        },
+        {
+          "connection_kind": null,
+          "default": 30,
+          "description": "",
+          "label": "Poke interval seconds",
+          "name": "poke_interval_seconds",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "number"
+        },
+        {
+          "connection_kind": null,
+          "default": "truthy",
+          "description": "",
+          "label": "Success condition",
+          "name": "success_condition",
+          "options": [
+            "truthy",
+            "row_exists"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        },
+        {
+          "connection_kind": null,
+          "default": false,
+          "description": "",
+          "label": "Fail on empty",
+          "name": "fail_on_empty",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "boolean"
+        },
+        {
+          "connection_kind": null,
+          "default": false,
+          "description": "",
+          "label": "Soft fail",
+          "name": "soft_fail",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "category": "Control",
+      "description": "Wait for another task's run or node to reach a state.",
+      "id": "external_task_sensor",
+      "kind": "sensor",
+      "label": "External Task Sensor",
+      "params": [
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "External task",
+          "name": "external_dag_id",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "External node",
+          "name": "external_node_id",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "aligned_schedule",
+          "description": "",
+          "label": "Match mode",
+          "name": "match_mode",
+          "options": [
+            "aligned_schedule",
+            "latest_within_window",
+            "exact_run_id"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        },
+        {
+          "connection_kind": null,
+          "default": 0,
+          "description": "",
+          "label": "Offset seconds",
+          "name": "offset_seconds",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "number"
+        },
+        {
+          "connection_kind": null,
+          "default": 300,
+          "description": "",
+          "label": "Tolerance seconds",
+          "name": "tolerance_seconds",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "number"
+        },
+        {
+          "connection_kind": null,
+          "default": 86400,
+          "description": "",
+          "label": "Window seconds",
+          "name": "window_seconds",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "number"
+        },
+        {
+          "connection_kind": null,
+          "default": 30,
+          "description": "",
+          "label": "Poke interval seconds",
+          "name": "poke_interval_seconds",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "number"
+        },
+        {
+          "connection_kind": null,
+          "default": false,
+          "description": "",
+          "label": "Soft fail",
+          "name": "soft_fail",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "category": "Messaging",
+      "description": "Send an email through SMTP.",
+      "id": "send_email",
+      "kind": "standard",
+      "label": "Send Email",
+      "params": [
+        {
+          "connection_kind": "smtp_connection",
+          "default": "",
+          "description": "",
+          "label": "SMTP connection",
+          "name": "smtp_connection",
+          "options": [],
+          "required": true,
+          "templateable": false,
+          "type": "connection"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "To",
+          "name": "to",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Cc",
+          "name": "cc",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Bcc",
+          "name": "bcc",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Subject",
+          "name": "subject",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Body HTML",
+          "name": "body_html",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "text"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Attachments",
+          "name": "attachments",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        }
+      ]
+    }
+  ],
+  "version": 1
+}

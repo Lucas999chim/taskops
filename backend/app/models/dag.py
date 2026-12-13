@@ -22,9 +22,11 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -40,6 +42,15 @@ class Dag(Base, TimestampMixin):
     __tablename__ = "dags"
     __table_args__ = (
         CheckConstraint("concurrency >= 1", name="ck_dags_concurrency_min"),
+        # One row per non-null example key. Declared on the model so Alembic
+        # and ``create_all`` create the same partial unique index that
+        # ``_ensure_builtin_example_columns`` installs on legacy databases.
+        Index(
+            "ux_dags_example_key",
+            "example_key",
+            unique=True,
+            postgresql_where=text("example_key IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -102,5 +113,6 @@ class Dag(Base, TimestampMixin):
     )
     # Stable seed key ("01-hello-parameters", ...). A renamed example keeps the
     # key, so a restart never creates a duplicate of a task the user edited.
-    # A partial unique index in ``init_db`` enforces one row per non-null key.
+    # The partial unique index below (also installed by ``init_db`` on legacy
+    # databases) enforces one row per non-null key.
     example_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
