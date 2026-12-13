@@ -33,29 +33,58 @@ export const BRANCH_OPS = ["==", "!=", ">", ">=", "<", "<="] as const;
 
 export type BranchOp = (typeof BRANCH_OPS)[number];
 
-export type RightKind = "number" | "string" | "bool";
+export const RIGHT_KINDS = ["number", "string", "bool"] as const;
+export type RightKind = (typeof RIGHT_KINDS)[number];
 
-export type ExportFormat = "csv" | "xlsx";
-export type CsvEncoding = "utf-8-sig" | "utf-8";
-export type BodySource = "text" | "file";
-export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-export type SftpDirection = "put" | "get";
-export type PythonMode = "inline" | "file";
-export type SqlBranchMode = "boolean" | "node_id";
-export type SqlCheckMode = "truthy" | "row_exists";
-export type SqlFetchMode = "none" | "scalar" | "first_row";
-export type SqlSensorCondition = "truthy" | "row_exists";
-export type ExternalMatchMode =
-  | "aligned_schedule"
-  | "latest_within_window"
-  | "exact_run_id";
-export type ExternalSensorState =
-  | "queued"
-  | "running"
-  | "rescheduled"
-  | "success"
-  | "failed"
-  | "cancelled";
+export const EXPORT_FORMATS = ["csv", "xlsx"] as const;
+export type ExportFormat = (typeof EXPORT_FORMATS)[number];
+
+export const CSV_ENCODINGS = ["utf-8-sig", "utf-8"] as const;
+export type CsvEncoding = (typeof CSV_ENCODINGS)[number];
+
+export const BODY_SOURCES = ["text", "file"] as const;
+export type BodySource = (typeof BODY_SOURCES)[number];
+
+export const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
+export type HttpMethod = (typeof HTTP_METHODS)[number];
+
+export const SFTP_DIRECTIONS = ["put", "get"] as const;
+export type SftpDirection = (typeof SFTP_DIRECTIONS)[number];
+
+export const PYTHON_MODES = ["inline", "file"] as const;
+export type PythonMode = (typeof PYTHON_MODES)[number];
+
+export const WAIT_MODES = ["duration", "relative_schedule", "target_time"] as const;
+export type WaitMode = (typeof WAIT_MODES)[number];
+
+export const SQL_BRANCH_MODES = ["boolean", "node_id"] as const;
+export type SqlBranchMode = (typeof SQL_BRANCH_MODES)[number];
+
+export const SQL_CHECK_MODES = ["truthy", "row_exists"] as const;
+export type SqlCheckMode = (typeof SQL_CHECK_MODES)[number];
+
+export const SQL_FETCH_MODES = ["none", "scalar", "first_row"] as const;
+export type SqlFetchMode = (typeof SQL_FETCH_MODES)[number];
+
+export const SQL_SENSOR_CONDITIONS = ["truthy", "row_exists"] as const;
+export type SqlSensorCondition = (typeof SQL_SENSOR_CONDITIONS)[number];
+
+export const EXTERNAL_MATCH_MODES = [
+  "aligned_schedule",
+  "latest_within_window",
+  "exact_run_id",
+] as const;
+export type ExternalMatchMode = (typeof EXTERNAL_MATCH_MODES)[number];
+
+export const EXTERNAL_SENSOR_STATES = [
+  "queued",
+  "running",
+  "rescheduled",
+  "success",
+  "failed",
+  "cancelled",
+] as const;
+export type ExternalSensorState = (typeof EXTERNAL_SENSOR_STATES)[number];
 export type HeaderPair = { name: string; value: string };
 export type SheetDraft = { name: string; sql: string };
 
@@ -71,8 +100,6 @@ const DECIMAL_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 export type OperatorName = (typeof OPERATORS)[number];
 
 export type NodeOperator = OperatorName | typeof START_OPERATOR;
-
-export type WaitMode = "duration" | "relative_schedule" | "target_time";
 
 /**
  * Timeout in seconds.

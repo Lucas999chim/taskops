@@ -21,6 +21,11 @@ from pathlib import Path
 
 from app.config import get_settings
 from app.services.operators.binding import Operator, ParamSpec, PluginSeat
+from app.services.operators.contract import (
+    BUILTIN_KINDS,
+    BUILTIN_META,
+    builtin_params,
+)
 from app.services.operators.plugin_runner import (
     ManifestError,
     PluginSpec,
@@ -31,73 +36,6 @@ from app.services.operators.plugin_runner import (
     validate_manifest,
 )
 from app.services.xcom import ExpandSite
-
-BUILTIN_META: dict[str, tuple[str, str, str]] = {
-    "sql_execute": ("SQL Execute", "Database", "Run SQL against a data source."),
-    "sql_check": (
-        "SQL Check",
-        "Database",
-        "Run a read-only query and fail unless it passes.",
-    ),
-    "sql_branch": (
-        "SQL Branch",
-        "Database",
-        "Pick a branch from a read-only SQL query.",
-    ),
-    "sql_export": ("SQL Export", "Database", "Export SQL results to a spreadsheet file."),
-    "ssh": ("SSH Command", "Remote", "Run a command on a host over SSH."),
-    "bash": ("Bash", "Command", "Run a shell command on the worker."),
-    "python": ("Python", "Code", "Run inline or mounted Python."),
-    "python_branch": ("Python Branch", "Code", "Run Python and select downstream nodes."),
-    "python_sensor": (
-        "Python Sensor",
-        "Code",
-        "Run a Python snippet once per wake until it returns true.",
-    ),
-    "timedelta": (
-        "Wait",
-        "Control",
-        "Wait for a duration, after the schedule time, or until a specific time.",
-    ),
-    "branch": ("Branch", "Control", "Compare two values and pick true or false."),
-    "empty": ("Empty", "Control", "Succeed immediately as a join or anchor."),
-    "http": ("HTTP Request", "Network", "Call an HTTP connection."),
-    "sftp": ("SFTP Transfer", "Network", "Transfer files over SFTP."),
-    "sftp_sensor": ("SFTP Sensor", "Network", "Wait for a remote file to match."),
-    "sql_sensor": (
-        "SQL Sensor",
-        "Database",
-        "Poll a read-only query until it passes.",
-    ),
-    "external_task_sensor": (
-        "External Task Sensor",
-        "Control",
-        "Wait for another task's run or node to reach a state.",
-    ),
-    "send_email": ("Send Email", "Messaging", "Send an email through SMTP."),
-}
-
-BUILTIN_CONNECTION_PARAMS: dict[str, tuple[tuple[str, str], ...]] = {
-    "sql_execute": (("data_source", "data_source"),),
-    "sql_check": (("data_source", "data_source"),),
-    "sql_branch": (("data_source", "data_source"),),
-    "sql_export": (("data_source", "data_source"),),
-    "sql_sensor": (("data_source", "data_source"),),
-    "ssh": (("host", "host"),),
-    "sftp": (("host", "host"),),
-    "sftp_sensor": (("host", "host"),),
-    "http": (("http_connection", "http_connection"),),
-    "send_email": (("smtp_connection", "smtp_connection"),),
-}
-
-# Sensors keep their operator category (Code, Database, Network, Control) and
-# add this marker so the palette and inspector can label the wait contract.
-BUILTIN_KINDS: dict[str, str] = {
-    "python_sensor": "sensor",
-    "sftp_sensor": "sensor",
-    "sql_sensor": "sensor",
-    "external_task_sensor": "sensor",
-}
 
 _UNSET = object()
 MAX_PLUGIN_SOURCE_BYTES = 512 * 1024
@@ -363,7 +301,7 @@ class OperatorRegistry:
     def _metadata_locked(self) -> list[dict[str, object]]:
         items: list[dict[str, object]] = []
         builtins = self._builtin_bindings()
-        for operator_id, binding in builtins.items():
+        for operator_id in builtins:
             label, category, description = BUILTIN_META.get(
                 operator_id, (operator_id, "Builtin", "")
             )
@@ -377,7 +315,7 @@ class OperatorRegistry:
                     "kind": BUILTIN_KINDS.get(operator_id, "standard"),
                     "builtin": True,
                     "params": [
-                        param.as_dict() for param in _builtin_params(binding)
+                        param.as_dict() for param in builtin_params(operator_id)
                     ],
                 }
             )
@@ -493,38 +431,6 @@ def _candidates(
         elif resolved.is_file() and resolved.suffix == ".py":
             found.append((child.name, resolved, root, None))
     return found
-
-
-def _builtin_params(binding: Operator) -> tuple[ParamSpec, ...]:
-    params: list[ParamSpec] = []
-    seen: set[str] = set()
-    for site in binding.expand:
-        name = site.path[0]
-        if name == "*" or name in seen:
-            continue
-        seen.add(name)
-        params.append(
-            ParamSpec(
-                name=name,
-                label=name.replace("_", " ").title(),
-                type="text" if site.quote in ("sql", "code") else "string",
-                templateable=True,
-            )
-        )
-    for name, kind in BUILTIN_CONNECTION_PARAMS.get(binding.id, ()):
-        if name in seen:
-            continue
-        seen.add(name)
-        params.append(
-            ParamSpec(
-                name=name,
-                label=name.replace("_", " ").title(),
-                type="connection",
-                required=True,
-                connection_kind=kind,
-            )
-        )
-    return tuple(params)
 
 
 def _plugin_payload(plugin: LoadedPlugin) -> dict[str, object]:

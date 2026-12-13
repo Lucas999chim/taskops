@@ -12,7 +12,10 @@ from __future__ import annotations
 
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import NoSuchTableError
@@ -29,6 +32,17 @@ _Session: sessionmaker[Session] | None = None
 # schedule). Callers keep the same semantics: no two blocks run at once, and
 # the lock is released on commit.
 _POSTGRES_TRANSACTION_LOCK_KEY = 0x746F726F
+
+# A second advisory lock serialises schema startup. Every API and worker
+# process runs ``init_db``; without the lock two of them can inspect an
+# unversioned database at the same time and both try to adopt it. The key is
+# distinct from the critical-section key so a restart never blocks a running
+# claim, trigger, or heartbeat.
+_POSTGRES_STARTUP_LOCK_KEY = 0x746F7269
+
+_BACKEND_ROOT = Path(__file__).resolve().parents[1]
+_ALEMBIC_INI = _BACKEND_ROOT / "alembic.ini"
+_ALEMBIC_SCRIPTS = _BACKEND_ROOT / "alembic"
 
 
 def get_engine() -> Engine:
@@ -175,31 +189,110 @@ def _postgres_transaction(
 
 
 def init_db() -> None:
+    """Bring the PostgreSQL schema to Alembic head as one transaction.
+
+    Three database states are supported:
+
+    * **Fresh**: no business tables and no ``alembic_version``. Alembic runs
+      the baseline revision and creates every table.
+    * **Legacy**: business tables exist but ``alembic_version`` does not.
+      ``create_all`` adds missing tables, the idempotent ``_migrate_schema``
+      helpers add missing columns, then Alembic is stamped at head and any
+      revision after the baseline is applied. Existing rows are never dropped.
+    * **Versioned**: ``alembic_version`` exists. Alembic upgrades from the
+      recorded revision.
+
+    The transaction-scoped startup advisory lock makes concurrent API/worker
+    starts serial. A second process waits, then sees the version row written by
+    the first and upgrades instead of adopting again. PostgreSQL DDL is
+    transactional, so a failed step leaves the database untouched.
+    """
     engine = get_engine()
-    # Create every table and migrate an older schema as one unit: a failure at
-    # any step leaves the database exactly as it was before startup.
     with _startup_transaction(engine) as connection:
-        # Importing Base via app.models registers every table.
-        Base.metadata.create_all(bind=connection)
-        _migrate_schema(connection)
+        _acquire_startup_lock(connection)
+        if inspect(connection).has_table("alembic_version"):
+            _upgrade_to_head(connection)
+        elif _has_any_table(connection):
+            _adopt_legacy_schema(connection)
+        else:
+            _upgrade_to_head(connection)
+        _ensure_runtime_counter(connection)
         _ensure_audit_purge_guard(connection)
         _ensure_postgres_triggers(connection)
 
 
 @contextmanager
 def _startup_transaction(engine: Engine) -> Iterator[Connection]:
-    """One all-or-nothing transaction around table creation and migration.
+    """One all-or-nothing transaction around schema creation and migration.
 
-    PostgreSQL has transactional DDL, so ``engine.begin`` is enough.
+    PostgreSQL has transactional DDL, so ``engine.begin`` is enough. Alembic
+    runs on the same connection and never commits on its own.
     """
     with engine.begin() as connection:
         yield connection
 
 
-def _migrate_schema(connection: Connection) -> None:
-    """Idempotent column and index migration for PostgreSQL.
+def _acquire_startup_lock(connection: Connection) -> None:
+    """Serialise concurrent ``init_db`` calls for this transaction."""
+    connection.execute(
+        text("SELECT pg_advisory_xact_lock(:key)"),
+        {"key": _POSTGRES_STARTUP_LOCK_KEY},
+    )
 
-    Every check uses SQLAlchemy's inspector.
+
+def _has_any_table(connection: Connection) -> bool:
+    """True when the search path already contains at least one table.
+
+    A legacy database may have only part of the schema (an older release, or a
+    startup that failed before Alembic existed). Any table means the baseline
+    must not create tables blindly; the adoption path fills the gaps first.
+    """
+    return bool(inspect(connection).get_table_names())
+
+
+def _alembic_config(connection: Connection | None = None) -> Config:
+    """Build a Config that points at this checkout's migration scripts.
+
+    ``init_db`` passes the open startup connection, so ``upgrade`` and
+    ``stamp`` join the caller's transaction. The CLI path leaves it unset and
+    ``env.py`` builds an engine from ``DATABASE_URL``.
+    """
+    config = Config(str(_ALEMBIC_INI))
+    config.set_main_option("script_location", str(_ALEMBIC_SCRIPTS))
+    if connection is not None:
+        config.attributes["connection"] = connection
+    return config
+
+
+def _upgrade_to_head(connection: Connection) -> None:
+    command.upgrade(_alembic_config(connection), "head")
+
+
+def _stamp_head(connection: Connection) -> None:
+    command.stamp(_alembic_config(connection), "head")
+
+
+def _adopt_legacy_schema(connection: Connection) -> None:
+    """Converge an unversioned database, then record the baseline as applied.
+
+    ``create_all`` creates tables that the column-level helpers do not, and
+    ``_migrate_schema`` adds every historical column and index in place. Once
+    the shape matches the models, stamping head records that the baseline is
+    already present. Any later revision still applies through ``upgrade``.
+    """
+    Base.metadata.create_all(bind=connection)
+    _migrate_schema(connection)
+    _stamp_head(connection)
+    _upgrade_to_head(connection)
+
+
+def _migrate_schema(connection: Connection) -> None:
+    """Idempotent column and index migration for unversioned databases.
+
+    This is the adoption path only. A database that already has
+    ``alembic_version`` upgrades through revisions instead. Every check uses
+    SQLAlchemy's inspector, and the whole sequence runs inside the startup
+    transaction, so a failure leaves the previous shape in place.
     """
     _ensure_attempt_read_only(connection)
     _ensure_password_ciphertext(connection)
@@ -315,6 +408,18 @@ def _ensure_hot_table_indexes(connection: Connection) -> None:
         connection.execute(
             text(f"CREATE INDEX IF NOT EXISTS {name} ON {table} ({columns})")
         )
+
+
+def _ensure_runtime_counter(connection: Connection) -> None:
+    """Seed the single global counter row, whichever path created the table."""
+    if _table_columns(connection, "runtime_counters") is None:
+        return
+    connection.execute(
+        text(
+            "INSERT INTO runtime_counters (id, running_nodes) VALUES (1, 0) "
+            "ON CONFLICT (id) DO NOTHING"
+        )
+    )
 
 
 def _ensure_audit_purge_guard(connection: Connection) -> None:
@@ -739,12 +844,7 @@ def _ensure_node_level_concurrency(connection: Connection) -> None:
             """
         )
     )
-    connection.execute(
-        text(
-            "INSERT INTO runtime_counters (id, running_nodes) VALUES (1, 0) "
-            "ON CONFLICT (id) DO NOTHING"
-        )
-    )
+    _ensure_runtime_counter(connection)
 
 
 def _table_columns(connection: Connection, table: str) -> set[str] | None:

@@ -7,8 +7,8 @@ import {
   OPERATORS,
   isOperator,
   operatorLabel,
-  type OperatorName,
 } from "@/lib/dagDefinition";
+import contract from "@/lib/operatorCatalogContract.json";
 import type { ConnectionLists, NamedConnection } from "@/lib/connectionCatalog";
 
 /** Parameter types the backend plugin manifest accepts. */
@@ -88,61 +88,58 @@ const CATEGORY_ORDER = [
   "Custom",
 ];
 
-const BUILTIN_FALLBACK: Record<
-  OperatorName,
-  { category: string; icon: string }
-> = {
-  bash: { category: "Command", icon: "Terminal" },
-  python: { category: "Code", icon: "Code" },
-  python_branch: { category: "Code", icon: "GitFork" },
-  python_sensor: { category: "Code", icon: "Radar" },
-  ssh: { category: "Remote", icon: "Server" },
-  sql_execute: { category: "Database", icon: "Database" },
-  sql_check: { category: "Database", icon: "ShieldCheck" },
-  sql_branch: { category: "Database", icon: "GitBranch" },
-  sql_export: { category: "Database", icon: "FileText" },
-  timedelta: { category: "Control", icon: "Clock" },
-  branch: { category: "Control", icon: "GitBranch" },
-  empty: { category: "Control", icon: "Circle" },
-  http: { category: "Network", icon: "Globe" },
-  sftp: { category: "Network", icon: "Upload" },
-  sftp_sensor: { category: "Network", icon: "Radar" },
-  sql_sensor: { category: "Database", icon: "ShieldCheck" },
-  external_task_sensor: { category: "Control", icon: "Workflow" },
-  send_email: { category: "Messaging", icon: "Mail" },
+const BUILTIN_ICONS: Record<string, string> = {
+  bash: "Terminal",
+  python: "Code",
+  python_branch: "GitFork",
+  python_sensor: "Radar",
+  ssh: "Server",
+  sql_execute: "Database",
+  sql_check: "ShieldCheck",
+  sql_branch: "GitBranch",
+  sql_export: "FileText",
+  timedelta: "Clock",
+  branch: "GitBranch",
+  empty: "Circle",
+  http: "Globe",
+  sftp: "Upload",
+  sftp_sensor: "Radar",
+  sql_sensor: "ShieldCheck",
+  external_task_sensor: "Workflow",
+  send_email: "Mail",
 };
 
-function fallbackKind(operator: OperatorName): "standard" | "branch" | "sensor" {
-  if (operator === "branch" || operator === "python_branch") return "branch";
-  if (
-    operator === "python_sensor" ||
-    operator === "sftp_sensor" ||
-    operator === "sql_sensor" ||
-    operator === "external_task_sensor"
-  ) {
-    return "sensor";
-  }
+function fallbackKind(kind: string): "standard" | "branch" | "sensor" {
+  if (kind === "branch" || kind === "sensor") return kind;
   return "standard";
 }
 
 /**
  * The built-in catalogue used while the backend catalog loads and whenever it
- * cannot be read. Custom plugins are layered on top when the request succeeds.
+ * cannot be read. Categories, kinds, descriptions and parameter schemas come
+ * from the committed backend contract snapshot, so the offline fallback cannot
+ * drift from `/operators/catalog`; only icons and display labels stay local.
  */
 export function fallbackOperatorEntries(): OperatorCatalogEntry[] {
-  return OPERATORS.map((operator) => {
-    const meta = BUILTIN_FALLBACK[operator];
-    return {
-      id: operator,
-      label: operatorLabel(operator),
-      category: meta.category,
-      description: "",
-      icon: meta.icon,
-      kind: fallbackKind(operator),
+  const byId = new Map(contract.operators.map((operator) => [operator.id, operator]));
+  const entries: OperatorCatalogEntry[] = [];
+  for (const id of OPERATORS) {
+    const operator = byId.get(id);
+    if (!operator) continue;
+    entries.push({
+      id: operator.id,
+      label: operatorLabel(operator.id),
+      category: operator.category,
+      description: operator.description,
+      icon: BUILTIN_ICONS[operator.id] ?? "",
+      kind: fallbackKind(operator.kind),
       builtin: true,
-      params: [],
-    };
-  });
+      params: operator.params
+        .map(readParam)
+        .filter((param): param is OperatorParam => param !== null),
+    });
+  }
+  return entries;
 }
 
 function readParam(raw: unknown): OperatorParam | null {

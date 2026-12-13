@@ -49,14 +49,11 @@ class ServiceAccountSecret(Base):
 
 class ServiceAccountGrant(Base):
     __tablename__ = "service_account_grants"
-    __table_args__ = (
-        UniqueConstraint(
-            "service_account_id",
-            "dag_id",
-            name="uq_service_account_grants_account_dag",
-        ),
-    )
 
+    # (service_account_id, dag_id) is the composite primary key, so it is
+    # already unique. A separate UniqueConstraint on the same columns made
+    # Alembic see drift: PostgreSQL keeps one index and names it after the
+    # constraint, while the model declared two objects.
     service_account_id: Mapped[int] = mapped_column(
         ForeignKey("service_accounts.id", ondelete="CASCADE"),
         primary_key=True,

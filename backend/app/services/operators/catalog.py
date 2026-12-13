@@ -15,6 +15,7 @@ from app.services.operators.binding import (
 )
 from app.services.operators.branch import check as check_branch
 from app.services.operators.branch import execute as execute_branch
+from app.services.operators.contract import BUILTIN_PARAMS
 from app.services.operators.empty import check as check_empty
 from app.services.operators.empty import execute as execute_empty
 from app.services.operators.external_task_sensor import (
@@ -234,6 +235,12 @@ if _bound != _known:
         "operator bindings do not match DagVersion.OPERATORS: "
         f"only in bindings {sorted(_bound - _known)}; "
         f"only in OPERATORS {sorted(_known - _bound)}"
+    )
+if set(BUILTIN_PARAMS) != _known:
+    raise RuntimeError(
+        "operator parameter contract does not match DagVersion.OPERATORS: "
+        f"only in contract {sorted(set(BUILTIN_PARAMS) - _known)}; "
+        f"only in OPERATORS {sorted(_known - set(BUILTIN_PARAMS))}"
     )
 
 # The built-ins are registered once, here, where the locked table is complete.
