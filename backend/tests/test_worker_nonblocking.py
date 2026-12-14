@@ -7,7 +7,9 @@ import signal
 import subprocess
 import sys
 import textwrap
+import threading
 import time
+from datetime import datetime
 
 import pytest
 
@@ -302,3 +304,135 @@ def test_pool_fill_does_not_claim_after_a_stop_request(monkeypatch):
         assert pool.fill() is None
     finally:
         pool.shutdown()
+
+
+def test_pool_fill_stops_between_claims_after_a_stop_request(monkeypatch):
+    """A SIGTERM between two free-slot claims must leave the rest unclaimed."""
+    claims: list[int] = []
+
+    def claim(_worker_id: str | None = None) -> int:
+        claims.append(101)
+        return 101
+
+    monkeypatch.setattr(node_executor, "activate_queued_node_run", lambda _worker: None)
+    monkeypatch.setattr(node_executor, "_next_owned_running", lambda _seen, _worker: None)
+    monkeypatch.setattr(node_executor, "claim_next_ready_executable_node", claim)
+    monkeypatch.setattr(
+        node_executor, "execute_claimed_node", lambda _attempt, _worker=None: "ok"
+    )
+    pool = NodeSlotPool(
+        worker_id="worker-midstop",
+        slots=2,
+        should_stop=lambda: bool(claims),
+    )
+    try:
+        assert pool.fill() == 101
+        assert len(claims) == 1, "fill kept claiming after shutdown was requested"
+    finally:
+        pool.shutdown()
+
+
+def test_inflight_sigterm_stops_claiming_the_next_node(client, node_env):
+    """SIGTERM while a node runs: drain it, never claim its sibling."""
+    node_env(
+        WORKER_NODE_SLOTS="1",
+        NODE_MAX_PARALLEL_PER_RUN="2",
+        NODE_MAX_PARALLEL_GLOBAL="2",
+    )
+    dag_id = _version(
+        client,
+        "inflight-sigterm",
+        _fan_out("inflight", {"slow": "sleep 2", "later": "true"}),
+    )
+    run_id = _trigger(client, dag_id)
+    stop = threading.Event()
+    pool = NodeSlotPool(
+        worker_id="worker-inflight",
+        slots=1,
+        should_stop=stop.is_set,
+    )
+    try:
+        assert worker.poll_once(pool) is not None
+        assert pool.in_flight == 1
+        running = [
+            node_id
+            for node_id in ("slow", "later")
+            if _attempt_status(client, run_id, node_id) == "running"
+        ]
+        assert running, "no node was claimed"
+        pending = next(node for node in ("slow", "later") if node not in running)
+        assert _attempt_status(client, run_id, pending) == "queued"
+
+        stop.set()
+        started = time.monotonic()
+        assert worker.poll_once(pool) is None
+        assert time.monotonic() - started < 1.0, "poll waited while shutting down"
+        assert _attempt_status(client, run_id, pending) == "queued"
+
+        deadline = time.monotonic() + 10
+        while pool.in_flight and time.monotonic() < deadline:
+            pool.reap()
+            time.sleep(0.05)
+        assert pool.in_flight == 0
+        # The freed slot is not reused after the stop request.
+        assert pool.fill() is None
+        assert _attempt_status(client, run_id, pending) == "queued"
+    finally:
+        pool.shutdown()
+
+
+def test_pool_close_reports_when_the_grace_window_expires(client, node_env):
+    """Grace expiry leaves the attempt owned; its lease must expire instead."""
+    node_env(
+        WORKER_NODE_SLOTS="1",
+        NODE_MAX_PARALLEL_PER_RUN="2",
+        NODE_MAX_PARALLEL_GLOBAL="2",
+    )
+    dag_id = _version(client, "grace-expiry", _fan_out("grace", {"slow": "sleep 2"}))
+    run_id = _trigger(client, dag_id)
+    pool = NodeSlotPool(worker_id="worker-grace", slots=1)
+    try:
+        assert worker.poll_once(pool) is not None
+        assert pool.in_flight == 1
+        started = time.monotonic()
+        assert pool.close(0.05) is False
+        assert time.monotonic() - started < 2.0
+        assert _attempt_status(client, run_id, "slow") == "running"
+    finally:
+        pool.shutdown()
+    assert _attempt_status(client, run_id, "slow") == "success"
+
+
+def _schedule_clock(monkeypatch, moment: datetime) -> dict[str, datetime]:
+    state = {"now": moment}
+    monkeypatch.setattr("app.services.schedule.utcnow", lambda: state["now"])
+    return state
+
+
+def test_worker_poll_fires_a_due_schedule_without_an_api_tick(client, monkeypatch):
+    """The poll's real scheduler tick queues one formal run at the due minute."""
+    clock = _schedule_clock(monkeypatch, datetime(2026, 10, 15, 8, 0, 0))
+    dag_id = _version(
+        client,
+        "worker-schedule-fire",
+        _fan_out("schedule", {"only": "true"}),
+    )
+    saved = client.put(
+        f"/dags/{dag_id}/schedule",
+        json={"enabled": True, "daily_time": "09:00", "timezone": "UTC"},
+    )
+    assert saved.status_code == 200, saved.text
+
+    clock["now"] = datetime(2026, 10, 15, 9, 0, 5)
+    claimed = worker.poll_once()
+    assert claimed is not None, "the worker poll did not fire the due schedule"
+    body = client.get(f"/runs/{claimed}").json()
+    assert body["status"] == "success"
+    assert body["scheduled"] is True
+    assert body["scheduled_for"] == "2026-10-15T09:00:00"
+    assert body["triggered_by"] == "scheduler"
+
+    runs = client.get(f"/dags/{dag_id}/runs").json()["items"]
+    assert [item["id"] for item in runs] == [claimed]
+    assert worker.poll_once() is None
+    assert len(client.get(f"/dags/{dag_id}/runs").json()["items"]) == 1

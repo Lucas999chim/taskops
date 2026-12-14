@@ -115,7 +115,8 @@ Use placeholders in documentation and inject real values from a secret manager o
 | `WORKER_POLL_INTERVAL_SECONDS` | worker | `2` |
 | `WORKER_HEARTBEAT_INTERVAL_SECONDS` | worker | `5`; must stay below the stale timeout |
 | `WORKER_STALE_TIMEOUT_SECONDS` | api, worker | `60` |
-| `WORKER_SHUTDOWN_GRACE_SECONDS` | worker | `10`; SIGTERM/SIGINT grace for in-flight node slots before exit |
+| `WORKER_SHUTDOWN_GRACE_SECONDS` | worker | `10`; SIGTERM/SIGINT grace for in-flight node slots before exit. Keep Docker `stop_grace_period` above this value |
+| `WORKER_HOSTNAME` | worker | optional; overrides `socket.gethostname()` as the worker identity prefix and healthcheck scope |
 | `NODE_LEVEL_CONCURRENCY` | api, worker | `1` (default, node mode); `0` rolls new formal/scheduled runs back to the sequential executor |
 | `NODE_MAX_PARALLEL_PER_RUN` | api, worker | `4`; executable nodes of one run that may run at once |
 | `WORKER_NODE_SLOTS` | worker | `4`; executable node groups one worker process runs at once |
@@ -139,6 +140,16 @@ Use placeholders in documentation and inject real values from a secret manager o
 | `LOGIN_FAILURE_WINDOW_MINUTES` | api | `15`; window for the login failure counter |
 
 `DATABASE_URL` must point at a stable DNS name such as `db-primary.internal`, not at a hard-coded site address. Failover and switchback change that name's target; the app configuration does not change.
+
+### Worker shutdown and stop_grace_period
+
+`WORKER_SHUTDOWN_GRACE_SECONDS` is the time the worker gives in-flight node slots to finish after `SIGTERM`/`SIGINT`; it accepts up to `300`. Docker's `stop_grace_period` is a separate limit: when it expires, Docker sends `SIGKILL` even if the worker is still draining.
+
+Keep `stop_grace_period` **above** `WORKER_SHUTDOWN_GRACE_SECONDS`, with a few seconds for the final heartbeat and executor shutdown. The compose file defaults to `15s` for the default `10s` grace. If you raise the grace to `300s`, raise `stop_grace_period` to at least `305s` (or `310s` for headroom). A shorter `stop_grace_period` kills the process early and the nodes keep their leases until the stale sweep recovers them.
+
+### Worker health check
+
+`python -m app.worker_healthcheck` runs in its own process inside the worker container. It reads only the heartbeat rows for its own host (`worker_id = '<host>'` or `'<host>:<pid>'`) and reports unhealthy when this host's newest row is missing or older than `WORKER_STALE_TIMEOUT_SECONDS`. A live sibling replica therefore cannot keep a dead worker healthy. Set `WORKER_HOSTNAME` only when the healthcheck runs in a different container or namespace from the worker and both must agree on the same prefix.
 
 ### Node-level concurrency rollout
 

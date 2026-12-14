@@ -169,7 +169,7 @@ def _poll_once(pool: NodeSlotPool | None = None) -> int | None:
             logger.exception("stale node lease sweep failed")
         try:
             if pool is None:
-                node_work = node_tick()
+                node_work = node_tick(should_stop=stop_requested)
             else:
                 node_work = node_pool_tick(pool)
         except Exception:

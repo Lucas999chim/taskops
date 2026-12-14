@@ -723,7 +723,7 @@ directory, and reconcile the counter, without changing the run status.
 | `NODE_LEVEL_CONCURRENCY` | `1` | 0/1 | Feature flag; `1` (default) enables node mode for new runs, `0` rolls back to sequential |
 | `NODE_MAX_PARALLEL_PER_RUN` | `4` | 1–64 | Maximum running executable nodes in one run |
 | `WORKER_NODE_SLOTS` | `4` | 1–64 | Executable execution slots in one worker process |
-| `WORKER_SHUTDOWN_GRACE_SECONDS` | `10` | 0–300 | SIGTERM/SIGINT grace for in-flight node slots before exit |
+| `WORKER_SHUTDOWN_GRACE_SECONDS` | `10` | 0–300 | SIGTERM/SIGINT grace for in-flight node slots before exit. Docker `stop_grace_period` must stay above this value |
 | `NODE_MAX_PARALLEL_GLOBAL` | `16` | 1–1024 | Maximum running executable nodes across all runs |
 | `NODE_LEASE_TTL_SECONDS` | `60` | 5–3600 | Lease lifetime; must exceed the heartbeat interval |
 | `NODE_HEARTBEAT_INTERVAL_SECONDS` | `5` | 1–300 | Lease refresh interval |
@@ -798,7 +798,9 @@ drain-all semantics for deterministic CLI use and tests.
 
 On `SIGTERM`/`SIGINT` the loop stops claiming, waits up to `WORKER_SHUTDOWN_GRACE_SECONDS` for
 in-flight node futures, then exits. A node that outlives the grace window keeps its lease, so the
-stale sweep in this or the next worker recovers it.
+stale sweep in this or the next worker recovers it. Keep Docker `stop_grace_period` above this
+setting; if you raise the grace toward its 300s maximum, raise `stop_grace_period` too or Docker
+will `SIGKILL` the worker before it can drain.
 
 ### 4.4 Non-goals
 

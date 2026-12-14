@@ -20,6 +20,8 @@ Every helper is re-exported here so existing imports and monkeypatches on
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from app.config import get_settings
 from app.services.heartbeat import current_worker_id
 from app.services.reschedule import expire_due_timeouts, wake_due_reschedules
@@ -215,7 +217,10 @@ def node_pool_tick(pool: NodeSlotPool, *, claim: bool = True) -> int | None:
     return claimed
 
 
-def node_tick(worker_id: str | None = None) -> int | None:
+def node_tick(
+    worker_id: str | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> int | None:
     """One blocking node-mode maintenance pass with ``WORKER_NODE_SLOTS`` slots.
 
     Activates queued node runs, evaluates ready control nodes inline, then
@@ -228,7 +233,8 @@ def node_tick(worker_id: str | None = None) -> int | None:
     nodes do not block the poll lane.
 
     ``worker_id`` is for tests that simulate more than one worker; production
-    uses this process's identity.
+    uses this process's identity. ``should_stop`` is checked before every new
+    claim so a SIGTERM during a blocking drain never starts another node.
     """
     identity = current_worker_id() if worker_id is None else worker_id
     slots = max(1, int(get_settings().worker_node_slots))
@@ -247,7 +253,7 @@ def node_tick(worker_id: str | None = None) -> int | None:
         facade("wake_due_reschedules")()
     except Exception:
         logger.exception("reschedule wake sweep failed")
-    pool = NodeSlotPool(worker_id=identity, slots=slots)
+    pool = NodeSlotPool(worker_id=identity, slots=slots, should_stop=should_stop)
     try:
         while True:
             try:

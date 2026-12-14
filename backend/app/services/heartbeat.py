@@ -10,8 +10,10 @@ automatic requeue: a live node that already succeeded is not run again. Use
 Clear to pick the nodes to retry.
 
 ``worker_heartbeats`` is separate from run heartbeats: one row per worker
-process, refreshed on every poll. It answers "is a worker alive while idle?"
-for the dashboard and the compose healthcheck.
+process, refreshed on every poll and by the run heartbeat thread while a long
+legacy run blocks the poll lane. It answers "is a worker alive while idle?"
+for the dashboard and the compose healthcheck. The healthcheck scopes its read
+to this host so a live replica never masks a dead one.
 
 ``WORKER_STALE_REQUEUE`` is ignored. Old ``.env`` files that still set it keep
 loading because unknown settings are ignored.
@@ -40,9 +42,22 @@ from app.services.lifecycle import as_status, transition_run, utcnow
 logger = logging.getLogger("task_orchestrator.worker")
 
 
+def current_hostname() -> str:
+    """Host that scopes this worker's ``worker_heartbeats`` rows.
+
+    The compose healthcheck runs in a separate process, so it cannot reuse the
+    worker process id. Both sides therefore agree on the host prefix:
+    ``WORKER_HOSTNAME`` when a deployment pins one, otherwise
+    ``socket.gethostname()``. A container or pod normally has its own hostname,
+    so a sibling replica can never satisfy this host's healthcheck.
+    """
+    override = os.environ.get("WORKER_HOSTNAME", "").strip()
+    return override or socket.gethostname()
+
+
 def current_worker_id() -> str:
     """Identity of this worker process. Stable until the process exits."""
-    return f"{socket.gethostname()}:{os.getpid()}"
+    return f"{current_hostname()}:{os.getpid()}"
 
 
 def record_worker_heartbeat(
@@ -84,6 +99,34 @@ def record_worker_heartbeat(
         session.close()
 
 
+def touch_worker_heartbeat(worker_id: str) -> None:
+    """Refresh only ``last_seen_at`` for this worker, keeping its slot counts.
+
+    The run heartbeat thread calls this while a long legacy run blocks the poll
+    lane. A full upsert there would overwrite the node pool's live slot numbers
+    with values the heartbeat thread does not know, so this update leaves them
+    alone. When the row is missing (first boot ordering), fall back to the full
+    upsert so the healthcheck still sees this process.
+    """
+    now = datetime.now(timezone.utc)
+    session = get_session_factory()()
+    try:
+        result = session.execute(
+            update(WorkerHeartbeat)
+            .where(WorkerHeartbeat.worker_id == worker_id)
+            .values(last_seen_at=now)
+        )
+        session.commit()
+        updated = result.rowcount == 1
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+    if not updated:
+        record_worker_heartbeat(worker_id)
+
+
 def latest_worker_heartbeat(session: Session) -> datetime | None:
     """Newest ``last_seen_at`` across every worker, or ``None`` on an old DB."""
     return session.scalar(select(func.max(WorkerHeartbeat.last_seen_at)))
@@ -114,7 +157,12 @@ def record_heartbeat(run_id: int, worker_id: str | None) -> bool:
 
 
 class Heartbeat:
-    """Background refresh of ``heartbeat_at`` for one claimed run."""
+    """Background refresh of one run's ``heartbeat_at`` and worker liveness.
+
+    The run claim keeps its own timestamp, and the same tick also touches
+    ``worker_heartbeats`` so a long legacy run that blocks the poll lane does
+    not make the container healthcheck report a healthy process as stale.
+    """
 
     def __init__(self, run_id: int, worker_id: str | None) -> None:
         self._stop = threading.Event()
@@ -135,6 +183,15 @@ class Heartbeat:
 
     def _loop(self, run_id: int, worker_id: str | None, interval: float) -> None:
         while not self._stop.wait(interval):
+            # Liveness is independent of claim ownership: the process is still
+            # alive even if the run moved on. A failure here must never stop
+            # the run heartbeat below.
+            try:
+                touch_worker_heartbeat(current_worker_id())
+            except Exception:
+                logger.exception(
+                    "worker heartbeat refresh failed during run %s", run_id
+                )
             try:
                 owned = record_heartbeat(run_id, worker_id)
             except Exception:
