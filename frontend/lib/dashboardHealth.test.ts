@@ -35,6 +35,23 @@ describe("systemHealthFooter", () => {
     );
     expect(text).not.toMatch(/\b\d+ stale runs?:/);
   });
+
+  it("interpolates non-default thresholds instead of hard-coding 60s and 300s", () => {
+    const custom = { stale_after_seconds: 90, node_stall_after_seconds: 600 };
+    const stale = systemHealthFooter({ ...custom, stale_runs: 2 });
+    expect(stale).toBe(
+      "2 stale runs: sequential runs have no heartbeat for 90s; node-mode runs have an expired lease, an overdue reschedule wake, or no progress for 600s.",
+    );
+    expect(stale).not.toContain("60s");
+    expect(stale).not.toContain("300s");
+
+    const healthy = systemHealthFooter({ ...custom, stale_runs: 0 });
+    expect(healthy).toBe(
+      "No stale runs. Sequential runs go stale after 90s without a heartbeat; node-mode runs go stale with an expired lease, an overdue reschedule wake, or no progress for 600s.",
+    );
+    expect(healthy).not.toContain("60s");
+    expect(healthy).not.toContain("300s");
+  });
 });
 
 describe("taskHealthPageSize", () => {
