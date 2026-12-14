@@ -358,11 +358,22 @@ test("a legacy object timeout stays visible and blocks save and publish", async 
   await expect(page.locator(".inspector-error__raw code")).toHaveText('{"reason":"legacy"}');
 
   const errors = page.getByRole("status").filter({ hasText: expected });
-  await page.getByRole("button", { name: "Save draft" }).click();
-  await expect(errors).toHaveCount(1);
-  expect(draftWrites).toBe(0);
+  async function expectRefused(action: "Save draft" | "Publish version") {
+    await page.getByRole("button", { name: action }).click();
+    await expect(errors).toHaveCount(1);
+    // Dismiss it before the next action so the assertion never depends on two
+    // stacked toasts, and so the next click proves the action button itself is
+    // reachable at this viewport (a top-right toast used to cover Publish).
+    await errors.getByRole("button", { name: "Dismiss" }).click();
+    await expect(errors).toHaveCount(0);
+  }
 
-  await page.getByRole("button", { name: "Publish version" }).click();
-  await expect(errors).toHaveCount(2);
-  expect(publishWrites).toBe(0);
+  // Both viewports where the toast used to sit on top of the Publish button.
+  for (const width of [1280, 1440]) {
+    await page.setViewportSize({ width, height: 720 });
+    await expectRefused("Save draft");
+    expect(draftWrites).toBe(0);
+    await expectRefused("Publish version");
+    expect(publishWrites).toBe(0);
+  }
 });

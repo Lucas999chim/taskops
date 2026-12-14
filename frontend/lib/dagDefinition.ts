@@ -104,8 +104,8 @@ export type NodeOperator = OperatorName | typeof START_OPERATOR;
 /**
  * Timeout in seconds.
  * A legacy draft may store a decimal string, or any invalid raw value (for
- * example an object or an array) that the inspector must keep visible and
- * validation must refuse instead of dropping.
+ * example an object, an array or null) that the inspector must keep visible
+ * and validation must refuse instead of dropping.
  */
 export type TimeoutSeconds =
   | number
@@ -840,7 +840,10 @@ function configError(node: DagNode): string | null {
 }
 
 export function timeoutSecondsError(value: unknown): string | null {
-  if (value === undefined || value === null) return null;
+  // Only an absent key means "no limit". A legacy null is not a valid contract
+  // value: refusing it keeps the operator from silently picking up the
+  // environment default deadline when the draft is saved without the key.
+  if (value === undefined) return null;
   if (
     typeof value !== "number" ||
     !Number.isFinite(value) ||
@@ -858,7 +861,8 @@ export function timeoutSecondsError(value: unknown): string | null {
  * a native number input would silently render it blank.
  */
 export function timeoutFieldText(value: unknown): string {
-  if (value === undefined || value === null) return "";
+  if (value === undefined) return "";
+  if (value === null) return "null";
   if (typeof value === "number" || typeof value === "boolean") {
     return String(value);
   }
@@ -1374,9 +1378,10 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
   ) {
     next.keep_working_directory = true;
   }
-  if (config.timeout_seconds !== undefined && config.timeout_seconds !== null) {
-    // Keep an invalid legacy value too: the save then fails with an English
-    // error instead of dropping the timeout and reporting a false success.
+  if (config.timeout_seconds !== undefined) {
+    // Keep every stored value, including invalid legacy ones such as null,
+    // an object or an array: Save and Publish refuse them in the inspector
+    // instead of dropping the key and reporting a false success.
     next.timeout_seconds = config.timeout_seconds;
   }
   if (typeof config.max_retries === "number" && Number.isFinite(config.max_retries)) {
