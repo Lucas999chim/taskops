@@ -157,6 +157,64 @@ def test_heartbeat_thread_refreshes_a_running_claim(client, monkeypatch):
         beat.close()
 
 
+def test_heartbeat_thread_keeps_the_worker_row_fresh(client, monkeypatch):
+    """A long legacy run blocks the poll lane; liveness must not age out."""
+    _use(monkeypatch, WORKER_HEARTBEAT_INTERVAL_SECONDS="0.05")
+    dag_id = _dag(client, "worker-row")
+    run_id = _trigger(client, dag_id)["id"]
+    assert claim_next_job(worker_id="worker-a") == run_id
+    record_worker_heartbeat(current_worker_id())
+    with get_session_factory()() as session:
+        row = session.get(WorkerHeartbeat, current_worker_id())
+        assert row is not None
+        stale = datetime.now(timezone.utc) - timedelta(minutes=5)
+        row.last_seen_at = stale
+        session.commit()
+
+    beat = Heartbeat(run_id, "worker-a")
+    try:
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            with get_session_factory()() as session:
+                row = session.get(WorkerHeartbeat, current_worker_id())
+                assert row is not None
+                seen = row.last_seen_at
+            if seen > stale:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("heartbeat thread did not refresh worker_heartbeats")
+    finally:
+        beat.close()
+
+
+def test_heartbeat_survives_a_failing_worker_liveness_write(client, monkeypatch):
+    """A liveness write failure must not stop the run heartbeat."""
+    _use(monkeypatch, WORKER_HEARTBEAT_INTERVAL_SECONDS="0.05")
+    dag_id = _dag(client, "liveness-down")
+    run_id = _trigger(client, dag_id)["id"]
+    assert claim_next_job(worker_id="worker-a") == run_id
+    _age(run_id, 30)
+    before = _row(run_id)["heartbeat_at"]
+
+    def boom(_worker_id: str) -> None:
+        raise RuntimeError("liveness table unavailable")
+
+    monkeypatch.setattr("app.services.heartbeat.touch_worker_heartbeat", boom)
+    beat = Heartbeat(run_id, "worker-a")
+    try:
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            current = _row(run_id)["heartbeat_at"]
+            if before is not None and current is not None and current > before:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("run heartbeat stopped after a liveness failure")
+    finally:
+        beat.close()
+
+
 def test_fresh_heartbeat_is_not_recovered(client, monkeypatch):
     _use(monkeypatch, WORKER_STALE_TIMEOUT_SECONDS="60")
     dag_id = _dag(client, "fresh")

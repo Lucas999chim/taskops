@@ -103,8 +103,9 @@ services:
       context: ./backend
     init: true
     command: ["python", "-m", "app.worker"]
-    # Above WORKER_SHUTDOWN_GRACE_SECONDS (default 10s) so in-flight node
-    # slots finish before Docker sends SIGKILL.
+    # Must stay above WORKER_SHUTDOWN_GRACE_SECONDS. If you raise that setting
+    # (allowed up to 300s), raise stop_grace_period above it as well; otherwise
+    # Docker sends SIGKILL while in-flight nodes are still finishing.
     stop_grace_period: 15s
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://orchestrator:change-me@postgres:5432/orchestrator}
