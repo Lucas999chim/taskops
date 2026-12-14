@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { chooseSelect } from "./select";
 
@@ -11,6 +11,18 @@ async function signIn(page: Page) {
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/$/);
+}
+
+function boxesOverlap(
+  first: { x: number; y: number; width: number; height: number },
+  second: { x: number; y: number; width: number; height: number },
+): boolean {
+  return (
+    first.x < second.x + second.width &&
+    first.x + first.width > second.x &&
+    first.y < second.y + second.height &&
+    first.y + first.height > second.y
+  );
 }
 
 function twoStepDefinition() {
@@ -375,5 +387,134 @@ test("a legacy object timeout stays visible and blocks save and publish", async 
     expect(draftWrites).toBe(0);
     await expectRefused("Publish version");
     expect(publishWrites).toBe(0);
+  }
+});
+
+test("a visible toast stays clear of Publish, the canvas toolbar and the inspector at every viewport", async ({
+  page,
+}) => {
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E toast clearance ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+
+  const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition: twoStepDefinition() },
+  });
+  expect(draft.status()).toBe(200);
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  await page.locator(".react-flow__node").filter({ hasText: "Bash" }).click();
+  await page.getByRole("tab", { name: "Advanced" }).click();
+  await expect(page.getByText("Retries", { exact: true })).toBeVisible();
+  await expect(page.getByText("Environment", { exact: true })).toBeVisible();
+
+  const publishButton = page.getByRole("button", { name: "Publish version" });
+  const inspector = page.locator("aside");
+  const autoLayoutButton = page.getByRole("button", { name: "Auto-layout" });
+  const fitViewButton = page.getByRole("button", { name: "Fit view" });
+
+  async function expectToastClearOf(
+    toastBox: { x: number; y: number; width: number; height: number },
+    viewport: string,
+    targets: Array<[string, Locator]>,
+  ) {
+    for (const [label, target] of targets) {
+      const box = await target.boundingBox();
+      expect(box, `${label} should have a bounding box at ${viewport}`).not.toBeNull();
+      if (!box) continue;
+      expect(
+        boxesOverlap(toastBox, box),
+        `toast must not cover ${label} at ${viewport}`,
+      ).toBe(false);
+    }
+  }
+
+  async function dismissToasts() {
+    const dismiss = page.getByRole("status").getByRole("button", { name: "Dismiss" });
+    while ((await dismiss.count()) > 0) await dismiss.first().click();
+    await expect(page.getByRole("status")).toHaveCount(0);
+  }
+
+  for (const [index, width] of [1280, 1440].entries()) {
+    const viewport = `${width}x720`;
+    await page.setViewportSize({ width, height: 720 });
+    await expect(page.getByRole("status")).toHaveCount(0);
+    await page.getByRole("button", { name: "Save draft" }).click();
+    const toast = page.getByRole("status").filter({ hasText: "Draft saved" });
+    await expect(toast).toBeVisible();
+
+    const toastBox = await toast.boundingBox();
+    expect(toastBox).not.toBeNull();
+    if (!toastBox) return;
+    // The toast must not cover the top Publish button, the lower inspector or
+    // the canvas bottom toolbar at either desktop width.
+    await expectToastClearOf(toastBox, viewport, [
+      ["Publish version", publishButton],
+      ["inspector", inspector],
+      ["Fit view", fitViewButton],
+      ["Auto-layout", autoLayoutButton],
+    ]);
+
+    // Leave the toast visible and use the toolbar and Publish directly: a
+    // covering toast would intercept these clicks instead of completing them.
+    await fitViewButton.click();
+    await publishButton.click();
+    await expect(page.getByText(`Published v${index + 1}`, { exact: true })).toBeVisible();
+    const versions = (await (
+      await page.request.get(`/api/dags/${dagId}/versions`)
+    ).json()) as unknown[];
+    expect(versions).toHaveLength(index + 1);
+    await dismissToasts();
+  }
+
+  // Publish reloads the draft and clears the selection, so select the node at
+  // desktop width before checking the narrower inspector viewports.
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  await page.locator(".react-flow__node").filter({ hasText: "Bash" }).click();
+  await page.getByRole("tab", { name: "Advanced" }).click();
+
+  for (const viewport of [
+    { width: 1024, height: 768 },
+    { width: 390, height: 844 },
+  ]) {
+    const viewportLabel = `${viewport.width}x${viewport.height}`;
+    await page.setViewportSize(viewport);
+    for (const [label, field] of [
+      ["Inspector Retries field", inspector.locator(".inspector-field").filter({ hasText: "Retries" })],
+      [
+        "Inspector Environment field",
+        inspector.locator("section.inspector-block").filter({ hasText: "Environment" }),
+      ],
+    ] as const) {
+      await field.scrollIntoViewIfNeeded();
+      await expect(field).toBeVisible();
+      await expect(page.getByRole("status")).toHaveCount(0);
+      await page.getByRole("button", { name: "Save draft" }).click();
+      const toast = page.getByRole("status").filter({ hasText: "Draft saved" });
+      await expect(toast).toBeVisible();
+
+      const toastBox = await toast.boundingBox();
+      expect(toastBox).not.toBeNull();
+      if (!toastBox) return;
+      expect(toastBox.x).toBeGreaterThanOrEqual(0);
+      expect(toastBox.x + toastBox.width).toBeLessThanOrEqual(viewport.width);
+      expect(toastBox.y).toBeGreaterThanOrEqual(0);
+      expect(toastBox.y + toastBox.height).toBeLessThanOrEqual(viewport.height);
+
+      await expectToastClearOf(toastBox, viewportLabel, [
+        ["Publish version", publishButton],
+        ["inspector", inspector],
+        ["Fit view", fitViewButton],
+        ["Auto-layout", autoLayoutButton],
+        [label, field],
+      ]);
+      await dismissToasts();
+    }
   }
 });

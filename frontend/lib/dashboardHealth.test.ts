@@ -4,6 +4,7 @@ import {
   healthCounts,
   matchesHealthFilter,
   orderHealthTasks,
+  systemHealthFooter,
   taskHealth,
   taskHealthPageSize,
   type HealthTask,
@@ -16,6 +17,42 @@ const succeeded: HealthTask = { name: "alpha succeeded", last_run: { status: "su
 const never: HealthTask = { name: "gamma never", last_run: null };
 const cancelled: HealthTask = { name: "zulu cancelled", last_run: { status: "cancelled" } };
 const tasks = [succeeded, never, failed, running, queued, cancelled];
+
+describe("systemHealthFooter", () => {
+  const thresholds = { stale_after_seconds: 60, node_stall_after_seconds: 300 };
+
+  it("explains expired leases, overdue reschedule wakes and the 300s stall window for stale runs", () => {
+    expect(systemHealthFooter({ ...thresholds, stale_runs: 1 })).toBe(
+      "1 stale run: sequential runs have no heartbeat for 60s; node-mode runs have an expired lease, an overdue reschedule wake, or no progress for 300s.",
+    );
+    expect(systemHealthFooter({ ...thresholds, stale_runs: 3 })).toContain("3 stale runs:");
+  });
+
+  it("documents both thresholds and the overdue wake reason when no runs are stale", () => {
+    const text = systemHealthFooter({ ...thresholds, stale_runs: 0 });
+    expect(text).toBe(
+      "No stale runs. Sequential runs go stale after 60s without a heartbeat; node-mode runs go stale with an expired lease, an overdue reschedule wake, or no progress for 300s.",
+    );
+    expect(text).not.toMatch(/\b\d+ stale runs?:/);
+  });
+
+  it("interpolates non-default thresholds instead of hard-coding 60s and 300s", () => {
+    const custom = { stale_after_seconds: 90, node_stall_after_seconds: 600 };
+    const stale = systemHealthFooter({ ...custom, stale_runs: 2 });
+    expect(stale).toBe(
+      "2 stale runs: sequential runs have no heartbeat for 90s; node-mode runs have an expired lease, an overdue reschedule wake, or no progress for 600s.",
+    );
+    expect(stale).not.toContain("60s");
+    expect(stale).not.toContain("300s");
+
+    const healthy = systemHealthFooter({ ...custom, stale_runs: 0 });
+    expect(healthy).toBe(
+      "No stale runs. Sequential runs go stale after 90s without a heartbeat; node-mode runs go stale with an expired lease, an overdue reschedule wake, or no progress for 600s.",
+    );
+    expect(healthy).not.toContain("60s");
+    expect(healthy).not.toContain("300s");
+  });
+});
 
 describe("taskHealthPageSize", () => {
   it("grows with the viewport and stays inside useful bounds", () => {
