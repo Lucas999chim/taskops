@@ -28,6 +28,21 @@ logger = logging.getLogger("task_orchestrator.worker")
 _TERMINAL = frozenset({RunStatus.SUCCESS, RunStatus.FAILED, RunStatus.CANCELLED})
 
 
+def _terminal_attempt_summary(target: RunStatus):
+    """Coalesced summary for attempts a terminal run settles by bulk update.
+
+    The existing column value wins so an operator's specific message is never
+    replaced by a generic engine cause. A success target needs no summary.
+    """
+    if target is RunStatus.FAILED:
+        cause = "failed: run finished"
+    elif target is RunStatus.CANCELLED:
+        cause = "cancelled: run finished"
+    else:
+        return None
+    return func.coalesce(Attempt.error_summary, bounded_error_summary(cause))
+
+
 def recover_stale_nodes(actor: str = "worker") -> list[int]:
     """Fail running node attempts whose lease expired; then finalize runs.
 
@@ -190,10 +205,22 @@ def finalize_run_if_done(run_id: int) -> str | None:
                 Attempt.node_id.is_not(None),
                 Attempt.status == AttemptStatus.QUEUED,
             )
-            .values(status=AttemptStatus.CANCELLED, finished_at=now)
+            .values(
+                status=AttemptStatus.CANCELLED,
+                finished_at=now,
+                error_summary=_terminal_attempt_summary(RunStatus.CANCELLED),
+            )
         )
         # A safety net only: _decide keeps a RUNNING run alive while any
         # rescheduled attempt is still waiting, so this normally matches none.
+        settled_values: dict[str, object] = {
+            "status": AttemptStatus(target.value),
+            "reschedule_at": None,
+            "finished_at": now,
+        }
+        settled_summary = _terminal_attempt_summary(target)
+        if settled_summary is not None:
+            settled_values["error_summary"] = settled_summary
         session.execute(
             update(Attempt)
             .where(
@@ -202,11 +229,7 @@ def finalize_run_if_done(run_id: int) -> str | None:
                 Attempt.node_id.is_not(None),
                 Attempt.status == AttemptStatus.RESCHEDULED,
             )
-            .values(
-                status=AttemptStatus(target.value),
-                reschedule_at=None,
-                finished_at=now,
-            )
+            .values(**settled_values)
         )
         if target is RunStatus.FAILED:
             # Fail-fast: stop siblings that are still executing. The slot owns
@@ -233,6 +256,13 @@ def finalize_run_if_done(run_id: int) -> str | None:
         if result.rowcount != 1:
             tx.rollback()
             return None
+        placeholder_values: dict[str, object] = {
+            "status": AttemptStatus(target.value),
+            "finished_at": now,
+        }
+        placeholder_summary = _terminal_attempt_summary(target)
+        if placeholder_summary is not None:
+            placeholder_values["error_summary"] = placeholder_summary
         session.execute(
             update(Attempt)
             .where(
@@ -241,7 +271,7 @@ def finalize_run_if_done(run_id: int) -> str | None:
                 Attempt.node_id.is_(None),
                 Attempt.status.in_((AttemptStatus.QUEUED, AttemptStatus.RUNNING)),
             )
-            .values(status=AttemptStatus(target.value), finished_at=now)
+            .values(**placeholder_values)
         )
         append_audit(
             session,
@@ -398,6 +428,13 @@ def _cleanup_terminal_node_runs(limit: int = 50) -> None:
             running = facade("_running_executable_count")(session, run_id)
             if running:
                 continue
+            cleanup_values: dict[str, object] = {
+                "status": AttemptStatus(status.value),
+                "finished_at": utcnow(),
+            }
+            cleanup_summary = _terminal_attempt_summary(status)
+            if cleanup_summary is not None:
+                cleanup_values["error_summary"] = cleanup_summary
             session.execute(
                 update(Attempt)
                 .where(
@@ -406,7 +443,7 @@ def _cleanup_terminal_node_runs(limit: int = 50) -> None:
                     Attempt.node_id.is_(None),
                     Attempt.status.in_((AttemptStatus.QUEUED, AttemptStatus.RUNNING)),
                 )
-                .values(status=AttemptStatus(status.value), finished_at=utcnow())
+                .values(**cleanup_values)
             )
             session.commit()
         remove_run_directory(dag_id, run_id)

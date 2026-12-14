@@ -72,6 +72,7 @@ def _row(run_id: int) -> dict:
                     if isinstance(attempt.status, RunStatus)
                     else str(attempt.status),
                     "read_only": bool(attempt.read_only),
+                    "error_summary": attempt.error_summary,
                 }
                 for attempt in attempts
             ],
@@ -239,6 +240,8 @@ def test_stale_running_run_is_marked_failed_even_when_requeue_is_true(client, mo
     assert row["finished_at"] is not None
     assert row["requeue_count"] == 0
     assert row["attempts"][0]["status"] == "failed"
+    # The terminal summary survives without the attempt log file.
+    assert row["attempts"][0]["error_summary"] == "stale_heartbeat"
     assert recover_stale_runs() == []
 
     actions = [item["action"] for item in client.get("/audits").json()["items"]]

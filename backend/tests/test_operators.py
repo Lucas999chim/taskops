@@ -13,7 +13,7 @@ from app.models.attempt import Attempt
 from app.models.data_source import DataSource
 from app.models.run import RunStatus
 from app.services.job_claim import claim_next_job
-from app.services.logs import log_message
+from app.services.logs import attempt_log_file, log_message
 from app.services.lifecycle import set_attempt_status, transition_run
 from app.services.operators import sql_execute as sql_execute_module
 from app.worker import poll_once
@@ -772,6 +772,44 @@ def test_clear_then_worker_executes_node_attempts(client, tmp_path):
     assert [row["node_id"] for row in writable] == ["extract", "load"]
     assert [row["status"] for row in writable] == ["success", "success"]
     assert marker.read_text(encoding="utf-8").strip() == "ok"
+
+
+def test_retried_attempt_persists_error_summary_without_the_log(client):
+    """AC: the intermediate failed attempt keeps its own summary in the DB."""
+    dag_id = _version(
+        client,
+        "retry-summary",
+        {
+            "nodes": [
+                {
+                    "id": "flaky",
+                    "display_name": "flaky",
+                    "operator": "bash",
+                    "config": {"command": "echo boom >&2; exit 3", "max_retries": 1},
+                }
+            ],
+            "edges": [],
+        },
+    )
+    run_id = _trigger(client, dag_id)["id"]
+    assert poll_once() == run_id
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "failed"
+    retries = sorted(
+        (row for row in body["attempts"] if row["node_id"] == "flaky"),
+        key=lambda row: row["retry_index"],
+    )
+    assert [row["retry_index"] for row in retries] == [0, 1]
+    assert retries[0]["status"] == "failed"
+    assert retries[0]["error_summary"]
+
+    log_path = attempt_log_file(dag_id, run_id, retries[0]["id"])
+    assert log_path.is_file()
+    log_path.unlink()
+
+    after = client.get(f"/runs/{run_id}").json()
+    stored = next(row for row in after["attempts"] if row["id"] == retries[0]["id"])
+    assert stored["error_summary"] == retries[0]["error_summary"]
 
 
 def test_bash_timeout_kills_the_group(client, tmp_path):

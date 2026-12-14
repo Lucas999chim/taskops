@@ -264,7 +264,12 @@ def _fail(session: Session, run: Run, actor: str) -> bool:
     previous_heartbeat = run.heartbeat_at
     requeues = int(run.requeue_count or 0)
     try:
-        updated = transition_run(session, run, RunStatus.FAILED)
+        updated = transition_run(
+            session,
+            run,
+            RunStatus.FAILED,
+            error_summary="stale_heartbeat",
+        )
     except InvalidTransition as exc:
         if exc.lost_update:
             logger.info("stale run %s changed before it could be failed", run_id)
