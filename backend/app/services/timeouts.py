@@ -2,7 +2,8 @@
 
 The ADR makes a deadline opt-in in every mode:
 
-* ``config.timeout_seconds`` wins when the key is present;
+* ``config.timeout_seconds`` wins when the key is present; ``null``, a blank
+  string, and ``0`` all mean no deadline and never fall back to a default;
 * otherwise ``NODE_DEFAULT_TIMEOUT_SECONDS``;
 * otherwise ``OPERATOR_TIMEOUT_SECONDS``;
 * otherwise there is no deadline.

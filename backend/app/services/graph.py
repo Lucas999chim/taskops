@@ -154,7 +154,8 @@ def control_timeout_error(definition: object) -> str | None:
         config = node.get("config")
         if not isinstance(config, dict) or "timeout_seconds" not in config:
             continue
-        if config.get("timeout_seconds") is None:
+        timeout = config.get("timeout_seconds")
+        if timeout is None or (isinstance(timeout, str) and timeout.strip() == ""):
             continue
         node_id = node.get("id")
         label = node_id if isinstance(node_id, str) and node_id else "node"

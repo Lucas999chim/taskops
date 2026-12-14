@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -192,6 +193,57 @@ def test_heartbeat_thread_keeps_the_worker_row_fresh(client, monkeypatch):
             raise AssertionError("heartbeat thread did not refresh worker_heartbeats")
     finally:
         beat.close()
+
+
+def test_worker_poll_refreshes_worker_heartbeat_during_long_legacy_run(
+    client, monkeypatch
+):
+    """The worker poll lane opts into worker liveness while a legacy run blocks."""
+    _use(monkeypatch, WORKER_HEARTBEAT_INTERVAL_SECONDS="0.05")
+    dag_id = _dag(client, "worker-poll-liveness", command="sleep 1.2")
+    run_id = _trigger(client, dag_id)["id"]
+
+    poll = threading.Thread(target=poll_once, daemon=True)
+    poll.start()
+    try:
+        deadline = time.monotonic() + 6
+        stale = datetime.now(timezone.utc) - timedelta(minutes=5)
+        while time.monotonic() < deadline:
+            with get_session_factory()() as session:
+                run = session.get(Run, run_id)
+                row = session.get(WorkerHeartbeat, current_worker_id())
+                if (
+                    run is not None
+                    and run.status == RunStatus.RUNNING
+                    and row is not None
+                ):
+                    row.last_seen_at = stale
+                    session.commit()
+                    break
+            if not poll.is_alive():
+                raise AssertionError("worker poll finished before the run was running")
+            time.sleep(0.02)
+        else:
+            raise AssertionError("worker poll did not start the legacy run")
+
+        refreshed_while_running = False
+        while time.monotonic() < deadline and poll.is_alive():
+            with get_session_factory()() as session:
+                row = session.get(WorkerHeartbeat, current_worker_id())
+                assert row is not None
+                seen = row.last_seen_at
+            if seen > stale and _row(run_id)["status"] == "running":
+                refreshed_while_running = True
+                break
+            time.sleep(0.02)
+        assert refreshed_while_running, (
+            "worker poll did not refresh worker_heartbeats during the legacy run"
+        )
+    finally:
+        poll.join(timeout=10)
+
+    assert not poll.is_alive()
+    assert _row(run_id)["status"] == "success"
 
 
 def test_touch_worker_heartbeat_keeps_existing_slot_counts(client):

@@ -583,6 +583,8 @@ def test_worker_compose_passes_worker_hostname():
     compose = (root / "docker-compose.yml").read_text(encoding="utf-8")
     worker = compose.split("\n  worker:", 1)[1].split("\n  frontend:", 1)[0]
     assert "WORKER_HOSTNAME: ${WORKER_HOSTNAME:-}" in worker
+    env_example = (root / ".env.example").read_text(encoding="utf-8")
+    assert "WORKER_HOSTNAME=" in env_example
 
 
 def test_deployment_examples_bind_loopback_and_allow_ten_megabyte_uploads():

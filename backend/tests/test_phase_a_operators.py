@@ -168,6 +168,28 @@ def test_empty_rejects_a_timeout_and_needs_no_config(client):
     assert "control nodes do not support timeout_seconds" in version.json()["detail"]
 
 
+@pytest.mark.parametrize("value", [None, "", "   "])
+def test_empty_accepts_null_or_blank_timeout_as_no_deadline(client, value):
+    created = client.post(
+        "/dags", json={"name": f"phase-a-empty-timeout-ok-{value!r}", "concurrency": 1}
+    )
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+    version = client.post(
+        f"/dags/{dag_id}/versions",
+        json={
+            "definition": {
+                "nodes": [
+                    _start(),
+                    _node("blank", "empty", {"timeout_seconds": value}),
+                ],
+                "edges": [{"source": "start", "target": "blank"}],
+            }
+        },
+    )
+    assert version.status_code == 201, version.text
+
+
 def test_sql_check_truthy_passes_and_publishes_an_audit_row(client, pg_target):
     _source(client, pg_target)
     dag_id = _publish(

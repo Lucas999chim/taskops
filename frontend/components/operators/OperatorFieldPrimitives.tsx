@@ -138,7 +138,7 @@ export function TimeoutSecondsField({
 }: {
   value: unknown;
   readOnly: boolean;
-  onChange: (value: number | string | undefined) => void;
+  onChange: (value: number | string | null | undefined) => void;
 }) {
   const [text, setText] = useState(() => timeoutFieldText(value));
   const stored = useRef<unknown>(value);
@@ -162,7 +162,7 @@ export function TimeoutSecondsField({
   function normalize() {
     const parsed = timeoutInputValue(text);
     if (parsed.error === null) {
-      setText(parsed.value === undefined ? "" : String(parsed.value));
+      setText(parsed.value === undefined || parsed.value === null ? "" : String(parsed.value));
     }
   }
 
@@ -196,7 +196,7 @@ export function TimeoutSecondsField({
         <Button
           size="small"
           htmlType="button"
-          disabled={readOnly || value === undefined}
+          disabled={readOnly || value === undefined || value === null}
           onClick={() => commit("")}
         >
           Clear
