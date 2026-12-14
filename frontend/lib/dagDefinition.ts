@@ -103,10 +103,17 @@ export type NodeOperator = OperatorName | typeof START_OPERATOR;
 
 /**
  * Timeout in seconds.
- * A legacy draft may store a decimal string, or an invalid raw value that the
- * inspector must keep visible and validation must refuse instead of dropping.
+ * A legacy draft may store a decimal string, or any invalid raw value (for
+ * example an object, an array or null) that the inspector must keep visible
+ * and validation must refuse instead of dropping.
  */
-export type TimeoutSeconds = number | string | boolean;
+export type TimeoutSeconds =
+  | number
+  | string
+  | boolean
+  | null
+  | readonly unknown[]
+  | Record<string, unknown>;
 
 export type OperatorConfig = {
   /** Custom plugin parameters, keyed by the manifest param name. */
@@ -227,15 +234,15 @@ export function operatorLabel(operator: string): string {
     case "python_branch":
       return "Python Branch";
     case "python_sensor":
-      return "Python sensor";
+      return "Python Sensor";
     case "ssh":
-      return "SSH";
+      return "SSH Command";
     case "sql_execute":
-      return "SQL execute";
+      return "SQL Execute";
     case "sql_check":
-      return "SQL check";
+      return "SQL Check";
     case "sql_branch":
-      return "SQL branch";
+      return "SQL Branch";
     case "timedelta":
       return "Wait";
     case "branch":
@@ -243,19 +250,19 @@ export function operatorLabel(operator: string): string {
     case "empty":
       return "Empty";
     case "sql_export":
-      return "SQL export";
+      return "SQL Export";
     case "http":
-      return "HTTP";
+      return "HTTP Request";
     case "sftp":
-      return "SFTP";
+      return "SFTP Transfer";
     case "sftp_sensor":
-      return "SFTP sensor";
+      return "SFTP Sensor";
     case "sql_sensor":
-      return "SQL sensor";
+      return "SQL Sensor";
     case "external_task_sensor":
-      return "External task sensor";
+      return "External Task Sensor";
     case "send_email":
-      return "Send email";
+      return "Send Email";
     default:
       return operator.trim() || "Operator";
   }
@@ -833,7 +840,10 @@ function configError(node: DagNode): string | null {
 }
 
 export function timeoutSecondsError(value: unknown): string | null {
-  if (value === undefined || value === null) return null;
+  // Only an absent key means "no limit". A legacy null is not a valid contract
+  // value: refusing it keeps the operator from silently picking up the
+  // environment default deadline when the draft is saved without the key.
+  if (value === undefined) return null;
   if (
     typeof value !== "number" ||
     !Number.isFinite(value) ||
@@ -851,10 +861,17 @@ export function timeoutSecondsError(value: unknown): string | null {
  * a native number input would silently render it blank.
  */
 export function timeoutFieldText(value: unknown): string {
-  if (value === undefined || value === null) return "";
-  if (typeof value === "number") return String(value);
+  if (value === undefined) return "";
+  if (value === null) return "null";
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
   if (typeof value === "string") return value;
-  return String(value);
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
 }
 
 /**
@@ -1057,10 +1074,11 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
   }
   if (typeof source.right === "string" || typeof source.right === "boolean") config.right = source.right;
   if (typeof source.right === "number" && Number.isFinite(source.right)) config.right = source.right;
-  if ("timeout_seconds" in source && source.timeout_seconds !== null) {
+  if ("timeout_seconds" in source && source.timeout_seconds !== undefined) {
     // A legacy draft may store a finite number as text ("30"). Normalize it,
-    // and keep any other raw value so definitionError or Save draft can
-    // refuse it instead of silently dropping the timeout.
+    // and keep every other raw value (object, array, null, ...) so
+    // definitionError or Save draft can refuse it instead of silently
+    // dropping the timeout.
     const raw = source.timeout_seconds;
     if (typeof raw === "string") {
       const text = raw.trim();
@@ -1068,8 +1086,8 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
         const parsed = decimalTimeout(text);
         config.timeout_seconds = parsed === null ? raw : parsed;
       }
-    } else if (typeof raw === "number" || typeof raw === "boolean") {
-      config.timeout_seconds = raw;
+    } else {
+      config.timeout_seconds = raw as TimeoutSeconds;
     }
   }
   if (source.format === "csv" || source.format === "xlsx") config.format = source.format;
@@ -1360,9 +1378,10 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
   ) {
     next.keep_working_directory = true;
   }
-  if (config.timeout_seconds !== undefined && config.timeout_seconds !== null) {
-    // Keep an invalid legacy value too: the save then fails with an English
-    // error instead of dropping the timeout and reporting a false success.
+  if (config.timeout_seconds !== undefined) {
+    // Keep every stored value, including invalid legacy ones such as null,
+    // an object or an array: Save and Publish refuse them in the inspector
+    // instead of dropping the key and reporting a false success.
     next.timeout_seconds = config.timeout_seconds;
   }
   if (typeof config.max_retries === "number" && Number.isFinite(config.max_retries)) {

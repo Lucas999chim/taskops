@@ -18,6 +18,7 @@ import {
   SQL_SENSOR_CONDITIONS,
   WAIT_MODES,
   defaultConfig,
+  operatorLabel,
 } from "@/lib/dagDefinition";
 import {
   CONNECTION_KINDS,
@@ -36,6 +37,7 @@ type ContractParam = {
 
 type ContractOperator = {
   id: string;
+  label: string;
   category: string;
   kind: string;
   params: ContractParam[];
@@ -66,6 +68,12 @@ describe("operator contract", () => {
     const ids = operators.map((operator) => operator.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect([...ids].sort()).toEqual([...OPERATORS].sort());
+  });
+
+  it("uses the backend label for every built-in operator", () => {
+    for (const operator of operators) {
+      expect(operatorLabel(operator.id), operator.id).toBe(operator.label);
+    }
   });
 
   it("pins the select enums the backend and the forms accept", () => {
@@ -117,6 +125,7 @@ describe("operator contract", () => {
       const source = sourceById.get(entry.id);
       expect(source, entry.id).toBeDefined();
       if (!source) continue;
+      expect(entry.label).toBe(source.label);
       expect(entry.category).toBe(source.category);
       expect(entry.kind).toBe(
         source.kind === "branch" || source.kind === "sensor"
