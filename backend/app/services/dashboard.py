@@ -442,6 +442,7 @@ def _system_health(session: Session, actor: Actor, dag_ids: set[int]) -> dict | 
         )
     counter = session.get(RuntimeCounter, RUNTIME_COUNTER_ID)
     stale_after = get_settings().worker_stale_timeout_seconds
+    node_stall_after = get_settings().node_run_stall_seconds
 
     stale = 0
     if running:
@@ -449,7 +450,7 @@ def _system_health(session: Session, actor: Actor, dag_ids: set[int]) -> dict | 
             session,
             dag_ids,
             stale_after=stale_after,
-            node_stall_after=get_settings().node_run_stall_seconds,
+            node_stall_after=node_stall_after,
         )
     return {
         "queue_depth": int(queued or 0),
@@ -457,6 +458,9 @@ def _system_health(session: Session, actor: Actor, dag_ids: set[int]) -> dict | 
         "running_nodes": int(counter.running_nodes) if counter is not None else 0,
         "last_worker_heartbeat_at": _iso(last_heartbeat),
         "stale_after_seconds": int(stale_after),
+        # Node-mode runs report their own stall window so the dashboard can
+        # explain both thresholds instead of implying 60 s applies to every run.
+        "node_stall_after_seconds": int(node_stall_after),
         "stale_runs": stale,
     }
 
@@ -473,14 +477,22 @@ def _stale_runs(
     Sequential runs move ``runs.heartbeat_at`` during execution, so the run
     heartbeat is the proof of life. Node-mode runs refresh attempt leases
     instead: their run heartbeat is legitimately old while a long node runs, so
-    only an expired executable lease or a fully stalled run counts. The stall
-    branch mirrors ``finalizer._stalled()``: a live lease or a parked
-    ``RESCHEDULED`` attempt proves someone is still driving the run.
+    only an expired executable lease, a fully stalled run, or a reschedule that
+    nobody woke counts. The stall branch mirrors ``finalizer._stalled()``: a
+    live lease or a parked ``RESCHEDULED`` attempt proves someone is still
+    driving the run. Waiting is only legitimate while ``reschedule_at`` is in
+    the future or inside one wake window; a live worker polls due reschedules
+    every couple of seconds, so a wake that is overdue for ``stale_after``
+    seconds means the run is no longer being driven.
     """
     if not dag_ids:
         return 0
     now = datetime.now(timezone.utc)
     now_naive = now.replace(tzinfo=None)
+    # The bind value stays timezone-aware for PostgreSQL TIMESTAMPTZ. SQLite
+    # stores naive UTC and compares the same wall-clock fields, so both
+    # backends see one instant. Never compare stored values in Python here.
+    reschedule_cutoff = now - timedelta(seconds=max(0, stale_after))
     base = (
         Run.dag_id.in_(dag_ids),
         Run.listed_as("formal"),
@@ -530,6 +542,24 @@ def _stale_runs(
             Attempt.run_id == Run.id,
             Attempt.read_only.is_(False),
             Attempt.status == AttemptStatus.RESCHEDULED,
+            Attempt.reschedule_at.is_not(None),
+            Attempt.reschedule_at >= reschedule_cutoff,
+        )
+        .exists()
+    )
+    # A parked row with no wake time can never be woken, and one past the
+    # wake window was not picked up by any worker. Both are stale signals
+    # even when the progress clock was touched recently.
+    overdue_reschedule = (
+        select(Attempt.id)
+        .where(
+            Attempt.run_id == Run.id,
+            Attempt.read_only.is_(False),
+            Attempt.status == AttemptStatus.RESCHEDULED,
+            or_(
+                Attempt.reschedule_at.is_(None),
+                Attempt.reschedule_at < reschedule_cutoff,
+            ),
         )
         .exists()
     )
@@ -551,7 +581,13 @@ def _stale_runs(
             Run.node_mode.is_(True),
             or_(
                 expired_lease,
-                and_(~live_lease, ~waiting_reschedule, stalled_progress),
+                and_(
+                    ~live_lease,
+                    or_(
+                        overdue_reschedule,
+                        and_(~waiting_reschedule, stalled_progress),
+                    ),
+                ),
             ),
         )
     )

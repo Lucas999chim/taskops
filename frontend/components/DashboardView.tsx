@@ -108,6 +108,7 @@ type SystemHealth = {
   running_nodes: number;
   last_worker_heartbeat_at: string | null;
   stale_after_seconds: number;
+  node_stall_after_seconds: number;
   stale_runs: number;
 };
 
@@ -892,11 +893,12 @@ function SystemHealthCard({ health, now }: { health: SystemHealth; now: number }
         {health.stale_runs > 0 ? (
           <span className="inline-flex items-center gap-1.5 text-[var(--tone-failed-text)]">
             <TriangleAlert className="size-3.5" aria-hidden="true" />
-            {health.stale_runs} stale run{health.stale_runs === 1 ? "" : "s"} (no heartbeat for{" "}
-            {health.stale_after_seconds}s)
+            {health.stale_runs} stale run{health.stale_runs === 1 ? "" : "s"}: sequential
+            runs have no heartbeat for {health.stale_after_seconds}s; node-mode runs have an
+            expired lease or no progress for {health.node_stall_after_seconds}s.
           </span>
         ) : (
-          "No stale runs detected."
+          `No stale runs. Sequential runs go stale after ${health.stale_after_seconds}s without a heartbeat; node-mode runs after ${health.node_stall_after_seconds}s without progress or with an expired lease.`
         )}
       </div>
     </section>

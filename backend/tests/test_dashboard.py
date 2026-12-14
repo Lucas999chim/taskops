@@ -105,6 +105,7 @@ def _seed_attempt(
     lease_owner: str | None,
     lease_expires_at: datetime | None,
     created_at: datetime,
+    reschedule_at: datetime | None = None,
 ) -> int:
     with get_session_factory()() as session:
         attempt = Attempt(
@@ -116,6 +117,7 @@ def _seed_attempt(
             lease_owner=lease_owner,
             lease_expires_at=lease_expires_at,
             created_at=created_at,
+            reschedule_at=reschedule_at,
         )
         session.add(attempt)
         session.commit()
@@ -196,6 +198,12 @@ def test_admin_summary_aggregates_kpis_and_task_health(client):
     assert payload["system_health"] is not None
     assert payload["system_health"]["queue_depth"] == 0
     assert payload["system_health"]["running_runs"] == 1
+    assert payload["system_health"]["stale_after_seconds"] == int(
+        get_settings().worker_stale_timeout_seconds
+    )
+    assert payload["system_health"]["node_stall_after_seconds"] == int(
+        get_settings().node_run_stall_seconds
+    )
 
 
 def test_dashboard_published_flag_skips_empty_and_archived_versions(client):
@@ -497,7 +505,7 @@ def test_node_mode_run_with_a_long_live_lease_is_not_stale(client):
 
 
 def test_node_mode_run_waiting_for_a_reschedule_is_not_stale(client):
-    """A parked attempt is deliberately waiting, so it is never stalled."""
+    """A parked attempt with a future wake is deliberately waiting, so not stalled."""
     dag_id = _dag(client, "node-rescheduled")
     now = datetime.now(timezone.utc)
     stale_progress = now - timedelta(
@@ -518,10 +526,92 @@ def test_node_mode_run_waiting_for_a_reschedule_is_not_stale(client):
         lease_owner=None,
         lease_expires_at=None,
         created_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        reschedule_at=now + timedelta(minutes=5),
     )
 
     payload = client.get("/dashboard/summary?range=24h").json()
     assert payload["system_health"]["stale_runs"] == 0
+
+
+def test_overdue_reschedule_with_no_worker_is_stale(client):
+    """A wake nobody picked up counts even while the progress clock is fresh."""
+    dag_id = _dag(client, "node-overdue-reschedule")
+    now = datetime.now(timezone.utc)
+    run_id = _seed_run(
+        dag_id,
+        status=RunStatus.RUNNING,
+        created_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        started_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        heartbeat_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        node_mode=True,
+        last_progress_at=now,
+    )
+    _seed_attempt(
+        run_id,
+        status=AttemptStatus.RESCHEDULED,
+        lease_owner=None,
+        lease_expires_at=None,
+        created_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        reschedule_at=now - timedelta(minutes=5),
+    )
+
+    payload = client.get("/dashboard/summary?range=24h").json()
+    assert payload["system_health"]["stale_runs"] == 1
+
+
+def test_reschedule_inside_the_wake_grace_is_still_waiting(client):
+    """A wake that just came due is not stale before a poll can claim it."""
+    dag_id = _dag(client, "node-reschedule-grace")
+    now = datetime.now(timezone.utc)
+    stale_progress = now - timedelta(
+        seconds=get_settings().node_run_stall_seconds + 60
+    )
+    run_id = _seed_run(
+        dag_id,
+        status=RunStatus.RUNNING,
+        created_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        started_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        heartbeat_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        node_mode=True,
+        last_progress_at=stale_progress,
+    )
+    _seed_attempt(
+        run_id,
+        status=AttemptStatus.RESCHEDULED,
+        lease_owner=None,
+        lease_expires_at=None,
+        created_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        reschedule_at=now - timedelta(seconds=5),
+    )
+
+    payload = client.get("/dashboard/summary?range=24h").json()
+    assert payload["system_health"]["stale_runs"] == 0
+
+
+def test_rescheduled_attempt_without_a_wake_time_is_stale(client):
+    """A parked row with no reschedule_at can never be woken."""
+    dag_id = _dag(client, "node-missing-reschedule")
+    now = datetime.now(timezone.utc)
+    run_id = _seed_run(
+        dag_id,
+        status=RunStatus.RUNNING,
+        created_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        started_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        heartbeat_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        node_mode=True,
+        last_progress_at=now,
+    )
+    _seed_attempt(
+        run_id,
+        status=AttemptStatus.RESCHEDULED,
+        lease_owner=None,
+        lease_expires_at=None,
+        created_at=now.replace(tzinfo=None) - timedelta(minutes=10),
+        reschedule_at=None,
+    )
+
+    payload = client.get("/dashboard/summary?range=24h").json()
+    assert payload["system_health"]["stale_runs"] == 1
 
 
 def test_node_mode_stall_clock_falls_back_to_the_start(client):
