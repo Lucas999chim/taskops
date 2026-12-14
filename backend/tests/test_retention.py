@@ -12,6 +12,8 @@ from datetime import timedelta, timezone
 
 from sqlalchemy import select
 
+import pytest
+
 from app.config import get_settings
 from app.database import get_session_factory
 from app.models.attempt_xcom import AttemptXcom
@@ -21,6 +23,8 @@ from app.services.logs import attempt_log_file, log_root
 from app.services.retention import FINISHED_STATUSES, sweep_retention
 from app.services.xcom_store import store_attempt_xcom
 from app.worker import main as worker_main, poll_once
+
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
 
 _OK = {
     "nodes": [

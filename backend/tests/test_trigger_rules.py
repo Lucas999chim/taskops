@@ -426,7 +426,9 @@ def test_invalid_trigger_rule_is_422_on_publish_and_debug(client, tmp_path):
     assert dry.status_code == 422, dry.text
 
 
-def test_clear_and_dry_run_keep_working_with_a_join(client, tmp_path):
+def test_clear_and_dry_run_keep_working_with_a_join(
+    client, tmp_path, sequential_executor_for_legacy_tests
+):
     definition = _python_branch_diamond("none_failed_min_one_success", '"left"', tmp_path)
     dag_id = _publish(client, "trigger-clear-dry", definition)
     run_id = _trigger(client, dag_id)

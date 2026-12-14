@@ -150,7 +150,9 @@ def test_symlink_inside_root_to_a_file_inside_root_is_allowed(scripts):
 # ---------------------------------------------------------------------------
 
 
-def test_python_file_mode_args_templates_and_xcom(client, scripts, tmp_path):
+def test_python_file_mode_args_templates_and_xcom(
+    client, scripts, tmp_path, sequential_executor_for_legacy_tests
+):
     script = scripts / "etl" / "daily.py"
     script.parent.mkdir()
     script.write_text(
@@ -199,7 +201,9 @@ def test_python_file_mode_args_templates_and_xcom(client, scripts, tmp_path):
     assert _log(client, run_id, "py").find("script daily.py") >= 0
 
 
-def test_python_file_mode_missing_script_fails_without_retry(client, scripts):
+def test_python_file_mode_missing_script_fails_without_retry(
+    client, scripts, sequential_executor_for_legacy_tests
+):
     definition = {
         "nodes": [_node("py", "python", {"mode": "file", "script": "nope.py"})],
         "edges": [],
@@ -235,7 +239,9 @@ def _branch_graph(marker_dir: Path, selection: str) -> dict:
     }
 
 
-def test_python_branch_single_string_selects_one_direct_child(client, tmp_path):
+def test_python_branch_single_string_selects_one_direct_child(
+    client, tmp_path, sequential_executor_for_legacy_tests
+):
     dag_id = _version(client, "python-branch-single", _branch_graph(tmp_path, '"left"'))
     run_id = _trigger(client, dag_id)
     assert poll_once() == run_id
@@ -252,7 +258,9 @@ def test_python_branch_single_string_selects_one_direct_child(client, tmp_path):
     assert "branch selected [\"left\"]" in _log(client, run_id, "gate")
 
 
-def test_python_branch_empty_list_skips_every_child(client, tmp_path):
+def test_python_branch_empty_list_skips_every_child(
+    client, tmp_path, sequential_executor_for_legacy_tests
+):
     dag_id = _version(client, "python-branch-empty", _branch_graph(tmp_path, "[]"))
     run_id = _trigger(client, dag_id)
     assert poll_once() == run_id
@@ -266,7 +274,9 @@ def test_python_branch_empty_list_skips_every_child(client, tmp_path):
     assert not (tmp_path / "right").exists()
 
 
-def test_python_branch_unknown_or_non_direct_id_fails(client, tmp_path):
+def test_python_branch_unknown_or_non_direct_id_fails(
+    client, tmp_path, sequential_executor_for_legacy_tests
+):
     dag_id = _version(client, "python-branch-unknown", _branch_graph(tmp_path, '"nope"'))
     run_id = _trigger(client, dag_id)
     assert poll_once() == run_id
@@ -279,7 +289,9 @@ def test_python_branch_unknown_or_non_direct_id_fails(client, tmp_path):
     assert _statuses(client, run_id)["left"] == "cancelled"
 
 
-def test_python_branch_missing_output_fails(client, tmp_path):
+def test_python_branch_missing_output_fails(
+    client, tmp_path, sequential_executor_for_legacy_tests
+):
     definition = {
         "nodes": [
             _node("gate", "python_branch", {"code": "print('no marker')"}),
@@ -310,7 +322,9 @@ def test_python_branch_multi_select_runs_in_parallel_node_mode(
     assert _attempt(client, run_id, "gate")["selected_nodes"] == ["left", "right"]
 
 
-def test_python_branch_file_mode(client, scripts, tmp_path):
+def test_python_branch_file_mode(
+    client, scripts, tmp_path, sequential_executor_for_legacy_tests
+):
     script = scripts / "branches" / "pick.py"
     script.parent.mkdir()
     script.write_text(

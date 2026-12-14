@@ -17,6 +17,8 @@ from app.services.logs import log_message
 from app.services.operators.process_group import Budget, _nproc_limit, rlimit_preexec
 from app.worker import poll_once
 
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
+
 _LIMITS = (resource.RLIMIT_AS, resource.RLIMIT_CPU, resource.RLIMIT_FSIZE, resource.RLIMIT_NOFILE)
 
 

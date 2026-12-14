@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from app.database import get_session_factory
 from app.models.attempt import Attempt
 from app.models.dag import Dag
@@ -11,6 +13,8 @@ from app.services.graph import is_empty_graph
 from app.services.ldap_auth import set_directory
 from app.services.lifecycle import utcnow
 from app.worker import poll_once
+
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
 
 BASH = {
     "nodes": [{"id": "n", "display_name": "n", "operator": "bash", "config": {"command": "true"}}],

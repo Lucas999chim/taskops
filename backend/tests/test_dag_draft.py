@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import pytest
+
 from app.config import get_settings
 from app.services.ldap_auth import set_directory
 from app.worker import poll_once
+
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
 
 
 class FakeDirectory:

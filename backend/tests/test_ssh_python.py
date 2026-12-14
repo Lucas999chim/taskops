@@ -14,12 +14,16 @@ from pathlib import Path
 
 from sqlalchemy import select
 
+import pytest
+
 from app.database import get_session_factory
 from app.models.host import Host
 from app.services.credentials import open_ssh_launch
 from app.services.operators import python as python_module
 from app.services.operators import ssh as ssh_module
 from app.worker import poll_once
+
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
 
 
 def _version(client, name: str, definition: dict) -> int:

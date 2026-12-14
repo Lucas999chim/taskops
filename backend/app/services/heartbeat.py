@@ -159,12 +159,20 @@ def record_heartbeat(run_id: int, worker_id: str | None) -> bool:
 class Heartbeat:
     """Background refresh of one run's ``heartbeat_at`` and worker liveness.
 
-    The run claim keeps its own timestamp, and the same tick also touches
-    ``worker_heartbeats`` so a long legacy run that blocks the poll lane does
-    not make the container healthcheck report a healthy process as stale.
+    The run claim keeps its own timestamp. Only a real worker process also
+    touches ``worker_heartbeats`` (``touch_worker=True``) so a long legacy run
+    that blocks its poll lane does not make the container healthcheck report a
+    healthy process as stale. An API on-demand debug or try-run keeps its own
+    run heartbeat but must never create or refresh a worker liveness row.
     """
 
-    def __init__(self, run_id: int, worker_id: str | None) -> None:
+    def __init__(
+        self,
+        run_id: int,
+        worker_id: str | None,
+        *,
+        touch_worker: bool = False,
+    ) -> None:
         self._stop = threading.Event()
         interval = get_settings().worker_heartbeat_interval_seconds
         if interval <= 0:
@@ -172,7 +180,7 @@ class Heartbeat:
         self._thread = threading.Thread(
             target=self._loop,
             name=f"heartbeat-{run_id}",
-            args=(run_id, worker_id, interval),
+            args=(run_id, worker_id, interval, touch_worker),
             daemon=True,
         )
         self._thread.start()
@@ -181,17 +189,24 @@ class Heartbeat:
         self._stop.set()
         self._thread.join(timeout=1)
 
-    def _loop(self, run_id: int, worker_id: str | None, interval: float) -> None:
+    def _loop(
+        self,
+        run_id: int,
+        worker_id: str | None,
+        interval: float,
+        touch_worker: bool,
+    ) -> None:
         while not self._stop.wait(interval):
             # Liveness is independent of claim ownership: the process is still
             # alive even if the run moved on. A failure here must never stop
             # the run heartbeat below.
-            try:
-                touch_worker_heartbeat(current_worker_id())
-            except Exception:
-                logger.exception(
-                    "worker heartbeat refresh failed during run %s", run_id
-                )
+            if touch_worker:
+                try:
+                    touch_worker_heartbeat(current_worker_id())
+                except Exception:
+                    logger.exception(
+                        "worker heartbeat refresh failed during run %s", run_id
+                    )
             try:
                 owned = record_heartbeat(run_id, worker_id)
             except Exception:

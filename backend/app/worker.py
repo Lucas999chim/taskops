@@ -204,7 +204,7 @@ def _poll_once(pool: NodeSlotPool | None = None) -> int | None:
     claimed = claim_next_job()
     if claimed is None:
         return node_work
-    execute_claimed_run(claimed)
+    execute_claimed_run(claimed, worker_process=True)
     return claimed
 
 

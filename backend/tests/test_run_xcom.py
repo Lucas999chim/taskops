@@ -10,9 +10,13 @@ from __future__ import annotations
 
 import os
 
+import pytest
+
 from app.services.logs import attempt_log_file
 from app.services.xcom_store import store_attempt_xcom
 from app.worker import poll_once
+
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
 
 _PUSH = {
     "nodes": [

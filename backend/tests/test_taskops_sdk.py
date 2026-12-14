@@ -35,6 +35,8 @@ from tests.test_http_operator import _origin, _server, _stop
 from tests.test_smtp_connections import SmtpSink
 from tests.test_ssh_python import _Sshd, _alive
 
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
+
 
 @pytest.fixture(autouse=True)
 def _allow_loopback_http(monkeypatch):

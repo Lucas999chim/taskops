@@ -17,6 +17,8 @@ from app.services.operators.sftp_sensor import _Timeout, parse_watch, poll_until
 from app.services.run_files import run_dir_path
 from app.worker import poll_once
 
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
+
 _PASSWORD = "s3cret-sftp-pass"
 _USER = "qa75"
 

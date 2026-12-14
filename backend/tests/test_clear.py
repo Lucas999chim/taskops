@@ -18,6 +18,8 @@ from app.services.job_claim import claim_next_job
 from app.services.logs import attempt_log_file
 from app.worker import poll_once
 
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
+
 CHAIN = {
     "nodes": [
         {"id": "extract", "display_name": "extract"},

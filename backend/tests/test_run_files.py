@@ -20,6 +20,8 @@ from app.services.run_files import (
 )
 from app.worker import poll_once
 
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
+
 _ESCAPES = (
     "",
     ".",
