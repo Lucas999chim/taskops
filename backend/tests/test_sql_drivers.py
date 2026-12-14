@@ -5,12 +5,16 @@ from __future__ import annotations
 import ssl
 import types
 
+import pytest
+
 from app.services.sql_driver import (
     UnsupportedSqlDriver,
     plan_sql_target,
     unsupported_driver_message,
 )
 from app.worker import poll_once
+
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
 
 _PASSWORD = "s3cret-db-pass"
 _SUPPORTED = "Choose MySQL, PostgreSQL, or Oracle."

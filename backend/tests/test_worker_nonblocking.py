@@ -332,6 +332,32 @@ def test_pool_fill_stops_between_claims_after_a_stop_request(monkeypatch):
         pool.shutdown()
 
 
+def test_node_tick_honours_should_stop_before_claiming(client, node_env):
+    """The blocking lane forwards should_stop, so a stop signal claims nothing."""
+    node_env(
+        WORKER_NODE_SLOTS="2",
+        NODE_MAX_PARALLEL_PER_RUN="2",
+        NODE_MAX_PARALLEL_GLOBAL="2",
+    )
+    dag_id = _version(
+        client,
+        "node-tick-stop",
+        _fan_out("node-tick-stop", {"blocked": "true"}),
+    )
+    run_id = _trigger(client, dag_id)
+
+    assert (
+        node_executor.node_tick(
+            worker_id="worker-nodetick", should_stop=lambda: True
+        )
+        is None
+    )
+
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "queued"
+    assert {row["status"] for row in body["attempts"]} == {"queued"}
+
+
 def test_inflight_sigterm_stops_claiming_the_next_node(client, node_env):
     """SIGTERM while a node runs: drain it, never claim its sibling."""
     node_env(
@@ -409,7 +435,9 @@ def _schedule_clock(monkeypatch, moment: datetime) -> dict[str, datetime]:
     return state
 
 
-def test_worker_poll_fires_a_due_schedule_without_an_api_tick(client, monkeypatch):
+def test_worker_poll_fires_a_due_schedule_without_an_api_tick(
+    client, monkeypatch, sequential_executor_for_legacy_tests
+):
     """The poll's real scheduler tick queues one formal run at the due minute."""
     clock = _schedule_clock(monkeypatch, datetime(2026, 10, 15, 8, 0, 0))
     dag_id = _version(

@@ -11,18 +11,19 @@ import os
 import subprocess
 import threading
 import time
+from datetime import timedelta
 
 import pytest
 from sqlalchemy import select, update
 
 from app.config import get_settings
 from app.database import get_session_factory
-from app.models.attempt import Attempt
+from app.models.attempt import Attempt, AttemptStatus
 from app.models.attempt_xcom import AttemptXcom
 from app.models.run import Run, RunStatus
 from app.services import node_executor
 from app.services.heartbeat import current_worker_id
-from app.services.lifecycle import as_status
+from app.services.lifecycle import as_status, utcnow
 from app.services.node_executor import (
     activate_queued_node_run,
     claim_next_ready_executable_node,
@@ -247,6 +248,58 @@ def test_control_node_cancel_marks_it_cancelled_without_a_process(client, node_m
     assert as_status(row.status) is RunStatus.CANCELLED
     assert row.lease_owner is None
     assert row.cancel_requested_at is None
+
+
+def test_cancel_keeps_a_parked_attempt_error_summary(client, node_mode):
+    """Cancel coalesces summaries: a specific parked cause must survive."""
+    dag_id = _version(
+        client,
+        "phase3-cancel-coalesce",
+        {
+            "nodes": [
+                {
+                    "id": "kept",
+                    "display_name": "kept",
+                    "operator": "bash",
+                    "config": {"command": "true"},
+                },
+                {
+                    "id": "blank",
+                    "display_name": "blank",
+                    "operator": "bash",
+                    "config": {"command": "true"},
+                },
+            ],
+            "edges": [],
+        },
+    )
+    run_id = _trigger(client, dag_id)
+    assert activate_queued_node_run("worker-a") == run_id
+    with get_session_factory()() as session:
+        kept = session.scalar(
+            select(Attempt).where(Attempt.run_id == run_id, Attempt.node_id == "kept")
+        )
+        blank = session.scalar(
+            select(Attempt).where(Attempt.run_id == run_id, Attempt.node_id == "blank")
+        )
+        assert kept is not None and blank is not None
+        kept.status = AttemptStatus.RESCHEDULED
+        kept.reschedule_at = utcnow() + timedelta(minutes=5)
+        kept.error_summary = "sensor: waiting for the file"
+        blank.status = AttemptStatus.RESCHEDULED
+        blank.reschedule_at = utcnow() + timedelta(minutes=5)
+        blank.error_summary = None
+        session.commit()
+
+    response = client.post(f"/runs/{run_id}/cancel")
+
+    assert response.status_code == 200, response.text
+    kept_row = _db_attempt(_attempt(client, run_id, "kept")["id"])
+    blank_row = _db_attempt(_attempt(client, run_id, "blank")["id"])
+    assert as_status(kept_row.status) is RunStatus.CANCELLED
+    assert kept_row.error_summary == "sensor: waiting for the file"
+    assert as_status(blank_row.status) is RunStatus.CANCELLED
+    assert blank_row.error_summary == "cancelled"
 
 
 # ---------------------------------------------------------------------------

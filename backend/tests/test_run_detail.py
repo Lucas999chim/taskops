@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import pytest
+
 from app.models.run import CLEAR_CONFIRM_TEXT
 from app.services.job_claim import claim_next_job
+
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
 
 SNAPSHOT = {
     "nodes": [

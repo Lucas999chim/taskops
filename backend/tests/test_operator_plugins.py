@@ -17,6 +17,8 @@ from app.services.connection_gate import GateTarget, order_targets
 from app.services.operators.registry import registry
 from app.worker import poll_once
 
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
+
 
 @pytest.fixture()
 def plugins(tmp_path, monkeypatch):

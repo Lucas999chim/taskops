@@ -139,6 +139,9 @@ services:
       RUN_DIRECTORY_SWEEP_SECONDS: ${RUN_DIRECTORY_SWEEP_SECONDS:-60}
       WORKER_HEARTBEAT_INTERVAL_SECONDS: ${WORKER_HEARTBEAT_INTERVAL_SECONDS:-5}
       WORKER_STALE_TIMEOUT_SECONDS: ${WORKER_STALE_TIMEOUT_SECONDS:-60}
+      # Optional identity prefix; empty means socket.gethostname(). The compose
+      # healthcheck reads the same value, so both sides scope the same rows.
+      WORKER_HOSTNAME: ${WORKER_HOSTNAME:-}
       # SIGTERM/SIGINT grace for in-flight node slots before a forced exit.
       WORKER_SHUTDOWN_GRACE_SECONDS: ${WORKER_SHUTDOWN_GRACE_SECONDS:-10}
       NODE_LEVEL_CONCURRENCY: ${NODE_LEVEL_CONCURRENCY:-1}

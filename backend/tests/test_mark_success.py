@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import pytest
+
 from app.services.job_claim import claim_next_job
 from app.worker import poll_once
+
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
 
 
 def _dag(client, name: str, definition: dict) -> int:

@@ -31,6 +31,8 @@ from app.services.operators.limits import timeout_error
 from app.services.timeouts import effective_timeout
 from app.worker import poll_once
 
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
+
 _MESSAGE = "timeout_seconds must be a finite number between 0 and 86400"
 
 _OPERATOR_CONFIGS = [

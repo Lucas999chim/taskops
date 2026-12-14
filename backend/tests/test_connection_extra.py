@@ -8,6 +8,8 @@ from pathlib import Path
 
 from sqlalchemy import select, text
 
+import pytest
+
 from app.database import _ensure_connection_extra, get_session_factory
 from app.models.data_source import DataSource
 from app.models.host import Host
@@ -22,6 +24,8 @@ from app.services.credentials import open_sql_connection, open_ssh_launch
 from app.services.ldap_auth import set_directory
 from app.services.operators.process_group import Budget
 from app.worker import poll_once
+
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
 
 
 class FakeDirectory:

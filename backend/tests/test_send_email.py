@@ -9,12 +9,16 @@ from pathlib import Path
 
 from sqlalchemy import select
 
+import pytest
+
 from app.config import get_settings
 from app.database import get_session_factory
 from app.models.smtp_connection import SmtpConnection
 from app.services.logs import log_message
 from app.services.html_sanitize import sanitize_body_html
 from app.worker import poll_once
+
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
 
 _PASSWORD = "s3cret-smtp-pass"
 _FROM = "notices@example.com"

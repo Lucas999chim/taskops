@@ -276,7 +276,9 @@ def test_ready_query_matches_reference_on_random_dags(client):
     assert 0 < clear_cases < 300
 
 
-def test_branch_and_clear_subset_rules(client):
+def test_branch_and_clear_subset_rules(
+    client, sequential_executor_for_legacy_tests
+):
     definition = {
         "nodes": [
             {"id": "start", "display_name": "start", "operator": "bash", "config": {}},
@@ -346,6 +348,8 @@ def test_branch_and_clear_subset_rules(client):
 
 
 def test_flag_off_keeps_runs_sequential_and_flag_on_marks_formal_only(client, monkeypatch):
+    monkeypatch.setenv("NODE_LEVEL_CONCURRENCY", "0")
+    get_settings.cache_clear()
     dag = client.post("/dags", json={"name": "flag-snapshot", "concurrency": 5})
     assert dag.status_code == 201, dag.text
     dag_id = dag.json()["id"]
@@ -434,7 +438,9 @@ def test_default_flag_marks_formal_runs_node_mode(client, monkeypatch):
     get_settings.cache_clear()
 
 
-def test_normal_execution_and_clear_materialize_dependencies(client):
+def test_normal_execution_and_clear_materialize_dependencies(
+    client, sequential_executor_for_legacy_tests
+):
     from app.database import get_session_factory
     from app.models.run import CLEAR_CONFIRM_TEXT
     from app.services.execution import execute_claimed_run

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import pytest
+
 from app.models.run import CLEAR_CONFIRM_TEXT
 from app.worker import poll_once
+
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
 
 CHAIN = {
     "nodes": [

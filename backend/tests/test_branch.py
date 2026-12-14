@@ -4,10 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from app.services.graph import reachable_node_ids
 from app.services.logs import log_message
 from app.services.operators.branch import run_branch
 from app.worker import poll_once
+
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
 
 
 def _version(client, name: str, definition: dict) -> int:

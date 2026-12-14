@@ -15,15 +15,15 @@ from app.config import get_settings
 _TEST_CREDENTIAL_KEY = Fernet.generate_key().decode()
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture()
 def sequential_executor_for_legacy_tests(monkeypatch):
-    """Keep the suite on the sequential executor unless a test opts in.
+    """Opt-in pin to the legacy sequential executor.
 
-    The product default is ``NODE_LEVEL_CONCURRENCY=1`` since RFC-1 PR #3.
-    Most tests predate node mode and drive ``claim_next_job`` or
-    ``execute_claimed_run`` directly, so they pin the flag to 0 explicitly.
-    Node-mode tests set ``NODE_LEVEL_CONCURRENCY=1`` through their own
-    fixtures, which run after this autouse fixture.
+    The product default is ``NODE_LEVEL_CONCURRENCY=1``. Most of the suite runs
+    on that default; only a test that drives the legacy queue directly
+    (``claim_next_job`` / ``execute_claimed_run`` on a formal run) requests this
+    fixture so its run snapshots ``node_mode=False``. Node-mode tests keep
+    setting ``NODE_LEVEL_CONCURRENCY=1`` through their own fixtures.
     """
     monkeypatch.setenv("NODE_LEVEL_CONCURRENCY", "0")
     get_settings.cache_clear()

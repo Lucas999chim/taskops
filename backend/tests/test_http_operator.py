@@ -16,6 +16,8 @@ from app.models.http_connection import HttpConnection
 from app.services.logs import log_message
 from app.worker import poll_once
 
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
+
 _PASSWORD = "s3cret-http-pass"
 _BODY = b"response-marker-9f3"
 

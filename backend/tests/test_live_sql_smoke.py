@@ -13,6 +13,8 @@ from app.services import sql_driver
 from app.services.logs import log_message
 from app.worker import poll_once
 
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
+
 _OFF = {"0", "false", "no", "off"}
 _ON = {"1", "true", "yes", "on"}
 

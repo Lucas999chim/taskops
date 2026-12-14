@@ -28,6 +28,8 @@ from app.services.operators.sql_export import (
 )
 from app.worker import poll_once
 
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
+
 
 class _Watch:
     cancelled = False

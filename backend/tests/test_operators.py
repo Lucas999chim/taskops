@@ -8,6 +8,8 @@ import time
 
 from sqlalchemy import select
 
+import pytest
+
 from app.database import get_session_factory
 from app.models.attempt import Attempt
 from app.models.data_source import DataSource
@@ -17,6 +19,8 @@ from app.services.logs import attempt_log_file, log_message
 from app.services.lifecycle import set_attempt_status, transition_run
 from app.services.operators import sql_execute as sql_execute_module
 from app.worker import poll_once
+
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
 
 
 def _version(client, name: str, definition: dict, *, concurrency: int = 1) -> int:

@@ -6,9 +6,13 @@ import threading
 
 from sqlalchemy import select
 
+import pytest
+
 from app.database import get_session_factory
 from app.models.run import Run
 from app.services.job_claim import claim_next_job
+
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
 
 
 def _queued_run(client) -> int:

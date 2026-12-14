@@ -4,10 +4,14 @@ import ast
 import re
 from pathlib import Path
 
+import pytest
+
 from app.models.dag_version import OPERATORS
 from app.services.logs import log_message
 from app.services.operators.catalog import BINDINGS
 from app.worker import poll_once
+
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
 
 _OPERATORS_DIR = Path(__file__).resolve().parents[1] / "app" / "services" / "operators"
 _BANNED = (

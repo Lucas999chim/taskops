@@ -607,8 +607,8 @@ def _queue_run(
         schedule_fire_key=schedule_fire_key,
         scheduled_for=_naive_utc(scheduled_for),
         # Snapshot the flag when the run is queued. Debug, try-run, and
-        # dry-run stay sequential regardless of the flag. Default off keeps
-        # every existing run on the sequential executor.
+        # dry-run stay sequential regardless of the flag. NODE_LEVEL_CONCURRENCY
+        # defaults to 1, so a formal run is node-mode unless it is set to 0.
         node_mode=(not debug and not dry_run and node_mode_enabled()),
     )
     session.add(run)

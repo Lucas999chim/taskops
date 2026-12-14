@@ -19,6 +19,8 @@ from app.services.job_claim import claim_next_job
 from app.services.lifecycle import ALLOWED_TRANSITIONS, transition_run
 from app.services.trigger import trigger_dag
 
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
+
 
 def _dag(client, name: str, *, concurrency: int = 1) -> int:
     created = client.post(

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime
 
+import pytest
 from sqlalchemy import insert, select
 
 from app.config import Settings, get_settings
 from app.database import get_session_factory
-from app.models.attempt import Attempt
+from app.models.attempt import Attempt, AttemptStatus
 from app.models.audit import Audit
 from app.models.connection_slot import SLOT_HELD, ConnectionSlot
 from app.models.dag import Dag
@@ -321,6 +322,146 @@ def test_node_finalizer_walks_past_the_first_fifty_runs(client, monkeypatch):
     assert seen == expected
 
 
+def _activated_node_run(client, name: str) -> int:
+    dag_id = _dag(client, name)
+    triggered = client.post(f"/dags/{dag_id}/trigger", json={})
+    assert triggered.status_code == 201, triggered.text
+    run_id = triggered.json()["id"]
+    assert node_executor.activate_queued_node_run("worker-summary") == run_id
+    return run_id
+
+
+@pytest.mark.parametrize(
+    ("kept_summary", "expected"),
+    [
+        ("operator: specific cause", "operator: specific cause"),
+        (None, "failed: run finished"),
+    ],
+)
+def test_finalize_bulk_summary_coalesces_the_placeholder_error(
+    client, kept_summary, expected
+):
+    """The terminal bulk update keeps a specific summary and fills only NULL."""
+    run_id = _activated_node_run(client, "p2-finalize-summary")
+    with get_session_factory()() as session:
+        run = session.get(Run, run_id)
+        assert run is not None
+        attempts = list(
+            session.scalars(
+                select(Attempt).where(
+                    Attempt.run_id == run_id, Attempt.read_only.is_(False)
+                )
+            ).all()
+        )
+        node = next(row for row in attempts if row.node_id is not None)
+        placeholder = next(row for row in attempts if row.node_id is None)
+        node.status = AttemptStatus.FAILED
+        node.failure_cause = "operator_failed"
+        placeholder.status = AttemptStatus.QUEUED
+        placeholder.error_summary = kept_summary
+        run.last_progress_at = utcnow()
+        session.commit()
+
+    assert node_executor.finalize_run_if_done(run_id) == "failed"
+
+    with get_session_factory()() as session:
+        run = session.get(Run, run_id)
+        placeholder = session.scalar(
+            select(Attempt).where(
+                Attempt.run_id == run_id,
+                Attempt.node_id.is_(None),
+                Attempt.status == AttemptStatus.FAILED,
+            )
+        )
+        assert run is not None and run.status is RunStatus.FAILED
+        assert placeholder is not None
+        assert placeholder.error_summary == expected
+
+
+def test_cleanup_terminal_node_runs_settles_the_placeholder_directly(client):
+    """The housekeeping pass settles a leftover placeholder without a mock."""
+    dag_id = _dag(client, "p2-cleanup-placeholder")
+    with get_session_factory()() as session:
+        run = Run(
+            dag_id=dag_id,
+            dag_version_id=_version_id(session, dag_id),
+            status=RunStatus.FAILED,
+            triggered_by="local-admin",
+            node_mode=True,
+            inputs={},
+        )
+        session.add(run)
+        session.flush()
+        session.add(
+            Attempt(
+                run_id=run.id,
+                node_id=None,
+                attempt_number=1,
+                status=AttemptStatus.RUNNING,
+                error_summary="engine: kept cause",
+            )
+        )
+        session.commit()
+        run_id = run.id
+
+    node_executor._cleanup_terminal_node_runs()
+
+    with get_session_factory()() as session:
+        placeholder = session.scalar(
+            select(Attempt).where(
+                Attempt.run_id == run_id, Attempt.node_id.is_(None)
+            )
+        )
+        assert placeholder is not None
+        assert placeholder.status.value == AttemptStatus.FAILED.value
+        assert placeholder.error_summary == "engine: kept cause"
+
+
+def test_cleanup_terminal_node_runs_waits_for_a_running_executable(client):
+    """A live executable attempt keeps its run's placeholder untouched."""
+    dag_id = _dag(client, "p2-cleanup-live")
+    with get_session_factory()() as session:
+        run = Run(
+            dag_id=dag_id,
+            dag_version_id=_version_id(session, dag_id),
+            status=RunStatus.FAILED,
+            triggered_by="local-admin",
+            node_mode=True,
+            inputs={},
+        )
+        session.add(run)
+        session.flush()
+        session.add(
+            Attempt(
+                run_id=run.id,
+                node_id=None,
+                attempt_number=1,
+                status=AttemptStatus.RUNNING,
+            )
+        )
+        session.add(
+            Attempt(
+                run_id=run.id,
+                node_id="write",
+                attempt_number=1,
+                status=AttemptStatus.RUNNING,
+            )
+        )
+        session.commit()
+        run_id = run.id
+
+    node_executor._cleanup_terminal_node_runs()
+
+    with get_session_factory()() as session:
+        placeholder = session.scalar(
+            select(Attempt).where(
+                Attempt.run_id == run_id, Attempt.node_id.is_(None)
+            )
+        )
+        assert placeholder is not None
+        assert placeholder.status.value == AttemptStatus.RUNNING.value
+
+
 def test_dead_connection_slots_are_swept_without_touching_live_attempts(client):
     dag_id = _dag(client, "p2-slots")
     with get_session_factory()() as session:
@@ -432,6 +573,16 @@ def test_auth_me_chunks_sixty_six_thousand_real_dags(client):
     response = client.get("/auth/me", headers=headers)
     assert response.status_code == 200, response.text
     assert response.json()["can_clear_any"] is False
+
+
+def test_worker_compose_passes_worker_hostname():
+    """The compose worker and its healthcheck must see the same identity."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    compose = (root / "docker-compose.yml").read_text(encoding="utf-8")
+    worker = compose.split("\n  worker:", 1)[1].split("\n  frontend:", 1)[0]
+    assert "WORKER_HOSTNAME: ${WORKER_HOSTNAME:-}" in worker
 
 
 def test_deployment_examples_bind_loopback_and_allow_ten_megabyte_uploads():

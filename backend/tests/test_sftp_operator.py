@@ -8,6 +8,8 @@ from pathlib import Path
 
 from sqlalchemy import select
 
+import pytest
+
 from app.database import get_session_factory
 from app.models.dag_version import DagVersion
 from app.models.host import Host
@@ -16,6 +18,8 @@ from app.services.logs import log_message
 from app.services.run_files import run_dir_path
 from app.services.sftp_session import SftpError, SftpSession
 from app.worker import poll_once
+
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
 
 _PASSWORD = "s3cret-sftp-pass"
 _HOSTNAME = "files.internal.example"

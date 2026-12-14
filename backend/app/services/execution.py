@@ -110,17 +110,23 @@ class _NodeAttempt:
     retry_index: int = 0
 
 
-def execute_claimed_run(run_id: int) -> str:
-    """Run operators for a claimed run. Returns the status after this call."""
+def execute_claimed_run(run_id: int, *, worker_process: bool = False) -> str:
+    """Run operators for a claimed run. Returns the status after this call.
+
+    ``worker_process`` marks a call from the worker loop. Only that path
+    refreshes ``worker_heartbeats`` while a long legacy run blocks the poll
+    lane; an API on-demand debug or try-run must not create a worker liveness
+    row for the API process.
+    """
     try:
-        return _execute(run_id)
+        return _execute(run_id, worker_process=worker_process)
     except Exception:
         logger.exception("execution failed for run %s", run_id)
         _fail_quietly(run_id)
         raise
 
 
-def _execute(run_id: int) -> str:
+def _execute(run_id: int, *, worker_process: bool = False) -> str:
     with get_session_factory()() as session:
         run = session.get(Run, run_id)
         if run is None:
@@ -198,7 +204,7 @@ def _execute(run_id: int) -> str:
         by_id = {item.node_id: item for item in existing}
         existing = [by_id[node_id] for node_id in order]
 
-    beat = Heartbeat(run_id, owner)
+    beat = Heartbeat(run_id, owner, touch_worker=worker_process)
     watch = CancelWatch(run_id)
     gate = RunGate(run_id, owner)
     decisions: dict[str, str | tuple[str, ...]] = {}

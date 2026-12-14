@@ -8,6 +8,8 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
+import pytest
+
 from app.config import get_settings
 from app.database import get_session_factory
 from app.main import app, lifespan
@@ -21,13 +23,16 @@ from app.services.heartbeat import (
     record_heartbeat,
     record_worker_heartbeat,
     recover_stale_runs,
+    touch_worker_heartbeat,
 )
 from app.services.job_claim import claim_next_job
 from app.services.lifecycle import utcnow
 from app.worker import poll_once
 
+pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
 
-def _dag(client, name: str, *, concurrency: int = 1) -> int:
+
+def _dag(client, name: str, *, concurrency: int = 1, command: str = "true") -> int:
     created = client.post("/dags", json={"name": name, "concurrency": concurrency})
     assert created.status_code == 201, created.text
     dag_id = created.json()["id"]
@@ -35,7 +40,7 @@ def _dag(client, name: str, *, concurrency: int = 1) -> int:
         f"/dags/{dag_id}/versions",
         json={
             "definition": {
-                "nodes": [{"id": "n", "display_name": "n", "operator": "bash", "config": {"command": "true"}}],
+                "nodes": [{"id": "n", "display_name": "n", "operator": "bash", "config": {"command": command}}],
                 "edges": [],
             }
         },
@@ -172,7 +177,7 @@ def test_heartbeat_thread_keeps_the_worker_row_fresh(client, monkeypatch):
         row.last_seen_at = stale
         session.commit()
 
-    beat = Heartbeat(run_id, "worker-a")
+    beat = Heartbeat(run_id, "worker-a", touch_worker=True)
     try:
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline:
@@ -189,6 +194,40 @@ def test_heartbeat_thread_keeps_the_worker_row_fresh(client, monkeypatch):
         beat.close()
 
 
+def test_touch_worker_heartbeat_keeps_existing_slot_counts(client):
+    """A liveness touch must not reset active/max slots to defaults."""
+    record_worker_heartbeat("worker-slots", active_slots=3, max_slots=8)
+    with get_session_factory()() as session:
+        row = session.get(WorkerHeartbeat, "worker-slots")
+        assert row is not None
+        stale = datetime.now(timezone.utc) - timedelta(minutes=5)
+        row.last_seen_at = stale
+        session.commit()
+
+    touch_worker_heartbeat("worker-slots")
+
+    with get_session_factory()() as session:
+        row = session.get(WorkerHeartbeat, "worker-slots")
+        assert row is not None
+        assert row.last_seen_at > stale
+        assert row.active_slots == 3
+        assert row.max_slots == 8
+
+
+def test_api_debug_run_does_not_write_a_worker_heartbeat(client, monkeypatch):
+    """On-demand API execution keeps the run heartbeat but is not a worker."""
+    _use(monkeypatch, WORKER_HEARTBEAT_INTERVAL_SECONDS="0.05")
+    dag_id = _dag(client, "debug-liveness", command="sleep 0.4")
+
+    response = client.post(f"/dags/{dag_id}/debug")
+
+    assert response.status_code == 201, response.text
+    assert response.json()["status"] == "success"
+    with get_session_factory()() as session:
+        assert session.scalars(select(WorkerHeartbeat)).all() == []
+        assert latest_worker_heartbeat(session) is None
+
+
 def test_heartbeat_survives_a_failing_worker_liveness_write(client, monkeypatch):
     """A liveness write failure must not stop the run heartbeat."""
     _use(monkeypatch, WORKER_HEARTBEAT_INTERVAL_SECONDS="0.05")
@@ -202,7 +241,7 @@ def test_heartbeat_survives_a_failing_worker_liveness_write(client, monkeypatch)
         raise RuntimeError("liveness table unavailable")
 
     monkeypatch.setattr("app.services.heartbeat.touch_worker_heartbeat", boom)
-    beat = Heartbeat(run_id, "worker-a")
+    beat = Heartbeat(run_id, "worker-a", touch_worker=True)
     try:
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline:
