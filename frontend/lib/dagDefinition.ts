@@ -103,9 +103,10 @@ export type NodeOperator = OperatorName | typeof START_OPERATOR;
 
 /**
  * Timeout in seconds.
+ * An explicit null means no deadline, even when the backend sets a default.
  * A legacy draft may store a decimal string, or any invalid raw value (for
- * example an object, an array or null) that the inspector must keep visible
- * and validation must refuse instead of dropping.
+ * example an object, an array or a bad string) that the inspector must keep
+ * visible and validation must refuse instead of dropping.
  */
 export type TimeoutSeconds =
   | number
@@ -840,10 +841,12 @@ function configError(node: DagNode): string | null {
 }
 
 export function timeoutSecondsError(value: unknown): string | null {
-  // Only an absent key means "no limit". A legacy null is not a valid contract
-  // value: refusing it keeps the operator from silently picking up the
-  // environment default deadline when the draft is saved without the key.
-  if (value === undefined) return null;
+  // Absent means "no per-node override". An explicit null, a blank string, and
+  // zero mean "no deadline" and override the environment default. Only real
+  // invalid values (objects, arrays, bools, bad strings, negative or
+  // non-finite numbers, and values over the maximum) are refused.
+  if (value === undefined || value === null) return null;
+  if (typeof value === "string" && value.trim() === "") return null;
   if (
     typeof value !== "number" ||
     !Number.isFinite(value) ||
@@ -861,12 +864,11 @@ export function timeoutSecondsError(value: unknown): string | null {
  * a native number input would silently render it blank.
  */
 export function timeoutFieldText(value: unknown): string {
-  if (value === undefined) return "";
-  if (value === null) return "null";
+  if (value === undefined || value === null) return "";
   if (typeof value === "number" || typeof value === "boolean") {
     return String(value);
   }
-  if (typeof value === "string") return value;
+  if (typeof value === "string") return value.trim() === "" ? "" : value;
   try {
     return JSON.stringify(value) ?? String(value);
   } catch {
@@ -881,11 +883,13 @@ export function timeoutFieldText(value: unknown): string {
  * so the field can show an error and Publish keeps refusing it.
  */
 export function timeoutInputValue(text: string): {
-  value: number | string | undefined;
+  value: number | string | null | undefined;
   error: string | null;
 } {
   const trimmed = text.trim();
-  if (trimmed === "") return { value: undefined, error: null };
+  // Clearing the field commits an explicit null, not a dropped key: the node
+  // must keep no deadline even when NODE_DEFAULT_TIMEOUT_SECONDS is positive.
+  if (trimmed === "") return { value: null, error: null };
   if (!DECIMAL_NUMBER.test(trimmed)) {
     return { value: text, error: timeoutSecondsError(text) };
   }
@@ -1075,14 +1079,20 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
   if (typeof source.right === "string" || typeof source.right === "boolean") config.right = source.right;
   if (typeof source.right === "number" && Number.isFinite(source.right)) config.right = source.right;
   if ("timeout_seconds" in source && source.timeout_seconds !== undefined) {
-    // A legacy draft may store a finite number as text ("30"). Normalize it,
-    // and keep every other raw value (object, array, null, ...) so
-    // definitionError or Save draft can refuse it instead of silently
-    // dropping the timeout.
+    // An explicit null means no deadline. A blank legacy string is a cleared
+    // field, so keep it as that explicit null instead of dropping the key and
+    // silently falling back to the environment default. A legacy finite
+    // number stored as text ("30") is normalized; every other raw value
+    // (object, array, bool, bad string, ...) stays visible so definitionError
+    // or Save draft refuses it.
     const raw = source.timeout_seconds;
-    if (typeof raw === "string") {
+    if (raw === null) {
+      config.timeout_seconds = null;
+    } else if (typeof raw === "string") {
       const text = raw.trim();
-      if (text !== "") {
+      if (text === "") {
+        config.timeout_seconds = null;
+      } else {
         const parsed = decimalTimeout(text);
         config.timeout_seconds = parsed === null ? raw : parsed;
       }
@@ -1379,9 +1389,9 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
     next.keep_working_directory = true;
   }
   if (config.timeout_seconds !== undefined) {
-    // Keep every stored value, including invalid legacy ones such as null,
-    // an object or an array: Save and Publish refuse them in the inspector
-    // instead of dropping the key and reporting a false success.
+    // Keep explicit null (no deadline), along with invalid legacy values such
+    // as an object or an array: Save and Publish refuse the invalid ones in
+    // the inspector instead of dropping the key and reporting a false success.
     next.timeout_seconds = config.timeout_seconds;
   }
   if (typeof config.max_retries === "number" && Number.isFinite(config.max_retries)) {

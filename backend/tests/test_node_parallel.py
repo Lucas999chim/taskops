@@ -1,8 +1,8 @@
 """Phase 4: real node parallelism, caps, failure isolation, gate, XCom, redaction.
 
-Every test runs against a real PostgreSQL schema. The node-mode fixture turns
-the flag on only inside the test, so the rest of the suite keeps exercising the
-sequential path unchanged.
+Every test runs against a real PostgreSQL schema. Node mode is the product
+default; the ``node_env`` fixture pins its settings inside each test. Legacy
+sequential tests opt into ``sequential_executor_for_legacy_tests`` explicitly.
 """
 
 from __future__ import annotations

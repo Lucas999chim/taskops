@@ -243,10 +243,10 @@ describe("shared node timeout", () => {
     });
   });
 
-  it("rejects a timeout that is a bool, null, an invalid string, non-finite, negative, or too large", () => {
+  it("rejects a timeout that is a bool, an invalid string, non-finite, negative, or too large", () => {
     for (const value of [
       true,
-      null,
+      false,
       "abc",
       Number.NaN,
       Number.POSITIVE_INFINITY,
@@ -262,26 +262,48 @@ describe("shared node timeout", () => {
       expect(definitionError(parsed)).toBe(
         "n2: timeout_seconds must be a finite number between 0 and 86400",
       );
+      expect(timeoutDefinitionError(parsed)).toBe(
+        "n2: timeout_seconds must be a finite number between 0 and 86400",
+      );
     }
   });
 
-  it("accepts 0, an absent value, and the maximum", () => {
+  it("accepts 0, absent, explicit null, blank strings, and the maximum", () => {
     for (const config of [
       { command: "true", timeout_seconds: 0 },
       { command: "true" },
+      { command: "true", timeout_seconds: null },
+      { command: "true", timeout_seconds: "" },
+      { command: "true", timeout_seconds: "   " },
       { command: "true", timeout_seconds: MAX_TIMEOUT_SECONDS },
     ]) {
       const parsed = parseDefinition(definition("bash", config));
       expect(definitionError(parsed)).toBeNull();
+      expect(timeoutDefinitionError(parsed)).toBeNull();
     }
   });
 
-  it("loads an old snapshot without a timeout and executes with no limit", () => {
+  it("loads an old snapshot without a timeout and keeps the key omitted", () => {
     const parsed = parseDefinition(definition("bash", { command: "echo old" }));
     expect(definitionError(parsed)).toBeNull();
     const saved = serializeDefinition(parsed);
     const config = saved.nodes.find((item) => item.id === "n2")?.config;
     expect(config?.timeout_seconds).toBeUndefined();
+    expect(config !== undefined && "timeout_seconds" in config).toBe(false);
+  });
+
+  it("keeps an explicit null timeout as no deadline instead of falling back to the default", () => {
+    const parsed = parseDefinition(
+      definition("bash", { command: "true", timeout_seconds: null }),
+    );
+    const node = parsed.nodes.find((item) => item.id === "n2");
+    expect(node?.config.timeout_seconds).toBeNull();
+    expect(definitionError(parsed)).toBeNull();
+    expect(timeoutDefinitionError(parsed)).toBeNull();
+    const saved = serializeDefinition(parsed);
+    const config = saved.nodes.find((item) => item.id === "n2")?.config;
+    expect(config?.timeout_seconds).toBeNull();
+    expect(config !== undefined && "timeout_seconds" in config).toBe(true);
   });
 
   it("normalizes a finite legacy timeout string to a number when saving", () => {
@@ -329,36 +351,25 @@ describe("shared node timeout", () => {
     }
   });
 
-  it("keeps a legacy null timeout so saving refuses it", () => {
-    const parsed = parseDefinition(
-      definition("bash", { command: "true", timeout_seconds: null }),
-    );
-    const node = parsed.nodes.find((item) => item.id === "n2");
-    expect(node?.config.timeout_seconds).toBeNull();
-    expect(definitionError(parsed)).toBe(
-      "n2: timeout_seconds must be a finite number between 0 and 86400",
-    );
-    expect(timeoutDefinitionError(parsed)).toBe(
-      "n2: timeout_seconds must be a finite number between 0 and 86400",
-    );
-    const saved = serializeDefinition(parsed);
-    expect(saved.nodes.find((item) => item.id === "n2")?.config.timeout_seconds).toBeNull();
-  });
-
   it("shows an object or array legacy timeout in the inspector field", () => {
     expect(timeoutFieldText({ legacy: true })).toBe('{"legacy":true}');
     expect(timeoutFieldText(["30"])).toBe('["30"]');
   });
 
-  it("treats a legacy empty timeout string as no limit", () => {
-    const parsed = parseDefinition(
-      definition("bash", { command: "true", timeout_seconds: "" }),
-    );
-    const node = parsed.nodes.find((item) => item.id === "n2");
-    expect(node?.config.timeout_seconds).toBeUndefined();
-    expect(definitionError(parsed)).toBeNull();
-    const saved = serializeDefinition(parsed);
-    expect(saved.nodes.find((item) => item.id === "n2")?.config.timeout_seconds).toBeUndefined();
+  it("normalizes legacy empty and whitespace timeout strings to explicit null", () => {
+    for (const raw of ["", "   ", "\t\n"]) {
+      const parsed = parseDefinition(
+        definition("bash", { command: "true", timeout_seconds: raw }),
+      );
+      const node = parsed.nodes.find((item) => item.id === "n2");
+      expect(node?.config.timeout_seconds).toBeNull();
+      expect(definitionError(parsed)).toBeNull();
+      expect(timeoutDefinitionError(parsed)).toBeNull();
+      const saved = serializeDefinition(parsed);
+      const config = saved.nodes.find((item) => item.id === "n2")?.config;
+      expect(config?.timeout_seconds).toBeNull();
+      expect(config !== undefined && "timeout_seconds" in config).toBe(true);
+    }
   });
 
   it("normalizes decimal legacy timeout strings with surrounding space", () => {
@@ -396,18 +407,6 @@ describe("shared node timeout", () => {
     }
   });
 
-  it("treats a whitespace-only legacy timeout as no limit", () => {
-    const parsed = parseDefinition(
-      definition("bash", { command: "true", timeout_seconds: "   " }),
-    );
-    const node = parsed.nodes.find((item) => item.id === "n2");
-    expect(node?.config.timeout_seconds).toBeUndefined();
-    expect(definitionError(parsed)).toBeNull();
-    expect(timeoutDefinitionError(parsed)).toBeNull();
-    const saved = serializeDefinition(parsed);
-    expect(saved.nodes.find((item) => item.id === "n2")?.config.timeout_seconds).toBeUndefined();
-  });
-
   it("rejects a numeric legacy string above the maximum after normalization", () => {
     const parsed = parseDefinition(
       definition("bash", { command: "true", timeout_seconds: "1e308" }),
@@ -439,12 +438,17 @@ describe("timeout field input", () => {
     expect(timeoutFieldText(30)).toBe("30");
     expect(timeoutFieldText(30.5)).toBe("30.5");
     expect(timeoutFieldText(undefined)).toBe("");
-    expect(timeoutFieldText(null)).toBe("null");
+    expect(timeoutFieldText(null)).toBe("");
+    expect(timeoutFieldText("   ")).toBe("");
+    expect(timeoutSecondsError(undefined)).toBeNull();
+    expect(timeoutSecondsError(null)).toBeNull();
+    expect(timeoutSecondsError("")).toBeNull();
+    expect(timeoutSecondsError("   ")).toBeNull();
   });
 
   it("accepts blank and plain decimal text only", () => {
     for (const blank of ["", "   "]) {
-      expect(timeoutInputValue(blank)).toEqual({ value: undefined, error: null });
+      expect(timeoutInputValue(blank)).toEqual({ value: null, error: null });
     }
     for (const [text, expected] of [
       ["30", 30],

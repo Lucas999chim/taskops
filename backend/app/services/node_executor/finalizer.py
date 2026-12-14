@@ -481,8 +481,8 @@ def cancel_node_mode_run(session: Session, run: Run) -> Run:
         .values(
             status=AttemptStatus.CANCELLED,
             finished_at=now,
-            # Keep a specific summary the attempt already recorded; only an
-            # empty one becomes the generic cancel cause.
+            # Keep a specific summary the attempt already recorded; only a
+            # NULL summary becomes the generic cancel cause.
             error_summary=func.coalesce(
                 Attempt.error_summary, bounded_error_summary("cancelled")
             ),

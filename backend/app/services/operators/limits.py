@@ -4,10 +4,10 @@
 operator-specific. This module holds the one rule applied when a definition is
 saved, published, debugged, try-run, or dry-run:
 
-* absent, ``null`` and ``0`` mean no deadline;
+* absent, ``null``, a blank string and ``0`` mean no deadline;
 * a positive, finite number up to the configured maximum is a deadline;
-* a bool, string, ``NaN``, an infinity, a negative number, or a value above the
-  maximum is refused with one English sentence.
+* a bool, a non-blank string, ``NaN``, an infinity, a negative number, or a
+  value above the maximum is refused with one English sentence.
 
 Execution keeps its defensive behaviour: an old snapshot may still carry a bad
 value, and ``effective_timeout`` falls back or clamps without raising. Nothing
@@ -31,6 +31,8 @@ def timeout_error(config: Mapping[str, object] | None) -> str | None:
         return None
     raw = config.get("timeout_seconds")
     if raw is None:
+        return None
+    if isinstance(raw, str) and raw.strip() == "":
         return None
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return _message()

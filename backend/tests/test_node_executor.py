@@ -1,8 +1,9 @@
 """Phase 3 node executor: activation, claim, control lane, timeout, cancel.
 
 Every test runs against a real PostgreSQL 16 schema from the ``client``
-fixture. Node mode is enabled only inside the ``node_mode`` fixture, so the
-existing suite continues to exercise the sequential path with the flag off.
+fixture. Node mode is the product default (``NODE_LEVEL_CONCURRENCY=1``); the
+``node_mode`` fixture pins its executor settings per test. Legacy sequential
+tests opt into ``sequential_executor_for_legacy_tests`` explicitly.
 """
 
 from __future__ import annotations
@@ -300,6 +301,66 @@ def test_cancel_keeps_a_parked_attempt_error_summary(client, node_mode):
     assert kept_row.error_summary == "sensor: waiting for the file"
     assert as_status(blank_row.status) is RunStatus.CANCELLED
     assert blank_row.error_summary == "cancelled"
+
+
+@pytest.mark.parametrize(
+    ("kept_summary", "expected"),
+    [
+        ("engine: kept placeholder cause", "engine: kept placeholder cause"),
+        (None, "cancelled"),
+    ],
+)
+def test_cancel_coalesces_placeholder_error_summary(
+    client, node_mode, kept_summary, expected
+):
+    """Cancel covers the node_id IS NULL placeholder branch directly."""
+    dag_id = _version(
+        client,
+        "phase3-cancel-placeholder",
+        {
+            "nodes": [
+                {
+                    "id": "work",
+                    "display_name": "work",
+                    "operator": "bash",
+                    "config": {"command": "sleep 5"},
+                },
+            ],
+            "edges": [],
+        },
+    )
+    run_id = _trigger(client, dag_id)
+    assert activate_queued_node_run("worker-a") == run_id
+    with get_session_factory()() as session:
+        placeholder = session.scalar(
+            select(Attempt).where(
+                Attempt.run_id == run_id,
+                Attempt.node_id.is_(None),
+                Attempt.read_only.is_(False),
+            )
+        )
+        assert placeholder is not None
+        assert as_status(placeholder.status) is RunStatus.RUNNING
+        placeholder.error_summary = kept_summary
+        session.commit()
+
+    response = client.post(f"/runs/{run_id}/cancel")
+
+    assert response.status_code == 200, response.text
+    assert client.get(f"/runs/{run_id}").json()["status"] == "cancelled"
+    with get_session_factory()() as session:
+        placeholder = session.scalar(
+            select(Attempt).where(
+                Attempt.run_id == run_id,
+                Attempt.node_id.is_(None),
+                Attempt.read_only.is_(False),
+            )
+        )
+        assert placeholder is not None
+        assert as_status(placeholder.status) is RunStatus.CANCELLED
+        assert placeholder.error_summary == expected
+        assert placeholder.finished_at is not None
+        assert placeholder.cancel_requested_at is None
 
 
 # ---------------------------------------------------------------------------

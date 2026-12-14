@@ -3,8 +3,9 @@
 The shared contract is defined by ``OperatorOutcome`` and the existing engine
 paths. These tests pin the Phase C2 additions around it:
 
-* admission refuses a bool, string, non-finite, negative, or above-maximum
-  ``timeout_seconds`` with one English sentence, before any operator runs;
+* admission accepts absent, ``null``, blank strings, ``0`` and positive finite
+  numbers, and refuses a bool, a non-blank string, non-finite, negative, or
+  above-maximum ``timeout_seconds`` with one English sentence;
 * execution keeps the legacy defensive fallback and clamp for old snapshots;
 * a real timeout is never retried, for bash, python and ssh;
 * a ``send_email`` debug/try-run preview builds and validates the message but
@@ -19,6 +20,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
+from app.config import get_settings
 from app.database import get_session_factory
 from app.models.dag_version import DagVersion
 from app.services.operators import python as python_module
@@ -210,10 +212,12 @@ def test_check_operator_rejects_a_bad_timeout(operator, config, value):
 
 
 @pytest.mark.parametrize(("operator", "config"), _OPERATOR_CONFIGS)
-def test_timeout_helper_accepts_zero_null_absent_and_the_maximum(operator, config):
+def test_timeout_helper_accepts_zero_null_blank_absent_and_the_maximum(operator, config):
     assert timeout_error(config) is None
     assert timeout_error({**config, "timeout_seconds": 0}) is None
     assert timeout_error({**config, "timeout_seconds": None}) is None
+    assert timeout_error({**config, "timeout_seconds": ""}) is None
+    assert timeout_error({**config, "timeout_seconds": "   "}) is None
     assert timeout_error({**config, "timeout_seconds": 86_400}) is None
 
 
@@ -221,6 +225,8 @@ def test_timeout_helper_accepts_zero_null_absent_and_the_maximum(operator, confi
     ("value", "expected"),
     [
         ("30", None),
+        ("", None),
+        ("   ", None),
         (float("nan"), None),
         (float("inf"), None),
         (float("-inf"), None),
@@ -233,6 +239,17 @@ def test_timeout_helper_accepts_zero_null_absent_and_the_maximum(operator, confi
 )
 def test_effective_timeout_is_defensive_for_old_snapshots(value, expected):
     assert effective_timeout({"timeout_seconds": value}) == expected
+
+
+def test_effective_timeout_default_applies_only_when_the_key_is_omitted(monkeypatch):
+    monkeypatch.setenv("NODE_DEFAULT_TIMEOUT_SECONDS", "7")
+    get_settings.cache_clear()
+    assert effective_timeout({}) == 7
+    assert effective_timeout({"timeout_seconds": None}) is None
+    assert effective_timeout({"timeout_seconds": ""}) is None
+    assert effective_timeout({"timeout_seconds": "   "}) is None
+    assert effective_timeout({"timeout_seconds": 0}) is None
+    assert effective_timeout({"timeout_seconds": 12}) == 12
 
 
 @pytest.mark.parametrize(("operator", "config"), _OPERATOR_CONFIGS)
@@ -267,11 +284,20 @@ def test_publish_rejects_a_bad_timeout(client, operator, config):
     assert response.json()["detail"] == f"{operator}: {_MESSAGE}"
 
 
-def test_publish_accepts_zero_and_the_maximum(client):
+def test_publish_accepts_zero_null_blank_and_the_maximum(client):
     created = client.post("/dags", json={"name": "c2-publish-ok", "concurrency": 1})
     assert created.status_code == 201, created.text
     dag_id = created.json()["id"]
-    for index, value in enumerate((0, 86_400)):
+    for index, value in enumerate((0, 86_400, None, "", "   ")):
+        draft = client.put(
+            f"/dags/{dag_id}/draft",
+            json={
+                "definition": _definition(
+                    "bash", {"command": "true", "timeout_seconds": value}
+                )
+            },
+        )
+        assert draft.status_code == 200, (index, draft.text)
         response = client.post(
             f"/dags/{dag_id}/versions",
             json={
