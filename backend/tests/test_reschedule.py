@@ -424,7 +424,9 @@ def test_cancel_and_clear_a_rescheduled_wait(client, node_mode):
     assert _attempt(client, run_id, "wait")["status"] == "rescheduled"
     cancelled = client.post(f"/runs/{run_id}/cancel")
     assert cancelled.status_code == 200, cancelled.text
-    assert _attempt(client, run_id, "wait")["status"] == "cancelled"
+    wait = _attempt(client, run_id, "wait")
+    assert wait["status"] == "cancelled"
+    assert wait["error_summary"] == "cancelled"
     cleared = client.post(
         f"/runs/{run_id}/clear",
         json={

@@ -11,6 +11,7 @@ from sqlalchemy.exc import DatabaseError, IntegrityError
 
 from app.database import get_engine, get_session_factory, immediate_transaction
 from app.errors import ConcurrencyConflict, InvalidTransition
+from app.models.attempt import Attempt
 from app.models.audit import Audit, AuditAppendOnlyError
 from app.models.run import CLEAR_CONFIRM_TEXT, Run, RunStatus
 from app.services.clear_policy import evaluate_clear
@@ -165,6 +166,32 @@ def test_cancel_queued_releases_a_concurrency_slot(client):
     assert cancelled.json()["status"] == "cancelled"
     assert cancelled.json()["attempts"][0]["status"] == "cancelled"
     assert _trigger(client, dag_id).status_code == 201
+
+
+def test_cancel_keeps_a_more_specific_attempt_summary(client):
+    """The engine cause is only a floor; a stored operator message wins."""
+    dag_id = _dag(client, "cancel-summary")
+    run_id = _trigger(client, dag_id).json()["id"]
+    with get_session_factory()() as session:
+        run = session.get(Run, run_id)
+        attempt = session.scalars(
+            select(Attempt).where(Attempt.run_id == run_id)
+        ).one()
+        attempt_id = attempt.id
+        attempt.error_summary = "operator said no"
+        session.commit()
+        assert run is not None
+        transition_run(
+            session,
+            run,
+            RunStatus.CANCELLED,
+            error_summary="cancelled",
+        )
+        session.commit()
+        session.expire_all()
+        stored = session.get(Attempt, attempt_id)
+        assert stored is not None
+        assert stored.error_summary == "operator said no"
 
 
 def test_invalid_transition_leaves_attempt_queued(client):

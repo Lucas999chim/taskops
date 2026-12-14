@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.errors import InvalidTransition, RunNotFound
 from app.models.attempt import Attempt, AttemptReadOnlyError, AttemptStatus
 from app.models.run import Run, RunStatus
+from app.services.logs import bounded_error_summary
 
 # queued → running → success | failed | cancelled
 # queued → cancelled releases a concurrency slot that has not started.
@@ -107,7 +108,8 @@ def attempt_transition_values(
 
     A start timestamp is written once and never overwritten by a reschedule
     wake; a terminal target stamps the finish. ``error_summary`` is written by
-    the caller that knows the failure message, not by a generic transition.
+    the caller that knows the failure message; ``transition_run`` supplies the
+    bounded engine cause and ``set_attempt_status`` accepts an optional one.
     """
     wanted = as_attempt_status(target)
     values: dict[str, object] = {"status": wanted}
@@ -119,13 +121,24 @@ def attempt_transition_values(
     return values
 
 
-def transition_run(session: Session, run: Run, target: RunStatus) -> Run:
+def transition_run(
+    session: Session,
+    run: Run,
+    target: RunStatus,
+    *,
+    error_summary: str | None = None,
+) -> Run:
     """Move ``run`` and writable attempts that are still on its current status.
 
     Attempts that execution already moved keep their status. From running, a
-    terminal target also takes writable attempts that are still queued. The run
-    update is conditional on the status we just read, so a worker claim and a
-    cancel cannot both win.
+    terminal target also takes writable attempts that are still queued or
+    rescheduled. The run update is conditional on the status we just read, so a
+    worker claim and a cancel cannot both win.
+
+    A failed or cancelled target writes one bounded ``error_summary`` to the
+    attempts it moves. ``error_summary`` is the engine cause (for example
+    ``stale_heartbeat``); when omitted, the target value is the floor. An
+    attempt that already carries a more specific operator message keeps it.
     """
     current = as_status(run.status)
     if target not in ALLOWED_TRANSITIONS[current]:
@@ -149,6 +162,14 @@ def transition_run(session: Session, run: Run, target: RunStatus) -> Run:
         attempt_statuses.extend(
             (AttemptStatus.QUEUED, AttemptStatus.RESCHEDULED)
         )
+    attempt_values = attempt_transition_values(target, now)
+    if target in {RunStatus.FAILED, RunStatus.CANCELLED}:
+        # A log tail was already persisted by the caller that knew the
+        # failure. Do not replace that more specific message.
+        attempt_values["error_summary"] = func.coalesce(
+            Attempt.error_summary,
+            bounded_error_summary(error_summary or target.value),
+        )
     session.execute(
         update(Attempt)
         .where(
@@ -156,7 +177,7 @@ def transition_run(session: Session, run: Run, target: RunStatus) -> Run:
             Attempt.read_only.is_(False),
             Attempt.status.in_(tuple(attempt_statuses)),
         )
-        .values(**attempt_transition_values(target, now))
+        .values(**attempt_values)
     )
     writable = session.scalar(
         select(func.count())
@@ -175,13 +196,21 @@ def transition_run(session: Session, run: Run, target: RunStatus) -> Run:
 
 
 def set_attempt_status(
-    session: Session, attempt: Attempt, target: RunStatus | AttemptStatus
+    session: Session,
+    attempt: Attempt,
+    target: RunStatus | AttemptStatus,
+    *,
+    error_summary: str | None = None,
 ) -> Attempt:
     """Move one writable attempt. The run status is unchanged.
 
     Run calls pass ``RunStatus``; reschedule wakes and operator outcomes may
     pass ``AttemptStatus``. Operator execution uses this so a node can reach
     success, failed, or rescheduled while the run is still running.
+
+    ``error_summary`` is written only when the caller supplies it and the
+    target is failed or cancelled; an existing value is never replaced. Most
+    callers persist the more specific operator log tail themselves.
     """
     if attempt.read_only:
         raise AttemptReadOnlyError("attempt is read-only")
@@ -189,6 +218,15 @@ def set_attempt_status(
     wanted = as_attempt_status(target)
     if wanted not in ALLOWED_ATTEMPT_TRANSITIONS[current]:
         raise InvalidTransition(current, wanted)
+    values = attempt_transition_values(wanted)
+    if error_summary and wanted in {
+        AttemptStatus.FAILED,
+        AttemptStatus.CANCELLED,
+    }:
+        values["error_summary"] = func.coalesce(
+            Attempt.error_summary,
+            bounded_error_summary(error_summary),
+        )
     result = session.execute(
         update(Attempt)
         .where(
@@ -196,7 +234,7 @@ def set_attempt_status(
             Attempt.read_only.is_(False),
             Attempt.status == current,
         )
-        .values(**attempt_transition_values(wanted))
+        .values(**values)
     )
     if result.rowcount != 1:
         raise InvalidTransition(current, target, lost_update=True)

@@ -74,6 +74,7 @@ def test_cancel_queued_formal_debug_and_dry_run(client):
     assert formal_cancel.json()["debug"] is False
     assert formal_cancel.json()["definition"] == SNAPSHOT
     assert formal_cancel.json()["attempts"][0]["status"] == "cancelled"
+    assert formal_cancel.json()["attempts"][0]["error_summary"] == "cancelled"
 
     debugged = client.post(f"/dags/{dag_id}/debug", json={"definition": LATER})
     assert debugged.status_code == 201, debugged.text

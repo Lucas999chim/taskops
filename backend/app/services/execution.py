@@ -303,6 +303,7 @@ def _execute(run_id: int) -> str:
                                 dag_id=dag_id,
                                 item=item,
                                 node=node,
+                                cause=outcome.message or None,
                             )
                         if retry is None:
                             break
@@ -483,12 +484,15 @@ def _queue_retry(
     dag_id: int,
     item: _NodeAttempt,
     node: dict,
+    cause: str | None = None,
 ) -> _NodeAttempt | None:
     """Mark this attempt failed and queue its retry, or return None.
 
     The sequential executor keeps the run claimed and executes the retry
     immediately. The row shape is identical to node mode: same attempt_number
-    (the Clear generation), retry_index + 1, and its own log path.
+    (the Clear generation), retry_index + 1, and its own log path. The failed
+    intermediate row persists the operator message now, because the retry log
+    line alone disappears with the log file.
     """
     limit = node_retry_limit(node)
     old_log_path = attempt_log_file(dag_id, run_id, item.id)
@@ -499,8 +503,16 @@ def _queue_retry(
         current_index = int(attempt.retry_index or 0)
         if current_index >= limit:
             return None
+        summary = attempt_error_summary(
+            dag_id, run_id, item.id, fallback=cause or "operator_failed"
+        )
         try:
-            set_attempt_status(session, attempt, RunStatus.FAILED)
+            set_attempt_status(
+                session,
+                attempt,
+                RunStatus.FAILED,
+                error_summary=summary,
+            )
         except InvalidTransition:
             session.rollback()
             return None
@@ -857,8 +869,18 @@ def _finish(run_id: int, target: RunStatus, detail: dict[str, object]) -> str:
             return status_value(run.status)
         if bool(run.dry_run):
             detail = {**detail, "dry_run": True}
+        summary = None
+        if target is RunStatus.FAILED:
+            summary = str(detail.get("reason") or detail.get("cause") or "failed")
+        elif target is RunStatus.CANCELLED:
+            summary = "cancelled"
         try:
-            updated = transition_run(tx.session, run, target)
+            updated = transition_run(
+                tx.session,
+                run,
+                target,
+                error_summary=summary,
+            )
         except InvalidTransition:
             tx.session.rollback()
             fresh = tx.session.get(Run, run_id)
