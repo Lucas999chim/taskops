@@ -179,6 +179,14 @@ describe("mergeOperatorEntries", () => {
     const merged = mergeOperatorEntries(builtins);
     expect(merged).toHaveLength(builtins.length);
   });
+
+  it("keeps the backend label for a built-in the catalog returned", () => {
+    const returned = fallbackOperatorEntries().map((entry) =>
+      entry.id === "ssh" ? { ...entry, label: "Backend SSH" } : entry,
+    );
+    const merged = mergeOperatorEntries(returned);
+    expect(merged.find((entry) => entry.id === "ssh")?.label).toBe("Backend SSH");
+  });
 });
 
 describe("groupOperators", () => {

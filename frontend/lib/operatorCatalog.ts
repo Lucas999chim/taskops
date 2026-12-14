@@ -3,11 +3,7 @@
 import { apiFetch } from "@/lib/api";
 import { useEffect, useMemo, useState } from "react";
 
-import {
-  OPERATORS,
-  isOperator,
-  operatorLabel,
-} from "@/lib/dagDefinition";
+import { OPERATORS, operatorLabel } from "@/lib/dagDefinition";
 import contract from "@/lib/operatorCatalogContract.json";
 import type { ConnectionLists, NamedConnection } from "@/lib/connectionCatalog";
 
@@ -234,15 +230,17 @@ export function readOperatorCatalog(body: unknown): OperatorCatalog | null {
   return { operators, errors };
 }
 
-/** Merge backend entries with any built-in the response omitted. */
+/**
+ * Merge backend entries with any built-in the response omitted.
+ *
+ * The backend label wins for a built-in the API returned; the local fallback
+ * is only used for entries the response did not include, and a contract test
+ * keeps that fallback identical to the backend labels.
+ */
 export function mergeOperatorEntries(
   entries: readonly OperatorCatalogEntry[],
 ): OperatorCatalogEntry[] {
-  const merged = entries.map((entry) =>
-    entry.builtin && isOperator(entry.id)
-      ? { ...entry, label: operatorLabel(entry.id) }
-      : entry,
-  );
+  const merged = [...entries];
   const seen = new Set(merged.map((entry) => entry.id));
   for (const entry of fallbackOperatorEntries()) {
     if (seen.has(entry.id)) continue;

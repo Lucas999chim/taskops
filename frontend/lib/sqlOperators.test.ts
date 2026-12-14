@@ -59,8 +59,8 @@ function definition(operator: string, config: Record<string, unknown>): DagDefin
 
 describe("Phase A SQL operators", () => {
   it("gives the new operators stable labels and defaults", () => {
-    expect(operatorLabel("sql_check")).toBe("SQL check");
-    expect(operatorLabel("sql_branch")).toBe("SQL branch");
+    expect(operatorLabel("sql_check")).toBe("SQL Check");
+    expect(operatorLabel("sql_branch")).toBe("SQL Branch");
     expect(operatorLabel("empty")).toBe("Empty");
     expect(defaultConfig("empty")).toEqual({});
     expect(defaultConfig("sql_execute")).toMatchObject({

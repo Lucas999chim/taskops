@@ -311,6 +311,39 @@ describe("shared node timeout", () => {
     expect(saved.nodes.find((item) => item.id === "n2")?.config.timeout_seconds).toBe("abc");
   });
 
+  it("keeps an object or array legacy timeout so saving refuses it", () => {
+    for (const raw of [{ legacy: true }, ["30"], { nested: { value: 1 } }]) {
+      const parsed = parseDefinition(
+        definition("bash", { command: "true", timeout_seconds: raw }),
+      );
+      const node = parsed.nodes.find((item) => item.id === "n2");
+      expect(node?.config.timeout_seconds).toEqual(raw);
+      expect(definitionError(parsed)).toBe(
+        "n2: timeout_seconds must be a finite number between 0 and 86400",
+      );
+      expect(timeoutDefinitionError(parsed)).toBe(
+        "n2: timeout_seconds must be a finite number between 0 and 86400",
+      );
+      const saved = serializeDefinition(parsed);
+      expect(saved.nodes.find((item) => item.id === "n2")?.config.timeout_seconds).toEqual(raw);
+    }
+  });
+
+  it("treats a legacy null timeout as no limit", () => {
+    const parsed = parseDefinition(
+      definition("bash", { command: "true", timeout_seconds: null }),
+    );
+    const node = parsed.nodes.find((item) => item.id === "n2");
+    expect(node?.config.timeout_seconds).toBeNull();
+    expect(definitionError(parsed)).toBeNull();
+    expect(timeoutDefinitionError(parsed)).toBeNull();
+  });
+
+  it("shows an object or array legacy timeout in the inspector field", () => {
+    expect(timeoutFieldText({ legacy: true })).toBe('{"legacy":true}');
+    expect(timeoutFieldText(["30"])).toBe('["30"]');
+  });
+
   it("treats a legacy empty timeout string as no limit", () => {
     const parsed = parseDefinition(
       definition("bash", { command: "true", timeout_seconds: "" }),

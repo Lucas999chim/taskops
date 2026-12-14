@@ -1,3 +1,4 @@
+import { operatorLabel } from "@/lib/dagDefinition";
 import type { DisplayKind, ListKind } from "@/lib/runDisplay";
 
 const OPERATOR_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
@@ -61,27 +62,35 @@ export const NODE_STATUS_OPTIONS = [
   { label: "Cancelled", value: "cancelled" },
 ];
 
+/** Display order for the node-run operator filter. */
+const OPERATOR_FILTER_ORDER = [
+  "start",
+  "branch",
+  "empty",
+  "bash",
+  "python",
+  "python_branch",
+  "python_sensor",
+  "sql_execute",
+  "sql_check",
+  "sql_branch",
+  "sql_export",
+  "http",
+  "ssh",
+  "sftp",
+  "sftp_sensor",
+  "sql_sensor",
+  "external_task_sensor",
+  "send_email",
+  "timedelta",
+] as const;
+
 export const OPERATOR_OPTIONS = [
   { label: "All operators", value: "" },
-  { label: "Start", value: "start" },
-  { label: "Branch", value: "branch" },
-  { label: "Empty", value: "empty" },
-  { label: "Bash", value: "bash" },
-  { label: "Python", value: "python" },
-  { label: "Python Branch", value: "python_branch" },
-  { label: "Python sensor", value: "python_sensor" },
-  { label: "SQL execute", value: "sql_execute" },
-  { label: "SQL check", value: "sql_check" },
-  { label: "SQL branch", value: "sql_branch" },
-  { label: "SQL export", value: "sql_export" },
-  { label: "HTTP", value: "http" },
-  { label: "SSH", value: "ssh" },
-  { label: "SFTP", value: "sftp" },
-  { label: "SFTP sensor", value: "sftp_sensor" },
-  { label: "SQL sensor", value: "sql_sensor" },
-  { label: "External task sensor", value: "external_task_sensor" },
-  { label: "Send email", value: "send_email" },
-  { label: "Wait", value: "timedelta" },
+  ...OPERATOR_FILTER_ORDER.map((operator) => ({
+    label: operator === "start" ? "Start" : operatorLabel(operator),
+    value: operator,
+  })),
 ];
 
 export function defaultRunFilters(kind: ListKind = "formal"): RunFilters {

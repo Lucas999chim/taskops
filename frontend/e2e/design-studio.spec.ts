@@ -165,7 +165,7 @@ test("left operator palette adds nodes, collapses, and keyboard shortcuts fit an
   // Drag-and-drop from the palette lands a node on the canvas.
   const beforeDrag = await page.locator(".react-flow__node").count();
   const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
-  await palette.getByRole("button", { name: "SSH" }).dispatchEvent("dragstart", { dataTransfer });
+  await palette.getByRole("button", { name: "SSH Command" }).dispatchEvent("dragstart", { dataTransfer });
   const frame = page.locator(".design-canvas__frame");
   const frameBox = await frame.boundingBox();
   expect(frameBox).not.toBeNull();
@@ -296,4 +296,73 @@ test("Test this node opens the inline test output drawer below the canvas", asyn
   expect(box).not.toBeNull();
   expect(box!.x).toBeGreaterThanOrEqual(0);
   expect(box!.x + box!.width).toBeLessThanOrEqual(1024);
+});
+
+test("a legacy object timeout stays visible and blocks save and publish", async ({ page }) => {
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E legacy timeout ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+
+  // A draft saved before timeout validation existed can still hold an object.
+  const legacyDefinition = {
+    nodes: [
+      {
+        id: "start",
+        display_name: "Start",
+        operator: "start",
+        config: {},
+        pass_output_to_downstream: false,
+        inputs: [],
+        position: { x: 40, y: 120 },
+      },
+      {
+        id: "n2",
+        display_name: "Legacy bash",
+        operator: "bash",
+        config: { command: "echo hello", timeout_seconds: { reason: "legacy" } },
+        pass_output_to_downstream: false,
+        inputs: [],
+        position: { x: 360, y: 120 },
+      },
+    ],
+    edges: [{ source: "start", target: "n2" }],
+    variables: [],
+  };
+  const expected = "n2: timeout_seconds must be a finite number between 0 and 86400";
+  let draftWrites = 0;
+  let publishWrites = 0;
+  await page.route(new RegExp(`/api/dags/${dagId}/draft$`), async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ definition: legacyDefinition, workdir_root: "/tmp" }),
+      });
+      return;
+    }
+    draftWrites += 1;
+    await route.continue();
+  });
+  await page.route(new RegExp(`/api/dags/${dagId}/versions$`), async (route) => {
+    if (route.request().method() === "POST") publishWrites += 1;
+    await route.continue();
+  });
+
+  await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  await page.locator(".react-flow__node").filter({ hasText: "Legacy bash" }).click();
+  await page.getByRole("tab", { name: "Advanced" }).click();
+  await expect(page.locator(".inspector-error__raw code")).toHaveText('{"reason":"legacy"}');
+
+  const errors = page.getByRole("status").filter({ hasText: expected });
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(errors).toHaveCount(1);
+  expect(draftWrites).toBe(0);
+
+  await page.getByRole("button", { name: "Publish version" }).click();
+  await expect(errors).toHaveCount(2);
+  expect(publishWrites).toBe(0);
 });
