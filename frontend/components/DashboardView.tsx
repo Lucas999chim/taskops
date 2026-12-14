@@ -32,6 +32,7 @@ import { apiFetch } from "@/lib/api";
 import {
   healthCounts,
   orderHealthTasks,
+  systemHealthFooter,
   taskHealthPageSize,
   type TaskHealthFilter,
 } from "@/lib/dashboardHealth";
@@ -893,12 +894,10 @@ function SystemHealthCard({ health, now }: { health: SystemHealth; now: number }
         {health.stale_runs > 0 ? (
           <span className="inline-flex items-center gap-1.5 text-[var(--tone-failed-text)]">
             <TriangleAlert className="size-3.5" aria-hidden="true" />
-            {health.stale_runs} stale run{health.stale_runs === 1 ? "" : "s"}: sequential
-            runs have no heartbeat for {health.stale_after_seconds}s; node-mode runs have an
-            expired lease or no progress for {health.node_stall_after_seconds}s.
+            {systemHealthFooter(health)}
           </span>
         ) : (
-          `No stale runs. Sequential runs go stale after ${health.stale_after_seconds}s without a heartbeat; node-mode runs after ${health.node_stall_after_seconds}s without progress or with an expired lease.`
+          systemHealthFooter(health)
         )}
       </div>
     </section>

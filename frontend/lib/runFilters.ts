@@ -1,4 +1,3 @@
-import { operatorLabel } from "@/lib/dagDefinition";
 import type { DisplayKind, ListKind } from "@/lib/runDisplay";
 
 const OPERATOR_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
@@ -60,37 +59,6 @@ export const NODE_STATUS_OPTIONS = [
   { label: "Succeeded", value: "success" },
   { label: "Failed", value: "failed" },
   { label: "Cancelled", value: "cancelled" },
-];
-
-/** Display order for the node-run operator filter. */
-const OPERATOR_FILTER_ORDER = [
-  "start",
-  "branch",
-  "empty",
-  "bash",
-  "python",
-  "python_branch",
-  "python_sensor",
-  "sql_execute",
-  "sql_check",
-  "sql_branch",
-  "sql_export",
-  "http",
-  "ssh",
-  "sftp",
-  "sftp_sensor",
-  "sql_sensor",
-  "external_task_sensor",
-  "send_email",
-  "timedelta",
-] as const;
-
-export const OPERATOR_OPTIONS = [
-  { label: "All operators", value: "" },
-  ...OPERATOR_FILTER_ORDER.map((operator) => ({
-    label: operator === "start" ? "Start" : operatorLabel(operator),
-    value: operator,
-  })),
 ];
 
 export function defaultRunFilters(kind: ListKind = "formal"): RunFilters {

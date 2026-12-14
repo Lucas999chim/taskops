@@ -13,6 +13,18 @@ async function signIn(page: Page) {
   await expect(page).toHaveURL(/\/$/);
 }
 
+function boxesOverlap(
+  first: { x: number; y: number; width: number; height: number },
+  second: { x: number; y: number; width: number; height: number },
+): boolean {
+  return (
+    first.x < second.x + second.width &&
+    first.x + first.width > second.x &&
+    first.y < second.y + second.height &&
+    first.y + first.height > second.y
+  );
+}
+
 function twoStepDefinition() {
   return {
     nodes: [
@@ -375,5 +387,79 @@ test("a legacy object timeout stays visible and blocks save and publish", async 
     expect(draftWrites).toBe(0);
     await expectRefused("Publish version");
     expect(publishWrites).toBe(0);
+  }
+});
+
+test("a visible toast stays clear of Publish and the inspector, and Publish still completes", async ({
+  page,
+}) => {
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E toast clearance ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+
+  const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition: twoStepDefinition() },
+  });
+  expect(draft.status()).toBe(200);
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  await page.locator(".react-flow__node").filter({ hasText: "Bash" }).click();
+  await page.getByRole("tab", { name: "Advanced" }).click();
+  await expect(page.getByText("Retries", { exact: true })).toBeVisible();
+  await expect(page.getByText("Environment", { exact: true })).toBeVisible();
+
+  const publishButton = page.getByRole("button", { name: "Publish version" });
+  const inspector = page.locator("aside");
+
+  for (const [index, width] of [1280, 1440].entries()) {
+    await page.setViewportSize({ width, height: 720 });
+    await expect(page.getByRole("status")).toHaveCount(0);
+    await page.getByRole("button", { name: "Save draft" }).click();
+    const toast = page.getByRole("status").filter({ hasText: "Draft saved" });
+    await expect(toast).toBeVisible();
+
+    const toastBox = await toast.boundingBox();
+    const publishBox = await publishButton.boundingBox();
+    const inspectorBox = await inspector.boundingBox();
+    expect(toastBox).not.toBeNull();
+    expect(publishBox).not.toBeNull();
+    expect(inspectorBox).not.toBeNull();
+    if (!toastBox || !publishBox || !inspectorBox) return;
+    // The toast must not cover the top Publish button or the lower inspector
+    // fields (Retries / Environment) at either desktop width.
+    expect(boxesOverlap(toastBox, publishBox)).toBe(false);
+    expect(boxesOverlap(toastBox, inspectorBox)).toBe(false);
+
+    // Leave the toast visible and publish directly: a covering toast would
+    // intercept the click or hide the action instead of completing it.
+    await publishButton.click();
+    await expect(page.getByText(`Published v${index + 1}`, { exact: true })).toBeVisible();
+    const versions = (await (
+      await page.request.get(`/api/dags/${dagId}/versions`)
+    ).json()) as unknown[];
+    expect(versions).toHaveLength(index + 1);
+
+    const dismiss = page.getByRole("status").getByRole("button", { name: "Dismiss" });
+    if ((await dismiss.count()) > 0) await dismiss.first().click();
+    await expect(page.getByRole("status")).toHaveCount(0);
+  }
+
+  // At phone width the centered toast still fits inside the viewport.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Save draft" }).click();
+  const mobileToast = page.getByRole("status").filter({ hasText: "Draft saved" });
+  await expect(mobileToast).toBeVisible();
+  const mobileBox = await mobileToast.boundingBox();
+  expect(mobileBox).not.toBeNull();
+  if (mobileBox) {
+    expect(mobileBox.x).toBeGreaterThanOrEqual(0);
+    expect(mobileBox.x + mobileBox.width).toBeLessThanOrEqual(390);
+    expect(mobileBox.y).toBeGreaterThanOrEqual(0);
+    expect(mobileBox.y + mobileBox.height).toBeLessThanOrEqual(844);
   }
 });

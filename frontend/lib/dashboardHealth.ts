@@ -17,6 +17,27 @@ export function taskHealthPageSize(viewportHeight: number): number {
   return Math.min(TASK_HEALTH_MAX_ROWS, Math.max(TASK_HEALTH_MIN_ROWS, rows));
 }
 
+export type SystemHealthFooterInput = {
+  stale_runs: number;
+  stale_after_seconds: number;
+  node_stall_after_seconds: number;
+};
+
+/**
+ * Footer copy for the System health card. Mirrors backend `_stale_runs`:
+ * sequential runs go stale without a heartbeat, while node-mode runs go stale
+ * with an expired lease, an overdue reschedule wake, or no progress for the
+ * node stall window.
+ */
+export function systemHealthFooter(health: SystemHealthFooterInput): string {
+  const { stale_runs, stale_after_seconds, node_stall_after_seconds } = health;
+  if (stale_runs > 0) {
+    const count = `${stale_runs} stale run${stale_runs === 1 ? "" : "s"}`;
+    return `${count}: sequential runs have no heartbeat for ${stale_after_seconds}s; node-mode runs have an expired lease, an overdue reschedule wake, or no progress for ${node_stall_after_seconds}s.`;
+  }
+  return `No stale runs. Sequential runs go stale after ${stale_after_seconds}s without a heartbeat; node-mode runs go stale with an expired lease, an overdue reschedule wake, or no progress for ${node_stall_after_seconds}s.`;
+}
+
 export type TaskHealth = "failed" | "running" | "succeeded" | "never";
 export type TaskHealthFilter = "all" | "issues" | "healthy";
 
