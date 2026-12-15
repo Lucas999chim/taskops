@@ -2,7 +2,11 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 
-/** Subscribe to a CSS media query without a hydration-time layout flash. */
+/**
+ * Subscribe to a CSS media query. SSR and the hydration render use the server
+ * snapshot, so visual defaults that must hold before hydration belong in CSS
+ * media queries rather than in JS-selected layout classes.
+ */
 export function useMediaQuery(query: string, serverSnapshot = false): boolean {
   const subscribe = useCallback(
     (onChange: () => void) => {

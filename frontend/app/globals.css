@@ -748,6 +748,30 @@
   min-height: 0;
 }
 
+/* Embedded Design tab below desktop width: use the remaining viewport height
+   instead of a fixed viewport offset so the canvas toolbar stays in the first
+   screen on phones, and trim horizontal padding so the 768px canvas keeps its
+   toolbar inside the border. Standalone design and >=1024px are unchanged. */
+@media (max-width: 1023px) {
+  .task-workspace-pane[data-design-active="true"] {
+    display: flex;
+    flex-direction: column;
+    padding-inline: 8px;
+    padding-bottom: 8px;
+  }
+
+  .task-workspace-pane[data-design-active="true"] > header,
+  .task-workspace-pane[data-design-active="true"] > [role="tablist"] {
+    flex: 0 0 auto;
+  }
+
+  .task-workspace-pane[data-design-active="true"] > .design-embedded-pane {
+    flex: 1 1 0%;
+    height: auto;
+    min-height: 220px;
+  }
+}
+
 /* Left collapsible Operator Palette, docked inside the canvas area. */
 .operator-palette {
   display: flex;
@@ -765,6 +789,16 @@
 .operator-palette.is-collapsed {
   flex-basis: 44px;
   width: 44px;
+}
+
+/* Phones default to the collapsed rail through CSS alone, so SSR paints the
+   collapsed palette before hydration. An explicit is-expanded override keeps
+   the reader's choice to expand it. */
+@media (max-width: 639px) {
+  .operator-palette:not(.is-expanded) {
+    flex-basis: 44px;
+    width: 44px;
+  }
 }
 
 .operator-palette__header {
@@ -821,6 +855,22 @@
 .operator-palette__toggle svg {
   width: 14px;
   height: 14px;
+}
+
+.operator-palette__toggle-icon--expand {
+  display: none;
+}
+
+.operator-palette__toggle-icon--collapse {
+  display: block;
+}
+
+.operator-palette.is-collapsed .operator-palette__toggle-icon--expand {
+  display: block;
+}
+
+.operator-palette.is-collapsed .operator-palette__toggle-icon--collapse {
+  display: none;
 }
 
 .operator-palette__body {
@@ -948,6 +998,34 @@
 .operator-palette.is-collapsed .operator-palette__dot,
 .operator-palette.is-collapsed .operator-palette__count {
   display: none;
+}
+
+@media (max-width: 639px) {
+  .operator-palette:not(.is-expanded) .operator-palette__header {
+    justify-content: center;
+    padding: 8px 4px 6px;
+  }
+
+  .operator-palette:not(.is-expanded) .operator-palette__title,
+  .operator-palette:not(.is-expanded) .operator-palette__group-title,
+  .operator-palette:not(.is-expanded) .operator-palette__label,
+  .operator-palette:not(.is-expanded) .operator-palette__dot,
+  .operator-palette:not(.is-expanded) .operator-palette__count {
+    display: none;
+  }
+
+  .operator-palette:not(.is-expanded) .operator-palette__item {
+    justify-content: center;
+    padding: 6px 4px;
+  }
+
+  .operator-palette:not(.is-expanded) .operator-palette__toggle-icon--expand {
+    display: block;
+  }
+
+  .operator-palette:not(.is-expanded) .operator-palette__toggle-icon--collapse {
+    display: none;
+  }
 }
 
 
