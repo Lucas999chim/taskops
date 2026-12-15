@@ -168,7 +168,8 @@ test("discarding an embedded design draft clears the dirty marker and reloads th
   await page.getByRole("tab", { name: "Design" }).click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${dagId}\\?tab=design$`));
   await expect(page.getByText("Start here")).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator(".react-flow__node")).toHaveCount(0);
+  await expect(page.locator(".react-flow__node")).toHaveCount(1);
+  await expect(page.locator(".react-flow__node").filter({ hasText: "Bash" })).toHaveCount(0);
   await expect(page.getByTestId("design-tab-dirty")).toHaveCount(0);
 });
 
