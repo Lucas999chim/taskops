@@ -5,6 +5,7 @@ export type LeasePhase =
   | { kind: "editing"; lastOkAt: number }
   | { kind: "watching"; holder: string }
   | { kind: "archive" }
+  | { kind: "paused" }
   | { kind: "closed" };
 
 export type ClaimReply =
@@ -44,9 +45,9 @@ export function leaseStep(phase: LeasePhase, event: LeaseEvent): LeaseStep {
     case "rejected":
       return onRejected(phase, event.rejection);
     case "leave":
-      return phase.kind === "closed"
-        ? stay(phase)
-        : { phase: { kind: "closed" }, effect: "release" };
+      if (phase.kind === "closed") return stay(phase);
+      if (phase.kind === "paused") return { phase: { kind: "closed" }, effect: "none" };
+      return { phase: { kind: "closed" }, effect: "release" };
     default: {
       const unreachable: never = event;
       throw new Error(`unknown lease event ${String(unreachable)}`);
@@ -68,6 +69,7 @@ export function leaseBanner(phase: LeasePhase): { tone: "self" | "other"; text: 
     case "claiming":
     case "syncing":
     case "archive":
+    case "paused":
     case "closed":
       return null;
     default: {
@@ -115,7 +117,7 @@ export function designLockRejection(body: unknown): string | null {
         ? `${rejection.holder} is editing`
         : `${rejection.holder} is editing, so this cannot be published or archived.`;
     case "lease_lost":
-      return null;
+      return "Edit lock was lost. Reload the task and try again.";
     default: {
       const unreachable: never = rejection;
       throw new Error(`unknown lease rejection ${String(unreachable)}`);
@@ -130,6 +132,11 @@ function onScope(phase: LeasePhase, inScope: boolean, archived: boolean): LeaseS
       return archived
         ? { phase: { kind: "archive" }, effect: "none" }
         : { phase: { kind: "claiming" }, effect: "claim" };
+    case "paused":
+      if (!inScope) return stay(phase);
+      return archived
+        ? { phase: { kind: "archive" }, effect: "none" }
+        : { phase: { kind: "claiming" }, effect: "claim" };
     case "archive":
       if (!inScope || archived) return stay(phase);
       return { phase: { kind: "claiming" }, effect: "claim" };
@@ -137,6 +144,7 @@ function onScope(phase: LeasePhase, inScope: boolean, archived: boolean): LeaseS
     case "syncing":
     case "editing":
     case "watching":
+      if (!inScope) return { phase: { kind: "paused" }, effect: "release" };
       return archived ? { phase: { kind: "archive" }, effect: "release" } : stay(phase);
     case "closed":
       return stay(phase);
@@ -153,6 +161,7 @@ function onClaimReply(phase: LeasePhase, reply: ClaimReply, sentAt: number): Lea
     case "loading":
       return stay(phase);
     case "archive":
+    case "paused":
     case "closed":
       return { phase, effect: reply.state === "holding" ? "release" : "none" };
     case "claiming":
@@ -187,6 +196,7 @@ function onTick(phase: LeasePhase, now: number, ttlSeconds: number): LeaseStep {
       return { phase, effect: "claim" };
     case "loading":
     case "archive":
+    case "paused":
     case "closed":
       return stay(phase);
     default: {
@@ -205,6 +215,7 @@ function onRejected(phase: LeasePhase, rejection: LeaseRejection): LeaseStep {
       break;
     case "loading":
     case "archive":
+    case "paused":
     case "closed":
       return stay(phase);
     default: {

@@ -279,6 +279,7 @@ test("Escape closes only the Select inside a dialog", async ({ page }) => {
   await page.goto(`/tasks/${task.id}?tab=design`);
   await page.getByRole("button", { name: "Task settings" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(1);
+  await page.getByRole("tab", { name: "Schedule" }).click();
   const timezone = await enableSchedule(page);
   await timezone.click();
   await expect(page.getByRole("listbox")).toHaveCount(1);
@@ -286,6 +287,8 @@ test("Escape closes only the Select inside a dialog", async ({ page }) => {
   await expect(page.getByRole("listbox")).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(1);
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading", { name: "Discard unsaved changes?" })).toBeVisible();
+  await page.getByRole("button", { name: "Discard changes" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 

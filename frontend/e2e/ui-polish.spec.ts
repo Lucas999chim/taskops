@@ -71,7 +71,7 @@ test("history names the trigger and Exit editing returns to Run", async ({ page 
   await expect(page.getByText("Unsaved").first()).toBeVisible();
   await page.getByRole("button", { name: "Exit editing" }).click();
   await expect(page.getByText("Leave this page?")).toBeVisible();
-  await page.getByRole("button", { name: "Leave", exact: true }).click();
+  await page.getByRole("button", { name: "Discard & leave", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
   await expect(page).toHaveURL(new RegExp(`/tasks/${dagId}\\?tab=run$`));
   await expect(page.getByRole("button", { name: "Run task" })).toBeVisible();
@@ -105,6 +105,7 @@ test("inspector defaults, copy/paste and the searchable timezone", async ({ page
   await page.getByRole("button", { name: "Done", exact: true }).click();
 
   await page.getByRole("button", { name: "Task settings" }).click();
+  await page.getByRole("tab", { name: "Schedule" }).click();
   const scheduleSwitch = page.getByRole("switch", { name: "Schedule enabled" });
   const timezone = page.getByRole("combobox", { name: "Timezone" });
   // The settings dialog loads asynchronously and can reset a toggle clicked
@@ -119,6 +120,9 @@ test("inspector defaults, copy/paste and the searchable timezone", async ({ page
   await timezone.press("Enter");
   await expect(timezone).toHaveValue(/Kuala/);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Discard unsaved changes?" })).toBeVisible();
+  await page.getByRole("button", { name: "Discard changes" }).click();
+  await expect(page.getByRole("heading", { name: "Task settings" })).toHaveCount(0);
 });
 
 test("runs read the node filter from the URL and keep rows across tabs", async ({ page }) => {

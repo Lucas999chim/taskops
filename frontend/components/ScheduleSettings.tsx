@@ -3,6 +3,7 @@
 import { apiFetch } from "@/lib/api";
 import timeZones from "@/lib/ianaTimeZones.json";
 import { readMacauPreview, type MacauPreview } from "@/lib/macauPreview";
+import { SCHEDULE_ZONE_FALLBACK, scheduleFormDirty } from "@/lib/scheduleDirty";
 import { DateTimePicker } from "@/components/ui/date-picker";
 import { Alert, Button, Input, Select, Switch, Tag, Typography } from "@/components/ui/kit";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -20,16 +21,17 @@ type ScheduleBody = {
 
 const CATCH_UP_REMINDER =
   "Catch-up may queue several runs, and those runs count against this task's concurrency.";
-const STORED_ZONE_FALLBACK = "Asia/Macau";
 
 export function ScheduleSettings({
   taskId,
   published,
   allowConfigure,
+  onDirtyChange,
 }: {
   taskId: string;
   published: boolean;
   allowConfigure: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [schedule, setSchedule] = useState<ScheduleBody | null>(null);
   const [preview, setPreview] = useState<MacauPreview | null>(null);
@@ -37,7 +39,7 @@ export function ScheduleSettings({
   const [catchUp, setCatchUp] = useState(true);
   const [cron, setCron] = useState("");
   const [dailyTime, setDailyTime] = useState("");
-  const [timeZone, setTimeZone] = useState(STORED_ZONE_FALLBACK);
+  const [timeZone, setTimeZone] = useState(SCHEDULE_ZONE_FALLBACK);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [loading, setLoading] = useState(true);
@@ -52,7 +54,7 @@ export function ScheduleSettings({
     setCatchUp(body.catch_up);
     setCron(body.cron ?? "");
     setDailyTime(body.daily_time ?? "");
-    setTimeZone(body.timezone?.trim() ? body.timezone : STORED_ZONE_FALLBACK);
+    setTimeZone(body.timezone?.trim() ? body.timezone : SCHEDULE_ZONE_FALLBACK);
     setStart(body.start ?? "");
     setEnd(body.end ?? "");
   }, []);
@@ -110,7 +112,7 @@ export function ScheduleSettings({
       setCatchUp(schedule?.catch_up ?? true);
       setCron(schedule?.cron ?? "");
       setDailyTime(schedule?.daily_time ?? "");
-      setTimeZone(schedule?.timezone?.trim() ? schedule.timezone : STORED_ZONE_FALLBACK);
+      setTimeZone(schedule?.timezone?.trim() ? schedule.timezone : SCHEDULE_ZONE_FALLBACK);
       setStart(schedule?.start ?? "");
       setEnd(schedule?.end ?? "");
     }
@@ -137,7 +139,7 @@ export function ScheduleSettings({
           enabled,
           cron: cron.trim() || null,
           daily_time: dailyTime.trim() || null,
-          timezone: timeZone.trim() || STORED_ZONE_FALLBACK,
+          timezone: timeZone.trim() || SCHEDULE_ZONE_FALLBACK,
           catch_up: catchUp,
           start: start.trim() || null,
           end: end.trim() || null,
@@ -176,6 +178,24 @@ export function ScheduleSettings({
     }
   }
 
+  const dirty = scheduleFormDirty(schedule, {
+    enabled,
+    catchUp,
+    cron,
+    dailyTime,
+    timeZone,
+    start,
+    end,
+  });
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => onDirtyChange?.(false);
+  }, [onDirtyChange]);
+
   if (!published) return null;
 
   return (
@@ -185,6 +205,7 @@ export function ScheduleSettings({
           Schedule
         </Typography.Title>
         {schedule ? <Tag>{schedule.enabled ? "Enabled" : "Off"}</Tag> : null}
+        {dirty ? <Tag color="orange">Unsaved</Tag> : null}
       </div>
       <div
         style={{

@@ -71,7 +71,10 @@ def test_save_draft_reloads_apart_from_the_published_version(client, tmp_path):
     ]
     created = client.post(f"/dags/{dag_id}/versions", json={"definition": published})
     assert created.status_code == 201, created.text
-    assert client.get(f"/dags/{dag_id}/draft").json() == {"definition": None, "workdir_root": _root()}
+    assert client.get(f"/dags/{dag_id}/draft").json() == {
+        "definition": published,
+        "workdir_root": _root(),
+    }
 
     saved = client.put(f"/dags/{dag_id}/draft", json={"definition": DRAFT})
     assert saved.status_code == 200, saved.text
@@ -101,6 +104,70 @@ def test_save_draft_reloads_apart_from_the_published_version(client, tmp_path):
     assert body["definition"] == published
     assert marker.read_text(encoding="utf-8").strip() == "published"
     assert client.get(f"/dags/{dag_id}/draft").json()["definition"]["nodes"][0]["id"] == "note"
+
+
+def test_publishing_replaces_an_older_draft(client):
+    dag_id = _dag(client, "publish-sync")
+    first = client.post(f"/dags/{dag_id}/versions", json={"definition": PUBLISHED})
+    assert first.status_code == 201, first.text
+    saved = client.put(f"/dags/{dag_id}/draft", json={"definition": DRAFT})
+    assert saved.status_code == 200, saved.text
+    assert client.get(f"/dags/{dag_id}/draft").json()["definition"] == DRAFT
+
+    newest = {
+        "nodes": [
+            {
+                "id": "write",
+                "display_name": "write",
+                "operator": "bash",
+                "config": {"command": "echo newest"},
+            }
+        ],
+        "edges": [],
+    }
+    published = client.post(f"/dags/{dag_id}/versions", json={"definition": newest})
+    assert published.status_code == 201, published.text
+    assert published.json()["version"] == 2
+
+    reloaded = client.get(f"/dags/{dag_id}/draft").json()
+    assert reloaded == {"definition": newest, "workdir_root": _root()}
+    versions = client.get(f"/dags/{dag_id}/versions").json()
+    assert [row["version"] for row in versions] == [2, 1]
+    assert versions[0]["definition"] == newest
+    assert versions[1]["definition"] == PUBLISHED
+
+
+def test_publishing_syncs_the_sanitized_version_into_the_draft(client):
+    dirty = (
+        "<p>Hello</p><script>window.__pwned = true</script>"
+        '<img src="x" onerror="window.__pwned = true">'
+    )
+    definition = {
+        "nodes": [
+            {
+                "id": "mail",
+                "display_name": "mail",
+                "operator": "send_email",
+                "config": {
+                    "smtp_connection": "billing",
+                    "to": "ada@example.com",
+                    "subject": "Hi",
+                    "body_html": dirty,
+                },
+            }
+        ],
+        "edges": [],
+    }
+    dag_id = _dag(client, "publish-sanitized")
+    published = client.post(f"/dags/{dag_id}/versions", json={"definition": definition})
+    assert published.status_code == 201, published.text
+    version = client.get(f"/dags/{dag_id}/versions").json()[0]["definition"]
+    draft = client.get(f"/dags/{dag_id}/draft").json()["definition"]
+    assert draft == version
+    html = draft["nodes"][0]["config"]["body_html"]
+    assert "<script" not in html
+    assert "onerror" not in html
+    assert "<p>Hello</p>" in html
 
 
 def test_operator_cannot_save_a_draft(client):

@@ -575,6 +575,12 @@ def create_dag_version(dag_id: int, body: DagVersionCreate, request: Request) ->
         if problem:
             raise HTTPException(status_code=422, detail=problem)
         version = append_version(session, dag_id, body.definition, published=True)
+        dag = session.get(Dag, dag_id)
+        assert dag is not None
+        # Publishing is also the latest draft: keep the canvas from reloading
+        # an older saved draft right after a direct publish.
+        dag.draft_definition = version.definition
+        session.flush()
         return {"id": version.id, "dag_id": dag_id, "version": version.version}
 
 
