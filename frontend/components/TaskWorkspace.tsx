@@ -1082,7 +1082,10 @@ export function TaskWorkspace({
       ) : null}
 
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-14 md:px-6 md:py-5">
+        <div
+          data-design-active={effectiveTab === "design" && detail !== null ? "true" : undefined}
+          className="task-workspace-pane min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-14 md:px-6 md:py-5"
+        >
         {numericTaskId === null ? (
           selectedFolderId === null ? (
             <OverviewPane
@@ -1222,7 +1225,7 @@ export function TaskWorkspace({
             {designMounted && canDesign ? (
               <div
                 className={cn(
-                  "h-[calc(100dvh-14.5rem)] min-h-[520px]",
+                  "design-embedded-pane h-[calc(100dvh-14.5rem)] min-h-[520px]",
                   effectiveTab !== "design" && "hidden",
                 )}
               >

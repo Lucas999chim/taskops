@@ -20,18 +20,25 @@ export function OperatorPalette({
   entries: readonly OperatorCatalogEntry[];
   onAdd: (operator: string) => void;
 }) {
-  // On phones the palette starts as a slim rail so the canvas and its bottom
-  // toolbar keep the full viewport width. The user can still expand it.
+  // On phones CSS collapses the palette to a slim rail before hydration so
+  // the first paint already matches the hydrated state. After hydration the
+  // media query drives the accessible state and click target, while the
+  // visual class records the collapsed default or an explicit reader choice.
   const narrow = useMediaQuery("(max-width: 639px)");
   const [collapseOverride, setCollapseOverride] = useState<boolean | null>(null);
   const collapsed = collapseOverride ?? narrow;
+  const stateClass = collapsed
+    ? " is-collapsed"
+    : collapseOverride === false
+      ? " is-expanded"
+      : "";
   const groups = groupOperators(entries);
 
   return (
     <section
       aria-label="Operator palette"
       data-testid="operator-palette"
-      className={`operator-palette${collapsed ? " is-collapsed" : ""}`}
+      className={`operator-palette${stateClass}`}
     >
       <div className="operator-palette__header">
         <span className="operator-palette__title">Operators</span>
@@ -42,11 +49,14 @@ export function OperatorPalette({
           aria-expanded={!collapsed}
           onClick={() => setCollapseOverride(!collapsed)}
         >
-          {collapsed ? (
-            <ChevronsRight aria-hidden="true" />
-          ) : (
-            <ChevronsLeft aria-hidden="true" />
-          )}
+          <ChevronsRight
+            className="operator-palette__toggle-icon operator-palette__toggle-icon--expand"
+            aria-hidden="true"
+          />
+          <ChevronsLeft
+            className="operator-palette__toggle-icon operator-palette__toggle-icon--collapse"
+            aria-hidden="true"
+          />
         </button>
       </div>
 

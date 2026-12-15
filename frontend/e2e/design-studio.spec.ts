@@ -639,3 +639,151 @@ test("a visible toast stays clear of Publish, the canvas toolbar and the inspect
     }
   }
 });
+
+test("embedded design keeps the canvas toolbar on the first screen and inside the canvas", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E embedded mobile layout ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition: twoStepDefinition() },
+  });
+  expect(draft.status()).toBe(200);
+
+  async function expectToolbarInside(viewport: { width: number; height: number }, label: string) {
+    const canvas = await page.locator(".design-canvas").boundingBox();
+    const toolbar = await page.locator(".canvas-toolbar").boundingBox();
+    expect(canvas, `canvas box at ${label}`).not.toBeNull();
+    expect(toolbar, `toolbar box at ${label}`).not.toBeNull();
+    if (!canvas || !toolbar) return;
+    await expect(page.locator(".canvas-toolbar")).toBeVisible();
+    expect(toolbar.x, `toolbar left edge at ${label}`).toBeGreaterThanOrEqual(canvas.x - 0.5);
+    expect(toolbar.x + toolbar.width, `toolbar right edge at ${label}`).toBeLessThanOrEqual(
+      canvas.x + canvas.width + 0.5,
+    );
+    expect(toolbar.y, `toolbar top edge at ${label}`).toBeGreaterThanOrEqual(0);
+    expect(toolbar.y + toolbar.height, `toolbar bottom edge at ${label}`).toBeLessThanOrEqual(
+      viewport.height,
+    );
+    expect(toolbar.x, `toolbar left viewport edge at ${label}`).toBeGreaterThanOrEqual(0);
+    expect(toolbar.x + toolbar.width, `toolbar right viewport edge at ${label}`).toBeLessThanOrEqual(
+      viewport.width,
+    );
+  }
+
+  // Embedded ?tab=design: phones show the toolbar without scrolling; 768px
+  // keeps the 272px toolbar inside the canvas instead of clipping 8px a side.
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 360, height: 800 },
+    { width: 768, height: 1024 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto(`/tasks/${dagId}?tab=design`);
+    await expect(page.locator(".react-flow__node")).toHaveCount(2, { timeout: 20_000 });
+    await expectToolbarInside(viewport, `${viewport.width}x${viewport.height}`);
+    const fitView = page.getByRole("button", { name: "Fit view", exact: true });
+    await expect(fitView).toBeVisible();
+    const fitBox = await fitView.boundingBox();
+    expect(fitBox).not.toBeNull();
+    if (fitBox) {
+      expect(fitBox.y + fitBox.height).toBeLessThanOrEqual(viewport.height);
+      const hit = await fitView.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        const top = document.elementFromPoint(
+          rect.left + rect.width / 2,
+          rect.top + rect.height / 2,
+        );
+        return top === element || element.contains(top);
+      });
+      expect(hit, `Fit view must be clickable at ${viewport.width}x${viewport.height}`).toBe(true);
+    }
+    const scroller = await page.locator(".task-workspace-pane").evaluate((element) => ({
+      top: element.scrollTop,
+      scrollHeight: element.scrollHeight,
+      clientHeight: element.clientHeight,
+    }));
+    expect(scroller.top).toBe(0);
+    expect(scroller.scrollHeight).toBeLessThanOrEqual(scroller.clientHeight + 1);
+  }
+
+  // Standalone design and desktop embedded layouts keep the expanded palette,
+  // docked inspector and in-viewport toolbar at 1280x720 and 1440x720.
+  for (const viewport of [
+    { width: 1280, height: 720 },
+    { width: 1440, height: 720 },
+  ]) {
+    for (const path of [`/tasks/${dagId}?tab=design`, `/tasks/${dagId}/design`]) {
+      await page.setViewportSize(viewport);
+      await page.goto(path);
+      await expect(page.locator(".react-flow__node")).toHaveCount(2, { timeout: 20_000 });
+      const palette = await page.getByTestId("operator-palette").boundingBox();
+      expect(palette?.width, `expanded palette at ${viewport.width}x${viewport.height}`).toBe(196);
+      await expect(page.locator("#design-inspector")).toBeVisible();
+      await expectToolbarInside(viewport, `${path} ${viewport.width}x${viewport.height}`);
+    }
+  }
+});
+
+test("phone design first load paints the palette collapsed without a hydration jump", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E palette hydration ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition: twoStepDefinition() },
+  });
+  expect(draft.status()).toBe(200);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    const samples: number[] = [];
+    (window as unknown as { __paletteWidths?: number[] }).__paletteWidths = samples;
+    const timer = window.setInterval(() => {
+      const palette = document.querySelector('[data-testid="operator-palette"]');
+      if (!(palette instanceof HTMLElement)) return;
+      if (getComputedStyle(palette).borderTopStyle !== "solid") return;
+      samples.push(palette.getBoundingClientRect().width);
+      if (samples.length >= 240) window.clearInterval(timer);
+    }, 16);
+  });
+  // Delay JS chunks so the server HTML paints long enough for the sampler to
+  // catch an expanded-then-collapsed hydration jump. A canceled prefetch can
+  // finish the route while the delay is still pending.
+  await page.route("**/_next/static/chunks/**", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    await route.continue().catch(() => undefined);
+  });
+  await page.goto(`/tasks/${dagId}/design`);
+  const palette = page.getByTestId("operator-palette");
+  const toggle = palette.locator(".operator-palette__toggle");
+  await expect(page.locator(".react-flow__node")).toHaveCount(2, { timeout: 30_000 });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(palette).toHaveClass(/is-collapsed/);
+  await page.waitForTimeout(100);
+  await page.unroute("**/_next/static/chunks/**");
+
+  const widths = await page.evaluate(
+    () => (window as unknown as { __paletteWidths?: number[] }).__paletteWidths ?? [],
+  );
+  expect(widths.length).toBeGreaterThanOrEqual(3);
+  expect(Math.max(...widths)).toBeLessThanOrEqual(48);
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(palette.getByText("Code", { exact: true })).toBeVisible();
+  await expect.poll(async () => (await palette.boundingBox())?.width ?? 0).toBeGreaterThan(180);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(async () => (await palette.boundingBox())?.width ?? 0).toBeLessThanOrEqual(48);
+});

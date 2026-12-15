@@ -95,6 +95,75 @@ test("chooseSelect prefers data-value over a colliding option label", async ({ p
   await expect(page.locator("#result")).toHaveText("label-only");
 });
 
+test("chooseSelect waits for asynchronously loaded options and still prefers data-value", async ({
+  page,
+}) => {
+  await page.goto("/login");
+  await page.setContent(`
+    <button id="trigger" type="button">Open</button>
+    <div id="menu" role="listbox"></div>
+    <p id="result"></p>
+    <script>
+      document.getElementById('trigger').addEventListener('click', () => {
+        if (document.querySelector('[role="option"]')) return;
+        window.setTimeout(() => {
+          const list = document.getElementById('menu');
+          const rows = [
+            { value: 'other', label: 'target' },
+            { value: 'target', label: 'Value match' },
+            { value: 'label-only', label: 'Label only' },
+          ];
+          for (const row of rows) {
+            const option = document.createElement('button');
+            option.type = 'button';
+            option.setAttribute('role', 'option');
+            option.dataset.value = row.value;
+            option.textContent = row.label;
+            option.addEventListener('click', () => {
+              document.getElementById('result').textContent = option.dataset.value;
+            });
+            list.appendChild(option);
+          }
+        }, 600);
+      });
+    </script>
+  `);
+
+  await chooseSelect(page.locator("#trigger"), "target");
+  await expect(page.locator("#result")).toHaveText("target");
+
+  await chooseSelect(page.locator("#trigger"), "Label only");
+  await expect(page.locator("#result")).toHaveText("label-only");
+});
+
+test("chooseSelect waits for a delayed value-only option", async ({ page }) => {
+  await page.goto("/login");
+  await page.setContent(`
+    <button id="trigger" type="button">Open</button>
+    <div id="menu" role="listbox"></div>
+    <p id="result"></p>
+    <script>
+      document.getElementById('trigger').addEventListener('click', () => {
+        if (document.querySelector('[role="option"]')) return;
+        window.setTimeout(() => {
+          const option = document.createElement('button');
+          option.type = 'button';
+          option.setAttribute('role', 'option');
+          option.dataset.value = 'async-42';
+          option.textContent = 'Delayed task';
+          option.addEventListener('click', () => {
+            document.getElementById('result').textContent = option.dataset.value;
+          });
+          document.getElementById('menu').appendChild(option);
+        }, 600);
+      });
+    </script>
+  `);
+
+  await chooseSelect(page.locator("#trigger"), "async-42");
+  await expect(page.locator("#result")).toHaveText("async-42");
+});
+
 test("all selects are custom popovers with no fake Select option", async ({ page }) => {
   test.setTimeout(90_000);
   await signIn(page);
