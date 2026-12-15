@@ -381,7 +381,12 @@ export function TaskWorkspace({
           // the visible tab in sync with the address bar.
           const requestedTab = parseTab(initialTab);
           setTab(requestedTab);
-          if (requestedTab === "design") setDesignMounted(true);
+          if (requestedTab === "design") {
+            setDesignMounted(true);
+          } else {
+            setDesignMounted(false);
+            setDesignDirty(false);
+          }
           syncedInitialTab.current = initialTab;
         }
       } catch (cause: unknown) {
@@ -510,6 +515,11 @@ export function TaskWorkspace({
     if (tree.some((group) => group.id === null)) return tree;
     return [...tree, { id: null, name: "Unassigned", canCreateTask: false, tasks: [] }];
   }, [tree, draggingTaskId, admin]);
+  const draggingTask =
+    draggingTaskId === null
+      ? null
+      : tasks.find((task) => task.id === draggingTaskId) ?? null;
+  const draggingFolderId = draggingTask?.folder_id ?? null;
 
   function canDragTask(task: ExplorerTask & { permissions?: TaskPermission[] }): boolean {
     return admin || hasTaskPermission(task.permissions, "task.edit");
@@ -539,7 +549,7 @@ export function TaskWorkspace({
     key: string,
   ) {
     if (draggingTaskId === null) return;
-    if (!canDropOnExplorerGroup(group, admin)) return;
+    if (!canDropOnExplorerGroup(group, admin, draggingFolderId)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     if (dragOverGroup !== key) setDragOverGroup(key);
@@ -555,7 +565,7 @@ export function TaskWorkspace({
     event: DragEvent<HTMLDivElement>,
     group: { id: number | null; canCreateTask: boolean },
   ) {
-    if (!canDropOnExplorerGroup(group, admin)) return;
+    if (!canDropOnExplorerGroup(group, admin, draggingFolderId)) return;
     event.preventDefault();
     const taskId = Number.parseInt(event.dataTransfer.getData("text/plain"), 10);
     setDragOverGroup(null);
@@ -613,7 +623,14 @@ export function TaskWorkspace({
   }
 
   function applyTab(next: WorkspaceTab) {
-    if (next === "design") setDesignMounted(true);
+    if (next === "design") {
+      setDesignMounted(true);
+    } else {
+      // Unmount the canvas and clear its dirty marker as soon as the guard
+      // lets the tab switch through, so no discarded edits linger on the tab.
+      setDesignMounted(false);
+      setDesignDirty(false);
+    }
     setTab(next);
     if (numericTaskId !== null) {
       router.replace(`/tasks/${numericTaskId}?tab=${next}`, { scroll: false });
@@ -909,7 +926,7 @@ export function TaskWorkspace({
                 const dropActive =
                   draggingTaskId !== null &&
                   dragOverGroup === key &&
-                  canDropOnExplorerGroup(group, admin);
+                  canDropOnExplorerGroup(group, admin, draggingFolderId);
                 return (
                   <div
                     key={key}
