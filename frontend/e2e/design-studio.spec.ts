@@ -52,6 +52,28 @@ function twoStepDefinition() {
   };
 }
 
+async function openQuickAddFromSourceHandle(page: Page) {
+  await page.waitForTimeout(150);
+  const source = page
+    .locator('.react-flow__node[data-id="n2"]')
+    .locator(".react-flow__handle.source");
+  await expect(source).toBeVisible();
+  const handle = await source.boundingBox();
+  const canvas = await page.locator(".react-flow__pane").boundingBox();
+  expect(handle).not.toBeNull();
+  expect(canvas).not.toBeNull();
+  if (!handle || !canvas) return;
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.waitForTimeout(120);
+  await page.mouse.down();
+  await page.waitForTimeout(120);
+  await page.mouse.move(canvas.x + canvas.width * 0.55, canvas.y + canvas.height * 0.72, {
+    steps: 12,
+  });
+  await page.mouse.up();
+  await expect(page.getByRole("menu", { name: "Quick add operator" })).toBeVisible();
+}
+
 test("edge delete button, undo, and the 2-tab operator inspector", async ({ page }) => {
   await signIn(page);
   const created = await page.request.post("/api/dags", {
@@ -1104,6 +1126,290 @@ test("quick-add search focuses, navigates with the keyboard, connects nodes, and
   await expect(page.locator(".react-flow__node")).toHaveCount(4);
   await expect(page.locator(".react-flow__edge")).toHaveCount(3);
   await expect(page.locator("#design-inspector")).toContainText("SQL Execute");
+});
+
+test("quick-add menu items stay inside the grid at 1280x720 and 1440x900", async ({ page }) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E quick add layout ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition: twoStepDefinition() },
+  });
+  expect(draft.status()).toBe(200);
+
+  async function expectQuickAddFitsGrid() {
+    const menu = page.getByRole("menu", { name: "Quick add operator" });
+    await expect(menu).toBeVisible();
+    await expect
+      .poll(async () =>
+        menu.evaluate((element) => {
+          const grid = element.querySelector<HTMLElement>(".quick-add-menu__grid");
+          const items = element.querySelectorAll<HTMLElement>(".quick-add-menu__item");
+          if (!grid || items.length === 0) return false;
+          const gridRect = grid.getBoundingClientRect();
+          const menuRect = element.getBoundingClientRect();
+          const itemRects = Array.from(items, (item) => item.getBoundingClientRect());
+          return (
+            grid.scrollWidth <= grid.clientWidth + 1 &&
+            Math.max(...itemRects.map((rect) => rect.right)) <= gridRect.right + 1 &&
+            Math.max(...itemRects.map((rect) => rect.right)) <= menuRect.right + 1 &&
+            menuRect.right <= window.innerWidth &&
+            menuRect.left >= 0
+          );
+        }),
+      )
+      .toBe(true);
+
+    const metrics = await menu.evaluate((element) => {
+      const grid = element.querySelector<HTMLElement>(".quick-add-menu__grid");
+      const items = Array.from(element.querySelectorAll<HTMLElement>(".quick-add-menu__item"));
+      const gridRect = grid?.getBoundingClientRect();
+      const menuRect = element.getBoundingClientRect();
+      const itemRects = items.map((item) => item.getBoundingClientRect());
+      return {
+        gridClientWidth: grid?.clientWidth ?? 0,
+        gridScrollWidth: grid?.scrollWidth ?? 0,
+        gridRight: gridRect?.right ?? 0,
+        menuRight: menuRect.right,
+        maxItemRight: Math.max(...itemRects.map((rect) => rect.right)),
+        itemCount: items.length,
+      };
+    });
+    expect(metrics.itemCount).toBeGreaterThan(0);
+    expect(metrics.gridScrollWidth).toBeLessThanOrEqual(metrics.gridClientWidth + 1);
+    expect(metrics.maxItemRight).toBeLessThanOrEqual(metrics.gridRight + 1);
+    expect(metrics.maxItemRight).toBeLessThanOrEqual(metrics.menuRight + 1);
+  }
+
+  for (const viewport of [
+    { width: 1280, height: 720 },
+    { width: 1440, height: 900 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto(`/tasks/${dagId}/design`);
+    await expect(page.locator(".react-flow__node")).toHaveCount(2);
+    await openQuickAddFromSourceHandle(page);
+    await expectQuickAddFitsGrid();
+
+    const search = page.getByRole("menu", { name: "Quick add operator" }).getByTestId("quick-add-search");
+    await search.fill("sql");
+    await expect(page.getByRole("menuitem")).toHaveCount(5);
+    await expectQuickAddFitsGrid();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu", { name: "Quick add operator" })).toHaveCount(0);
+  }
+});
+
+test("quick-add keyboard navigation scrolls the active item into view", async ({ page }) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E quick add scroll ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition: twoStepDefinition() },
+  });
+  expect(draft.status()).toBe(200);
+
+  await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  await openQuickAddFromSourceHandle(page);
+  const menu = page.getByRole("menu", { name: "Quick add operator" });
+  const search = menu.getByTestId("quick-add-search");
+  await expect(search).toBeFocused();
+
+  const grid = menu.locator(".quick-add-menu__grid");
+  const itemCount = await menu.getByRole("menuitem").count();
+  expect(itemCount).toBeGreaterThan(10);
+  await expect
+    .poll(() => grid.evaluate((element) => element.scrollHeight > element.clientHeight))
+    .toBe(true);
+
+  async function activeItemFits(expectLast: boolean) {
+    const state = await menu.evaluate((element) => {
+      const gridElement = element.querySelector<HTMLElement>(".quick-add-menu__grid");
+      const active = element.querySelector<HTMLElement>('.quick-add-menu__item[data-active="true"]');
+      if (!gridElement || !active) return null;
+      const gridRect = gridElement.getBoundingClientRect();
+      const activeRect = active.getBoundingClientRect();
+      return {
+        scrollTop: gridElement.scrollTop,
+        activeTop: activeRect.top,
+        activeBottom: activeRect.bottom,
+        gridTop: gridRect.top,
+        gridBottom: gridRect.bottom,
+        activeLabel: active.getAttribute("aria-label"),
+      };
+    });
+    expect(state).not.toBeNull();
+    if (!state) return;
+    expect(state.activeTop).toBeGreaterThanOrEqual(state.gridTop - 1);
+    expect(state.activeBottom).toBeLessThanOrEqual(state.gridBottom + 1);
+    if (expectLast) {
+      expect(state.scrollTop).toBeGreaterThan(0);
+      expect(state.activeLabel).toBe(await menu.getByRole("menuitem").last().getAttribute("aria-label"));
+    } else {
+      expect(state.scrollTop).toBe(0);
+      expect(state.activeLabel).toBe(await menu.getByRole("menuitem").first().getAttribute("aria-label"));
+    }
+  }
+
+  for (let index = 0; index < itemCount - 1; index += 1) {
+    await page.keyboard.press("ArrowDown");
+  }
+  await expect
+    .poll(async () => {
+      const state = await menu.evaluate((element) => {
+        const gridElement = element.querySelector<HTMLElement>(".quick-add-menu__grid");
+        const active = element.querySelector<HTMLElement>('.quick-add-menu__item[data-active="true"]');
+        if (!gridElement || !active) return false;
+        const gridRect = gridElement.getBoundingClientRect();
+        const activeRect = active.getBoundingClientRect();
+        return (
+          gridElement.scrollTop > 0 &&
+          activeRect.top >= gridRect.top - 1 &&
+          activeRect.bottom <= gridRect.bottom + 1 &&
+          active === element.querySelector(".quick-add-menu__item:last-of-type")
+        );
+      });
+      return state;
+    })
+    .toBe(true);
+  await activeItemFits(true);
+
+  // ArrowDown wraps to the first item and scrolls back to the top.
+  await page.keyboard.press("ArrowDown");
+  await expect
+    .poll(() =>
+      grid.evaluate((element) => {
+        const active = element.querySelector<HTMLElement>('.quick-add-menu__item[data-active="true"]');
+        return (
+          element.scrollTop === 0 &&
+          active === element.querySelector(".quick-add-menu__item:first-of-type")
+        );
+      }),
+    )
+    .toBe(true);
+  await activeItemFits(false);
+
+  // ArrowUp wraps back to the last item and scrolls it into view.
+  await page.keyboard.press("ArrowUp");
+  await expect
+    .poll(() =>
+      grid.evaluate((element) => {
+        const active = element.querySelector<HTMLElement>('.quick-add-menu__item[data-active="true"]');
+        const gridRect = element.getBoundingClientRect();
+        if (!active) return false;
+        const activeRect = active.getBoundingClientRect();
+        return (
+          element.scrollTop > 0 &&
+          active === element.querySelector(".quick-add-menu__item:last-of-type") &&
+          activeRect.top >= gridRect.top - 1 &&
+          activeRect.bottom <= gridRect.bottom + 1
+        );
+      }),
+    )
+    .toBe(true);
+  await activeItemFits(true);
+});
+
+test("Publish focuses CodeMirror editors instead of Expand for empty Bash, Python, and SQL nodes", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const cases = [
+    {
+      operator: "bash",
+      label: "Bash",
+      field: "command",
+      config: { command: "" },
+    },
+    {
+      operator: "python",
+      label: "Python",
+      field: "code",
+      config: { mode: "inline", code: "" },
+    },
+    {
+      operator: "sql_execute",
+      label: "SQL Execute",
+      field: "sql",
+      config: {
+        data_source: "warehouse",
+        sql: "",
+        fetch_mode: "none",
+        allow_multi_statement: false,
+        autocommit: false,
+      },
+    },
+  ];
+
+  for (const testCase of cases) {
+    const created = await page.request.post("/api/dags", {
+      data: { name: `E2E publish editor focus ${testCase.operator} ${Date.now()}`, concurrency: 1 },
+    });
+    expect(created.status()).toBe(201);
+    const dagId = (await created.json()).id as number;
+    const definition = {
+      nodes: [
+        {
+          id: "start",
+          display_name: "Start",
+          operator: "start",
+          config: {},
+          pass_output_to_downstream: false,
+          inputs: [],
+          position: { x: 40, y: 140 },
+        },
+        {
+          id: "n2",
+          display_name: testCase.label,
+          operator: testCase.operator,
+          config: testCase.config,
+          pass_output_to_downstream: false,
+          inputs: [],
+          position: { x: 300, y: 140 },
+        },
+      ],
+      edges: [{ source: "start", target: "n2" }],
+      variables: [],
+    };
+    const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
+      data: { definition },
+    });
+    expect(draft.status()).toBe(200);
+    let publishWrites = 0;
+    await page.route(new RegExp(`/api/dags/${dagId}/versions$`), async (route) => {
+      if (route.request().method() === "POST") publishWrites += 1;
+      await route.continue();
+    });
+
+    await page.goto(`/tasks/${dagId}/design`);
+    await expect(page.locator(".react-flow__node")).toHaveCount(2);
+    await page.getByRole("button", { name: "Publish version" }).click();
+    expect(publishWrites).toBe(0);
+    await expect(page.locator("#design-inspector")).toContainText(testCase.label);
+
+    const field = page.locator(`#design-inspector [data-field="${testCase.field}"]`);
+    const editor = field.locator(".cm-content");
+    await expect(editor).toBeFocused();
+    await expect(field.getByRole("button", { name: "Expand" })).not.toBeFocused();
+    expect(
+      await page.evaluate(() => document.activeElement?.classList.contains("cm-content") ?? false),
+    ).toBe(true);
+
+    // Enter stays in the editor and does not open the expanded dialog.
+    await page.keyboard.press("Enter");
+    await expect(editor).toBeFocused();
+    await expect(page.locator("[data-source-editor-layer]")).toBeHidden();
+  }
 });
 
 test("node summaries and warning badges show on the canvas and Publish focuses the first invalid field", async ({

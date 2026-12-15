@@ -1353,9 +1353,11 @@
 
 .quick-add-menu__grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
+  min-width: 0;
   max-height: 280px;
+  overflow-x: hidden;
   overflow-y: auto;
 }
 
@@ -1363,6 +1365,10 @@
   display: flex;
   align-items: flex-start;
   gap: 7px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   padding: 7px 8px;
   border: 0;
   border-radius: 6px;

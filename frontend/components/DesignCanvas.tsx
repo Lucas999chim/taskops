@@ -397,6 +397,7 @@ function QuickAddMenu({
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const activeItemRef = useRef<HTMLButtonElement>(null);
   const [position, setPosition] = useState({ left: state.x, top: state.y });
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -430,6 +431,10 @@ function QuickAddMenu({
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
+
+  useEffect(() => {
+    activeItemRef.current?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, filtered]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -511,6 +516,7 @@ function QuickAddMenu({
           {filtered.map((option, index) => (
             <button
               key={option.id}
+              ref={index === activeIndex ? activeItemRef : undefined}
               type="button"
               role="menuitem"
               aria-label={option.label}

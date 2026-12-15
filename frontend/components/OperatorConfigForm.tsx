@@ -131,9 +131,7 @@ export function OperatorConfigForm({
       );
       if (field) {
         field.scrollIntoView({ block: "center", inline: "nearest" });
-        const focusable = field.matches(FOCUSABLE_SELECTOR)
-          ? field
-          : field.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+        const focusable = firstFocusTarget(field);
         if (focusable) focusable.focus({ preventScroll: true });
         else field.focus({ preventScroll: true });
       }
@@ -444,8 +442,20 @@ function EditorField({ field, children }: { field: string; children: ReactNode }
   );
 }
 
-const FOCUSABLE_SELECTOR =
-  'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), [role="combobox"]:not([aria-disabled="true"]), .cm-content[tabindex], [tabindex]:not([tabindex="-1"])';
+// Prefer real editable controls (including CodeMirror's contenteditable) over
+// buttons, so a field's header actions such as "Expand" never steal focus.
+const PRIMARY_FOCUSABLE_SELECTOR =
+  'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled]), [role="combobox"]:not([aria-disabled="true"]), .cm-content[tabindex], [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
+const BUTTON_FOCUSABLE_SELECTOR = "button:not([disabled])";
+
+function firstFocusTarget(field: HTMLElement): HTMLElement | null {
+  const isPrimary = (element: HTMLElement) => element.matches(PRIMARY_FOCUSABLE_SELECTOR);
+  if (isPrimary(field)) return field;
+  const primary = field.querySelector<HTMLElement>(PRIMARY_FOCUSABLE_SELECTOR);
+  if (primary) return primary;
+  if (field.matches(BUTTON_FOCUSABLE_SELECTOR)) return field;
+  return field.querySelector<HTMLElement>(BUTTON_FOCUSABLE_SELECTOR);
+}
 
 export function DisplayNameField({
   value,
