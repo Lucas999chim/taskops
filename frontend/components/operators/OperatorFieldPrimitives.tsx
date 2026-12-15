@@ -14,6 +14,7 @@ import {
 } from "@/lib/dagDefinition";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
 import { operatorAccent } from "@/lib/operatorVisuals";
+import { useInspectorValidation } from "@/components/operators/NodeValidationContext";
 
 export type InspectorTab = "config" | "advanced";
 
@@ -54,10 +55,12 @@ export function InspectorHeader({
 export function InspectorTabButton({
   active,
   onClick,
+  hasError = false,
   children,
 }: {
   active: boolean;
   onClick: () => void;
+  hasError?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -65,10 +68,14 @@ export function InspectorTabButton({
       type="button"
       role="tab"
       aria-selected={active}
+      data-tab-error={hasError ? "true" : undefined}
       className={`inspector-tab${active ? " is-active" : ""}`}
       onClick={onClick}
     >
       {children}
+      {hasError ? (
+        <span className="inspector-tab__error-dot" data-testid="inspector-tab-error-dot" aria-hidden="true" />
+      ) : null}
     </button>
   );
 }
@@ -97,6 +104,9 @@ export function ResourceSelect({
   failed,
   canManageConnections = false,
   onPick,
+  required = false,
+  error,
+  fieldName,
 }: {
   label: string;
   saved: string;
@@ -104,6 +114,9 @@ export function ResourceSelect({
   failed: boolean;
   canManageConnections?: boolean;
   onPick: (id: string) => void;
+  required?: boolean;
+  error?: string;
+  fieldName?: string;
 }) {
   const current = saved.trim();
   const matched = failed ? null : matchingConnection(current, rows);
@@ -121,7 +134,7 @@ export function ResourceSelect({
       ? connectionEmptyHint(canManageConnections)
       : undefined;
   return (
-    <Field label={label} hint={hint}>
+    <Field label={label} hint={hint} required={required} error={error} fieldName={fieldName}>
       <Select
         showSearch
         optionFilterProp="label"
@@ -155,6 +168,9 @@ export function TimeoutSecondsField({
   }, [value]);
 
   const error = timeoutSecondsError(value);
+  const errorMessage = error
+    ? "Timeout must be a number between 0 and 86400 seconds."
+    : null;
 
   function commit(nextText: string) {
     setText(nextText);
@@ -173,11 +189,12 @@ export function TimeoutSecondsField({
   return (
     <Field
       label="Timeout (seconds)"
+      fieldName="timeout_seconds"
       hint={timeoutSecondsHint(value)}
       error={
-        error ? (
+        errorMessage ? (
           <>
-            {error}
+            {errorMessage}
             <span className="inspector-error__raw">
               Current value: <code>{text}</code>
             </span>
@@ -210,23 +227,64 @@ export function TimeoutSecondsField({
   );
 }
 
+export function FieldError({ fieldName }: { fieldName: string }) {
+  const validation = useInspectorValidation();
+  const message = validation?.errorFor(fieldName);
+  if (!message) return null;
+  return (
+    <span className="inspector-error" role="alert">
+      {message}
+    </span>
+  );
+}
+
 export function Field({
   label,
   hint,
   error,
+  required = false,
+  fieldName,
+  templateable = false,
   children,
 }: {
   label: string;
   hint?: string;
   error?: ReactNode;
+  required?: boolean;
+  fieldName?: string;
+  templateable?: boolean;
   children: ReactNode;
 }) {
+  const validation = useInspectorValidation();
+  const contextError = fieldName ? validation?.errorFor(fieldName) : undefined;
+  const shownError = error !== undefined ? error : contextError;
   return (
-    <label className="inspector-field">
-      <span className="inspector-label">{label}</span>
+    <label
+      className="inspector-field"
+      data-field={fieldName}
+      onBlurCapture={() => {
+        if (fieldName) validation?.markTouched(fieldName);
+      }}
+    >
+      <span className="inspector-label">
+        {label}
+        {required ? (
+          <span className="inspector-required" aria-label="required">
+            {" "}
+            *
+          </span>
+        ) : null}
+      </span>
       {children}
-      {error ? <span className="inspector-error" role="alert">{error}</span> : null}
+      {shownError ? (
+        <span className="inspector-error" role="alert">
+          {shownError}
+        </span>
+      ) : null}
       {hint ? <span className="inspector-hint">{hint}</span> : null}
+      {templateable ? (
+        <span className="inspector-hint">Supports {"{{ var }}"} templates.</span>
+      ) : null}
     </label>
   );
 }

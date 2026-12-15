@@ -35,8 +35,14 @@ export function HttpFields({
         failed={connections.httpFailed}
         canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ http_connection: id })}
+        required
+        fieldName="http_connection"
       />
-      <Field label="Method" hint="HTTP verb sent to the connection's Base URL plus Path.">
+      <Field
+        label="Method"
+        fieldName="method"
+        hint="HTTP verb sent to the connection's Base URL plus Path."
+      >
         <Select<HttpMethod>
           style={{ width: "100%" }}
           value={config.method ?? "GET"}
@@ -49,12 +55,14 @@ export function HttpFields({
       </Field>
       <Field
         label="Path"
+        fieldName="path"
         hint="Appended to the connection's Base URL, for example /v1/orders."
       >
         <Input value={config.path ?? ""} onChange={(event) => patch({ path: event.target.value })} />
       </Field>
       <Field
         label="Headers"
+        fieldName="headers"
         hint="Extra request headers. Values support {{...}} placeholders."
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -78,6 +86,7 @@ export function HttpFields({
       </Field>
       <Field
         label="Body source"
+        fieldName="body_source"
         hint="Send inline text, or a file that already exists in the run folder."
       >
         <Select<BodySource>
@@ -91,7 +100,7 @@ export function HttpFields({
         />
       </Field>
       {source === "file" ? (
-        <Field label="Body file" hint="File name inside the task run folder.">
+        <Field label="Body file" fieldName="body_file" required hint="File name inside the task run folder.">
           <Input
             value={config.body_file ?? ""}
             placeholder="payload.json"
@@ -101,6 +110,7 @@ export function HttpFields({
       ) : (
         <Field
           label="Body"
+          fieldName="body"
           hint="Request body. Supports {{...}} placeholders from upstream output."
         >
           <Input.TextArea
@@ -110,7 +120,7 @@ export function HttpFields({
           />
         </Field>
       )}
-      <Field label="Expected status codes" hint="For example 2xx or 200,204.">
+      <Field label="Expected status codes" fieldName="expected_status" hint="For example 2xx or 200,204.">
         <Input
           value={config.expected_status ?? "2xx"}
           placeholder="2xx"
@@ -139,29 +149,31 @@ export function EmailFields({
         failed={connections.smtpFailed}
         canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ smtp_connection: id })}
+        required
+        fieldName="smtp_connection"
       />
-      <Field label="To" hint="Required. Separate addresses with commas or new lines.">
+      <Field label="To" fieldName="to" required hint="Separate addresses with commas or new lines.">
         <Input.TextArea
           value={config.to ?? ""}
           autoSize={{ minRows: 2, maxRows: 6 }}
           onChange={(event) => patch({ to: event.target.value })}
         />
       </Field>
-      <Field label="Cc" hint="Optional. Separate addresses with commas or new lines.">
+      <Field label="Cc" fieldName="cc" hint="Optional. Separate addresses with commas or new lines.">
         <Input.TextArea
           value={config.cc ?? ""}
           autoSize={{ minRows: 2, maxRows: 4 }}
           onChange={(event) => patch({ cc: event.target.value })}
         />
       </Field>
-      <Field label="Bcc" hint="Optional. Separate addresses with commas or new lines.">
+      <Field label="Bcc" fieldName="bcc" hint="Optional. Separate addresses with commas or new lines.">
         <Input.TextArea
           value={config.bcc ?? ""}
           autoSize={{ minRows: 2, maxRows: 4 }}
           onChange={(event) => patch({ bcc: event.target.value })}
         />
       </Field>
-      <Field label="Subject" hint="Supports {{...}} placeholders.">
+      <Field label="Subject" fieldName="subject" hint="Supports {{...}} placeholders.">
         <Input value={config.subject ?? ""} onChange={(event) => patch({ subject: event.target.value })} />
       </Field>
       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -173,6 +185,7 @@ export function EmailFields({
       </div>
       <Field
         label="Attachments"
+        fieldName="attachments"
         hint="One path per line, from the run working directory or an upstream output. This node does not upload local files."
       >
         <Input.TextArea
@@ -203,9 +216,13 @@ export function SftpFields({
         failed={connections.hostsFailed}
         canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ host: id })}
+        required
+        fieldName="host"
       />
       <Field
         label="Direction"
+        fieldName="direction"
+        required
         hint="Upload sends a local file to the server. Download fetches a remote file into the run folder."
       >
         <Select<SftpDirection>
@@ -218,13 +235,13 @@ export function SftpFields({
           onChange={(value) => patch({ direction: value })}
         />
       </Field>
-      <Field label="Local path" hint="Relative to the run working directory.">
+      <Field label="Local path" fieldName="local_path" required hint="Relative to the run working directory.">
         <Input
           value={config.local_path ?? ""}
           onChange={(event) => patch({ local_path: event.target.value })}
         />
       </Field>
-      <Field label="Remote path" hint="Full path on the remote server.">
+      <Field label="Remote path" fieldName="remote_path" required hint="Full path on the remote server.">
         <Input
           value={config.remote_path ?? ""}
           onChange={(event) => patch({ remote_path: event.target.value })}

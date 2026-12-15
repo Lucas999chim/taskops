@@ -1,11 +1,15 @@
 "use client";
 
-import { ChevronsLeft, ChevronsRight } from "lucide-react";
-import { useState } from "react";
+import { ChevronsLeft, ChevronsRight, Search, X } from "lucide-react";
+import { useRef, useState } from "react";
 
 import { OperatorGlyph } from "@/components/OperatorGlyph";
 import { OPERATOR_DRAG_MIME } from "@/lib/operatorDrag";
-import { groupOperators, type OperatorCatalogEntry } from "@/lib/operatorCatalog";
+import {
+  filterOperatorEntries,
+  groupOperators,
+  type OperatorCatalogEntry,
+} from "@/lib/operatorCatalog";
 import { operatorAccent } from "@/lib/operatorVisuals";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 
@@ -32,7 +36,9 @@ export function OperatorPalette({
     : collapseOverride === false
       ? " is-expanded"
       : "";
-  const groups = groupOperators(entries);
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const groups = groupOperators(filterOperatorEntries(entries, query));
 
   return (
     <section
@@ -60,7 +66,39 @@ export function OperatorPalette({
         </button>
       </div>
 
+      <div className="operator-palette__search">
+        <Search className="operator-palette__search-icon" aria-hidden="true" />
+        <input
+          ref={searchRef}
+          type="text"
+          className="operator-palette__search-input"
+          data-testid="operator-palette-search"
+          aria-label="Search operators"
+          placeholder="Search operators"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        {query ? (
+          <button
+            type="button"
+            className="operator-palette__search-clear"
+            aria-label="Clear operator search"
+            onClick={() => {
+              setQuery("");
+              searchRef.current?.focus();
+            }}
+          >
+            <X aria-hidden="true" />
+          </button>
+        ) : null}
+      </div>
+
       <div className="operator-palette__body">
+        {groups.length === 0 ? (
+          <p className="operator-palette__empty" data-testid="operator-palette-empty">
+            No matching operators
+          </p>
+        ) : null}
         {groups.map((group) => (
           <div key={group.title} className="operator-palette__group">
             <p className="operator-palette__group-title">{group.title}</p>
@@ -71,7 +109,7 @@ export function OperatorPalette({
                 className="operator-palette__item"
                 data-testid={`operator-palette-item-${entry.id}`}
                 aria-label={entry.label}
-                title={readOnly ? entry.label : `Add ${entry.label}`}
+                title={entry.description || (readOnly ? entry.label : `Add ${entry.label}`)}
                 disabled={readOnly}
                 draggable={!readOnly}
                 onDragStart={(event) => {
@@ -104,7 +142,12 @@ export function OperatorPalette({
                     }
                   />
                 </span>
-                <span className="operator-palette__label">{entry.label}</span>
+                <span className="operator-palette__item-text">
+                  <span className="operator-palette__label">{entry.label}</span>
+                  {entry.description ? (
+                    <span className="operator-palette__desc">{entry.description}</span>
+                  ) : null}
+                </span>
                 <span
                   className="operator-palette__dot"
                   style={{ background: operatorAccent(entry.id, entry.kind) }}

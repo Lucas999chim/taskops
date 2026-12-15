@@ -16,7 +16,7 @@ import {
 } from "@/lib/dagDefinition";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
 import type { PlaceholderCatalog, SourceField } from "@/lib/placeholderCatalog";
-import { Block, Field } from "@/components/operators/OperatorFieldPrimitives";
+import { Block, Field, FieldError } from "@/components/operators/OperatorFieldPrimitives";
 
 export function MissingOperatorPanel({
   node,
@@ -81,6 +81,7 @@ export function PythonToolFields({
     <>
       <Field
         label="Execution mode"
+        fieldName="mode"
         hint="Inline code runs in an isolated interpreter. Script file runs a .py file mounted under PYTHON_SCRIPTS_DIR."
       >
         <Select<PythonMode>
@@ -98,6 +99,8 @@ export function PythonToolFields({
         <>
           <Field
             label="Script file"
+            fieldName="script"
+            required
             hint="Relative to the mounted script root. Example: etl/daily_sync.py. Absolute paths, .., and non-.py files are refused."
           >
             <Input
@@ -109,6 +112,7 @@ export function PythonToolFields({
           </Field>
           <Field
             label="Arguments"
+            fieldName="args"
             hint="One CLI argument per line. Supports {{ var.name }}, {{ input.name }}, and {{ xcom.node.key }}. Upstream XCom JSON and downstream ids are also injected as TASKOPS_XCOM_JSON / TASKOPS_DOWNSTREAM_IDS."
           >
             <Input.TextArea
@@ -206,7 +210,9 @@ export function BranchFields({
         <span className="branch-condition__word">If</span>
         <Field
           label="Value from"
-          hint="Pick an upstream node, then the output field to read from its shared XCom JSON."
+          fieldName="left_node"
+          required
+          hint="Pick an upstream node to read its shared XCom JSON."
         >
           <Select
             showSearch
@@ -216,14 +222,20 @@ export function BranchFields({
             options={upstream}
             onChange={(value: string) => patch({ left_node: value })}
           />
+        </Field>
+        <Field
+          label="Output field"
+          fieldName="left_field"
+          required
+          hint="Field to read from the upstream node's shared XCom JSON, such as row_count."
+        >
           <Input
-            style={{ marginTop: 8 }}
             value={config.left_field ?? ""}
             placeholder="Output field, such as row_count"
             onChange={(event) => patch({ left_field: event.target.value })}
           />
         </Field>
-        <Field label="Condition" hint="How the value is compared with the target.">
+        <Field label="Condition" fieldName="op" hint="How the value is compared with the target.">
           <Select
             style={{ width: "100%" }}
             value={config.op ?? "=="}
@@ -231,7 +243,12 @@ export function BranchFields({
             onChange={(value: (typeof BRANCH_OPS)[number]) => patch({ op: value })}
           />
         </Field>
-        <Field label="Target" hint="The value to compare against the upstream value.">
+        <Field
+          label="Target"
+          fieldName="right"
+          required
+          hint="The value to compare against the upstream value."
+        >
           <Select<RightKind>
             style={{ width: "100%" }}
             value={kind}
@@ -245,10 +262,13 @@ export function BranchFields({
           <div style={{ marginTop: 8 }}>{rightControl(kind, config, patch)}</div>
         </Field>
       </div>
-      <p className="inspector-hint">
-        When the condition is true the run follows the true branch; otherwise it follows the false
-        branch. Each branch needs one outgoing connection.
-      </p>
+      <div className="branch-edges-note" data-field="branches" tabIndex={-1}>
+        <FieldError fieldName="branches" />
+        <p className="inspector-hint">
+          When the condition is true the run follows the true branch; otherwise it follows the false
+          branch. Each branch needs one outgoing connection.
+        </p>
+      </div>
     </Block>
   );
 }
@@ -315,6 +335,7 @@ export function sourceEditor(
           initialSource={props.command}
           catalog={props.catalog}
           readOnly={props.readOnly}
+          required
           onSource={(source) => props.patch({ command: source })}
         />
       );
@@ -326,6 +347,7 @@ export function sourceEditor(
           initialSource={props.code}
           catalog={props.catalog}
           readOnly={props.readOnly}
+          required
           onSource={(source) => props.patch({ code: source })}
         />
       );
@@ -337,6 +359,7 @@ export function sourceEditor(
           initialSource={props.sql}
           catalog={props.catalog}
           readOnly={props.readOnly}
+          required
           onSource={(source) => props.patch({ sql: source })}
         />
       );

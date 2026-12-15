@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { AlertTriangle } from "lucide-react";
 import { OperatorGlyph } from "@/components/OperatorGlyph";
 import {
   useOperatorEntry,
@@ -13,6 +14,10 @@ import { operatorLabel } from "@/lib/dagDefinition";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
 import { triggerRuleBadge, triggerRuleDescription, triggerRuleOf } from "@/lib/triggerRule";
 import { formatShortDuration, operatorAccent } from "@/lib/operatorVisuals";
+import { nodeSummary } from "@/lib/nodeSummary";
+import { useNodeValidation } from "@/components/operators/NodeValidationContext";
+
+const EMPTY_ISSUES: never[] = [];
 
 export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>) {
   const watched = useCanvasRun();
@@ -25,12 +30,24 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
   const customName = data.displayName?.trim() ?? "";
   const entry = useOperatorEntry(data.operator);
   const missing = useOperatorMissing(data.operator);
+  const { issues, validationTriggered, connections, showIssues } = useNodeValidation(id);
+  const activeIssues = showIssues && !missing ? issues : EMPTY_ISSUES;
+  const summary = useMemo(
+    () =>
+      missing
+        ? ""
+        : nodeSummary({ operator: data.operator, config: data.config }, connections, entry),
+    [connections, data.config, data.operator, entry, missing],
+  );
   const title = customName || typeLabel;
   const typeLine = missing
     ? `Missing plugin · ${data.operator}`
     : customName
-      ? typeLabel
-      : "Operator";
+      ? summary
+        ? `${typeLabel} · ${summary}`
+        : typeLabel
+      : summary || typeLabel;
+  const issueTitle = activeIssues.map((issue) => issue.message).join("\n");
   // A manifest `kind: "branch"` plugin selects downstream nodes exactly like
   // `python_branch`; give it the same icon and accent so the canvas reads it
   // as a branch, while the built-in comparison `branch` keeps its own ports.
@@ -73,6 +90,7 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
       style={{ ["--operator-accent" as string]: accent }}
       data-testid={`operator-node-${id}`}
       data-missing={missing ? "true" : undefined}
+      data-invalid={activeIssues.length > 0 ? "true" : undefined}
     >
       <span className="operator-node__accent" aria-hidden="true" />
       <Handle type="target" position={Position.Left} style={handleStyle} />
@@ -95,6 +113,18 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
               {typeLine}
             </div>
           </div>
+          {activeIssues.length > 0 ? (
+            <span
+              className={`operator-node__validation-badge${validationTriggered ? " is-error" : " is-incomplete"}`}
+              data-invalid="true"
+              data-testid={`node-validation-badge-${id}`}
+              title={issueTitle}
+              aria-label={`${activeIssues.length} validation ${activeIssues.length === 1 ? "issue" : "issues"}: ${activeIssues[0].message}`}
+            >
+              <AlertTriangle aria-hidden="true" />
+              {validationTriggered ? <span>{activeIssues.length}</span> : null}
+            </span>
+          ) : null}
           {tone ? <span className={`operator-node__dot is-run-${tone}`} aria-hidden="true" /> : null}
         </div>
         {statusLabel && tone ? (

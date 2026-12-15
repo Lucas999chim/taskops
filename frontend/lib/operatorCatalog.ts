@@ -250,6 +250,20 @@ export function mergeOperatorEntries(
   return merged;
 }
 
+/** Case-insensitive search across operator label, id, category and description. */
+export function filterOperatorEntries(
+  entries: readonly OperatorCatalogEntry[],
+  query: string,
+): OperatorCatalogEntry[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...entries];
+  return entries.filter((entry) =>
+    [entry.label, entry.id, entry.category, entry.description].some((value) =>
+      (value ?? "").toLowerCase().includes(needle),
+    ),
+  );
+}
+
 export function groupOperators(
   entries: readonly OperatorCatalogEntry[],
 ): { title: string; operators: OperatorCatalogEntry[] }[] {

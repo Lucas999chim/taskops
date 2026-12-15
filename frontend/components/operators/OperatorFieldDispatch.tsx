@@ -86,6 +86,8 @@ export function operatorFields(
           failed={connections.hostsFailed}
           canManageConnections={connections.canManageConnections}
           onPick={(id) => patch({ host: id })}
+          required
+          fieldName="host"
         />
       );
     case "sql_execute":

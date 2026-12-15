@@ -6,6 +6,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { OperatorPalette } from "@/components/OperatorPalette";
+import type { OperatorCatalogEntry } from "@/lib/operatorCatalog";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -25,17 +26,21 @@ function mockMediaMatches(matches: boolean) {
   window.matchMedia = vi.fn(() => media) as unknown as typeof window.matchMedia;
 }
 
-function renderPalette() {
+function renderPalette(options: {
+  entries?: readonly OperatorCatalogEntry[];
+  readOnly?: boolean;
+  onAdd?: (operator: string) => void;
+} = {}) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
   act(() => {
     root.render(
       createElement(OperatorPalette, {
-        readOnly: false,
+        readOnly: options.readOnly ?? false,
         nodeCount: 2,
-        entries: [],
-        onAdd: () => undefined,
+        entries: options.entries ?? [],
+        onAdd: options.onAdd ?? (() => undefined),
       }),
     );
   });
@@ -104,5 +109,98 @@ describe("OperatorPalette", () => {
     act(() => toggle.click());
     expect(palette.className).toBe("operator-palette is-expanded");
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  });
+});
+
+const SEARCH_ENTRIES: OperatorCatalogEntry[] = [
+  {
+    id: "sql_execute",
+    label: "SQL Execute",
+    category: "Database",
+    description: "Run a SQL statement.",
+    icon: "",
+    kind: "standard",
+    builtin: true,
+    params: [],
+  },
+  {
+    id: "sftp_sensor",
+    label: "SFTP Sensor",
+    category: "Sensor",
+    description: "Wait for a matching remote file.",
+    icon: "",
+    kind: "sensor",
+    builtin: true,
+    params: [],
+  },
+  {
+    id: "bash",
+    label: "Bash",
+    category: "Command",
+    description: "Run a shell command.",
+    icon: "",
+    kind: "standard",
+    builtin: true,
+    params: [],
+  },
+];
+
+function typeInto(input: HTMLInputElement, value: string) {
+  act(() => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    setter?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+describe("OperatorPalette search", () => {
+  it("filters groups in real time, shows empty state, and clears the query", () => {
+    mockMediaMatches(false);
+    const onAdd = vi.fn();
+    const { container } = renderPalette({ entries: SEARCH_ENTRIES, onAdd });
+    const input = container.querySelector('[data-testid="operator-palette-search"]');
+    expect(input instanceof HTMLInputElement).toBe(true);
+    if (!(input instanceof HTMLInputElement)) return;
+
+    typeInto(input, "sql");
+    expect(container.querySelector('[data-testid="operator-palette-item-sql_execute"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="operator-palette-item-bash"]')).toBeNull();
+    expect(container.textContent).not.toContain("Command");
+
+    typeInto(input, "matching remote");
+    expect(container.querySelector('[data-testid="operator-palette-item-sftp_sensor"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="operator-palette-item-sql_execute"]')).toBeNull();
+
+    typeInto(input, "nothing-matches");
+    expect(container.querySelector('[data-testid="operator-palette-empty"]')?.textContent).toBe(
+      "No matching operators",
+    );
+
+    const clear = container.querySelector('button[aria-label="Clear operator search"]');
+    expect(clear).not.toBeNull();
+    act(() => (clear as HTMLButtonElement).click());
+    expect(input.value).toBe("");
+    expect(container.querySelector('[data-testid="operator-palette-item-bash"]')).not.toBeNull();
+
+    const item = container.querySelector('[data-testid="operator-palette-item-bash"]');
+    expect(item?.getAttribute("title")).toBe("Run a shell command.");
+    expect(item?.textContent).toContain("Run a shell command.");
+    act(() => (item as HTMLButtonElement).click());
+    expect(onAdd).toHaveBeenCalledWith("bash");
+  });
+
+  it("keeps search usable in read-only mode while items stay disabled", () => {
+    mockMediaMatches(false);
+    const { container } = renderPalette({ entries: SEARCH_ENTRIES, readOnly: true });
+    const input = container.querySelector('[data-testid="operator-palette-search"]');
+    expect(input instanceof HTMLInputElement).toBe(true);
+    if (!(input instanceof HTMLInputElement)) return;
+    expect(input.disabled).toBe(false);
+
+    typeInto(input, "shell");
+    const item = container.querySelector('[data-testid="operator-palette-item-bash"]');
+    expect(item).not.toBeNull();
+    expect((item as HTMLButtonElement).disabled).toBe(true);
+    expect(item?.getAttribute("title")).toBe("Run a shell command.");
   });
 });

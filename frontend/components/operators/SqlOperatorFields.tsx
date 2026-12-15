@@ -15,6 +15,7 @@ import type {
 import type { PlaceholderCatalog } from "@/lib/placeholderCatalog";
 import {
   Field,
+  FieldError,
   Fields,
   ResourceSelect,
 } from "@/components/operators/OperatorFieldPrimitives";
@@ -41,9 +42,12 @@ export function SqlExecuteFields({
         failed={connections.sourcesFailed}
         canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ data_source: id })}
+        required
+        fieldName="data_source"
       />
       <Field
         label="Publish result"
+        fieldName="fetch_mode"
         hint="Off by default. Scalar stores the first column; First row stores a JSON object. Values still follow the normal XCom size and safety limits."
       >
         <Select<SqlFetchMode>
@@ -59,26 +63,29 @@ export function SqlExecuteFields({
           }
         />
       </Field>
-      <div className="inspector-checkbox">
-        <Checkbox
-          checked={config.allow_multi_statement === true}
-          disabled={config.autocommit === true}
-          onChange={(event) => {
-            const checked = event.target.checked;
-            patch(
-              checked
-                ? { allow_multi_statement: true, autocommit: undefined }
-                : { allow_multi_statement: undefined },
-            );
-          }}
-        >
-          Allow multiple statements
-        </Checkbox>
-        <span className="inspector-hint">
-          Runs every scanned statement in one transaction and commits once at the end. Any error
-          rolls the whole batch back. Autocommit is unavailable with this option because it would
-          commit each statement separately.
-        </span>
+      <div className="inspector-checkbox-group" data-field="allow_multi_statement" tabIndex={-1}>
+        <div className="inspector-checkbox">
+          <Checkbox
+            checked={config.allow_multi_statement === true}
+            disabled={config.autocommit === true}
+            onChange={(event) => {
+              const checked = event.target.checked;
+              patch(
+                checked
+                  ? { allow_multi_statement: true, autocommit: undefined }
+                  : { allow_multi_statement: undefined },
+              );
+            }}
+          >
+            Allow multiple statements
+          </Checkbox>
+          <span className="inspector-hint">
+            Runs every scanned statement in one transaction and commits once at the end. Any error
+            rolls the whole batch back. Autocommit is unavailable with this option because it would
+            commit each statement separately.
+          </span>
+        </div>
+        <FieldError fieldName="allow_multi_statement" />
       </div>
       <div className="inspector-checkbox">
         <Checkbox
@@ -124,9 +131,12 @@ export function SqlCheckFields({
         failed={connections.sourcesFailed}
         canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ data_source: id })}
+        required
+        fieldName="data_source"
       />
       <Field
         label="Check mode"
+        fieldName="check_mode"
         hint="Truthy needs a first row whose values are all truthy. Row exists needs at least one row."
       >
         <Select<SqlCheckMode>
@@ -166,9 +176,12 @@ export function SqlBranchFields({
         failed={connections.sourcesFailed}
         canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ data_source: id })}
+        required
+        fieldName="data_source"
       />
       <Field
         label="Branch mode"
+        fieldName="mode"
         hint="Boolean reads the first column as true/false and follows the matching labeled edge. Node id keeps every returned value that names a direct downstream node."
       >
         <Select<SqlBranchMode>
@@ -210,10 +223,13 @@ export function SqlBranchFields({
           )}
         </div>
       ) : (
-        <span className="inspector-hint">
-          Label the two outgoing edges true and false; the selected label runs and the other is
-          cancelled.
-        </span>
+        <div className="branch-edges-note" data-field="branches" tabIndex={-1}>
+          <FieldError fieldName="branches" />
+          <span className="inspector-hint">
+            Label the two outgoing edges true and false; the selected label runs and the other is
+            cancelled.
+          </span>
+        </div>
       )}
     </>
   );
@@ -238,8 +254,14 @@ export function ExportFields({
         failed={connections.sourcesFailed}
         canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ data_source: id })}
+        required
+        fieldName="data_source"
       />
-      <Field label="Format" hint="CSV writes one table. Excel writes one worksheet per query.">
+      <Field
+        label="Format"
+        fieldName="format"
+        hint="CSV writes one table. Excel writes one worksheet per query."
+      >
         <Select<ExportFormat>
           style={{ width: "100%" }}
           value={format}
@@ -259,6 +281,7 @@ export function ExportFields({
       {format === "csv" ? (
         <Field
           label="Encoding"
+          fieldName="encoding"
           hint="UTF-8 with BOM opens correctly in Excel for non-ASCII text."
         >
           <Select
@@ -272,7 +295,12 @@ export function ExportFields({
           />
         </Field>
       ) : (
-        <Field label="Sheets" hint="Each sheet runs its own SQL and becomes one worksheet.">
+        <Field
+          label="Sheets"
+          fieldName="sheets"
+          required
+          hint="Each sheet runs its own SQL and becomes one worksheet."
+        >
           <Button
             onClick={() => patch({ sheets: [...(config.sheets ?? []), { name: "", sql: "" }] })}
           >
@@ -282,6 +310,7 @@ export function ExportFields({
       )}
       <Field
         label="File name prefix"
+        fieldName="filename_prefix"
         hint="Saved in the run working directory for downstream nodes. A timestamp is added to each file."
       >
         <Input
@@ -309,7 +338,11 @@ export function sheetEditors({
   return sheets.map((sheet, index) => (
     <div key={`${nodeId}:sheet:${index}`} className="inspector-sheet">
       <Fields readOnly={readOnly}>
-        <Field label="Sheet name" hint="Worksheet name shown in the Excel file.">
+        <Field
+          label="Sheet name"
+          fieldName={`sheet_name_${index}`}
+          hint="Worksheet name shown in the Excel file."
+        >
           <Input
             value={sheet.name}
             onChange={(event) =>
@@ -338,6 +371,7 @@ export function sheetEditors({
         initialSource={sheet.sql}
         catalog={catalog}
         readOnly={readOnly}
+        required
         onSource={(source) =>
           patch({
             sheets: sheets.map((item, itemIndex) => (itemIndex === index ? { ...item, sql: source } : item)),

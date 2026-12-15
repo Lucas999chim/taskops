@@ -250,6 +250,16 @@ test("older published versions open read-only with a restore action", async ({ p
   await expect(page.getByRole("button", { name: "Back to Draft" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Restore to Draft" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Bash", exact: true })).toBeDisabled();
+  // Read-only nodes still show their configuration summary and no edit errors.
+  await expect(
+    page.getByTestId("operator-node-n2").locator(".operator-node__type"),
+  ).toContainText("echo hello");
+  await expect(page.locator(".operator-node__validation-badge")).toHaveCount(0);
+  const readOnlySearch = page.getByTestId("operator-palette-search");
+  await expect(readOnlySearch).toBeEnabled();
+  await readOnlySearch.fill("sql");
+  await expect(page.getByTestId("operator-palette-item-sql_execute")).toBeDisabled();
+  await readOnlySearch.fill("");
 
   await page.getByRole("button", { name: "Run options" }).click();
   await expect(page.getByText("Test Draft (unsaved)")).toBeVisible();
@@ -343,7 +353,8 @@ test("a legacy object timeout stays visible and blocks save and publish", async 
     edges: [{ source: "start", target: "n2" }],
     variables: [],
   };
-  const expected = "n2: timeout_seconds must be a finite number between 0 and 86400";
+  const saveExpected = "n2: timeout_seconds must be a finite number between 0 and 86400";
+  const publishExpected = "Legacy bash: Timeout must be a number between 0 and 86400 seconds.";
   let draftWrites = 0;
   let publishWrites = 0;
   await page.route(new RegExp(`/api/dags/${dagId}/draft$`), async (route) => {
@@ -369,8 +380,8 @@ test("a legacy object timeout stays visible and blocks save and publish", async 
   await page.getByRole("tab", { name: "Advanced" }).click();
   await expect(page.locator(".inspector-error__raw code")).toHaveText('{"reason":"legacy"}');
 
-  const errors = page.getByRole("status").filter({ hasText: expected });
-  async function expectRefused(action: "Save draft" | "Publish version") {
+  async function expectRefused(action: "Save draft" | "Publish version", expected: string) {
+    const errors = page.getByRole("status").filter({ hasText: expected });
     await page.getByRole("button", { name: action }).click();
     await expect(errors).toHaveCount(1);
     // Dismiss it before the next action so the assertion never depends on two
@@ -383,10 +394,14 @@ test("a legacy object timeout stays visible and blocks save and publish", async 
   // Both viewports where the toast used to sit on top of the Publish button.
   for (const width of [1280, 1440]) {
     await page.setViewportSize({ width, height: 720 });
-    await expectRefused("Save draft");
+    await expectRefused("Save draft", saveExpected);
     expect(draftWrites).toBe(0);
-    await expectRefused("Publish version");
+    await expectRefused("Publish version", publishExpected);
     expect(publishWrites).toBe(0);
+    await expect(page.getByRole("tab", { name: "Advanced" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   }
 });
 
@@ -917,4 +932,468 @@ test("copy and paste keeps a non-default trigger rule on the pasted node", async
       return pasted?.trigger_rule ?? null;
     })
     .toBe("all_done");
+});
+
+test("operator palette search filters groups, shows descriptions, and adds matching nodes", async ({
+  page,
+}) => {
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E palette search ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition: twoStepDefinition() },
+  });
+  expect(draft.status()).toBe(200);
+
+  await page.goto(`/tasks/${dagId}/design`);
+  const palette = page.getByTestId("operator-palette");
+  const search = palette.getByTestId("operator-palette-search");
+  await expect(search).toBeVisible();
+  await expect(palette.getByTestId("operator-palette-item-sql_execute")).toContainText(
+    "Run SQL against a data source.",
+  );
+  await expect(palette.getByTestId("operator-palette-item-sql_execute")).toHaveAttribute(
+    "title",
+    "Run SQL against a data source.",
+  );
+
+  await search.fill("sql");
+  await expect(palette.getByTestId("operator-palette-item-sql_execute")).toBeVisible();
+  await expect(palette.getByTestId("operator-palette-item-sql_sensor")).toBeVisible();
+  await expect(palette.getByTestId("operator-palette-item-bash")).toHaveCount(0);
+  await expect(palette.getByText("Database", { exact: true })).toBeVisible();
+  await expect(palette.getByText("Command", { exact: true })).toHaveCount(0);
+
+  await palette.getByTestId("operator-palette-item-sql_execute").click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(3);
+  await expect(page.locator("#design-inspector")).toContainText("SQL Execute");
+  await expect(
+    page.locator('#design-inspector [data-field="data_source"] .inspector-required'),
+  ).toContainText("*");
+
+  await search.fill("sensor");
+  await expect(palette.getByTestId("operator-palette-item-sftp_sensor")).toBeVisible();
+  await expect(palette.getByTestId("operator-palette-item-sql_sensor")).toBeVisible();
+  await expect(palette.getByTestId("operator-palette-item-python_sensor")).toBeVisible();
+  await expect(palette.getByTestId("operator-palette-item-bash")).toHaveCount(0);
+
+  await search.fill("spreadsheet");
+  await expect(palette.getByTestId("operator-palette-item-sql_export")).toBeVisible();
+  await expect(palette.locator(".operator-palette__item")).toHaveCount(1);
+  await expect(palette.getByTestId("operator-palette-item-sql_export")).toHaveAttribute(
+    "title",
+    "Export SQL results to a spreadsheet file.",
+  );
+
+  await search.fill("no-such-operator-xyz");
+  await expect(palette.getByTestId("operator-palette-empty")).toHaveText(
+    "No matching operators",
+  );
+  await expect(palette.locator(".operator-palette__item")).toHaveCount(0);
+  await palette.getByRole("button", { name: "Clear operator search" }).click();
+  await expect(search).toHaveValue("");
+  await expect(palette.locator(".operator-palette__item").first()).toBeVisible();
+
+  // Dragging a filtered operator still drops a node on the canvas.
+  await search.fill("http");
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await palette
+    .getByTestId("operator-palette-item-http")
+    .dispatchEvent("dragstart", { dataTransfer });
+  const frame = page.locator(".design-canvas__frame");
+  const frameBox = await frame.boundingBox();
+  expect(frameBox).not.toBeNull();
+  if (frameBox) {
+    const dropPoint = {
+      clientX: frameBox.x + frameBox.width * 0.62,
+      clientY: frameBox.y + frameBox.height * 0.72,
+    };
+    await frame.dispatchEvent("dragover", { dataTransfer, ...dropPoint });
+    await frame.dispatchEvent("drop", { dataTransfer, ...dropPoint });
+  }
+  await expect(page.locator(".react-flow__node")).toHaveCount(4);
+});
+
+test("quick-add search focuses, navigates with the keyboard, connects nodes, and closes on Escape", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E quick add search ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition: twoStepDefinition() },
+  });
+  expect(draft.status()).toBe(200);
+
+  await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  const menu = page.getByRole("menu", { name: "Quick add operator" });
+
+  async function openFromHandle() {
+    const source = page
+      .locator('.react-flow__node[data-id="n2"]')
+      .locator(".react-flow__handle.source");
+    const handle = await source.boundingBox();
+    const canvas = await page.locator(".react-flow__pane").boundingBox();
+    expect(handle).not.toBeNull();
+    expect(canvas).not.toBeNull();
+    if (!handle || !canvas) return;
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await page.waitForTimeout(120);
+    await page.mouse.down();
+    await page.waitForTimeout(120);
+    await page.mouse.move(canvas.x + canvas.width * 0.55, canvas.y + canvas.height * 0.72, {
+      steps: 12,
+    });
+    await page.mouse.up();
+    await expect(menu).toBeVisible();
+  }
+
+  // Dragging a source handle opens quick-add with the search input focused.
+  await openFromHandle();
+  const search = menu.getByTestId("quick-add-search");
+  await expect(search).toBeFocused();
+  await expect(menu.getByRole("menuitem", { name: "Bash", exact: true })).toContainText(
+    "Run a shell command on the worker.",
+  );
+  await expect(menu.getByRole("menuitem", { name: "SQL Execute", exact: true })).toContainText(
+    "Run SQL against a data source.",
+  );
+  await search.fill("no-such-operator-xyz");
+  await expect(menu.getByTestId("quick-add-empty")).toHaveText("No matching operators");
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+
+  // Typing a keyword and pressing Enter creates a connected node.
+  await openFromHandle();
+  const handleSearch = menu.getByTestId("quick-add-search");
+  await expect(handleSearch).toBeFocused();
+  await handleSearch.fill("python sensor");
+  await expect(menu.getByRole("menuitem")).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator(".react-flow__node")).toHaveCount(3);
+  await expect(page.locator(".react-flow__edge")).toHaveCount(2);
+  await expect(page.locator('.react-flow__node[data-id="n3"]')).toContainText("Python Sensor");
+
+  // ArrowDown / ArrowUp pick a different match, and Enter adds it connected.
+  await openFromHandle();
+  const navSearch = menu.getByTestId("quick-add-search");
+  await expect(navSearch).toBeFocused();
+  await navSearch.fill("sql");
+  await expect(menu.getByRole("menuitem")).toHaveCount(5);
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem", { name: "SQL Check", exact: true })).toHaveAttribute(
+    "data-active",
+    "true",
+  );
+  await page.keyboard.press("ArrowUp");
+  await expect(menu.getByRole("menuitem", { name: "SQL Execute", exact: true })).toHaveAttribute(
+    "data-active",
+    "true",
+  );
+  await page.keyboard.press("Enter");
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator(".react-flow__node")).toHaveCount(4);
+  await expect(page.locator(".react-flow__edge")).toHaveCount(3);
+  await expect(page.locator("#design-inspector")).toContainText("SQL Execute");
+});
+
+test("node summaries and warning badges show on the canvas and Publish focuses the first invalid field", async ({
+  page,
+}) => {
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E validation focus ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const longCommand =
+    "echo this-is-a-very-long-command-that-should-be-truncated-on-the-node-card-instead-of-expanding-the-layout-0123456789";
+  const validationDefinition = {
+    nodes: [
+      {
+        id: "start",
+        display_name: "Start",
+        operator: "start",
+        config: {},
+        pass_output_to_downstream: false,
+        inputs: [],
+        position: { x: 40, y: 140 },
+      },
+      {
+        id: "n2",
+        display_name: "Orders load",
+        operator: "sql_execute",
+        config: {
+          data_source: "",
+          sql: "",
+          fetch_mode: "none",
+          allow_multi_statement: false,
+          autocommit: false,
+        },
+        pass_output_to_downstream: false,
+        inputs: [],
+        position: { x: 280, y: 40 },
+      },
+      {
+        id: "n3",
+        display_name: "Wait a bit",
+        operator: "timedelta",
+        config: { seconds: 30 },
+        pass_output_to_downstream: false,
+        inputs: [],
+        position: { x: 280, y: 240 },
+      },
+      {
+        id: "n4",
+        display_name: "Echo step",
+        operator: "bash",
+        config: { command: longCommand },
+        pass_output_to_downstream: false,
+        inputs: [],
+        position: { x: 540, y: 40 },
+      },
+      {
+        id: "n5",
+        display_name: "Script job",
+        operator: "python",
+        config: { mode: "file", script: "etl/daily.sh" },
+        pass_output_to_downstream: false,
+        inputs: [],
+        position: { x: 540, y: 240 },
+      },
+    ],
+    edges: [
+      { source: "start", target: "n2" },
+      { source: "n2", target: "n3" },
+      { source: "n3", target: "n4" },
+      { source: "n4", target: "n5" },
+    ],
+    variables: [],
+  };
+  const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition: validationDefinition },
+  });
+  expect(draft.status()).toBe(200);
+  let publishWrites = 0;
+  await page.route(new RegExp(`/api/dags/${dagId}/versions$`), async (route) => {
+    if (route.request().method() === "POST") publishWrites += 1;
+    await route.continue();
+  });
+
+  await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(5);
+
+  // Configured nodes show a compact summary instead of "Operator" before any
+  // interaction, and the long summary stays on one ellipsized line.
+  const waitNode = page.getByTestId("operator-node-n3");
+  await expect(waitNode.locator(".operator-node__type")).toHaveText("Wait · Wait 30s");
+  await expect(waitNode.locator(".operator-node__type")).toHaveAttribute(
+    "title",
+    "Wait · Wait 30s",
+  );
+  const echoNode = page.getByTestId("operator-node-n4");
+  await expect(echoNode.locator(".operator-node__type")).toContainText("Bash · echo this-is-a-very-long");
+  await expect(echoNode.locator(".operator-node__type")).toHaveAttribute(
+    "title",
+    `Bash · ${longCommand}`,
+  );
+  expect(
+    await echoNode.locator(".operator-node__type").evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { overflow: style.overflow, textOverflow: style.textOverflow, whiteSpace: style.whiteSpace };
+    }),
+  ).toEqual({ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" });
+  const echoBox = await echoNode.boundingBox();
+  expect(echoBox?.width ?? 0).toBeLessThanOrEqual(241);
+
+  // The unselected invalid SQL node carries a soft warning badge with reasons.
+  const sqlNode = page.getByTestId("operator-node-n2");
+  const sqlBadge = sqlNode.getByTestId("node-validation-badge-n2");
+  await expect(sqlBadge).toBeVisible();
+  await expect(sqlBadge).toHaveAttribute("data-invalid", "true");
+  await expect(sqlBadge).toHaveAttribute("title", /Data source is required\./);
+  await expect(sqlBadge).toHaveAttribute("title", /SQL is required\./);
+  await expect(sqlBadge).toHaveClass(/is-incomplete/);
+
+  // A non-empty format error appears inline as soon as the field has input.
+  const scriptNode = page.getByTestId("operator-node-n5");
+  await expect(scriptNode.getByTestId("node-validation-badge-n5")).toHaveAttribute(
+    "title",
+    /Script file must end in \.py\./,
+  );
+  await scriptNode.click();
+  await expect(page.locator("#design-inspector")).toContainText("ID n5");
+  await expect(
+    page.locator('#design-inspector [data-field="script"] .inspector-error'),
+  ).toHaveText("Script file must end in .py.");
+  await expect(
+    page.locator('#design-inspector [data-field="script"] .inspector-required'),
+  ).toContainText("*");
+  // Clearing a required field and leaving it shows the required error on blur.
+  const scriptInput = page.locator('#design-inspector [data-field="script"] input');
+  await scriptInput.fill("");
+  await scriptInput.press("Tab");
+  await expect(
+    page.locator('#design-inspector [data-field="script"] .inspector-error'),
+  ).toHaveText("Script file is required.");
+
+  // Selecting a valid node then clicking Publish refuses the request, selects
+  // the first invalid node, opens the inspector, and focuses the field.
+  await echoNode.click();
+  await expect(page.locator("#design-inspector")).toContainText("ID n4");
+  await expect(page.locator("#design-inspector")).toContainText("Bash");
+  await page.getByRole("button", { name: "Publish version" }).click();
+  expect(publishWrites).toBe(0);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Orders load: Data source is required." }),
+  ).toBeVisible();
+  await expect(page.locator("#design-inspector")).toContainText("ID n2");
+  await expect(page.locator("#design-inspector")).toContainText("SQL Execute");
+  await expect(
+    page.locator('#design-inspector [data-field="data_source"] .inspector-error'),
+  ).toHaveText("Data source is required.");
+  await expect(page.locator('#design-inspector [data-field="data_source"] input')).toBeFocused();
+  await expect(sqlBadge).toHaveClass(/is-error/);
+  await expect(sqlBadge).toContainText("2");
+});
+
+test("Publish switches to the Advanced tab and focuses an invalid timeout", async ({ page }) => {
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E timeout focus ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition: twoStepDefinition() },
+  });
+  expect(draft.status()).toBe(200);
+  let publishWrites = 0;
+  await page.route(new RegExp(`/api/dags/${dagId}/versions$`), async (route) => {
+    if (route.request().method() === "POST") publishWrites += 1;
+    await route.continue();
+  });
+
+  await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  await page.locator('.react-flow__node[data-id="n2"]').click();
+  await page.getByRole("tab", { name: "Advanced" }).click();
+  const timeoutInput = page.getByRole("textbox", { name: "Timeout (seconds)" });
+  await timeoutInput.fill("abc");
+  await expect(page.locator('#design-inspector [data-field="timeout_seconds"] .inspector-error')).toContainText(
+    "Timeout must be a number between 0 and 86400 seconds.",
+  );
+  await expect(page.locator(".inspector-error__raw code")).toHaveText("abc");
+  await expect(page.getByRole("tab", { name: "Advanced" })).toHaveAttribute(
+    "data-tab-error",
+    "true",
+  );
+  await expect(page.getByRole("tab", { name: "Advanced" }).locator(".inspector-tab__error-dot")).toBeVisible();
+  const badge = page.getByTestId("node-validation-badge-n2");
+  await expect(badge).toHaveAttribute("data-invalid", "true");
+  await expect(badge).toHaveAttribute("title", /Timeout must be a number between 0 and 86400 seconds\./);
+
+  // Move back to Config so Publish has to switch tabs itself.
+  await page.getByRole("tab", { name: "Config" }).click();
+  await expect(page.getByRole("tab", { name: "Config" })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("button", { name: "Publish version" }).click();
+  expect(publishWrites).toBe(0);
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: "Bash: Timeout must be a number between 0 and 86400 seconds." }),
+  ).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Advanced" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(timeoutInput).toBeFocused();
+  await expect(timeoutInput).toHaveValue("abc");
+  await expect(badge).toHaveClass(/is-error/);
+  await expect(badge).toContainText("1");
+});
+
+test("branch nodes show the missing branch edge on the card and in the inspector", async ({
+  page,
+}) => {
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E branch validation ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const definition = {
+    nodes: [
+      {
+        id: "start",
+        display_name: "Start",
+        operator: "start",
+        config: {},
+        pass_output_to_downstream: false,
+        inputs: [],
+        position: { x: 40, y: 140 },
+      },
+      {
+        id: "n2",
+        display_name: "Route",
+        operator: "branch",
+        config: { left_node: "start", left_field: "ok", op: "==", right_kind: "bool", right: true },
+        pass_output_to_downstream: false,
+        inputs: [],
+        position: { x: 300, y: 140 },
+      },
+      {
+        id: "n3",
+        display_name: "Done",
+        operator: "empty",
+        config: {},
+        pass_output_to_downstream: false,
+        inputs: [],
+        position: { x: 560, y: 140 },
+      },
+    ],
+    edges: [
+      { source: "start", target: "n2" },
+      { source: "n2", target: "n3", label: "true" },
+    ],
+    variables: [],
+  };
+  const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition },
+  });
+  expect(draft.status()).toBe(200);
+
+  await page.goto(`/tasks/${dagId}/design`);
+  const branchNode = page.getByTestId("operator-node-n2");
+  await expect(branchNode.locator(".operator-node__type")).toHaveText(
+    "Branch · start.ok == true",
+  );
+  const badge = branchNode.getByTestId("node-validation-badge-n2");
+  await expect(badge).toHaveAttribute("data-invalid", "true");
+  await expect(badge).toHaveAttribute(
+    "title",
+    "Connect both true and false branches (missing false).",
+  );
+
+  await branchNode.click();
+  await expect(
+    page.locator('#design-inspector [data-field="branches"] .inspector-error'),
+  ).toHaveText("Connect both true and false branches (missing false).");
+
+  await page.getByRole("button", { name: "Publish version" }).click();
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: "Route: Connect both true and false branches (missing false)." }),
+  ).toBeVisible();
+  await expect(page.locator('#design-inspector [data-field="branches"]')).toBeFocused();
 });

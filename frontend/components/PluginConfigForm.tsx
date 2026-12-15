@@ -13,6 +13,7 @@ import {
   type OperatorParam,
 } from "@/lib/operatorCatalog";
 import { MAX_SENSOR_POKE_SECONDS, type OperatorConfig } from "@/lib/dagDefinition";
+import { Field } from "@/components/operators/OperatorFieldPrimitives";
 
 /**
  * Schema-driven inspector for a custom plugin operator. Built-ins keep their
@@ -64,6 +65,7 @@ export function PluginConfigForm({
         <Field
           key={param.name}
           label={param.label}
+          fieldName={param.name}
           required={param.required}
           hint={param.description || undefined}
           templateable={param.templateable}
@@ -285,7 +287,13 @@ function SensorPluginFields({
 }) {
   return (
     <>
-      <Field label="Check every (seconds)" required={false} templateable={false} hint="Minimum 5; default 30.">
+      <Field
+        label="Check every (seconds)"
+        fieldName="poke_interval_seconds"
+        required={false}
+        templateable={false}
+        hint="Minimum 5; default 30."
+      >
         <InputNumber
           min={5}
           max={MAX_SENSOR_POKE_SECONDS}
@@ -303,6 +311,7 @@ function SensorPluginFields({
       </Field>
       <Field
         label="Soft fail on timeout"
+        fieldName="soft_fail"
         required={false}
         templateable={false}
         hint="Mark the attempt cancelled instead of failed."
@@ -349,38 +358,5 @@ function BranchPluginNote({
         </>
       )}
     </div>
-  );
-}
-
-function Field({
-  label,
-  required,
-  hint,
-  templateable,
-  children,
-}: {
-  label: string;
-  required: boolean;
-  hint?: string;
-  templateable: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <label className="inspector-field">
-      <span className="inspector-label">
-        {label}
-        {required ? (
-          <span className="inspector-required" aria-label="required">
-            {" "}
-            *
-          </span>
-        ) : null}
-      </span>
-      {children}
-      {hint ? <span className="inspector-hint">{hint}</span> : null}
-      {templateable ? (
-        <span className="inspector-hint">Supports {"{{ var }}"} templates.</span>
-      ) : null}
-    </label>
   );
 }
