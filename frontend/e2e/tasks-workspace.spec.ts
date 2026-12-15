@@ -645,7 +645,8 @@ test("new tasks open in embedded Design and standalone Design still works", asyn
     "true",
   );
   await expect(page.getByTestId("operator-palette")).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByRole("heading", { name })).toBeVisible();
+  // Both the task workspace header and the embedded Design header show the name.
+  await expect(page.getByRole("heading", { name }).first()).toBeVisible();
 
   const created = await page.request.post("/api/dags", {
     data: { name: `E2E standalone design ${Date.now()}`, concurrency: 1 },
