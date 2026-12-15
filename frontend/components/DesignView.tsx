@@ -24,6 +24,7 @@ import { useSession } from "@/components/SessionGate";
 import { useConnectionLists } from "@/lib/connectionCatalog";
 import {
   canManageConnections,
+  designFolderHint,
   designFolderOptions,
 } from "@/lib/editorAccess";
 import { designLockRejection } from "@/lib/designLease";
@@ -1682,11 +1683,7 @@ export function DesignView({
                         }
                         options={folderSelection.options}
                       />
-                      <span className="inspector-hint">
-                        {folderSelection.currentReadOnly
-                          ? "This task is in a folder you cannot edit. Choose a writable folder to move it."
-                          : "Moves the task between explorer folders."}
-                      </span>
+                      <span className="inspector-hint">{designFolderHint(folderSelection)}</span>
                     </label>
                     <label className="inspector-field">
                       <span className="inspector-label">Concurrency</span>

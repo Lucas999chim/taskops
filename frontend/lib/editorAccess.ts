@@ -79,6 +79,18 @@ export function designFolderOptions(
   return { options, currentReadOnly };
 }
 
+/** Hint shown under the Design settings Folder select. */
+export function designFolderHint(selection: {
+  options: readonly FolderSelectOption[];
+  currentReadOnly: boolean;
+}): string {
+  if (!selection.currentReadOnly) return "Moves the task between explorer folders.";
+  if (selection.options.length <= 1) {
+    return "This task is in a read-only folder and you have no writable folders to move it to.";
+  }
+  return "This task is in a folder you cannot edit. Choose a writable folder to move it.";
+}
+
 /** Folders offered by the Tasks list "Move to folder" submenu. */
 export function taskMoveFolderTargets(
   folders: readonly FolderChoice[],
@@ -96,7 +108,9 @@ export function taskMoveFolderTargets(
 export function canDropOnExplorerGroup(
   group: { id: number | null; canCreateTask: boolean },
   admin: boolean,
+  currentFolderId?: number | null,
 ): boolean {
   if (admin) return true;
+  if (currentFolderId !== undefined && group.id === currentFolderId) return false;
   return group.id !== null && group.canCreateTask === true;
 }

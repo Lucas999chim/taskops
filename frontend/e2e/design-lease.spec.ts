@@ -137,6 +137,42 @@ test("embedded design guards folder, task and tab navigation and saves the draft
   await expect(secondId).toBeGreaterThan(0);
 });
 
+test("discarding an embedded design draft clears the dirty marker and reloads the server draft", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const dagId = await createDag(page, `E2E discard dirty ${Date.now()}`);
+  await page.goto(`/tasks/${dagId}?tab=design`);
+  await expect(page.getByText("You are editing")).toBeVisible({ timeout: 20_000 });
+  const palette = page.getByTestId("operator-palette");
+  await expect(palette.getByRole("button", { name: "Bash", exact: true })).toBeEnabled();
+  await palette.getByRole("button", { name: "Bash", exact: true }).click();
+  await expect(page.getByText("Unsaved").first()).toBeVisible();
+  await expect(page.getByTestId("design-tab-dirty")).toBeVisible();
+
+  await page.getByRole("tab", { name: "Run" }).click();
+  await expect(page.getByText("Leave this page?")).toBeVisible();
+  await page.getByRole("button", { name: "Discard & leave", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/tasks/${dagId}\\?tab=run$`));
+  await expect(page.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("design-tab-dirty")).toHaveCount(0);
+
+  // The discarded edits never reached the server draft.
+  const draftResponse = await page.request.get(`/api/dags/${dagId}/draft`);
+  expect(draftResponse.ok(), await draftResponse.text()).toBeTruthy();
+  const draftBody = (await draftResponse.json()) as { definition: unknown };
+  expect(draftBody.definition).toBeNull();
+
+  // Returning to Design reloads the empty server draft, not the discarded node.
+  await page.getByRole("tab", { name: "Design" }).click();
+  await expect(page).toHaveURL(new RegExp(`/tasks/${dagId}\\?tab=design$`));
+  await expect(page.getByText("Start here")).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator(".react-flow__node")).toHaveCount(1);
+  await expect(page.locator(".react-flow__node").filter({ hasText: "Bash" })).toHaveCount(0);
+  await expect(page.getByTestId("design-tab-dirty")).toHaveCount(0);
+});
+
 test("failed Save draft & leave stays on the canvas with a validation toast", async ({
   page,
 }) => {
@@ -163,11 +199,16 @@ test("failed Save draft & leave stays on the canvas with a validation toast", as
 
   await page.goto(`/tasks/${dagId}?tab=design`);
   await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  await expect(page.getByText("You are editing")).toBeVisible({ timeout: 20_000 });
   await page.locator(".react-flow__node").filter({ hasText: "Bash" }).click();
-  const label = page
-    .locator("#design-inspector .inspector-field")
+  const inspector = page.locator("#design-inspector");
+  const label = inspector
+    .locator(".inspector-field")
     .filter({ hasText: "Node label" })
     .locator("input");
+  await expect(inspector).toBeVisible();
+  await expect(label).toBeVisible({ timeout: 20_000 });
+  await expect(label).toBeEditable();
   await label.fill("Dirty label");
   await expect(page.getByText("Unsaved").first()).toBeVisible();
 

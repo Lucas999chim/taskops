@@ -456,11 +456,14 @@ test("editor reads connection references and only sees writable folder moves", a
   );
 
   const editor = `e2e-conn-editor-${suffix}`;
-  await json(
-    await page.request.post("/api/local-users", {
-      data: { username: editor, password: "secret123", is_global_admin: false },
-    }),
-  );
+  const readOnlyOnlyEditor = `e2e-readonly-only-editor-${suffix}`;
+  for (const username of [editor, readOnlyOnlyEditor]) {
+    await json(
+      await page.request.post("/api/local-users", {
+        data: { username, password: "secret123", is_global_admin: false },
+      }),
+    );
+  }
   const roles = (await json(await page.request.get("/api/roles"))) as Array<{
     id: number;
     name: string;
@@ -477,9 +480,11 @@ test("editor reads connection references and only sees writable folder moves", a
   ]);
   await putFolderAcl(page, readOnly.id, [
     { subject_id: editor, role_id: viewerRole!.id },
+    { subject_id: readOnlyOnlyEditor, role_id: viewerRole!.id },
   ]);
   await putTaskAcl(page, readOnlyTask.id, [
     { subject_id: editor, role_id: editorRole!.id },
+    { subject_id: readOnlyOnlyEditor, role_id: editorRole!.id },
   ]);
   await logOut(page);
 
@@ -571,6 +576,29 @@ test("editor reads connection references and only sees writable folder moves", a
   await expect(page.getByRole("button", { name: "Run v1 now" })).toBeVisible();
   const published = await json(await page.request.get(`/api/dags/${task.id}/versions`));
   expect(published.length).toBe(1);
+
+  // A task-level editor with no writable folder sees the no-target hint.
+  await logOut(page);
+  await signIn(page, readOnlyOnlyEditor, "secret123");
+  await expect(page).toHaveURL(/\/$/);
+  await page.goto(`/tasks/${readOnlyTask.id}?tab=design`);
+  await page.getByRole("button", { name: "Task settings" }).click();
+  const lockedFolderSelect = page.getByRole("combobox", { name: "Folder" });
+  await expect(lockedFolderSelect).toContainText(`E2E readonly ${suffix} (read-only)`);
+  await expect(
+    page.getByText(
+      "This task is in a read-only folder and you have no writable folders to move it to.",
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText("This task is in a folder you cannot edit. Choose a writable folder to move it."),
+  ).toHaveCount(0);
+  await lockedFolderSelect.click();
+  expect(await page.getByRole("option").allTextContents()).toEqual([
+    `E2E readonly ${suffix} (read-only)`,
+  ]);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Cancel" }).click();
   expect(errors).toEqual([]);
 });
 

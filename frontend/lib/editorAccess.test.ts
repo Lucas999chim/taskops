@@ -5,6 +5,7 @@ import {
   canManageConnections,
   connectionEmptyHint,
   connectionFailedHint,
+  designFolderHint,
   designFolderOptions,
   taskMoveFolderTargets,
 } from "@/lib/editorAccess";
@@ -76,6 +77,35 @@ describe("designFolderOptions", () => {
   });
 });
 
+describe("designFolderHint", () => {
+  it("shows the default hint for a writable current folder", () => {
+    const selection = designFolderOptions(folders, 1, false);
+    expect(designFolderHint(selection)).toBe("Moves the task between explorer folders.");
+  });
+
+  it("asks for a writable target when the read-only task can move somewhere", () => {
+    const selection = designFolderOptions(folders, 2, false);
+    expect(designFolderHint(selection)).toBe(
+      "This task is in a folder you cannot edit. Choose a writable folder to move it.",
+    );
+  });
+
+  it("explains when a read-only task has no writable folder to move to", () => {
+    const selection = designFolderOptions(
+      [{ id: 2, name: "Read only", can_create_task: false }],
+      2,
+      false,
+    );
+    expect(selection).toEqual({
+      options: [{ value: "2", label: "Read only (read-only)" }],
+      currentReadOnly: true,
+    });
+    expect(designFolderHint(selection)).toBe(
+      "This task is in a read-only folder and you have no writable folders to move it to.",
+    );
+  });
+});
+
 describe("taskMoveFolderTargets", () => {
   it("returns every folder for admins", () => {
     expect(taskMoveFolderTargets(folders, 1, true).map((folder) => folder.id)).toEqual([
@@ -107,6 +137,20 @@ describe("canDropOnExplorerGroup", () => {
   it("blocks non-admins from unassigned and non-writable folders", () => {
     expect(canDropOnExplorerGroup({ id: null, canCreateTask: false }, false)).toBe(false);
     expect(canDropOnExplorerGroup({ id: 2, canCreateTask: false }, false)).toBe(false);
+    expect(canDropOnExplorerGroup({ id: 1, canCreateTask: true }, false)).toBe(true);
+  });
+
+  it("excludes the task's current folder for non-admins", () => {
+    expect(canDropOnExplorerGroup({ id: 1, canCreateTask: true }, false, 1)).toBe(false);
+    expect(canDropOnExplorerGroup({ id: 3, canCreateTask: true }, false, 1)).toBe(true);
+    expect(canDropOnExplorerGroup({ id: null, canCreateTask: false }, false, null)).toBe(false);
+  });
+
+  it("keeps admins able to drag over the task's current folder", () => {
+    expect(canDropOnExplorerGroup({ id: 1, canCreateTask: true }, true, 1)).toBe(true);
+  });
+
+  it("keeps the legacy behaviour when currentFolderId is omitted", () => {
     expect(canDropOnExplorerGroup({ id: 1, canCreateTask: true }, false)).toBe(true);
   });
 });

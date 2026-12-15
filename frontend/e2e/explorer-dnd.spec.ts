@@ -324,6 +324,18 @@ test("editor cannot drop tasks on unassigned or read-only folders", async ({ pag
   const unchanged = await json(await page.request.get(`/api/dags/${created.id}`));
   expect(unchanged.folder_id).toBe(writable.id);
 
+  // The task's current folder is not a drop target for non-admins either.
+  await startDrag(page, created.id);
+  await hoverDropTarget(page, String(writable.id));
+  await page.waitForTimeout(200);
+  await expect(group(page, String(writable.id))).not.toHaveClass(/ring-primary/);
+  await dropOnTarget(page, String(writable.id));
+  await endDrag(page, created.id);
+  await page.waitForTimeout(200);
+  await expect(group(page, String(writable.id)).getByRole("link", { name: taskName })).toBeVisible();
+  expect(patchRequests).toEqual([]);
+  expect(forbiddenResponses).toEqual([]);
+
   // A second writable folder remains a valid drop target.
   await dragTask(page, created.id, String(secondWritable.id));
   await expect(
