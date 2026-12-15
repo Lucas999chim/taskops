@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { Button, Input, InputNumber, Select, Switch } from "@/components/ui/kit";
 import { copyText } from "@/lib/clipboard";
 import type { ConnectionLists } from "@/lib/connectionCatalog";
+import { connectionEmptyHint, connectionFailedHint } from "@/lib/editorAccess";
 import {
   configValue,
   connectionRowsForKind,
@@ -203,8 +204,9 @@ function ConnectionField({
     options.unshift({ value: current, label: current });
   }
   const failed = source.failed;
+  const canManageConnections = connections.canManageConnections === true;
   const hint = failed
-    ? "Saved connections could not be loaded. Check the Connections page."
+    ? connectionFailedHint(canManageConnections)
     : undefined;
   return (
     <>
@@ -222,7 +224,7 @@ function ConnectionField({
       />
       {hint ? <span className="inspector-hint">{hint}</span> : null}
       {!failed && options.length === 0 ? (
-        <span className="inspector-hint">No connections yet. Add one on the Connections page.</span>
+        <span className="inspector-hint">{connectionEmptyHint(canManageConnections)}</span>
       ) : null}
     </>
   );

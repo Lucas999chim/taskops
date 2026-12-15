@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
+    current_actor,
     require,
 )
 from app.database import get_db
@@ -25,6 +26,7 @@ from app.schemas import (
     SmtpConnectionCreate,
     SmtpConnectionUpdate,
 )
+from app.services.access import can_read_connections, is_global_admin
 from app.services.connection_probe import (
     ProbeTargetMissing,
     probe_data_source,
@@ -33,8 +35,10 @@ from app.services.connection_probe import (
     probe_smtp,
 )
 from app.services.connection_refs import ConnectionKind, referencing_tasks
+from app.services.rbac import Actor
 from app.services.secrets import encrypt_secret
 from app.services.serialization import (
+    connection_ref_payload,
     data_source_payload,
     host_payload,
     http_connection_payload,
@@ -50,6 +54,24 @@ def _reject_driver_pair(driver: str | None, jdbc_url: str | None) -> None:
         validate_saved_driver(driver, jdbc_url)
     except UnsupportedSqlDriver as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
+def _require_connection_read(request: Request, session: Session) -> Actor:
+    actor = current_actor(request)
+    if not can_read_connections(session, actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    return actor
+
+
+def _connection_list(
+    actor: Actor,
+    rows: list,
+    full_payload,
+) -> list[dict]:
+    """Return full payloads for connection managers and id/name refs for editors."""
+    if is_global_admin(actor) or actor.role == "developer":
+        return [full_payload(row) for row in rows]
+    return [connection_ref_payload(row) for row in rows]
 
 
 def _empty_as_none(value: str | None) -> str | None:
@@ -126,16 +148,16 @@ def create_host(body: HostCreate, request: Request, session: Session = Depends(g
 
 @router.get("/hosts")
 def list_hosts(request: Request, session: Session = Depends(get_db)) -> list[dict]:
-    require(request, "read_connections")
-    rows = session.scalars(select(Host).order_by(Host.id.asc())).all()
-    return [host_payload(row) for row in rows]
+    actor = _require_connection_read(request, session)
+    rows = list(session.scalars(select(Host).order_by(Host.id.asc())).all())
+    return _connection_list(actor, rows, host_payload)
 
 
 @router.get("/data-sources")
 def list_data_sources(request: Request, session: Session = Depends(get_db)) -> list[dict]:
-    require(request, "read_connections")
-    rows = session.scalars(select(DataSource).order_by(DataSource.id.asc())).all()
-    return [data_source_payload(row) for row in rows]
+    actor = _require_connection_read(request, session)
+    rows = list(session.scalars(select(DataSource).order_by(DataSource.id.asc())).all())
+    return _connection_list(actor, rows, data_source_payload)
 
 
 @router.patch("/data-sources/{source_id}")
@@ -281,9 +303,9 @@ def create_http_connection(
 
 @router.get("/http-connections")
 def list_http_connections(request: Request, session: Session = Depends(get_db)) -> list[dict]:
-    require(request, "read_connections")
-    rows = session.scalars(select(HttpConnection).order_by(HttpConnection.id.asc())).all()
-    return [http_connection_payload(row) for row in rows]
+    actor = _require_connection_read(request, session)
+    rows = list(session.scalars(select(HttpConnection).order_by(HttpConnection.id.asc())).all())
+    return _connection_list(actor, rows, http_connection_payload)
 
 
 @router.patch("/http-connections/{connection_id}")
@@ -385,9 +407,9 @@ def create_smtp_connection(
 
 @router.get("/smtp-connections")
 def list_smtp_connections(request: Request, session: Session = Depends(get_db)) -> list[dict]:
-    require(request, "read_connections")
-    rows = session.scalars(select(SmtpConnection).order_by(SmtpConnection.id.asc())).all()
-    return [smtp_connection_payload(row) for row in rows]
+    actor = _require_connection_read(request, session)
+    rows = list(session.scalars(select(SmtpConnection).order_by(SmtpConnection.id.asc())).all())
+    return _connection_list(actor, rows, smtp_connection_payload)
 
 
 @router.patch("/smtp-connections/{connection_id}")

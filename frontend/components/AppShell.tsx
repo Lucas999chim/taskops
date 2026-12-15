@@ -61,14 +61,11 @@ function visible(
     role: RoleName;
     is_global_admin?: boolean;
     team_admin_of?: number[];
-    can_read_connections?: boolean;
   },
   href: string,
 ) {
   if (href === "/connections") {
-    return (
-      canConfigure(me.role) || Boolean(me.can_read_connections) || isGlobalAdmin(me as never)
-    );
+    return canConfigure(me.role) || isGlobalAdmin(me as never);
   }
   if (href === "/admin") return isGlobalAdmin(me as never) || managesAnyTeam(me as never);
   if (href === "/audit") return isGlobalAdmin(me as never);

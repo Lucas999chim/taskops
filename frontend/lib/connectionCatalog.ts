@@ -9,6 +9,7 @@ export type NamedConnection = {
 };
 
 export type ConnectionLists = {
+  canManageConnections: boolean;
   hosts: readonly NamedConnection[];
   hostsFailed: boolean;
   sources: readonly NamedConnection[];
@@ -49,12 +50,16 @@ export function matchingConnection(
   return rows.find((row) => row.name === trimmed) ?? null;
 }
 
-export function useConnectionLists(enabled = true): ConnectionLists {
+export function useConnectionLists(
+  enabled = true,
+  canManageConnections = false,
+): ConnectionLists {
   const hosts = useNamedConnections("/hosts", enabled);
   const sources = useNamedConnections("/data-sources", enabled);
   const http = useNamedConnections("/http-connections", enabled);
   const smtp = useNamedConnections("/smtp-connections", enabled);
   return {
+    canManageConnections,
     hosts: hosts.rows,
     hostsFailed: hosts.failed,
     sources: sources.rows,

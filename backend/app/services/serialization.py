@@ -315,6 +315,13 @@ def lease_payload(result: ClaimResult) -> dict:
             raise AssertionError(_never)
 
 
+def connection_ref_payload(
+    row: Host | DataSource | HttpConnection | SmtpConnection,
+) -> dict:
+    """Minimal read-only reference for editors who cannot manage connections."""
+    return {"id": row.id, "name": row.name}
+
+
 def host_payload(row: Host) -> dict:
     """Public fields only. Ciphertext and plaintext secrets stay out."""
     return {

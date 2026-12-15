@@ -61,6 +61,7 @@ function param(overrides: Partial<OperatorParam>): OperatorParam {
 }
 
 const CONNECTIONS: ConnectionLists = {
+  canManageConnections: false,
   hosts: [{ id: "3", name: "ops-host" }],
   hostsFailed: false,
   sources: [{ id: "7", name: "warehouse" }],

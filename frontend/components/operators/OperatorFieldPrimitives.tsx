@@ -4,6 +4,7 @@ import { Button, Input, Select } from "@/components/ui/kit";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Zap } from "lucide-react";
 import { matchingConnection, type NamedConnection } from "@/lib/connectionCatalog";
+import { connectionEmptyHint, connectionFailedHint } from "@/lib/editorAccess";
 import {
   operatorLabel,
   timeoutFieldText,
@@ -94,12 +95,14 @@ export function ResourceSelect({
   saved,
   rows,
   failed,
+  canManageConnections = false,
   onPick,
 }: {
   label: string;
   saved: string;
   rows: readonly NamedConnection[];
   failed: boolean;
+  canManageConnections?: boolean;
   onPick: (id: string) => void;
 }) {
   const current = saved.trim();
@@ -113,9 +116,9 @@ export function ResourceSelect({
     options.unshift({ value: current, label: current });
   }
   const hint = failed
-    ? "Saved connections could not be loaded. Check the Connections page."
+    ? connectionFailedHint(canManageConnections)
     : options.length === 0
-      ? "No connections yet. Add one on the Connections page."
+      ? connectionEmptyHint(canManageConnections)
       : undefined;
   return (
     <Field label={label} hint={hint}>

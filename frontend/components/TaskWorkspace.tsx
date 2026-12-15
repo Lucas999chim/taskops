@@ -65,6 +65,7 @@ import { App, Select } from "@/components/ui/kit";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { apiFetch } from "@/lib/api";
+import { canDropOnExplorerGroup } from "@/lib/editorAccess";
 import { clampPage, pageSlice } from "@/lib/pagination";
 import { formatInZone } from "@/lib/runDisplay";
 import {
@@ -488,13 +489,14 @@ export function TaskWorkspace({
     () => buildExplorerTree(tasks, folders, keyword),
     [tasks, folders, keyword],
   );
-  // While a task is in flight, keep an Unassigned target reachable even when
-  // every task currently sits inside a folder.
+  // While a task is in flight, keep an Unassigned target reachable for admins
+  // even when every task currently sits inside a folder. Non-admins never get
+  // a synthetic Unassigned drop target.
   const dragTree = useMemo(() => {
-    if (draggingTaskId === null) return tree;
+    if (draggingTaskId === null || !admin) return tree;
     if (tree.some((group) => group.id === null)) return tree;
     return [...tree, { id: null, name: "Unassigned", canCreateTask: false, tasks: [] }];
-  }, [tree, draggingTaskId]);
+  }, [tree, draggingTaskId, admin]);
 
   function canDragTask(task: ExplorerTask & { permissions?: TaskPermission[] }): boolean {
     return admin || hasTaskPermission(task.permissions, "task.edit");
@@ -518,8 +520,13 @@ export function TaskWorkspace({
     setDragOverGroup(null);
   }
 
-  function onGroupDragOver(event: DragEvent<HTMLDivElement>, key: string) {
+  function onGroupDragOver(
+    event: DragEvent<HTMLDivElement>,
+    group: { id: number | null; canCreateTask: boolean },
+    key: string,
+  ) {
     if (draggingTaskId === null) return;
+    if (!canDropOnExplorerGroup(group, admin)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     if (dragOverGroup !== key) setDragOverGroup(key);
@@ -531,7 +538,11 @@ export function TaskWorkspace({
     if (dragOverGroup === key) setDragOverGroup(null);
   }
 
-  function onGroupDrop(event: DragEvent<HTMLDivElement>, group: { id: number | null }) {
+  function onGroupDrop(
+    event: DragEvent<HTMLDivElement>,
+    group: { id: number | null; canCreateTask: boolean },
+  ) {
+    if (!canDropOnExplorerGroup(group, admin)) return;
     event.preventDefault();
     const taskId = Number.parseInt(event.dataTransfer.getData("text/plain"), 10);
     setDragOverGroup(null);
@@ -872,12 +883,15 @@ export function TaskWorkspace({
               dragTree.map((group) => {
                 const key = groupKey(group);
                 const open = collapsedGroups[key] !== true;
-                const dropActive = draggingTaskId !== null && dragOverGroup === key;
+                const dropActive =
+                  draggingTaskId !== null &&
+                  dragOverGroup === key &&
+                  canDropOnExplorerGroup(group, admin);
                 return (
                   <div
                     key={key}
                     data-drop-folder={key}
-                    onDragOver={(event) => onGroupDragOver(event, key)}
+                    onDragOver={(event) => onGroupDragOver(event, group, key)}
                     onDragLeave={(event) => onGroupDragLeave(event, key)}
                     onDrop={(event) => onGroupDrop(event, group)}
                     className={cn(

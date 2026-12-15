@@ -33,6 +33,7 @@ export function HttpFields({
         saved={config.http_connection ?? ""}
         rows={connections.http}
         failed={connections.httpFailed}
+        canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ http_connection: id })}
       />
       <Field label="Method" hint="HTTP verb sent to the connection's Base URL plus Path.">
@@ -136,6 +137,7 @@ export function EmailFields({
         saved={config.smtp_connection ?? ""}
         rows={connections.smtp}
         failed={connections.smtpFailed}
+        canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ smtp_connection: id })}
       />
       <Field label="To" hint="Required. Separate addresses with commas or new lines.">
@@ -199,6 +201,7 @@ export function SftpFields({
         saved={config.host ?? ""}
         rows={connections.hosts}
         failed={connections.hostsFailed}
+        canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ host: id })}
       />
       <Field

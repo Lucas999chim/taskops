@@ -94,3 +94,15 @@ def test_no_duplicate_method_and_path_pairs() -> None:
         for method in methods
     ]
     assert len(operations) == len(set(operations))
+
+
+def test_connection_list_routes_require_a_session(client) -> None:
+    client.headers.pop("Authorization", None)
+    for path in (
+        "/hosts",
+        "/data-sources",
+        "/http-connections",
+        "/smtp-connections",
+    ):
+        response = client.get(path)
+        assert response.status_code == 401, (path, response.status_code, response.text)

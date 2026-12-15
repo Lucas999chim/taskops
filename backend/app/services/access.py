@@ -435,6 +435,68 @@ def visible_dag_ids(session: Session, actor: Actor) -> set[int]:
     }
 
 
+def has_any_visible_task_permission(
+    session: Session, actor: Actor, permission: Permission
+) -> bool:
+    """True when at least one task visible to the actor grants ``permission``.
+
+    Visibility and effective permissions are resolved live on every call, and
+    the task id list is evaluated in bounded chunks so a wide grant cannot
+    exceed PostgreSQL's bind-parameter limit.
+    """
+    visible = visible_dag_ids(session, actor)
+    for batch in chunks(sorted(visible)):
+        dags = session.scalars(select(Dag).where(Dag.id.in_(batch))).all()
+        permissions = task_permissions_many(session, actor, dags)
+        if any(permission in granted for granted in permissions.values()):
+            return True
+    return False
+
+
+def has_any_folder_task_edit(session: Session, actor: Actor) -> bool:
+    """True when any folder ACL grants this actor an effective ``task.edit``.
+
+    Folder ACLs are checked independently of task ACLs so an editor of an
+    empty folder (or one whose only task is denied through a task ACL) still
+    counts as an editor.
+    """
+    if is_service_account(actor) or not actor.username:
+        return False
+    team_ids = subject_team_ids(session, actor.username)
+    folder_ids = set(
+        session.scalars(
+            select(FolderAcl.folder_id).where(
+                or_(*_subject_conditions(FolderAcl, actor.username, team_ids))
+            )
+        ).all()
+    )
+    if not folder_ids:
+        return False
+    for batch in chunks(sorted(folder_ids)):
+        permissions = folder_permissions_many(session, actor, batch)
+        if any("task.edit" in granted for granted in permissions.values()):
+            return True
+    return False
+
+
+def can_read_connections(session: Session, actor: Actor) -> bool:
+    """Read-only connection references for administrators and task editors.
+
+    Global admins and legacy developers manage connections and receive the
+    full payloads. Service accounts and identities without a username never
+    read connection metadata. Any actor holding an effective ``task.edit`` on
+    at least one folder or one visible task may read the minimal id/name list
+    so the design canvas can populate connection pickers.
+    """
+    if is_global_admin(actor) or actor.role == "developer":
+        return True
+    if is_service_account(actor) or not actor.username:
+        return False
+    if has_any_folder_task_edit(session, actor):
+        return True
+    return has_any_visible_task_permission(session, actor, "task.edit")
+
+
 def can_manage_task_access(session: Session, actor: Actor) -> bool:
     """True when any visible task grants this actor ``task.manage_access``.
 
@@ -444,12 +506,7 @@ def can_manage_task_access(session: Session, actor: Actor) -> bool:
     """
     if is_global_admin(actor):
         return True
-    for batch in chunks(sorted(visible_dag_ids(session, actor))):
-        dags = session.scalars(select(Dag).where(Dag.id.in_(batch))).all()
-        permissions = task_permissions_many(session, actor, dags)
-        if any("task.manage_access" in granted for granted in permissions.values()):
-            return True
-    return False
+    return has_any_visible_task_permission(session, actor, "task.manage_access")
 
 
 def require_task_perm(
