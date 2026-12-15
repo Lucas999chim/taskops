@@ -787,3 +787,134 @@ test("phone design first load paints the palette collapsed without a hydration j
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect.poll(async () => (await palette.boundingBox())?.width ?? 0).toBeLessThanOrEqual(48);
 });
+
+test("publishing directly with an older draft keeps the latest canvas and syncs the draft", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E publish sync ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+
+  const oldDraft = twoStepDefinition();
+  oldDraft.nodes[1].config = { command: "echo old-draft" };
+  const saved = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition: oldDraft },
+  });
+  expect(saved.status()).toBe(200);
+
+  await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  await page.locator(".react-flow__node").filter({ hasText: "Bash" }).click();
+  const labelField = page
+    .locator("#design-inspector .inspector-field")
+    .filter({ hasText: "Node label" })
+    .locator("input");
+  await labelField.fill("Bash latest");
+  await expect(page.getByText("Unsaved").first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Publish version" }).click();
+  await expect(page.getByText("Published v1", { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator(".react-flow__node").filter({ hasText: "Bash latest" })).toHaveCount(1);
+  await expect(page.locator(".design-page-header").getByText("Unsaved")).toHaveCount(0);
+
+  const draft = (await (await page.request.get(`/api/dags/${dagId}/draft`)).json()) as {
+    definition: { nodes: Array<{ id: string; display_name?: string; config?: { command?: string } }> };
+  };
+  const versions = (await (
+    await page.request.get(`/api/dags/${dagId}/versions`)
+  ).json()) as Array<{ definition: typeof draft.definition }>;
+  expect(draft.definition).toEqual(versions[0].definition);
+  const publishedNode = draft.definition.nodes.find((node) => node.id === "n2");
+  expect(publishedNode?.display_name).toBe("Bash latest");
+  expect(publishedNode?.config?.command).toBe("echo old-draft");
+
+  await page.reload();
+  await expect(page.locator(".react-flow__node").filter({ hasText: "Bash latest" })).toHaveCount(1);
+});
+
+test("undo batches parameter edits by 400ms and keeps earlier batches", async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E undo batches ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const saved = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition: twoStepDefinition() },
+  });
+  expect(saved.status()).toBe(200);
+
+  await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  await page.locator(".react-flow__node").filter({ hasText: "Bash" }).click();
+  const inspector = page.locator("#design-inspector");
+  const label = inspector
+    .locator(".inspector-field")
+    .filter({ hasText: "Node label" })
+    .locator("input");
+  const description = inspector
+    .locator(".inspector-field")
+    .filter({ hasText: "Description" })
+    .locator("textarea");
+
+  await label.fill("First rename");
+  await page.waitForTimeout(650);
+  await description.fill("Second note");
+  await page.keyboard.press("Control+z");
+  await expect(description).toHaveValue("");
+  await expect(label).toHaveValue("First rename");
+
+  await page.keyboard.press("Control+z");
+  await expect(label).toHaveValue("Bash");
+  await page.keyboard.press("Control+Shift+z");
+  await expect(label).toHaveValue("First rename");
+});
+
+test("copy and paste keeps a non-default trigger rule on the pasted node", async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E paste trigger ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const definition = twoStepDefinition();
+  const withRule = {
+    ...definition,
+    nodes: definition.nodes.map((node, index) =>
+      index === 1 ? { ...node, trigger_rule: "all_done" } : node,
+    ),
+  };
+  const saved = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition: withRule },
+  });
+  expect(saved.status()).toBe(200);
+
+  await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  await page.locator(".react-flow__node").filter({ hasText: "Bash" }).click();
+  await expect(page.getByLabel("Trigger rule")).toContainText("All upstream finished");
+  await page.keyboard.press("Control+c");
+  await page.keyboard.press("Control+v");
+  await expect(page.locator(".react-flow__node")).toHaveCount(3);
+  await expect(page.getByLabel("Trigger rule")).toContainText("All upstream finished");
+
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Draft saved" })).toBeVisible();
+  await expect
+    .poll(async () => {
+      const response = await page.request.get(`/api/dags/${dagId}/draft`);
+      if (!response.ok()) return null;
+      const body = (await response.json()) as {
+        definition: { nodes: Array<{ id: string; trigger_rule?: string }> };
+      };
+      const pasted = body.definition.nodes.find((node) => node.id === "n3");
+      return pasted?.trigger_rule ?? null;
+    })
+    .toBe("all_done");
+});

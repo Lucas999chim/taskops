@@ -234,7 +234,7 @@ export function TasksView() {
         return;
       }
       message.success("Task created");
-      router.push(`/tasks/${createdId}/design`);
+      router.push(`/tasks/${createdId}?tab=design`);
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
@@ -576,7 +576,7 @@ export function TasksView() {
                         ) : null}
                         {hasTaskPermission(row.permissions, "task.edit") ? (
                           <Button variant="outline" size="sm" asChild>
-                            <Link href={`/tasks/${row.id}/design`}>
+                            <Link href={`/tasks/${row.id}?tab=design`}>
                               <PencilRuler className="size-3.5" aria-hidden="true" />
                               Design
                             </Link>

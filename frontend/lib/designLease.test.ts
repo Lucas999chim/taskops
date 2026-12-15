@@ -1,0 +1,51 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  designLockRejection,
+  leaseEditable,
+  leaseStep,
+  type LeasePhase,
+} from "@/lib/designLease";
+
+const editing: LeasePhase = { kind: "editing", lastOkAt: 1000 };
+
+describe("design lease scope", () => {
+  it("releases the lease when the Design pane goes out of scope", () => {
+    const step = leaseStep(editing, { type: "scope", inScope: false, archived: false });
+    expect(step.phase.kind).toBe("paused");
+    expect(step.effect).toBe("release");
+    expect(leaseEditable(step.phase)).toBe(false);
+  });
+
+  it("claims again when the Design pane returns to scope", () => {
+    const paused: LeasePhase = { kind: "paused" };
+    const step = leaseStep(paused, { type: "scope", inScope: true, archived: false });
+    expect(step.phase.kind).toBe("claiming");
+    expect(step.effect).toBe("claim");
+  });
+
+  it("does not claim while paused and does not release twice on leave", () => {
+    const paused: LeasePhase = { kind: "paused" };
+    expect(leaseStep(paused, { type: "scope", inScope: false, archived: false })).toEqual({
+      phase: paused,
+      effect: "none",
+    });
+    expect(leaseStep(paused, { type: "leave" })).toEqual({
+      phase: { kind: "closed" },
+      effect: "none",
+    });
+  });
+
+  it("releases an active lease on page leave", () => {
+    expect(leaseStep(editing, { type: "leave" })).toEqual({
+      phase: { kind: "closed" },
+      effect: "release",
+    });
+  });
+
+  it("explains a lost lease instead of returning a blank rejection", () => {
+    expect(
+      designLockRejection({ detail: { message: "design lease lost", reason: "lease_lost" } }),
+    ).toMatch(/edit lock was lost/i);
+  });
+});

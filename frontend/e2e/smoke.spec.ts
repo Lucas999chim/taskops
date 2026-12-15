@@ -34,7 +34,7 @@ test("sign in, create a task, and land on its design page", async ({ page }) => 
   await page.getByPlaceholder("Task name").fill(`E2E smoke ${Date.now()}`);
   await page.getByRole("button", { name: "Create" }).click();
 
-  await expect(page).toHaveURL(/\/tasks\/\d+\/design$/);
+  await expect(page).toHaveURL(/\/tasks\/\d+\?tab=design$/);
   await expect(page.getByText("Design", { exact: true }).first()).toBeVisible();
 });
 

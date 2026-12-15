@@ -74,6 +74,46 @@ def test_published_versions_stay_immutable(client):
     assert client.get("/dags/999/versions").status_code == 404
 
 
+def test_publishing_with_an_older_draft_updates_the_draft(client):
+    dag_id = _dag(client, "publish-draft-sync")
+    old_draft = {
+        "nodes": [
+            {
+                "id": "write",
+                "display_name": "write",
+                "operator": "bash",
+                "config": {"command": "echo old draft"},
+            }
+        ],
+        "edges": [],
+    }
+    saved = client.put(f"/dags/{dag_id}/draft", json={"definition": old_draft})
+    assert saved.status_code == 200, saved.text
+
+    published_definition = {
+        "nodes": [
+            {
+                "id": "write",
+                "display_name": "write",
+                "operator": "bash",
+                "config": {"command": "echo published"},
+            }
+        ],
+        "edges": [],
+    }
+    published = client.post(
+        f"/dags/{dag_id}/versions",
+        json={"definition": published_definition},
+    )
+    assert published.status_code == 201, published.text
+
+    draft = client.get(f"/dags/{dag_id}/draft")
+    assert draft.status_code == 200, draft.text
+    assert draft.json()["definition"] == published_definition
+    versions = client.get(f"/dags/{dag_id}/versions").json()
+    assert versions[0]["definition"] == published_definition
+
+
 def test_blank_display_name_cannot_be_saved(client):
     dag_id = _dag(client, "name-required")
     missing = {

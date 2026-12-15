@@ -35,6 +35,7 @@ import {
 
 import { DesignView } from "@/components/DesignView";
 import { EmptyHint } from "@/components/EmptyHint";
+import { useLeaveGuard } from "@/components/LeaveGuard";
 import { ListPager } from "@/components/ListPager";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusTag } from "@/components/StatusTag";
@@ -206,6 +207,7 @@ export function TaskWorkspace({
 }) {
   const { me } = useSession();
   const router = useRouter();
+  const { requestNavigate } = useLeaveGuard();
   const { message } = App.useApp();
   const numericTaskId = taskId ? Number.parseInt(taskId, 10) : null;
   const selectedFolderId =
@@ -253,10 +255,12 @@ export function TaskWorkspace({
   const [folderDeleting, setFolderDeleting] = useState(false);
   const [tab, setTab] = useState<WorkspaceTab>(parseTab(initialTab));
   const [designMounted, setDesignMounted] = useState(parseTab(initialTab) === "design");
+  const [designDirty, setDesignDirty] = useState(false);
   const [viewRunId, setViewRunId] = useState<number | null>(null);
   const [accessOpen, setAccessOpen] = useState(false);
   const [detailToken, setDetailToken] = useState(0);
   const loadedTaskId = useRef<number | null>(null);
+  const syncedInitialTab = useRef<string | undefined>(initialTab);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState("");
@@ -362,6 +366,7 @@ export function TaskWorkspace({
           // A task switch starts with an empty console. The reader either runs
           // the task or opens a run from History explicitly.
           setViewRunId(null);
+          setDesignDirty(false);
           // Keep the active tab when the explorer switches tasks. An explicit
           // tab in the URL still wins, so deep links from Runs or Design open
           // the tab they name.
@@ -370,6 +375,14 @@ export function TaskWorkspace({
             setTab(requestedTab);
             setDesignMounted(requestedTab === "design");
           }
+          syncedInitialTab.current = initialTab;
+        } else if (initialTab !== syncedInitialTab.current) {
+          // Same-task URL changes (tab buttons, browser back/forward) must keep
+          // the visible tab in sync with the address bar.
+          const requestedTab = parseTab(initialTab);
+          setTab(requestedTab);
+          if (requestedTab === "design") setDesignMounted(true);
+          syncedInitialTab.current = initialTab;
         }
       } catch (cause: unknown) {
         if (cancelled) return;
@@ -596,17 +609,27 @@ export function TaskWorkspace({
 
   function openFolder(id: number) {
     if (id === selectedFolderId && numericTaskId === null) return;
-    router.push(`/tasks?folder=${id}`);
+    requestNavigate(`/tasks?folder=${id}`);
   }
 
-  function selectTab(next: WorkspaceTab) {
-    if (next === "design") {
-      setDesignMounted(true);
-    }
+  function applyTab(next: WorkspaceTab) {
+    if (next === "design") setDesignMounted(true);
     setTab(next);
     if (numericTaskId !== null) {
       router.replace(`/tasks/${numericTaskId}?tab=${next}`, { scroll: false });
     }
+  }
+
+  function selectTab(next: WorkspaceTab) {
+    if (next === "design") {
+      applyTab(next);
+      return;
+    }
+    if (effectiveTab === "design" && numericTaskId !== null) {
+      requestNavigate(`/tasks/${numericTaskId}?tab=${next}`, () => applyTab(next));
+      return;
+    }
+    applyTab(next);
   }
 
   function viewRun(id: number) {
@@ -668,7 +691,7 @@ export function TaskWorkspace({
         return;
       }
       message.success("Folder deleted");
-      if (selectedFolderId === folderToDelete.id) router.push("/tasks");
+      if (selectedFolderId === folderToDelete.id) requestNavigate("/tasks");
       setFolderToDelete(null);
       await load();
     } catch (cause: unknown) {
@@ -734,7 +757,7 @@ export function TaskWorkspace({
         await load();
         return;
       }
-      router.push(`/tasks/${createdId}/design`);
+      requestNavigate(`/tasks/${createdId}?tab=design`);
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
@@ -1209,6 +1232,13 @@ export function TaskWorkspace({
                   onClick={() => selectTab("design")}
                 >
                   Design
+                  {designDirty ? (
+                    <span
+                      aria-hidden="true"
+                      data-testid="design-tab-dirty"
+                      className="ml-1.5 inline-block size-1.5 rounded-full bg-amber-500"
+                    />
+                  ) : null}
                 </WorkspaceTabButton>
               ) : null}
               <div className="ml-auto flex items-center gap-2 pb-1 text-[11px] text-fg-muted">
@@ -1247,14 +1277,13 @@ export function TaskWorkspace({
                   key={detail.id}
                   dagId={String(detail.id)}
                   embedded
+                  active={effectiveTab === "design"}
+                  onDirtyChange={setDesignDirty}
                   onTaskUpdated={() => {
                     void load();
                     setDetailToken((value) => value + 1);
                   }}
-                  onExitDesign={() => {
-                    setDesignMounted(false);
-                    selectTab("run");
-                  }}
+                  onExitDesign={() => applyTab("run")}
                 />
               </div>
             ) : null}

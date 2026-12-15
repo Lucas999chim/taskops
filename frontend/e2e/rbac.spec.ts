@@ -285,7 +285,7 @@ test("folder editor can create a task only in its own folder", async ({ page }) 
 
   await page.getByPlaceholder("Task name").fill(`E2E created by editor ${seedData.suffix}`);
   await page.getByRole("button", { name: "Create" }).click();
-  await expect(page).toHaveURL(/\/tasks\/\d+\/design$/);
+  await expect(page).toHaveURL(/\/tasks\/\d+\?tab=design$/);
   await expect(page.getByText(`E2E created by editor ${seedData.suffix}`).first()).toBeVisible();
 
   expect(errors).toEqual([]);
@@ -692,7 +692,8 @@ test("editor with limited permissions does not see publish or trigger actions", 
   await page.getByPlaceholder("Defaults to operator type").fill("Changed");
   await page.getByRole("link", { name: "Tasks" }).click();
   await expect(page.getByText("Leave this page?")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Publish & leave", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save draft & leave", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Stay", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Stay", exact: true }).click();
   expect(errors).toEqual([]);

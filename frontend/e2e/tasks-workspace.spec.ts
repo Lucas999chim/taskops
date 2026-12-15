@@ -475,6 +475,7 @@ test("task header shows the schedule read-only", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Task settings" })).toBeVisible({
     timeout: 20_000,
   });
+  await page.getByRole("tab", { name: "Schedule" }).click();
   await expect(page.getByRole("switch", { name: "Schedule enabled" })).toBeVisible();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
 });
@@ -507,7 +508,7 @@ test("Design keeps the explorer state and task switching keeps the active tab", 
   await page.getByRole("button", { name: "Expand explorer" }).click();
   await page.getByRole("link", { name: second.name }).click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${second.dagId}\\?tab=design$`));
-  await expect(page.getByRole("heading", { name: second.name })).toBeVisible();
+  await expect(page.getByRole("heading", { name: second.name }).first()).toBeVisible();
   await expect(page.getByRole("tab", { name: "Design" })).toHaveAttribute("aria-selected", "true");
 });
 
@@ -530,4 +531,134 @@ test("workspace keeps the light and dark themes readable without console errors"
   await expect(page.getByText("Formal runs for this task", { exact: false })).toBeVisible();
 
   expect(errors).toEqual([]);
+});
+
+test("Task settings separates General and Schedule and warns before discarding unsaved edits", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const task = await seedTask(page, `${Date.now()}-settings`);
+
+  await page.goto(`/tasks/${task.dagId}?tab=design`);
+  await expect(page.getByTestId("operator-palette")).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Task settings" }).click();
+  await expect(page.getByRole("heading", { name: "Task settings" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "General" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.getByRole("button", { name: "Save settings" })).toBeVisible();
+
+  const drawer = page.getByRole("dialog");
+  const taskName = drawer
+    .locator("label")
+    .filter({ hasText: "Task name" })
+    .locator("input");
+  await taskName.fill(`${task.name} edited`);
+  await expect(page.getByRole("tab", { name: /^General/ }).getByText("Unsaved")).toBeVisible();
+
+  // Leaving a dirty General tab asks before dropping the edits.
+  await page.getByRole("tab", { name: "Schedule" }).click();
+  await expect(page.getByRole("heading", { name: "Discard unsaved changes?" })).toBeVisible();
+  await page.getByRole("button", { name: "Keep editing" }).click();
+  await expect(page.getByRole("tab", { name: /^General/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(taskName).toHaveValue(`${task.name} edited`);
+
+  await page.getByRole("tab", { name: "Schedule" }).click();
+  await page.getByRole("button", { name: "Discard changes" }).click();
+  await expect(page.getByRole("tab", { name: /^Schedule/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  // The Schedule tab never offers the outer Save settings button.
+  await expect(page.getByRole("button", { name: "Save settings" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save schedule" })).toBeVisible();
+  await expect(
+    page.getByText("This schedule is off. Turn it on to run the task automatically."),
+  ).toBeVisible({ timeout: 20_000 });
+
+  await page.getByRole("switch", { name: "Schedule enabled" }).click();
+  await expect(page.getByRole("tab", { name: /^Schedule/ }).getByText("Unsaved")).toBeVisible();
+
+  // Switching tabs or closing the drawer warns while the schedule is dirty.
+  await page.getByRole("tab", { name: "General" }).click();
+  await expect(page.getByRole("heading", { name: "Discard unsaved changes?" })).toBeVisible();
+  await page.getByRole("button", { name: "Keep editing" }).click();
+  await expect(page.getByRole("tab", { name: /^Schedule/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+
+  await drawer.getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("heading", { name: "Discard unsaved changes?" })).toBeVisible();
+  await page.getByRole("button", { name: "Keep editing" }).click();
+  await expect(page.getByRole("heading", { name: "Task settings" })).toBeVisible();
+
+  await drawer.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Discard changes" }).click();
+  await expect(page.getByRole("heading", { name: "Task settings" })).toHaveCount(0);
+});
+
+test("unpublished task Schedule tab shows the info hint without marking dirty", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E unpublished schedule ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+
+  await page.goto(`/tasks/${dagId}?tab=design`);
+  await expect(page.getByTestId("operator-palette")).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Task settings" }).click();
+  await page.getByRole("tab", { name: "Schedule" }).click();
+  await expect(page.getByText("Schedule needs a published version")).toBeVisible();
+  await expect(page.getByRole("tab", { name: /^Schedule/ }).getByText("Unsaved")).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "General" }).click();
+  await expect(page.getByRole("heading", { name: "Discard unsaved changes?" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Task settings" })).toBeVisible();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Task settings" })).toHaveCount(0);
+});
+
+test("new tasks open in embedded Design and standalone Design still works", async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await page.goto("/tasks");
+  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
+  await page.getByRole("button", { name: "New task" }).first().click();
+  const name = `E2E embedded create ${Date.now()}`;
+  await page.getByPlaceholder("Task name").fill(name);
+  await page.getByRole("button", { name: "Create" }).click();
+
+  await expect(page).toHaveURL(/\/tasks\/\d+\?tab=design$/);
+  await expect(page.locator('aside[aria-label="Task explorer"]')).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Design" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.getByTestId("operator-palette")).toBeVisible({ timeout: 20_000 });
+  // Both the task workspace header and the embedded Design header show the name.
+  await expect(page.getByRole("heading", { name }).first()).toBeVisible();
+
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E standalone design ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const standaloneId = (await created.json()).id as number;
+  await page.goto(`/tasks/${standaloneId}/design`);
+  const palette = page.getByTestId("operator-palette");
+  await expect(palette.getByRole("button", { name: "Bash", exact: true })).toBeEnabled({
+    timeout: 20_000,
+  });
+  await palette.getByRole("button", { name: "Bash", exact: true }).click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  await expect(page.getByText("Unsaved").first()).toBeVisible();
 });

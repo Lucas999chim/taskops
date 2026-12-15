@@ -3,7 +3,7 @@
 import { apiFetch } from "@/lib/api";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { addEdge, useEdgesState, useNodesState, type Connection, type Edge, type EdgeChange } from "@xyflow/react";
-import { Alert, App, Button, Drawer, Dropdown, Input, InputNumber, Popconfirm, Select, Space, Tag, Typography } from "@/components/ui/kit";
+import { Alert, App, Button, Drawer, Dropdown, Input, InputNumber, Modal, Popconfirm, Select, Space, Tabs, Tag, Typography } from "@/components/ui/kit";
 import type { MenuProps } from "@/components/ui/kit";
 import { Braces, ChevronDown, KeyRound, PanelRight, PlayCircle, Settings, X } from "lucide-react";
 import { CanvasRunProvider, useCanvasRun } from "@/components/CanvasRunWatch";
@@ -42,9 +42,16 @@ import {
   flowFromDefinition,
   freshNode,
   nextNodeId,
+  pastedNodeData,
   publishError,
   type OperatorFlowNode,
 } from "@/lib/dagFlow";
+import {
+  EDIT_BATCH_MS,
+  pushFutureSnapshot,
+  pushPastSnapshot,
+  restoredSelection,
+} from "@/lib/editHistory";
 import { autoLayout } from "@/lib/autoLayout";
 import { buildPlaceholderCatalog } from "@/lib/placeholderCatalog";
 import { useOperatorCatalog } from "@/lib/operatorCatalog";
@@ -70,6 +77,7 @@ type CanvasSnapshot = {
   nodes: OperatorFlowNode[];
   edges: Edge[];
   variables: TaskVariable[];
+  selectedId: string | null;
 };
 
 type VersionRow = {
@@ -79,18 +87,37 @@ type VersionRow = {
   archived?: boolean;
 };
 
+type SettingsTab = "general" | "schedule";
+
+type SettingsBaseline = {
+  name: string;
+  description: string;
+  concurrency: number;
+  folderId: number | null;
+};
+
+type PendingSettingsAction =
+  | { kind: "close"; from: SettingsTab }
+  | { kind: "access"; from: SettingsTab }
+  | { kind: "switch"; from: SettingsTab; tab: SettingsTab };
+
 export function DesignView({
   dagId,
   embedded = false,
+  active = true,
   onTaskUpdated,
   onExitDesign,
+  onDirtyChange,
 }: {
   dagId: string;
   /** Render inside the /tasks workspace pane instead of a full page. */
   embedded?: boolean;
+  /** Embedded panes only own the Design lease while the Design tab is active. */
+  active?: boolean;
   /** Let the surrounding workspace refresh after task settings change. */
   onTaskUpdated?: () => void;
   onExitDesign?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { message } = App.useApp();
   const { requestNavigate } = useLeaveGuard();
@@ -163,6 +190,17 @@ export function DesignView({
   const [past, setPast] = useState<CanvasSnapshot[]>([]);
   const [future, setFuture] = useState<CanvasSnapshot[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
+  const [settingsBaseline, setSettingsBaseline] = useState<SettingsBaseline>({
+    name: "",
+    description: "",
+    concurrency: 1,
+    folderId: null,
+  });
+  const [scheduleDirty, setScheduleDirty] = useState(false);
+  const [pendingSettingsAction, setPendingSettingsAction] = useState<PendingSettingsAction | null>(
+    null,
+  );
   const [ioOpen, setIoOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const clipboardRef = useRef<OperatorFlowNode | null>(null);
@@ -175,6 +213,14 @@ export function DesignView({
   const [savingSettings, setSavingSettings] = useState(false);
   const [triggering, setTriggering] = useState(false);
   const draftDefinitionRef = useRef<unknown>(null);
+  const editBatchOpenRef = useRef(false);
+  const editBatchTimerRef = useRef<number | null>(null);
+  const refreshOnTenureRef = useRef(false);
+  const generalSettingsDirty =
+    taskName !== settingsBaseline.name ||
+    taskDescription !== settingsBaseline.description ||
+    concurrency !== settingsBaseline.concurrency ||
+    folderId !== settingsBaseline.folderId;
   const insertPointRef = useRef<(() => { x: number; y: number }) | null>(null);
   const registerInsertPoint = useCallback((getPoint: () => { x: number; y: number }) => {
     insertPointRef.current = getPoint;
@@ -186,6 +232,7 @@ export function DesignView({
   useEffect(() => {
     if (window.location.hash === "#schedule") {
       // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSettingsTab("schedule");
       setSettingsOpen(true);
     }
   }, []);
@@ -240,11 +287,20 @@ export function DesignView({
             ? (task.permissions.filter((item): item is string => typeof item === "string") as TaskPermission[])
             : [],
         );
-        if (typeof task.name === "string") setTaskName(task.name);
-        if (typeof task.description === "string") setTaskDescription(task.description);
-        else setTaskDescription("");
-        if (typeof task.concurrency === "number") setConcurrency(task.concurrency);
-        setFolderId(typeof task.folder_id === "number" ? task.folder_id : null);
+        const loadedName = typeof task.name === "string" ? task.name : "";
+        const loadedDescription = typeof task.description === "string" ? task.description : "";
+        const loadedConcurrency = typeof task.concurrency === "number" ? task.concurrency : 1;
+        const loadedFolderId = typeof task.folder_id === "number" ? task.folder_id : null;
+        setTaskName(loadedName);
+        setTaskDescription(loadedDescription);
+        setConcurrency(loadedConcurrency);
+        setFolderId(loadedFolderId);
+        setSettingsBaseline({
+          name: loadedName,
+          description: loadedDescription,
+          concurrency: loadedConcurrency,
+          folderId: loadedFolderId,
+        });
       }
       if (Array.isArray(folderBody)) {
         setFolders(
@@ -278,6 +334,11 @@ export function DesignView({
       setDraftSignature(base ? signatureOf(base) : canvasSignature([], [], []));
       setVersionChoice(CANVAS_VERSION);
       applyDefinition(base);
+      if (editBatchTimerRef.current !== null) {
+        window.clearTimeout(editBatchTimerRef.current);
+        editBatchTimerRef.current = null;
+      }
+      editBatchOpenRef.current = false;
       setPast([]);
       setFuture([]);
       setHasLoaded(true);
@@ -311,6 +372,20 @@ export function DesignView({
     });
   }, [selectedId, setNodes]);
 
+  useEffect(() => {
+    if (editBatchTimerRef.current !== null) {
+      window.clearTimeout(editBatchTimerRef.current);
+      editBatchTimerRef.current = null;
+    }
+    editBatchOpenRef.current = false;
+  }, [selectedId]);
+
+  useEffect(() => {
+    return () => {
+      if (editBatchTimerRef.current !== null) window.clearTimeout(editBatchTimerRef.current);
+    };
+  }, []);
+
   function viewingVersionRow(): VersionRow | null {
     if (versionChoice === CANVAS_VERSION) return null;
     return versions.find((row) => row.id === versionChoice) ?? null;
@@ -322,34 +397,62 @@ export function DesignView({
   }
 
   function snapshot(): CanvasSnapshot {
-    return { nodes, edges, variables };
+    return { nodes, edges, variables, selectedId };
+  }
+
+  function closeEditBatch() {
+    if (editBatchTimerRef.current !== null) {
+      window.clearTimeout(editBatchTimerRef.current);
+      editBatchTimerRef.current = null;
+    }
+    editBatchOpenRef.current = false;
   }
 
   function pushHistory() {
-    setPast((current) => [...current.slice(-49), snapshot()]);
+    closeEditBatch();
+    setPast((current) => pushPastSnapshot(current, snapshot()));
     setFuture([]);
+  }
+
+  /** Record the first change of a 400ms typing burst; later keystrokes share it. */
+  function beginEditBatch() {
+    if (!editBatchOpenRef.current) {
+      pushHistory();
+      editBatchOpenRef.current = true;
+    }
+    if (editBatchTimerRef.current !== null) {
+      window.clearTimeout(editBatchTimerRef.current);
+    }
+    editBatchTimerRef.current = window.setTimeout(() => {
+      editBatchOpenRef.current = false;
+      editBatchTimerRef.current = null;
+    }, EDIT_BATCH_MS);
   }
 
   function applySnapshot(next: CanvasSnapshot) {
     setNodes(next.nodes);
     setEdges(next.edges);
     setVariables(next.variables);
-    setSelectedId(null);
+    const nextSelected = restoredSelection(next.selectedId, next.nodes);
+    setSelectedId(nextSelected);
+    if (nextSelected !== null) setInspectorOpen(true);
   }
 
   function undo() {
     if (editingBlocked() || past.length === 0) return;
+    closeEditBatch();
     const previous = past[past.length - 1];
     setPast(past.slice(0, -1));
-    setFuture([snapshot(), ...future].slice(0, 50));
+    setFuture(pushFutureSnapshot(future, snapshot()));
     applySnapshot(previous);
   }
 
   function redo() {
     if (editingBlocked() || future.length === 0) return;
+    closeEditBatch();
     const next = future[0];
     setFuture(future.slice(1));
-    setPast([...past.slice(-49), snapshot()]);
+    setPast(pushPastSnapshot(past, snapshot()));
     applySnapshot(next);
   }
 
@@ -468,6 +571,7 @@ export function DesignView({
 
   function backToDraft() {
     const base = draftDefinitionRef.current;
+    closeEditBatch();
     setVersionChoice(CANVAS_VERSION);
     applyDefinition(base);
     setSavedSignature(draftSignature);
@@ -477,6 +581,7 @@ export function DesignView({
 
   function restoreVersionToDraft(row: VersionRow) {
     if (!lease.editable) return;
+    closeEditBatch();
     setVersionChoice(CANVAS_VERSION);
     applyDefinition(row.definition);
     setSavedSignature(draftSignature);
@@ -511,6 +616,7 @@ export function DesignView({
 
   function updateSelected(config: OperatorConfig, passOutput: boolean) {
     if (editingBlocked() || !selectedId) return;
+    beginEditBatch();
     setNodes((current) =>
       current.map((node) =>
         node.id === selectedId ? { ...node, data: { ...node.data, config, passOutput } } : node,
@@ -520,6 +626,7 @@ export function DesignView({
 
   function updateDisplayName(displayName: string) {
     if (editingBlocked() || !selectedId) return;
+    beginEditBatch();
     setNodes((current) =>
       current.map((node) =>
         node.id === selectedId ? { ...node, data: { ...node.data, displayName } } : node,
@@ -529,6 +636,7 @@ export function DesignView({
 
   function updateInputs(inputs: InputField[]) {
     if (editingBlocked()) return;
+    beginEditBatch();
     setNodes((current) =>
       current.map((node) =>
         node.data.operator === "start" ? { ...node, data: { ...node.data, inputs } } : node,
@@ -538,11 +646,13 @@ export function DesignView({
 
   function updateVariables(next: TaskVariable[]) {
     if (editingBlocked()) return;
+    beginEditBatch();
     setVariables(next);
   }
 
   function updateDescription(description: string) {
     if (editingBlocked() || !selectedId) return;
+    beginEditBatch();
     setNodes((current) =>
       current.map((node) =>
         node.id === selectedId ? { ...node, data: { ...node.data, description } } : node,
@@ -552,6 +662,7 @@ export function DesignView({
 
   function updateTriggerRule(triggerRule: OperatorFlowNode["data"]["triggerRule"]) {
     if (editingBlocked() || !selectedId) return;
+    beginEditBatch();
     setNodes((current) =>
       current.map((node) =>
         node.id === selectedId ? { ...node, data: { ...node.data, triggerRule } } : node,
@@ -595,17 +706,7 @@ export function DesignView({
       ...placed,
       id,
       position: { x: source.position.x + 48, y: source.position.y + 72 },
-      data: {
-        operator: source.data.operator,
-        config: {
-          ...source.data.config,
-          env: source.data.config.env ? { ...source.data.config.env } : undefined,
-        },
-        passOutput: source.data.passOutput,
-        displayName: source.data.displayName,
-        description: source.data.description,
-        inputs: [],
-      },
+      data: pastedNodeData(source),
     };
     setNodes((current) => [...current, node]);
     setSelectedId(id);
@@ -727,6 +828,85 @@ export function DesignView({
     }
   }
 
+  function openSettings() {
+    setSettingsTab("general");
+    setScheduleDirty(false);
+    setPendingSettingsAction(null);
+    setSettingsOpen(true);
+  }
+
+  function resetGeneralSettings() {
+    setTaskName(settingsBaseline.name);
+    setTaskDescription(settingsBaseline.description);
+    setConcurrency(settingsBaseline.concurrency);
+    setFolderId(settingsBaseline.folderId);
+  }
+
+  function closeSettings() {
+    setSettingsOpen(false);
+    setPendingSettingsAction(null);
+    setScheduleDirty(false);
+  }
+
+  function requestCloseSettings() {
+    if (settingsTab === "general" && generalSettingsDirty) {
+      setPendingSettingsAction({ kind: "close", from: "general" });
+      return;
+    }
+    if (settingsTab === "schedule" && scheduleDirty) {
+      setPendingSettingsAction({ kind: "close", from: "schedule" });
+      return;
+    }
+    closeSettings();
+  }
+
+  function requestSettingsTab(next: SettingsTab) {
+    if (next === settingsTab) return;
+    if (settingsTab === "general" && generalSettingsDirty) {
+      setPendingSettingsAction({ kind: "switch", from: "general", tab: next });
+      return;
+    }
+    if (settingsTab === "schedule" && scheduleDirty) {
+      setPendingSettingsAction({ kind: "switch", from: "schedule", tab: next });
+      return;
+    }
+    if (next === "general") setScheduleDirty(false);
+    setSettingsTab(next);
+  }
+
+  function requestManageAccess() {
+    if (settingsTab === "general" && generalSettingsDirty) {
+      setPendingSettingsAction({ kind: "access", from: "general" });
+      return;
+    }
+    if (settingsTab === "schedule" && scheduleDirty) {
+      setPendingSettingsAction({ kind: "access", from: "schedule" });
+      return;
+    }
+    setSettingsOpen(false);
+    setScheduleDirty(false);
+    setAccessOpen(true);
+  }
+
+  function confirmDiscardSettings() {
+    const action = pendingSettingsAction;
+    if (!action) return;
+    setPendingSettingsAction(null);
+    if (action.from === "general") resetGeneralSettings();
+    else setScheduleDirty(false);
+    if (action.kind === "close") {
+      closeSettings();
+      return;
+    }
+    if (action.kind === "access") {
+      closeSettings();
+      setAccessOpen(true);
+      return;
+    }
+    if (action.tab === "general") setScheduleDirty(false);
+    setSettingsTab(action.tab);
+  }
+
   async function saveTaskSettings() {
     if (!Number.isInteger(concurrency) || concurrency < 1) {
       message.error("Concurrency must be a whole number of at least 1");
@@ -749,8 +929,19 @@ export function DesignView({
         message.error(explain(body, response.status));
         return;
       }
+      const saved = parseSavedTaskSettings(body, {
+        name: taskName.trim() || settingsBaseline.name,
+        description: taskDescription.trim(),
+        concurrency,
+        folderId,
+      });
+      setTaskName(saved.name);
+      setTaskDescription(saved.description);
+      setConcurrency(saved.concurrency);
+      setFolderId(saved.folderId);
+      setSettingsBaseline(saved);
+      closeSettings();
       message.success("Task settings saved");
-      setSettingsOpen(false);
       onTaskUpdated?.();
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
@@ -844,15 +1035,15 @@ export function DesignView({
     }
   }
 
-  async function saveDraft() {
-    if (editingBlocked()) return;
+  async function saveDraft(): Promise<boolean> {
+    if (editingBlocked()) return false;
     setSavingDraft(true);
     try {
       const definition = serializeDefinition(definitionFromFlow(nodes, edges, variables));
       const timeoutProblem = timeoutDefinitionError(definition);
       if (timeoutProblem) {
         message.error(timeoutProblem);
-        return;
+        return false;
       }
       const response = await lease.fetch(`/dags/${dagId}/draft`, {
         method: "PUT",
@@ -862,7 +1053,7 @@ export function DesignView({
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         message.error(explain(body, response.status));
-        return;
+        return false;
       }
       const signature = canvasSignature(nodes, edges, variables);
       draftDefinitionRef.current = definition;
@@ -870,8 +1061,10 @@ export function DesignView({
       setDraftSignature(signature);
       setVersionChoice(CANVAS_VERSION);
       message.success("Draft saved");
+      return true;
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
+      return false;
     } finally {
       setSavingDraft(false);
     }
@@ -937,12 +1130,17 @@ export function DesignView({
     versions.some((row) => row.id === versionChoice && row.archived === true);
   const lease = useDesignLease({
     dagId,
-    inScope: allowed && hasLoaded,
+    inScope: allowed && hasLoaded && active,
     archived: archivedView,
     // The initial load already ran before the lease can be claimed. Reloading
     // here would race a version selection and snap the canvas back to Draft.
+    // Returning to the Design tab after releasing the lease is a new tenure,
+    // so it must reload whatever draft is current on the server.
     onTenureStart: async () => {
-      if (!hasLoaded) await load();
+      if (!hasLoaded || refreshOnTenureRef.current) {
+        refreshOnTenureRef.current = false;
+        await load();
+      }
       return true;
     },
   });
@@ -957,6 +1155,21 @@ export function DesignView({
   const archiveTarget =
     chosenVersion && latestLive && chosenVersion.id !== latestLive.id ? chosenVersion : null;
   const canvasHint = !loading && workCount === 0 ? EMPTY_CANVAS_HINT : null;
+
+  useEffect(() => {
+    if (!active) refreshOnTenureRef.current = true;
+  }, [active]);
+
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  useEffect(() => {
+    onDirtyChangeRef.current = onDirtyChange;
+  }, [onDirtyChange]);
+  useEffect(() => {
+    onDirtyChangeRef.current?.(dirty);
+  }, [dirty]);
+  useEffect(() => {
+    return () => onDirtyChangeRef.current?.(false);
+  }, []);
 
   const runMenuItems: MenuProps["items"] = [
     {
@@ -1057,10 +1270,12 @@ export function DesignView({
       ) : null}
       <DesignLeaveGuard
         dagId={dagId}
-        dirty={dirty}
+        dirty={dirty && active}
         publishing={publishing}
         onPublish={() => publish()}
-        canPublish={canPublish}
+        canPublish={canPublish && !archivedView}
+        onSaveDraft={!readOnly ? saveDraft : undefined}
+        savingDraft={savingDraft}
       />
       <PageHeader
         className={embedded ? "design-page-header design-page-header--embedded" : "design-page-header"}
@@ -1123,7 +1338,7 @@ export function DesignView({
               aria-label="Task settings"
               icon={<Settings />}
               disabled={loading}
-              onClick={() => setSettingsOpen(true)}
+              onClick={openSettings}
             >
               Settings
             </Button>
@@ -1402,83 +1617,138 @@ export function DesignView({
       <Drawer
         title="Task settings"
         open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+        onClose={requestCloseSettings}
         width={480}
         footer={
-          <div className="settings-drawer__footer">
-            <Button onClick={() => setSettingsOpen(false)}>Cancel</Button>
-            <Button type="primary" loading={savingSettings} onClick={() => void saveTaskSettings()}>
-              Save settings
-            </Button>
-          </div>
+          settingsTab === "general" ? (
+            <div className="settings-drawer__footer">
+              <Button onClick={requestCloseSettings}>Cancel</Button>
+              <Button type="primary" loading={savingSettings} onClick={() => void saveTaskSettings()}>
+                Save settings
+              </Button>
+            </div>
+          ) : (
+            <div className="settings-drawer__footer">
+              <Button onClick={requestCloseSettings}>Cancel</Button>
+            </div>
+          )
         }
       >
         <div className="settings-drawer">
-          {!embedded && permissions?.includes("task.manage_access") ? (
-            <Button
-              icon={<KeyRound />}
-              onClick={() => {
-                setSettingsOpen(false);
-                setAccessOpen(true);
-              }}
-            >
-              Manage task access
-            </Button>
-          ) : null}
-          <label className="inspector-field">
-            <span className="inspector-label">Task name</span>
-            <Input value={taskName} onChange={(event) => setTaskName(event.target.value)} />
-          </label>
-          <label className="inspector-field">
-            <span className="inspector-label">Description</span>
-            <Input.TextArea
-              value={taskDescription}
-              autoSize={{ minRows: 2, maxRows: 5 }}
-              onChange={(event) => setTaskDescription(event.target.value)}
-            />
-          </label>
-          <label className="inspector-field">
-            <span className="inspector-label">Folder</span>
-            <Select<string>
-              aria-label="Folder"
-              style={{ width: "100%" }}
-              value={folderId === null ? "" : String(folderId)}
-              onChange={(value) =>
-                setFolderId(value === undefined || value === "" ? null : Number(value))
-              }
-              options={folderSelection.options}
-            />
-            <span className="inspector-hint">
-              {folderSelection.currentReadOnly
-                ? "This task is in a folder you cannot edit. Choose a writable folder to move it."
-                : "Moves the task between explorer folders."}
-            </span>
-          </label>
-          <label className="inspector-field">
-            <span className="inspector-label">Concurrency</span>
-            <InputNumber
-              min={1}
-              precision={0}
-              value={concurrency}
-              onChange={(value) => setConcurrency(typeof value === "number" ? value : 1)}
-              style={{ width: "100%" }}
-            />
-            <span className="inspector-hint">
-              Maximum simultaneous formal runs. Debug, dry runs, and single-node tests do not count.
-            </span>
-          </label>
-          {latestLive ? (
-            <ScheduleSettings taskId={dagId} published allowConfigure />
-          ) : (
-            <Alert
-              type="info"
-              showIcon
-              title="Schedule needs a published version"
-              description="Publish a version first, then the schedule becomes available here and on the task page."
-            />
-          )}
+          <Tabs
+            activeKey={settingsTab}
+            onChange={(key) => requestSettingsTab(key as SettingsTab)}
+            items={[
+              {
+                key: "general",
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    General
+                    {generalSettingsDirty ? <Tag color="orange">Unsaved</Tag> : null}
+                  </span>
+                ),
+                children: (
+                  <div className="settings-drawer">
+                    {!embedded && permissions?.includes("task.manage_access") ? (
+                      <Button icon={<KeyRound />} onClick={requestManageAccess}>
+                        Manage task access
+                      </Button>
+                    ) : null}
+                    <label className="inspector-field">
+                      <span className="inspector-label">Task name</span>
+                      <Input
+                        value={taskName}
+                        onChange={(event) => setTaskName(event.target.value)}
+                      />
+                    </label>
+                    <label className="inspector-field">
+                      <span className="inspector-label">Description</span>
+                      <Input.TextArea
+                        value={taskDescription}
+                        autoSize={{ minRows: 2, maxRows: 5 }}
+                        onChange={(event) => setTaskDescription(event.target.value)}
+                      />
+                    </label>
+                    <label className="inspector-field">
+                      <span className="inspector-label">Folder</span>
+                      <Select<string>
+                        aria-label="Folder"
+                        style={{ width: "100%" }}
+                        value={folderId === null ? "" : String(folderId)}
+                        onChange={(value) =>
+                          setFolderId(
+                            value === undefined || value === "" ? null : Number(value),
+                          )
+                        }
+                        options={folderSelection.options}
+                      />
+                      <span className="inspector-hint">
+                        {folderSelection.currentReadOnly
+                          ? "This task is in a folder you cannot edit. Choose a writable folder to move it."
+                          : "Moves the task between explorer folders."}
+                      </span>
+                    </label>
+                    <label className="inspector-field">
+                      <span className="inspector-label">Concurrency</span>
+                      <InputNumber
+                        min={1}
+                        precision={0}
+                        value={concurrency}
+                        onChange={(value) =>
+                          setConcurrency(typeof value === "number" ? value : 1)
+                        }
+                        style={{ width: "100%" }}
+                      />
+                      <span className="inspector-hint">
+                        Maximum simultaneous formal runs. Debug, dry runs, and single-node tests
+                        do not count.
+                      </span>
+                    </label>
+                  </div>
+                ),
+              },
+              {
+                key: "schedule",
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    Schedule
+                    {scheduleDirty ? <Tag color="orange">Unsaved</Tag> : null}
+                  </span>
+                ),
+                children: latestLive ? (
+                  <ScheduleSettings
+                    taskId={dagId}
+                    published
+                    allowConfigure
+                    onDirtyChange={setScheduleDirty}
+                  />
+                ) : (
+                  <Alert
+                    type="info"
+                    showIcon
+                    title="Schedule needs a published version"
+                    description="Publish a version first, then the schedule becomes available here and on the task page."
+                  />
+                ),
+              },
+            ]}
+          />
         </div>
       </Drawer>
+
+      <Modal
+        title="Discard unsaved changes?"
+        open={pendingSettingsAction !== null}
+        onCancel={() => setPendingSettingsAction(null)}
+        okText="Discard changes"
+        cancelText="Keep editing"
+        okButtonProps={{ danger: true }}
+        onOk={confirmDiscardSettings}
+      >
+        {pendingSettingsAction?.from === "schedule"
+          ? "The schedule has unsaved changes. Switching tabs or closing settings will discard them."
+          : "Task settings have unsaved changes. Switching tabs or closing settings will discard them."}
+      </Modal>
     </div>
     </OperatorCatalogProvider>
   );
@@ -1615,6 +1885,22 @@ function announceRun(
     duration: 6,
     content: <FollowUp lead={lead} href={`/runs/${runId}`} label="Open run detail" />,
   });
+}
+
+function parseSavedTaskSettings(body: unknown, fallback: SettingsBaseline): SettingsBaseline {
+  if (!body || typeof body !== "object") return fallback;
+  const row = body as Record<string, unknown>;
+  return {
+    name: typeof row.name === "string" ? row.name : fallback.name,
+    description: typeof row.description === "string" ? row.description : "",
+    concurrency: typeof row.concurrency === "number" ? row.concurrency : fallback.concurrency,
+    folderId:
+      "folder_id" in row
+        ? typeof row.folder_id === "number"
+          ? row.folder_id
+          : null
+        : fallback.folderId,
+  };
 }
 
 function explain(body: unknown, status: number): string {

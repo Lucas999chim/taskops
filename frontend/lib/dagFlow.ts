@@ -198,6 +198,34 @@ export function edgeId(source: string, target: string): string {
   return `${source}->${target}`;
 }
 
+/** Deep-copy JSON-like config values so pasted nodes never share arrays or objects. */
+export function cloneConfigValue<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => cloneConfigValue(item)) as T;
+  }
+  if (value !== null && typeof value === "object") {
+    const copy: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      copy[key] = cloneConfigValue(item);
+    }
+    return copy as T;
+  }
+  return value;
+}
+
+/** Data for a pasted node, including its trigger rule and deep-copied config. */
+export function pastedNodeData(source: OperatorFlowNode): OperatorNodeData {
+  return {
+    operator: source.data.operator,
+    config: cloneConfigValue(source.data.config),
+    passOutput: source.data.passOutput,
+    displayName: source.data.displayName,
+    description: source.data.description,
+    triggerRule: source.data.triggerRule,
+    inputs: [],
+  };
+}
+
 export function freshNode(
   operator: string,
   index: number,
