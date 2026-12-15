@@ -1,7 +1,7 @@
 "use client";
 
 import { apiFetch } from "@/lib/api";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { addEdge, useEdgesState, useNodesState, type Connection, type Edge, type EdgeChange } from "@xyflow/react";
 import { Alert, App, Button, Drawer, Dropdown, Input, InputNumber, Modal, Popconfirm, Select, Space, Tabs, Tag, Typography } from "@/components/ui/kit";
 import type { MenuProps } from "@/components/ui/kit";
@@ -13,6 +13,7 @@ import { DesignLeaveGuard } from "@/components/DesignLeaveGuard";
 import { Forbidden } from "@/components/Forbidden";
 import { OperatorConfigForm } from "@/components/OperatorConfigForm";
 import { OperatorCatalogProvider } from "@/components/OperatorCatalogProvider";
+import { CanvasValidationProvider } from "@/components/operators/NodeValidationContext";
 import { TaskAccessDialog } from "@/components/TaskAccessDialog";
 import { OperatorPalette } from "@/components/OperatorPalette";
 import { InputFieldsTable, VariablesTable } from "@/components/RunInputsEditor";
@@ -30,9 +31,13 @@ import {
 import { designLockRejection } from "@/lib/designLease";
 import { isGlobalAdmin, type TaskPermission } from "@/lib/session";
 import {
+  definitionValidationIssues,
+  isOperator,
+  operatorLabel,
   parseDefinition,
   serializeDefinition,
   timeoutDefinitionError,
+  type NodeValidationIssue,
   type OperatorConfig,
 } from "@/lib/dagDefinition";
 import { startFields, type InputField, type TaskVariable } from "@/lib/runInputs";
@@ -55,7 +60,11 @@ import {
 } from "@/lib/editHistory";
 import { autoLayout } from "@/lib/autoLayout";
 import { buildPlaceholderCatalog } from "@/lib/placeholderCatalog";
-import { useOperatorCatalog } from "@/lib/operatorCatalog";
+import {
+  configValue,
+  useOperatorCatalog,
+  type OperatorCatalogEntry,
+} from "@/lib/operatorCatalog";
 import { ScheduleSettings } from "@/components/ScheduleSettings";
 
 
@@ -174,6 +183,27 @@ export function DesignView({
   const operatorCatalog = useOperatorCatalog(Boolean(me));
   const catalogEntries =
     operatorCatalog.status === "ready" ? operatorCatalog.entries : null;
+  const validationDefinition = useMemo(
+    () => definitionFromFlow(nodes, edges, variables),
+    [nodes, edges, variables],
+  );
+  const issuesByNode = useMemo(() => {
+    const grouped = new Map<string, NodeValidationIssue[]>();
+    const add = (issue: NodeValidationIssue) => {
+      const bucket = grouped.get(issue.nodeId);
+      if (bucket) bucket.push(issue);
+      else grouped.set(issue.nodeId, [issue]);
+    };
+    for (const issue of definitionValidationIssues(validationDefinition)) add(issue);
+    for (const node of nodes) {
+      const operator = node.data.operator;
+      if (operator === "start" || isOperator(operator)) continue;
+      const entry = operatorCatalog.byId.get(operator);
+      if (!entry) continue;
+      for (const issue of pluginRequiredIssues(node, entry)) add(issue);
+    }
+    return grouped;
+  }, [nodes, operatorCatalog.byId, validationDefinition]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
@@ -204,6 +234,13 @@ export function DesignView({
   );
   const [ioOpen, setIoOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [validationTriggered, setValidationTriggered] = useState(false);
+  const [focusField, setFocusField] = useState<{
+    nodeId: string;
+    field: string;
+    token: number;
+  } | null>(null);
+  const focusTokenRef = useRef(0);
   const clipboardRef = useRef<OperatorFlowNode | null>(null);
   const [taskDescription, setTaskDescription] = useState("");
   const [concurrency, setConcurrency] = useState(1);
@@ -245,8 +282,10 @@ export function DesignView({
     setEdges(flow.edges);
     setVariables(flow.variables);
     setSelectedId(null);
+    setValidationTriggered(false);
+    setFocusField(null);
     setFitToken((value) => value + 1);
-  }, [setEdges, setNodes]);
+  }, [setEdges, setFocusField, setNodes, setValidationTriggered]);
 
   const load = useCallback(async (): Promise<boolean> => {
     setLoading(true);
@@ -350,7 +389,7 @@ export function DesignView({
     } finally {
       setLoading(false);
     }
-  }, [applyDefinition, dagId]);
+  }, [applyDefinition, dagId, setConcurrency]);
 
   useEffect(() => {
     if (!allowed) return;
@@ -436,6 +475,7 @@ export function DesignView({
     setVariables(next.variables);
     const nextSelected = restoredSelection(next.selectedId, next.nodes);
     setSelectedId(nextSelected);
+    setFocusField(null);
     if (nextSelected !== null) setInspectorOpen(true);
   }
 
@@ -502,6 +542,7 @@ export function DesignView({
     }
     setNodes((current) => [...current, node]);
     setSelectedId(id);
+    setFocusField(null);
   }
 
   function addOperatorAt(operator: string, position: { x: number; y: number }) {
@@ -518,6 +559,7 @@ export function DesignView({
     node.position = { x: position.x - 90, y: position.y - 24 };
     setNodes((current) => [...current, node]);
     setSelectedId(id);
+    setFocusField(null);
   }
 
   function quickAddOperator(
@@ -554,6 +596,7 @@ export function DesignView({
       ),
     );
     setSelectedId(id);
+    setFocusField(null);
   }
 
   function layoutCanvas() {
@@ -711,11 +754,58 @@ export function DesignView({
     };
     setNodes((current) => [...current, node]);
     setSelectedId(id);
+    setFocusField(null);
   }
 
   function exitDesign() {
     if (onExitDesign) requestNavigate(`/tasks/${dagId}?tab=run`, onExitDesign);
     else requestNavigate(`/tasks/${dagId}?tab=run`);
+  }
+
+  function nodeDisplayName(node: OperatorFlowNode): string {
+    return node.data.displayName?.trim() || operatorLabel(node.data.operator) || node.id;
+  }
+
+  function orderedCanvasIssues(): NodeValidationIssue[] {
+    const ordered: NodeValidationIssue[] = [];
+    for (const node of nodes) {
+      const issues = issuesByNode.get(node.id);
+      if (issues) ordered.push(...issues);
+    }
+    return ordered;
+  }
+
+  function locateFirstIssue(
+    issues: readonly NodeValidationIssue[],
+    fallbackProblem?: string | null,
+  ): boolean {
+    setValidationTriggered(true);
+    const first = issues[0];
+    if (!first) {
+      if (fallbackProblem) message.error(fallbackProblem);
+      return true;
+    }
+    const target = nodes.find((node) => node.id === first.nodeId);
+    const label = target ? nodeDisplayName(target) : first.nodeId;
+    message.error(`${label}: ${first.message}`);
+    setSelectedId(first.nodeId);
+    setInspectorOpen(true);
+    focusTokenRef.current += 1;
+    setFocusField({ nodeId: first.nodeId, field: first.field, token: focusTokenRef.current });
+    return true;
+  }
+
+  function blockOnCanvasValidation(): boolean {
+    const problem = publishError(nodes, edges, variables);
+    const issues = orderedCanvasIssues();
+    if (!problem && issues.length === 0) return false;
+    return locateFirstIssue(issues, problem);
+  }
+
+  function blockOnNodeValidation(node: OperatorFlowNode): boolean {
+    const issues = issuesByNode.get(node.id) ?? [];
+    if (issues.length === 0) return false;
+    return locateFirstIssue(issues);
   }
 
   async function debugRun() {
@@ -725,13 +815,7 @@ export function DesignView({
       message.error("This version is archived and cannot be selected");
       return;
     }
-    if (onCanvas) {
-      const problem = publishError(nodes, edges, variables);
-      if (problem) {
-        message.error(problem);
-        return;
-      }
-    }
+    if (onCanvas && blockOnCanvasValidation()) return;
     const definition = serializeDefinition(definitionFromFlow(nodes, edges, variables));
     try {
       await runWithInputs({
@@ -764,13 +848,7 @@ export function DesignView({
       message.error("This version is archived and cannot be selected");
       return;
     }
-    if (onCanvas) {
-      const problem = publishError(nodes, edges, variables);
-      if (problem) {
-        message.error(problem);
-        return;
-      }
-    }
+    if (onCanvas && blockOnCanvasValidation()) return;
     const definition = serializeDefinition(definitionFromFlow(nodes, edges, variables));
     try {
       await runWithInputs({
@@ -964,13 +1042,7 @@ export function DesignView({
       message.error("This version is archived and cannot be selected");
       return;
     }
-    if (onCanvas) {
-      const problem = publishError([node], [], variables);
-      if (problem) {
-        message.error(problem);
-        return;
-      }
-    }
+    if (onCanvas && blockOnNodeValidation(node)) return;
     const definition = serializeDefinition(definitionFromFlow(nodes, edges, variables));
     try {
       await runWithInputs({
@@ -1073,11 +1145,7 @@ export function DesignView({
 
   async function publish(): Promise<boolean> {
     if (archivedView) return false;
-    const problem = publishError(nodes, edges, variables);
-    if (problem) {
-      message.error(problem);
-      return false;
-    }
+    if (blockOnCanvasValidation()) return false;
     setPublishing(true);
     try {
       const definition = serializeDefinition(definitionFromFlow(nodes, edges, variables));
@@ -1470,6 +1538,12 @@ export function DesignView({
             onSelectRun={(runId) => setWatched({ dagId, runId })}
             onClose={() => setWatched(null)}
           >
+            <CanvasValidationProvider
+              issuesByNode={issuesByNode}
+              validationTriggered={validationTriggered}
+              connections={connections}
+              showIssues={!readOnly}
+            >
             <div className="design-canvas-row">
               <OperatorPalette
                 readOnly={readOnly}
@@ -1510,6 +1584,7 @@ export function DesignView({
                   canRedo={future.length > 0}
                   onSelect={(nodeId) => {
                     setSelectedId(nodeId);
+                    setFocusField(null);
                     setInspectorOpen(nodeId !== null);
                   }}
                   fitToken={fitToken}
@@ -1518,6 +1593,7 @@ export function DesignView({
                 />
               </div>
             </div>
+            </CanvasValidationProvider>
           </CanvasRunProvider>
         </div>
         <aside
@@ -1582,6 +1658,9 @@ export function DesignView({
               trying={trying}
               tryHint={tryHint}
               readOnly={readOnly}
+              validationIssues={selected ? issuesByNode.get(selected.id) ?? [] : []}
+              validationTriggered={validationTriggered}
+              focusField={focusField}
             />
           ) : (
             <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
@@ -1749,6 +1828,35 @@ export function DesignView({
     </div>
     </OperatorCatalogProvider>
   );
+}
+
+function paramMissing(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value === "string") return value.trim() === "";
+  if (typeof value === "number") return !Number.isFinite(value);
+  if (Array.isArray(value)) return value.length === 0;
+  if (typeof value === "object") return Object.keys(value as Record<string, unknown>).length === 0;
+  return false;
+}
+
+function pluginRequiredIssues(
+  node: OperatorFlowNode,
+  entry: OperatorCatalogEntry,
+): NodeValidationIssue[] {
+  const issues: NodeValidationIssue[] = [];
+  for (const param of entry.params) {
+    if (!param.required) continue;
+    const value = configValue(node.data.config, param);
+    if (paramMissing(value)) {
+      issues.push({
+        nodeId: node.id,
+        field: param.name,
+        tab: "config",
+        message: `${param.label} is required.`,
+      });
+    }
+  }
+  return issues;
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {

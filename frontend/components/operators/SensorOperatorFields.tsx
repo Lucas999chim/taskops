@@ -22,6 +22,7 @@ import {
 } from "@/lib/dagDefinition";
 import {
   Field,
+  FieldError,
   ResourceSelect,
 } from "@/components/operators/OperatorFieldPrimitives";
 
@@ -40,6 +41,7 @@ export function WaitFields({
     <>
       <Field
         label="Mode"
+        fieldName="mode"
         hint="Duration counts from the node's first start. Schedule-relative counts from the run's scheduled time. Target time waits for one instant."
       >
         <Select<WaitMode>
@@ -57,6 +59,8 @@ export function WaitFields({
       {mode === "duration" ? (
         <Field
           label="Wait (seconds)"
+          fieldName="seconds"
+          required
           hint="The first start begins the countdown; a reschedule wake never restarts it."
         >
           <InputNumber
@@ -73,6 +77,8 @@ export function WaitFields({
       {mode === "relative_schedule" ? (
         <Field
           label="Offset (seconds)"
+          fieldName="offset_seconds"
+          required
           hint="Waits until the scheduled time plus this offset. A manual run uses its created time."
         >
           <InputNumber
@@ -90,6 +96,8 @@ export function WaitFields({
         <>
           <Field
             label="Target time"
+            fieldName="target_time"
+            required
             hint="ISO-8601, for example 2026-12-11T09:30:00, or a template such as {{ var.release_at }}."
           >
             <Input
@@ -100,6 +108,7 @@ export function WaitFields({
           </Field>
           <Field
             label="Time zone"
+            fieldName="timezone"
             hint="IANA zone used when the target time has no offset. Defaults to UTC."
           >
             <Input
@@ -112,6 +121,7 @@ export function WaitFields({
       ) : null}
       <Field
         label="Soft fail on timeout"
+        fieldName="soft_fail"
         hint="Mark the attempt cancelled instead of failed when timeout_seconds is reached, so none_failed_min_one_success can continue."
       >
         <Switch
@@ -144,9 +154,13 @@ export function SensorFields({
         failed={connections.hostsFailed}
         canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ host: id })}
+        required
+        fieldName="host"
       />
       <Field
         label="Remote path"
+        fieldName="remote_path"
+        required
         hint="Directory on the remote server that the sensor polls for new files."
       >
         <Input
@@ -156,6 +170,8 @@ export function SensorFields({
       </Field>
       <Field
         label="Match pattern"
+        fieldName="match_pattern"
+        required
         hint="The node waits until a matching file appears, for example orders-*.csv."
       >
         <Input
@@ -166,6 +182,7 @@ export function SensorFields({
       </Field>
       <Field
         label="Check every (seconds)"
+        fieldName="poke_interval_seconds"
         hint="Each wake opens one short SFTP connection, checks once, then closes it. Minimum 5; default 30."
       >
         <InputNumber
@@ -183,6 +200,7 @@ export function SensorFields({
       </Field>
       <Field
         label="Require stable size"
+        fieldName="require_stable"
         hint="Wait for two matching listings with the same file sizes, so a half-written file is not accepted."
       >
         <Switch
@@ -192,6 +210,7 @@ export function SensorFields({
       </Field>
       <Field
         label="Soft fail on timeout"
+        fieldName="soft_fail"
         hint="Mark the attempt cancelled instead of failed, so none_failed_min_one_success can continue."
       >
         <Switch
@@ -226,9 +245,12 @@ export function SqlSensorFields({
         failed={connections.sourcesFailed}
         canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ data_source: id })}
+        required
+        fieldName="data_source"
       />
       <Field
         label="Success condition"
+        fieldName="success_condition"
         hint="Truthy checks the first column of the first row. Row exists accepts any result with at least one row."
       >
         <Select<SqlSensorCondition>
@@ -243,6 +265,7 @@ export function SqlSensorFields({
       </Field>
       <Field
         label="Check every (seconds)"
+        fieldName="poke_interval_seconds"
         hint="Each wake opens one short database connection, runs the query once, then closes it. Minimum 5; default 30."
       >
         <InputNumber
@@ -258,20 +281,24 @@ export function SqlSensorFields({
           }
         />
       </Field>
-      <div className="inspector-checkbox">
-        <Checkbox
-          checked={config.fail_on_empty === true}
-          onChange={(event) => patch({ fail_on_empty: event.target.checked })}
-        >
-          Fail on empty result
-        </Checkbox>
-        <span className="inspector-hint">
-          A zero-row result fails immediately instead of waking again. The same
-          query would return the same empty result until the data changes.
-        </span>
+      <div className="inspector-checkbox-group" data-field="fail_on_empty">
+        <div className="inspector-checkbox">
+          <Checkbox
+            checked={config.fail_on_empty === true}
+            onChange={(event) => patch({ fail_on_empty: event.target.checked })}
+          >
+            Fail on empty result
+          </Checkbox>
+          <span className="inspector-hint">
+            A zero-row result fails immediately instead of waking again. The same
+            query would return the same empty result until the data changes.
+          </span>
+        </div>
+        <FieldError fieldName="fail_on_empty" />
       </div>
       <Field
         label="Soft fail on timeout"
+        fieldName="soft_fail"
         hint="Mark the attempt cancelled instead of failed, so none_failed_min_one_success can continue."
       >
         <Switch
@@ -313,6 +340,7 @@ export function PythonSensorFields({
       </div>
       <Field
         label="Check every (seconds)"
+        fieldName="poke_interval_seconds"
         hint="Each wake runs one isolated Python process, checks once, then releases its worker slot. Minimum 5; default 30."
       >
         <InputNumber
@@ -330,6 +358,7 @@ export function PythonSensorFields({
       </Field>
       <Field
         label="Soft fail on timeout"
+        fieldName="soft_fail"
         hint="Mark the attempt cancelled instead of failed, so none_failed_min_one_success can continue."
       >
         <Switch
@@ -451,6 +480,7 @@ export function ExternalTaskSensorFields({
     <>
       <Field
         label="Target task"
+        required
         hint={
           tasksFailed
             ? "Tasks could not be loaded. Enter the numeric task id in the field below."
@@ -473,6 +503,8 @@ export function ExternalTaskSensorFields({
       </Field>
       <Field
         label="Or task id"
+        fieldName="external_dag_id"
+        required
         hint="A numeric id is accepted when the task is not in the list."
       >
         <Input
@@ -483,6 +515,7 @@ export function ExternalTaskSensorFields({
       </Field>
       <Field
         label="Match mode"
+        fieldName="match_mode"
         hint="Aligned matches a target run near this run's schedule. Window matches the newest run in a time range. Exact matches one run id."
       >
         <Select<ExternalMatchMode>
@@ -500,6 +533,7 @@ export function ExternalTaskSensorFields({
         <>
           <Field
             label="Offset (seconds)"
+            fieldName="offset_seconds"
             hint="Added to this run's scheduled time (or creation time for a manual run). Negative values look into the past."
           >
             <InputNumber
@@ -514,6 +548,7 @@ export function ExternalTaskSensorFields({
           </Field>
           <Field
             label="Tolerance (seconds)"
+            fieldName="tolerance_seconds"
             hint="How far the target run's time may differ from that point. Default 300."
           >
             <InputNumber
@@ -534,6 +569,7 @@ export function ExternalTaskSensorFields({
       {mode === "latest_within_window" ? (
         <Field
           label="Window (seconds)"
+          fieldName="window_seconds"
           hint="The sensor accepts the newest formal run created within this many seconds. Range 60 to 31536000; default 86400."
         >
           <InputNumber
@@ -550,6 +586,8 @@ export function ExternalTaskSensorFields({
       {mode === "exact_run_id" ? (
         <Field
           label="Run id"
+          fieldName="external_run_id"
+          required
           hint="A numeric run id or a template such as {{ xcom.upstream.run_id }}."
         >
           <Input
@@ -561,6 +599,7 @@ export function ExternalTaskSensorFields({
       ) : null}
       <Field
         label="Node id (optional)"
+        fieldName="external_node_id"
         hint="Blank waits for the whole run. A node id waits for that node's current attempt instead."
       >
         <>
@@ -590,6 +629,8 @@ export function ExternalTaskSensorFields({
       ) : null}
       <Field
         label="Success states"
+        fieldName="allowed_states"
+        required
         hint="The sensor succeeds when the target is in any of these states."
       >
         <Select<ExternalSensorState>
@@ -608,6 +649,8 @@ export function ExternalTaskSensorFields({
       </Field>
       <Field
         label="Fail-fast states"
+        fieldName="failed_states"
+        required
         hint="A target in any of these states fails this attempt immediately."
       >
         <Select<ExternalSensorState>
@@ -626,6 +669,7 @@ export function ExternalTaskSensorFields({
       </Field>
       <Field
         label="Check every (seconds)"
+        fieldName="poke_interval_seconds"
         hint="Each wake reads the TaskOps tables once. Minimum 5; default 30."
       >
         <InputNumber
@@ -643,6 +687,7 @@ export function ExternalTaskSensorFields({
       </Field>
       <Field
         label="Soft fail on timeout"
+        fieldName="soft_fail"
         hint="Mark the attempt cancelled instead of failed when timeout_seconds is reached."
       >
         <Switch

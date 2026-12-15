@@ -1,6 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import {
   Background,
   Panel,
@@ -21,13 +30,17 @@ import {
   Minus,
   Plus,
   Redo2,
+  Search,
   Undo2,
 } from "lucide-react";
 import { OperatorNode } from "@/components/OperatorNode";
 import { EdgeUiContext, OperatorEdge } from "@/components/OperatorEdge";
 import { canConnect, type OperatorFlowNode } from "@/lib/dagFlow";
-import { OPERATORS, operatorLabel } from "@/lib/dagDefinition";
-import type { OperatorCatalogEntry } from "@/lib/operatorCatalog";
+import {
+  fallbackOperatorEntries,
+  filterOperatorEntries,
+  type OperatorCatalogEntry,
+} from "@/lib/operatorCatalog";
 import { hasDraggedOperator, draggedOperator } from "@/lib/operatorDrag";
 import { operatorAccent } from "@/lib/operatorVisuals";
 
@@ -383,7 +396,19 @@ function QuickAddMenu({
   onClose: () => void;
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const activeItemRef = useRef<HTMLButtonElement>(null);
   const [position, setPosition] = useState({ left: state.x, top: state.y });
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const catalogEntries = useMemo(
+    () => (entries && entries.length > 0 ? entries : fallbackOperatorEntries()),
+    [entries],
+  );
+  const filtered = useMemo(
+    () => filterOperatorEntries(catalogEntries, query),
+    [catalogEntries, query],
+  );
 
   useLayoutEffect(() => {
     const menu = menuRef.current;
@@ -404,6 +429,14 @@ function QuickAddMenu({
   }, [state.x, state.y]);
 
   useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    activeItemRef.current?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, filtered]);
+
+  useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") onClose();
     }
@@ -420,6 +453,34 @@ function QuickAddMenu({
     };
   }, [onClose]);
 
+  function onSearchKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActiveIndex((current) =>
+        filtered.length === 0 ? 0 : (current + 1) % filtered.length,
+      );
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActiveIndex((current) =>
+        filtered.length === 0 ? 0 : (current - 1 + filtered.length) % filtered.length,
+      );
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      const option = filtered[activeIndex];
+      if (option) onPick(option.id);
+    }
+  }
+
   return (
     <div
       ref={menuRef}
@@ -429,35 +490,56 @@ function QuickAddMenu({
       style={{ left: position.left, top: position.top }}
     >
       <p className="quick-add-menu__title">Add a node here</p>
-      <div className="quick-add-menu__grid">
-        {(entries && entries.length > 0
-          ? entries.map((entry) => ({
-              id: entry.id,
-              label: entry.label,
-              icon: entry.icon,
-            }))
-          : OPERATORS.map((operator) => ({
-              id: operator,
-              label: operatorLabel(operator),
-              icon: "",
-            }))
-        ).map((option) => (
-          <button
-            key={option.id}
-            type="button"
-            role="menuitem"
-            className="quick-add-menu__item"
-            onClick={() => onPick(option.id)}
-          >
-            <span
-              className="quick-add-menu__swatch"
-              style={{ background: operatorAccent(option.id) }}
-              aria-hidden="true"
-            />
-            {option.label}
-          </button>
-        ))}
+      <div className="quick-add-menu__search">
+        <Search className="quick-add-menu__search-icon" aria-hidden="true" />
+        <input
+          ref={inputRef}
+          type="text"
+          className="quick-add-menu__search-input"
+          data-testid="quick-add-search"
+          aria-label="Search operators"
+          placeholder="Search operators"
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setActiveIndex(0);
+          }}
+          onKeyDown={onSearchKeyDown}
+        />
       </div>
+      {filtered.length === 0 ? (
+        <p className="quick-add-menu__empty" data-testid="quick-add-empty">
+          No matching operators
+        </p>
+      ) : (
+        <div className="quick-add-menu__grid" role="presentation">
+          {filtered.map((option, index) => (
+            <button
+              key={option.id}
+              ref={index === activeIndex ? activeItemRef : undefined}
+              type="button"
+              role="menuitem"
+              aria-label={option.label}
+              className={`quick-add-menu__item${index === activeIndex ? " is-active" : ""}`}
+              data-active={index === activeIndex ? "true" : undefined}
+              onMouseEnter={() => setActiveIndex(index)}
+              onClick={() => onPick(option.id)}
+            >
+              <span
+                className="quick-add-menu__swatch"
+                style={{ background: operatorAccent(option.id, option.kind) }}
+                aria-hidden="true"
+              />
+              <span className="quick-add-menu__item-text">
+                <span className="quick-add-menu__item-label">{option.label}</span>
+                {option.description ? (
+                  <span className="quick-add-menu__item-desc">{option.description}</span>
+                ) : null}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

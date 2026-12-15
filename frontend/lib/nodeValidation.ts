@@ -1,0 +1,821 @@
+import {
+  MAX_SENSOR_POKE_SECONDS,
+  MAX_TIMEOUT_SECONDS,
+  MAX_WAIT_SECONDS,
+  isBranchOp,
+  isOperator,
+  parseAddressList,
+  rightKind,
+  timeoutSecondsError,
+  type DagDefinition,
+  type DagEdge,
+  type DagNode,
+  type OperatorConfig,
+} from "@/lib/dagDefinition";
+
+export type NodeValidationIssue = {
+  nodeId: string;
+  field: string;
+  tab: "config" | "advanced";
+  message: string;
+};
+
+type RuleSource = "definition" | "config" | "branch" | "timeout";
+
+type ValidationRule = NodeValidationIssue & {
+  /** The exact engineering string the legacy definitionError contract returns. */
+  legacy: string;
+  source: RuleSource;
+};
+
+function rule(
+  node: DagNode,
+  field: string,
+  message: string,
+  legacy: string,
+  source: RuleSource = "config",
+  tab: "config" | "advanced" = "config",
+): ValidationRule {
+  return { nodeId: node.id, field, tab, message, legacy, source };
+}
+
+function rightIsLiteral(config: OperatorConfig): boolean {
+  const kind = rightKind(config);
+  if (kind === "number") return typeof config.right === "number" && Number.isFinite(config.right);
+  if (kind === "bool") return typeof config.right === "boolean";
+  if (kind === "string") return typeof config.right === "string";
+  const unexpected: never = kind;
+  return unexpected;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function pokeIntervalInvalid(value: unknown): boolean {
+  return (
+    value !== undefined &&
+    (!isFiniteNumber(value) || value < 5 || value > MAX_SENSOR_POKE_SECONDS)
+  );
+}
+
+function branchEdgeIssue(node: DagNode, edges: readonly DagEdge[]): ValidationRule | null {
+  if (node.operator !== "branch" && node.operator !== "sql_branch") return null;
+  // node_id mode selects direct downstream ids like python_branch, so its
+  // edges do not carry true/false labels.
+  if (node.operator === "sql_branch" && node.config.mode === "node_id") return null;
+  const outgoing = edges.filter((edge) => edge.source === node.id);
+  const labels = outgoing.map((edge) => edge.label);
+  const labeled =
+    outgoing.length === 2 &&
+    labels.includes("true") &&
+    labels.includes("false") &&
+    labels.every((label) => label === "true" || label === "false");
+  if (labeled) return null;
+  const legacy = `${node.id}: ${node.operator} requires outgoing edges labeled true and false`;
+  const hasTrue = labels.includes("true");
+  const hasFalse = labels.includes("false");
+  let message: string;
+  if (hasTrue && hasFalse) {
+    message = "Connect exactly one true and one false branch.";
+  } else if (!hasTrue && !hasFalse) {
+    message = "Connect both true and false branches.";
+  } else if (!hasTrue) {
+    message = "Connect both true and false branches (missing true).";
+  } else {
+    message = "Connect both true and false branches (missing false).";
+  }
+  return rule(node, "branches", message, legacy, "branch");
+}
+
+function configRules(node: DagNode): ValidationRule[] {
+  const config = node.config;
+  const rules: ValidationRule[] = [];
+  if (node.operator === "bash" && !config.command?.trim()) {
+    rules.push(rule(node, "command", "Command is required.", "bash requires command"));
+  }
+  if (node.operator === "python" || node.operator === "python_branch") {
+    const label = node.operator === "python" ? "python" : "python_branch";
+    if (config.mode === "file") {
+      const script = config.script?.trim() ?? "";
+      if (!script) {
+        rules.push(
+          rule(node, "script", "Script file is required.", `${label} requires a script path`),
+        );
+      } else if (script.startsWith("/") || script.startsWith("\\")) {
+        rules.push(
+          rule(
+            node,
+            "script",
+            "Script file path must be relative to PYTHON_SCRIPTS_DIR.",
+            `${label} script path must be relative to PYTHON_SCRIPTS_DIR`,
+          ),
+        );
+      } else if (script.split(/[\\/]/).includes("..")) {
+        rules.push(
+          rule(
+            node,
+            "script",
+            "Script file path must not contain '..'.",
+            `${label} script path must not contain ..`,
+          ),
+        );
+      } else if (!script.endsWith(".py")) {
+        rules.push(
+          rule(
+            node,
+            "script",
+            "Script file must end in .py.",
+            `${label} script path must end in .py`,
+          ),
+        );
+      }
+    } else if (!config.code?.trim()) {
+      rules.push(rule(node, "code", "Python code is required.", `${label} requires code`));
+    }
+  }
+  if (node.operator === "ssh") {
+    if (!config.host?.trim()) {
+      rules.push(rule(node, "host", "Host is required.", "ssh requires host"));
+    }
+    if (!config.command?.trim()) {
+      rules.push(rule(node, "command", "Command is required.", "ssh requires command"));
+    }
+  }
+  if (node.operator === "sql_execute") {
+    if (!config.data_source?.trim()) {
+      rules.push(
+        rule(node, "data_source", "Data source is required.", "sql_execute requires data_source"),
+      );
+    }
+    if (!config.sql?.trim()) {
+      rules.push(rule(node, "sql", "SQL is required.", "sql_execute requires sql"));
+    }
+    if (
+      config.fetch_mode !== undefined &&
+      config.fetch_mode !== "none" &&
+      config.fetch_mode !== "scalar" &&
+      config.fetch_mode !== "first_row"
+    ) {
+      rules.push(
+        rule(
+          node,
+          "fetch_mode",
+          "Publish result mode is invalid.",
+          "sql_execute fetch_mode must be none, scalar, or first_row",
+        ),
+      );
+    }
+    if (config.allow_multi_statement === true && config.autocommit === true) {
+      rules.push(
+        rule(
+          node,
+          "allow_multi_statement",
+          "Allow multiple statements and autocommit cannot both be enabled.",
+          "sql_execute allow_multi_statement and autocommit cannot both be enabled",
+        ),
+      );
+    }
+  }
+  if (node.operator === "sql_check") {
+    if (!config.data_source?.trim()) {
+      rules.push(
+        rule(node, "data_source", "Data source is required.", "sql_check requires data_source"),
+      );
+    }
+    if (!config.sql?.trim()) {
+      rules.push(rule(node, "sql", "SQL is required.", "sql_check requires sql"));
+    }
+    if (
+      config.check_mode !== undefined &&
+      config.check_mode !== "truthy" &&
+      config.check_mode !== "row_exists"
+    ) {
+      rules.push(
+        rule(
+          node,
+          "check_mode",
+          "Check mode is invalid.",
+          "sql_check check_mode must be truthy or row_exists",
+        ),
+      );
+    }
+  }
+  if (node.operator === "sql_branch") {
+    if (!config.data_source?.trim()) {
+      rules.push(
+        rule(node, "data_source", "Data source is required.", "sql_branch requires data_source"),
+      );
+    }
+    if (!config.sql?.trim()) {
+      rules.push(rule(node, "sql", "SQL is required.", "sql_branch requires sql"));
+    }
+    if (config.mode !== undefined && config.mode !== "boolean" && config.mode !== "node_id") {
+      rules.push(
+        rule(node, "mode", "Branch mode is invalid.", "sql_branch mode must be boolean or node_id"),
+      );
+    }
+  }
+  if (node.operator === "timedelta") {
+    const mode = config.mode ?? "duration";
+    if (mode === "duration") {
+      if (!isFiniteNumber(config.seconds) || config.seconds < 0) {
+        rules.push(
+          rule(
+            node,
+            "seconds",
+            "Wait seconds must be a number greater than or equal to 0.",
+            "timedelta seconds must be a number greater than or equal to 0",
+          ),
+        );
+      } else if (config.seconds > MAX_WAIT_SECONDS) {
+        rules.push(
+          rule(
+            node,
+            "seconds",
+            `Wait seconds must not exceed ${MAX_WAIT_SECONDS}.`,
+            `timedelta seconds must not exceed ${MAX_WAIT_SECONDS}`,
+          ),
+        );
+      }
+    } else if (mode === "relative_schedule") {
+      if (!isFiniteNumber(config.offset_seconds) || config.offset_seconds < 0) {
+        rules.push(
+          rule(
+            node,
+            "offset_seconds",
+            "Offset seconds must be a number greater than or equal to 0.",
+            "timedelta offset_seconds must be a number greater than or equal to 0",
+          ),
+        );
+      } else if (config.offset_seconds > MAX_WAIT_SECONDS) {
+        rules.push(
+          rule(
+            node,
+            "offset_seconds",
+            `Offset seconds must not exceed ${MAX_WAIT_SECONDS}.`,
+            `timedelta offset_seconds must not exceed ${MAX_WAIT_SECONDS}`,
+          ),
+        );
+      }
+    } else if (mode === "target_time") {
+      if (!config.target_time?.trim()) {
+        rules.push(
+          rule(node, "target_time", "Target time is required.", "timedelta target_time is required"),
+        );
+      } else if (!config.target_time.includes("{{")) {
+        const parsed = new Date(config.target_time);
+        if (Number.isNaN(parsed.getTime())) {
+          rules.push(
+            rule(
+              node,
+              "target_time",
+              "Target time must be an ISO-8601 datetime.",
+              "timedelta target_time must be an ISO-8601 datetime",
+            ),
+          );
+        }
+      }
+      if (config.timezone !== undefined && !config.timezone.trim()) {
+        rules.push(
+          rule(
+            node,
+            "timezone",
+            "Time zone must not be empty.",
+            "timedelta timezone must not be empty",
+          ),
+        );
+      }
+    } else {
+      rules.push(
+        rule(
+          node,
+          "mode",
+          "Wait mode is invalid.",
+          "timedelta mode must be duration, relative_schedule, or target_time",
+        ),
+      );
+    }
+    if (config.soft_fail !== undefined && typeof config.soft_fail !== "boolean") {
+      rules.push(
+        rule(node, "soft_fail", "Soft fail must be true or false.", "timedelta soft_fail must be true or false"),
+      );
+    }
+  }
+  if (node.operator === "sql_export") {
+    if (!config.data_source?.trim()) {
+      rules.push(
+        rule(node, "data_source", "Data source is required.", "sql_export requires data_source"),
+      );
+    }
+    if (config.format === "xlsx") {
+      if (!config.sheets || config.sheets.length === 0) {
+        rules.push(rule(node, "sheets", "Add at least one sheet.", "sql_export requires sheets"));
+      } else if (config.sheets.some((sheet) => !sheet.sql.trim())) {
+        rules.push(
+          rule(node, "sheets", "Every sheet needs SQL.", "sql_export requires sheet sql"),
+        );
+      }
+    } else if (!config.sql?.trim()) {
+      rules.push(rule(node, "sql", "SQL is required.", "sql_export requires sql"));
+    }
+  }
+  if (node.operator === "http") {
+    if (!config.http_connection?.trim()) {
+      rules.push(
+        rule(node, "http_connection", "HTTP connection is required.", "http requires http_connection"),
+      );
+    }
+    if (config.body_source === "file" && !config.body_file?.trim()) {
+      rules.push(rule(node, "body_file", "Body file is required.", "http requires body_file"));
+    }
+  }
+  if (node.operator === "sftp") {
+    if (!config.host?.trim()) {
+      rules.push(rule(node, "host", "Host is required.", "sftp requires host"));
+    }
+    if (config.direction !== "put" && config.direction !== "get") {
+      rules.push(
+        rule(node, "direction", "Direction must be Upload or Download.", "sftp requires direction"),
+      );
+    }
+    if (!config.local_path?.trim()) {
+      rules.push(rule(node, "local_path", "Local path is required.", "sftp requires local_path"));
+    }
+    if (!config.remote_path?.trim()) {
+      rules.push(rule(node, "remote_path", "Remote path is required.", "sftp requires remote_path"));
+    }
+  }
+  if (node.operator === "send_email") {
+    if (!config.smtp_connection?.trim()) {
+      rules.push(
+        rule(
+          node,
+          "smtp_connection",
+          "SMTP connection is required.",
+          "send_email requires smtp_connection",
+        ),
+      );
+    }
+    const to = parseAddressList(config.to ?? "");
+    const cc = parseAddressList(config.cc ?? "");
+    const bcc = parseAddressList(config.bcc ?? "");
+    if (to === null) {
+      rules.push(rule(node, "to", "To address is invalid.", "send_email address is invalid"));
+    }
+    if (cc === null) {
+      rules.push(rule(node, "cc", "Cc address is invalid.", "send_email address is invalid"));
+    }
+    if (bcc === null) {
+      rules.push(rule(node, "bcc", "Bcc address is invalid.", "send_email address is invalid"));
+    }
+    if (to !== null && to.length === 0) {
+      rules.push(rule(node, "to", "At least one recipient is required.", "send_email requires to"));
+    }
+    if ((config.subject ?? "").includes("\n") || (config.subject ?? "").includes("\r")) {
+      rules.push(
+        rule(node, "subject", "Subject must not contain line breaks.", "send_email subject is invalid"),
+      );
+    }
+  }
+  if (node.operator === "sftp_sensor") {
+    if (!config.host?.trim()) {
+      rules.push(rule(node, "host", "Host is required.", "sftp_sensor requires host"));
+    }
+    if (!config.remote_path?.trim()) {
+      rules.push(
+        rule(node, "remote_path", "Remote path is required.", "sftp_sensor requires remote_path"),
+      );
+    }
+    if (!config.match_pattern?.trim()) {
+      rules.push(
+        rule(node, "match_pattern", "Match pattern is required.", "sftp_sensor requires match_pattern"),
+      );
+    } else if (config.match_pattern.includes("/") || config.match_pattern.includes("\\")) {
+      rules.push(
+        rule(
+          node,
+          "match_pattern",
+          "Match pattern cannot contain path separators.",
+          "sftp_sensor match_pattern is invalid",
+        ),
+      );
+    }
+    if (pokeIntervalInvalid(config.poke_interval_seconds)) {
+      rules.push(
+        rule(
+          node,
+          "poke_interval_seconds",
+          `Check interval must be between 5 and ${MAX_SENSOR_POKE_SECONDS} seconds.`,
+          `sftp_sensor poke_interval_seconds must be between 5 and ${MAX_SENSOR_POKE_SECONDS}`,
+        ),
+      );
+    }
+    if (config.soft_fail !== undefined && typeof config.soft_fail !== "boolean") {
+      rules.push(
+        rule(
+          node,
+          "soft_fail",
+          "Soft fail must be true or false.",
+          "sftp_sensor soft_fail must be true or false",
+        ),
+      );
+    }
+    if (config.require_stable !== undefined && typeof config.require_stable !== "boolean") {
+      rules.push(
+        rule(
+          node,
+          "require_stable",
+          "Require stable size must be true or false.",
+          "sftp_sensor require_stable must be true or false",
+        ),
+      );
+    }
+  }
+  if (node.operator === "sql_sensor") {
+    if (!config.data_source?.trim()) {
+      rules.push(
+        rule(node, "data_source", "Data source is required.", "sql_sensor requires data_source"),
+      );
+    }
+    if (!config.sql?.trim()) {
+      rules.push(rule(node, "sql", "SQL is required.", "sql_sensor requires sql"));
+    }
+    if (
+      config.success_condition !== undefined &&
+      config.success_condition !== "truthy" &&
+      config.success_condition !== "row_exists"
+    ) {
+      rules.push(
+        rule(
+          node,
+          "success_condition",
+          "Success condition is invalid.",
+          "sql_sensor success_condition must be truthy or row_exists",
+        ),
+      );
+    }
+    if (pokeIntervalInvalid(config.poke_interval_seconds)) {
+      rules.push(
+        rule(
+          node,
+          "poke_interval_seconds",
+          `Check interval must be between 5 and ${MAX_SENSOR_POKE_SECONDS} seconds.`,
+          `sql_sensor poke_interval_seconds must be between 5 and ${MAX_SENSOR_POKE_SECONDS}`,
+        ),
+      );
+    }
+    if (config.fail_on_empty !== undefined && typeof config.fail_on_empty !== "boolean") {
+      rules.push(
+        rule(
+          node,
+          "fail_on_empty",
+          "Fail on empty must be true or false.",
+          "sql_sensor fail_on_empty must be true or false",
+        ),
+      );
+    }
+    if (config.soft_fail !== undefined && typeof config.soft_fail !== "boolean") {
+      rules.push(
+        rule(
+          node,
+          "soft_fail",
+          "Soft fail must be true or false.",
+          "sql_sensor soft_fail must be true or false",
+        ),
+      );
+    }
+  }
+  if (node.operator === "python_sensor") {
+    if (!config.code?.trim()) {
+      rules.push(rule(node, "code", "Python code is required.", "python_sensor requires code"));
+    }
+    if (pokeIntervalInvalid(config.poke_interval_seconds)) {
+      rules.push(
+        rule(
+          node,
+          "poke_interval_seconds",
+          `Check interval must be between 5 and ${MAX_SENSOR_POKE_SECONDS} seconds.`,
+          `python_sensor poke_interval_seconds must be between 5 and ${MAX_SENSOR_POKE_SECONDS}`,
+        ),
+      );
+    }
+    if (config.soft_fail !== undefined && typeof config.soft_fail !== "boolean") {
+      rules.push(
+        rule(
+          node,
+          "soft_fail",
+          "Soft fail must be true or false.",
+          "python_sensor soft_fail must be true or false",
+        ),
+      );
+    }
+  }
+  if (node.operator === "external_task_sensor") {
+    if (!config.external_dag_id?.trim()) {
+      rules.push(
+        rule(
+          node,
+          "external_dag_id",
+          "Target task is required.",
+          "external_task_sensor requires external_dag_id",
+        ),
+      );
+    } else if (!/^[1-9][0-9]*$/.test(config.external_dag_id.trim())) {
+      rules.push(
+        rule(
+          node,
+          "external_dag_id",
+          "Task id must be a positive whole number.",
+          "external_task_sensor external_dag_id must be a task id",
+        ),
+      );
+    }
+    const mode = config.match_mode ?? "aligned_schedule";
+    if (
+      mode !== "aligned_schedule" &&
+      mode !== "latest_within_window" &&
+      mode !== "exact_run_id"
+    ) {
+      rules.push(
+        rule(
+          node,
+          "match_mode",
+          "Match mode is invalid.",
+          "external_task_sensor match_mode is invalid",
+        ),
+      );
+    }
+    if (config.external_node_id !== undefined && config.external_node_id.length > 255) {
+      rules.push(
+        rule(
+          node,
+          "external_node_id",
+          "Node id is too long.",
+          "external_task_sensor external_node_id is invalid",
+        ),
+      );
+    }
+    if (mode === "aligned_schedule") {
+      if (
+        config.offset_seconds !== undefined &&
+        (!isFiniteNumber(config.offset_seconds) || Math.abs(config.offset_seconds) > MAX_WAIT_SECONDS)
+      ) {
+        rules.push(
+          rule(
+            node,
+            "offset_seconds",
+            `Offset must be between -${MAX_WAIT_SECONDS} and ${MAX_WAIT_SECONDS} seconds.`,
+            `external_task_sensor offset_seconds must be between -${MAX_WAIT_SECONDS} and ${MAX_WAIT_SECONDS}`,
+          ),
+        );
+      }
+      if (
+        config.tolerance_seconds !== undefined &&
+        (!isFiniteNumber(config.tolerance_seconds) ||
+          config.tolerance_seconds < 0 ||
+          config.tolerance_seconds > MAX_SENSOR_POKE_SECONDS)
+      ) {
+        rules.push(
+          rule(
+            node,
+            "tolerance_seconds",
+            `Tolerance must be between 0 and ${MAX_SENSOR_POKE_SECONDS} seconds.`,
+            `external_task_sensor tolerance_seconds must be between 0 and ${MAX_SENSOR_POKE_SECONDS}`,
+          ),
+        );
+      }
+    }
+    if (mode === "latest_within_window") {
+      if (
+        config.window_seconds !== undefined &&
+        (!isFiniteNumber(config.window_seconds) ||
+          config.window_seconds < 60 ||
+          config.window_seconds > MAX_WAIT_SECONDS)
+      ) {
+        rules.push(
+          rule(
+            node,
+            "window_seconds",
+            `Window must be between 60 and ${MAX_WAIT_SECONDS} seconds.`,
+            `external_task_sensor window_seconds must be between 60 and ${MAX_WAIT_SECONDS}`,
+          ),
+        );
+      }
+    }
+    if (mode === "exact_run_id") {
+      const runId = config.external_run_id?.trim() ?? "";
+      if (!runId) {
+        rules.push(
+          rule(
+            node,
+            "external_run_id",
+            "Run id is required.",
+            "external_task_sensor requires external_run_id",
+          ),
+        );
+      } else if (!runId.includes("{{") && !/^[1-9][0-9]*$/.test(runId)) {
+        rules.push(
+          rule(
+            node,
+            "external_run_id",
+            "Run id must be a positive whole number or a template.",
+            "external_task_sensor external_run_id must be a run id or template",
+          ),
+        );
+      }
+    }
+    for (const [field, states] of [
+      ["allowed_states", config.allowed_states],
+      ["failed_states", config.failed_states],
+    ] as const) {
+      if (
+        states !== undefined &&
+        (states.length === 0 ||
+          states.some(
+            (state) =>
+              state !== "queued" &&
+              state !== "running" &&
+              state !== "rescheduled" &&
+              state !== "success" &&
+              state !== "failed" &&
+              state !== "cancelled",
+          ))
+      ) {
+        const message =
+          field === "allowed_states"
+            ? "Select at least one valid success state."
+            : "Select at least one valid fail-fast state.";
+        rules.push(
+          rule(
+            node,
+            field,
+            message,
+            `external_task_sensor ${field} is invalid`,
+          ),
+        );
+      }
+    }
+    if (pokeIntervalInvalid(config.poke_interval_seconds)) {
+      rules.push(
+        rule(
+          node,
+          "poke_interval_seconds",
+          `Check interval must be between 5 and ${MAX_SENSOR_POKE_SECONDS} seconds.`,
+          `external_task_sensor poke_interval_seconds must be between 5 and ${MAX_SENSOR_POKE_SECONDS}`,
+        ),
+      );
+    }
+    if (config.soft_fail !== undefined && typeof config.soft_fail !== "boolean") {
+      rules.push(
+        rule(
+          node,
+          "soft_fail",
+          "Soft fail must be true or false.",
+          "external_task_sensor soft_fail must be true or false",
+        ),
+      );
+    }
+  }
+  if (node.operator === "branch") {
+    if (!config.left_node?.trim()) {
+      rules.push(
+        rule(node, "left_node", "Value from is required.", "branch requires an upstream node"),
+      );
+    }
+    if (!config.left_field?.trim() || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(config.left_field.trim())) {
+      rules.push(
+        rule(
+          node,
+          "left_field",
+          "Output field must be a valid field name.",
+          "branch requires a pass_output field",
+        ),
+      );
+    }
+    if (!isBranchOp(config.op)) {
+      rules.push(
+        rule(node, "op", "Condition is invalid.", "branch op must be ==, !=, >, >=, <, or <="),
+      );
+    }
+    if (!rightIsLiteral(config)) {
+      rules.push(
+        rule(
+          node,
+          "right",
+          "Target must match the selected type.",
+          "branch right must be a number, string, or bool",
+        ),
+      );
+    }
+  }
+  const timeoutLegacy = timeoutSecondsError(config.timeout_seconds);
+  if (timeoutLegacy) {
+    rules.push(
+      rule(
+        node,
+        "timeout_seconds",
+        `Timeout must be a number between 0 and ${MAX_TIMEOUT_SECONDS} seconds.`,
+        timeoutLegacy,
+        "timeout",
+        "advanced",
+      ),
+    );
+  }
+  return rules;
+}
+
+function nodeRules(
+  node: DagNode,
+  edges: readonly DagEdge[],
+  allNodes?: readonly DagNode[],
+): ValidationRule[] {
+  const rules: ValidationRule[] = [];
+  if (!node.display_name?.trim()) {
+    rules.push(
+      rule(
+        node,
+        "display_name",
+        "Node label is required.",
+        `${node.id}: display name is required`,
+        "definition",
+      ),
+    );
+  }
+  if (node.operator === "start") return rules;
+  // A custom plugin validates its own required params on the backend. Keeping
+  // unknown operators publishable lets an exported graph survive a plugin
+  // removal and keeps the canvas editable.
+  if (!isOperator(node.operator)) return rules;
+  rules.push(...configRules(node));
+  const edgeIssue = branchEdgeIssue(node, edges);
+  if (edgeIssue) rules.push(edgeIssue);
+  if (node.operator === "branch") {
+    const parents = edges.filter((edge) => edge.target === node.id).map((edge) => edge.source);
+    if (node.config.left_node?.trim() && !parents.includes(node.config.left_node)) {
+      rules.push(
+        rule(
+          node,
+          "left_node",
+          "Value from must be a direct upstream node.",
+          `${node.id}: branch left node must be a direct upstream node`,
+          "branch",
+        ),
+      );
+    }
+  }
+  void allNodes;
+  return rules;
+}
+
+/**
+ * Structured per-node validation issues with human-readable English messages.
+ * Rules mirror the legacy `configError` and `branchDefinitionError` checks in
+ * the same priority order, with the timeout check tagged as the Advanced tab.
+ */
+export function nodeValidationIssues(
+  node: DagNode,
+  edges: readonly DagEdge[],
+  allNodes?: readonly DagNode[],
+): NodeValidationIssue[] {
+  return nodeRules(node, edges, allNodes).map(({ nodeId, field, tab, message }) => ({
+    nodeId,
+    field,
+    tab,
+    message,
+  }));
+}
+
+/** All per-node validation issues for a definition, in node order. */
+export function definitionValidationIssues(definition: DagDefinition): NodeValidationIssue[] {
+  return definition.nodes.flatMap((node) =>
+    nodeValidationIssues(node, definition.edges, definition.nodes),
+  );
+}
+
+/** Legacy engineering string for configError; kept for definitionError parity. */
+export function legacyConfigError(node: DagNode): string | null {
+  if (node.operator === "start") return null;
+  if (!isOperator(node.operator)) return null;
+  const first = configRules(node).find(
+    (item) => item.source === "config" || item.source === "timeout",
+  );
+  return first ? first.legacy : null;
+}
+
+/** Legacy engineering error for branchDefinitionError; exact old contract. */
+export function legacyBranchDefinitionError(
+  node: DagNode,
+  edges: readonly DagEdge[],
+): string | null {
+  if (node.operator !== "branch" && node.operator !== "sql_branch") return null;
+  if (node.operator === "sql_branch" && node.config.mode === "node_id") return null;
+  const edgeIssue = branchEdgeIssue(node, edges);
+  if (edgeIssue) return edgeIssue.legacy;
+  if (node.operator !== "branch") return null;
+  const parents = edges.filter((edge) => edge.target === node.id).map((edge) => edge.source);
+  if (!node.config.left_node || !parents.includes(node.config.left_node)) {
+    return `${node.id}: branch left node must be a direct upstream node`;
+  }
+  return null;
+}

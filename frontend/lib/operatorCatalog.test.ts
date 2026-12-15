@@ -4,6 +4,7 @@ import type { ConnectionLists } from "@/lib/connectionCatalog";
 import {
   connectionRowsForKind,
   fallbackOperatorEntries,
+  filterOperatorEntries,
   groupOperators,
   initialConfigFromParams,
   knownOperatorIds,
@@ -235,6 +236,24 @@ describe("operatorFilterOptions", () => {
     expect(options.map((option) => option.value)).toContain("start");
     expect(options.map((option) => option.value)).toContain("example_echo");
     expect(options).toContainEqual({ label: "gone_plugin (unavailable)", value: "gone_plugin" });
+  });
+});
+
+describe("filterOperatorEntries", () => {
+  it("matches label, id, category and description case-insensitively", () => {
+    const entries = fallbackOperatorEntries();
+    const sql = filterOperatorEntries(entries, "SQL").map((entry) => entry.id);
+    expect(sql).toContain("sql_execute");
+    expect(sql).toContain("sql_sensor");
+    expect(sql).not.toContain("bash");
+    const sensor = filterOperatorEntries(entries, "Sensor").map((entry) => entry.id);
+    expect(sensor).toContain("sftp_sensor");
+    expect(sensor).toContain("python_sensor");
+    expect(sensor).not.toContain("timedelta");
+    const custom = filterOperatorEntries([CUSTOM], "parameters");
+    expect(custom.map((entry) => entry.id)).toEqual(["example_echo"]);
+    expect(filterOperatorEntries(entries, "  ")).toHaveLength(entries.length);
+    expect(filterOperatorEntries(entries, "no-such-operator-xyz")).toEqual([]);
   });
 });
 

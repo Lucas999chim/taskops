@@ -209,12 +209,14 @@ export function SourceEditor({
   catalog,
   readOnly,
   onSource,
+  required = false,
 }: {
   field: SourceField;
   initialSource: string;
   catalog: PlaceholderCatalog;
   readOnly: boolean;
   onSource: (source: string) => void;
+  required?: boolean;
 }) {
   const sidebarHostRef = useRef<HTMLDivElement>(null);
   const overlayHostRef = useRef<HTMLDivElement>(null);
@@ -465,7 +467,15 @@ export function SourceEditor({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>{fieldLabel(field)}</span>
+        <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>
+          {fieldLabel(field)}
+          {required ? (
+            <span className="inspector-required" aria-label="required">
+              {" "}
+              *
+            </span>
+          ) : null}
+        </span>
         <button type="button" aria-label="Expand" onClick={openDialog} style={controlButtonStyle}>
           Expand
         </button>

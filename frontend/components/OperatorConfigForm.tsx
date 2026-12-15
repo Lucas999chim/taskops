@@ -9,7 +9,7 @@ import {
   Switch,
   Typography,
 } from "@/components/ui/kit";
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Trash2 } from "lucide-react";
 import { PluginConfigForm } from "@/components/PluginConfigForm";
 import type { ConnectionLists } from "@/lib/connectionCatalog";
@@ -37,12 +37,18 @@ import {
 import {
   Block,
   Field,
+  FieldError,
   Fields,
   InspectorHeader,
   InspectorTabButton,
   TimeoutSecondsField,
   type InspectorTab,
 } from "@/components/operators/OperatorFieldPrimitives";
+import {
+  InspectorValidationProvider,
+  useInspectorValidation,
+} from "@/components/operators/NodeValidationContext";
+import type { NodeValidationIssue } from "@/lib/nodeValidation";
 import {
   BranchFields,
   MissingOperatorPanel,
@@ -75,6 +81,9 @@ export function OperatorConfigForm({
   readOnly = false,
   workdirRoot,
   downstream = [],
+  validationIssues = [],
+  validationTriggered = false,
+  focusField = null,
 }: {
   node: OperatorFlowNode;
   nodes: OperatorFlowNode[];
@@ -94,9 +103,42 @@ export function OperatorConfigForm({
   readOnly?: boolean;
   workdirRoot: string | null;
   downstream?: { id: string; label: string }[];
+  validationIssues?: readonly NodeValidationIssue[];
+  validationTriggered?: boolean;
+  focusField?: { nodeId: string; field: string; token: number } | null;
 }) {
   const [tab, setTab] = useState<InspectorTab>("config");
   const [envText, setEnvText] = useState(() => formatEnv(node.data.config.env));
+  const formRef = useRef<HTMLDivElement>(null);
+  const handledFocusRef = useRef<number | null>(null);
+  const focusToken = focusField && focusField.nodeId === node.id ? focusField.token : null;
+  const focusFieldName = focusField && focusField.nodeId === node.id ? focusField.field : null;
+
+  useEffect(() => {
+    if (focusToken === null || !focusFieldName) return;
+    if (handledFocusRef.current === focusToken) return;
+    const issue = validationIssues.find((item) => item.field === focusFieldName);
+    const targetTab: InspectorTab = issue?.tab ?? "config";
+    if (tab !== targetTab) {
+      const switchFrame = window.requestAnimationFrame(() => setTab(targetTab));
+      return () => window.cancelAnimationFrame(switchFrame);
+    }
+    const frame = window.requestAnimationFrame(() => {
+      const root = formRef.current ?? document.getElementById("design-inspector");
+      if (!root) return;
+      const field = root.querySelector<HTMLElement>(
+        `[data-field="${focusFieldName.replace(/["\\]/g, "\\$&")}"]`,
+      );
+      if (field) {
+        field.scrollIntoView({ block: "center", inline: "nearest" });
+        const focusable = firstFocusTarget(field);
+        if (focusable) focusable.focus({ preventScroll: true });
+        else field.focus({ preventScroll: true });
+      }
+      handledFocusRef.current = focusToken;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusFieldName, focusToken, tab, validationIssues]);
 
   const config = node.data.config;
   const operator = node.data.operator;
@@ -116,13 +158,21 @@ export function OperatorConfigForm({
     operator === "python_sensor";
   const showPass = supportsPassOutput(operator);
   const editor = builtin ? editorField(operator, config) : null;
+  const hasConfigErrors = !readOnly && validationIssues.some((issue) => issue.tab === "config");
+  const hasAdvancedErrors = !readOnly && validationIssues.some((issue) => issue.tab === "advanced");
 
   function patch(partial: OperatorConfig, passOutput = node.data.passOutput) {
     onChange({ ...config, ...partial }, passOutput);
   }
 
   return (
-    <div className="inspector">
+    <InspectorValidationProvider
+      issues={validationIssues}
+      triggered={validationTriggered}
+      readOnly={readOnly}
+      config={config}
+    >
+    <div className="inspector" ref={formRef}>
       <InspectorHeader
         node={node}
         onTryRun={onTryRun}
@@ -130,10 +180,18 @@ export function OperatorConfigForm({
         tryHint={tryHint}
       />
       <div className="inspector-tabs" role="tablist" aria-label="Node settings">
-        <InspectorTabButton active={tab === "config"} onClick={() => setTab("config")}>
+        <InspectorTabButton
+          active={tab === "config"}
+          hasError={hasConfigErrors}
+          onClick={() => setTab("config")}
+        >
           Config
         </InspectorTabButton>
-        <InspectorTabButton active={tab === "advanced"} onClick={() => setTab("advanced")}>
+        <InspectorTabButton
+          active={tab === "advanced"}
+          hasError={hasAdvancedErrors}
+          onClick={() => setTab("advanced")}
+        >
           Advanced
         </InspectorTabButton>
       </div>
@@ -150,7 +208,11 @@ export function OperatorConfigForm({
           {operator !== "start" ? (
             <Block title="Trigger rule">
               <Fields readOnly={readOnly}>
-                <Field label="Trigger rule" hint={triggerRuleDescription(triggerRule)}>
+                <Field
+                  label="Trigger rule"
+                  fieldName="trigger_rule"
+                  hint={triggerRuleDescription(triggerRule)}
+                >
                   <Select<TriggerRule>
                     style={{ width: "100%" }}
                     value={triggerRule}
@@ -214,7 +276,7 @@ export function OperatorConfigForm({
                 ) : null}
               </Fields>
               {editor ? (
-                <div className="inspector-editor">
+                <EditorField field={editor}>
                   {sourceEditor(editor, {
                     nodeId: node.id,
                     catalog,
@@ -224,7 +286,7 @@ export function OperatorConfigForm({
                     sql: config.sql ?? "",
                     patch,
                   })}
-                </div>
+                </EditorField>
               ) : null}
               {operator === "sql_export" && config.format === "xlsx"
                 ? sheetEditors({
@@ -261,6 +323,7 @@ export function OperatorConfigForm({
                   />
                   <Field
                     label="Retries"
+                    fieldName="max_retries"
                     hint="Automatic retries after a transient failure. 0 to 5."
                   >
                     <InputNumber
@@ -282,6 +345,7 @@ export function OperatorConfigForm({
                   <Fields readOnly={readOnly}>
                     <Field
                       label="Environment variables"
+                      fieldName="env"
                       hint="One KEY=value per line. These are added to the operator process."
                     >
                       <Input.TextArea
@@ -360,7 +424,37 @@ export function OperatorConfigForm({
         </div>
       ) : null}
     </div>
+    </InspectorValidationProvider>
   );
+}
+
+function EditorField({ field, children }: { field: string; children: ReactNode }) {
+  const validation = useInspectorValidation();
+  return (
+    <div
+      className="inspector-editor"
+      data-field={field}
+      onBlurCapture={() => validation?.markTouched(field)}
+    >
+      {children}
+      <FieldError fieldName={field} />
+    </div>
+  );
+}
+
+// Prefer real editable controls (including CodeMirror's contenteditable) over
+// buttons, so a field's header actions such as "Expand" never steal focus.
+const PRIMARY_FOCUSABLE_SELECTOR =
+  'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled]), [role="combobox"]:not([aria-disabled="true"]), .cm-content[tabindex], [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
+const BUTTON_FOCUSABLE_SELECTOR = "button:not([disabled])";
+
+function firstFocusTarget(field: HTMLElement): HTMLElement | null {
+  const isPrimary = (element: HTMLElement) => element.matches(PRIMARY_FOCUSABLE_SELECTOR);
+  if (isPrimary(field)) return field;
+  const primary = field.querySelector<HTMLElement>(PRIMARY_FOCUSABLE_SELECTOR);
+  if (primary) return primary;
+  if (field.matches(BUTTON_FOCUSABLE_SELECTOR)) return field;
+  return field.querySelector<HTMLElement>(BUTTON_FOCUSABLE_SELECTOR);
 }
 
 export function DisplayNameField({

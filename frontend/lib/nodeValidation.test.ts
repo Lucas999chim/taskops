@@ -1,0 +1,402 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  defaultConfig,
+  definitionError,
+  definitionValidationIssues,
+  nodeValidationIssues,
+  type DagEdge,
+  type DagNode,
+} from "@/lib/dagDefinition";
+
+function node(
+  operator: string,
+  config: Record<string, unknown> = {},
+  extra: Partial<DagNode> = {},
+): DagNode {
+  return {
+    id: "n2",
+    display_name: "Node",
+    operator,
+    pass_output_to_downstream: false,
+    config: { ...defaultConfig(operator), ...config },
+    inputs: [],
+    position: { x: 0, y: 0 },
+    ...extra,
+  };
+}
+
+function issueFields(operator: string, config: Record<string, unknown> = {}) {
+  return nodeValidationIssues(node(operator, config), []).map((issue) => ({
+    field: issue.field,
+    tab: issue.tab,
+    message: issue.message,
+  }));
+}
+
+describe("nodeValidationIssues", () => {
+  it("reports required fields with human-readable messages and field names", () => {
+    expect(issueFields("sql_execute")).toEqual([
+      {
+        field: "data_source",
+        tab: "config",
+        message: "Data source is required.",
+      },
+      { field: "sql", tab: "config", message: "SQL is required." },
+    ]);
+    expect(issueFields("bash")).toEqual([
+      { field: "command", tab: "config", message: "Command is required." },
+    ]);
+    expect(issueFields("ssh")).toEqual([
+      { field: "host", tab: "config", message: "Host is required." },
+      { field: "command", tab: "config", message: "Command is required." },
+    ]);
+    expect(issueFields("http")).toEqual([
+      {
+        field: "http_connection",
+        tab: "config",
+        message: "HTTP connection is required.",
+      },
+    ]);
+    expect(issueFields("http", { body_source: "file" })).toEqual([
+      {
+        field: "http_connection",
+        tab: "config",
+        message: "HTTP connection is required.",
+      },
+      { field: "body_file", tab: "config", message: "Body file is required." },
+    ]);
+    expect(issueFields("send_email")).toEqual([
+      {
+        field: "smtp_connection",
+        tab: "config",
+        message: "SMTP connection is required.",
+      },
+      { field: "to", tab: "config", message: "At least one recipient is required." },
+    ]);
+  });
+
+  it("uses the Advanced tab for timeout_seconds errors", () => {
+    const issues = nodeValidationIssues(
+      node("bash", { command: "true", timeout_seconds: "abc" }),
+      [],
+    );
+    expect(issues).toEqual([
+      {
+        nodeId: "n2",
+        field: "timeout_seconds",
+        tab: "advanced",
+        message: "Timeout must be a number between 0 and 86400 seconds.",
+      },
+    ]);
+  });
+
+  it("reports other required fields across built-in operators", () => {
+    expect(issueFields("python", { mode: "file", script: "" })).toContainEqual({
+      field: "script",
+      tab: "config",
+      message: "Script file is required.",
+    });
+    expect(issueFields("python", { mode: "inline", code: "" })).toContainEqual({
+      field: "code",
+      tab: "config",
+      message: "Python code is required.",
+    });
+    expect(issueFields("sql_check")).toContainEqual({
+      field: "data_source",
+      tab: "config",
+      message: "Data source is required.",
+    });
+    expect(issueFields("sql_branch", { mode: "node_id" })).toEqual([
+      { field: "data_source", tab: "config", message: "Data source is required." },
+      { field: "sql", tab: "config", message: "SQL is required." },
+    ]);
+    expect(issueFields("sql_export")).toEqual([
+      { field: "data_source", tab: "config", message: "Data source is required." },
+      { field: "sql", tab: "config", message: "SQL is required." },
+    ]);
+    expect(issueFields("sql_export", { format: "xlsx", sheets: [] })).toEqual([
+      { field: "data_source", tab: "config", message: "Data source is required." },
+      { field: "sheets", tab: "config", message: "Add at least one sheet." },
+    ]);
+    expect(
+      issueFields("sql_export", { format: "xlsx", sheets: [{ name: "A", sql: " " }] }),
+    ).toContainEqual({ field: "sheets", tab: "config", message: "Every sheet needs SQL." });
+    expect(issueFields("sftp")).toEqual([
+      { field: "host", tab: "config", message: "Host is required." },
+      { field: "local_path", tab: "config", message: "Local path is required." },
+      { field: "remote_path", tab: "config", message: "Remote path is required." },
+    ]);
+    expect(issueFields("sftp_sensor")).toEqual([
+      { field: "host", tab: "config", message: "Host is required." },
+      { field: "remote_path", tab: "config", message: "Remote path is required." },
+      { field: "match_pattern", tab: "config", message: "Match pattern is required." },
+    ]);
+    expect(issueFields("sql_sensor")).toEqual([
+      { field: "data_source", tab: "config", message: "Data source is required." },
+      { field: "sql", tab: "config", message: "SQL is required." },
+    ]);
+    expect(issueFields("python_sensor")).toEqual([
+      { field: "code", tab: "config", message: "Python code is required." },
+    ]);
+    expect(issueFields("external_task_sensor")).toEqual([
+      { field: "external_dag_id", tab: "config", message: "Target task is required." },
+    ]);
+    expect(issueFields("timedelta", { seconds: undefined })).toEqual([
+      {
+        field: "seconds",
+        tab: "config",
+        message: "Wait seconds must be a number greater than or equal to 0.",
+      },
+    ]);
+    expect(issueFields("timedelta", { mode: "target_time", target_time: "" })).toEqual([
+      { field: "target_time", tab: "config", message: "Target time is required." },
+    ]);
+  });
+
+  it("reports format errors immediately with clear field metadata", () => {
+    expect(issueFields("python", { mode: "file", script: "/abs/run.py" })).toEqual([
+      {
+        field: "script",
+        tab: "config",
+        message: "Script file path must be relative to PYTHON_SCRIPTS_DIR.",
+      },
+    ]);
+    expect(issueFields("python", { mode: "file", script: "etl/../run.py" })).toEqual([
+      { field: "script", tab: "config", message: "Script file path must not contain '..'." },
+    ]);
+    expect(issueFields("python", { mode: "file", script: "etl/run.sh" })).toEqual([
+      { field: "script", tab: "config", message: "Script file must end in .py." },
+    ]);
+    expect(
+      issueFields("timedelta", { mode: "target_time", target_time: "not-a-date" }),
+    ).toEqual([
+      {
+        field: "target_time",
+        tab: "config",
+        message: "Target time must be an ISO-8601 datetime.",
+      },
+    ]);
+    expect(
+      issueFields("timedelta", {
+        mode: "target_time",
+        target_time: "2026-12-11T09:30:00",
+        timezone: " ",
+      }),
+    ).toEqual([{ field: "timezone", tab: "config", message: "Time zone must not be empty." }]);
+    expect(issueFields("send_email", { smtp_connection: "smtp", to: "bad" })).toEqual([
+      { field: "to", tab: "config", message: "To address is invalid." },
+    ]);
+    expect(
+      issueFields("send_email", {
+        smtp_connection: "smtp",
+        to: "a@example.com",
+        cc: "bad",
+      }),
+    ).toEqual([{ field: "cc", tab: "config", message: "Cc address is invalid." }]);
+    expect(
+      issueFields("external_task_sensor", {
+        external_dag_id: "abc",
+      }),
+    ).toEqual([
+      {
+        field: "external_dag_id",
+        tab: "config",
+        message: "Task id must be a positive whole number.",
+      },
+    ]);
+    expect(
+      issueFields("external_task_sensor", {
+        external_dag_id: "42",
+        match_mode: "exact_run_id",
+        external_run_id: "",
+      }),
+    ).toEqual([{ field: "external_run_id", tab: "config", message: "Run id is required." }]);
+    expect(
+      issueFields("sftp_sensor", {
+        host: "h",
+        remote_path: "/in",
+        match_pattern: "a/b",
+      }),
+    ).toEqual([
+      {
+        field: "match_pattern",
+        tab: "config",
+        message: "Match pattern cannot contain path separators.",
+      },
+    ]);
+    expect(
+      issueFields("sql_sensor", {
+        data_source: "db",
+        sql: "select 1",
+        poke_interval_seconds: 4,
+      }),
+    ).toEqual([
+      {
+        field: "poke_interval_seconds",
+        tab: "config",
+        message: "Check interval must be between 5 and 86400 seconds.",
+      },
+    ]);
+    expect(
+      issueFields("sql_execute", {
+        data_source: "db",
+        sql: "select 1",
+        allow_multi_statement: true,
+        autocommit: true,
+      }),
+    ).toEqual([
+      {
+        field: "allow_multi_statement",
+        tab: "config",
+        message: "Allow multiple statements and autocommit cannot both be enabled.",
+      },
+    ]);
+  });
+
+  it("names the missing true/false branch edge on branch and boolean sql_branch", () => {
+    const branch = node("branch", {
+      left_node: "n1",
+      left_field: "ok",
+      op: "==",
+      right: true,
+      right_kind: "bool",
+    });
+    const missingBoth = nodeValidationIssues(branch, []);
+    expect(missingBoth).toContainEqual({
+      nodeId: "n2",
+      field: "branches",
+      tab: "config",
+      message: "Connect both true and false branches.",
+    });
+
+    const incoming: DagEdge = { source: "n1", target: "n2" };
+    const onlyTrue: DagEdge[] = [incoming, { source: "n2", target: "n3", label: "true" }];
+    expect(nodeValidationIssues(branch, onlyTrue).map((issue) => issue.message)).toEqual([
+      "Connect both true and false branches (missing false).",
+    ]);
+
+    const onlyFalse: DagEdge[] = [incoming, { source: "n2", target: "n3", label: "false" }];
+    expect(nodeValidationIssues(branch, onlyFalse).map((issue) => issue.message)).toEqual([
+      "Connect both true and false branches (missing true).",
+    ]);
+
+    const extraTrue: DagEdge[] = [
+      incoming,
+      { source: "n2", target: "n3", label: "true" },
+      { source: "n2", target: "n4", label: "true" },
+    ];
+    expect(nodeValidationIssues(branch, extraTrue).map((issue) => issue.message)).toEqual([
+      "Connect both true and false branches (missing false).",
+    ]);
+
+    const threeEdges: DagEdge[] = [
+      incoming,
+      { source: "n2", target: "n3", label: "true" },
+      { source: "n2", target: "n4", label: "false" },
+      { source: "n2", target: "n5" },
+    ];
+    expect(nodeValidationIssues(branch, threeEdges).map((issue) => issue.message)).toEqual([
+      "Connect exactly one true and one false branch.",
+    ]);
+
+    const sqlBranch = node("sql_branch", {
+      data_source: "db",
+      sql: "select true",
+      mode: undefined,
+    });
+    expect(nodeValidationIssues(sqlBranch, []).map((issue) => issue.field)).toEqual(["branches"]);
+    expect(
+      nodeValidationIssues(
+        { ...sqlBranch, config: { ...sqlBranch.config, mode: "node_id" } },
+        [],
+      ),
+    ).toEqual([]);
+  });
+
+  it("requires branch left node to be a direct upstream node", () => {
+    const branch = node("branch", {
+      left_node: "n9",
+      left_field: "ok",
+      op: "==",
+      right: 1,
+      right_kind: "number",
+    });
+    const edges: DagEdge[] = [
+      { source: "n1", target: "n2" },
+      { source: "n2", target: "n3", label: "true" },
+      { source: "n2", target: "n4", label: "false" },
+    ];
+    expect(nodeValidationIssues(branch, edges)).toEqual([
+      {
+        nodeId: "n2",
+        field: "left_node",
+        tab: "config",
+        message: "Value from must be a direct upstream node.",
+      },
+    ]);
+  });
+
+  it("skips built-in validation for start, missing plugins, and valid nodes", () => {
+    const start = node("start", {}, { display_name: "Start" });
+    expect(nodeValidationIssues(start, [])).toEqual([]);
+    const missing = node("removed_plugin", { legacy: true });
+    expect(nodeValidationIssues(missing, [])).toEqual([]);
+    const valid = node("bash", { command: "echo ok", timeout_seconds: 30 });
+    expect(nodeValidationIssues(valid, [])).toEqual([]);
+  });
+
+  it("flags a missing display name in the config tab", () => {
+    expect(nodeValidationIssues(node("bash", { command: "true" }, { display_name: " " }), []))
+      .toEqual([
+        {
+          nodeId: "n2",
+          field: "display_name",
+          tab: "config",
+          message: "Node label is required.",
+        },
+      ]);
+  });
+
+  it("keeps the legacy definitionError contract while definitionValidationIssues lists every issue", () => {
+    const definition = {
+      nodes: [
+        node("start", {}, { id: "start", display_name: "Start" }),
+        node("sql_execute", {}, { id: "n2", display_name: "Load orders" }),
+        node("bash", { command: "true", timeout_seconds: "abc" }, { id: "n3", display_name: "Bash" }),
+      ],
+      edges: [{ source: "start", target: "n2" }],
+      variables: [],
+    };
+    expect(definitionError(definition)).toBe("n2: sql_execute requires data_source");
+    expect(definitionValidationIssues(definition)).toEqual([
+      { nodeId: "n2", field: "data_source", tab: "config", message: "Data source is required." },
+      { nodeId: "n2", field: "sql", tab: "config", message: "SQL is required." },
+      {
+        nodeId: "n3",
+        field: "timeout_seconds",
+        tab: "advanced",
+        message: "Timeout must be a number between 0 and 86400 seconds.",
+      },
+    ]);
+  });
+
+  it("preserves legacy branchDefinitionError strings through definitionError", () => {
+    const definition = {
+      nodes: [
+        node("start", {}, { id: "start", display_name: "Start" }),
+        node(
+          "branch",
+          { left_node: "n1", left_field: "ok", op: "==", right: 1, right_kind: "number" },
+          { id: "n2", display_name: "Branch" },
+        ),
+        node("empty", {}, { id: "n3", display_name: "Empty" }),
+      ],
+      edges: [{ source: "start", target: "n2" }],
+      variables: [],
+    };
+    expect(definitionError(definition)).toBe(
+      "n2: branch requires outgoing edges labeled true and false",
+    );
+  });
+});
