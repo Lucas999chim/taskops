@@ -619,6 +619,126 @@
   min-height: 0;
 }
 
+/* Desktop inspector stays docked at 360px. Below 1024px it becomes a
+   collapsible bottom sheet so the canvas and its toolbar keep the viewport. */
+.design-workspace {
+  position: relative;
+}
+
+.design-inspector-bar {
+  display: none;
+}
+
+.design-inspector {
+  width: 360px;
+  flex: 0 0 360px;
+  position: relative;
+  z-index: 1;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+}
+
+.design-inspector__mobile-header {
+  display: none;
+}
+
+.design-inspector__mobile-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--foreground);
+}
+
+.design-inspector__close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-secondary);
+  cursor: pointer;
+}
+
+.design-inspector__close:hover {
+  background: var(--surface-2);
+  color: var(--foreground);
+}
+
+.design-inspector__close:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.design-inspector__close svg {
+  width: 16px;
+  height: 16px;
+}
+
+@media (max-width: 1023px) {
+  .design-inspector-bar {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 8px;
+  }
+
+  /* The compact layout stacks the wrapped page header above the canvas. Let
+     the canvas shrink instead of pushing its bottom toolbar off-screen. */
+  .design-canvas {
+    min-height: 220px;
+  }
+
+  .design-inspector {
+    display: none;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    max-height: min(72%, 460px);
+    z-index: 45;
+    padding: 10px 16px 16px;
+    border-width: 1px 0 0;
+    border-radius: 14px 14px 0 0;
+    background: var(--surface);
+    box-shadow: 0 -18px 40px color-mix(in srgb, #000 24%, transparent);
+    overscroll-behavior: contain;
+  }
+
+  .design-inspector.is-open {
+    display: block;
+  }
+
+  .design-inspector__mobile-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+}
+
+@media (max-width: 639px) {
+  .canvas-toolbar-dock {
+    padding-inline: 8px;
+  }
+
+  .canvas-toolbar {
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 100%;
+  }
+}
+
 .design-canvas-row {
   display: flex;
   flex: 1 1 auto;

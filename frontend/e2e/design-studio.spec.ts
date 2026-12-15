@@ -390,6 +390,127 @@ test("a legacy object timeout stays visible and blocks save and publish", async 
   }
 });
 
+test("narrow viewports keep the canvas toolbar clear and toggle the inspector drawer", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const created = await page.request.post("/api/dags", {
+    data: { name: `E2E mobile inspector ${Date.now()}`, concurrency: 1 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+
+  const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition: twoStepDefinition() },
+  });
+  expect(draft.status()).toBe(200);
+
+  const toggle = page.getByRole("button", { name: "Inspector", exact: true });
+  const inspector = page.locator("#design-inspector");
+  const tools: Array<[string, Locator]> = [
+    ["Fit view", page.getByRole("button", { name: "Fit view", exact: true })],
+    ["Zoom out", page.getByRole("button", { name: "Zoom out", exact: true })],
+    ["Reset zoom", page.getByRole("button", { name: "Reset zoom to 100%", exact: true })],
+    ["Zoom in", page.getByRole("button", { name: "Zoom in", exact: true })],
+    ["Undo", page.getByRole("button", { name: "Undo", exact: true })],
+    ["Redo", page.getByRole("button", { name: "Redo", exact: true })],
+  ];
+
+  async function expectToolbarUnobstructed(viewport: { width: number; height: number }) {
+    const viewportLabel = `${viewport.width}x${viewport.height}`;
+    const canvasBox = await page.locator(".design-canvas").boundingBox();
+    const toolbar = page.locator(".canvas-toolbar");
+    await expect(toolbar).toBeVisible();
+    const toolbarBox = await toolbar.boundingBox();
+    expect(toolbarBox, `toolbar box at ${viewportLabel}`).not.toBeNull();
+    expect(canvasBox, `canvas box at ${viewportLabel}`).not.toBeNull();
+    if (!toolbarBox || !canvasBox) return;
+    expect(toolbarBox.x, `toolbar left edge at ${viewportLabel}`).toBeGreaterThanOrEqual(
+      canvasBox.x - 0.5,
+    );
+    expect(
+      toolbarBox.x + toolbarBox.width,
+      `toolbar right edge at ${viewportLabel}`,
+    ).toBeLessThanOrEqual(canvasBox.x + canvasBox.width + 0.5);
+    expect(toolbarBox.y, `toolbar top edge at ${viewportLabel}`).toBeGreaterThanOrEqual(0);
+    expect(
+      toolbarBox.y + toolbarBox.height,
+      `toolbar bottom edge at ${viewportLabel}`,
+    ).toBeLessThanOrEqual(viewport.height);
+
+    for (const [label, tool] of tools) {
+      await expect(tool, `${label} should be visible at ${viewportLabel}`).toBeVisible();
+      const box = await tool.boundingBox();
+      expect(box, `${label} should have a bounding box at ${viewportLabel}`).not.toBeNull();
+      if (!box) continue;
+      expect(box.x, `${label} left edge at ${viewportLabel}`).toBeGreaterThanOrEqual(0);
+      expect(box.y, `${label} top edge at ${viewportLabel}`).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, `${label} right edge at ${viewportLabel}`).toBeLessThanOrEqual(
+        viewport.width,
+      );
+      expect(box.y + box.height, `${label} bottom edge at ${viewportLabel}`).toBeLessThanOrEqual(
+        viewport.height,
+      );
+      const hit = await tool.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        const top = document.elementFromPoint(
+          rect.left + rect.width / 2,
+          rect.top + rect.height / 2,
+        );
+        return top === element || element.contains(top);
+      });
+      expect(hit, `${label} must not be covered at ${viewportLabel}`).toBe(true);
+    }
+  }
+
+  for (const viewport of [
+    { width: 768, height: 1024 },
+    { width: 390, height: 844 },
+    { width: 360, height: 800 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto(`/tasks/${dagId}/design`);
+    await expect(page.locator(".react-flow__node")).toHaveCount(2);
+    await expect(page.locator(".operator-palette__toggle")).toHaveAttribute(
+      "aria-expanded",
+      viewport.width < 640 ? "false" : "true",
+    );
+
+    // Narrow viewports start collapsed and keep every canvas tool visible.
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(inspector).toBeHidden();
+    await expectToolbarUnobstructed(viewport);
+
+    // The Inspector toggle opens the bottom sheet and closes it again.
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(inspector).toBeVisible();
+    await expect(inspector).toContainText("Select a node");
+    await inspector.getByRole("button", { name: "Close inspector" }).click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(inspector).toBeHidden();
+
+    // Selecting a node auto-opens the inspector; toggling collapses it and
+    // exposes the whole toolbar again.
+    await page.locator(".react-flow__node").filter({ hasText: "Bash" }).click();
+    await expect(inspector).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Config" })).toBeVisible();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(inspector).toBeHidden();
+    await expectToolbarUnobstructed(viewport);
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(inspector).toBeVisible();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(inspector).toBeHidden();
+  }
+});
+
 test("a visible toast stays clear of Publish, the canvas toolbar and the inspector at every viewport", async ({
   page,
 }) => {

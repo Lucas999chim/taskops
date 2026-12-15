@@ -577,6 +577,7 @@ def test_auth_me_chunks_sixty_six_thousand_real_dags(client):
 
 def test_worker_compose_passes_worker_hostname():
     """The compose worker and its healthcheck must see the same identity."""
+    import re
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[2]
@@ -584,7 +585,7 @@ def test_worker_compose_passes_worker_hostname():
     worker = compose.split("\n  worker:", 1)[1].split("\n  frontend:", 1)[0]
     assert "WORKER_HOSTNAME: ${WORKER_HOSTNAME:-}" in worker
     env_example = (root / ".env.example").read_text(encoding="utf-8")
-    assert "WORKER_HOSTNAME=" in env_example
+    assert re.search(r"^WORKER_HOSTNAME=$", env_example, re.MULTILINE)
 
 
 def test_deployment_examples_bind_loopback_and_allow_ten_megabyte_uploads():
