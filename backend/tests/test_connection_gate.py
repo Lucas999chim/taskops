@@ -78,7 +78,13 @@ def _hold(client) -> tuple[int, threading.Thread]:
     worker = threading.Thread(target=poll_once)
     worker.start()
     try:
-        _until(lambda: _attempt(client, run_id, "spin").get("status") == "running", what="seat")
+        # Node-mode claims mark the attempt running before the executor takes
+        # its connection seat, so wait for both sides of that handoff.
+        _until(
+            lambda: _attempt(client, run_id, "spin").get("status") == "running"
+            and _slots() == [(run_id, "held")],
+            what="seat",
+        )
     except AssertionError:
         _release(client, run_id, worker)
         raise
