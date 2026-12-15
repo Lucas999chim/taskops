@@ -3,12 +3,21 @@ import { expect, test, type APIResponse, type Page } from "@playwright/test";
 const ADMIN_USERNAME = process.env.E2E_USERNAME ?? "admin";
 const ADMIN_PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
 
-async function signIn(page: Page) {
+async function signIn(
+  page: Page,
+  username = ADMIN_USERNAME,
+  password = ADMIN_PASSWORD,
+) {
   await page.goto("/login");
-  await page.getByPlaceholder("Username").fill(ADMIN_USERNAME);
-  await page.locator('input[type="password"]').fill(ADMIN_PASSWORD);
+  await page.getByPlaceholder("Username").fill(username);
+  await page.locator('input[type="password"]').fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/$/);
+}
+
+async function logOut(page: Page) {
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(page).toHaveURL(/\/login$/);
 }
 
 async function json(response: APIResponse) {
@@ -204,4 +213,126 @@ test("embedded design has a single save control and no duplicate access button",
   await page.getByRole("button", { name: "Task settings" }).click();
   await expect(page.getByRole("button", { name: "Manage task access" })).toHaveCount(0);
   await expect(page.getByRole("combobox", { name: "Folder" })).toBeVisible();
+});
+
+test("editor cannot drop tasks on unassigned or read-only folders", async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const writable = await seedFolder(page, `E2E editor writable ${suffix}`);
+  const secondWritable = await seedFolder(page, `E2E editor writable 2 ${suffix}`);
+  const readOnly = await seedFolder(page, `E2E editor readonly ${suffix}`);
+  const taskName = `E2E editor dnd task ${suffix}`;
+  const created = await json(
+    await page.request.post("/api/dags", {
+      data: { name: taskName, folder_id: writable.id },
+    }),
+  );
+  const looseName = `E2E editor loose task ${suffix}`;
+  const loose = await json(
+    await page.request.post("/api/dags", { data: { name: looseName } }),
+  );
+
+  const editor = `e2e-dnd-editor-${suffix}`;
+  await json(
+    await page.request.post("/api/local-users", {
+      data: { username: editor, password: "secret123", is_global_admin: false },
+    }),
+  );
+  const roles = (await json(await page.request.get("/api/roles"))) as Array<{
+    id: number;
+    name: string;
+  }>;
+  const editorRole = roles.find((row) => row.name === "Editor");
+  const viewerRole = roles.find((row) => row.name === "Viewer");
+  expect(editorRole).toBeTruthy();
+  expect(viewerRole).toBeTruthy();
+  const setFolderAcl = async (folderId: number, roleId: number) => {
+    const saved = await page.request.put(`/api/folders/${folderId}/acls`, {
+      data: {
+        entries: [
+          {
+            subject_type: "user",
+            subject_id: editor,
+            role_id: roleId,
+            effect: "allow",
+          },
+        ],
+      },
+    });
+    expect(saved.ok(), await saved.text()).toBeTruthy();
+  };
+  const setTaskAcl = async (taskId: number, roleId: number) => {
+    const saved = await page.request.put(`/api/dags/${taskId}/acls`, {
+      data: {
+        entries: [
+          {
+            subject_type: "user",
+            subject_id: editor,
+            role_id: roleId,
+            effect: "allow",
+          },
+        ],
+      },
+    });
+    expect(saved.ok(), await saved.text()).toBeTruthy();
+  };
+  await setFolderAcl(writable.id, editorRole!.id);
+  await setFolderAcl(secondWritable.id, editorRole!.id);
+  await setFolderAcl(readOnly.id, viewerRole!.id);
+  await setTaskAcl(loose.id, editorRole!.id);
+  await logOut(page);
+
+  await signIn(page, editor, "secret123");
+  await page.goto("/tasks");
+  await expect(page.getByRole("link", { name: taskName, exact: true })).toBeVisible();
+  await expect(group(page, "unassigned").getByRole("link", { name: looseName })).toBeVisible();
+
+  const patchRequests: string[] = [];
+  const forbiddenResponses: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH" && request.url().includes(`/api/dags/${created.id}`)) {
+      patchRequests.push(request.url());
+    }
+  });
+  page.on("response", (response) => {
+    if (response.status() === 403) forbiddenResponses.push(response.url());
+  });
+
+  // Dropping on the read-only folder is refused in the UI: no highlight, no PATCH.
+  await startDrag(page, created.id);
+  await hoverDropTarget(page, String(readOnly.id));
+  await page.waitForTimeout(200);
+  await expect(group(page, String(readOnly.id))).not.toHaveClass(/ring-primary/);
+  await dropOnTarget(page, String(readOnly.id));
+  await endDrag(page, created.id);
+  await page.waitForTimeout(200);
+  await expect(group(page, String(writable.id)).getByRole("link", { name: taskName })).toBeVisible();
+  expect(patchRequests).toEqual([]);
+
+  // Dropping on Unassigned is also refused for non-admins.
+  await startDrag(page, created.id);
+  await hoverDropTarget(page, "unassigned");
+  await page.waitForTimeout(200);
+  await expect(group(page, "unassigned")).not.toHaveClass(/ring-primary/);
+  await dropOnTarget(page, "unassigned");
+  await endDrag(page, created.id);
+  await page.waitForTimeout(200);
+  await expect(group(page, String(writable.id)).getByRole("link", { name: taskName })).toBeVisible();
+  expect(patchRequests).toEqual([]);
+  expect(forbiddenResponses).toEqual([]);
+  const unchanged = await json(await page.request.get(`/api/dags/${created.id}`));
+  expect(unchanged.folder_id).toBe(writable.id);
+
+  // A second writable folder remains a valid drop target.
+  await dragTask(page, created.id, String(secondWritable.id));
+  await expect(
+    group(page, String(secondWritable.id)).getByRole("link", { name: taskName }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(`"${taskName}" moved to ${secondWritable.name}`),
+  ).toBeVisible();
+  expect(patchRequests).toHaveLength(1);
+  const moved = await json(await page.request.get(`/api/dags/${created.id}`));
+  expect(moved.folder_id).toBe(secondWritable.id);
 });

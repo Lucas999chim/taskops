@@ -12,6 +12,7 @@ from app.database import get_db
 from app.schemas import LoginCreate, TokenExchange
 from app.services.access import (
     ALL_PERMISSIONS,
+    can_read_connections,
     chunks,
     is_global_admin,
     task_permissions_many,
@@ -171,7 +172,7 @@ def me(request: Request, session: Session = Depends(get_db)) -> dict:
         "team_admin_of": team_admin_team_ids(session, actor),
         "global_permissions": sorted(ALL_PERMISSIONS) if admin else [],
         "can_clear_any": can_clear_any,
-        "can_read_connections": admin or actor.role == "developer",
+        "can_read_connections": can_read_connections(session, actor),
     }
 
 

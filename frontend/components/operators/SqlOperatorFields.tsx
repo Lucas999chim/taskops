@@ -39,6 +39,7 @@ export function SqlExecuteFields({
         saved={config.data_source ?? ""}
         rows={connections.sources}
         failed={connections.sourcesFailed}
+        canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ data_source: id })}
       />
       <Field
@@ -121,6 +122,7 @@ export function SqlCheckFields({
         saved={config.data_source ?? ""}
         rows={connections.sources}
         failed={connections.sourcesFailed}
+        canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ data_source: id })}
       />
       <Field
@@ -162,6 +164,7 @@ export function SqlBranchFields({
         saved={config.data_source ?? ""}
         rows={connections.sources}
         failed={connections.sourcesFailed}
+        canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ data_source: id })}
       />
       <Field
@@ -233,6 +236,7 @@ export function ExportFields({
         saved={config.data_source ?? ""}
         rows={connections.sources}
         failed={connections.sourcesFailed}
+        canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ data_source: id })}
       />
       <Field label="Format" hint="CSV writes one table. Excel writes one worksheet per query.">

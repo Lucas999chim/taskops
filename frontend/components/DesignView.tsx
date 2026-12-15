@@ -22,8 +22,12 @@ import { useLeaveGuard } from "@/components/LeaveGuard";
 import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionGate";
 import { useConnectionLists } from "@/lib/connectionCatalog";
+import {
+  canManageConnections,
+  designFolderOptions,
+} from "@/lib/editorAccess";
 import { designLockRejection } from "@/lib/designLease";
-import type { TaskPermission } from "@/lib/session";
+import { isGlobalAdmin, type TaskPermission } from "@/lib/session";
 import {
   parseDefinition,
   serializeDefinition,
@@ -134,7 +138,11 @@ export function DesignView({
   const [savedSignature, setSavedSignature] = useState(() => canvasSignature([], [], []));
   const [draftSignature, setDraftSignature] = useState(() => canvasSignature([], [], []));
   const { runWithInputs, modal: inputsModal } = useRunInputsModal();
-  const connections = useConnectionLists(Boolean(me?.can_read_connections));
+  const canManageConnectionSettings = canManageConnections(me);
+  const connections = useConnectionLists(
+    Boolean(me?.can_read_connections),
+    canManageConnectionSettings,
+  );
   const operatorCatalog = useOperatorCatalog(Boolean(me));
   const catalogEntries =
     operatorCatalog.status === "ready" ? operatorCatalog.entries : null;
@@ -161,7 +169,9 @@ export function DesignView({
   const [taskDescription, setTaskDescription] = useState("");
   const [concurrency, setConcurrency] = useState(1);
   const [folderId, setFolderId] = useState<number | null>(null);
-  const [folders, setFolders] = useState<{ id: number; name: string }[]>([]);
+  const [folders, setFolders] = useState<
+    { id: number; name: string; can_create_task?: boolean }[]
+  >([]);
   const [savingSettings, setSavingSettings] = useState(false);
   const [triggering, setTriggering] = useState(false);
   const draftDefinitionRef = useRef<unknown>(null);
@@ -240,12 +250,17 @@ export function DesignView({
         setFolders(
           folderBody
             .filter(
-              (row): row is { id: number; name: string } =>
+              (row): row is { id: number; name: string; can_create_task?: boolean } =>
                 Boolean(row) &&
                 typeof (row as { id?: unknown }).id === "number" &&
                 typeof (row as { name?: unknown }).name === "string",
             )
-            .map((row) => ({ id: row.id, name: row.name })),
+            .map((row) => ({
+              id: row.id,
+              name: row.name,
+              can_create_task:
+                (row as { can_create_task?: unknown }).can_create_task === true,
+            })),
         );
       }
       const rows = parseVersionRows(versionBody);
@@ -1010,6 +1025,9 @@ export function DesignView({
 
   if (ready && !allowed) return <Forbidden />;
 
+  const admin = isGlobalAdmin(me);
+  const folderSelection = designFolderOptions(folders, folderId, admin);
+
   return (
     <OperatorCatalogProvider entries={catalogEntries}>
     <div
@@ -1042,6 +1060,7 @@ export function DesignView({
         dirty={dirty}
         publishing={publishing}
         onPublish={() => publish()}
+        canPublish={canPublish}
       />
       <PageHeader
         className={embedded ? "design-page-header design-page-header--embedded" : "design-page-header"}
@@ -1169,16 +1188,18 @@ export function DesignView({
           description="The task now runs this snapshot. Save any further draft edits separately."
           action={
             <Space>
-              <Button
-                size="small"
-                type="primary"
-                disabled={publishedNoticeRow === null || triggering}
-                onClick={() => void runPublished(publishedNoticeRow)}
-              >
-                {publishNotice === null
-                  ? "Run now"
-                  : `Run v${publishNotice.version} now`}
-              </Button>
+              {canTriggerTask ? (
+                <Button
+                  size="small"
+                  type="primary"
+                  disabled={publishedNoticeRow === null || triggering}
+                  onClick={() => void runPublished(publishedNoticeRow)}
+                >
+                  {publishNotice === null
+                    ? "Run now"
+                    : `Run v${publishNotice.version} now`}
+                </Button>
+              ) : null}
               <Button size="small" onClick={exitDesign}>
                 Open task
               </Button>
@@ -1425,15 +1446,13 @@ export function DesignView({
               onChange={(value) =>
                 setFolderId(value === undefined || value === "" ? null : Number(value))
               }
-              options={[
-                { value: "", label: "No folder" },
-                ...folders.map((folder) => ({
-                  value: String(folder.id),
-                  label: folder.name,
-                })),
-              ]}
+              options={folderSelection.options}
             />
-            <span className="inspector-hint">Moves the task between explorer folders.</span>
+            <span className="inspector-hint">
+              {folderSelection.currentReadOnly
+                ? "This task is in a folder you cannot edit. Choose a writable folder to move it."
+                : "Moves the task between explorer folders."}
+            </span>
           </label>
           <label className="inspector-field">
             <span className="inspector-label">Concurrency</span>

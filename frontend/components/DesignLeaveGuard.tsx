@@ -21,11 +21,13 @@ export function DesignLeaveGuard({
   dirty,
   publishing,
   onPublish,
+  canPublish = true,
 }: {
   dagId: string;
   dirty: boolean;
   publishing: boolean;
   onPublish: () => Promise<boolean>;
+  canPublish?: boolean;
 }) {
   const { setBlocker } = useLeaveGuard();
   const [open, setOpen] = useState(false);
@@ -147,9 +149,11 @@ export function DesignLeaveGuard({
           <Button onClick={discardAndLeave} disabled={publishing}>
             Leave
           </Button>
-          <Button loading={publishing} onClick={() => void publishAndLeave()}>
-            Publish
-          </Button>
+          {canPublish ? (
+            <Button loading={publishing} onClick={() => void publishAndLeave()}>
+              Publish
+            </Button>
+          ) : null}
           <Button type="primary" onClick={stay} disabled={publishing}>
             Stay
           </Button>

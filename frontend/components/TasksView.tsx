@@ -62,6 +62,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { apiFetch } from "@/lib/api";
 import { formatInMacau, formatInZone, formatRelativeTime } from "@/lib/runDisplay";
+import { taskMoveFolderTargets } from "@/lib/editorAccess";
 import { hasTaskPermission, isGlobalAdmin, type TaskPermission } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
@@ -613,30 +614,64 @@ export function TasksView() {
                               </DropdownMenuItem>
                             ) : null}
                             {hasTaskPermission(row.permissions, "task.edit") ? (
-                              <DropdownMenuSub>
-                                <DropdownMenuSubTrigger>
-                                  <Folder className="size-4" aria-hidden="true" />
-                                  Move to folder
-                                </DropdownMenuSubTrigger>
-                                <DropdownMenuSubContent>
-                                  <DropdownMenuLabel>Folders</DropdownMenuLabel>
-                                  <DropdownMenuItem
-                                    disabled={movingId === row.id}
-                                    onSelect={() => void moveToFolder(row, null)}
-                                  >
-                                    No folder
-                                  </DropdownMenuItem>
-                                  {folders.map((folder) => (
+                              admin ? (
+                                <DropdownMenuSub>
+                                  <DropdownMenuSubTrigger>
+                                    <Folder className="size-4" aria-hidden="true" />
+                                    Move to folder
+                                  </DropdownMenuSubTrigger>
+                                  <DropdownMenuSubContent>
+                                    <DropdownMenuLabel>Folders</DropdownMenuLabel>
                                     <DropdownMenuItem
-                                      key={folder.id}
                                       disabled={movingId === row.id}
-                                      onSelect={() => void moveToFolder(row, folder.id)}
+                                      onSelect={() => void moveToFolder(row, null)}
                                     >
-                                      {folder.name}
+                                      No folder
                                     </DropdownMenuItem>
-                                  ))}
-                                </DropdownMenuSubContent>
-                              </DropdownMenuSub>
+                                    {folders.map((folder) => (
+                                      <DropdownMenuItem
+                                        key={folder.id}
+                                        disabled={movingId === row.id}
+                                        onSelect={() => void moveToFolder(row, folder.id)}
+                                      >
+                                        {folder.name}
+                                      </DropdownMenuItem>
+                                    ))}
+                                  </DropdownMenuSubContent>
+                                </DropdownMenuSub>
+                              ) : taskMoveFolderTargets(folders, row.folder_id, false).length ===
+                                0 ? (
+                                <DropdownMenuItem disabled>
+                                  <Folder className="size-4" aria-hidden="true" />
+                                  <span className="flex flex-col text-left">
+                                    <span>Move to folder</span>
+                                    <span className="text-[10px] text-fg-muted">
+                                      No other writable folders available
+                                    </span>
+                                  </span>
+                                </DropdownMenuItem>
+                              ) : (
+                                <DropdownMenuSub>
+                                  <DropdownMenuSubTrigger>
+                                    <Folder className="size-4" aria-hidden="true" />
+                                    Move to folder
+                                  </DropdownMenuSubTrigger>
+                                  <DropdownMenuSubContent>
+                                    <DropdownMenuLabel>Folders</DropdownMenuLabel>
+                                    {taskMoveFolderTargets(folders, row.folder_id, false).map(
+                                      (folder) => (
+                                        <DropdownMenuItem
+                                          key={folder.id}
+                                          disabled={movingId === row.id}
+                                          onSelect={() => void moveToFolder(row, folder.id)}
+                                        >
+                                          {folder.name}
+                                        </DropdownMenuItem>
+                                      ),
+                                    )}
+                                  </DropdownMenuSubContent>
+                                </DropdownMenuSub>
+                              )
                             ) : null}
                             {hasTaskPermission(row.permissions, "task.delete") ? (
                               <>
