@@ -13,6 +13,7 @@ import {
   timeoutFieldText,
   timeoutInputValue,
   timeoutSecondsError,
+  timeoutSecondsHint,
 } from "@/lib/dagDefinition";
 
 function definition(operator: string, config: Record<string, unknown>) {
@@ -474,5 +475,15 @@ describe("timeout field input", () => {
   it("does not silently read 0x10 as 10 or 16", () => {
     expect(timeoutInputValue("0x10").value).toBe("0x10");
     expect(timeoutInputValue("0x10").error).toBe(MESSAGE);
+  });
+
+  it("explains omitted, explicit null, and numeric timeout hints differently", () => {
+    expect(timeoutSecondsHint(undefined)).toContain("workspace default timeout");
+    expect(timeoutSecondsHint(undefined)).toContain("Clear");
+    expect(timeoutSecondsHint(null)).toContain("No deadline");
+    expect(timeoutSecondsHint(null)).toContain("overrides the workspace default timeout");
+    expect(timeoutSecondsHint(30)).toContain("Maximum 86400 seconds");
+    expect(timeoutSecondsHint(30)).not.toContain("workspace default timeout");
+    expect(timeoutSecondsHint(undefined)).not.toContain("Leave empty for no limit");
   });
 });

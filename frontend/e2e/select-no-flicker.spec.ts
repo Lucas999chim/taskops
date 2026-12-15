@@ -1,5 +1,7 @@
 import { expect, test, type APIResponse, type Page } from "@playwright/test";
 
+import { chooseSelect } from "./select";
+
 const ADMIN_USERNAME = process.env.E2E_USERNAME ?? "admin";
 const ADMIN_PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
 
@@ -66,6 +68,32 @@ async function seedRunsTask(page: Page, withInputs = false) {
     .toBe("success");
   return { task, run, suffix };
 }
+
+test("chooseSelect prefers data-value over a colliding option label", async ({ page }) => {
+  await page.goto("/login");
+  await page.setContent(`
+    <button id="trigger" type="button">Open</button>
+    <div role="listbox">
+      <button role="option" data-value="other" type="button">target</button>
+      <button role="option" data-value="target" type="button">Value match</button>
+      <button role="option" data-value="label-only" type="button">Label only</button>
+    </div>
+    <p id="result"></p>
+    <script>
+      for (const option of document.querySelectorAll('[role="option"]')) {
+        option.addEventListener('click', () => {
+          document.getElementById('result').textContent = option.dataset.value;
+        });
+      }
+    </script>
+  `);
+
+  await chooseSelect(page.locator("#trigger"), "target");
+  await expect(page.locator("#result")).toHaveText("target");
+
+  await chooseSelect(page.locator("#trigger"), "Label only");
+  await expect(page.locator("#result")).toHaveText("label-only");
+});
 
 test("all selects are custom popovers with no fake Select option", async ({ page }) => {
   test.setTimeout(90_000);

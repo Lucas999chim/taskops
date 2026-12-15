@@ -7,6 +7,7 @@ import { OperatorGlyph } from "@/components/OperatorGlyph";
 import { OPERATOR_DRAG_MIME } from "@/lib/operatorDrag";
 import { groupOperators, type OperatorCatalogEntry } from "@/lib/operatorCatalog";
 import { operatorAccent } from "@/lib/operatorVisuals";
+import { useMediaQuery } from "@/lib/useMediaQuery";
 
 export function OperatorPalette({
   readOnly,
@@ -19,7 +20,11 @@ export function OperatorPalette({
   entries: readonly OperatorCatalogEntry[];
   onAdd: (operator: string) => void;
 }) {
-  const [collapsed, setCollapsed] = useState(false);
+  // On phones the palette starts as a slim rail so the canvas and its bottom
+  // toolbar keep the full viewport width. The user can still expand it.
+  const narrow = useMediaQuery("(max-width: 639px)");
+  const [collapseOverride, setCollapseOverride] = useState<boolean | null>(null);
+  const collapsed = collapseOverride ?? narrow;
   const groups = groupOperators(entries);
 
   return (
@@ -35,7 +40,7 @@ export function OperatorPalette({
           className="operator-palette__toggle"
           aria-label={collapsed ? "Expand operator palette" : "Collapse operator palette"}
           aria-expanded={!collapsed}
-          onClick={() => setCollapsed((value) => !value)}
+          onClick={() => setCollapseOverride(!collapsed)}
         >
           {collapsed ? (
             <ChevronsRight aria-hidden="true" />

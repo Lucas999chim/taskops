@@ -9,6 +9,7 @@ import {
   timeoutFieldText,
   timeoutInputValue,
   timeoutSecondsError,
+  timeoutSecondsHint,
 } from "@/lib/dagDefinition";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
 import { operatorAccent } from "@/lib/operatorVisuals";
@@ -169,7 +170,7 @@ export function TimeoutSecondsField({
   return (
     <Field
       label="Timeout (seconds)"
-      hint="Leave empty for no limit. Maximum 86400 seconds (24 hours)."
+      hint={timeoutSecondsHint(value)}
       error={
         error ? (
           <>
@@ -196,7 +197,7 @@ export function TimeoutSecondsField({
         <Button
           size="small"
           htmlType="button"
-          disabled={readOnly || value === undefined || value === null}
+          disabled={readOnly || value === null}
           onClick={() => commit("")}
         >
           Clear

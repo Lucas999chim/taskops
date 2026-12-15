@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { addEdge, useEdgesState, useNodesState, type Connection, type Edge, type EdgeChange } from "@xyflow/react";
 import { Alert, App, Button, Drawer, Dropdown, Input, InputNumber, Popconfirm, Select, Space, Tag, Typography } from "@/components/ui/kit";
 import type { MenuProps } from "@/components/ui/kit";
-import { Braces, ChevronDown, KeyRound, PlayCircle, Settings } from "lucide-react";
+import { Braces, ChevronDown, KeyRound, PanelRight, PlayCircle, Settings, X } from "lucide-react";
 import { CanvasRunProvider, useCanvasRun } from "@/components/CanvasRunWatch";
 import { DesignCanvas, type CanvasHint } from "@/components/DesignCanvas";
 import { DesignLeaseBanner, useDesignLease } from "@/components/DesignLease";
@@ -156,6 +156,7 @@ export function DesignView({
   const [future, setFuture] = useState<CanvasSnapshot[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [ioOpen, setIoOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const clipboardRef = useRef<OperatorFlowNode | null>(null);
   const [taskDescription, setTaskDescription] = useState("");
   const [concurrency, setConcurrency] = useState(1);
@@ -1199,7 +1200,20 @@ export function DesignView({
           }
         />
       ) : null}
-      <div style={{ display: "flex", gap: 16, alignItems: "stretch", flex: 1, minHeight: 0 }}>
+      <div className="design-inspector-bar">
+        <Button
+          aria-controls="design-inspector"
+          aria-expanded={inspectorOpen}
+          icon={<PanelRight />}
+          onClick={() => setInspectorOpen((open) => !open)}
+        >
+          Inspector
+        </Button>
+      </div>
+      <div
+        className="design-workspace"
+        style={{ display: "flex", gap: 16, alignItems: "stretch", flex: 1, minHeight: 0 }}
+      >
         <div
           style={{
             flex: 1,
@@ -1257,7 +1271,10 @@ export function DesignView({
                   onRegisterInsertPoint={registerInsertPoint}
                   canUndo={past.length > 0}
                   canRedo={future.length > 0}
-                  onSelect={setSelectedId}
+                  onSelect={(nodeId) => {
+                    setSelectedId(nodeId);
+                    setInspectorOpen(nodeId !== null);
+                  }}
                   fitToken={fitToken}
                   hint={canvasHint}
                   readOnly={readOnly}
@@ -1267,21 +1284,22 @@ export function DesignView({
           </CanvasRunProvider>
         </div>
         <aside
+          id="design-inspector"
           ref={sidebarRef}
-          style={{
-            width: 360,
-            flex: "0 0 360px",
-            position: "relative",
-            zIndex: 1,
-            background: "var(--surface)",
-            border: "1px solid var(--border)",
-            borderRadius: 8,
-            padding: 16,
-            overflow: "auto",
-            overscrollBehavior: "contain",
-            minHeight: 0,
-          }}
+          aria-label="Node inspector"
+          className={`design-inspector${inspectorOpen ? " is-open" : ""}`}
         >
+          <div className="design-inspector__mobile-header">
+            <span className="design-inspector__mobile-title">Inspector</span>
+            <button
+              type="button"
+              className="design-inspector__close"
+              aria-label="Close inspector"
+              onClick={() => setInspectorOpen(false)}
+            >
+              <X aria-hidden="true" />
+            </button>
+          </div>
           {viewingRow ? (
             <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
               {`v${viewingRow.version} is read-only. Use Back to Draft in the banner to edit.`}

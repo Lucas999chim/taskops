@@ -859,6 +859,21 @@ export function timeoutSecondsError(value: unknown): string | null {
 }
 
 /**
+ * Hint shown under the timeout input. Omitted means the workspace default
+ * applies; explicit null means no deadline. Keeping the two distinct stops the
+ * old "Leave empty for no limit" copy from hiding a positive default timeout.
+ */
+export function timeoutSecondsHint(value: unknown): string {
+  if (value === undefined) {
+    return "Empty uses the workspace default timeout. Enter seconds to override, or click Clear to set no deadline.";
+  }
+  if (value === null) {
+    return `No deadline. This overrides the workspace default timeout. Enter seconds to set a limit. Maximum ${MAX_TIMEOUT_SECONDS} seconds (24 hours).`;
+  }
+  return `Maximum ${MAX_TIMEOUT_SECONDS} seconds (24 hours). Leave empty or click Clear for no deadline.`;
+}
+
+/**
  * Text shown in the timeout input for a stored value.
  * A legacy invalid string stays visible so the operator can see and fix it;
  * a native number input would silently render it blank.
