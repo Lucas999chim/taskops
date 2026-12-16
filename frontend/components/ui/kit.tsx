@@ -350,6 +350,8 @@ export function InputNumber<T extends number = number>({
 export type SelectOption<T = string> = {
   value: T;
   label: ReactNode;
+  /** Secondary line shown inside the option row, such as a disabled reason. */
+  description?: string;
   disabled?: boolean;
 };
 
@@ -358,6 +360,7 @@ type SelectProps<T = string> = {
   defaultValue?: T | T[];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   onChange?: (value: any) => void;
+  onSearchChange?: (value: string) => void;
   options?: ReadonlyArray<SelectOption<T>>;
   placeholder?: string;
   disabled?: boolean;
@@ -376,6 +379,7 @@ export function Select<T extends string | number = string>({
   value,
   defaultValue,
   onChange,
+  onSearchChange,
   options = [],
   placeholder = "Select",
   disabled = false,
@@ -484,6 +488,10 @@ export function Select<T extends string | number = string>({
   }
 
   useEffect(() => {
+    onSearchChange?.(draft);
+  }, [draft, onSearchChange]);
+
+  useEffect(() => {
     if (!open) return;
     function reposition() {
       const next = currentRect();
@@ -585,7 +593,9 @@ export function Select<T extends string | number = string>({
         onFocus={openMenu}
         onClick={() => (open ? setOpen(true) : openMenu())}
         onChange={(event) => {
-          setDraft(event.target.value);
+          const nextDraft = event.target.value;
+          setDraft(nextDraft);
+          onSearchChange?.(nextDraft);
           setActive(0);
           if (!open) openMenu();
         }}
@@ -684,12 +694,13 @@ export function Select<T extends string | number = string>({
                       data-value={String(option.value)}
                       aria-selected={activeItem}
                       disabled={option.disabled}
+                      title={option.description}
                       onClick={() => choose(option.value)}
                       className={cn(
                         "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none",
                         index === active && "bg-surface-2",
                         activeItem ? "text-foreground" : "text-fg-secondary",
-                        option.disabled && "opacity-40",
+                        option.disabled && "opacity-50",
                       )}
                     >
                       {multi ? (
@@ -699,8 +710,15 @@ export function Select<T extends string | number = string>({
                       ) : activeItem ? (
                         <Check className="size-3.5 shrink-0 text-primary" />
                       ) : null}
-                      <span className="truncate">
-                        {typeof option.label === "string" ? option.label : String(option.value)}
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate">
+                          {typeof option.label === "string" ? option.label : String(option.value)}
+                        </span>
+                        {option.description ? (
+                          <span className="text-[11px] leading-4 text-fg-muted">
+                            {option.description}
+                          </span>
+                        ) : null}
                       </span>
                     </button>
                   );
@@ -724,6 +742,7 @@ export function Switch({
   disabled,
   size,
   "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy,
   id,
   className,
 }: {
@@ -732,6 +751,7 @@ export function Switch({
   disabled?: boolean;
   size?: "default" | "small";
   "aria-label"?: string;
+  "aria-labelledby"?: string;
   id?: string;
   className?: string;
 }) {
@@ -742,6 +762,7 @@ export function Switch({
       role="switch"
       id={id}
       aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy}
       aria-checked={checked}
       disabled={disabled}
       onClick={() => onChange?.(!checked)}
@@ -1601,6 +1622,8 @@ export function Popconfirm({
 export type MenuItemType = {
   key?: string;
   label?: ReactNode;
+  /** Secondary line shown under the label, such as why a disabled item is unavailable. */
+  description?: string;
   danger?: boolean;
   disabled?: boolean;
   onClick?: () => void;
@@ -1639,14 +1662,21 @@ export function Dropdown({
                   item.danger
                     ? "text-destructive focus:bg-destructive/10"
                     : "text-fg-secondary focus:bg-surface-2 focus:text-foreground",
-                  item.disabled && "opacity-40",
+                  item.disabled && "opacity-60",
                 )}
                 onSelect={() => {
                   if (item.key) menu.onClick?.({ key: item.key });
                   item.onClick?.();
                 }}
               >
-                {item.label}
+                <span className="flex min-w-0 flex-col">
+                  <span>{item.label}</span>
+                  {item.description ? (
+                    <span className="text-[11px] leading-4 font-normal text-fg-muted">
+                      {item.description}
+                    </span>
+                  ) : null}
+                </span>
               </DropdownMenuPrimitive.Item>
             ),
           )}

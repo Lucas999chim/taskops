@@ -144,6 +144,82 @@ export function nextNodeId(nodes: OperatorFlowNode[]): string {
   return `n${index}`;
 }
 
+/**
+ * The comparison branch and a boolean-mode SQL branch both expose the two
+ * labeled true/false source ports. sql_branch in node_id mode has one plain port.
+ */
+export function isLabeledBranchNode(
+  node: Pick<OperatorFlowNode, "data"> | null | undefined,
+): boolean {
+  if (!node) return false;
+  if (node.data.operator === "branch") return true;
+  return node.data.operator === "sql_branch" && node.data.config.mode !== "node_id";
+}
+
+/** Every node that can reach `nodeId` by following incoming edges, excluding itself. */
+export function upstreamAncestorIds(
+  nodeId: string,
+  edges: ReadonlyArray<Pick<Edge, "source" | "target">>,
+): Set<string> {
+  const ancestors = new Set<string>();
+  const stack = [nodeId];
+  while (stack.length > 0) {
+    const current = stack.pop() as string;
+    for (const edge of edges) {
+      if (edge.target !== current || !edge.source) continue;
+      if (edge.source === nodeId || ancestors.has(edge.source)) continue;
+      ancestors.add(edge.source);
+      stack.push(edge.source);
+    }
+  }
+  return ancestors;
+}
+
+export type BranchValueOption = {
+  value: string;
+  label: string;
+  upstream: boolean;
+};
+
+/**
+ * Options for the branch "Value from" picker: upstream ancestors first, then
+ * every other node marked as not connected upstream. A saved value that is no
+ * longer in the node list stays selectable so older drafts are never cleared.
+ */
+export function branchValueOptions(
+  node: OperatorFlowNode,
+  nodes: readonly OperatorFlowNode[],
+  edges: ReadonlyArray<Pick<Edge, "source" | "target">>,
+): BranchValueOption[] {
+  const ancestors = upstreamAncestorIds(node.id, edges);
+  const others = nodes.filter((item) => item.id !== node.id);
+  const toOption = (item: OperatorFlowNode, upstream: boolean): BranchValueOption => {
+    const name = item.data.displayName?.trim() || item.id;
+    const base = `${name} (${operatorLabel(item.data.operator)})`;
+    return {
+      value: item.id,
+      label: upstream ? base : `${base} (not connected upstream)`,
+      upstream,
+    };
+  };
+  const upstream = others
+    .filter((item) => ancestors.has(item.id))
+    .map((item) => toOption(item, true));
+  const rest = others
+    .filter((item) => !ancestors.has(item.id))
+    .map((item) => toOption(item, false));
+  const options = [...upstream, ...rest];
+  const selected = node.data.config.left_node?.trim() ?? "";
+  if (selected && !options.some((option) => option.value === selected)) {
+    options.push({
+      value: selected,
+      label: `${selected} (not connected upstream)`,
+      upstream: false,
+    });
+  }
+  return options;
+}
+
 export function canConnect(
   nodes: OperatorFlowNode[],
   edges: Edge[],
@@ -154,9 +230,7 @@ export function canConnect(
   if (!source || !target || source === target) return false;
   if (edges.some((edge) => edge.source === source && edge.target === target)) return false;
   const sourceNode = nodes.find((node) => node.id === source);
-  const labeledBranch =
-    sourceNode?.data.operator === "branch" ||
-    (sourceNode?.data.operator === "sql_branch" && sourceNode.data.config.mode !== "node_id");
+  const labeledBranch = isLabeledBranchNode(sourceNode);
   if (labeledBranch) {
     if (sourceHandle !== "true" && sourceHandle !== "false") return false;
     const used = edges.filter((edge) => edge.source === source).map((edge) => edgeLabel(edge));

@@ -24,10 +24,16 @@ export function SqlExecuteFields({
   config,
   patch,
   connections,
+  passOutput = false,
+  onEnablePassOutput,
+  readOnly = false,
 }: {
   config: OperatorConfig;
   patch: (partial: OperatorConfig) => void;
   connections: ConnectionLists;
+  passOutput?: boolean;
+  onEnablePassOutput?: () => void;
+  readOnly?: boolean;
 }) {
   const fetchMode: SqlFetchMode =
     config.fetch_mode === "scalar" || config.fetch_mode === "first_row"
@@ -63,6 +69,26 @@ export function SqlExecuteFields({
           }
         />
       </Field>
+      {fetchMode !== "none" ? (
+        passOutput ? (
+          <span className="inspector-hint" data-testid="sql-execute-xcom-confirmed">
+            Result will be shared with downstream nodes via XCom.
+          </span>
+        ) : (
+          <div className="inspector-callout" data-testid="sql-execute-xcom-hint">
+            <span>
+              {
+                "Enable 'Share output with downstream nodes (XCom)' in the Advanced tab so downstream nodes can read this result"
+              }
+            </span>
+            {!readOnly && onEnablePassOutput ? (
+              <Button size="small" onClick={onEnablePassOutput}>
+                Enable XCom
+              </Button>
+            ) : null}
+          </div>
+        )
+      ) : null}
       <div className="inspector-checkbox-group" data-field="allow_multi_statement" tabIndex={-1}>
         <div className="inspector-checkbox">
           <Checkbox
@@ -225,9 +251,10 @@ export function SqlBranchFields({
       ) : (
         <div className="branch-edges-note" data-field="branches" tabIndex={-1}>
           <FieldError fieldName="branches" />
-          <span className="inspector-hint">
-            Label the two outgoing edges true and false; the selected label runs and the other is
-            cancelled.
+          <span className="inspector-hint" data-testid="sql-branch-boolean-hint">
+            Drag one connection from the green <Typography.Text code>true</Typography.Text> port
+            and one from the red <Typography.Text code>false</Typography.Text> port on the node.
+            Only the matched branch runs; the other is skipped.
           </span>
         </div>
       )}

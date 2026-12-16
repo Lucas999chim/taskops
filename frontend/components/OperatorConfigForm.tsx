@@ -21,6 +21,7 @@ import {
   type NodeOperator,
   type OperatorConfig,
 } from "@/lib/dagDefinition";
+import type { Edge } from "@xyflow/react";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
 import type { PlaceholderCatalog } from "@/lib/placeholderCatalog";
 import type {
@@ -66,6 +67,7 @@ const CONTROL_OPERATORS = new Set<string>(["start", "branch", "empty"]);
 export function OperatorConfigForm({
   node,
   nodes,
+  edges = [],
   catalog,
   connections,
   operatorEntry = null,
@@ -87,6 +89,7 @@ export function OperatorConfigForm({
 }: {
   node: OperatorFlowNode;
   nodes: OperatorFlowNode[];
+  edges?: Edge[];
   catalog: PlaceholderCatalog;
   connections: ConnectionLists;
   /** Catalog entry for a custom plugin node. Null for built-ins and missing plugins. */
@@ -241,7 +244,13 @@ export function OperatorConfigForm({
               has no config.
             </Typography.Paragraph>
           ) : operator === "branch" ? (
-            <BranchFields node={node} nodes={nodes} onChange={onChange} readOnly={readOnly} />
+            <BranchFields
+              node={node}
+              nodes={nodes}
+              edges={edges}
+              onChange={onChange}
+              readOnly={readOnly}
+            />
           ) : pluginEntry ? (
             <Block title={`Plugin · ${pluginEntry.label}`}>
               <Fields readOnly={readOnly}>
@@ -264,7 +273,11 @@ export function OperatorConfigForm({
           ) : (
             <Block title="Operator">
               <Fields readOnly={readOnly}>
-                {operatorFields(operator, config, patch, connections, downstream)}
+                {operatorFields(operator, config, patch, connections, downstream, {
+                  passOutput: node.data.passOutput,
+                  onEnablePassOutput: () => patch({}, true),
+                  readOnly,
+                })}
                 {operator === "python" || operator === "python_branch" ? (
                   <PythonToolFields
                     operator={operator as NodeOperator}

@@ -1706,6 +1706,24 @@
   color: var(--tone-failed-text);
 }
 
+.inspector-callout {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--tone-cancelled-border);
+  border-radius: 6px;
+  background: var(--tone-cancelled-bg);
+  color: var(--tone-cancelled-text);
+  font-size: 11px;
+  line-height: 17px;
+}
+
+.inspector-callout .inspector-hint {
+  color: inherit;
+}
+
 .inspector-error__raw {
   display: block;
   font-size: 11px;

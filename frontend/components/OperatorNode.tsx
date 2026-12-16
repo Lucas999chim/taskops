@@ -11,7 +11,7 @@ import {
 import { useCanvasRun } from "@/components/CanvasRunWatch";
 import { canvasToneLabel } from "@/lib/attemptStatus";
 import { operatorLabel } from "@/lib/dagDefinition";
-import type { OperatorFlowNode } from "@/lib/dagFlow";
+import { isLabeledBranchNode, type OperatorFlowNode } from "@/lib/dagFlow";
 import { triggerRuleBadge, triggerRuleDescription, triggerRuleOf } from "@/lib/triggerRule";
 import { formatShortDuration, operatorAccent } from "@/lib/operatorVisuals";
 import { nodeSummary } from "@/lib/nodeSummary";
@@ -57,9 +57,7 @@ export function OperatorNode({ id, data, selected }: NodeProps<OperatorFlowNode>
     (data.operator === "python_branch" || entry?.kind === "branch");
   // The comparison branch and a boolean-mode SQL branch both use the two
   // labeled true/false source ports. node_id mode uses one plain port.
-  const labeledBranch =
-    data.operator === "branch" ||
-    (data.operator === "sql_branch" && data.config.mode !== "node_id");
+  const labeledBranch = isLabeledBranchNode({ data });
   const statusLabel = tone ? canvasToneLabel(tone) : null;
   const accent = operatorAccent(data.operator, entry?.kind);
   const className = [

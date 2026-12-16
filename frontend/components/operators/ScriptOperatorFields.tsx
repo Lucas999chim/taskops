@@ -2,11 +2,11 @@
 
 import { Button, Input, InputNumber, Select, Typography } from "@/components/ui/kit";
 import { useState, type ReactNode } from "react";
+import type { Edge } from "@xyflow/react";
 import { SourceEditor } from "@/components/SourceEditor";
 import { copyText } from "@/lib/clipboard";
 import {
   BRANCH_OPS,
-  operatorLabel,
   rightKind,
   withRightKind,
   type NodeOperator,
@@ -14,7 +14,7 @@ import {
   type PythonMode,
   type RightKind,
 } from "@/lib/dagDefinition";
-import type { OperatorFlowNode } from "@/lib/dagFlow";
+import { branchValueOptions, type OperatorFlowNode } from "@/lib/dagFlow";
 import type { PlaceholderCatalog, SourceField } from "@/lib/placeholderCatalog";
 import { Block, Field, FieldError } from "@/components/operators/OperatorFieldPrimitives";
 
@@ -82,7 +82,7 @@ export function PythonToolFields({
       <Field
         label="Execution mode"
         fieldName="mode"
-        hint="Inline code runs in an isolated interpreter. Script file runs a .py file mounted under PYTHON_SCRIPTS_DIR."
+        hint="Inline code runs in an isolated interpreter. Script file runs a .py file from the mounted script folder."
       >
         <Select<PythonMode>
           style={{ width: "100%" }}
@@ -113,7 +113,7 @@ export function PythonToolFields({
           <Field
             label="Arguments"
             fieldName="args"
-            hint="One CLI argument per line. Supports {{ var.name }}, {{ input.name }}, and {{ xcom.node.key }}. Upstream XCom JSON and downstream ids are also injected as TASKOPS_XCOM_JSON / TASKOPS_DOWNSTREAM_IDS."
+            hint="One CLI argument per line. Supports {{ var.name }}, {{ input.name }}, and {{ xcom.node.key }}. Upstream shared outputs and downstream ids are also available as environment variables."
           >
             <Input.TextArea
               value={argsText}
@@ -167,11 +167,11 @@ export function PythonToolFields({
           <>
             <p style={{ marginTop: 0 }}>
               Inline code can print <Typography.Text code>{'XCOM {"key": "value"}'}</Typography.Text>{" "}
-              when Share output is on. Script file mode reads upstream values from{" "}
-              <Typography.Text code>TASKOPS_XCOM_JSON</Typography.Text>.
+              when Share output is on. Script file mode reads upstream shared outputs from
+              environment variables (see the example below).
             </p>
             <pre style={{ margin: "8px 0", padding: 10, borderRadius: 6, background: "var(--muted, #f4f4f5)", overflowX: "auto", fontSize: 12 }}>
-              {`import os, json\nupstream = json.loads(os.environ["TASKOPS_XCOM_JSON"])\nprint('XCOM {"rows": 3}')`}
+              {`import os, json\nupstream = json.loads(os.environ["TASKOPS_XCOM_JSON"])\n# Downstream node ids: os.environ["TASKOPS_DOWNSTREAM_IDS"]\nprint('XCOM {"rows": 3}')`}
             </pre>
           </>
         )}
@@ -183,22 +183,23 @@ export function PythonToolFields({
 export function BranchFields({
   node,
   nodes,
+  edges = [],
   onChange,
   readOnly,
 }: {
   node: OperatorFlowNode;
   nodes: OperatorFlowNode[];
+  edges?: ReadonlyArray<Pick<Edge, "source" | "target">>;
   onChange: (config: OperatorConfig, passOutput: boolean) => void;
   readOnly: boolean;
 }) {
   const config = node.data.config;
   const kind = rightKind(config);
-  const upstream = nodes
-    .filter((item) => item.id !== node.id)
-    .map((item) => ({
-      value: item.id,
-      label: `${item.data.displayName?.trim() || item.id} (${operatorLabel(item.data.operator)})`,
-    }));
+  const options = branchValueOptions(node, nodes, edges);
+  const selectedId = config.left_node?.trim() ?? "";
+  const selectedOption = options.find((option) => option.value === selectedId);
+  const selectedUpstream = selectedOption?.upstream === true;
+  const selectedNode = nodes.find((item) => item.id === selectedId) ?? null;
 
   function patch(partial: OperatorConfig) {
     onChange({ ...config, ...partial }, node.data.passOutput);
@@ -212,16 +213,32 @@ export function BranchFields({
           label="Value from"
           fieldName="left_node"
           required
-          hint="Pick an upstream node to read its shared XCom JSON."
+          hint="Pick an upstream node to read its shared XCom JSON. Upstream nodes are listed first."
         >
           <Select
             showSearch
             style={{ width: "100%" }}
             placeholder="Upstream node"
             value={config.left_node || undefined}
-            options={upstream}
+            options={options}
             onChange={(value: string) => patch({ left_node: value })}
           />
+          {selectedId && !selectedUpstream ? (
+            <span className="inspector-callout" data-testid="branch-not-upstream-hint">
+              Connect this node upstream of the branch so its output is ready before the
+              condition runs.
+            </span>
+          ) : null}
+          {selectedId &&
+          selectedNode &&
+          selectedNode.data.operator !== "start" &&
+          selectedNode.data.passOutput !== true ? (
+            <span className="inspector-callout" data-testid="branch-no-xcom-hint">
+              {
+                "This node does not share output yet. Turn on 'Share output (XCom)' on that node so this branch can read its value."
+              }
+            </span>
+          ) : null}
         </Field>
         <Field
           label="Output field"

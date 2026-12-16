@@ -8,9 +8,14 @@ import {
   Switch,
   Typography,
 } from "@/components/ui/kit";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import type { ConnectionLists } from "@/lib/connectionCatalog";
+import {
+  externalNodeOptions,
+  externalTaskOptions,
+  isNumericTaskId,
+} from "@/lib/externalTaskSensor";
 import {
   MAX_SENSOR_POKE_SECONDS,
   MAX_WAIT_SECONDS,
@@ -25,6 +30,9 @@ import {
   FieldError,
   ResourceSelect,
 } from "@/components/operators/OperatorFieldPrimitives";
+
+const SOFT_FAIL_HINT =
+  'Mark this attempt cancelled instead of failed when the node timeout (in Advanced) is reached, so downstream nodes using "At least one succeeded (none failed)" can continue.';
 
 export function WaitFields({
   config,
@@ -119,11 +127,7 @@ export function WaitFields({
           </Field>
         </>
       ) : null}
-      <Field
-        label="Soft fail on timeout"
-        fieldName="soft_fail"
-        hint="Mark the attempt cancelled instead of failed when timeout_seconds is reached, so none_failed_min_one_success can continue."
-      >
+      <Field label="Soft fail on timeout" fieldName="soft_fail" hint={SOFT_FAIL_HINT}>
         <Switch
           checked={config.soft_fail === true}
           onChange={(checked) => patch({ soft_fail: checked })}
@@ -208,11 +212,7 @@ export function SensorFields({
           onChange={(checked) => patch({ require_stable: checked })}
         />
       </Field>
-      <Field
-        label="Soft fail on timeout"
-        fieldName="soft_fail"
-        hint="Mark the attempt cancelled instead of failed, so none_failed_min_one_success can continue."
-      >
+      <Field label="Soft fail on timeout" fieldName="soft_fail" hint={SOFT_FAIL_HINT}>
         <Switch
           checked={softFail}
           onChange={(checked) => patch({ soft_fail: checked })}
@@ -296,11 +296,7 @@ export function SqlSensorFields({
         </div>
         <FieldError fieldName="fail_on_empty" />
       </div>
-      <Field
-        label="Soft fail on timeout"
-        fieldName="soft_fail"
-        hint="Mark the attempt cancelled instead of failed, so none_failed_min_one_success can continue."
-      >
+      <Field label="Soft fail on timeout" fieldName="soft_fail" hint={SOFT_FAIL_HINT}>
         <Switch
           checked={config.soft_fail === true}
           onChange={(checked) => patch({ soft_fail: checked })}
@@ -356,11 +352,7 @@ export function PythonSensorFields({
           }
         />
       </Field>
-      <Field
-        label="Soft fail on timeout"
-        fieldName="soft_fail"
-        hint="Mark the attempt cancelled instead of failed, so none_failed_min_one_success can continue."
-      >
+      <Field label="Soft fail on timeout" fieldName="soft_fail" hint={SOFT_FAIL_HINT}>
         <Switch
           checked={config.soft_fail === true}
           onChange={(checked) => patch({ soft_fail: checked })}
@@ -370,6 +362,14 @@ export function PythonSensorFields({
   );
 }
 
+type NodeLookupStatus = "loading" | "ready" | "empty" | "failed";
+
+type NodeLookupState = {
+  target: string;
+  items: NodeChoice[];
+  status: NodeLookupStatus;
+};
+
 export function ExternalTaskSensorFields({
   config,
   patch,
@@ -377,19 +377,21 @@ export function ExternalTaskSensorFields({
   config: OperatorConfig;
   patch: (partial: OperatorConfig) => void;
 }) {
-  const listId = useId();
   const [tasks, setTasks] = useState<TaskChoice[]>([]);
+  const [tasksLoaded, setTasksLoaded] = useState(false);
   const [tasksFailed, setTasksFailed] = useState(false);
-  const [nodeState, setNodeState] = useState<{
-    target: string;
-    items: NodeChoice[];
-    failed: boolean;
-  }>({ target: "", items: [], failed: false });
+  const [taskQuery, setTaskQuery] = useState("");
+  const [nodeState, setNodeState] = useState<NodeLookupState>({
+    target: "",
+    items: [],
+    status: "ready",
+  });
   const mode: ExternalMatchMode =
     config.match_mode === "latest_within_window" || config.match_mode === "exact_run_id"
       ? config.match_mode
       : "aligned_schedule";
   const targetId = config.external_dag_id?.trim() ?? "";
+  const targetIsNumeric = isNumericTaskId(targetId);
 
   useEffect(() => {
     let alive = true;
@@ -406,7 +408,10 @@ export function ExternalTaskSensorFields({
             next.push({ id: item.id, name: item.name });
           }
         }
-        if (alive) setTasks(next);
+        if (alive) {
+          setTasks(next);
+          setTasksLoaded(true);
+        }
       })
       .catch(() => {
         if (alive) setTasksFailed(true);
@@ -417,14 +422,14 @@ export function ExternalTaskSensorFields({
   }, []);
 
   useEffect(() => {
-    if (!/^[1-9][0-9]*$/.test(targetId)) return;
+    if (!targetIsNumeric) return;
     let alive = true;
     apiFetch(`/dags/${targetId}/versions`)
       .then(async (response) => {
         if (!response.ok) throw new Error("versions");
         const rows = (await response.json()) as unknown;
         if (!Array.isArray(rows) || rows.length === 0) {
-          if (alive) setNodeState({ target: targetId, items: [], failed: false });
+          if (alive) setNodeState({ target: targetId, items: [], status: "empty" });
           return;
         }
         const newest = rows[0] as { definition?: unknown };
@@ -433,7 +438,7 @@ export function ExternalTaskSensorFields({
             ? (newest.definition as { nodes?: unknown } | undefined)
             : undefined;
         if (!definition || !Array.isArray(definition.nodes)) {
-          if (alive) setNodeState({ target: targetId, items: [], failed: false });
+          if (alive) setNodeState({ target: targetId, items: [], status: "empty" });
           return;
         }
         const next: NodeChoice[] = [];
@@ -453,40 +458,61 @@ export function ExternalTaskSensorFields({
                 : label,
           });
         }
-        if (alive) setNodeState({ target: targetId, items: next, failed: false });
+        if (alive) {
+          setNodeState({
+            target: targetId,
+            items: next,
+            status: next.length > 0 ? "ready" : "empty",
+          });
+        }
       })
       .catch(() => {
-        if (alive) setNodeState({ target: targetId, items: [], failed: true });
+        if (alive) setNodeState({ target: targetId, items: [], status: "failed" });
       });
     return () => {
       alive = false;
     };
-  }, [targetId]);
+  }, [targetId, targetIsNumeric]);
 
-  const nodes = nodeState.target === targetId ? nodeState.items : [];
-  const nodesFailed = nodeState.target === targetId ? nodeState.failed : false;
-
-  const taskOptions = tasks.map((task) => ({
-    value: String(task.id),
-    label: `#${task.id} ${task.name}`,
-  }));
-  if (targetId && !taskOptions.some((option) => option.value === targetId)) {
-    taskOptions.unshift({ value: targetId, label: `#${targetId}` });
-  }
-  const nodeId = config.external_node_id?.trim() ?? "";
+  const lookup: NodeLookupState =
+    targetIsNumeric && nodeState.target === targetId
+      ? nodeState
+      : {
+          target: targetId,
+          items: [],
+          status: targetIsNumeric ? "loading" : "ready",
+        };
+  const nodes = lookup.items;
+  const nodesStatus = lookup.status;
+  const nodeId = config.external_node_id ?? "";
+  const trimmedNodeId = nodeId.trim();
   const allowed = config.allowed_states ?? ["success"];
   const failedStates = config.failed_states ?? ["failed", "cancelled"];
+  const taskOptions = externalTaskOptions(tasks, targetId, taskQuery);
+  const targetOutsideList =
+    targetId !== "" &&
+    tasksLoaded &&
+    !tasks.some((task) => String(task.id) === targetId);
+  const targetHint = tasksFailed
+    ? "Tasks could not be loaded. Type a numeric task ID and press Enter to use it."
+    : targetOutsideList
+      ? `Task #${targetId} is not in the loaded list. Its numeric ID is used as entered.`
+      : "Search known tasks, or type a numeric task ID and press Enter to use it.";
+  const nodeHint =
+    nodesStatus === "failed"
+      ? "Target nodes could not be loaded. Enter the node id manually, or leave blank to wait for the whole run."
+      : nodesStatus === "empty"
+        ? "This task has no published version yet. Enter the node id manually, or leave blank to wait for the whole run."
+        : "Blank waits for the whole run. A node id waits for that node's current attempt instead.";
+  const nodeOptions = externalNodeOptions(nodes, trimmedNodeId);
+  const nodeStale =
+    targetIsNumeric &&
+    nodesStatus === "ready" &&
+    trimmedNodeId !== "" &&
+    !nodes.some((node) => node.id === trimmedNodeId);
   return (
     <>
-      <Field
-        label="Target task"
-        required
-        hint={
-          tasksFailed
-            ? "Tasks could not be loaded. Enter the numeric task id in the field below."
-            : "Only tasks you can read are listed."
-        }
-      >
+      <Field label="Target task" fieldName="external_dag_id" required hint={targetHint}>
         <Select
           showSearch
           optionFilterProp="label"
@@ -494,23 +520,12 @@ export function ExternalTaskSensorFields({
           style={{ width: "100%" }}
           value={targetId || undefined}
           options={taskOptions}
+          onSearchChange={setTaskQuery}
           onChange={(next) =>
             patch({
               external_dag_id: typeof next === "string" ? next : "",
             })
           }
-        />
-      </Field>
-      <Field
-        label="Or task id"
-        fieldName="external_dag_id"
-        required
-        hint="A numeric id is accepted when the task is not in the list."
-      >
-        <Input
-          value={config.external_dag_id ?? ""}
-          placeholder="42"
-          onChange={(event) => patch({ external_dag_id: event.target.value })}
         />
       </Field>
       <Field
@@ -597,36 +612,47 @@ export function ExternalTaskSensorFields({
           />
         </Field>
       ) : null}
-      <Field
-        label="Node id (optional)"
-        fieldName="external_node_id"
-        hint="Blank waits for the whole run. A node id waits for that node's current attempt instead."
-      >
-        <>
+      <Field label="Node id (optional)" fieldName="external_node_id" hint={nodeHint}>
+        {nodesStatus === "failed" || nodesStatus === "empty" ? (
           <Input
-            list={listId}
-            value={config.external_node_id ?? ""}
-            placeholder="extract"
+            data-testid="external-node-id-manual"
+            value={nodeId}
+            placeholder="Whole task run"
             onChange={(event) => patch({ external_node_id: event.target.value })}
           />
-          <datalist id={listId}>
-            {nodes.map((node) => (
-              <option key={node.id} value={node.id}>
-                {node.label}
-              </option>
-            ))}
-          </datalist>
-        </>
+        ) : nodesStatus === "loading" ? (
+          <Select
+            showSearch
+            allowClear
+            disabled
+            style={{ width: "100%" }}
+            placeholder="Loading target nodes…"
+            value={trimmedNodeId || undefined}
+            options={externalNodeOptions([], "")}
+            onChange={() => undefined}
+          />
+        ) : (
+          <>
+            <Select
+              showSearch
+              optionFilterProp="label"
+              allowClear
+              style={{ width: "100%" }}
+              value={trimmedNodeId}
+              placeholder="Whole task run"
+              options={nodeOptions}
+              onChange={(next) =>
+                patch({ external_node_id: typeof next === "string" ? next : "" })
+              }
+            />
+            {nodeStale ? (
+              <span className="inspector-hint" data-testid="external-node-stale-hint">
+                {`Node ${trimmedNodeId} is not in the target task's latest version. The saved id is kept.`}
+              </span>
+            ) : null}
+          </>
+        )}
       </Field>
-      {nodesFailed ? (
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          Target nodes could not be loaded; type the node id directly.
-        </Typography.Text>
-      ) : nodeId && nodes.length > 0 && !nodes.some((node) => node.id === nodeId) ? (
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          {`Node ${nodeId} is not in the target task's latest version.`}
-        </Typography.Text>
-      ) : null}
       <Field
         label="Success states"
         fieldName="allowed_states"
@@ -685,11 +711,7 @@ export function ExternalTaskSensorFields({
           }
         />
       </Field>
-      <Field
-        label="Soft fail on timeout"
-        fieldName="soft_fail"
-        hint="Mark the attempt cancelled instead of failed when timeout_seconds is reached."
-      >
+      <Field label="Soft fail on timeout" fieldName="soft_fail" hint={SOFT_FAIL_HINT}>
         <Switch
           checked={config.soft_fail === true}
           onChange={(checked) => patch({ soft_fail: checked })}
