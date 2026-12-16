@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronsLeft, ChevronsRight, Search, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { OperatorGlyph } from "@/components/OperatorGlyph";
 import { OPERATOR_DRAG_MIME } from "@/lib/operatorDrag";
@@ -38,7 +38,21 @@ export function OperatorPalette({
       : "";
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
+  const collapseRef = useRef<HTMLButtonElement>(null);
+  const expandRef = useRef<HTMLButtonElement>(null);
+  const restoreToggleFocusRef = useRef(false);
   const groups = groupOperators(filterOperatorEntries(entries, query));
+
+  useEffect(() => {
+    if (!restoreToggleFocusRef.current) return;
+    restoreToggleFocusRef.current = false;
+    (collapsed ? expandRef : collapseRef).current?.focus({ preventScroll: true });
+  }, [collapsed]);
+
+  function setPaletteCollapsed(nextCollapsed: boolean) {
+    restoreToggleFocusRef.current = true;
+    setCollapseOverride(nextCollapsed);
+  }
 
   return (
     <section
@@ -49,18 +63,28 @@ export function OperatorPalette({
       <div className="operator-palette__header">
         <span className="operator-palette__title">Operators</span>
         <button
+          ref={collapseRef}
           type="button"
-          className="operator-palette__toggle"
-          aria-label={collapsed ? "Expand operator palette" : "Collapse operator palette"}
-          aria-expanded={!collapsed}
-          onClick={() => setCollapseOverride(!collapsed)}
+          className="operator-palette__toggle operator-palette__toggle--collapse"
+          aria-label="Collapse operator palette"
+          aria-expanded="true"
+          onClick={() => setPaletteCollapsed(true)}
+        >
+          <ChevronsLeft
+            className="operator-palette__toggle-icon operator-palette__toggle-icon--collapse"
+            aria-hidden="true"
+          />
+        </button>
+        <button
+          ref={expandRef}
+          type="button"
+          className="operator-palette__toggle operator-palette__toggle--expand"
+          aria-label="Expand operator palette"
+          aria-expanded="false"
+          onClick={() => setPaletteCollapsed(false)}
         >
           <ChevronsRight
             className="operator-palette__toggle-icon operator-palette__toggle-icon--expand"
-            aria-hidden="true"
-          />
-          <ChevronsLeft
-            className="operator-palette__toggle-icon operator-palette__toggle-icon--collapse"
             aria-hidden="true"
           />
         </button>

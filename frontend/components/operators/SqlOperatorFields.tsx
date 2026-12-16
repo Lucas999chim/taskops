@@ -77,9 +77,9 @@ export function SqlExecuteFields({
         ) : (
           <div className="inspector-callout" data-testid="sql-execute-xcom-hint">
             <span>
-              {
-                "Enable 'Share output with downstream nodes (XCom)' in the Advanced tab so downstream nodes can read this result"
-              }
+              {readOnly
+                ? "Share output (XCom) is off for this node. Switch back to Draft to enable it in the Advanced tab so downstream nodes can read this result."
+                : "Enable 'Share output with downstream nodes (XCom)' in the Advanced tab so downstream nodes can read this result"}
             </span>
             {!readOnly && onEnablePassOutput ? (
               <Button size="small" onClick={onEnablePassOutput}>

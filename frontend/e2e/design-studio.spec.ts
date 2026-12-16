@@ -214,14 +214,20 @@ test("left operator palette adds nodes, collapses, and keyboard shortcuts fit an
   await expect(page.locator(".react-flow__node")).toHaveCount(beforeDrag + 1);
 
   // The palette collapses to a slim rail and expands again.
-  const toggle = palette.locator(".operator-palette__toggle");
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(page.getByRole("button", { name: "Expand operator palette" })).toBeVisible();
+  const collapse = page.getByRole("button", { name: "Collapse operator palette" });
+  const expand = page.getByRole("button", { name: "Expand operator palette" });
+  await expect(collapse).toBeVisible();
+  await expect(collapse).toHaveAttribute("aria-expanded", "true");
+  await expect(expand).toBeHidden();
+  await collapse.click();
+  await expect(expand).toBeVisible();
+  await expect(expand).toHaveAttribute("aria-expanded", "false");
+  await expect(collapse).toBeHidden();
   await expect(palette.getByText("Code", { exact: true })).toBeHidden();
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expand.click();
+  await expect(collapse).toBeVisible();
+  await expect(collapse).toHaveAttribute("aria-expanded", "true");
+  await expect(expand).toBeHidden();
   await expect(palette.getByText("Code", { exact: true })).toBeVisible();
 
   // F fits the view after the canvas has been zoomed in.
@@ -509,10 +515,17 @@ test("narrow viewports keep the canvas toolbar clear and toggle the inspector dr
     await page.setViewportSize(viewport);
     await page.goto(`/tasks/${dagId}/design`);
     await expect(page.locator(".react-flow__node")).toHaveCount(2);
-    await expect(page.locator(".operator-palette__toggle")).toHaveAttribute(
-      "aria-expanded",
-      viewport.width < 640 ? "false" : "true",
-    );
+    if (viewport.width < 640) {
+      const expandPalette = page.getByRole("button", { name: "Expand operator palette" });
+      await expect(expandPalette).toBeVisible();
+      await expect(expandPalette).toHaveAttribute("aria-expanded", "false");
+      await expect(page.getByRole("button", { name: "Collapse operator palette" })).toBeHidden();
+    } else {
+      const collapsePalette = page.getByRole("button", { name: "Collapse operator palette" });
+      await expect(collapsePalette).toBeVisible();
+      await expect(collapsePalette).toHaveAttribute("aria-expanded", "true");
+      await expect(page.getByRole("button", { name: "Expand operator palette" })).toBeHidden();
+    }
 
     // Narrow viewports start collapsed and keep every canvas tool visible.
     await expect(toggle).toBeVisible();
@@ -803,9 +816,12 @@ test("phone design first load paints the palette collapsed without a hydration j
   });
   await page.goto(`/tasks/${dagId}/design`);
   const palette = page.getByTestId("operator-palette");
-  const toggle = palette.locator(".operator-palette__toggle");
+  const expand = page.getByRole("button", { name: "Expand operator palette" });
+  const collapse = page.getByRole("button", { name: "Collapse operator palette" });
   await expect(page.locator(".react-flow__node")).toHaveCount(2, { timeout: 30_000 });
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(expand).toBeVisible();
+  await expect(expand).toHaveAttribute("aria-expanded", "false");
+  await expect(collapse).toBeHidden();
   await expect(palette).toHaveClass(/is-collapsed/);
   await page.waitForTimeout(100);
   await page.unroute("**/_next/static/chunks/**");
@@ -816,12 +832,15 @@ test("phone design first load paints the palette collapsed without a hydration j
   expect(widths.length).toBeGreaterThanOrEqual(3);
   expect(Math.max(...widths)).toBeLessThanOrEqual(48);
 
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expand.click();
+  await expect(collapse).toBeVisible();
+  await expect(collapse).toHaveAttribute("aria-expanded", "true");
+  await expect(expand).toBeHidden();
   await expect(palette.getByText("Code", { exact: true })).toBeVisible();
   await expect.poll(async () => (await palette.boundingBox())?.width ?? 0).toBeGreaterThan(180);
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await collapse.click();
+  await expect(expand).toBeVisible();
+  await expect(expand).toHaveAttribute("aria-expanded", "false");
   await expect.poll(async () => (await palette.boundingBox())?.width ?? 0).toBeLessThanOrEqual(48);
 });
 
