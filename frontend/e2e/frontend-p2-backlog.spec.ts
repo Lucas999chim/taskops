@@ -122,8 +122,12 @@ test("branch inspector stacks fields and hints without narrow squeezing", async 
 
   // Trigger validation so the required-field and branch-edge errors render too.
   await page.getByRole("button", { name: "Publish version" }).click();
-  await expect(page.getByText("Output field must be a valid field name.")).toBeVisible();
-  await expect(page.getByText("Connect both true and false branches.")).toBeVisible();
+  await expect(
+    inspector.getByText("Output field must be a valid field name.", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    inspector.getByText("Connect both true and false branches.", { exact: true }),
+  ).toBeVisible();
   await expect(page.getByTestId("branch-not-upstream-hint")).toBeVisible();
   await expect(page.getByTestId("branch-no-xcom-hint")).toBeVisible();
 
