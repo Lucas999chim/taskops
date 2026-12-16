@@ -328,11 +328,38 @@ test("operator guide page supports search, category navigation, deep links, copy
 
   await page.goto("/operator-guide#trigger-rules");
   const triggerSection = page.getByTestId("guide-section-trigger-rules");
+  const placeholdersSection = page.getByTestId("guide-section-placeholders");
   await expect(triggerSection).toBeVisible();
+  await expect(
+    triggerSection.getByRole("heading", { name: "Trigger rules", level: 2 }),
+  ).toBeVisible();
+  await expect(triggerSection).toContainText("Trigger rules comparison");
+  await expect(triggerSection).toContainText("How evaluation works");
   await expect(triggerSection).toContainText("none_failed_min_one_success");
   await expect(triggerSection).toContainText("all_done");
   await expect(triggerSection).toContainText("soft_fail");
+  await expect(triggerSection).not.toContainText("Placeholder syntax");
+  await expect(triggerSection).not.toContainText("Where placeholders expand");
   await expect(page.locator("#placeholders")).toBeAttached();
+  await expect(placeholdersSection).toBeVisible();
+  await expect(placeholdersSection).toContainText("Placeholder syntax");
+  await expect(placeholdersSection).toContainText("Where placeholders expand");
+  await expect(placeholdersSection).not.toContainText("Trigger rules comparison");
+  await expect(page.getByText("Placeholder syntax", { exact: true })).toHaveCount(1);
+  await expect(page.getByText("Trigger rules comparison", { exact: true })).toHaveCount(1);
+
+  // Sidebar navigation to Trigger rules renders its own content without duplicating placeholders.
+  await page.goto("/operator-guide");
+  await page
+    .getByRole("navigation", { name: "Global guide sections" })
+    .getByRole("button", { name: "Trigger rules" })
+    .click();
+  await expect(page).toHaveURL(/\/operator-guide#trigger-rules$/);
+  await expect(triggerSection).toBeVisible();
+  await expect(triggerSection).toContainText("Trigger rules comparison");
+  await expect(triggerSection).toContainText("How evaluation works");
+  await expect(triggerSection).not.toContainText("Placeholder syntax");
+  await expect(page.getByText("Placeholder syntax", { exact: true })).toHaveCount(1);
 
   // Category sidebar navigation.
   await page.goto("/operator-guide");

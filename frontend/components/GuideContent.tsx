@@ -8,6 +8,8 @@ import {
   ADVANCED_SETTINGS_GUIDE,
   PLACEHOLDERS_GUIDE,
   TRIGGER_RULES_GUIDE,
+  globalGuideSection,
+  type GuideSectionId,
   type GuideTopic,
   type OperatorGuideEntry,
 } from "@/lib/operatorGuide";
@@ -283,17 +285,9 @@ export function AdvancedGuideBody({
   );
 }
 
-export function PlaceholdersRulesBody({
-  entry,
-  showOperatorNote = true,
-}: {
-  entry?: OperatorGuideEntry | null;
-  showOperatorNote?: boolean;
-}) {
+export function PlaceholdersBody() {
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      {showOperatorNote && entry ? <OperatorPlaceholderNote entry={entry} /> : null}
-
+    <div className="flex min-w-0 flex-col gap-4" data-testid="guide-placeholders-body">
       <Card title="Placeholder syntax">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[34rem] border-collapse text-left text-xs">
@@ -337,8 +331,14 @@ export function PlaceholdersRulesBody({
       </Card>
 
       <GuideTopics topics={PLACEHOLDERS_GUIDE.topics} />
+    </div>
+  );
+}
 
-      <div className="flex min-w-0 flex-col gap-2 pt-1">
+export function TriggerRulesBody() {
+  return (
+    <div className="flex min-w-0 flex-col gap-4" data-testid="guide-trigger-rules-body">
+      <div className="flex min-w-0 flex-col gap-2">
         <SectionTitle>Trigger rules comparison</SectionTitle>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[40rem] border-collapse text-left text-xs">
@@ -372,17 +372,35 @@ export function PlaceholdersRulesBody({
   );
 }
 
-export function GlobalSectionBlock({
-  sectionId,
+export function PlaceholdersRulesBody({
+  entry,
+  showOperatorNote = true,
 }: {
-  sectionId: "advanced" | "placeholders" | "trigger-rules";
+  entry?: OperatorGuideEntry | null;
+  showOperatorNote?: boolean;
 }) {
-  const section =
-    sectionId === "advanced"
-      ? ADVANCED_SETTINGS_GUIDE
-      : sectionId === "placeholders"
-        ? PLACEHOLDERS_GUIDE
-        : TRIGGER_RULES_GUIDE;
+  return (
+    <div className="flex min-w-0 flex-col gap-5">
+      {showOperatorNote && entry ? <OperatorPlaceholderNote entry={entry} /> : null}
+      <PlaceholdersBody />
+      <TriggerRulesBody />
+    </div>
+  );
+}
+
+function GlobalSectionBody({ sectionId }: { sectionId: GuideSectionId }) {
+  switch (sectionId) {
+    case "advanced":
+      return <AdvancedGuideBody showOperatorNotes={false} />;
+    case "placeholders":
+      return <PlaceholdersBody />;
+    case "trigger-rules":
+      return <TriggerRulesBody />;
+  }
+}
+
+export function GlobalSectionBlock({ sectionId }: { sectionId: GuideSectionId }) {
+  const section = globalGuideSection(sectionId);
   return (
     <section
       id={section.anchor}
@@ -393,11 +411,7 @@ export function GlobalSectionBlock({
         <h2 className="text-lg font-semibold tracking-tight text-foreground">{section.title}</h2>
         <p className="text-xs leading-5 text-fg-muted">{section.summary}</p>
       </div>
-      {sectionId === "advanced" ? (
-        <AdvancedGuideBody showOperatorNotes={false} />
-      ) : (
-        <PlaceholdersRulesBody showOperatorNote={false} />
-      )}
+      <GlobalSectionBody sectionId={sectionId} />
     </section>
   );
 }
