@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  BookOpen,
   Cable,
   LayoutDashboard,
   LogOut,
@@ -130,6 +131,15 @@ function CommandPalette({
         run: () => requestNavigate(item.href),
       };
     });
+    const guide: CommandAction[] = [
+      {
+        id: "guide:operator",
+        label: "Operator Guide",
+        hint: "Open operator reference",
+        icon: BookOpen,
+        run: () => requestNavigate("/operator-guide"),
+      },
+    ];
     const themes: CommandAction[] = [
       {
         id: "theme:light",
@@ -153,7 +163,7 @@ function CommandPalette({
         run: () => setTheme("system"),
       },
     ];
-    return [...navigation, ...themes];
+    return [...navigation, ...guide, ...themes];
   }, [items, requestNavigate, setTheme, theme]);
 
   const needle = query.trim().toLowerCase();
@@ -362,6 +372,15 @@ function AppShellFrame({ children }: { children: ReactNode }) {
               ⌘K
             </kbd>
           </button>
+
+          <Link
+            href="/operator-guide"
+            aria-label="Operator Guide"
+            title="Operator Guide"
+            className="inline-flex size-8 items-center justify-center rounded-md border border-border bg-surface text-fg-secondary shadow-sm outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+          >
+            <BookOpen className="size-3.5" aria-hidden="true" />
+          </Link>
 
           <ThemeToggle className="hidden md:inline-flex" />
 

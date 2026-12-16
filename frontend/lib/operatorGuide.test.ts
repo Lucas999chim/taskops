@@ -1,0 +1,405 @@
+import { describe, expect, it } from "vitest";
+
+import contract from "@/lib/operatorCatalogContract.json";
+import { OPERATORS, type NodeOperator } from "@/lib/dagDefinition";
+import { supportsPassOutput } from "@/lib/operatorHelp";
+import type { OperatorCatalogEntry } from "@/lib/operatorCatalog";
+import {
+  ADVANCED_SETTINGS_GUIDE,
+  GLOBAL_GUIDE_SECTIONS,
+  GUIDE_CATEGORIES,
+  OPERATOR_GUIDE,
+  PLACEHOLDERS_GUIDE,
+  TRIGGER_RULES_GUIDE,
+  buildPluginGuide,
+  guideForOperator,
+  operatorsByCategory,
+  operatorGuideHref,
+  searchOperatorGuide,
+} from "@/lib/operatorGuide";
+import { TRIGGER_RULES } from "@/lib/triggerRule";
+
+const ALL_OPERATORS: NodeOperator[] = ["start", ...OPERATORS];
+const CATEGORY_IDS = new Set(GUIDE_CATEGORIES.map((category) => category.id));
+
+function entryText(entry: (typeof OPERATOR_GUIDE)[NodeOperator]): string {
+  return JSON.stringify(entry);
+}
+
+describe("operator guide coverage", () => {
+  it("covers all 18 built-in operators plus start with no extra keys", () => {
+    expect(Object.keys(OPERATOR_GUIDE).sort()).toEqual([...ALL_OPERATORS].sort());
+    expect(ALL_OPERATORS).toHaveLength(19);
+  });
+
+  it("gives every operator a complete guide with summary, parameter help, examples and rules", () => {
+    for (const id of ALL_OPERATORS) {
+      const entry = OPERATOR_GUIDE[id];
+      expect(entry.id).toBe(id);
+      expect(entry.label.trim()).not.toBe("");
+      expect(entry.summary.trim().length).toBeGreaterThan(20);
+      expect(CATEGORY_IDS.has(entry.category)).toBe(true);
+      expect(entry.examples.length + entry.rules.length).toBeGreaterThan(0);
+      expect(entry.advancedNotes.length).toBeGreaterThan(0);
+      for (const example of entry.examples) {
+        expect(example.title.trim()).not.toBe("");
+        expect(example.code.trim()).not.toBe("");
+      }
+      for (const rule of entry.rules) {
+        expect(rule.title.trim()).not.toBe("");
+        expect(rule.body.trim()).not.toBe("");
+      }
+      for (const param of entry.params) {
+        expect(param.name.trim()).not.toBe("");
+        expect(param.summary.trim().length).toBeGreaterThan(4);
+      }
+      for (const note of entry.advancedNotes) {
+        expect(note.trim()).not.toBe("");
+      }
+    }
+  });
+
+  it("documents every parameter in the shared backend contract snapshot", () => {
+    for (const operator of contract.operators) {
+      const guide = OPERATOR_GUIDE[operator.id as NodeOperator];
+      expect(guide, operator.id).toBeTruthy();
+      const names = new Set(guide.params.map((param) => param.name));
+      for (const param of operator.params) {
+        expect(names.has(param.name), `${operator.id}.${param.name}`).toBe(true);
+      }
+    }
+  });
+
+  it("documents the extra inspector fields that are not in the scalar contract", () => {
+    const names = (id: NodeOperator) => new Set(OPERATOR_GUIDE[id].params.map((param) => param.name));
+    expect(names("python_sensor").has("poke_interval_seconds")).toBe(true);
+    expect(names("sftp_sensor").has("poke_interval_seconds")).toBe(true);
+    expect(names("sftp_sensor").has("require_stable")).toBe(true);
+    expect(names("sftp_sensor").has("soft_fail")).toBe(true);
+    expect(names("external_task_sensor").has("external_run_id")).toBe(true);
+    expect(names("external_task_sensor").has("allowed_states")).toBe(true);
+    expect(names("external_task_sensor").has("failed_states")).toBe(true);
+    expect(names("http").has("headers")).toBe(true);
+    expect(names("python").has("args")).toBe(true);
+    expect(names("sql_export").has("sheets")).toBe(true);
+    expect(names("timedelta").has("soft_fail")).toBe(true);
+    for (const id of ["bash", "python", "python_branch", "python_sensor"] as const) {
+      const text = entryText(OPERATOR_GUIDE[id]);
+      expect(text, id).toContain("env");
+      expect(text, id).toContain("keep_working_directory");
+    }
+  });
+
+  it("keeps XCom support aligned with the operator helper and the shared guide", () => {
+    for (const id of OPERATORS) {
+      expect(OPERATOR_GUIDE[id].xcom.supported, id).toBe(supportsPassOutput(id));
+    }
+    expect(OPERATOR_GUIDE.start.xcom.supported).toBe(false);
+    expect(OPERATOR_GUIDE.timedelta.xcom.supported).toBe(true);
+    expect(OPERATOR_GUIDE.timedelta.xcom.keys).toEqual([]);
+    expect(OPERATOR_GUIDE["send_email"].xcom.supported).toBe(false);
+    expect(OPERATOR_GUIDE["sql_branch"].xcom.supported).toBe(false);
+  });
+
+  it("groups all operators into the six categories in display order", () => {
+    const counts = Object.fromEntries(
+      GUIDE_CATEGORIES.map((category) => [category.id, operatorsByCategory(category.id).length]),
+    );
+    expect(counts).toEqual({
+      control: 3,
+      script: 3,
+      sql: 4,
+      network: 3,
+      sensors: 5,
+      notification: 1,
+    });
+    expect(operatorsByCategory().map((entry) => entry.id)).toContain("start");
+    expect(operatorsByCategory("sql").map((entry) => entry.id)).toEqual([
+      "sql_execute",
+      "sql_check",
+      "sql_branch",
+      "sql_export",
+    ]);
+  });
+});
+
+describe("operator guide accuracy notes", () => {
+  it("documents the real XCom protocol and limits", () => {
+    const advanced = JSON.stringify(ADVANCED_SETTINGS_GUIDE);
+    expect(advanced).toContain("XCOM ");
+    expect(advanced).toContain("4096");
+    expect(advanced).toContain("32 keys");
+    expect(advanced).toContain("NaN");
+    expect(advanced).toContain("Infinity");
+    expect(advanced).toContain("not a colon");
+    const advancedExamples = ADVANCED_SETTINGS_GUIDE.topics
+      .map((topic) => topic.example?.code ?? "")
+      .join("\n");
+    expect(advancedExamples).toContain('XCOM {"rows": 42, "file": "report.csv"}');
+    expect(advanced).toContain("max_retries");
+    expect(advanced).toContain("0..5");
+    expect(advanced).toContain("OPERATOR_TIMEOUT_MAX_SECONDS");
+    expect(advanced).toContain("86400");
+    expect(advanced).toContain("keep_working_directory");
+    expect(advanced).toContain("sweep");
+  });
+
+  it("documents the real reschedule sensor and timeout semantics", () => {
+    const advanced = JSON.stringify(ADVANCED_SETTINGS_GUIDE);
+    expect(advanced).toContain("first_started_at");
+    expect(advanced).toContain("total wait");
+    expect(advanced).toContain("soft_fail");
+    expect(advanced).toContain("cancelled");
+    expect(advanced).toContain("never restarts it");
+    expect(advanced).toContain("not retried");
+    for (const id of [
+      "timedelta",
+      "sftp_sensor",
+      "sql_sensor",
+      "external_task_sensor",
+      "python_sensor",
+    ] as const) {
+      const text = entryText(OPERATOR_GUIDE[id]);
+      expect(text, id).toContain("timeout_seconds");
+      expect(text, id.toLowerCase()).toContain("soft_fail");
+      expect(text, id).toContain("Test this node");
+    }
+  });
+
+  it("documents external task sensor match modes and offset direction", () => {
+    const text = entryText(OPERATOR_GUIDE.external_task_sensor);
+    expect(text).toContain("aligned_schedule");
+    expect(text).toContain("latest_within_window");
+    expect(text).toContain("exact_run_id");
+    expect(text).toContain("Negative values look into the past");
+    expect(text).toContain("positive values look into the future");
+    expect(text).toContain("tolerance_seconds");
+    expect(text).toContain("allowed_states");
+    expect(text).toContain("failed_states");
+    expect(text).toContain("rescheduled");
+  });
+
+  it("documents SQL options, fetch XCom keys and export hand-off", () => {
+    const execute = entryText(OPERATOR_GUIDE.sql_execute);
+    expect(execute).toContain("allow_multi_statement");
+    expect(execute).toContain("autocommit");
+    expect(execute).toContain("mutually exclusive");
+    expect(execute).toContain("scalar");
+    expect(execute).toContain("first_row");
+
+    const check = entryText(OPERATOR_GUIDE.sql_check);
+    expect(check).toContain("truthy");
+    expect(check).toContain("row_exists");
+
+    const branch = entryText(OPERATOR_GUIDE.sql_branch);
+    expect(branch).toContain("boolean");
+    expect(branch).toContain("node_id");
+    expect(branch).toContain("true and false");
+
+    const exportText = entryText(OPERATOR_GUIDE.sql_export);
+    expect(exportText).toContain("output_path");
+    expect(exportText).toContain("export-<attempt_id>");
+    expect(exportText).toContain("SFTP");
+    expect(exportText).toContain("body_file");
+    expect(exportText).toContain("attachments");
+  });
+
+  it("uses the singular input placeholder syntax and real Wait timezone default", () => {
+    const placeholders = JSON.stringify(PLACEHOLDERS_GUIDE);
+    expect(placeholders).toContain("{{ input.<name> }}");
+    expect(placeholders).toContain("{{ var.<name> }}");
+    expect(placeholders).toContain("{{ xcom.<node_id>.<key> }}");
+    expect(placeholders).toContain("{{ inputs.name }}");
+    expect(placeholders).toContain("xcom missing");
+    expect(placeholders).toContain("direct");
+    const wait = entryText(OPERATOR_GUIDE.timedelta);
+    expect(wait).toContain("Defaults to UTC");
+    expect(wait).not.toContain("default Asia/Macau");
+    expect(wait).toContain("relative_schedule");
+    expect(wait).toContain("target_time");
+  });
+
+  it("covers all trigger rules including branch joins and soft_fail", () => {
+    expect(TRIGGER_RULES_GUIDE.rules.map((row) => row.rule)).toEqual([...TRIGGER_RULES]);
+    const text = JSON.stringify(TRIGGER_RULES_GUIDE);
+    for (const rule of TRIGGER_RULES) expect(text).toContain(rule);
+    expect(text).toContain("soft_fail");
+    expect(text).toContain("branch join");
+    expect(text).toContain("all_done");
+    expect(text).toContain("cleanup");
+    expect(GLOBAL_GUIDE_SECTIONS.map((section) => section.id)).toEqual([
+      "advanced",
+      "placeholders",
+      "trigger-rules",
+    ]);
+  });
+});
+
+describe("operator guide search", () => {
+  it("returns nothing for an empty query", () => {
+    expect(searchOperatorGuide("   ")).toEqual({ query: "", operators: [], sections: [] });
+  });
+
+  it("finds operators and sections by the key ops keywords", () => {
+    const xcom = searchOperatorGuide("XCOM");
+    expect(xcom.operators.map((hit) => hit.id)).toEqual(
+      expect.arrayContaining(["bash", "python", "sql_execute", "sql_export", "http"]),
+    );
+    expect(xcom.sections.map((hit) => hit.section)).toContain("advanced");
+    expect(xcom.sections.map((hit) => hit.section)).toContain("placeholders");
+    for (const hit of xcom.operators) expect(hit.snippet.toLowerCase()).toContain("xcom");
+
+    const softFail = searchOperatorGuide("soft_fail");
+    expect(softFail.operators.map((hit) => hit.id)).toEqual(
+      expect.arrayContaining([
+        "timedelta",
+        "sftp_sensor",
+        "sql_sensor",
+        "external_task_sensor",
+        "python_sensor",
+      ]),
+    );
+    expect(softFail.sections.map((hit) => hit.section)).toContain("trigger-rules");
+
+    const autocommit = searchOperatorGuide("autocommit");
+    expect(autocommit.operators.map((hit) => hit.id)).toEqual(["sql_execute"]);
+    expect(autocommit.operators[0]?.snippet.toLowerCase()).toContain("autocommit");
+
+    const keep = searchOperatorGuide("keep_working_directory");
+    expect(keep.sections.map((hit) => hit.section)).toContain("advanced");
+    expect(keep.operators.map((hit) => hit.id)).toEqual(
+      expect.arrayContaining(["bash", "python", "python_branch", "python_sensor"]),
+    );
+
+    const offset = searchOperatorGuide("offset_seconds");
+    expect(offset.operators.map((hit) => hit.id)).toEqual(
+      expect.arrayContaining(["timedelta", "external_task_sensor"]),
+    );
+  });
+
+  it("searches operator labels, parameter names, and is case-insensitive", () => {
+    expect(searchOperatorGuide("sftp sensor").operators.map((hit) => hit.id)).toContain(
+      "sftp_sensor",
+    );
+    expect(searchOperatorGuide("FILENAME_PREFIX").operators.map((hit) => hit.id)).toEqual([
+      "sql_export",
+    ]);
+    expect(searchOperatorGuide("qzxv unmatched")).toEqual({
+      query: "qzxv unmatched",
+      operators: [],
+      sections: [],
+    });
+  });
+
+  it("matches multiple tokens across an entry and reports snippets without newlines", () => {
+    const results = searchOperatorGuide("sql export output_path");
+    expect(results.operators.map((hit) => hit.id)).toContain("sql_export");
+    for (const hit of results.operators) expect(hit.snippet).not.toContain("\n");
+  });
+
+  it("returns empty results for a query with no match", () => {
+    const results = searchOperatorGuide("zzzz-not-a-keyword");
+    expect(results.operators).toEqual([]);
+    expect(results.sections).toEqual([]);
+  });
+});
+
+describe("custom plugin guide fallback", () => {
+  const plugin: OperatorCatalogEntry = {
+    id: "plugin_echo",
+    label: "Plugin Echo",
+    category: "Custom",
+    description: "Echoes a message and publishes the row count.",
+    icon: "",
+    kind: "standard",
+    builtin: false,
+    params: [
+      {
+        name: "message",
+        label: "Message",
+        type: "text",
+        required: true,
+        default: "",
+        options: [],
+        connectionKind: null,
+        templateable: true,
+        description: "Message to echo.",
+      },
+      {
+        name: "count",
+        label: "Count",
+        type: "number",
+        required: false,
+        default: 1,
+        options: [],
+        connectionKind: null,
+        templateable: false,
+        description: "",
+      },
+      {
+        name: "mode",
+        label: "Mode",
+        type: "select",
+        required: false,
+        default: "safe",
+        options: ["safe", "fast"],
+        connectionKind: null,
+        templateable: false,
+        description: "Execution mode.",
+      },
+    ],
+  };
+
+  it("builds a guide from the plugin manifest description and parameters", () => {
+    const guide = buildPluginGuide(plugin);
+    expect(guide.id).toBe("plugin_echo");
+    expect(guide.label).toBe("Plugin Echo");
+    expect(guide.builtin).toBe(false);
+    expect(guide.summary).toContain("Echoes a message and publishes the row count.");
+    expect(guide.params.map((param) => param.name)).toEqual(["message", "count", "mode"]);
+    expect(guide.params[0].summary).toBe("Message to echo.");
+    expect(guide.params[1].summary).toContain("Count");
+    expect(guide.params[2].summary).toBe("Execution mode.");
+    expect(guide.templateFields).toEqual(["message"]);
+    expect(guide.examples.length).toBeGreaterThan(0);
+    expect(guide.rules.length).toBeGreaterThan(0);
+    expect(guide.advancedNotes.join(" ")).toContain("XCom");
+    expect(guide.xcom.supported).toBe(true);
+    expect(entryTextFromGuide(guide)).toContain("XCOM");
+  });
+
+  it("adds sensor plugin notes for kind sensor", () => {
+    const sensor = buildPluginGuide({ ...plugin, id: "plugin_wait", kind: "sensor" });
+    expect(sensor.kind).toBe("sensor");
+    expect(sensor.summary).toContain("poke(context)");
+    expect(sensor.rules.map((rule) => rule.title).join(" ")).toContain("Plugin manifest");
+    expect(sensor.advancedNotes.join(" ")).toContain("soft_fail");
+    expect(sensor.examples.some((example) => example.code.includes("def poke"))).toBe(true);
+  });
+
+  it("degrades gracefully for a removed plugin instead of throwing", () => {
+    const missing = buildPluginGuide(null);
+    expect(missing.builtin).toBe(false);
+    expect(missing.summary).toContain("not loaded");
+    expect(missing.summary).toContain("removed");
+    expect(missing.params).toEqual([]);
+    expect(missing.rules.length).toBeGreaterThan(0);
+    expect(missing.examples.length).toBeGreaterThan(0);
+    expect(missing.advancedNotes.join(" ")).toContain("Generic");
+    expect(missing.xcom.note).toContain("Share output");
+    expect(guideForOperator("removed_plugin_x", null)?.summary).toContain("not loaded");
+    expect(guideForOperator("plugin_echo", plugin)?.label).toBe("Plugin Echo");
+    expect(guideForOperator("sql_execute", null)?.builtin).toBe(true);
+    expect(guideForOperator(null)).toBeNull();
+  });
+
+  it("builds encoded operator deep links", () => {
+    expect(operatorGuideHref("sql_execute")).toBe("/operator-guide?operator=sql_execute");
+    expect(operatorGuideHref(null)).toBe("/operator-guide");
+    expect(operatorGuideHref("a b")).toBe("/operator-guide?operator=a%20b");
+  });
+});
+
+function entryTextFromGuide(guide: ReturnType<typeof buildPluginGuide>): string {
+  return JSON.stringify(guide);
+}

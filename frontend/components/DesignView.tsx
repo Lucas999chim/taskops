@@ -12,6 +12,10 @@ import { DesignLeaseBanner, useDesignLease } from "@/components/DesignLease";
 import { DesignLeaveGuard } from "@/components/DesignLeaveGuard";
 import { Forbidden } from "@/components/Forbidden";
 import { OperatorConfigForm } from "@/components/OperatorConfigForm";
+import {
+  OperatorGuideDrawer,
+  type OperatorGuideTab,
+} from "@/components/OperatorGuideDrawer";
 import { OperatorCatalogProvider } from "@/components/OperatorCatalogProvider";
 import { CanvasValidationProvider } from "@/components/operators/NodeValidationContext";
 import { TaskAccessDialog } from "@/components/TaskAccessDialog";
@@ -233,6 +237,8 @@ export function DesignView({
   );
   const [ioOpen, setIoOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideTab, setGuideTab] = useState<OperatorGuideTab>("operator");
   const [validationTriggered, setValidationTriggered] = useState(false);
   const [focusField, setFocusField] = useState<{
     nodeId: string;
@@ -1661,6 +1667,10 @@ export function DesignView({
                 })}
               onDescription={updateDescription}
               onDelete={deleteSelected}
+              onOpenGuide={(tab) => {
+                setGuideTab(tab === "advanced" ? "advanced" : "operator");
+                setGuideOpen(true);
+              }}
               onTryRun={
                 versionChoice !== CANVAS_VERSION || selected.data.operator === "start"
                   ? undefined
@@ -1681,6 +1691,15 @@ export function DesignView({
             </Typography.Paragraph>
           )}
         </aside>
+        <OperatorGuideDrawer
+          open={guideOpen}
+          tab={guideTab}
+          onTabChange={setGuideTab}
+          onClose={() => setGuideOpen(false)}
+          operator={selected?.data.operator ?? null}
+          pluginEntry={selected ? selectedEntry : null}
+          catalogStatus={operatorCatalog.status}
+        />
       </div>
       <Drawer
         title="Task inputs and variables"
