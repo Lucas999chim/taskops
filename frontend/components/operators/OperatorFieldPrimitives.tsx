@@ -2,7 +2,7 @@
 
 import { Button, Input, Select } from "@/components/ui/kit";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Zap } from "lucide-react";
+import { CircleHelp, Zap } from "lucide-react";
 import { matchingConnection, type NamedConnection } from "@/lib/connectionCatalog";
 import { connectionEmptyHint, connectionFailedHint } from "@/lib/editorAccess";
 import {
@@ -21,11 +21,13 @@ export type InspectorTab = "config" | "advanced";
 export function InspectorHeader({
   node,
   onTryRun,
+  onOpenGuide,
   trying,
   tryHint,
 }: {
   node: OperatorFlowNode;
   onTryRun?: () => void;
+  onOpenGuide?: () => void;
   trying: boolean;
   tryHint?: string;
 }) {
@@ -40,6 +42,16 @@ export function InspectorHeader({
         </div>
       </div>
       <div className="inspector-header__actions">
+        {onOpenGuide ? (
+          <Button
+            size="small"
+            onClick={onOpenGuide}
+            title="Open the operator guide for this tab"
+            data-testid="inspector-guide-button"
+          >
+            <CircleHelp aria-hidden="true" />? Guide
+          </Button>
+        ) : null}
         {onTryRun ? (
           <Button type="primary" ghost loading={trying} onClick={onTryRun}>
             <Zap aria-hidden="true" />

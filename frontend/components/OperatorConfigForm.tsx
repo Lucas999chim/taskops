@@ -78,6 +78,7 @@ export function OperatorConfigForm({
   onTriggerRule,
   onDelete,
   onTryRun,
+  onOpenGuide,
   trying = false,
   tryHint,
   readOnly = false,
@@ -101,6 +102,8 @@ export function OperatorConfigForm({
   onTriggerRule?: (rule: TriggerRule | undefined) => void;
   onDelete: () => void;
   onTryRun?: () => void;
+  /** Open the operator guide at the current inspector tab. Works in read-only mode. */
+  onOpenGuide?: (tab: InspectorTab) => void;
   trying?: boolean;
   tryHint?: string;
   readOnly?: boolean;
@@ -179,6 +182,7 @@ export function OperatorConfigForm({
       <InspectorHeader
         node={node}
         onTryRun={onTryRun}
+        onOpenGuide={onOpenGuide ? () => onOpenGuide(tab) : undefined}
         trying={trying}
         tryHint={tryHint}
       />

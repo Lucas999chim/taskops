@@ -1,0 +1,392 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const USERNAME = process.env.E2E_USERNAME ?? "admin";
+const PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
+
+async function signIn(page: Page) {
+  await page.goto("/login");
+  await page.getByPlaceholder("Username").fill(USERNAME);
+  await page.locator('input[type="password"]').fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/$/);
+}
+
+function node(
+  id: string,
+  operator: string,
+  config: Record<string, unknown>,
+  position: { x: number; y: number },
+  extra: Record<string, unknown> = {},
+) {
+  return {
+    id,
+    display_name: id,
+    operator,
+    config,
+    pass_output_to_downstream: false,
+    inputs: [],
+    position,
+    ...extra,
+  };
+}
+
+async function createDraftTask(page: Page, name: string, definition: object): Promise<number> {
+  const created = await page.request.post("/api/dags", {
+    data: { name, concurrency: 1 },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const draft = await page.request.put(`/api/dags/${dagId}/draft`, {
+    data: { definition },
+  });
+  expect(draft.status(), await draft.text()).toBe(200);
+  return dagId;
+}
+
+function guideDefinition() {
+  return {
+    nodes: [
+      node("start", "start", {}, { x: 20, y: 20 }),
+      node("n_bash", "bash", { command: "echo hello" }, { x: 190, y: 20 }, {
+        display_name: "Load data",
+        pass_output_to_downstream: true,
+      }),
+      node(
+        "n_sql",
+        "sql_execute",
+        { data_source: "warehouse", sql: "SELECT 1", fetch_mode: "scalar" },
+        { x: 360, y: 20 },
+        { display_name: "SQL step" },
+      ),
+      node(
+        "n_sensor",
+        "sftp_sensor",
+        {
+          host: "edge",
+          remote_path: "/incoming",
+          match_pattern: "*.csv",
+          poke_interval_seconds: 30,
+        },
+        { x: 190, y: 150 },
+        { display_name: "Wait for file" },
+      ),
+      node("n_plugin", "example_echo", {}, { x: 360, y: 150 }, {
+        display_name: "Plugin echo",
+      }),
+      node("n_missing", "removed_plugin_x", { legacy_mode: "strict" }, { x: 190, y: 280 }, {
+        display_name: "Removed plugin",
+      }),
+    ],
+    edges: [
+      { source: "start", target: "n_bash" },
+      { source: "n_bash", target: "n_sql" },
+      { source: "n_sql", target: "n_sensor" },
+    ],
+    variables: [],
+  };
+}
+
+test("inspector guide drawer follows the tab, node selection, plugins, and read-only mode", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await signIn(page);
+
+  const dagId = await createDraftTask(
+    page,
+    `E2E guide drawer ${Date.now()}`,
+    guideDefinition(),
+  );
+  await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(6);
+
+  const drawer = page.getByTestId("operator-guide-drawer");
+  const guideButton = page.getByRole("button", { name: "? Guide", exact: true });
+
+  // Config tab -> This operator.
+  await page.getByTestId("operator-node-n_bash").click();
+  await expect(page.getByRole("tab", { name: "Config" })).toBeVisible();
+  await expect(guideButton).toBeEnabled();
+  await guideButton.click();
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByRole("tab", { name: "This operator" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(drawer.getByRole("heading", { name: "Bash", level: 2 })).toBeVisible();
+  await expect(drawer.getByTestId("guide-param-command")).toContainText("Command");
+  await expect(drawer.getByTestId("guide-example").first()).toContainText("XCOM");
+
+  const copyButton = drawer.getByTestId("guide-copy-button").first();
+  await copyButton.click();
+  await expect(copyButton).toContainText("Copied");
+
+  // Close the overlay, switch the inspector to Advanced, then reopen from there.
+  await drawer.getByRole("button", { name: "Close operator guide" }).click();
+  await expect(drawer).toBeHidden();
+  await page.locator("#design-inspector").getByRole("tab", { name: "Advanced" }).click();
+  await guideButton.click();
+  await expect(drawer.getByRole("tab", { name: "Advanced" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(drawer.getByTestId("guide-operator-advanced-notes")).toContainText("For Bash");
+  await expect(drawer.getByTestId("guide-operator-advanced-notes")).toContainText(
+    "keep_working_directory",
+  );
+  await expect(drawer).toContainText("OPERATOR_TIMEOUT_MAX_SECONDS");
+
+  // Selecting another node while open updates the content and keeps the Advanced tab.
+  await page.getByTestId("operator-node-n_sql").click();
+  await expect(drawer.getByRole("heading", { name: "SQL Execute", level: 2 })).toBeVisible();
+  await expect(drawer.getByRole("tab", { name: "Advanced" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(drawer.getByTestId("guide-operator-advanced-notes")).toContainText("For SQL Execute");
+  await expect(drawer.getByTestId("guide-operator-advanced-notes")).toContainText("first_row");
+
+  // Placeholders & Rules tab also stays put across node switches and updates the note.
+  await drawer.getByRole("tab", { name: "Placeholders & Rules" }).click();
+  await expect(drawer.getByTestId("guide-operator-placeholder-notes")).toContainText(
+    "For SQL Execute",
+  );
+  await expect(drawer).toContainText("Trigger rules comparison");
+  await page.getByTestId("operator-node-n_sensor").click();
+  await expect(drawer.getByRole("heading", { name: "SFTP Sensor", level: 2 })).toBeVisible();
+  await expect(drawer.getByRole("tab", { name: "Placeholders & Rules" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(drawer.getByTestId("guide-operator-placeholder-notes")).toContainText(
+    "For SFTP Sensor",
+  );
+  await expect(drawer.getByTestId("guide-operator-placeholder-notes")).toContainText("match_pattern");
+
+  await drawer.getByRole("tab", { name: "Advanced" }).click();
+  await expect(drawer.getByTestId("guide-operator-advanced-notes")).toContainText("For SFTP Sensor");
+  await expect(drawer.getByTestId("guide-operator-advanced-notes")).toContainText("total wait");
+  await expect(drawer.getByTestId("guide-operator-advanced-notes")).toContainText("matched_path");
+
+  // Open full guide deep-links to the same operator.
+  await drawer.getByRole("link", { name: "Open full guide" }).click();
+  await expect(page).toHaveURL(/\/operator-guide\?operator=sftp_sensor$/);
+  await expect(page.getByTestId("guide-operator-detail")).toContainText("SFTP Sensor");
+  await expect(page.getByTestId("guide-operator-detail")).toContainText("matched_path");
+
+  // Custom plugin shows manifest description and its own parameters without errors.
+  await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(6);
+  await page.getByTestId("operator-node-n_plugin").click();
+  await guideButton.click();
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByRole("heading", { name: "Example Echo", level: 2 })).toBeVisible();
+  await expect(drawer).toContainText("Custom plugin");
+  await expect(drawer).toContainText("Echoes its parameters into XCom. Safe, side-effect free.");
+  await expect(drawer.getByTestId("guide-param-message")).toContainText("A short one-line value.");
+  await expect(drawer.getByTestId("guide-param-message")).toContainText("required");
+  await expect(drawer.getByTestId("guide-param-message")).toContainText("string");
+  await expect(drawer.getByTestId("guide-param-count")).toContainText("Count");
+  await expect(drawer.getByTestId("guide-param-count")).toContainText("number");
+  await expect(drawer.getByTestId("guide-param-mode")).toContainText("fast, safe");
+  await expect(drawer.getByTestId("guide-param-source")).toContainText("data_source");
+  await drawer.getByRole("tab", { name: "Advanced" }).click();
+  await expect(drawer.getByTestId("guide-operator-advanced-notes")).toContainText("For Example Echo");
+  await expect(drawer).toContainText("Share output (XCom)");
+
+  // Removed plugin degrades to a friendly fallback; the open drawer updates in place.
+  await page.getByTestId("operator-node-n_missing").click();
+  await expect(drawer.getByRole("heading", { name: "Plugin unavailable", level: 2 })).toBeVisible();
+  await expect(drawer.getByRole("tab", { name: "Advanced" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(drawer.getByTestId("guide-operator-advanced-notes")).toContainText(
+    "For Plugin unavailable",
+  );
+  await drawer.getByRole("tab", { name: "This operator" }).click();
+  await expect(drawer.getByTestId("guide-plugin-fallback")).toContainText("not loaded");
+  await expect(drawer.getByTestId("guide-plugin-fallback")).toContainText("removed_plugin_x");
+  await drawer.getByRole("tab", { name: "Placeholders & Rules" }).click();
+  await expect(drawer).toContainText("Placeholder syntax");
+  await expect(drawer).toContainText("Trigger rules comparison");
+
+  // Published version view is read-only: fields are inert but ? Guide and Copy still work.
+  const publishedDefinition = {
+    nodes: [
+      node("start", "start", {}, { x: 20, y: 20 }),
+      node("n_bash", "bash", { command: "echo published" }, { x: 180, y: 20 }),
+    ],
+    edges: [{ source: "start", target: "n_bash" }],
+    variables: [],
+  };
+  const readOnlyDagId = await createDraftTask(
+    page,
+    `E2E guide readonly ${Date.now()}`,
+    publishedDefinition,
+  );
+  const published = await page.request.post(`/api/dags/${readOnlyDagId}/versions`, {
+    data: { definition: publishedDefinition },
+  });
+  expect(published.status(), await published.text()).toBe(201);
+
+  await page.goto(`/tasks/${readOnlyDagId}/design`);
+  await page.getByLabel("Version").click();
+  await page.getByRole("option", { name: /v1/ }).click();
+  await expect(page.getByText(/v1 is read-only/)).toBeVisible();
+  await page.getByTestId("operator-node-n_bash").click();
+  await expect(page.locator("#design-inspector [inert]").first()).toBeAttached();
+  await expect(page.getByRole("button", { name: "Save draft" })).toHaveCount(0);
+  await expect(guideButton).toBeEnabled();
+  await guideButton.click();
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByRole("tab", { name: "This operator" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const readOnlyCopy = drawer.getByTestId("guide-copy-button").first();
+  await readOnlyCopy.click();
+  await expect(readOnlyCopy).toContainText("Copied");
+});
+
+test("operator guide page supports search, category navigation, deep links, copy, theme, and mobile", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await signIn(page);
+
+  // Command palette shortcut.
+  await page.keyboard.press("Control+k");
+  const palette = page.getByRole("dialog");
+  await expect(palette).toBeVisible();
+  await palette.getByRole("option", { name: /Operator Guide/ }).click();
+  await expect(page).toHaveURL(/\/operator-guide$/);
+  await expect(page.getByRole("heading", { name: "Operator Guide", level: 1 })).toBeVisible();
+
+  // Top-bar BookOpen entry is available from every signed-in page.
+  await page.goto("/");
+  const topGuideLink = page.getByRole("link", { name: "Operator Guide", exact: true });
+  await expect(topGuideLink).toBeVisible();
+  await topGuideLink.click();
+  await expect(page).toHaveURL(/\/operator-guide$/);
+
+  const search = page.getByLabel("Search operator guide");
+  const results = page.getByTestId("guide-search-results");
+
+  await search.fill("XCOM");
+  await expect(results).toBeVisible();
+  await expect(page.getByTestId("guide-search-section-advanced")).toBeVisible();
+  await expect(page.getByTestId("guide-search-operator-sql_execute")).toBeVisible();
+  await expect(page.getByTestId("guide-search-operator-bash")).toBeVisible();
+  await expect(page.getByTestId("guide-search-operator-bash")).toContainText(/xcom/i);
+
+  await search.fill("soft_fail");
+  for (const id of [
+    "timedelta",
+    "sftp_sensor",
+    "sql_sensor",
+    "external_task_sensor",
+    "python_sensor",
+  ]) {
+    await expect(page.getByTestId(`guide-search-operator-${id}`)).toBeVisible();
+  }
+  await expect(page.getByTestId("guide-search-section-trigger-rules")).toBeVisible();
+
+  await search.fill("autocommit");
+  await expect(page.getByTestId("guide-search-operator-sql_execute")).toBeVisible();
+  await page.getByTestId("guide-search-operator-sql_execute").click();
+  await expect(page).toHaveURL(/\/operator-guide\?operator=sql_execute$/);
+  const detail = page.getByTestId("guide-operator-detail");
+  await expect(detail.getByRole("heading", { name: "SQL Execute", level: 2 })).toBeVisible();
+  await expect(detail).toContainText("autocommit");
+  await expect(detail).toContainText("allow_multi_statement");
+  await expect(detail).toContainText("mutually exclusive");
+  await expect(search).toHaveValue("");
+
+  await search.fill("keep_working_directory");
+  await expect(page.getByTestId("guide-search-section-advanced")).toBeVisible();
+  await expect(page.getByTestId("guide-search-operator-bash")).toBeVisible();
+  await expect(page.getByTestId("guide-search-operator-python")).toBeVisible();
+  await page.getByTestId("guide-search-section-advanced").click();
+  await expect(page).toHaveURL(/\/operator-guide#advanced$/);
+  const advancedSection = page.getByTestId("guide-section-advanced");
+  await expect(advancedSection).toBeVisible();
+  await expect(advancedSection).toContainText("OPERATOR_TIMEOUT_MAX_SECONDS");
+  await expect(advancedSection).toContainText("max_retries");
+  await expect(advancedSection).toContainText("XCOM");
+
+  // Deep links to operators and global sections.
+  await page.goto("/operator-guide?operator=sql_execute");
+  await expect(page.getByTestId("guide-operator-detail")).toContainText("SQL Execute");
+  const pageCopy = page.getByTestId("guide-operator-detail").getByTestId("guide-copy-button").first();
+  await pageCopy.click();
+  await expect(pageCopy).toContainText("Copied");
+
+  await page.goto("/operator-guide#trigger-rules");
+  const triggerSection = page.getByTestId("guide-section-trigger-rules");
+  await expect(triggerSection).toBeVisible();
+  await expect(triggerSection).toContainText("none_failed_min_one_success");
+  await expect(triggerSection).toContainText("all_done");
+  await expect(triggerSection).toContainText("soft_fail");
+  await expect(page.locator("#placeholders")).toBeAttached();
+
+  // Category sidebar navigation.
+  await page.goto("/operator-guide");
+  const directory = page.locator("#operator-guide-directory");
+  await directory.getByRole("button", { name: /^SQL Execute/ }).click();
+  await expect(page.getByTestId("guide-operator-detail")).toContainText("SQL Execute");
+  await expect(page).toHaveURL(/\/operator-guide\?operator=sql_execute$/);
+
+  // Dark and light themes keep the guide readable.
+  await page.goto("/operator-guide?operator=sql_execute");
+  await page.getByRole("button", { name: "Dark theme", exact: true }).click();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  const codeBlock = page.getByTestId("guide-operator-detail").locator("pre").first();
+  await expect(codeBlock).toBeVisible();
+  await expect(codeBlock).toHaveClass(/bg-zinc-950/);
+  await page.getByRole("button", { name: "Light theme", exact: true }).click();
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+  await expect(codeBlock).toBeVisible();
+
+  // Removed plugin deep link degrades cleanly.
+  await page.goto("/operator-guide?operator=removed_plugin_x");
+  await expect(page.getByTestId("guide-plugin-fallback")).toContainText("not loaded");
+  await expect(page.getByTestId("guide-operator-detail")).toContainText("Plugin unavailable");
+  await expect(page.getByTestId("guide-section-advanced")).toBeVisible();
+
+  // Mobile: categories collapse, open on demand, and the page never scrolls sideways.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/operator-guide");
+  await expect(page.getByRole("heading", { name: "Operator Guide", level: 1 })).toBeVisible();
+  const browse = page.getByRole("button", { name: "Browse categories" });
+  await expect(browse).toBeVisible();
+  await expect(directory).toBeHidden();
+  await browse.click();
+  await expect(directory).toBeVisible();
+  await directory.getByRole("button", { name: /^SQL Export/ }).click();
+  await expect(page.getByTestId("guide-operator-detail")).toContainText("SQL Export");
+  const overflowAfterSelection = await page.evaluate(() => ({
+    documentWidth: document.documentElement.scrollWidth,
+    bodyWidth: document.body.scrollWidth,
+    viewportWidth: window.innerWidth,
+  }));
+  expect(overflowAfterSelection.documentWidth).toBeLessThanOrEqual(
+    overflowAfterSelection.viewportWidth + 1,
+  );
+  expect(overflowAfterSelection.bodyWidth).toBeLessThanOrEqual(
+    overflowAfterSelection.viewportWidth + 1,
+  );
+  const overflow = await page.evaluate(() => ({
+    documentWidth: document.documentElement.scrollWidth,
+    bodyWidth: document.body.scrollWidth,
+    viewportWidth: window.innerWidth,
+  }));
+  expect(overflow.documentWidth).toBeLessThanOrEqual(overflow.viewportWidth + 1);
+  expect(overflow.bodyWidth).toBeLessThanOrEqual(overflow.viewportWidth + 1);
+
+  expect(errors).toEqual([]);
+});
