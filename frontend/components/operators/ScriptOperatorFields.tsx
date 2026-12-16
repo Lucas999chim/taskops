@@ -225,8 +225,9 @@ export function BranchFields({
           />
           {selectedId && !selectedUpstream ? (
             <span className="inspector-callout" data-testid="branch-not-upstream-hint">
-              Connect this node upstream of the branch so its output is ready before the
-              condition runs.
+              {readOnly
+                ? "This node is not connected upstream of the branch. Switch back to Draft and connect it upstream so its output is ready before the condition runs."
+                : "Connect this node upstream of the branch so its output is ready before the condition runs."}
             </span>
           ) : null}
           {selectedId &&
@@ -234,9 +235,9 @@ export function BranchFields({
           selectedNode.data.operator !== "start" &&
           selectedNode.data.passOutput !== true ? (
             <span className="inspector-callout" data-testid="branch-no-xcom-hint">
-              {
-                "This node does not share output yet. Turn on 'Share output (XCom)' on that node so this branch can read its value."
-              }
+              {readOnly
+                ? "This node does not share output yet. Switch back to Draft and turn on 'Share output (XCom)' on that node so this branch can read its value."
+                : "This node does not share output yet. Turn on 'Share output (XCom)' on that node so this branch can read its value."}
             </span>
           ) : null}
         </Field>

@@ -46,11 +46,16 @@ function renderPalette(options: {
   });
   mounted.push({ root, container });
   const palette = container.querySelector(".operator-palette");
-  const toggle = container.querySelector(".operator-palette__toggle");
-  if (!(palette instanceof HTMLElement) || !(toggle instanceof HTMLButtonElement)) {
+  const collapse = container.querySelector(".operator-palette__toggle--collapse");
+  const expand = container.querySelector(".operator-palette__toggle--expand");
+  if (
+    !(palette instanceof HTMLElement) ||
+    !(collapse instanceof HTMLButtonElement) ||
+    !(expand instanceof HTMLButtonElement)
+  ) {
     throw new Error("Operator palette did not render");
   }
-  return { container, palette, toggle };
+  return { container, palette, collapse, expand };
 }
 
 afterEach(() => {
@@ -75,40 +80,50 @@ describe("OperatorPalette", () => {
     expect(html).toContain('class="operator-palette"');
     expect(html).not.toContain("is-collapsed");
     expect(html).not.toContain("is-expanded");
+    expect(html).toContain("operator-palette__toggle--collapse");
+    expect(html).toContain("operator-palette__toggle--expand");
+    expect(html).toContain('aria-label="Collapse operator palette"');
+    expect(html).toContain('aria-label="Expand operator palette"');
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain('aria-expanded="false"');
     expect(html).toContain("operator-palette__toggle-icon--expand");
     expect(html).toContain("operator-palette__toggle-icon--collapse");
   });
 
   it("resolves the CSS phone default to collapsed and honours reader toggles", () => {
     mockMediaMatches(true);
-    const { palette, toggle } = renderPalette();
+    const { palette, collapse, expand } = renderPalette();
 
     expect(palette.className).toBe("operator-palette is-collapsed");
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(collapse.getAttribute("aria-label")).toBe("Collapse operator palette");
+    expect(collapse.getAttribute("aria-expanded")).toBe("true");
+    expect(expand.getAttribute("aria-label")).toBe("Expand operator palette");
+    expect(expand.getAttribute("aria-expanded")).toBe("false");
 
-    act(() => toggle.click());
+    act(() => expand.click());
     expect(palette.className).toBe("operator-palette is-expanded");
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(collapse);
 
-    act(() => toggle.click());
+    act(() => collapse.click());
     expect(palette.className).toBe("operator-palette is-collapsed");
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(expand);
   });
 
   it("starts expanded on desktop and keeps explicit collapse and expansion", () => {
     mockMediaMatches(false);
-    const { palette, toggle } = renderPalette();
+    const { palette, collapse, expand } = renderPalette();
 
     expect(palette.className).toBe("operator-palette");
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(collapse.getAttribute("aria-expanded")).toBe("true");
+    expect(expand.getAttribute("aria-expanded")).toBe("false");
 
-    act(() => toggle.click());
+    act(() => collapse.click());
     expect(palette.className).toBe("operator-palette is-collapsed");
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(expand);
 
-    act(() => toggle.click());
+    act(() => expand.click());
     expect(palette.className).toBe("operator-palette is-expanded");
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(collapse);
   });
 });
 

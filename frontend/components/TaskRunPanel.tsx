@@ -45,6 +45,7 @@ export function TaskRunPanel({
   const [fields, setFields] = useState<InputField[]>([]);
   const [schemaLoading, setSchemaLoading] = useState(true);
   const [schemaError, setSchemaError] = useState<string | null>(null);
+  const [unpublished, setUnpublished] = useState(false);
   const [values, setValues] = useState<InputFormValues>({});
   const [errors, setErrors] = useState<InputFieldErrors>({});
   const [submitting, setSubmitting] = useState(false);
@@ -67,6 +68,7 @@ export function TaskRunPanel({
       }
       setSchemaLoading(true);
       setSchemaError(null);
+      setUnpublished(false);
       setFields([]);
       setValues({});
       setErrors({});
@@ -85,9 +87,9 @@ export function TaskRunPanel({
           (row) => row && typeof row.id === "number" && typeof row.version === "number",
         );
         const chosen = options.find((row) => row.archived !== true) ?? null;
-        if (chosen === null) {
+        if (chosen === null || !published) {
           setSchemaLoading(false);
-          setSchemaError("No published version. Publish one in Design first.");
+          setUnpublished(true);
           return;
         }
         setVersionId(chosen.id);
@@ -103,7 +105,7 @@ export function TaskRunPanel({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [taskId]);
+  }, [taskId, reloadToken, published]);
 
   useEffect(() => {
     if (versionId === null) return;
@@ -285,16 +287,13 @@ export function TaskRunPanel({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-foreground">Run</h2>
-            <p className="mt-0.5 text-xs text-fg-muted">
-              {versionNumber === null
-                ? "No published version yet."
-                : `Latest published version v${versionNumber}.`}
-            </p>
+            {versionNumber !== null ? (
+              <p className="mt-0.5 text-xs text-fg-muted">
+                Latest published version v{versionNumber}.
+              </p>
+            ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {!published ? (
-              <span className="text-xs text-fg-muted">Publish a version in Design to run.</span>
-            ) : null}
             {canCancel && viewRunId !== null && active ? (
               <Button danger loading={cancelling} onClick={() => void cancelRun()}>
                 <Ban className="size-4" aria-hidden="true" />
@@ -330,12 +329,22 @@ export function TaskRunPanel({
           />
         ) : null}
 
+        {unpublished && !schemaError ? (
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginTop: 12 }}
+            title="No published version yet"
+            description="Publish a version in Design before running this task."
+          />
+        ) : null}
+
         {schemaLoading ? (
           <p className="mt-3 inline-flex items-center gap-2 text-xs text-fg-muted">
             <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
             Loading inputs
           </p>
-        ) : fields.length === 0 && !schemaError ? (
+        ) : fields.length === 0 && !schemaError && !unpublished ? (
           <p className="mt-3 inline-flex items-center gap-1.5 text-xs text-fg-muted">
             <Sparkles className="size-3.5" aria-hidden="true" />
             No inputs. This task runs with its published defaults.

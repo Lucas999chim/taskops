@@ -164,6 +164,126 @@ test("chooseSelect waits for a delayed value-only option", async ({ page }) => {
   await expect(page.locator("#result")).toHaveText("async-42");
 });
 
+test("chooseSelect by value waits through staged colliding options", async ({ page }) => {
+  await page.goto("/login");
+  await page.setContent(`
+    <button id="trigger" type="button">Open</button>
+    <div id="menu" role="listbox"></div>
+    <p id="result"></p>
+    <script>
+      document.getElementById('trigger').addEventListener('click', () => {
+        if (document.querySelector('[role="option"]')) return;
+        const add = (value, label) => {
+          const option = document.createElement('button');
+          option.type = 'button';
+          option.setAttribute('role', 'option');
+          option.dataset.value = value;
+          option.textContent = label;
+          option.addEventListener('click', () => {
+            document.getElementById('result').textContent = option.dataset.value;
+          });
+          document.getElementById('menu').appendChild(option);
+        };
+        window.setTimeout(() => add('other', 'target'), 40);
+        window.setTimeout(() => add('target', 'Value match'), 650);
+      });
+    </script>
+  `);
+
+  await chooseSelect(page.locator("#trigger"), "target", { by: "value" });
+  await expect(page.locator("#result")).toHaveText("target");
+});
+
+test("chooseSelect auto waits for a staged colliding value option", async ({ page }) => {
+  await page.goto("/login");
+  await page.setContent(`
+    <button id="trigger" type="button">Open</button>
+    <div id="menu" role="listbox"></div>
+    <p id="result"></p>
+    <script>
+      document.getElementById('trigger').addEventListener('click', () => {
+        if (document.querySelector('[role="option"]')) return;
+        const add = (value, label) => {
+          const option = document.createElement('button');
+          option.type = 'button';
+          option.setAttribute('role', 'option');
+          option.dataset.value = value;
+          option.textContent = label;
+          option.addEventListener('click', () => {
+            document.getElementById('result').textContent = option.dataset.value;
+          });
+          document.getElementById('menu').appendChild(option);
+        };
+        window.setTimeout(() => add('other', 'target'), 40);
+        window.setTimeout(() => add('target', 'Value match'), 180);
+      });
+    </script>
+  `);
+
+  await chooseSelect(page.locator("#trigger"), "target");
+  await expect(page.locator("#result")).toHaveText("target");
+});
+
+test("chooseSelect auto extends the grace window while a staged menu is busy", async ({
+  page,
+}) => {
+  await page.goto("/login");
+  await page.setContent(`
+    <button id="trigger" type="button">Open</button>
+    <div id="menu" role="listbox" aria-busy="true"></div>
+    <p id="result"></p>
+    <script>
+      document.getElementById('trigger').addEventListener('click', () => {
+        if (document.querySelector('[role="option"]')) return;
+        const menu = document.getElementById('menu');
+        const add = (value, label) => {
+          const option = document.createElement('button');
+          option.type = 'button';
+          option.setAttribute('role', 'option');
+          option.dataset.value = value;
+          option.textContent = label;
+          option.addEventListener('click', () => {
+            document.getElementById('result').textContent = option.dataset.value;
+          });
+          menu.appendChild(option);
+        };
+        window.setTimeout(() => add('other', 'target'), 40);
+        window.setTimeout(() => {
+          add('target', 'Value match');
+          menu.setAttribute('aria-busy', 'false');
+        }, 650);
+      });
+    </script>
+  `);
+
+  await chooseSelect(page.locator("#trigger"), "target");
+  await expect(page.locator("#result")).toHaveText("target");
+});
+
+test("chooseSelect by label clicks the exact visible label even when a value collides", async ({
+  page,
+}) => {
+  await page.goto("/login");
+  await page.setContent(`
+    <button id="trigger" type="button">Open</button>
+    <div role="listbox">
+      <button role="option" data-value="other" type="button">target</button>
+      <button role="option" data-value="target" type="button">Value match</button>
+    </div>
+    <p id="result"></p>
+    <script>
+      for (const option of document.querySelectorAll('[role="option"]')) {
+        option.addEventListener('click', () => {
+          document.getElementById('result').textContent = option.dataset.value;
+        });
+      }
+    </script>
+  `);
+
+  await chooseSelect(page.locator("#trigger"), "target", { by: "label" });
+  await expect(page.locator("#result")).toHaveText("other");
+});
+
 test("all selects are custom popovers with no fake Select option", async ({ page }) => {
   test.setTimeout(90_000);
   await signIn(page);
