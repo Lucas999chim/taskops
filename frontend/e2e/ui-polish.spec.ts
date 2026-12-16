@@ -53,7 +53,7 @@ async function seedTask(page: Page) {
   return { dagId, suffix };
 }
 
-test("history names the trigger and Exit editing returns to Run", async ({ page }) => {
+test("history names the trigger and the Run tab leaves Design through the guard", async ({ page }) => {
   test.setTimeout(120_000);
   await signIn(page);
   const { dagId } = await seedTask(page);
@@ -69,17 +69,19 @@ test("history names the trigger and Exit editing returns to Run", async ({ page 
   await expect(page.getByRole("button", { name: "Bash", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Bash", exact: true }).click();
   await expect(page.getByText("Unsaved").first()).toBeVisible();
-  await page.getByRole("button", { name: "Exit editing" }).click();
+  await expect(page.getByRole("button", { name: "Exit editing" })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Run" }).click();
   await expect(page.getByText("Leave this page?")).toBeVisible();
   await page.getByRole("button", { name: "Discard & leave", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
   await expect(page).toHaveURL(new RegExp(`/tasks/${dagId}\\?tab=run$`));
   await expect(page.getByRole("button", { name: "Run task" })).toBeVisible();
 
-  // A clean exit also lands on Run, not on a hidden Design canvas.
+  // A clean tab switch also lands on Run, with no Exit editing button on the canvas.
   await page.getByRole("tab", { name: "Design" }).click();
-  await expect(page.getByRole("button", { name: "Exit editing" })).toBeVisible({ timeout: 20_000 });
-  await page.getByRole("button", { name: "Exit editing" }).click();
+  await expect(page.getByText("You are editing")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Exit editing" })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Run" }).click();
   await expect(page.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
   await expect(page).toHaveURL(new RegExp(`/tasks/${dagId}\\?tab=run$`));
 });

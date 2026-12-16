@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Button } from "@/components/ui/kit";
+import { Alert } from "@/components/ui/kit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import {
@@ -146,7 +146,7 @@ export function useDesignLease({
   return { phase, editable: leaseEditable(phase), fetch: leaseFetch };
 }
 
-export function DesignLeaseBanner({ lease, onExit }: { lease: DesignLease; onExit: () => void }) {
+export function DesignLeaseBanner({ lease }: { lease: DesignLease }) {
   const banner = leaseBanner(lease.phase);
   if (!banner) return null;
   return (
@@ -155,13 +155,6 @@ export function DesignLeaseBanner({ lease, onExit }: { lease: DesignLease; onExi
       showIcon
       style={{ marginBottom: 12 }}
       title={banner.text}
-      action={
-        banner.tone === "self" ? (
-          <Button size="small" onClick={onExit}>
-            Exit editing
-          </Button>
-        ) : undefined
-      }
     />
   );
 }

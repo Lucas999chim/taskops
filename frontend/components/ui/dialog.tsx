@@ -11,6 +11,17 @@ const DialogTrigger = DialogPrimitive.Trigger;
 const DialogPortal = DialogPrimitive.Portal;
 const DialogClose = DialogPrimitive.Close;
 
+/**
+ * Shared adaptive dialog rules. `kit.Modal` consumes the same constants so the
+ * two modal systems stay visually and behaviourally identical.
+ */
+export const dialogSurfaceClass =
+  "fixed inset-x-0 top-1/2 z-50 mx-auto flex max-h-[90vh] w-fit min-w-[min(24rem,calc(100vw-2rem))] max-w-[min(42rem,calc(100vw-2rem))] -translate-y-1/2 flex-col gap-4 overflow-hidden rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-xl outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95";
+export const dialogHeaderClass = "flex shrink-0 flex-col gap-1 text-left";
+export const dialogBodyClass = "min-h-0 min-w-0 flex-1 overflow-y-auto";
+export const dialogFooterClass = "flex shrink-0 flex-wrap items-center justify-end gap-2";
+export const dialogTitleClass = "break-words pr-8 text-base font-semibold tracking-tight";
+
 function DialogOverlay({
   className,
   ...props
@@ -38,10 +49,7 @@ function DialogContent({
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"
-        className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-xl outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
-          className,
-        )}
+        className={cn(dialogSurfaceClass, className)}
         {...props}
       >
         {children}
@@ -62,7 +70,17 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex flex-col gap-1 text-left", className)}
+      className={cn(dialogHeaderClass, className)}
+      {...props}
+    />
+  );
+}
+
+function DialogBody({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="dialog-body"
+      className={cn(dialogBodyClass, className)}
       {...props}
     />
   );
@@ -72,7 +90,7 @@ function DialogFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-footer"
-      className={cn("flex flex-col-reverse gap-2 sm:flex-row sm:justify-end", className)}
+      className={cn(dialogFooterClass, className)}
       {...props}
     />
   );
@@ -82,7 +100,7 @@ function DialogTitle({ className, ...props }: React.ComponentProps<typeof Dialog
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn("text-base font-semibold tracking-tight", className)}
+      className={cn(dialogTitleClass, className)}
       {...props}
     />
   );
@@ -103,6 +121,7 @@ function DialogDescription({
 
 export {
   Dialog,
+  DialogBody,
   DialogClose,
   DialogContent,
   DialogDescription,

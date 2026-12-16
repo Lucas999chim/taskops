@@ -179,7 +179,7 @@ function CommandPalette({
     >
       <DialogContent
         showClose={false}
-        className="top-[14%] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-lg"
+        className="top-[14%] w-full translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-lg"
       >
         <DialogTitle className="sr-only">Command palette</DialogTitle>
         <DialogDescription className="sr-only">

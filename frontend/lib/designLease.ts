@@ -64,7 +64,10 @@ export function leaseBanner(phase: LeasePhase): { tone: "self" | "other"; text: 
     case "editing":
       return { tone: "self", text: "You are editing" };
     case "watching":
-      return { tone: "other", text: `${phase.holder} is editing` };
+      return {
+        tone: "other",
+        text: `${phase.holder} is editing — canvas is read-only until they leave.`,
+      };
     case "loading":
     case "claiming":
     case "syncing":

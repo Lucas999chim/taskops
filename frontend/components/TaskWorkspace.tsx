@@ -47,6 +47,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -1300,7 +1301,6 @@ export function TaskWorkspace({
                     void load();
                     setDetailToken((value) => value + 1);
                   }}
-                  onExitDesign={() => applyTab("run")}
                 />
               </div>
             ) : null}
@@ -1351,23 +1351,25 @@ export function TaskWorkspace({
             </DialogDescription>
           </DialogHeader>
           <form
-            className="space-y-4"
+            className="flex min-h-0 flex-1 flex-col gap-4"
             onSubmit={(event) => {
               event.preventDefault();
               void submitFolder();
             }}
           >
-            <div className="space-y-1.5">
-              <Label htmlFor="folder-name">Folder name</Label>
-              <Input
-                id="folder-name"
-                autoFocus
-                maxLength={255}
-                placeholder="Folder name"
-                value={folderName}
-                onChange={(event) => setFolderName(event.target.value)}
-              />
-            </div>
+            <DialogBody>
+              <div className="space-y-1.5">
+                <Label htmlFor="folder-name">Folder name</Label>
+                <Input
+                  id="folder-name"
+                  autoFocus
+                  maxLength={255}
+                  placeholder="Folder name"
+                  value={folderName}
+                  onChange={(event) => setFolderName(event.target.value)}
+                />
+              </div>
+            </DialogBody>
             <DialogFooter>
               <Button
                 type="button"
@@ -1403,9 +1405,11 @@ export function TaskWorkspace({
               out first.
             </DialogDescription>
           </DialogHeader>
-          <p className="rounded-lg border border-border bg-surface-2/60 px-3 py-2 font-mono text-xs">
-            {folderToDelete?.name}
-          </p>
+          <DialogBody>
+            <p className="rounded-lg border border-border bg-surface-2/60 px-3 py-2 font-mono text-xs">
+              {folderToDelete?.name}
+            </p>
+          </DialogBody>
           <DialogFooter>
             <Button
               type="button"
@@ -1436,12 +1440,13 @@ export function TaskWorkspace({
             </DialogDescription>
           </DialogHeader>
           <form
-            className="space-y-4"
+            className="flex min-h-0 flex-1 flex-col gap-4"
             onSubmit={(event) => {
               event.preventDefault();
               void createTask();
             }}
           >
+            <DialogBody className="flex flex-col gap-4">
             <div className="space-y-1.5">
               <Label htmlFor="new-task-name">Name</Label>
               <Input
@@ -1504,6 +1509,7 @@ export function TaskWorkspace({
               />
               <p className="text-xs text-fg-muted">Maximum simultaneous formal runs</p>
             </div>
+            </DialogBody>
             <DialogFooter className="pt-2">
               <Button
                 type="button"

@@ -50,6 +50,13 @@ import {
   type TextareaHTMLAttributes,
 } from "react";
 
+import {
+  dialogBodyClass,
+  dialogFooterClass,
+  dialogHeaderClass,
+  dialogSurfaceClass,
+  dialogTitleClass,
+} from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 
 /* ------------------------------------------------------------------ */
@@ -1356,11 +1363,12 @@ export function Modal({
   confirmLoading = false,
   okButtonProps,
   cancelButtonProps,
-  width = 520,
+  width,
   destroyOnHidden = false,
   closable = true,
   keyboard = true,
   mask,
+  className,
 }: ModalProps) {
   if (!open && destroyOnHidden) return null;
   const maskClosable = typeof mask === "object" ? mask.closable !== false : mask !== false;
@@ -1375,8 +1383,12 @@ export function Modal({
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[1px] data-[state=closed]:animate-out data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
         <DialogPrimitive.Content
           aria-describedby={undefined}
-          className="fixed top-1/2 left-1/2 z-50 flex max-h-[90vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-hidden rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-xl outline-none data-[state=closed]:animate-out data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0"
-          style={{ maxWidth: width }}
+          className={cn(dialogSurfaceClass, className)}
+          style={
+            width === undefined
+              ? undefined
+              : { maxWidth: `min(${width}px, calc(100vw - 2rem))` }
+          }
           onEscapeKeyDown={(event) => {
             if (!keyboard) event.preventDefault();
           }}
@@ -1384,20 +1396,26 @@ export function Modal({
             if (!maskClosable) event.preventDefault();
           }}
         >
-          <div className="flex items-start justify-between gap-4">
-            {title ? <DialogPrimitive.Title className="text-base font-semibold">{title}</DialogPrimitive.Title> : <span />}
+          <div className={dialogHeaderClass}>
+            {title ? (
+              <DialogPrimitive.Title className={dialogTitleClass}>{title}</DialogPrimitive.Title>
+            ) : (
+              <span />
+            )}
             {closable ? (
               <DialogPrimitive.Close
                 aria-label="Close"
-                className="rounded p-1 text-fg-muted hover:bg-surface-2 hover:text-foreground"
+                className="absolute top-3 right-3 rounded-md p-1 text-fg-muted opacity-70 transition-opacity hover:bg-surface-2 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
               >
                 <X className="size-4" />
               </DialogPrimitive.Close>
             ) : null}
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
-          {footer === null ? null : footer ?? (
-            <div className="flex justify-end gap-2">
+          <div className={dialogBodyClass}>{children}</div>
+          {footer === null ? null : footer !== undefined ? (
+            <div className={dialogFooterClass}>{footer}</div>
+          ) : (
+            <div className={dialogFooterClass}>
               <Button onClick={onCancel} disabled={cancelButtonProps?.disabled || confirmLoading}>
                 {cancelText}
               </Button>
@@ -1584,11 +1602,11 @@ export function Popconfirm({
         <DropdownMenuPrimitive.Content
           side="top"
           sideOffset={6}
-          className="z-[70] w-72 rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-xl"
+          className="z-[70] min-w-[16rem] max-w-[min(24rem,calc(100vw-2rem))] rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-xl"
         >
-          <div className="text-sm font-medium">{title}</div>
-          {description ? <div className="mt-1 text-xs text-fg-muted">{description}</div> : null}
-          <div className="mt-3 flex justify-end gap-2">
+          <div className="break-words text-sm font-medium">{title}</div>
+          {description ? <div className="mt-1 break-words text-xs text-fg-muted">{description}</div> : null}
+          <div className="mt-3 flex flex-wrap justify-end gap-2">
             <DropdownMenuPrimitive.Item
               className="inline-flex h-8 items-center rounded-md border border-border px-3 text-xs text-foreground outline-none hover:bg-surface-2"
               onSelect={() => setOpen(false)}

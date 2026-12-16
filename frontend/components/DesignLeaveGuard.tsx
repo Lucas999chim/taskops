@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Modal, Space } from "@/components/ui/kit";
+import { Button, Modal } from "@/components/ui/kit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLeaveGuard } from "@/components/LeaveGuard";
 import { leavesDesignPath } from "@/lib/designLeave";
@@ -187,7 +187,7 @@ export function DesignLeaveGuard({
       keyboard={!busy}
       closable={!busy}
       footer={
-        <Space>
+        <div className="flex flex-wrap justify-end gap-2">
           <Button onClick={discardAndLeave} disabled={busy}>
             Discard &amp; leave
           </Button>
@@ -204,7 +204,7 @@ export function DesignLeaveGuard({
           <Button type="primary" onClick={stay} disabled={busy}>
             Stay
           </Button>
-        </Space>
+        </div>
       }
     >
       This canvas has unsaved changes.

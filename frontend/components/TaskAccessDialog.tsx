@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { App, Button, Select, Space, Tag } from "@/components/ui/kit";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -169,7 +170,7 @@ export function TaskAccessDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{isFolder ? "Folder access" : "Task access"}</DialogTitle>
           <DialogDescription>
@@ -178,126 +179,128 @@ export function TaskAccessDialog({
               : "A task ACL overrides any folder inheritance. Default deny: only the entries below can reach this task. A global admin always has full access."}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-col gap-2">
-          {loading ? <span className="text-xs text-fg-muted">Loading…</span> : null}
-          {!loading && acls.length === 0 ? (
-            <span className="text-xs text-fg-muted">
-              {isFolder ? "No folder entries." : "No task entries. Folder access still applies."}
-            </span>
-          ) : null}
-          {acls.map((entry, index) => (
-            <div key={`${entry.subject_type}-${entry.subject_id}-${index}`} className="flex flex-wrap items-center gap-2 text-xs">
-              <Tag>{entry.subject_type}</Tag>
-              <span className="min-w-24 font-mono">{entry.subject_id}</span>
-              <Select<number>
-                aria-label="ACL role"
-                value={entry.role_id}
-                options={roles.map((role) => ({ value: role.id, label: role.name }))}
+        <DialogBody className="flex flex-col gap-4">
+          <div className="flex flex-col gap-2">
+            {loading ? <span className="text-xs text-fg-muted">Loading…</span> : null}
+            {!loading && acls.length === 0 ? (
+              <span className="text-xs text-fg-muted">
+                {isFolder ? "No folder entries." : "No task entries. Folder access still applies."}
+              </span>
+            ) : null}
+            {acls.map((entry, index) => (
+              <div key={`${entry.subject_type}-${entry.subject_id}-${index}`} className="flex flex-wrap items-center gap-2 text-xs">
+                <Tag>{entry.subject_type}</Tag>
+                <span className="min-w-24 font-mono">{entry.subject_id}</span>
+                <Select<number>
+                  aria-label="ACL role"
+                  value={entry.role_id}
+                  options={roles.map((role) => ({ value: role.id, label: role.name }))}
+                  onChange={(value) =>
+                    setAcls((current) =>
+                      current.map((item, itemIndex) =>
+                        itemIndex === index ? { ...item, role_id: value } : item,
+                      ),
+                    )
+                  }
+                  style={{ width: 150 }}
+                />
+                <Select<"allow" | "deny">
+                  aria-label="ACL effect"
+                  value={entry.effect}
+                  options={[
+                    { value: "allow", label: "Allow" },
+                    { value: "deny", label: "Deny" },
+                  ]}
+                  onChange={(value) =>
+                    setAcls((current) =>
+                      current.map((item, itemIndex) =>
+                        itemIndex === index ? { ...item, effect: value } : item,
+                      ),
+                    )
+                  }
+                  style={{ width: 110 }}
+                />
+                <Button
+                  type="link"
+                  danger
+                  size="small"
+                  className="px-0"
+                  onClick={() =>
+                    setAcls((current) =>
+                      current.filter((_item, itemIndex) => itemIndex !== index),
+                    )
+                  }
+                >
+                  Remove
+                </Button>
+              </div>
+            ))}
+          </div>
+          <div className="rounded-lg border border-border p-3">
+            <Space wrap>
+              <Select<"user" | "team">
+                aria-label="ACL subject type"
+                value={draft.subject_type}
+                options={[
+                  { value: "user", label: "User" },
+                  { value: "team", label: "Team" },
+                ]}
                 onChange={(value) =>
-                  setAcls((current) =>
-                    current.map((item, itemIndex) =>
-                      itemIndex === index ? { ...item, role_id: value } : item,
-                    ),
-                  )
+                  setDraft((current) => ({ ...current, subject_type: value, subject_id: "" }))
                 }
+                style={{ width: 100 }}
+              />
+              {draft.subject_type === "team" ? (
+                <Select<number>
+                  aria-label="ACL team"
+                  value={Number(draft.subject_id) || undefined}
+                  placeholder="Team"
+                  showSearch
+                  options={teams.map((team) => ({ value: team.id, label: team.name }))}
+                  onChange={(value) =>
+                    setDraft((current) => ({ ...current, subject_id: String(value) }))
+                  }
+                  style={{ width: 180 }}
+                />
+              ) : (
+                <Select<string>
+                  aria-label="ACL username"
+                  value={draft.subject_id || undefined}
+                  placeholder="Enabled user"
+                  showSearch
+                  options={users.map((user) => ({
+                    value: user.username,
+                    label: user.username,
+                  }))}
+                  onChange={(value) =>
+                    setDraft((current) => ({ ...current, subject_id: value ?? "" }))
+                  }
+                  style={{ width: 180 }}
+                />
+              )}
+              <Select<number>
+                aria-label="New ACL role"
+                value={draft.role_id}
+                options={roles.map((role) => ({ value: role.id, label: role.name }))}
+                onChange={(value) => setDraft((current) => ({ ...current, role_id: value }))}
                 style={{ width: 150 }}
               />
               <Select<"allow" | "deny">
-                aria-label="ACL effect"
-                value={entry.effect}
+                aria-label="New ACL effect"
+                value={draft.effect}
                 options={[
                   { value: "allow", label: "Allow" },
                   { value: "deny", label: "Deny" },
                 ]}
-                onChange={(value) =>
-                  setAcls((current) =>
-                    current.map((item, itemIndex) =>
-                      itemIndex === index ? { ...item, effect: value } : item,
-                    ),
-                  )
-                }
+                onChange={(value) => setDraft((current) => ({ ...current, effect: value }))}
                 style={{ width: 110 }}
               />
-              <Button
-                type="link"
-                danger
-                size="small"
-                className="px-0"
-                onClick={() =>
-                  setAcls((current) =>
-                    current.filter((_item, itemIndex) => itemIndex !== index),
-                  )
-                }
-              >
-                Remove
+              <Button size="small" onClick={addDraft}>
+                Add entry
               </Button>
-            </div>
-          ))}
-        </div>
-        <div className="mt-2 rounded-lg border border-border p-3">
-          <Space wrap>
-            <Select<"user" | "team">
-              aria-label="ACL subject type"
-              value={draft.subject_type}
-              options={[
-                { value: "user", label: "User" },
-                { value: "team", label: "Team" },
-              ]}
-              onChange={(value) =>
-                setDraft((current) => ({ ...current, subject_type: value, subject_id: "" }))
-              }
-              style={{ width: 100 }}
-            />
-            {draft.subject_type === "team" ? (
-              <Select<number>
-                aria-label="ACL team"
-                value={Number(draft.subject_id) || undefined}
-                placeholder="Team"
-                showSearch
-                options={teams.map((team) => ({ value: team.id, label: team.name }))}
-                onChange={(value) =>
-                  setDraft((current) => ({ ...current, subject_id: String(value) }))
-                }
-                style={{ width: 180 }}
-              />
-            ) : (
-              <Select<string>
-                aria-label="ACL username"
-                value={draft.subject_id || undefined}
-                placeholder="Enabled user"
-                showSearch
-                options={users.map((user) => ({
-                  value: user.username,
-                  label: user.username,
-                }))}
-                onChange={(value) =>
-                  setDraft((current) => ({ ...current, subject_id: value ?? "" }))
-                }
-                style={{ width: 180 }}
-              />
-            )}
-            <Select<number>
-              aria-label="New ACL role"
-              value={draft.role_id}
-              options={roles.map((role) => ({ value: role.id, label: role.name }))}
-              onChange={(value) => setDraft((current) => ({ ...current, role_id: value }))}
-              style={{ width: 150 }}
-            />
-            <Select<"allow" | "deny">
-              aria-label="New ACL effect"
-              value={draft.effect}
-              options={[
-                { value: "allow", label: "Allow" },
-                { value: "deny", label: "Deny" },
-              ]}
-              onChange={(value) => setDraft((current) => ({ ...current, effect: value }))}
-              style={{ width: 110 }}
-            />
-            <Button size="small" onClick={addDraft}>
-              Add entry
-            </Button>
-          </Space>
-        </div>
+            </Space>
+          </div>
+        </DialogBody>
         <DialogFooter>
           <Button type="default" onClick={() => onOpenChange(false)} disabled={saving}>
             Cancel
