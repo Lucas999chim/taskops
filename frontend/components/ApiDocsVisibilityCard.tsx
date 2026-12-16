@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 
 import { Alert, App, Button, Switch, Tag, Typography } from "@/components/ui/kit";
 import { ListSearch } from "@/components/ListSearch";
@@ -186,12 +187,12 @@ export function ApiDocsVisibilityCard() {
           </Typography.Paragraph>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <a
+          <Link
             href="/api-docs"
             className="inline-flex h-8 items-center rounded-md border border-border bg-surface px-3 text-xs font-medium text-fg-secondary outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
           >
             Open API Reference
-          </a>
+          </Link>
           <span className="rounded-full border border-border bg-surface-2 px-2.5 py-1 text-xs text-fg-secondary">
             {customised ? "Custom selection" : "Using defaults"}
           </span>

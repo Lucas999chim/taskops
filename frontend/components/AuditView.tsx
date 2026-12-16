@@ -52,8 +52,12 @@ export function AuditView() {
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
   const [copied, setCopied] = useState<number | null>(null);
   const requestSeq = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     const seq = requestSeq.current + 1;
     requestSeq.current = seq;
     setLoading(true);
@@ -64,7 +68,9 @@ export function AuditView() {
       if (actionFilter) params.set("action", actionFilter);
       if (appliedKeyword.trim()) params.set("q", appliedKeyword.trim());
       const query = params.toString();
-      const response = await apiFetch(pagePath(`/audits${query ? `?${query}` : ""}`, page));
+      const response = await apiFetch(pagePath(`/audits${query ? `?${query}` : ""}`, page), {
+        signal: controller.signal,
+      });
       const body: unknown = await response.json().catch(() => null);
       if (seq !== requestSeq.current) return;
       if (!response.ok) {
@@ -89,6 +95,7 @@ export function AuditView() {
       setTotal(parsed.meta.total);
     } catch (cause: unknown) {
       if (seq !== requestSeq.current) return;
+      if (cause instanceof DOMException && cause.name === "AbortError") return;
       setRows([]);
       setTotal(0);
       setError(cause instanceof Error ? cause.message : "Request failed");
@@ -103,6 +110,10 @@ export function AuditView() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [load]);
+
+  useEffect(() => {
+    return () => abortRef.current?.abort();
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {

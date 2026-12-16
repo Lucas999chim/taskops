@@ -2,7 +2,6 @@
 
 import { Check, Copy } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { FoldersPanel, RolesPanel, TeamsPanel, UsersPanel } from "@/components/AdminAccessPanels";
@@ -33,6 +32,7 @@ import { apiFetch } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import { clampPage, pageSlice } from "@/lib/pagination";
 import { isGlobalAdmin, managesAnyTeam, type RoleName } from "@/lib/session";
+import { useTabQuery } from "@/lib/useTabQuery";
 
 const LIST_PAGE_SIZE = 10;
 
@@ -72,12 +72,7 @@ const roleOptions = [
 const ADMIN_TAB_KEYS = ["users", "teams", "roles", "folders", "ldap", "api", "api-docs", "plugins", "health"] as const;
 
 export function AdminView() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const requestedTab = searchParams.get("tab");
-  const tab = ADMIN_TAB_KEYS.includes(requestedTab as (typeof ADMIN_TAB_KEYS)[number])
-    ? (requestedTab as (typeof ADMIN_TAB_KEYS)[number])
-    : "users";
+  const [tab, selectTab] = useTabQuery(ADMIN_TAB_KEYS, "users");
   const { me, ready } = useSession();
   if (!ready) return null;
   if (!me) return <Forbidden />;
@@ -124,8 +119,9 @@ export function AdminView() {
         </Link>
       </div>
       <Tabs
+        keepMounted
         activeKey={tab}
-        onChange={(key) => router.replace(`/admin?tab=${key}`, { scroll: false })}
+        onChange={(key) => selectTab(key as (typeof ADMIN_TAB_KEYS)[number])}
         items={[
           {
             key: "users",

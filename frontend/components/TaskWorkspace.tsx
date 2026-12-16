@@ -19,7 +19,7 @@ import {
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useCallback,
   useEffect,
@@ -86,6 +86,7 @@ import {
   type ExplorerTask,
 } from "@/lib/taskWorkspace";
 import { cn } from "@/lib/utils";
+import { useDelayedFlag } from "@/lib/useDelayedFlag";
 
 type TaskRow = ExplorerTask & {
   concurrency: number;
@@ -197,24 +198,27 @@ function parseTab(value: string | undefined): WorkspaceTab {
   }
 }
 
-export function TaskWorkspace({
-  taskId,
-  folderId,
-  initialTab,
-}: {
-  taskId?: string;
-  folderId?: string;
-  initialTab?: string;
-}) {
+export function TaskWorkspace() {
   const { me } = useSession();
   const router = useRouter();
+  const pathname = usePathname();
+  const params = useParams<{ id?: string | string[] }>();
+  const searchParams = useSearchParams();
   const { requestNavigate } = useLeaveGuard();
   const { message } = App.useApp();
-  const numericTaskId = taskId ? Number.parseInt(taskId, 10) : null;
+  const admin = isGlobalAdmin(me);
+  const pathTask = /^\/tasks\/([^/]+)\/?$/.exec(pathname);
+  const paramTask = Array.isArray(params?.id) ? params.id[0] : params?.id;
+  const queryTask = searchParams.get("task") ?? undefined;
+  const rawTaskId = pathTask ? safeDecode(pathTask[1]) : (paramTask ?? queryTask);
+  const numericTaskId = rawTaskId ? Number.parseInt(rawTaskId, 10) : null;
+  const rawFolderId = searchParams.get("folder") ?? undefined;
+  const rawTab = searchParams.get("tab") ?? undefined;
   const selectedFolderId =
-    folderId === undefined || folderId === "" || Number.isNaN(Number(folderId))
+    rawFolderId === undefined || rawFolderId === "" || Number.isNaN(Number(rawFolderId))
       ? null
-      : Number(folderId);
+      : Number(rawFolderId);
+  const requestedTab = parseTab(rawTab);
 
   const [tasks, setTasks] = useState<TaskRow[]>([]);
   const [folders, setFolders] = useState<FolderRow[]>([]);
@@ -254,14 +258,17 @@ export function TaskWorkspace({
   const [folderSaving, setFolderSaving] = useState(false);
   const [folderToDelete, setFolderToDelete] = useState<{ id: number; name: string } | null>(null);
   const [folderDeleting, setFolderDeleting] = useState(false);
-  const [tab, setTab] = useState<WorkspaceTab>(parseTab(initialTab));
-  const [designMounted, setDesignMounted] = useState(parseTab(initialTab) === "design");
+  const [tab, setTab] = useState<WorkspaceTab>(requestedTab);
+  const [runMounted, setRunMounted] = useState(requestedTab === "run");
+  const [historyMounted, setHistoryMounted] = useState(requestedTab === "history");
+  const [designMounted, setDesignMounted] = useState(requestedTab === "design");
   const [designDirty, setDesignDirty] = useState(false);
   const [viewRunId, setViewRunId] = useState<number | null>(null);
   const [accessOpen, setAccessOpen] = useState(false);
   const [detailToken, setDetailToken] = useState(0);
   const loadedTaskId = useRef<number | null>(null);
-  const syncedInitialTab = useRef<string | undefined>(initialTab);
+  const detailSeq = useRef(0);
+  const showDetailProgress = useDelayedFlag(detailLoading && detail !== null, 180);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState("");
@@ -314,14 +321,32 @@ export function TaskWorkspace({
   }, [load]);
 
   useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setTab(requestedTab);
+      if (requestedTab === "run") setRunMounted(true);
+      if (requestedTab === "history") setHistoryMounted(true);
+      if (requestedTab === "design") {
+        setDesignMounted(true);
+      } else {
+        setDesignMounted(false);
+        setDesignDirty(false);
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [requestedTab]);
+
+  useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
+    const seq = detailSeq.current + 1;
+    detailSeq.current = seq;
     const timer = window.setTimeout(() => {
       void loadDetail();
     }, 0);
 
     async function loadDetail() {
       if (isSessionEnding()) {
-        setDetailLoading(false);
+        if (seq === detailSeq.current) setDetailLoading(false);
         return;
       }
       if (numericTaskId === null || Number.isNaN(numericTaskId)) {
@@ -331,31 +356,34 @@ export function TaskWorkspace({
         setSchedule(null);
         setDetailError(null);
         setDetailLoading(false);
+        setDesignDirty(false);
+        setDesignMounted(false);
+        setRunMounted(false);
+        setHistoryMounted(false);
         return;
       }
-      // Switching tasks must not leave the previous task's header, Run tab or
-      // log console on screen while the new detail is still loading.
-      if (loadedTaskId.current !== numericTaskId) {
-        setDetail(null);
-        setViewRunId(null);
-      }
+      // Keep the previous task visible while the new one loads
+      // (stale-while-revalidate). The route mismatch already releases its
+      // Design lease and the thin progress bar appears only when slow.
       setDetailLoading(true);
       setDetailError(null);
       try {
         const [response, scheduleResponse] = await Promise.all([
-          apiFetch(`/dags/${numericTaskId}`),
-          apiFetch(`/dags/${numericTaskId}/schedule`),
+          apiFetch(`/dags/${numericTaskId}`, { signal: controller.signal }),
+          apiFetch(`/dags/${numericTaskId}/schedule`, { signal: controller.signal }),
         ]);
         const body: unknown = await response.json().catch(() => null);
         const scheduleBody: unknown = await scheduleResponse.json().catch(() => null);
-        if (cancelled) return;
+        if (cancelled || seq !== detailSeq.current) return;
         if (!response.ok) {
+          loadedTaskId.current = null;
           setDetail(null);
           setDetailError(explain(body, response.status));
           return;
         }
         const next = readDetail(body);
         if (!next) {
+          loadedTaskId.current = null;
           setDetail(null);
           setDetailError("Task response has an unexpected format");
           return;
@@ -364,46 +392,37 @@ export function TaskWorkspace({
         setSchedule(scheduleResponse.ok ? readTaskSchedule(scheduleBody) : null);
         if (loadedTaskId.current !== next.id) {
           loadedTaskId.current = next.id;
-          // A task switch starts with an empty console. The reader either runs
-          // the task or opens a run from History explicitly.
+          // A task switch starts with an empty console and fresh tab mounts.
+          // The reader either runs the task or opens a run from History.
           setViewRunId(null);
           setDesignDirty(false);
-          // Keep the active tab when the explorer switches tasks. An explicit
-          // tab in the URL still wins, so deep links from Runs or Design open
-          // the tab they name.
-          if (initialTab !== undefined) {
-            const requestedTab = parseTab(initialTab);
-            setTab(requestedTab);
-            setDesignMounted(requestedTab === "design");
-          }
-          syncedInitialTab.current = initialTab;
-        } else if (initialTab !== syncedInitialTab.current) {
-          // Same-task URL changes (tab buttons, browser back/forward) must keep
-          // the visible tab in sync with the address bar.
-          const requestedTab = parseTab(initialTab);
-          setTab(requestedTab);
-          if (requestedTab === "design") {
-            setDesignMounted(true);
-          } else {
-            setDesignMounted(false);
-            setDesignDirty(false);
-          }
-          syncedInitialTab.current = initialTab;
+          const nextTab = requestedTab;
+          const nextCanDesign =
+            admin || hasTaskPermission(next.permissions, "task.edit");
+          const nextEffectiveTab: WorkspaceTab =
+            nextTab === "design" && !nextCanDesign ? "run" : nextTab;
+          setTab(nextTab);
+          setRunMounted(nextEffectiveTab === "run");
+          setHistoryMounted(nextEffectiveTab === "history");
+          setDesignMounted(nextEffectiveTab === "design");
         }
       } catch (cause: unknown) {
-        if (cancelled) return;
+        if (cancelled || seq !== detailSeq.current) return;
+        if (cause instanceof DOMException && cause.name === "AbortError") return;
+        loadedTaskId.current = null;
         setDetail(null);
         setDetailError(cause instanceof Error ? cause.message : "Request failed");
       } finally {
-        if (!cancelled) setDetailLoading(false);
+        if (!cancelled && seq === detailSeq.current) setDetailLoading(false);
       }
     }
 
     return () => {
       cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
-  }, [numericTaskId, initialTab, detailToken]);
+  }, [admin, numericTaskId, requestedTab, detailToken]);
 
   useEffect(() => {
     explorerWidthRef.current = explorerWidth;
@@ -493,7 +512,6 @@ export function TaskWorkspace({
     else setDesktopExplorerCollapsed(false);
   }
 
-  const admin = isGlobalAdmin(me);
   const canCreateFolderIds = folders
     .filter((folder) => folder.can_create_task === true)
     .map((folder) => folder.id);
@@ -503,7 +521,14 @@ export function TaskWorkspace({
   const canCancel = admin || hasTaskPermission(detail?.permissions, "task.cancel");
   const canAccess = admin || hasTaskPermission(detail?.permissions, "task.manage_access");
 
+  const detailIsCurrent =
+    detail !== null &&
+    numericTaskId !== null &&
+    !Number.isNaN(numericTaskId) &&
+    detail.id === numericTaskId;
   const effectiveTab: WorkspaceTab = tab === "design" && !canDesign ? "run" : tab;
+  const visibleRun = runMounted || effectiveTab === "run";
+  const visibleHistory = historyMounted || effectiveTab === "history";
   const tree = useMemo(
     () => buildExplorerTree(tasks, folders, keyword),
     [tasks, folders, keyword],
@@ -632,6 +657,8 @@ export function TaskWorkspace({
       setDesignMounted(false);
       setDesignDirty(false);
     }
+    if (next === "run") setRunMounted(true);
+    if (next === "history") setHistoryMounted(true);
     setTab(next);
     if (numericTaskId !== null) {
       router.replace(`/tasks/${numericTaskId}?tab=${next}`, { scroll: false });
@@ -1058,12 +1085,6 @@ export function TaskWorkspace({
                                 onClick={(event) => {
                                   if (task.id === numericTaskId) {
                                     event.preventDefault();
-                                  } else {
-                                    // Clear the previous task's Run tab before
-                                    // the route transition paints it again.
-                                    setDetail(null);
-                                    setViewRunId(null);
-                                    setDetailLoading(true);
                                   }
                                   if (isMobile) setMobileExplorerOpen(false);
                                 }}
@@ -1136,9 +1157,19 @@ export function TaskWorkspace({
         </div>
       ) : null}
 
-      <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <section className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {showDetailProgress ? (
+          <div
+            role="progressbar"
+            aria-label="Loading task"
+            data-testid="task-workspace-loading-bar"
+            className="pointer-events-none absolute inset-x-0 top-0 z-20 h-0.5 overflow-hidden bg-primary/15"
+          >
+            <span className="block h-full w-1/3 animate-pulse rounded-full bg-primary" />
+          </div>
+        ) : null}
         <div
-          data-design-active={effectiveTab === "design" && detail !== null ? "true" : undefined}
+          data-design-active={effectiveTab === "design" && detailIsCurrent ? "true" : undefined}
           className="task-workspace-pane min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-14 md:px-6 md:py-5"
         >
         {numericTaskId === null ? (
@@ -1269,20 +1300,32 @@ export function TaskWorkspace({
               </div>
             </div>
 
-            {effectiveTab === "run" ? (
-              <TaskRunPanel
-                key={detail.id}
-                taskId={detail.id}
-                published={detail.published}
-                canTrigger={canTrigger}
-                canCancel={canCancel}
-                viewRunId={viewRunId}
-                refreshToken={detailToken}
-                onViewRun={setViewRunId}
-              />
+            {visibleRun ? (
+              <div
+                data-workspace-tab="run"
+                hidden={effectiveTab !== "run"}
+                aria-hidden={effectiveTab === "run" ? undefined : "true"}
+              >
+                <TaskRunPanel
+                  key={detail.id}
+                  taskId={detail.id}
+                  published={detail.published}
+                  canTrigger={canTrigger}
+                  canCancel={canCancel}
+                  viewRunId={viewRunId}
+                  refreshToken={detailToken}
+                  onViewRun={setViewRunId}
+                />
+              </div>
             ) : null}
-            {effectiveTab === "history" ? (
-              <TaskHistoryPanel taskId={detail.id} onViewRun={viewRun} />
+            {visibleHistory ? (
+              <div
+                data-workspace-tab="history"
+                hidden={effectiveTab !== "history"}
+                aria-hidden={effectiveTab === "history" ? undefined : "true"}
+              >
+                <TaskHistoryPanel key={detail.id} taskId={detail.id} onViewRun={viewRun} />
+              </div>
             ) : null}
             {designMounted && canDesign ? (
               <div
@@ -1295,7 +1338,7 @@ export function TaskWorkspace({
                   key={detail.id}
                   dagId={String(detail.id)}
                   embedded
-                  active={effectiveTab === "design"}
+                  active={effectiveTab === "design" && detailIsCurrent}
                   onDirtyChange={setDesignDirty}
                   onTaskUpdated={() => {
                     void load();
@@ -1765,6 +1808,14 @@ function readDetail(raw: unknown): TaskDetail | null {
           }
         : null,
   };
+}
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
 }
 
 function explain(body: unknown, status: number): string {

@@ -9,6 +9,7 @@ import {
   Loader2,
   Terminal,
 } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { AttemptLog } from "@/components/AttemptLog";
@@ -146,13 +147,13 @@ export function TaskRunLogs({
             <Download className="size-3.5" aria-hidden="true" />
           </ConsoleButton>
           {runId !== null ? (
-            <a
+            <Link
               href={`/runs/${runId}`}
               className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface-2 px-2.5 text-xs font-medium text-fg-secondary outline-none transition-colors hover:bg-surface focus-visible:ring-2 focus-visible:ring-ring/60"
             >
               <ExternalLink className="size-3.5" aria-hidden="true" />
               Open DAG view
-            </a>
+            </Link>
           ) : null}
         </div>
       </div>

@@ -4,7 +4,6 @@ import { Forbidden } from "@/components/Forbidden";
 import { PageHeader } from "@/components/PageHeader";
 import { Button, Space, Tabs } from "@/components/ui/kit";
 import { RefreshCw } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { ConnectionFormDrawer } from "@/components/connections/ConnectionFormDrawer";
 import {
   HostsPanel,
@@ -17,16 +16,10 @@ import {
   type ConnectionTab,
 } from "@/components/connections/connectionTypes";
 import { useConnectionsController } from "@/components/connections/useConnectionsController";
+import { useTabQuery } from "@/lib/useTabQuery";
 
 export function ConnectionsView() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const requestedTab = searchParams.get("tab");
-  const tab: ConnectionTab = CONNECTION_TABS.includes(
-    requestedTab as (typeof CONNECTION_TABS)[number],
-  )
-    ? (requestedTab as ConnectionTab)
-    : "sources";
+  const [tab, selectTab] = useTabQuery<ConnectionTab>(CONNECTION_TABS, "sources");
   const controller = useConnectionsController();
 
   if (controller.ready && !controller.allowed) return <Forbidden />;
@@ -45,12 +38,9 @@ export function ConnectionsView() {
         }
       />
       <Tabs
+        keepMounted
         activeKey={tab}
-        onChange={(key) => {
-          if (key === "sources" || key === "hosts" || key === "http" || key === "smtp") {
-            router.replace(`/connections?tab=${key}`, { scroll: false });
-          }
-        }}
+        onChange={(key) => selectTab(key as ConnectionTab)}
         items={[
           {
             key: "sources",

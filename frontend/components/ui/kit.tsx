@@ -58,6 +58,7 @@ import {
   dialogTitleClass,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { useDelayedFlag } from "@/lib/useDelayedFlag";
 
 /* ------------------------------------------------------------------ */
 /* Buttons                                                             */
@@ -1067,78 +1068,116 @@ export function Table<T>({
       ? rowKey(row)
       : String((row as Record<string, unknown>)[String(rowKey)] ?? index);
   const cellPad = size === "small" ? "px-3 py-2" : "px-4 py-3";
+  const delayed = useDelayedFlag(loading, 150);
+  const hasRows = dataSource.length > 0;
+  const initialSkeleton = loading && !hasRows && delayed;
+  const refreshBar = loading && hasRows && delayed;
   return (
-    <div className={cn("relative w-full overflow-x-auto", className)}>
-      <table className="w-full border-collapse text-sm" style={scroll?.x ? { minWidth: scroll.x } : undefined}>
-        <thead>
-          <tr className="border-b border-border bg-surface-2/60">
-            {columns.map((column, index) => (
-              <th
-                key={column.key ?? String(column.dataIndex ?? index)}
-                className={cn(
-                  "h-10 whitespace-nowrap text-left align-middle text-xs font-medium tracking-wide text-fg-muted uppercase",
-                  cellPad,
-                  column.className,
-                )}
-                style={{ width: column.width, textAlign: column.align }}
-              >
-                {column.title}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {dataSource.length === 0 ? (
-            <tr>
-              <td colSpan={columns.length} className="border-b border-border">
-                {locale?.emptyText ?? <Empty />}
-              </td>
-            </tr>
-          ) : (
-            dataSource.map((row, rowIndex) => {
-              const rowProps = onRow?.(row, rowIndex);
-              return (
-                <tr
-                  key={keyOf(row, rowIndex)}
+    <div
+      className={cn("relative w-full", className)}
+      aria-busy={loading ? "true" : undefined}
+      data-loading={loading ? "true" : undefined}
+    >
+      <div className="w-full overflow-x-auto">
+        <table className="w-full border-collapse text-sm" style={scroll?.x ? { minWidth: scroll.x } : undefined}>
+          <thead>
+            <tr className="border-b border-border bg-surface-2/60">
+              {columns.map((column, index) => (
+                <th
+                  key={column.key ?? String(column.dataIndex ?? index)}
                   className={cn(
-                    "border-b border-border transition-colors last:border-0 hover:bg-surface-2/60",
-                    rowProps?.className,
+                    "h-10 whitespace-nowrap text-left align-middle text-xs font-medium tracking-wide text-fg-muted uppercase",
+                    cellPad,
+                    column.className,
                   )}
-                  style={rowProps?.style}
-                  onClick={rowProps?.onClick}
+                  style={{ width: column.width, textAlign: column.align }}
                 >
-                  {columns.map((column, columnIndex) => {
-                    const value =
-                      column.dataIndex === undefined
-                        ? undefined
-                        : (row as Record<string, unknown>)[String(column.dataIndex)];
-                    return (
-                      <td
-                        key={column.key ?? String(column.dataIndex ?? columnIndex)}
-                        className={cn("align-middle text-foreground", cellPad, column.className)}
-                        style={{ textAlign: column.align }}
-                      >
-                        {column.ellipsis ? (
-                          <span className="block max-w-[28rem] truncate" title={typeof value === "string" ? value : undefined}>
-                            {column.render ? column.render(value, row, rowIndex) : (value as ReactNode)}
-                          </span>
-                        ) : column.render ? (
-                          column.render(value, row, rowIndex)
-                        ) : (
-                          (value as ReactNode)
+                  {column.title}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {initialSkeleton ? (
+              Array.from({ length: 4 }).map((_value, rowIndex) => (
+                <tr
+                  key={`table-skeleton-${rowIndex}`}
+                  data-testid="table-skeleton-row"
+                  aria-hidden="true"
+                  className="border-b border-border last:border-0"
+                >
+                  {columns.map((column, columnIndex) => (
+                    <td
+                      key={column.key ?? String(column.dataIndex ?? columnIndex)}
+                      className={cellPad}
+                    >
+                      <span
+                        className={cn(
+                          "block h-4 animate-pulse rounded bg-surface-2",
+                          column.width ? "w-3/4" : "w-full",
                         )}
-                      </td>
-                    );
-                  })}
+                      />
+                    </td>
+                  ))}
                 </tr>
-              );
-            })
-          )}
-        </tbody>
-      </table>
-      {loading ? (
-        <div className="absolute inset-0 grid place-items-center bg-background/50 backdrop-blur-[1px]">
-          <Loader2 className="size-5 animate-spin text-fg-muted" aria-label="Loading" />
+              ))
+            ) : !hasRows && !loading ? (
+              <tr>
+                <td colSpan={columns.length} className="border-b border-border">
+                  {locale?.emptyText ?? <Empty />}
+                </td>
+              </tr>
+            ) : (
+              dataSource.map((row, rowIndex) => {
+                const rowProps = onRow?.(row, rowIndex);
+                return (
+                  <tr
+                    key={keyOf(row, rowIndex)}
+                    className={cn(
+                      "border-b border-border transition-colors last:border-0 hover:bg-surface-2/60",
+                      rowProps?.className,
+                    )}
+                    style={rowProps?.style}
+                    onClick={rowProps?.onClick}
+                  >
+                    {columns.map((column, columnIndex) => {
+                      const value =
+                        column.dataIndex === undefined
+                          ? undefined
+                          : (row as Record<string, unknown>)[String(column.dataIndex)];
+                      return (
+                        <td
+                          key={column.key ?? String(column.dataIndex ?? columnIndex)}
+                          className={cn("align-middle text-foreground", cellPad, column.className)}
+                          style={{ textAlign: column.align }}
+                        >
+                          {column.ellipsis ? (
+                            <span className="block max-w-[28rem] truncate" title={typeof value === "string" ? value : undefined}>
+                              {column.render ? column.render(value, row, rowIndex) : (value as ReactNode)}
+                            </span>
+                          ) : column.render ? (
+                            column.render(value, row, rowIndex)
+                          ) : (
+                            (value as ReactNode)
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+      {refreshBar ? (
+        <div
+          role="progressbar"
+          aria-label="Loading table"
+          data-testid="table-loading-bar"
+          className="pointer-events-none absolute inset-x-0 top-10 h-0.5 overflow-hidden bg-primary/15"
+        >
+          <span className="block h-full w-1/3 animate-pulse rounded-full bg-primary" />
         </div>
       ) : null}
     </div>
@@ -1157,16 +1196,28 @@ export function Tabs({
   defaultActiveKey,
   onChange,
   className,
+  keepMounted = false,
 }: {
   items: TabItem[];
   activeKey?: string;
   defaultActiveKey?: string;
   onChange?: (key: string) => void;
   className?: string;
+  /** Lazily mount tabs on first visit and keep visited panels mounted. */
+  keepMounted?: boolean;
 }) {
   const [inner, setInner] = useState(defaultActiveKey ?? items[0]?.key ?? "");
   const active = activeKey ?? inner;
   const current = items.find((item) => item.key === active) ?? items[0];
+  const currentKey = current?.key;
+  const [mountedKeys, setMountedKeys] = useState<string[]>(() =>
+    current ? [current.key] : [],
+  );
+
+  if (currentKey && !mountedKeys.includes(currentKey)) {
+    setMountedKeys([...mountedKeys, currentKey]);
+  }
+
   return (
     <div className={className}>
       <div role="tablist" className="mb-4 flex flex-wrap gap-1 border-b border-border">
@@ -1195,7 +1246,25 @@ export function Tabs({
           );
         })}
       </div>
-      <div role="tabpanel">{current?.children}</div>
+      {keepMounted ? (
+        items.map((item) => {
+          const selected = item.key === current?.key;
+          if (!selected && !mountedKeys.includes(item.key)) return null;
+          return (
+            <div
+              key={item.key}
+              role="tabpanel"
+              data-tab-key={item.key}
+              hidden={!selected}
+              aria-hidden={selected ? undefined : "true"}
+            >
+              {item.children}
+            </div>
+          );
+        })
+      ) : (
+        <div role="tabpanel">{current?.children}</div>
+      )}
     </div>
   );
 }
