@@ -69,12 +69,19 @@ export function sourceField(operator: NodeOperator): SourceField | null {
   }
 }
 
+export type OperatorFieldOptions = {
+  passOutput?: boolean;
+  onEnablePassOutput?: () => void;
+  readOnly?: boolean;
+};
+
 export function operatorFields(
   operator: string,
   config: OperatorConfig,
   patch: (partial: OperatorConfig) => void,
   connections: ConnectionLists,
   downstream: { id: string; label: string }[],
+  options: OperatorFieldOptions = {},
 ): ReactNode {
   switch (operator as NodeOperator) {
     case "ssh":
@@ -91,7 +98,16 @@ export function operatorFields(
         />
       );
     case "sql_execute":
-      return <SqlExecuteFields config={config} patch={patch} connections={connections} />;
+      return (
+        <SqlExecuteFields
+          config={config}
+          patch={patch}
+          connections={connections}
+          passOutput={options.passOutput === true}
+          onEnablePassOutput={options.onEnablePassOutput}
+          readOnly={options.readOnly === true}
+        />
+      );
     case "sql_check":
       return <SqlCheckFields config={config} patch={patch} connections={connections} />;
     case "sql_branch":

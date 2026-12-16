@@ -47,6 +47,7 @@ import {
   edgeId,
   flowFromDefinition,
   freshNode,
+  isLabeledBranchNode,
   nextNodeId,
   pastedNodeData,
   publishError,
@@ -571,8 +572,10 @@ export function DesignView({
     if (editingBlocked()) return;
     const source = nodes.find((node) => node.id === sourceId);
     if (!source) return;
-    const handle = sourceHandle === "true" || sourceHandle === "false" ? sourceHandle : null;
-    if (source.data.operator === "branch" && handle === null) return;
+    const labeled = isLabeledBranchNode(source);
+    const handle =
+      labeled && (sourceHandle === "true" || sourceHandle === "false") ? sourceHandle : null;
+    if (labeled && handle === null) return;
     pushHistory();
     const id = nextNodeId(nodes);
     const index = Number(id.slice(1));
@@ -641,7 +644,7 @@ export function DesignView({
     const sourceNode = nodes.find((node) => node.id === connection.source);
     const handle = connection.sourceHandle;
     const label =
-      sourceNode?.data.operator === "branch" && (handle === "true" || handle === "false")
+      isLabeledBranchNode(sourceNode) && (handle === "true" || handle === "false")
         ? handle
         : undefined;
     pushHistory();
@@ -1244,12 +1247,18 @@ export function DesignView({
     {
       key: "test-draft",
       label: "Test Draft (unsaved)",
+      description: archivedView
+        ? "Archived versions are read-only"
+        : versionChoice !== CANVAS_VERSION
+          ? "Switch back to Draft to test the draft"
+          : undefined,
       disabled: archivedView || versionChoice !== CANVAS_VERSION,
       onClick: () => void debugRun(),
     },
     {
       key: "dry-run",
       label: "Dry Run (no-op)",
+      description: archivedView ? "Archived versions are read-only" : undefined,
       disabled: archivedView,
       onClick: () => void dryRun(),
     },
@@ -1259,6 +1268,13 @@ export function DesignView({
           {
             key: "run-published",
             label: latestLive ? `Run Published v${latestLive.version}` : "Run Published (none yet)",
+            description: archivedView
+              ? "Archived versions cannot be run"
+              : !latestLive
+                ? "Publish a version first"
+                : dirty
+                  ? "Save or publish unsaved edits first"
+                  : undefined,
             disabled: !latestLive || dirty || archivedView,
             onClick: () => void runPublished(latestLive),
           },
@@ -1377,6 +1393,7 @@ export function DesignView({
                   value: row.id,
                   label: versionMenuLabel(row),
                   disabled: dirty,
+                  description: dirty ? "Save or publish draft to switch versions" : undefined,
                 })),
               ]}
             />
@@ -1623,6 +1640,7 @@ export function DesignView({
               key={selected.id}
               node={selected}
               nodes={nodes}
+              edges={edges}
               catalog={buildPlaceholderCatalog({
                 nodeId: selected.id,
                 nodes,
