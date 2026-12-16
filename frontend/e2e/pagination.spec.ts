@@ -62,7 +62,9 @@ async function triggerAndWait(page: Page, dagId: number, wanted: string) {
 }
 
 async function expectPager(page: Page, text: string) {
-  await expect(page.getByTestId("list-pager")).toContainText(text);
+  const pager = page.locator('[data-testid="list-pager"]:visible');
+  await expect(pager).toHaveCount(1);
+  await expect(pager).toContainText(text);
 }
 
 test("dashboard health filter and folder task list paginate long lists", async ({ page }) => {

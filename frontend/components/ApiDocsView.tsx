@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import Link from "next/link";
 
 import { ScalarApiReference } from "@/components/ScalarApiReference";
 import { useTheme } from "@/components/theme-provider";
@@ -141,12 +142,12 @@ export function ApiDocsView() {
               full API requires a global admin role.
             </p>
           ) : (
-            <a
+            <Link
               href="/login"
               className="text-sm font-medium text-primary underline-offset-4 hover:underline"
             >
               Sign in as a global admin to see the full API.
-            </a>
+            </Link>
           )}
 
           {switching ? (

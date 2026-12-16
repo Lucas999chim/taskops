@@ -1,16 +1,27 @@
 "use client";
 
 import { ArrowUpRight, RefreshCw, ScrollText } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { EmptyHint } from "@/components/EmptyHint";
 import { ListPager } from "@/components/ListPager";
 import { StatusTag } from "@/components/StatusTag";
 import { Button } from "@/components/ui/kit";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { apiFetch } from "@/lib/api";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import { formatDurationMs, formatInMacau, readDisplayKind, triggerLabel, type DisplayKind } from "@/lib/runDisplay";
 import { isSessionEnding } from "@/lib/session";
+import { useDelayedFlag } from "@/lib/useDelayedFlag";
 import { cn } from "@/lib/utils";
 
 type RunRow = {
@@ -54,8 +65,18 @@ export function TaskHistoryPanel({
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestSeq = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const delayed = useDelayedFlag(loading, 150);
+  const initialSkeleton = loading && runs.length === 0 && delayed;
+  const refreshBar = loading && runs.length > 0 && delayed;
 
   const load = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const seq = requestSeq.current + 1;
+    requestSeq.current = seq;
     if (isSessionEnding()) {
       setLoading(false);
       return;
@@ -63,8 +84,11 @@ export function TaskHistoryPanel({
     setLoading(true);
     setError(null);
     try {
-      const response = await apiFetch(pagePath(`/dags/${taskId}/runs`, page));
+      const response = await apiFetch(pagePath(`/dags/${taskId}/runs`, page), {
+        signal: controller.signal,
+      });
       const body: unknown = await response.json().catch(() => null);
+      if (seq !== requestSeq.current) return;
       if (!response.ok) {
         setRuns([]);
         setTotal(0);
@@ -86,11 +110,13 @@ export function TaskHistoryPanel({
       setRuns(parsed.items);
       setTotal(parsed.meta.total);
     } catch (cause: unknown) {
+      if (seq !== requestSeq.current) return;
+      if (cause instanceof DOMException && cause.name === "AbortError") return;
       setRuns([]);
       setTotal(0);
       setError(cause instanceof Error ? cause.message : "Request failed");
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
   }, [taskId, page]);
 
@@ -101,8 +127,16 @@ export function TaskHistoryPanel({
     return () => window.clearTimeout(timer);
   }, [load]);
 
+  useEffect(() => {
+    return () => abortRef.current?.abort();
+  }, []);
+
   return (
-    <section aria-label="Run history" className="rounded-xl border border-border bg-card shadow-sm">
+    <section
+      aria-label="Run history"
+      className="rounded-xl border border-border bg-card shadow-sm"
+      aria-busy={loading ? "true" : undefined}
+    >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
         <div>
           <h2 className="text-sm font-semibold text-foreground">History</h2>
@@ -125,71 +159,113 @@ export function TaskHistoryPanel({
         </div>
       ) : null}
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead>
-            <tr className="border-b border-border text-[11px] uppercase tracking-wide text-fg-muted">
-              <th className="px-4 py-2 font-medium">Run</th>
-              <th className="px-3 py-2 font-medium">Status</th>
-              <th className="px-3 py-2 font-medium">Version</th>
-              <th className="px-3 py-2 font-medium">Started</th>
-              <th className="px-3 py-2 font-medium">Duration</th>
-              <th className="px-3 py-2 font-medium">Trigger</th>
-              <th className="px-4 py-2 text-right font-medium">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading && runs.length === 0
+      <div className="relative">
+        <Table className="min-w-[860px]">
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="h-9 px-4 py-2 text-[11px]">Run</TableHead>
+              <TableHead className="h-9 px-3 py-2 text-[11px]">Status</TableHead>
+              <TableHead className="h-9 px-3 py-2 text-[11px]">Version</TableHead>
+              <TableHead className="h-9 px-3 py-2 text-[11px]">Started</TableHead>
+              <TableHead className="h-9 px-3 py-2 text-[11px]">Duration</TableHead>
+              <TableHead className="h-9 px-3 py-2 text-[11px]">Trigger</TableHead>
+              <TableHead className="h-9 px-4 py-2 text-right text-[11px]">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {initialSkeleton
               ? Array.from({ length: 4 }).map((_value, index) => (
-                  <tr key={`skeleton-${index}`} className="border-b border-border/60">
-                    <td colSpan={7} className="px-4 py-3">
-                      <div className="h-4 w-full animate-pulse rounded bg-surface-2" />
-                    </td>
-                  </tr>
+                  <TableRow
+                    key={`skeleton-${index}`}
+                    data-testid="task-history-skeleton"
+                    aria-hidden="true"
+                    className="hover:bg-transparent"
+                  >
+                    <TableCell className="px-4 py-2">
+                      <Skeleton className="h-4 w-14" />
+                    </TableCell>
+                    <TableCell className="px-3 py-2">
+                      <Skeleton className="h-5 w-20 rounded-full" />
+                    </TableCell>
+                    <TableCell className="px-3 py-2">
+                      <Skeleton className="h-4 w-8" />
+                    </TableCell>
+                    <TableCell className="px-3 py-2">
+                      <Skeleton className="h-4 w-32" />
+                    </TableCell>
+                    <TableCell className="px-3 py-2">
+                      <Skeleton className="h-4 w-16" />
+                    </TableCell>
+                    <TableCell className="px-3 py-2">
+                      <Skeleton className="h-4 w-20" />
+                    </TableCell>
+                    <TableCell className="px-4 py-2">
+                      <Skeleton className="ml-auto h-7 w-36" />
+                    </TableCell>
+                  </TableRow>
                 ))
               : runs.map((run) => (
-                  <tr key={run.id} className="border-b border-border/60 last:border-0">
-                    <td className="px-4 py-2 font-mono text-xs tabular-nums">#{run.id}</td>
-                    <td className="px-3 py-2"><StatusTag status={run.status} /></td>
-                    <td className="px-3 py-2 text-xs tabular-nums text-fg-secondary">v{run.version}</td>
-                    <td className="px-3 py-2 text-xs tabular-nums text-fg-secondary">
+                  <TableRow key={run.id} className="hover:bg-surface-2/60">
+                    <TableCell className="px-4 py-2 font-mono text-xs tabular-nums">
+                      #{run.id}
+                    </TableCell>
+                    <TableCell className="px-3 py-2">
+                      <StatusTag status={run.status} />
+                    </TableCell>
+                    <TableCell className="px-3 py-2 text-xs tabular-nums text-fg-secondary">
+                      v{run.version}
+                    </TableCell>
+                    <TableCell className="px-3 py-2 text-xs tabular-nums text-fg-secondary">
                       {formatInMacau(run.started_at ?? run.created_at)}
-                    </td>
-                    <td className="px-3 py-2 text-xs tabular-nums text-fg-secondary">
+                    </TableCell>
+                    <TableCell className="px-3 py-2 text-xs tabular-nums text-fg-secondary">
                       {formatDurationMs(durationMs(run))}
-                    </td>
-                    <td className="px-3 py-2 text-xs text-fg-muted">
+                    </TableCell>
+                    <TableCell className="px-3 py-2 text-xs text-fg-muted">
                       {triggerLabel(run)}
-                    </td>
-                    <td className="px-4 py-2">
+                    </TableCell>
+                    <TableCell className="px-4 py-2">
                       <div className="flex items-center justify-end gap-1.5">
                         <Button size="small" onClick={() => onViewRun(run.id)}>
                           <ScrollText className="size-3.5" aria-hidden="true" />
                           View logs
                         </Button>
-                        <a
+                        <Link
                           href={`/runs/${run.id}`}
                           className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-2 text-xs text-fg-secondary hover:bg-surface-2 hover:text-foreground"
                         >
                           <ArrowUpRight className="size-3.5" aria-hidden="true" />
                           DAG
-                        </a>
+                        </Link>
                       </div>
-                    </td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 ))}
-          </tbody>
-        </table>
+            {!loading && runs.length === 0 && !error ? (
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={7}>
+                  <div className="px-4 py-4">
+                    <EmptyHint
+                      title="No runs yet"
+                      hint="Run the task from the Run tab. Scheduled runs appear here too."
+                    />
+                  </div>
+                </TableCell>
+              </TableRow>
+            ) : null}
+          </TableBody>
+        </Table>
+        {refreshBar ? (
+          <div
+            role="progressbar"
+            aria-label="Loading run history"
+            data-testid="task-history-loading-bar"
+            className="pointer-events-none absolute inset-x-0 top-9 h-0.5 overflow-hidden bg-primary/15"
+          >
+            <span className="block h-full w-1/3 animate-pulse rounded-full bg-primary" />
+          </div>
+        ) : null}
       </div>
-
-      {!loading && runs.length === 0 && !error ? (
-        <div className="px-4 py-12">
-          <EmptyHint
-            title="No runs yet"
-            hint="Run the task from the Run tab. Scheduled runs appear here too."
-          />
-        </div>
-      ) : null}
 
       <ListPager page={page} total={total} disabled={loading} onChange={setPage} />
     </section>
