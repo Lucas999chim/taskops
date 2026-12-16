@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   designLockRejection,
+  leaseBanner,
   leaseEditable,
   leaseStep,
   type LeasePhase,
@@ -47,5 +48,13 @@ describe("design lease scope", () => {
     expect(
       designLockRejection({ detail: { message: "design lease lost", reason: "lease_lost" } }),
     ).toMatch(/edit lock was lost/i);
+  });
+
+  it("shows a read-only warning with the holder name while watching", () => {
+    expect(leaseBanner({ kind: "watching", holder: "alice" })).toEqual({
+      tone: "other",
+      text: "alice is editing — canvas is read-only until they leave.",
+    });
+    expect(leaseBanner(editing)).toEqual({ tone: "self", text: "You are editing" });
   });
 });

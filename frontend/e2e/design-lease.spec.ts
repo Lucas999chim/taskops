@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, request as playwrightRequest, test, type Page } from "@playwright/test";
 
 const USERNAME = process.env.E2E_USERNAME ?? "admin";
 const PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
@@ -55,16 +55,52 @@ test("design editing claims the BFF lease and guards unsaved changes", async ({ 
   const dagId = (await created.json()).id as number;
 
   await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.getByText("You are editing")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Exit editing" })).toHaveCount(0);
   const addBash = page.getByRole("button", { name: "Bash", exact: true });
   await expect(addBash).toBeEnabled();
   await addBash.click();
 
   await expect(page.getByText("Unsaved").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Exit editing" })).toHaveCount(0);
 
   await page.getByRole("link", { name: "Tasks", exact: true }).click();
   await expect(page.getByText("Leave this page?")).toBeVisible();
   await page.getByRole("button", { name: "Stay", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${dagId}/design$`));
+});
+
+test("leaving standalone Design releases the lock for the next editor", async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const dagId = await createDag(page, `E2E lease release ${Date.now()}`);
+  await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.getByText("You are editing")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Exit editing" })).toHaveCount(0);
+
+  const nextKey = "e2e-next-editor-0123456789abcdef";
+  const watching = await page.request.post(`/api/dags/${dagId}/design-lock`, {
+    headers: { "X-Design-Lease": nextKey },
+  });
+  expect(watching.status(), await watching.text()).toBe(200);
+  expect((await watching.json()).state).toBe("watching");
+
+  await page.getByRole("link", { name: "Tasks", exact: true }).click();
+  await expect(page).toHaveURL(/\/tasks$/);
+  await expect
+    .poll(
+      async () => {
+        const claimed = await page.request.post(`/api/dags/${dagId}/design-lock`, {
+          headers: { "X-Design-Lease": nextKey },
+        });
+        return claimed.ok() ? (await claimed.json()).state : "error";
+      },
+      { timeout: 10_000 },
+    )
+    .toBe("holding");
+  await page.request.delete(`/api/dags/${dagId}/design-lock`, {
+    headers: { "X-Design-Lease": nextKey },
+  });
 });
 
 test("embedded design guards folder, task and tab navigation and saves the draft before leaving", async ({
@@ -277,27 +313,83 @@ test("leaving Design releases the lease and returning re-claims and reloads the 
   ).toHaveCount(1, { timeout: 20_000 });
 });
 
-test("watch mode does not guard clean navigation away from Design", async ({ page }) => {
+test("watch mode shows a read-only warning, blocks edits and claims once the holder leaves", async ({
+  page,
+}) => {
   test.setTimeout(120_000);
   await signIn(page);
-  const dagId = await createDag(page, `E2E lease watch ${Date.now()}`);
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const holderName = `e2e-holder-${suffix}`;
+  const holderPassword = "secret123";
+  const createdUser = await page.request.post("/api/local-users", {
+    data: { username: holderName, password: holderPassword, is_global_admin: false },
+  });
+  expect(createdUser.status(), await createdUser.text()).toBe(201);
+  const rolesResponse = await page.request.get("/api/roles");
+  expect(rolesResponse.ok(), await rolesResponse.text()).toBeTruthy();
+  const roles = (await rolesResponse.json()) as Array<{ id: number; name: string }>;
+  const editorRole = roles.find((role) => role.name === "Editor");
+  expect(editorRole).toBeTruthy();
+
+  const dagId = await createDag(page, `E2E lease watch ${suffix}`);
   const saved = await page.request.put(`/api/dags/${dagId}/draft`, {
     data: { definition: simpleDefinition("echo watched") },
   });
   expect(saved.status(), await saved.text()).toBe(200);
-  const holderKey = "e2e-other-holder-0123456789abcdef";
-  const held = await page.request.post(`/api/dags/${dagId}/design-lock`, {
-    headers: { "X-Design-Lease": holderKey },
+  const acl = await page.request.put(`/api/dags/${dagId}/acls`, {
+    data: {
+      entries: [
+        {
+          subject_type: "user",
+          subject_id: holderName,
+          role_id: editorRole!.id,
+          effect: "allow",
+        },
+      ],
+    },
   });
-  expect(held.status(), await held.text()).toBe(200);
+  expect(acl.status(), await acl.text()).toBe(200);
 
+  const holderKey = "e2e-other-holder-0123456789abcdef";
+  const holder = await playwrightRequest.newContext({
+    baseURL: process.env.E2E_BASE_URL ?? "http://127.0.0.1:43123",
+  });
   try {
+    const login = await holder.post("/api/auth/login", {
+      data: { username: holderName, password: holderPassword },
+    });
+    expect(login.status(), await login.text()).toBe(200);
+    const held = await holder.post(`/api/dags/${dagId}/design-lock`, {
+      headers: { "X-Design-Lease": holderKey },
+    });
+    expect(held.status(), await held.text()).toBe(200);
+    expect((await held.json()).state).toBe("holding");
+
     await page.goto(`/tasks/${dagId}?tab=design`);
-    await expect(page.getByText(/is editing/)).toBeVisible({ timeout: 20_000 });
+    const readOnlyWarning = `${holderName} is editing — canvas is read-only until they leave.`;
+    await expect(page.getByText(readOnlyWarning)).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("button", { name: "Exit editing" })).toHaveCount(0);
+    await expect(page.getByTestId("operator-palette-item-bash")).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Save draft" })).toHaveCount(0);
+    await expect(page.locator(".react-flow__node")).toHaveCount(2);
+
+    // Clean navigation away from a watched canvas stays unguarded.
     await page.getByRole("tab", { name: "Run" }).click();
     await expect(page.getByText("Leave this page?")).toHaveCount(0);
     await expect(page).toHaveURL(new RegExp(`/tasks/${dagId}\\?tab=run$`));
+
+    // Returning still watches while the holder is active, then claims after release.
+    await page.getByRole("tab", { name: "Design" }).click();
+    await expect(page.getByText(readOnlyWarning)).toBeVisible({ timeout: 20_000 });
+    const released = await holder.delete(`/api/dags/${dagId}/design-lock`, {
+      headers: { "X-Design-Lease": holderKey },
+    });
+    expect(released.status()).toBe(204);
+    await expect(page.getByText("You are editing")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("operator-palette-item-bash")).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Save draft" })).toBeVisible();
   } finally {
+    await holder.dispose();
     await page.request.delete(`/api/dags/${dagId}/design-lock`, {
       headers: { "X-Design-Lease": holderKey },
     });

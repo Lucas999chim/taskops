@@ -31,6 +31,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -736,12 +737,13 @@ export function TasksView() {
             </DialogDescription>
           </DialogHeader>
           <form
-            className="space-y-4"
+            className="flex min-h-0 flex-1 flex-col gap-4"
             onSubmit={(event) => {
               event.preventDefault();
               void createTask();
             }}
           >
+            <DialogBody className="flex flex-col gap-4">
             <div className="space-y-1.5">
               <Label htmlFor="new-task-name">Name</Label>
               <Input
@@ -804,6 +806,7 @@ export function TasksView() {
               />
               <p className="text-xs text-fg-muted">Maximum simultaneous formal runs</p>
             </div>
+            </DialogBody>
             <DialogFooter className="pt-2">
               <Button
                 type="button"

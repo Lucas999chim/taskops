@@ -117,7 +117,6 @@ export function DesignView({
   embedded = false,
   active = true,
   onTaskUpdated,
-  onExitDesign,
   onDirtyChange,
 }: {
   dagId: string;
@@ -127,7 +126,6 @@ export function DesignView({
   active?: boolean;
   /** Let the surrounding workspace refresh after task settings change. */
   onTaskUpdated?: () => void;
-  onExitDesign?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { message } = App.useApp();
@@ -758,11 +756,6 @@ export function DesignView({
     setNodes((current) => [...current, node]);
     setSelectedId(id);
     setFocusField(null);
-  }
-
-  function exitDesign() {
-    if (onExitDesign) requestNavigate(`/tasks/${dagId}?tab=run`, onExitDesign);
-    else requestNavigate(`/tasks/${dagId}?tab=run`);
   }
 
   function nodeDisplayName(node: OperatorFlowNode): string {
@@ -1445,7 +1438,7 @@ export function DesignView({
           </div>
         }
       />
-      <DesignLeaseBanner lease={lease} onExit={exitDesign} />
+      <DesignLeaseBanner lease={lease} />
       {viewingRow ? (
         <Alert
           type="warning"
@@ -1501,7 +1494,7 @@ export function DesignView({
                     : `Run v${publishNotice.version} now`}
                 </Button>
               ) : null}
-              <Button size="small" onClick={exitDesign}>
+              <Button size="small" onClick={() => requestNavigate(`/tasks/${dagId}?tab=run`)}>
                 Open task
               </Button>
             </Space>
