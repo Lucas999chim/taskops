@@ -47,6 +47,7 @@ from app.services.api_docs_settings import (
     unknown_operations,
 )
 from app.services.audit_log import append_audit
+from app.services.connection_scope import team_connection_bindings
 from app.services.rbac import can
 from app.services.system_settings import (
     DEFAULT_SHOW_BUILTIN_EXAMPLES,
@@ -181,6 +182,20 @@ def delete_team(
     if row is None:
         raise HTTPException(status_code=404, detail="team not found")
     from sqlalchemy import delete
+
+    # Never let deleting a team silently downgrade its private connections to
+    # Global: refuse and list the bound connections until an admin clears or
+    # moves their Team scope first.
+    bindings = team_connection_bindings(session, team_id)
+    if bindings:
+        names = ", ".join(str(item["name"]) for item in bindings)
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": f"team is still scoped to connections: {names}",
+                "connections": bindings,
+            },
+        )
 
     subject = str(team_id)
     session.execute(

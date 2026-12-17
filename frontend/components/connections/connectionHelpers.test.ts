@@ -1,0 +1,112 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  explain,
+  parseHosts,
+  parseHttpConnections,
+  parseSources,
+  parseSmtpConnections,
+  readTeamOptions,
+  scopeLabel,
+} from "@/components/connections/connectionHelpers";
+
+describe("connection team scope", () => {
+  it("parses team_id and team_name on all four connection kinds", () => {
+    const [source] = parseSources([
+      { id: 1, name: "db", team_id: 7, team_name: "Team A", has_password: false },
+    ])!;
+    expect(source).toMatchObject({ team_id: 7, team_name: "Team A" });
+
+    const [host] = parseHosts([
+      { id: 2, name: "host", hostname: "10.0.0.5", port: 22, team_id: 7, team_name: "Team A" },
+    ])!;
+    expect(host).toMatchObject({ team_id: 7, team_name: "Team A" });
+
+    const [http] = parseHttpConnections([
+      {
+        id: 3,
+        name: "http",
+        base_url: "https://example.test",
+        has_password: false,
+        team_id: 7,
+        team_name: "Team A",
+      },
+    ])!;
+    expect(http).toMatchObject({ team_id: 7, team_name: "Team A" });
+
+    const [smtp] = parseSmtpConnections([
+      {
+        id: 4,
+        name: "smtp",
+        host: "smtp.example.test",
+        port: 587,
+        security: "starttls",
+        has_password: false,
+        from_address: "ops@example.test",
+        team_id: 7,
+        team_name: "Team A",
+      },
+    ])!;
+    expect(smtp).toMatchObject({ team_id: 7, team_name: "Team A" });
+  });
+
+  it("defaults missing or global team scope to null", () => {
+    for (const row of [
+      ...parseSources([{ id: 1, name: "db" }])!,
+      ...parseHosts([{ id: 2, name: "host", hostname: "10.0.0.5", port: 22 }])!,
+      ...parseHttpConnections([
+        { id: 3, name: "http", base_url: "https://example.test", has_password: false },
+      ])!,
+      ...parseSmtpConnections([
+        {
+          id: 4,
+          name: "smtp",
+          host: "smtp.example.test",
+          port: 587,
+          security: "starttls",
+          has_password: false,
+          from_address: "ops@example.test",
+        },
+      ])!,
+    ]) {
+      expect(row.team_id).toBeNull();
+      expect(row.team_name).toBeNull();
+      expect(scopeLabel(row)).toBe("Global");
+    }
+  });
+
+  it("labels team scopes and falls back when the team name is missing", () => {
+    expect(scopeLabel({ team_id: 3, team_name: "Payments" })).toBe("Payments");
+    expect(scopeLabel({ team_id: 3, team_name: null })).toBe("Team #3");
+  });
+
+  it("reads team select options from the GET /teams payload", () => {
+    expect(
+      readTeamOptions([
+        { id: 1, name: "Team A", members: [] },
+        { id: "bad", name: "Ignored" },
+        { id: 2, name: "" },
+        null,
+        { id: 3, name: "Team B" },
+      ]),
+    ).toEqual([
+      { id: 1, name: "Team A" },
+      { id: 3, name: "Team B" },
+    ]);
+    expect(readTeamOptions({ detail: "forbidden" })).toEqual([]);
+  });
+
+  it("surfaces the structured team delete guard message", () => {
+    expect(
+      explain(
+        {
+          detail: {
+            message: "team is still scoped to connections: Team A DB",
+            connections: [{ kind: "data_source", id: 1, name: "Team A DB" }],
+          },
+        },
+        409,
+      ),
+    ).toBe("team is still scoped to connections: Team A DB");
+  });
+});

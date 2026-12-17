@@ -214,6 +214,7 @@ def run_inline(
     cwd: str,
     extra_env: dict[str, str],
     operator: str,
+    allowed_connection_team_ids: frozenset[int] | None = None,
 ) -> OperatorOutcome:
     """Run inline source through the existing bootstrap, with extra env."""
     from app.services.operators.python import run_python
@@ -225,6 +226,7 @@ def run_inline(
         timeout_seconds=timeout_seconds,
         cwd=cwd,
         extra_env=extra_env,
+        allowed_connection_team_ids=allowed_connection_team_ids,
     )
 
 
@@ -239,6 +241,7 @@ def run_file(
     extra_env: dict[str, str],
     operator: str,
     run_dir: Path | None = None,
+    allowed_connection_team_ids: frozenset[int] | None = None,
 ) -> OperatorOutcome:
     append_log(log_path, started_message(operator), level="INFO")
     append_log(
@@ -254,7 +257,11 @@ def run_file(
         append_log(log_path, failed_message(operator, str(exc)), level="ERROR")
         return OperatorOutcome("failed", str(exc), retryable=False)
     broker = ConnectionBroker(
-        log_path=log_path, workdir=cwd, run_dir=run_dir, cancel=cancel
+        log_path=log_path,
+        workdir=cwd,
+        run_dir=run_dir,
+        cancel=cancel,
+        allowed_connection_team_ids=allowed_connection_team_ids,
     )
     broker.start()
     try:

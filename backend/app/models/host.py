@@ -8,9 +8,10 @@ credential_ref remains an external reference and operators do not use it.
 
 from __future__ import annotations
 
-from sqlalchemy import JSON, CheckConstraint, Integer, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.models.access import Team
 from app.models.base import Base, TimestampMixin
 
 
@@ -36,3 +37,10 @@ class Host(Base, TimestampMixin):
     # Airflow-style JSON. NULL matches an empty object. See connection_extra.
     extra: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     max_concurrency: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Optional team scope. NULL means Global: visible to every editor.
+    team_id: Mapped[int | None] = mapped_column(
+        ForeignKey("teams.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    team: Mapped[Team | None] = relationship("Team", lazy="joined")

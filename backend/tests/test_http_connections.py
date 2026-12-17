@@ -39,6 +39,8 @@ _PUBLIC = {
     "has_password",
     "max_concurrency",
     "max_concurrency_default",
+    "team_id",
+    "team_name",
 }
 
 

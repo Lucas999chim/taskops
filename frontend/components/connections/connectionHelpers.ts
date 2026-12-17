@@ -17,6 +17,7 @@ import {
   type HttpConnectionRow,
   type SmtpConnectionRow,
   type SmtpSecurity,
+  type TeamOption,
 } from "@/components/connections/connectionTypes";
 
 export function useListPage<T>(
@@ -131,6 +132,8 @@ export function readHttpConnection(item: unknown): HttpConnectionRow | null {
     has_password: row.has_password,
     max_concurrency: optionalCount(row.max_concurrency),
     max_concurrency_default: optionalCount(row.max_concurrency_default),
+    team_id: optionalCount(row.team_id),
+    team_name: optionalString(row.team_name),
   };
 }
 
@@ -222,6 +225,8 @@ export function readSmtpConnection(item: unknown): SmtpConnectionRow | null {
     from_address: row.from_address,
     max_concurrency: optionalCount(row.max_concurrency),
     max_concurrency_default: optionalCount(row.max_concurrency_default),
+    team_id: optionalCount(row.team_id),
+    team_name: optionalString(row.team_name),
   };
 }
 
@@ -255,6 +260,8 @@ export function readSource(item: unknown): DataSourceRow | null {
     extra: readExtra(row.extra),
     max_concurrency: optionalCount(row.max_concurrency),
     max_concurrency_default: optionalCount(row.max_concurrency_default),
+    team_id: optionalCount(row.team_id),
+    team_name: optionalString(row.team_name),
   };
 }
 
@@ -280,6 +287,8 @@ export function readHost(item: unknown): HostRow | null {
     extra: readExtra(row.extra),
     max_concurrency: optionalCount(row.max_concurrency),
     max_concurrency_default: optionalCount(row.max_concurrency_default),
+    team_id: optionalCount(row.team_id),
+    team_name: optionalString(row.team_name),
   };
 }
 
@@ -338,6 +347,24 @@ export function seatLimitLabel(row: { max_concurrency: number | null; max_concur
   return row.max_concurrency_default !== null ? `Default ${row.max_concurrency_default}` : "Default";
 }
 
+export function scopeLabel(row: { team_id: number | null; team_name: string | null }): string {
+  if (row.team_id === null) return "Global";
+  return row.team_name ?? `Team #${row.team_id}`;
+}
+
+export function readTeamOptions(body: unknown): TeamOption[] {
+  if (!Array.isArray(body)) return [];
+  const teams: TeamOption[] = [];
+  for (const item of body) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    if (typeof row.id === "number" && typeof row.name === "string" && row.name.length > 0) {
+      teams.push({ id: row.id, name: row.name });
+    }
+  }
+  return teams;
+}
+
 export function optionalString(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
@@ -371,6 +398,10 @@ export function explain(body: unknown, status: number): string {
     const detail = (body as { detail: unknown }).detail;
     const blocked = referencedTaskMessage(detail);
     if (blocked) return blocked;
+    if (detail && typeof detail === "object" && "message" in detail) {
+      const message = (detail as { message: unknown }).message;
+      if (typeof message === "string" && message.length > 0) return message;
+    }
     if (typeof detail === "string" && detail.length > 0) {
       if (detail.includes("jdbc:<subprotocol>")) return "JDBC URL must look like jdbc:<subprotocol>:<address>";
       return detail;

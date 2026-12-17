@@ -322,6 +322,15 @@ def connection_ref_payload(
     return {"id": row.id, "name": row.name}
 
 
+def _team_scope_payload(row: Host | DataSource | HttpConnection | SmtpConnection) -> dict:
+    """Optional team scope for full connection payloads. ``None`` means Global."""
+    team = row.team if row.team_id is not None else None
+    return {
+        "team_id": row.team_id,
+        "team_name": team.name if team is not None else None,
+    }
+
+
 def host_payload(row: Host) -> dict:
     """Public fields only. Ciphertext and plaintext secrets stay out."""
     return {
@@ -334,6 +343,7 @@ def host_payload(row: Host) -> dict:
         "has_private_key": bool(row.private_key_ciphertext),
         "extra": _extra_payload(row.extra),
         **_seat_payload(row.max_concurrency),
+        **_team_scope_payload(row),
     }
 
 
@@ -345,6 +355,7 @@ def http_connection_payload(row: HttpConnection) -> dict:
         "username": row.username,
         "has_password": bool(row.password_ciphertext),
         **_seat_payload(row.max_concurrency),
+        **_team_scope_payload(row),
     }
 
 
@@ -359,6 +370,7 @@ def smtp_connection_payload(row: SmtpConnection) -> dict:
         "has_password": bool(row.password_ciphertext),
         "from_address": row.from_address,
         **_seat_payload(row.max_concurrency),
+        **_team_scope_payload(row),
     }
 
 
@@ -373,6 +385,7 @@ def data_source_payload(row: DataSource) -> dict:
         "has_password": bool(row.password_ciphertext),
         "extra": _extra_payload(row.extra),
         **_seat_payload(row.max_concurrency),
+        **_team_scope_payload(row),
     }
 
 

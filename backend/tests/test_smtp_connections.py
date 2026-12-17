@@ -30,6 +30,8 @@ _PUBLIC = {
     "from_address",
     "max_concurrency",
     "max_concurrency_default",
+    "team_id",
+    "team_name",
 }
 
 

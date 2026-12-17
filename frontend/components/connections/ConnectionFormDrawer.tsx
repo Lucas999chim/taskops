@@ -10,7 +10,7 @@ import {
 import type { ReactNode } from "react";
 import { ProbeBadge } from "@/components/connections/ConnectionColumns";
 import { sheetTitle } from "@/components/connections/connectionHelpers";
-import type { SmtpSecurity } from "@/components/connections/connectionTypes";
+import type { SmtpSecurity, TeamOption } from "@/components/connections/connectionTypes";
 import type { ConnectionsController } from "@/components/connections/useConnectionsController";
 
 export function ConnectionFormDrawer({
@@ -38,6 +38,8 @@ export function ConnectionFormDrawer({
     smtpDraft,
     setSmtpDraft,
     smtpEditingId,
+    teams,
+    teamsError,
     closeSheet,
     saveSheet,
     testActive,
@@ -87,6 +89,12 @@ export function ConnectionFormDrawer({
               onChange={(event) => setSourceDraft((current) => ({ ...current, name: event.target.value }))}
             />
           </Field>
+          <TeamScopeField
+            value={sourceDraft.teamId}
+            teams={teams}
+            error={teamsError}
+            onChange={(teamId) => setSourceDraft((current) => ({ ...current, teamId }))}
+          />
           <Field label="Driver">
             <Select<string>
               style={{ width: "100%" }}
@@ -149,6 +157,12 @@ export function ConnectionFormDrawer({
               onChange={(event) => setHostDraft((current) => ({ ...current, name: event.target.value }))}
             />
           </Field>
+          <TeamScopeField
+            value={hostDraft.teamId}
+            teams={teams}
+            error={teamsError}
+            onChange={(teamId) => setHostDraft((current) => ({ ...current, teamId }))}
+          />
           <Field label="Host">
             <Input
               maxLength={255}
@@ -227,6 +241,12 @@ export function ConnectionFormDrawer({
               onChange={(event) => setHttpDraft((current) => ({ ...current, name: event.target.value }))}
             />
           </Field>
+          <TeamScopeField
+            value={httpDraft.teamId}
+            teams={teams}
+            error={teamsError}
+            onChange={(teamId) => setHttpDraft((current) => ({ ...current, teamId }))}
+          />
           <Field label="Base URL">
             <Input
               maxLength={1024}
@@ -276,6 +296,12 @@ export function ConnectionFormDrawer({
               onChange={(event) => setSmtpDraft((current) => ({ ...current, name: event.target.value }))}
             />
           </Field>
+          <TeamScopeField
+            value={smtpDraft.teamId}
+            teams={teams}
+            error={teamsError}
+            onChange={(teamId) => setSmtpDraft((current) => ({ ...current, teamId }))}
+          />
           <Field label="Host">
             <Input
               maxLength={255}
@@ -358,6 +384,42 @@ export function Field({ label, children }: { label: string; children: ReactNode 
 
 export function FieldHint({ children }: { children: ReactNode }) {
   return <span style={{ fontSize: 12, lineHeight: "20px", color: "var(--fg-muted)" }}>{children}</span>;
+}
+
+export function TeamScopeField({
+  value,
+  teams,
+  error,
+  onChange,
+}: {
+  value: number | null;
+  teams: TeamOption[];
+  error: string | null;
+  onChange: (value: number | null) => void;
+}) {
+  const options = [
+    { value: 0, label: "Global (all editors)" },
+    ...teams.map((team) => ({ value: team.id, label: team.name })),
+  ];
+  if (value !== null && !teams.some((team) => team.id === value)) {
+    options.push({ value, label: `Team #${value}` });
+  }
+  return (
+    <Field label="Team scope">
+      <Select<number>
+        aria-label="Team scope"
+        style={{ width: "100%" }}
+        value={value ?? 0}
+        options={options}
+        onChange={(next) => onChange(typeof next === "number" && next > 0 ? next : null)}
+      />
+      <FieldHint>
+        {error
+          ? `Teams could not be loaded (${error}). Only Global is available.`
+          : "Global connections are visible to every editor. A team-scoped connection is visible only to members of that team."}
+      </FieldHint>
+    </Field>
+  );
 }
 
 export function SeatLimitField({

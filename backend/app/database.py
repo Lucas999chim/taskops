@@ -305,6 +305,7 @@ def _migrate_schema(connection: Connection) -> None:
     _ensure_host_secrets(connection)
     _ensure_connection_extra(connection)
     _ensure_connection_max_concurrency(connection)
+    _ensure_connection_team_scope(connection)
     _ensure_slot_kind_http(connection)
     _ensure_slot_kind_smtp(connection)
     _ensure_connection_slot_schema(connection)
@@ -601,6 +602,41 @@ def _ensure_connection_max_concurrency(connection: Connection) -> None:
                 f"ALTER TABLE {table} ADD COLUMN max_concurrency INTEGER "
                 "CHECK (max_concurrency IS NULL OR max_concurrency >= 1)"
             )
+        )
+
+
+def _ensure_connection_team_scope(connection: Connection) -> None:
+    """Add nullable ``team_id`` and its index to existing connection tables.
+
+    The column references ``teams(id)`` with ``ON DELETE SET NULL`` so it
+    matches revision ``0002_connection_team_scope`` on both legacy adoption
+    and a fresh database. Existing rows keep NULL (Global).
+    """
+    for table in ("data_sources", "hosts", "http_connections", "smtp_connections"):
+        columns = _table_columns(connection, table)
+        if columns is None:
+            continue
+        if "team_id" not in columns:
+            connection.execute(
+                text(
+                    f"ALTER TABLE {table} ADD COLUMN team_id INTEGER "
+                    "REFERENCES teams (id) ON DELETE SET NULL"
+                )
+            )
+        has_fk = any(
+            list(fk.get("constrained_columns") or []) == ["team_id"]
+            and fk.get("referred_table") == "teams"
+            for fk in inspect(connection).get_foreign_keys(table)
+        )
+        if not has_fk:
+            connection.execute(
+                text(
+                    f"ALTER TABLE {table} ADD FOREIGN KEY (team_id) "
+                    "REFERENCES teams (id) ON DELETE SET NULL"
+                )
+            )
+        connection.execute(
+            text(f"CREATE INDEX IF NOT EXISTS ix_{table}_team_id ON {table} (team_id)")
         )
 
 

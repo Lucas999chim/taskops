@@ -42,6 +42,7 @@ from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.access import AccessDenied
 from app.services.audit_log import TRIGGER, TRIGGER_REJECTED, append_audit
+from app.services.connection_scope import connection_access_error
 from app.services.connection_gate import connection_waits
 from app.services.debug_retention import prune_debug_attempts
 from app.services.execution import execute_claimed_run
@@ -161,6 +162,7 @@ def debug_dag(
             raise DagNotFound(dag_id)
         version = _debug_version(tx.session, dag.id, definition, dag_version_id)
         _require_external_targets(tx.session, actor, version.definition)
+        _require_connection_scope(tx.session, actor, version.definition)
         pinned = accept_inputs(version.definition, inputs, try_node_id=None)
         payload = _queue_run(
             tx.session,
@@ -205,6 +207,7 @@ def dry_run_dag(
             raise DagNotFound(dag_id)
         version = _debug_version(tx.session, dag.id, definition, dag_version_id)
         _require_external_targets(tx.session, actor, version.definition)
+        _require_connection_scope(tx.session, actor, version.definition)
         pinned = accept_inputs(version.definition, inputs, try_node_id=None)
         payload = _queue_run(
             tx.session,
@@ -249,6 +252,7 @@ def try_run_node(
         if definition is not None and dag_version_id is None:
             _require_limits(isolated)
         _require_external_targets(tx.session, actor, isolated)
+        _require_connection_scope(tx.session, actor, isolated)
         _require_trigger_rules(isolated)
         pinned = accept_inputs(isolated, inputs, try_node_id=node_id)
         version = append_version(tx.session, dag.id, isolated, published=False)
@@ -318,6 +322,25 @@ def _require_external_targets(
     if actor is None:
         return
     problem = external_task_access_error(session, actor, definition)
+    if problem is not None:
+        raise AccessDenied(403, problem)
+
+
+def _require_connection_scope(
+    session: Session,
+    actor: Actor | None,
+    definition: object,
+) -> None:
+    """Refuse an execution that resolves a connection the actor may not use.
+
+    This runs against the live team scope for every debug, dry-run, try-run,
+    and manual trigger, including stored published versions. Scheduled runs
+    have no actor and keep the authorization recorded when published. The
+    worker repeats the check on the final rendered reference before execution.
+    """
+    if actor is None:
+        return
+    problem = connection_access_error(session, actor, definition)
     if problem is not None:
         raise AccessDenied(403, problem)
 
@@ -432,6 +455,7 @@ def _trigger_locked(
         raise DagNotFound(dag_id)
     version = resolve_run_version(session, dag.id, dag_version_id, published_only=True)
     _require_external_targets(session, actor, version.definition)
+    _require_connection_scope(session, actor, version.definition)
     _require_control_timeouts(version.definition)
     if is_empty_graph(version.definition):
         if dag_version_id is None:

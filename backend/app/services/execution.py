@@ -42,6 +42,10 @@ from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.audit_log import EXECUTE, append_audit
 from app.services.cancel_watch import CancelWatch
+from app.services.connection_scope import (
+    node_connection_scope_error,
+    run_connection_team_ids,
+)
 from app.services.heartbeat import Heartbeat, record_heartbeat
 from app.services.cascade import TraversalError, plan_clear_nodes
 from app.services.connection_gate import (
@@ -146,6 +150,11 @@ def _execute(run_id: int, *, worker_process: bool = False) -> str:
         run_created_at = run.created_at
         run_triggered_by = run.triggered_by
         run_scheduled_flag = bool(run.scheduled)
+        connection_team_ids = run_connection_team_ids(
+            session,
+            triggered_by=run.triggered_by,
+            scheduled=run_scheduled_flag,
+        )
         owner = run.worker_id
         writable = [
             attempt
@@ -294,6 +303,7 @@ def _execute(run_id: int, *, worker_process: bool = False) -> str:
                                 run_created_at=run_created_at,
                                 run_triggered_by=run_triggered_by,
                                 run_scheduled=run_scheduled_flag,
+                                connection_team_ids=connection_team_ids,
                             )
                         finally:
                             gate.give_back(item.id)
@@ -563,6 +573,7 @@ def _run_node(
     run_created_at: datetime | None = None,
     run_triggered_by: str | None = None,
     run_scheduled: bool = False,
+    connection_team_ids: frozenset[int] | None = None,
 ) -> OperatorOutcome:
     log_path = attempt_log_file(dag_id, run_id, item.id)
     outgoing = _outgoing_labels(definition, item.node_id)
@@ -573,6 +584,7 @@ def _run_node(
             log_path=log_path,
             outgoing=outgoing,
             scope=scope,
+            allowed_connection_team_ids=connection_team_ids,
         )
     operator = node.get("operator")
     if operator == START_OPERATOR:
@@ -597,9 +609,18 @@ def _run_node(
     append_log(log_path, f"operator {operator} node {item.node_id}", level="INFO")
     operator_id = operator if isinstance(operator, str) else ""
     with get_session_factory()() as session:
+        scope_problem = node_connection_scope_error(
+            session,
+            connection_team_ids,
+            node_id=item.node_id,
+            operator=operator,
+            config=config,
+        )
         attempt = session.get(Attempt, item.id)
         sensor_state = dict(attempt.sensor_state or {}) if attempt is not None else {}
         first_started_at = attempt.first_started_at if attempt is not None else None
+    if scope_problem is not None:
+        return refused(log_path, operator_id, scope_problem)
     outcome = run_operator(
         AttemptCtx(
             operator=operator_id,
@@ -627,6 +648,7 @@ def _run_node(
             run_created_at=run_created_at,
             run_triggered_by=run_triggered_by,
             run_scheduled=run_scheduled,
+            allowed_connection_team_ids=connection_team_ids,
         )
     )
     if outcome.status == "reschedule":

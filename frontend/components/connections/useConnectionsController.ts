@@ -21,6 +21,7 @@ import {
   parseSources,
   parseSmtpConnections,
   probeError,
+  readTeamOptions,
   useListPage,
   validSeatLimit,
 } from "@/components/connections/connectionHelpers";
@@ -41,6 +42,7 @@ import {
   type SmtpConnectionRow,
   type SmtpDraft,
   type SourceDraft,
+  type TeamOption,
 } from "@/components/connections/connectionTypes";
 
 export function useConnectionsController() {
@@ -64,6 +66,8 @@ export function useConnectionsController() {
   const [hostDraft, setHostDraft] = useState<HostDraft>(emptyHost);
   const [httpDraft, setHttpDraft] = useState<HttpDraft>(emptyHttp);
   const [smtpDraft, setSmtpDraft] = useState<SmtpDraft>(emptySmtp);
+  const [teams, setTeams] = useState<TeamOption[]>([]);
+  const [teamsError, setTeamsError] = useState<string | null>(null);
   const [savingSource, setSavingSource] = useState(false);
   const [savingHost, setSavingHost] = useState(false);
   const [savingHttp, setSavingHttp] = useState(false);
@@ -195,6 +199,23 @@ export function useConnectionsController() {
     }
   }, []);
 
+  const loadTeams = useCallback(async () => {
+    setTeamsError(null);
+    try {
+      const response = await apiFetch("/teams");
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        setTeams([]);
+        setTeamsError(explain(body, response.status));
+        return;
+      }
+      setTeams(readTeamOptions(body));
+    } catch (cause: unknown) {
+      setTeams([]);
+      setTeamsError(cause instanceof Error ? cause.message : "Request failed");
+    }
+  }, []);
+
   useEffect(() => {
     if (!allowed) return;
     const timer = window.setTimeout(() => {
@@ -202,9 +223,10 @@ export function useConnectionsController() {
       void loadHosts();
       void loadHttp();
       void loadSmtp();
+      void loadTeams();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [allowed, loadHosts, loadHttp, loadSmtp, loadSources]);
+  }, [allowed, loadHosts, loadHttp, loadSmtp, loadSources, loadTeams]);
 
   function openSource() {
     setSourceEditingId(null);
@@ -222,6 +244,7 @@ export function useConnectionsController() {
       password: "",
       extraText: formatExtra(row.extra),
       maxConcurrency: row.max_concurrency,
+      teamId: row.team_id,
     });
     setSheetKind("source");
   }
@@ -243,6 +266,7 @@ export function useConnectionsController() {
       private_key: "",
       extraText: formatExtra(row.extra),
       maxConcurrency: row.max_concurrency,
+      teamId: row.team_id,
     });
     setSheetKind("host");
   }
@@ -275,6 +299,7 @@ export function useConnectionsController() {
       username: row.username ?? "",
       password: "",
       maxConcurrency: row.max_concurrency,
+      teamId: row.team_id,
     });
     setSheetKind("http");
   }
@@ -303,6 +328,7 @@ export function useConnectionsController() {
       password: "",
       fromAddress: row.from_address,
       maxConcurrency: row.max_concurrency,
+      teamId: row.team_id,
     });
     setSheetKind("smtp");
   }
@@ -361,6 +387,7 @@ export function useConnectionsController() {
       if (parsed.value && Object.keys(parsed.value).length > 0) payload.extra = parsed.value;
     }
     if (sourceDraft.password !== "") payload.password = sourceDraft.password;
+    payload.team_id = sourceDraft.teamId;
 
     setSavingSource(true);
     try {
@@ -426,6 +453,7 @@ export function useConnectionsController() {
     }
     if (hostDraft.password !== "") payload.password = hostDraft.password;
     if (hostDraft.private_key !== "") payload.private_key = hostDraft.private_key;
+    payload.team_id = hostDraft.teamId;
 
     setSavingHost(true);
     try {
@@ -478,6 +506,7 @@ export function useConnectionsController() {
       if (username) payload.username = username;
     }
     if (httpDraft.password !== "") payload.password = httpDraft.password;
+    payload.team_id = httpDraft.teamId;
 
     setSavingHttp(true);
     try {
@@ -545,6 +574,7 @@ export function useConnectionsController() {
       if (username) payload.username = username;
     }
     if (smtpDraft.password !== "") payload.password = smtpDraft.password;
+    payload.team_id = smtpDraft.teamId;
 
     setSavingSmtp(true);
     try {
@@ -793,6 +823,8 @@ export function useConnectionsController() {
     setHttpDraft,
     smtpDraft,
     setSmtpDraft,
+    teams,
+    teamsError,
     savingSource,
     savingHost,
     savingHttp,

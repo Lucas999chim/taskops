@@ -6,6 +6,7 @@ import type { TableColumnsType } from "@/components/ui/kit";
 import { driverLabel } from "@/lib/sqlDrivers";
 import {
   extraSummary,
+  scopeLabel,
   seatLimitLabel,
 } from "@/components/connections/connectionHelpers";
 import {
@@ -26,6 +27,7 @@ export const sourceColumns: TableColumnsType<DataSourceRow> = [
     render: (value: string, row) =>
       nameCell(value, [row.jdbc_url ?? "No JDBC URL", connectionAccess(row.username, row.has_password)]),
   },
+  { title: "Scope", key: "scope", width: 130, render: (_value, row) => scopeCell(row) },
   { title: "Driver", dataIndex: "driver", width: 120, render: (value: string | null) => driverLabel(value) },
   {
     title: "Extra",
@@ -44,6 +46,7 @@ export const hostColumns: TableColumnsType<HostRow> = [
     render: (value: string, row) =>
       nameCell(value, [`${row.hostname}:${row.port}`, connectionAccess(row.username, row.has_password)]),
   },
+  { title: "Scope", key: "scope", width: 130, render: (_value, row) => scopeCell(row) },
   { title: "Password", dataIndex: "has_password", width: 100, render: secretLabel },
   { title: "Private key", dataIndex: "has_private_key", width: 110, render: secretLabel },
   {
@@ -63,6 +66,7 @@ export const httpColumns: TableColumnsType<HttpConnectionRow> = [
     render: (value: string, row) =>
       nameCell(value, [row.base_url, connectionAccess(row.username, row.has_password)]),
   },
+  { title: "Scope", key: "scope", width: 130, render: (_value, row) => scopeCell(row) },
   { title: "Password", dataIndex: "has_password", width: 100, render: secretLabel },
   { title: "Max concurrent", key: "max_concurrency", width: 110, render: (_value, row) => seatLimitLabel(row) },
 ];
@@ -74,10 +78,15 @@ export const smtpColumns: TableColumnsType<SmtpConnectionRow> = [
     render: (value: string, row) =>
       nameCell(value, [`${row.host}:${row.port}`, `From ${row.from_address}`]),
   },
+  { title: "Scope", key: "scope", width: 130, render: (_value, row) => scopeCell(row) },
   { title: "Security", dataIndex: "security", width: 110, render: securityLabel },
   { title: "Password", dataIndex: "has_password", width: 100, render: secretLabel },
   { title: "Max concurrent", key: "max_concurrency", width: 110, render: (_value, row) => seatLimitLabel(row) },
 ];
+
+export function scopeCell(row: { team_id: number | null; team_name: string | null }) {
+  return <Tag color={row.team_id === null ? "default" : "blue"}>{scopeLabel(row)}</Tag>;
+}
 
 export function nameCell(name: string, lines: string[]) {
   return (

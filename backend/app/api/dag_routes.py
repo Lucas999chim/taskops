@@ -65,6 +65,7 @@ from app.services.access import (
     task_permissions_many,
     visible_dag_ids,
 )
+from app.services.connection_scope import connection_scope_error
 from app.services.dashboard import RangeRejected, dashboard_summary
 from app.services.design_lock import LeaseKey, holding
 from app.services.design_lock import claim as claim_lease
@@ -530,6 +531,9 @@ def put_dag_draft(dag_id: int, body: DraftWrite, request: Request) -> dict:
         )
         if problem:
             raise HTTPException(status_code=422, detail=problem)
+        problem = connection_scope_error(session, actor, dag_id, body.definition)
+        if problem:
+            raise HTTPException(status_code=403, detail=problem)
         dag.draft_definition = sanitize_definition_html(body.definition)
         session.flush()
         return {"definition": dag.draft_definition}
@@ -574,6 +578,9 @@ def create_dag_version(dag_id: int, body: DagVersionCreate, request: Request) ->
         )
         if problem:
             raise HTTPException(status_code=422, detail=problem)
+        problem = connection_scope_error(session, actor, dag_id, body.definition)
+        if problem:
+            raise HTTPException(status_code=403, detail=problem)
         version = append_version(session, dag_id, body.definition, published=True)
         dag = session.get(Dag, dag_id)
         assert dag is not None

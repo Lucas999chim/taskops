@@ -1,5 +1,10 @@
 export const LIST_PAGE_SIZE = 15;
 
+export type TeamOption = {
+  id: number;
+  name: string;
+};
+
 export type DataSourceRow = {
   id: number;
   name: string;
@@ -10,6 +15,8 @@ export type DataSourceRow = {
   extra: Record<string, unknown>;
   max_concurrency: number | null;
   max_concurrency_default: number | null;
+  team_id: number | null;
+  team_name: string | null;
 };
 
 export type HostRow = {
@@ -23,6 +30,8 @@ export type HostRow = {
   extra: Record<string, unknown>;
   max_concurrency: number | null;
   max_concurrency_default: number | null;
+  team_id: number | null;
+  team_name: string | null;
 };
 
 export type SourceDraft = {
@@ -33,6 +42,7 @@ export type SourceDraft = {
   password: string;
   extraText: string;
   maxConcurrency: number | null;
+  teamId: number | null;
 };
 
 export type HttpConnectionRow = {
@@ -43,6 +53,8 @@ export type HttpConnectionRow = {
   has_password: boolean;
   max_concurrency: number | null;
   max_concurrency_default: number | null;
+  team_id: number | null;
+  team_name: string | null;
 };
 
 export type HostDraft = {
@@ -54,6 +66,7 @@ export type HostDraft = {
   private_key: string;
   extraText: string;
   maxConcurrency: number | null;
+  teamId: number | null;
 };
 
 export const emptySource = (): SourceDraft => ({
@@ -64,6 +77,7 @@ export const emptySource = (): SourceDraft => ({
   password: "",
   extraText: "{}",
   maxConcurrency: null,
+  teamId: null,
 });
 
 export type HttpDraft = {
@@ -72,6 +86,7 @@ export type HttpDraft = {
   username: string;
   password: string;
   maxConcurrency: number | null;
+  teamId: number | null;
 };
 
 export type SmtpSecurity = "starttls" | "ssl" | "none";
@@ -87,6 +102,8 @@ export type SmtpConnectionRow = {
   from_address: string;
   max_concurrency: number | null;
   max_concurrency_default: number | null;
+  team_id: number | null;
+  team_name: string | null;
 };
 
 export type SmtpDraft = {
@@ -98,6 +115,7 @@ export type SmtpDraft = {
   password: string;
   fromAddress: string;
   maxConcurrency: number | null;
+  teamId: number | null;
 };
 
 export type ConnectionKind = "source" | "host" | "http" | "smtp";
@@ -118,6 +136,7 @@ export const emptyHttp = (): HttpDraft => ({
   username: "",
   password: "",
   maxConcurrency: null,
+  teamId: null,
 });
 
 export const emptySmtp = (): SmtpDraft => ({
@@ -129,6 +148,7 @@ export const emptySmtp = (): SmtpDraft => ({
   password: "",
   fromAddress: "",
   maxConcurrency: null,
+  teamId: null,
 });
 
 export const emptyHost = (): HostDraft => ({
@@ -140,6 +160,7 @@ export const emptyHost = (): HostDraft => ({
   private_key: "",
   extraText: "{}",
   maxConcurrency: null,
+  teamId: null,
 });
 
 export const CONNECTION_TABS = ["sources", "hosts", "http", "smtp"] as const;

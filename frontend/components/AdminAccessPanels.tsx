@@ -83,6 +83,10 @@ function explain(body: unknown, status: number): string {
   if (body && typeof body === "object" && "detail" in body) {
     const detail = (body as { detail: unknown }).detail;
     if (typeof detail === "string") return detail;
+    if (detail && typeof detail === "object" && "message" in detail) {
+      const message = (detail as { message: unknown }).message;
+      if (typeof message === "string" && message.length > 0) return message;
+    }
   }
   return `Request failed (${status})`;
 }
