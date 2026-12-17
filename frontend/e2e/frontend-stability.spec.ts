@@ -415,3 +415,85 @@ test("leaving embedded Design for another task or a folder immediately releases 
     headers: { "X-Design-Lease": keyB },
   });
 });
+
+test("connections SMTP deep link avoids the sources fallback and repeat tab clicks keep history clean", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  await signIn(page);
+
+  // AC-2: opening /connections?tab=smtp directly must never mount SourcesPanel.
+  await page.addInitScript(() => {
+    const state = { sawSources: false };
+    (window as unknown as { __e2eSourcesProbe?: typeof state }).__e2eSourcesProbe = state;
+    const check = () => {
+      if (document.querySelector('[data-tab-key="sources"]')) state.sawSources = true;
+    };
+    document.addEventListener("DOMContentLoaded", () => {
+      check();
+      new MutationObserver(check).observe(document.documentElement, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+      });
+    });
+  });
+  await page.goto("/connections?tab=smtp");
+  await expect(page.getByRole("heading", { name: "Connections" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("tab", { name: "SMTP" })).toHaveAttribute("aria-selected", "true");
+  await expect(page).toHaveURL(/\/connections\?tab=smtp$/);
+  const smtpPanel = page.locator('[data-tab-key="smtp"]');
+  await expect(smtpPanel).toBeVisible();
+  await expect(smtpPanel.locator('[data-loading="true"]')).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.locator('[data-tab-key="sources"]')).toHaveCount(0);
+  await page.waitForTimeout(300);
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { __e2eSourcesProbe?: { sawSources: boolean } }).__e2eSourcesProbe
+          ?.sawSources ?? false,
+    ),
+  ).toBe(false);
+
+  // AC-3 (Connections): repeated clicks on the active tab add no history entry.
+  const sourcesPanel = page.locator('[data-tab-key="sources"]');
+  await expect(sourcesPanel).toHaveCount(0);
+  await page.getByRole("tab", { name: "Hosts" }).click();
+  await expect(page).toHaveURL(/\/connections\?tab=hosts$/);
+  const hostsPanel = page.locator('[data-tab-key="hosts"]');
+  await expect(hostsPanel).toBeVisible();
+  await expect(hostsPanel.locator("table").first()).toBeVisible({ timeout: 20_000 });
+  await expect(sourcesPanel).toHaveCount(0);
+  const connectionsHistoryBefore = await page.evaluate(() => window.history.length);
+  await page.getByRole("tab", { name: "Hosts" }).click();
+  await page.getByRole("tab", { name: "Hosts" }).click();
+  expect(await page.evaluate(() => window.history.length)).toBe(connectionsHistoryBefore);
+  await expect(page).toHaveURL(/\/connections\?tab=hosts$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/connections\?tab=smtp$/);
+  await expect(page.getByRole("tab", { name: "SMTP" })).toHaveAttribute("aria-selected", "true");
+  await expect(smtpPanel).toBeVisible();
+
+  // AC-3 (Admin): the same guard applies to Admin tabs.
+  await page.goto("/admin?tab=users");
+  await expect(page.getByRole("heading", { name: "Admin" })).toBeVisible({ timeout: 20_000 });
+  const usersPanel = page.locator('[data-tab-key="users"]');
+  await expect(usersPanel).toBeVisible();
+  await expect(usersPanel.locator('[data-loading="true"]')).toHaveCount(0, { timeout: 15_000 });
+  await page.getByRole("tab", { name: "Teams" }).click();
+  await expect(page).toHaveURL(/\/admin\?tab=teams$/);
+  const teamsPanel = page.locator('[data-tab-key="teams"]');
+  await expect(teamsPanel).toBeVisible();
+  const adminHistoryBefore = await page.evaluate(() => window.history.length);
+  await page.getByRole("tab", { name: "Teams" }).click();
+  await page.getByRole("tab", { name: "Teams" }).click();
+  expect(await page.evaluate(() => window.history.length)).toBe(adminHistoryBefore);
+  await expect(page).toHaveURL(/\/admin\?tab=teams$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/admin\?tab=users$/);
+  await expect(page.getByRole("tab", { name: "Identities" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(usersPanel).toBeVisible();
+});

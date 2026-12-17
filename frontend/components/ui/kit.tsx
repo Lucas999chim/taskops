@@ -1237,6 +1237,7 @@ export function Tabs({
                 item.disabled && "opacity-40",
               )}
               onClick={() => {
+                if (item.key === current?.key) return;
                 if (!activeKey) setInner(item.key);
                 onChange?.(item.key);
               }}
@@ -1671,6 +1672,7 @@ export function Popconfirm({
         <DropdownMenuPrimitive.Content
           side="top"
           sideOffset={6}
+          collisionPadding={16}
           className="z-[70] min-w-[16rem] max-w-[min(24rem,calc(100vw-2rem))] rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-xl"
         >
           <div className="break-words text-sm font-medium">{title}</div>

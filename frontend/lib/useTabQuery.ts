@@ -40,12 +40,17 @@ export function useTabQuery<T extends string>(
     () => fallback,
   );
 
-  const selectTab = useCallback((next: T) => {
-    const url = new URL(window.location.href);
-    url.searchParams.set("tab", next);
-    window.history.pushState(null, "", `${url.pathname}${url.search}${url.hash}`);
-    window.dispatchEvent(new Event(TAB_CHANGE_EVENT));
-  }, []);
+  const selectTab = useCallback(
+    (next: T) => {
+      const current = tabFromSearch(window.location.search, keys, fallback);
+      if (current === next) return;
+      const url = new URL(window.location.href);
+      url.searchParams.set("tab", next);
+      window.history.pushState(null, "", `${url.pathname}${url.search}${url.hash}`);
+      window.dispatchEvent(new Event(TAB_CHANGE_EVENT));
+    },
+    [keys, fallback],
+  );
 
   return [tab, selectTab] as const;
 }

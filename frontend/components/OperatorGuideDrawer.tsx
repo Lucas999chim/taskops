@@ -2,7 +2,7 @@
 
 import { BookOpen, X } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useId, useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import {
   AdvancedGuideBody,
@@ -23,6 +23,24 @@ export const OPERATOR_GUIDE_TABS: readonly { id: OperatorGuideTab; label: string
   { id: "placeholders", label: "Placeholders & Rules" },
 ];
 
+const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+].join(",");
+
+function focusableElements(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      element.getAttribute("aria-hidden") !== "true" &&
+      (element.offsetWidth > 0 || element.offsetHeight > 0 || element.getClientRects().length > 0),
+  );
+}
+
 export function OperatorGuideDrawer({
   open,
   tab,
@@ -41,7 +59,12 @@ export function OperatorGuideDrawer({
   pluginEntry?: OperatorCatalogEntry | null;
   catalogStatus?: OperatorCatalogStatus;
 }) {
+  const drawerRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  const tabRefs = useRef<Partial<Record<OperatorGuideTab, HTMLButtonElement | null>>>({});
+  const idPrefix = `operator-guide-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const builtin = operator !== null && (operator === "start" || isOperator(operator));
   const guide = useMemo(
     () => guideForOperator(operator, builtin ? null : pluginEntry ?? null),
@@ -49,13 +72,56 @@ export function OperatorGuideDrawer({
   );
 
   useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const previouslyFocused = document.activeElement;
+    triggerRef.current = previouslyFocused instanceof HTMLElement ? previouslyFocused : null;
+    const drawer = drawerRef.current;
+    const initialFocus =
+      drawer?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? drawer;
+    initialFocus?.focus();
+    return () => {
+      const trigger = triggerRef.current;
+      triggerRef.current = null;
+      if (trigger?.isConnected) trigger.focus();
+    };
+  }, [open]);
+
+  useEffect(() => {
     if (!open) return;
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") {
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const drawer = drawerRef.current;
+      if (!drawer) return;
+      const focusable = focusableElements(drawer);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        drawer.focus();
+        return;
+      }
+      const activeElement = document.activeElement;
+      const index =
+        activeElement instanceof HTMLElement ? focusable.indexOf(activeElement) : -1;
+      if (event.shiftKey) {
+        if (index <= 0) {
+          event.preventDefault();
+          focusable[focusable.length - 1]?.focus();
+        }
+      } else if (index === -1 || index === focusable.length - 1) {
+        event.preventDefault();
+        focusable[0]?.focus();
+      }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  }, [open]);
 
   useEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
@@ -63,29 +129,58 @@ export function OperatorGuideDrawer({
 
   if (!open) return null;
 
+  function onTabListKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const currentIndex = OPERATOR_GUIDE_TABS.findIndex((item) => item.id === tab);
+    const count = OPERATOR_GUIDE_TABS.length;
+    let nextIndex: number;
+    switch (event.key) {
+      case "ArrowLeft":
+        nextIndex = (currentIndex - 1 + count) % count;
+        break;
+      case "ArrowRight":
+        nextIndex = (currentIndex + 1) % count;
+        break;
+      case "Home":
+        nextIndex = 0;
+        break;
+      case "End":
+        nextIndex = count - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    const next = OPERATOR_GUIDE_TABS[nextIndex];
+    if (!next) return;
+    onTabChange(next.id);
+    tabRefs.current[next.id]?.focus();
+  }
+
   const builtinLabel = operator && builtin ? operatorLabel(operator) : null;
   const entryLabel = builtinLabel ?? (pluginEntry ? pluginEntry.label : guide?.label ?? "Operator");
   const pluginLoading = !builtin && pluginEntry === null && catalogStatus === "loading";
 
   return (
     <aside
+      ref={drawerRef}
       aria-label="Operator guide"
       data-testid="operator-guide-drawer"
-      className="fixed right-0 top-[52px] bottom-0 z-[46] flex w-full max-w-[100vw] flex-col border-l border-border bg-popover text-popover-foreground shadow-2xl sm:w-[420px] sm:max-w-[440px]"
+      tabIndex={-1}
+      className="fixed right-0 top-[52px] bottom-0 z-[46] flex w-full max-w-[100vw] flex-col border-l border-border bg-popover text-popover-foreground shadow-2xl outline-none sm:w-[420px] sm:max-w-[440px]"
     >
-      <div className="flex shrink-0 flex-col gap-2 border-b border-border px-4 py-3">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
+      <div className="flex min-w-0 shrink-0 flex-col gap-2 border-b border-border px-4 py-3">
+        <div className="flex min-w-0 items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
               <BookOpen className="size-3.5" aria-hidden="true" />
               Operator Guide
             </div>
             <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5">
-              <h2 className="truncate text-base font-semibold text-foreground">
+              <h2 className="min-w-0 break-all text-base font-semibold text-foreground">
                 {operator ? entryLabel : "Select a node"}
               </h2>
               {operator ? (
-                <code className="max-w-full truncate rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-fg-muted">
+                <code className="max-w-full break-all rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-fg-muted">
                   {operator}
                 </code>
               ) : null}
@@ -106,6 +201,8 @@ export function OperatorGuideDrawer({
         <div
           role="tablist"
           aria-label="Operator guide sections"
+          aria-orientation="horizontal"
+          onKeyDown={onTabListKeyDown}
           className="flex gap-1 rounded-lg border border-border bg-surface-2 p-1"
         >
           {OPERATOR_GUIDE_TABS.map((item) => {
@@ -113,9 +210,15 @@ export function OperatorGuideDrawer({
             return (
               <button
                 key={item.id}
+                ref={(node) => {
+                  tabRefs.current[item.id] = node;
+                }}
+                id={`${idPrefix}-tab-${item.id}`}
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-controls={`${idPrefix}-panel-${item.id}`}
+                tabIndex={active ? 0 : -1}
                 onClick={() => onTabChange(item.id)}
                 className={cn(
                   "min-w-0 flex-1 rounded-md px-2 py-1.5 text-[11px] font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60",
@@ -133,8 +236,9 @@ export function OperatorGuideDrawer({
 
       <div
         ref={bodyRef}
+        id={`${idPrefix}-panel-${tab}`}
         role="tabpanel"
-        aria-label={OPERATOR_GUIDE_TABS.find((item) => item.id === tab)?.label}
+        aria-labelledby={`${idPrefix}-tab-${tab}`}
         className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-4"
       >
         {tab === "operator" ? (
@@ -156,7 +260,7 @@ export function OperatorGuideDrawer({
             <div className="flex min-w-0 flex-col gap-3">
               {!builtin && pluginEntry === null ? (
                 <div
-                  className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-5 text-amber-800 dark:text-amber-200"
+                  className="min-w-0 break-words rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-5 text-amber-800 dark:text-amber-200"
                   data-testid="guide-plugin-fallback"
                 >
                   {pluginLoading

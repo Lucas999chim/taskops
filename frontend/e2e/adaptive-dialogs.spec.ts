@@ -474,3 +474,61 @@ test("command palette keeps its p-0 layout and fits narrow viewports", async ({ 
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 });
+
+test("Popconfirm keeps safe horizontal margins at 375px and keeps its actions clickable", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const phone = { width: 375, height: 812 };
+  await page.setViewportSize(phone);
+  const folderName = `E2E popconfirm ${Date.now()}`;
+  const created = await page.request.post("/api/folders", { data: { name: folderName } });
+  expect(created.status(), await created.text()).toBe(201);
+
+  await page.goto("/admin?tab=folders");
+  await expect(page.getByRole("heading", { name: "Admin" })).toBeVisible({ timeout: 20_000 });
+  await page.getByLabel("Search folders").fill(folderName);
+  const row = page.locator("table tbody tr").filter({ hasText: folderName });
+  await expect(row).toBeVisible({ timeout: 20_000 });
+  const trigger = row.getByRole("button", { name: "Delete", exact: true });
+  await trigger.scrollIntoViewIfNeeded();
+  await trigger.click();
+
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await settleDialog(menu);
+  const box = await menu.boundingBox();
+  expect(box, "Popconfirm should be rendered").not.toBeNull();
+  const rect = {
+    left: box!.x,
+    right: box!.x + box!.width,
+  };
+  expect(rect.left, "Popconfirm left edge").toBeGreaterThanOrEqual(12);
+  expect(rect.right, "Popconfirm right edge").toBeLessThanOrEqual(363);
+
+  const cancel = menu.getByRole("menuitem", { name: "Cancel" });
+  const confirm = menu.getByRole("menuitem", { name: "Delete" });
+  for (const [name, item] of [
+    ["Cancel", cancel],
+    ["Delete", confirm],
+  ] as const) {
+    await expect(item, `${name} should be visible`).toBeVisible();
+    const itemBox = await expectBoxInsideViewport(item, phone, {
+      margin: 12,
+      label: `Popconfirm ${name} button`,
+    });
+    expect(itemBox.x).toBeGreaterThanOrEqual(rect.left - 1);
+    expect(itemBox.x + itemBox.width).toBeLessThanOrEqual(rect.right + 1);
+  }
+
+  await cancel.click();
+  await expect(menu).toHaveCount(0);
+
+  await trigger.click();
+  await expect(menu).toBeVisible();
+  await settleDialog(menu);
+  await menu.getByRole("menuitem", { name: "Delete" }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(row).toHaveCount(0, { timeout: 15_000 });
+});
