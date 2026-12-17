@@ -372,6 +372,7 @@ type SelectProps<T = string> = {
   options?: ReadonlyArray<SelectOption<T>>;
   placeholder?: string;
   disabled?: boolean;
+  loading?: boolean;
   allowClear?: boolean;
   showSearch?: boolean;
   mode?: "multiple" | "tags";
@@ -391,6 +392,7 @@ export function Select<T extends string | number = string>({
   options = [],
   placeholder = "Select",
   disabled = false,
+  loading = false,
   allowClear = false,
   showSearch = false,
   mode,
@@ -658,6 +660,8 @@ export function Select<T extends string | number = string>({
               id={`${listId}-list`}
               role="listbox"
               aria-label={ariaLabel}
+              aria-busy={loading ? "true" : undefined}
+              data-loading={loading ? "true" : undefined}
               className="fixed z-[70] overflow-auto rounded-lg border border-border bg-popover p-1 shadow-xl"
               style={(() => {
                 const spaceBelow = window.innerHeight - rect.bottom - 8;
@@ -673,6 +677,16 @@ export function Select<T extends string | number = string>({
                 };
               })()}
             >
+              {loading ? (
+                <div
+                  data-testid="select-loading"
+                  role="status"
+                  className="flex items-center gap-1.5 px-2 py-1.5 text-xs text-fg-muted"
+                >
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                  Loading…
+                </div>
+              ) : null}
               {multi && selected.length > 0 ? (
                 <div className="mb-1 flex flex-wrap gap-1 border-b border-border px-1 pb-1.5 pt-1">
                   {selected.map((item) => (
@@ -690,7 +704,9 @@ export function Select<T extends string | number = string>({
                 </div>
               ) : null}
               {visible.length === 0 ? (
-                <div className="px-2 py-2 text-xs text-fg-muted">No matches</div>
+                loading ? null : (
+                  <div className="px-2 py-2 text-xs text-fg-muted">No matches</div>
+                )
               ) : (
                 visible.map((option, index) => {
                   const activeItem = selected.some((row) => String(row) === String(option.value));

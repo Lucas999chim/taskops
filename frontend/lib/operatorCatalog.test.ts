@@ -65,12 +65,16 @@ const CONNECTIONS: ConnectionLists = {
   canManageConnections: false,
   hosts: [{ id: "3", name: "ops-host" }],
   hostsFailed: false,
+  hostsLoading: false,
   sources: [{ id: "7", name: "warehouse" }],
   sourcesFailed: true,
+  sourcesLoading: false,
   http: [{ id: "9", name: "api" }],
   httpFailed: false,
+  httpLoading: false,
   smtp: [{ id: "11", name: "mailer" }],
   smtpFailed: false,
+  smtpLoading: false,
 };
 
 describe("readOperatorCatalog", () => {
@@ -221,6 +225,7 @@ describe("connectionRowsForKind", () => {
     expect(connectionRowsForKind(CONNECTIONS, "data_source")).toEqual({
       rows: CONNECTIONS.sources,
       failed: true,
+      loading: false,
     });
     expect(connectionRowsForKind(CONNECTIONS, "host")?.rows).toEqual(CONNECTIONS.hosts);
     expect(connectionRowsForKind(CONNECTIONS, "http_connection")?.rows).toEqual(CONNECTIONS.http);

@@ -3,7 +3,7 @@ import { act, useEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { Table, Tabs, type TableColumnsType } from "@/components/ui/kit";
+import { Select, Table, Tabs, type TableColumnsType } from "@/components/ui/kit";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -110,6 +110,80 @@ describe("kit.Table loading behavior", () => {
     );
     expect(container.querySelectorAll('[data-testid="table-skeleton-row"]')).toHaveLength(0);
     expect(container.textContent).toContain("Nothing here");
+  });
+});
+
+describe("kit.Select loading", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("marks the open listbox busy and keeps existing options clickable while loading", () => {
+    const onChange = vi.fn();
+    const options = [
+      { value: "alpha", label: "Alpha" },
+      { value: "beta", label: "Beta" },
+    ];
+    const trigger = () => container.querySelector<HTMLButtonElement>('[role="combobox"]');
+
+    act(() =>
+      root.render(
+        <Select aria-label="Source" loading options={options} onChange={onChange} />,
+      ),
+    );
+    act(() => trigger()?.click());
+
+    const listbox = document.body.querySelector<HTMLElement>('[role="listbox"]');
+    expect(listbox).not.toBeNull();
+    expect(listbox?.getAttribute("aria-busy")).toBe("true");
+    expect(listbox?.getAttribute("data-loading")).toBe("true");
+    expect(listbox?.textContent).toContain("Loading…");
+    expect(listbox?.textContent).not.toContain("No matches");
+
+    const option = listbox?.querySelector<HTMLButtonElement>(
+      '[role="option"][data-value="beta"]',
+    );
+    expect(option).not.toBeNull();
+    act(() => option?.click());
+    expect(onChange).toHaveBeenCalledWith("beta");
+
+    act(() =>
+      root.render(
+        <Select
+          aria-label="Source"
+          loading={false}
+          options={options}
+          onChange={onChange}
+        />,
+      ),
+    );
+    act(() => trigger()?.click());
+    const idleListbox = document.body.querySelector<HTMLElement>('[role="listbox"]');
+    expect(idleListbox).not.toBeNull();
+    expect(idleListbox?.hasAttribute("aria-busy")).toBe(false);
+    expect(idleListbox?.hasAttribute("data-loading")).toBe(false);
+    expect(idleListbox?.textContent).not.toContain("Loading…");
+  });
+
+  it("shows the loading row instead of No matches while options are pending", () => {
+    act(() =>
+      root.render(<Select aria-label="Source" loading options={[]} />),
+    );
+    act(() => container.querySelector<HTMLButtonElement>('[role="combobox"]')?.click());
+    const listbox = document.body.querySelector<HTMLElement>('[role="listbox"]');
+    expect(listbox?.getAttribute("aria-busy")).toBe("true");
+    expect(listbox?.textContent).toContain("Loading…");
+    expect(listbox?.textContent).not.toContain("No matches");
   });
 });
 

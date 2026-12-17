@@ -495,19 +495,39 @@ test("operator guide drawer traps focus, wires ARIA tabs, supports arrow keys, a
   expect(await focusInsideDrawer()).toBe(true);
 
   const assertTabAria = async (active: Locator) => {
-    for (const tab of [tabOperator, tabAdvanced, tabPlaceholders]) {
-      const id = await tab.getAttribute("id");
-      const controls = await tab.getAttribute("aria-controls");
-      expect(id, "tab id").toBeTruthy();
-      expect(controls, "tab aria-controls").toBeTruthy();
-      const selected = (await tab.getAttribute("aria-selected")) === "true";
-      await expect(tab).toHaveAttribute("tabindex", selected ? "0" : "-1");
-    }
-    const panel = drawer.getByRole("tabpanel");
     const activeId = await active.getAttribute("id");
     const activeControls = await active.getAttribute("aria-controls");
-    await expect(panel).toHaveAttribute("id", activeControls!);
-    await expect(panel).toHaveAttribute("aria-labelledby", activeId!);
+    expect(activeId, "active tab id").toBeTruthy();
+    expect(activeControls, "active tab aria-controls").toBeTruthy();
+    for (const tab of [tabOperator, tabAdvanced, tabPlaceholders]) {
+      const id = await tab.getAttribute("id");
+      expect(id, "tab id").toBeTruthy();
+      const selected = (await tab.getAttribute("aria-selected")) === "true";
+      const controls = await tab.getAttribute("aria-controls");
+      if (selected) {
+        expect(controls, "active tab aria-controls").toBe(activeControls);
+      } else {
+        expect(controls, "inactive tab aria-controls").toBeNull();
+      }
+      await expect(tab).toHaveAttribute("tabindex", selected ? "0" : "-1");
+    }
+    const panels = drawer.getByRole("tabpanel");
+    await expect(panels).toHaveCount(1);
+    await expect(panels).toHaveAttribute("id", activeControls!);
+    await expect(panels).toHaveAttribute("aria-labelledby", activeId!);
+    const dangling = await page.evaluate(() =>
+      Array.from(document.querySelectorAll<HTMLElement>('[role="tab"][aria-controls]'))
+        .map((tab) => {
+          const id = tab.getAttribute("aria-controls");
+          const target = id ? document.getElementById(id) : null;
+          return {
+            id,
+            ok: Boolean(target && target.getAttribute("role") === "tabpanel"),
+          };
+        })
+        .filter((entry) => !entry.ok),
+    );
+    expect(dangling).toEqual([]);
   };
   await assertTabAria(tabOperator);
 
@@ -575,6 +595,22 @@ test("operator guide drawer traps focus, wires ARIA tabs, supports arrow keys, a
   await expect(drawer).toBeVisible();
   await page.getByTestId("operator-node-n_sql").click();
   await expect(drawer.getByRole("heading", { name: "SQL Execute", level: 2 })).toBeVisible();
+
+  // AC-1: the old node's guide button unmounts on node switch, so Escape must
+  // return focus to the current node's guide button instead of dropping it.
+  const inspectorGuideButton = page.locator(
+    '#design-inspector [data-testid="inspector-guide-button"]',
+  );
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(inspectorGuideButton).toBeFocused();
+
+  // The close button takes the same fallback after switching to another node.
+  await inspectorGuideButton.click();
+  await expect(drawer).toBeVisible();
+  await page.getByTestId("operator-node-n_sensor").click();
+  await expect(drawer.getByRole("heading", { name: "SFTP Sensor", level: 2 })).toBeVisible();
   await drawer.getByRole("button", { name: "Close operator guide" }).click();
   await expect(drawer).toBeHidden();
+  await expect(inspectorGuideButton).toBeFocused();
 });

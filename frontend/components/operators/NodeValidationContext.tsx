@@ -16,12 +16,16 @@ const EMPTY_CONNECTIONS: ConnectionLists = {
   canManageConnections: false,
   hosts: [],
   hostsFailed: false,
+  hostsLoading: false,
   sources: [],
   sourcesFailed: false,
+  sourcesLoading: false,
   http: [],
   httpFailed: false,
+  httpLoading: false,
   smtp: [],
   smtpFailed: false,
+  smtpLoading: false,
 };
 
 const CanvasValidationContext = createContext<CanvasValidationValue>({

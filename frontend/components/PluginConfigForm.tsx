@@ -206,6 +206,7 @@ function ConnectionField({
     options.unshift({ value: current, label: current });
   }
   const failed = source.failed;
+  const loading = source.loading;
   const canManageConnections = connections.canManageConnections === true;
   const hint = failed
     ? connectionFailedHint(canManageConnections)
@@ -218,6 +219,7 @@ function ConnectionField({
         showSearch
         optionFilterProp="label"
         allowClear={!param.required}
+        loading={loading}
         style={{ width: "100%" }}
         value={current || undefined}
         disabled={readOnly}
@@ -225,7 +227,7 @@ function ConnectionField({
         onChange={(next) => onChange(typeof next === "string" ? next : "")}
       />
       {hint ? <span className="inspector-hint">{hint}</span> : null}
-      {!failed && options.length === 0 ? (
+      {!failed && !loading && options.length === 0 ? (
         <span className="inspector-hint">{connectionEmptyHint(canManageConnections)}</span>
       ) : null}
     </>
