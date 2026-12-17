@@ -22,7 +22,8 @@ export function ConnectionsView() {
   const [tab, selectTab] = useTabQuery<ConnectionTab>(CONNECTION_TABS, "sources");
   const controller = useConnectionsController();
 
-  if (controller.ready && !controller.allowed) return <Forbidden />;
+  if (!controller.ready) return null;
+  if (!controller.allowed) return <Forbidden />;
 
   return (
     <>

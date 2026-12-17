@@ -55,7 +55,14 @@ export function OperatorGuideView() {
   );
   const [navOpen, setNavOpen] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
-  const results = useMemo(() => searchOperatorGuide(query), [query]);
+  const pluginEntries = useMemo(
+    () => catalog.entries.filter((entry) => !entry.builtin),
+    [catalog.entries],
+  );
+  const results = useMemo(
+    () => searchOperatorGuide(query, pluginEntries),
+    [query, pluginEntries],
+  );
   const searching = query.trim() !== "";
 
   useEffect(() => {
@@ -256,8 +263,8 @@ export function OperatorGuideView() {
               className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-surface p-4 md:p-5"
               data-testid="guide-search-results"
             >
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h2 className="text-lg font-semibold tracking-tight text-foreground">
+              <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-2">
+                <h2 className="min-w-0 break-words text-lg font-semibold tracking-tight text-foreground">
                   Search results for “{query.trim()}”
                 </h2>
                 <span className="text-xs text-fg-muted">
@@ -304,7 +311,7 @@ export function OperatorGuideView() {
                     >
                       <span className="flex flex-wrap items-center gap-1.5">
                         <span className="text-xs font-semibold text-foreground">{hit.label}</span>
-                        <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-fg-muted">
+                        <code className="max-w-full break-all rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-fg-muted">
                           {hit.id}
                         </code>
                         <span className="text-[10px] uppercase tracking-wide text-fg-muted">
@@ -327,21 +334,21 @@ export function OperatorGuideView() {
               className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-surface p-4 md:p-5"
               data-testid="guide-operator-detail"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={clearSelection}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-fg-muted outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+                  className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-fg-muted outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
                 >
                   <ArrowLeft className="size-3.5" aria-hidden="true" />
                   All operators
                 </button>
-                <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-fg-muted">
+                <code className="min-w-0 max-w-full break-all rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-fg-muted">
                   {selectedOperator}
                 </code>
               </div>
-              <div className="flex flex-col gap-0.5">
-                <h2 className="text-lg font-semibold tracking-tight text-foreground">
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <h2 className="min-w-0 break-words text-lg font-semibold tracking-tight text-foreground">
                   {selectedGuide?.label ?? selectedOperator}
                 </h2>
                 <span className="text-xs text-fg-muted">
@@ -354,7 +361,7 @@ export function OperatorGuideView() {
               </div>
               {selectedPluginMissing ? (
                 <div
-                  className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-5 text-amber-800 dark:text-amber-200"
+                  className="min-w-0 break-words rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-5 text-amber-800 dark:text-amber-200"
                   data-testid="guide-plugin-fallback"
                 >
                   {catalog.status === "loading"

@@ -794,7 +794,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       {
         title: "Environment injected for Python nodes",
         body:
-          "Python, Python Branch, Python Sensor, and plugins receive TASKOPS_XCOM_JSON (direct parents' typed XCom values as JSON), TASKOPS_DOWNSTREAM_IDS (direct child node ids as JSON), and TASKOPS_CONTEXT_JSON (run_id, dag_id, attempt_id, node_id, mode, workdir, attempt, retry_index). Your Environment variables are added on top, so an explicit env value can override an injected one. The taskops SDK is importable for get_connection, get_context, get_xcom, and push_xcom.",
+          "Python, Python Branch, Python Sensor, and plugins receive TASKOPS_XCOM_JSON (direct parents' typed XCom values as JSON), TASKOPS_DOWNSTREAM_IDS (direct child node ids as JSON), and TASKOPS_CONTEXT_JSON (run_id, dag_id, attempt_id, node_id, mode, workdir, attempt, retry_index). Node env can override TASKOPS_XCOM_JSON and TASKOPS_DOWNSTREAM_IDS, but TASKOPS_CONTEXT_JSON is always injected after node env and cannot be overridden. The taskops SDK is importable for get_connection, get_context, get_xcom, and push_xcom.",
         bullets: [
           "A Python exception or non-zero exit fails the attempt; syntax errors are refused before the interpreter starts with only a line number (no source text) in the log.",
           "Cancel and timeout kill the process group. Memory, file size, open-file, and CPU limits apply; a limit failure reports resource limit exceeded.",
@@ -2285,10 +2285,12 @@ export function buildPluginGuide(entry: OperatorCatalogEntry | null): OperatorGu
 /* Search                                                              */
 /* ------------------------------------------------------------------ */
 
+export type OperatorSearchCategory = GuideCategoryId | "Custom plugin";
+
 export type OperatorSearchHit = {
   readonly id: string;
   readonly label: string;
-  readonly category: GuideCategoryId;
+  readonly category: OperatorSearchCategory;
   readonly snippet: string;
 };
 
@@ -2347,6 +2349,29 @@ function flattenSectionTexts(section: AdvanceGuideSection | PlaceholderGuideSect
   return texts.filter((text) => text.trim() !== "");
 }
 
+function flattenPluginTexts(entry: OperatorCatalogEntry): string[] {
+  const texts: string[] = [
+    "custom plugin",
+    "plugin",
+    entry.id,
+    entry.label,
+    entry.category,
+    entry.description,
+    entry.kind,
+  ];
+  for (const param of entry.params) {
+    texts.push(
+      param.name,
+      param.label,
+      param.type,
+      param.description,
+      param.connectionKind ?? "",
+      ...param.options.map((option) => String(option)),
+    );
+  }
+  return texts.filter((text) => text.trim() !== "");
+}
+
 function matchesAllTokens(texts: string[], tokens: string[]): boolean {
   const haystack = texts.join("\n").toLowerCase();
   return tokens.every((token) => haystack.includes(token));
@@ -2369,22 +2394,45 @@ function snippetFor(texts: string[], tokens: string[]): string {
   return prefix + chosen.slice(start, end) + suffix;
 }
 
-/** Case-insensitive keyword search across all operators and global guide sections. */
-export function searchOperatorGuide(rawQuery: string): GuideSearchResults {
+/**
+ * Case-insensitive keyword search across all built-in operators, loaded custom
+ * plugin metadata, and global guide sections.
+ */
+export function searchOperatorGuide(
+  rawQuery: string,
+  plugins: readonly OperatorCatalogEntry[] = [],
+): GuideSearchResults {
   const query = rawQuery.trim();
   const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return { query, operators: [], sections: [] };
 
   const operators: OperatorSearchHit[] = [];
+  const seenIds = new Set<string>();
   for (const id of OPERATOR_ORDER) {
     if (!isBuiltinGuideId(id)) continue;
     const entry = OPERATOR_GUIDE[id];
     const texts = flattenEntryTexts(entry);
     if (!matchesAllTokens(texts, tokens)) continue;
+    seenIds.add(entry.id);
     operators.push({
       id: entry.id,
       label: entry.label,
       category: entry.category,
+      snippet: snippetFor(texts, tokens),
+    });
+  }
+
+  const seenPluginIds = new Set<string>();
+  for (const plugin of plugins) {
+    if (plugin.builtin || isBuiltinGuideId(plugin.id) || seenPluginIds.has(plugin.id)) continue;
+    if (seenIds.has(plugin.id)) continue;
+    const texts = flattenPluginTexts(plugin);
+    if (!matchesAllTokens(texts, tokens)) continue;
+    seenPluginIds.add(plugin.id);
+    operators.push({
+      id: plugin.id,
+      label: plugin.label,
+      category: "Custom plugin",
       snippet: snippetFor(texts, tokens),
     });
   }

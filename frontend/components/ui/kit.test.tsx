@@ -195,3 +195,36 @@ describe("kit.Tabs keepMounted", () => {
     ).toBe("true");
   });
 });
+
+describe("kit.Tabs repeat click", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("does not call onChange when the active tab is clicked again", () => {
+    const onChange = vi.fn();
+    const items = [
+      { key: "users", label: "Users", children: <div>Users</div> },
+      { key: "teams", label: "Teams", children: <div>Teams</div> },
+    ];
+    act(() => root.render(<Tabs activeKey="users" onChange={onChange} items={items} />));
+    const tabs = () => container.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+
+    act(() => tabs()[0]?.click());
+    expect(onChange).not.toHaveBeenCalled();
+
+    act(() => tabs()[1]?.click());
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("teams");
+  });
+});

@@ -403,3 +403,79 @@ describe("custom plugin guide fallback", () => {
 function entryTextFromGuide(guide: ReturnType<typeof buildPluginGuide>): string {
   return JSON.stringify(guide);
 }
+
+describe("operator guide environment override accuracy", () => {
+  it("documents that TASKOPS_CONTEXT_JSON cannot be overridden while XCOM and downstream ids can", () => {
+    const text = entryText(OPERATOR_GUIDE.python);
+    expect(text).toContain("TASKOPS_CONTEXT_JSON is always injected after node env and cannot be overridden");
+    expect(text).toContain("Node env can override TASKOPS_XCOM_JSON and TASKOPS_DOWNSTREAM_IDS");
+    expect(text).not.toContain("an explicit env value can override an injected one");
+    for (const id of ["python_branch", "python_sensor"] as const) {
+      const childText = entryText(OPERATOR_GUIDE[id]);
+      expect(childText).not.toContain("an explicit env value can override an injected one");
+    }
+  });
+});
+
+describe("operator guide search with custom plugins", () => {
+  const plugin: OperatorCatalogEntry = {
+    id: "example_echo",
+    label: "Example Echo",
+    category: "Examples",
+    description: "Echoes its parameters into XCom. Safe, side-effect free.",
+    icon: "Sparkles",
+    kind: "standard",
+    builtin: false,
+    params: [
+      {
+        name: "message",
+        label: "Message",
+        type: "string",
+        required: true,
+        default: "hello",
+        options: [],
+        connectionKind: null,
+        templateable: true,
+        description: "A short one-line value.",
+      },
+    ],
+  };
+
+  it("keeps the one-argument call backwards compatible", () => {
+    expect(searchOperatorGuide("example_echo").operators).toEqual([]);
+  });
+
+  it("indexes loaded non-builtin plugin metadata and labels hits", () => {
+    const byId = searchOperatorGuide("example_echo", [plugin]);
+    expect(byId.operators.map((hit) => hit.id)).toEqual(["example_echo"]);
+    expect(byId.operators[0]).toMatchObject({
+      id: "example_echo",
+      label: "Example Echo",
+      category: "Custom plugin",
+    });
+    expect(byId.operators[0]?.snippet).toContain("example_echo");
+
+    const byParam = searchOperatorGuide("message", [plugin]);
+    expect(byParam.operators.map((hit) => hit.id)).toContain("example_echo");
+
+    const byDescription = searchOperatorGuide("side-effect", [plugin]);
+    expect(byDescription.operators.map((hit) => hit.id)).toEqual(["example_echo"]);
+  });
+
+  it("excludes built-in entries and deduplicates plugin ids", () => {
+    const builtinEntry: OperatorCatalogEntry = {
+      ...plugin,
+      id: "bash",
+      label: "Bash",
+      builtin: true,
+    };
+    const results = searchOperatorGuide("bash", [builtinEntry, { ...plugin, id: "bash", builtin: false }]);
+    expect(results.operators.map((hit) => hit.id)).toContain("bash");
+    expect(results.operators.filter((hit) => hit.category === "Custom plugin")).toEqual([]);
+    expect(results.operators.filter((hit) => hit.id === "bash")).toHaveLength(1);
+
+    const duplicate = searchOperatorGuide("example_echo", [plugin, { ...plugin, label: "Example Echo Copy" }]);
+    expect(duplicate.operators).toHaveLength(1);
+    expect(duplicate.operators[0]?.label).toBe("Example Echo");
+  });
+});

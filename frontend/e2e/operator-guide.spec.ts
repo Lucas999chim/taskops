@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 const USERNAME = process.env.E2E_USERNAME ?? "admin";
 const PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
@@ -415,5 +415,166 @@ test("operator guide page supports search, category navigation, deep links, copy
   expect(overflow.documentWidth).toBeLessThanOrEqual(overflow.viewportWidth + 1);
   expect(overflow.bodyWidth).toBeLessThanOrEqual(overflow.viewportWidth + 1);
 
+  // AC-5: a 300-character unknown operator deep link never overflows horizontally at 390px.
+  const longOperator = `missing_${"x".repeat(292)}`;
+  expect(longOperator).toHaveLength(300);
+  await page.setViewportSize({ width: 390, height: 812 });
+  await page.goto(`/operator-guide?operator=${longOperator}`);
+  const longFallback = page.getByTestId("guide-plugin-fallback");
+  await expect(longFallback).toContainText(longOperator);
+  const longOverflow = await page.evaluate(() => ({
+    documentScrollWidth: document.documentElement.scrollWidth,
+    documentClientWidth: document.documentElement.clientWidth,
+    bodyScrollWidth: document.body.scrollWidth,
+    bodyClientWidth: document.body.clientWidth,
+  }));
+  expect(longOverflow.documentScrollWidth).toBeLessThanOrEqual(longOverflow.documentClientWidth);
+  expect(longOverflow.bodyScrollWidth).toBeLessThanOrEqual(longOverflow.bodyClientWidth);
+  const fallbackOverflow = await longFallback.evaluate((element) => ({
+    scrollWidth: element.scrollWidth,
+    clientWidth: element.clientWidth,
+  }));
+  expect(fallbackOverflow.scrollWidth).toBeLessThanOrEqual(fallbackOverflow.clientWidth);
+
+  // AC-7: search indexes loaded custom plugins and opens their guide details.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/operator-guide");
+  const pluginSearch = page.getByLabel("Search operator guide");
+  await pluginSearch.fill("example_echo");
+  const pluginHit = page.getByTestId("guide-search-operator-example_echo");
+  await expect(pluginHit).toBeVisible({ timeout: 20_000 });
+  await expect(pluginHit).toContainText("Example Echo");
+  await expect(pluginHit).toContainText("Custom plugin");
+  await expect(page.getByTestId("guide-search-operator-example_echo")).toHaveCount(1);
+  await pluginHit.click();
+  await expect(page).toHaveURL(/\/operator-guide\?operator=example_echo$/);
+  const pluginDetail = page.getByTestId("guide-operator-detail");
+  await expect(pluginDetail).toContainText("Example Echo");
+  await expect(pluginDetail).toContainText("Custom plugin");
+  await expect(pluginDetail).toContainText("message");
+
+  // AC-6: the Python guide documents the non-overridable context variable.
+  await page.goto("/operator-guide?operator=python");
+  await expect(page.getByTestId("guide-operator-detail")).toContainText(
+    "TASKOPS_CONTEXT_JSON is always injected after node env and cannot be overridden",
+  );
+
   expect(errors).toEqual([]);
+});
+
+test("operator guide drawer traps focus, wires ARIA tabs, supports arrow keys, and restores focus", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  const dagId = await createDraftTask(page, `E2E guide focus ${Date.now()}`, guideDefinition());
+  await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(6);
+  await page.getByTestId("operator-node-n_bash").click();
+  const guideButton = page.getByRole("button", { name: "? Guide", exact: true });
+  await expect(guideButton).toBeEnabled();
+  await guideButton.click();
+  const drawer = page.getByTestId("operator-guide-drawer");
+  await expect(drawer).toBeVisible();
+
+  const tabs = drawer.getByRole("tab");
+  await expect(tabs).toHaveCount(3);
+  const tabOperator = drawer.getByRole("tab", { name: "This operator" });
+  const tabAdvanced = drawer.getByRole("tab", { name: "Advanced" });
+  const tabPlaceholders = drawer.getByRole("tab", { name: "Placeholders & Rules" });
+
+  // Focus moves into the drawer when it opens.
+  await expect(tabOperator).toBeFocused();
+  const focusInsideDrawer = () =>
+    page.evaluate(() => {
+      const drawerElement = document.querySelector('[data-testid="operator-guide-drawer"]');
+      return Boolean(
+        drawerElement && document.activeElement && drawerElement.contains(document.activeElement),
+      );
+    });
+  expect(await focusInsideDrawer()).toBe(true);
+
+  const assertTabAria = async (active: Locator) => {
+    for (const tab of [tabOperator, tabAdvanced, tabPlaceholders]) {
+      const id = await tab.getAttribute("id");
+      const controls = await tab.getAttribute("aria-controls");
+      expect(id, "tab id").toBeTruthy();
+      expect(controls, "tab aria-controls").toBeTruthy();
+      const selected = (await tab.getAttribute("aria-selected")) === "true";
+      await expect(tab).toHaveAttribute("tabindex", selected ? "0" : "-1");
+    }
+    const panel = drawer.getByRole("tabpanel");
+    const activeId = await active.getAttribute("id");
+    const activeControls = await active.getAttribute("aria-controls");
+    await expect(panel).toHaveAttribute("id", activeControls!);
+    await expect(panel).toHaveAttribute("aria-labelledby", activeId!);
+  };
+  await assertTabAria(tabOperator);
+
+  // Arrow keys, Home, and End switch tabs and move focus with them.
+  await tabOperator.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(tabAdvanced).toHaveAttribute("aria-selected", "true");
+  await expect(tabAdvanced).toBeFocused();
+  await expect(drawer.getByTestId("guide-operator-advanced-notes")).toBeVisible();
+  await assertTabAria(tabAdvanced);
+
+  await page.keyboard.press("End");
+  await expect(tabPlaceholders).toHaveAttribute("aria-selected", "true");
+  await expect(tabPlaceholders).toBeFocused();
+  await assertTabAria(tabPlaceholders);
+
+  await page.keyboard.press("ArrowRight");
+  await expect(tabOperator).toHaveAttribute("aria-selected", "true");
+  await expect(tabOperator).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(tabPlaceholders).toHaveAttribute("aria-selected", "true");
+  await expect(tabPlaceholders).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(tabOperator).toHaveAttribute("aria-selected", "true");
+  await expect(tabOperator).toBeFocused();
+  await assertTabAria(tabOperator);
+
+  // Tab and Shift+Tab trap focus inside the drawer and cycle through every control.
+  const focusableCount = await drawer.evaluate((element) => {
+    const selector =
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    return Array.from(element.querySelectorAll<HTMLElement>(selector)).filter(
+      (node) =>
+        node.tabIndex >= 0 &&
+        node.getAttribute("aria-hidden") !== "true" &&
+        (node.offsetWidth > 0 || node.offsetHeight > 0 || node.getClientRects().length > 0),
+    ).length;
+  });
+  expect(focusableCount).toBeGreaterThan(2);
+  for (let index = 0; index < focusableCount + 2; index += 1) {
+    await page.keyboard.press("Tab");
+    expect(await focusInsideDrawer(), `Tab ${index + 1} should stay inside the drawer`).toBe(true);
+  }
+  for (let index = 0; index < focusableCount + 2; index += 1) {
+    await page.keyboard.press("Shift+Tab");
+    expect(await focusInsideDrawer(), `Shift+Tab ${index + 1} should stay inside the drawer`).toBe(
+      true,
+    );
+  }
+
+  // Escape closes the drawer and restores focus to the original trigger.
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(guideButton).toBeFocused();
+
+  // The close button also restores focus to the trigger.
+  await guideButton.click();
+  await expect(drawer).toBeVisible();
+  await drawer.getByRole("button", { name: "Close operator guide" }).click();
+  await expect(drawer).toBeHidden();
+  await expect(guideButton).toBeFocused();
+
+  // The drawer has no full-screen backdrop: clicking a canvas node still switches nodes.
+  await guideButton.click();
+  await expect(drawer).toBeVisible();
+  await page.getByTestId("operator-node-n_sql").click();
+  await expect(drawer.getByRole("heading", { name: "SQL Execute", level: 2 })).toBeVisible();
+  await drawer.getByRole("button", { name: "Close operator guide" }).click();
+  await expect(drawer).toBeHidden();
 });
