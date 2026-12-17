@@ -99,6 +99,10 @@ class ConnectionNotFoundError(BrokerError):
     code = "ConnectionNotFoundError"
 
 
+class ConnectionScopeError(BrokerError):
+    code = "ConnectionScopeError"
+
+
 class ConnectionKindError(BrokerError):
     code = "ConnectionKindError"
 
@@ -134,10 +138,12 @@ class ConnectionBroker:
         workdir: str | Path,
         run_dir: str | Path | None = None,
         cancel: object | None = None,
+        allowed_connection_team_ids: frozenset[int] | None = None,
     ) -> None:
         self.log_path = Path(log_path)
         self.workdir = Path(workdir).resolve()
         self.run_dir = Path(run_dir).resolve() if run_dir is not None else None
+        self._allowed_team_ids = allowed_connection_team_ids
         self.masker = LogMasker()
         self._cancel = cancel
         self._closing = threading.Event()
@@ -349,6 +355,12 @@ class ConnectionBroker:
                     "pass kind= to choose one"
                 )
             resolved_kind, row = rows[0]
+            if (
+                self._allowed_team_ids is not None
+                and getattr(row, "team_id", None) is not None
+                and row.team_id not in self._allowed_team_ids
+            ):
+                raise ConnectionScopeError("connection is not available to your team")
             descriptor = _public(row, resolved_kind)
             token = f"{resolved_kind}:{row.id}"
             self._tokens[token] = _Token(resolved_kind, int(row.id), str(row.name))

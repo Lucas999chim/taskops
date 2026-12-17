@@ -338,6 +338,20 @@ def _params(raw: object) -> tuple[ParamSpec, ...]:
             templateable = param_type in ("string", "text")
         if not isinstance(templateable, bool):
             raise ManifestError(f"param {name} templateable must be a boolean")
+        # A connection reference must stay a fixed name or id. If it were
+        # rendered through templates, an editor could hide a foreign-team id
+        # inside {{ var.* }} / {{ input.* }} and bypass the static scope check.
+        if param_type == "connection" and templateable:
+            raise ManifestError(f"param {name} type connection cannot be templateable")
+        default = item.get("default")
+        if (
+            param_type == "connection"
+            and isinstance(default, str)
+            and ("{{" in default or "}}" in default)
+        ):
+            raise ManifestError(
+                f"param {name} connection default cannot contain a template"
+            )
         description = item.get("description", "")
         if not isinstance(description, str):
             raise ManifestError(f"param {name} description must be a string")
@@ -347,7 +361,7 @@ def _params(raw: object) -> tuple[ParamSpec, ...]:
                 label=label.strip(),
                 type=param_type,
                 required=required,
-                default=item.get("default"),
+                default=default,
                 options=tuple(options),
                 connection_kind=connection_kind or None,
                 templateable=templateable,
@@ -355,6 +369,45 @@ def _params(raw: object) -> tuple[ParamSpec, ...]:
             )
         )
     return tuple(params)
+
+
+def declared_connection_params(raw: object) -> tuple[ParamSpec, ...]:
+    """Connection parameters a raw manifest declares, even when invalid.
+
+    A manifest that fails validation is never executable, but its declared
+    connection parameter names still count as reference keys. That keeps
+    save/publish and execution admission able to reject a definition hiding a
+    template or foreign reference behind an invalid plugin id.
+    """
+    if not isinstance(raw, dict):
+        return ()
+    items = raw.get("params")
+    if not isinstance(items, list):
+        return ()
+    found: list[ParamSpec] = []
+    seen: set[str] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        if not isinstance(name, str) or PARAM_NAME.fullmatch(name.strip()) is None:
+            continue
+        name = name.strip()
+        if name in seen or item.get("type", "string") != "connection":
+            continue
+        seen.add(name)
+        kind = item.get("connection_kind")
+        if kind not in CONNECTION_KINDS:
+            kind = None
+        found.append(
+            ParamSpec(
+                name=name,
+                label=name,
+                type="connection",
+                connection_kind=kind,
+            )
+        )
+    return tuple(found)
 
 
 def resolve_plugin_file(spec: PluginSpec) -> Path:
@@ -438,6 +491,7 @@ def execute(spec: PluginSpec, ctx: AttemptCtx) -> OperatorOutcome:
                 ),
                 operator=spec.operator_id,
                 run_dir=ctx.run_dir,
+                allowed_connection_team_ids=ctx.allowed_connection_team_ids,
             )
     except OutsideWorkdir:
         append_log(ctx.log_path, OUTSIDE_WORKDIR, level="ERROR")
@@ -553,6 +607,7 @@ def _poke_sensor_once(
                     operator=spec.operator_id,
                     run_dir=ctx.run_dir,
                     announce=False,
+                    allowed_connection_team_ids=ctx.allowed_connection_team_ids,
                 )
                 payload = read_result(target)
             finally:

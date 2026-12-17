@@ -28,6 +28,10 @@ from app.models.attempt import Attempt, AttemptStatus
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
+from app.services.connection_scope import (
+    node_connection_scope_error,
+    run_connection_team_ids,
+)
 from app.services.graph import (
     direct_downstream,
     direct_parents,
@@ -159,6 +163,7 @@ def _run(attempt_id: int) -> OperatorOutcome:
         run_created_at,
         run_triggered_by,
         run_scheduled,
+        connection_team_ids,
     ) = loaded
     try:
         with open_scope(run_id, definition, dry_run=False) as scope:
@@ -182,6 +187,7 @@ def _run(attempt_id: int) -> OperatorOutcome:
                 run_created_at=run_created_at,
                 run_triggered_by=run_triggered_by,
                 run_scheduled=run_scheduled,
+                connection_team_ids=connection_team_ids,
             )
     except CredentialError:
         append_log(log_path, "inputs decrypt failed", level="ERROR")
@@ -214,6 +220,11 @@ def _load(attempt_id: int):
         if node is None:
             return OperatorOutcome("failed", "node_not_in_graph", retryable=False)
         xcom, typed = load_run_xcom(session, run.id)
+        connection_team_ids = run_connection_team_ids(
+            session,
+            triggered_by=run.triggered_by,
+            scheduled=bool(run.scheduled),
+        )
         return (
             run.id,
             run.dag_id,
@@ -233,6 +244,7 @@ def _load(attempt_id: int):
             run.created_at,
             run.triggered_by,
             bool(run.scheduled),
+            connection_team_ids,
         )
 
 
@@ -257,6 +269,7 @@ def _run_operator(
     run_created_at,
     run_triggered_by,
     run_scheduled,
+    connection_team_ids: frozenset[int] | None = None,
 ) -> OperatorOutcome:
     operator = node.get("operator")
     if operator in ("start", "branch", "empty"):
@@ -280,6 +293,17 @@ def _run_operator(
         append_log(log_path, failed_message(str(operator), exc.reason), level="ERROR")
         return OperatorOutcome("failed", exc.reason, retryable=False)
     node_id = node.get("id") if isinstance(node.get("id"), str) else ""
+    with get_session_factory()() as session:
+        scope_problem = node_connection_scope_error(
+            session,
+            connection_team_ids,
+            node_id=node_id,
+            operator=operator,
+            config=rendered,
+        )
+    if scope_problem is not None:
+        append_log(log_path, failed_message(str(operator), scope_problem), level="ERROR")
+        return OperatorOutcome("failed", scope_problem, retryable=False)
     append_log(log_path, f"operator {operator} node {node_id}", level="INFO")
     outcome = run_operator(
         AttemptCtx(
@@ -308,6 +332,7 @@ def _run_operator(
             run_created_at=run_created_at,
             run_triggered_by=run_triggered_by,
             run_scheduled=run_scheduled,
+            allowed_connection_team_ids=connection_team_ids,
         )
     )
     if outcome.status == "failed" and not _is_retryable_failure(outcome.message):

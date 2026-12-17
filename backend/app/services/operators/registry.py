@@ -30,6 +30,7 @@ from app.services.operators.plugin_runner import (
     ManifestError,
     PluginSpec,
     check as check_plugin,
+    declared_connection_params,
     execute as execute_plugin,
     package_name,
     read_manifest,
@@ -106,6 +107,10 @@ class OperatorRegistry:
         self._lock = threading.RLock()
         self._builtins: dict[str, Operator] | None = None
         self._plugins: dict[str, LoadedPlugin] = {}
+        # Connection params declared by plugins whose manifest was rejected.
+        # The plugin stays unexecutable, but its reference keys still let
+        # scope checks see a hidden template/foreign ref on save or admission.
+        self._declared_connection_params: dict[str, tuple[ParamSpec, ...]] = {}
         self._errors: list[dict[str, str]] = []
         self._fingerprint: object = _UNSET
         self._directory: str | None = None
@@ -132,6 +137,7 @@ class OperatorRegistry:
     def reset(self) -> None:
         with self._lock:
             self._plugins = {}
+            self._declared_connection_params = {}
             self._errors = []
             self._fingerprint = _UNSET
             self._directory = None
@@ -151,17 +157,21 @@ class OperatorRegistry:
 
     def _scan_locked(self, directory: Path | None) -> None:
         plugins: dict[str, LoadedPlugin] = {}
+        declared: dict[str, tuple[ParamSpec, ...]] = {}
         errors: list[dict[str, str]] = []
         self._directory = str(directory) if directory is not None else None
         if directory is not None and directory.is_dir():
             for file_label, path, root, package in _candidates(directory, errors):
+                raw: object = None
                 try:
                     raw = read_manifest(path, root, package)
                     plugin_id, manifest, params = validate_manifest(raw)
                 except ManifestError as exc:
+                    _remember_declared(declared, raw, self._builtin_bindings())
                     errors.append({"file": file_label, "error": exc.reason})
                     continue
                 except Exception as exc:  # a probe failure is one error entry
+                    _remember_declared(declared, raw, self._builtin_bindings())
                     errors.append({"file": file_label, "error": _safe_error(exc)})
                     continue
                 if plugin_id in self._builtin_bindings():
@@ -184,6 +194,7 @@ class OperatorRegistry:
                     plugin_id, manifest, params, path, root, package, file_label
                 )
         self._plugins = plugins
+        self._declared_connection_params = declared
         self._errors = errors
         self._fingerprint = _fingerprint(directory)
         self._last_scan_at = datetime.now(timezone.utc).isoformat()
@@ -223,7 +234,7 @@ class OperatorRegistry:
         with self._lock:
             plugin = self._plugins.get(operator)
             if plugin is None:
-                return ()
+                return self._declared_connection_params.get(operator, ())
             return tuple(param for param in plugin.params if param.type == "connection")
 
     # -- public status -----------------------------------------------------
@@ -353,8 +364,12 @@ def _build_plugin(
         kind=str(manifest["kind"]),
         params=params,
     )
+    # Validation already refuses templateable connection params; excluding
+    # them here as well keeps a connection reference literal at every layer.
     expand = tuple(
-        ExpandSite((param.name,), "plain") for param in params if param.templateable
+        ExpandSite((param.name,), "plain")
+        for param in params
+        if param.templateable and param.type != "connection"
     )
     seat = PluginSeat(params) if any(param.type == "connection" for param in params) else None
     operator = Operator(
@@ -431,6 +446,25 @@ def _candidates(
         elif resolved.is_file() and resolved.suffix == ".py":
             found.append((child.name, resolved, root, None))
     return found
+
+
+def _remember_declared(
+    declared: dict[str, tuple[ParamSpec, ...]],
+    raw: object,
+    builtins: dict[str, Operator],
+) -> None:
+    """Keep a rejected manifest's connection keys for static scope checks."""
+    if not isinstance(raw, dict):
+        return
+    raw_id = raw.get("id")
+    if not isinstance(raw_id, str):
+        return
+    plugin_id = raw_id.strip()
+    if plugin_id in builtins or plugin_id in declared:
+        return
+    params = declared_connection_params(raw)
+    if params:
+        declared[plugin_id] = params
 
 
 def _plugin_payload(plugin: LoadedPlugin) -> dict[str, object]:

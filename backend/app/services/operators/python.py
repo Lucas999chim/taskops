@@ -106,6 +106,7 @@ def run_python(
     operator: str = "python",
     run_dir: Path | None = None,
     announce: bool = True,
+    allowed_connection_team_ids: frozenset[int] | None = None,
 ) -> OperatorOutcome:
     """Run one source string in an isolated interpreter.
 
@@ -128,7 +129,11 @@ def run_python(
         append_log(log_path, running_message(operator, "inline interpreter"), level="INFO")
     flag_read, flag_write = os.pipe()
     broker = ConnectionBroker(
-        log_path=log_path, workdir=cwd, run_dir=run_dir, cancel=cancel
+        log_path=log_path,
+        workdir=cwd,
+        run_dir=run_dir,
+        cancel=cancel,
+        allowed_connection_team_ids=allowed_connection_team_ids,
     )
     broker.start()
     try:
@@ -325,6 +330,7 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
                     extra_env=_with_context(extra_env, ctx, mode, cwd),
                     operator="python",
                     run_dir=ctx.run_dir,
+                    allowed_connection_team_ids=ctx.allowed_connection_team_ids,
                 )
         except OutsideWorkdir:
             append_log(ctx.log_path, OUTSIDE_WORKDIR, level="ERROR")
@@ -339,6 +345,7 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
                 cwd=cwd,
                 extra_env=_with_context(extra_env, ctx, mode, cwd),
                 run_dir=ctx.run_dir,
+                allowed_connection_team_ids=ctx.allowed_connection_team_ids,
             )
     except OutsideWorkdir:
         append_log(ctx.log_path, OUTSIDE_WORKDIR, level="ERROR")

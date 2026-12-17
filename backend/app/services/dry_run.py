@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from app.database import get_session_factory
+from app.services.connection_scope import node_connection_scope_error
 from app.services.graph import START_OPERATOR
 from app.services.logs import append_log
 from app.services.operators.binding import CheckEnv
@@ -38,6 +40,7 @@ def check_node(
     log_path: Path,
     scope: TemplateScope,
     outgoing: list[object] | None = None,
+    allowed_connection_team_ids: frozenset[int] | None = None,
 ) -> OperatorOutcome:
     """Check one node. Success means it could run; nothing was executed."""
     operator = node.get("operator")
@@ -45,6 +48,17 @@ def check_node(
         append_log(log_path, "dry-run: start", level="INFO")
         return OperatorOutcome("success", "")
     config = node.get("config") if isinstance(node.get("config"), dict) else {}
+    node_id = node.get("id") if isinstance(node.get("id"), str) else ""
+    with get_session_factory()() as session:
+        scope_problem = node_connection_scope_error(
+            session,
+            allowed_connection_team_ids,
+            node_id=node_id,
+            operator=operator,
+            config=config,
+        )
+    if scope_problem is not None:
+        return _fail(log_path, scope_problem)
     try:
         check_templates(config, sites=expand_sites(operator), parents=parents, scope=scope)
     except TemplateError as exc:

@@ -112,6 +112,7 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
                     ),
                     operator=OPERATOR,
                     run_dir=ctx.run_dir,
+                    allowed_connection_team_ids=ctx.allowed_connection_team_ids,
                 )
         except OutsideWorkdir:
             append_log(ctx.log_path, OUTSIDE_WORKDIR, level="ERROR")
@@ -138,6 +139,7 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
                     ),
                     operator=OPERATOR,
                     run_dir=ctx.run_dir,
+                    allowed_connection_team_ids=ctx.allowed_connection_team_ids,
                 )
         except OutsideWorkdir:
             append_log(ctx.log_path, OUTSIDE_WORKDIR, level="ERROR")

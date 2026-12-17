@@ -24,8 +24,9 @@ class ParamSpec:
     """One manifest parameter of a custom operator.
 
     ``templateable`` controls whether the value is rendered through the normal
-    ``{{ ... }}`` pass. A plugin may set it on any type; ``string`` and ``text``
-    default to true, every other type defaults to false.
+    ``{{ ... }}`` pass. ``string`` and ``text`` default to true, every other
+    type defaults to false. A ``connection`` parameter is never templateable:
+    its value must stay a fixed name or id so team scope can resolve it.
     """
 
     name: str
@@ -98,6 +99,10 @@ class AttemptCtx:
     # re-check the target ACL at execution time.
     run_triggered_by: str | None = None
     run_scheduled: bool = False
+    # Liveness-checked team scope for connections resolved by this node:
+    # None is unrestricted (admin/scheduled), otherwise only Global rows or
+    # rows scoped to one of these team ids may be used.
+    allowed_connection_team_ids: frozenset[int] | None = None
 
 
 @dataclass(frozen=True)

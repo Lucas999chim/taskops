@@ -653,3 +653,607 @@ def test_editor_cannot_bypass_scope_through_debug_dry_run_or_try_run(client):
         json={"definition": _sql_definition(global_source["id"])},
     )
     assert allowed.status_code == 201, allowed.text
+
+
+TEMPLATEABLE_PLUGIN_SOURCE = '''
+MANIFEST = {
+    "id": "scoped_template",
+    "label": "Scoped Template",
+    "category": "Custom",
+    "description": "Connection parameter that must not be templateable.",
+    "params": [
+        {
+            "name": "source",
+            "label": "Source",
+            "type": "connection",
+            "connection_kind": "data_source",
+            "required": True,
+            "templateable": True,
+        }
+    ],
+}
+
+
+def run(params, ctx):
+    return {}
+'''
+
+DYNAMIC_LOOKUP_PLUGIN_SOURCE = '''
+MANIFEST = {
+    "id": "dynamic_lookup",
+    "label": "Dynamic Lookup",
+    "category": "Custom",
+    "description": "Resolves a connection from a templated string at runtime.",
+    "params": [
+        {
+            "name": "source",
+            "label": "Source",
+            "type": "string",
+            "templateable": True,
+            "required": True,
+        }
+    ],
+}
+
+
+def run(params, ctx):
+    from taskops import get_connection
+    connection = get_connection(params["source"], kind="data_source")
+    rows = connection.query("SELECT 42 AS n")
+    print("DYNAMIC_QUERY_RAN " + str(len(rows)))
+    return {}
+'''
+
+
+def _install_plugin(tmp_path, monkeypatch, name: str, source: str) -> None:
+    directory = tmp_path / "plugins"
+    directory.mkdir(exist_ok=True)
+    (directory / name).write_text(source, encoding="utf-8")
+    monkeypatch.setenv("TASKOPS_PLUGINS_DIR", str(directory))
+    get_settings.cache_clear()
+    registry.reset()
+
+
+def _restore_plugins(monkeypatch) -> None:
+    registry.reset()
+    monkeypatch.delenv("TASKOPS_PLUGINS_DIR", raising=False)
+    get_settings.cache_clear()
+
+
+def test_templateable_connection_parameter_manifest_is_rejected(
+    client, tmp_path, monkeypatch
+):
+    _install_plugin(
+        tmp_path, monkeypatch, "scoped_template.py", TEMPLATEABLE_PLUGIN_SOURCE
+    )
+    try:
+        response = client.get("/operators/catalog")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert "scoped_template" not in {row["id"] for row in body["operators"]}
+        errors = {row["file"]: row["error"] for row in body["errors"]}
+        assert "scoped_template.py" in errors
+        assert "cannot be templateable" in errors["scoped_template.py"]
+    finally:
+        _restore_plugins(monkeypatch)
+
+
+def test_templateable_connection_parameter_is_blocked_across_all_entry_points(
+    client, tmp_path, monkeypatch
+):
+    from sqlalchemy import select
+
+    from app.models.dag_version import DagVersion
+    from app.models.run import Run
+
+    _install_plugin(
+        tmp_path, monkeypatch, "scoped_template.py", TEMPLATEABLE_PLUGIN_SOURCE
+    )
+    try:
+        team_a = create_team(client, "Team A")
+        team_b = create_team(client, "Team B")
+        foreign = client.post(
+            "/data-sources", json=_body("/data-sources", "team-a-db", team_a)
+        ).json()
+        folder_id = create_folder(client, "Template folder")
+        editor_b = _editor(client, "template-editor", folder_id)
+        add_team_member(client, team_b, "template-editor")
+        task = client.post(
+            "/dags", json={"name": "template task", "folder_id": folder_id}
+        )
+        assert task.status_code == 201, task.text
+        task_id = int(task.json()["id"])
+        definition = {
+            "nodes": [
+                {
+                    "id": "lookup",
+                    "display_name": "lookup",
+                    "operator": "scoped_template",
+                    "config": {"source": "{{ var.pick }}"},
+                }
+            ],
+            "edges": [],
+            "variables": [{"name": "pick", "value": str(foreign["id"])}],
+        }
+
+        attempts = (
+            (
+                "draft",
+                lambda: client.put(
+                    f"/dags/{task_id}/draft",
+                    headers=editor_b,
+                    json={"definition": definition},
+                ),
+            ),
+            (
+                "publish",
+                lambda: client.post(
+                    f"/dags/{task_id}/versions",
+                    headers=editor_b,
+                    json={"definition": definition},
+                ),
+            ),
+            (
+                "debug",
+                lambda: client.post(
+                    f"/dags/{task_id}/debug",
+                    headers=editor_b,
+                    json={"definition": definition},
+                ),
+            ),
+            (
+                "dry-run",
+                lambda: client.post(
+                    f"/dags/{task_id}/dry-run",
+                    headers=editor_b,
+                    json={"definition": definition},
+                ),
+            ),
+        )
+        for label, call in attempts:
+            rejected = call()
+            assert rejected.status_code == 403, (label, rejected.text)
+            assert "fixed connection reference" in rejected.json()["detail"], label
+            assert foreign["name"] not in rejected.text, label
+
+        # The rejected manifest disables the plugin, so try-run also refuses
+        # the definition before creating a version snapshot or a run.
+        try_run = client.post(
+            f"/dags/{task_id}/try-run",
+            headers=editor_b,
+            json={"node_id": "lookup", "definition": definition},
+        )
+        assert try_run.status_code == 400, try_run.text
+        assert "node is not an operator" in try_run.json()["detail"]
+
+        with get_session_factory()() as session:
+            assert (
+                session.scalars(
+                    select(DagVersion).where(DagVersion.dag_id == task_id)
+                ).all()
+                == []
+            )
+            assert (
+                session.scalars(select(Run).where(Run.dag_id == task_id)).all()
+                == []
+            )
+    finally:
+        _restore_plugins(monkeypatch)
+
+
+def test_placeholder_in_connection_field_is_blocked_for_loaded_plugin(
+    client, tmp_path, monkeypatch
+):
+    from sqlalchemy import select
+
+    from app.models.dag_version import DagVersion
+    from app.models.run import Run
+
+    _install_plugin(tmp_path, monkeypatch, "scoped_query.py", PLUGIN_SOURCE)
+    try:
+        team_a = create_team(client, "Team A")
+        team_b = create_team(client, "Team B")
+        foreign = client.post(
+            "/data-sources", json=_body("/data-sources", "team-a-db", team_a)
+        ).json()
+        folder_id = create_folder(client, "Loaded plugin folder")
+        editor_b = _editor(client, "loaded-editor", folder_id)
+        add_team_member(client, team_b, "loaded-editor")
+        task = client.post(
+            "/dags", json={"name": "loaded task", "folder_id": folder_id}
+        )
+        assert task.status_code == 201, task.text
+        task_id = int(task.json()["id"])
+        definition = {
+            "nodes": [
+                {
+                    "id": "lookup",
+                    "display_name": "lookup",
+                    "operator": "scoped_query",
+                    "config": {"source": "{{ input.pick }}"},
+                }
+            ],
+            "edges": [],
+        }
+        calls = (
+            (
+                "draft",
+                lambda: client.put(
+                    f"/dags/{task_id}/draft",
+                    headers=editor_b,
+                    json={"definition": definition},
+                ),
+            ),
+            (
+                "publish",
+                lambda: client.post(
+                    f"/dags/{task_id}/versions",
+                    headers=editor_b,
+                    json={"definition": definition},
+                ),
+            ),
+            (
+                "debug",
+                lambda: client.post(
+                    f"/dags/{task_id}/debug",
+                    headers=editor_b,
+                    json={"definition": definition},
+                ),
+            ),
+            (
+                "dry-run",
+                lambda: client.post(
+                    f"/dags/{task_id}/dry-run",
+                    headers=editor_b,
+                    json={"definition": definition},
+                ),
+            ),
+            (
+                "try-run",
+                lambda: client.post(
+                    f"/dags/{task_id}/try-run",
+                    headers=editor_b,
+                    json={"node_id": "lookup", "definition": definition},
+                ),
+            ),
+        )
+        for label, call in calls:
+            rejected = call()
+            assert rejected.status_code == 403, (label, rejected.text)
+            assert "fixed connection reference" in rejected.json()["detail"], label
+            assert foreign["name"] not in rejected.text, label
+
+        with get_session_factory()() as session:
+            assert (
+                session.scalars(
+                    select(DagVersion).where(DagVersion.dag_id == task_id)
+                ).all()
+                == []
+            )
+            assert (
+                session.scalars(select(Run).where(Run.dag_id == task_id)).all()
+                == []
+            )
+    finally:
+        _restore_plugins(monkeypatch)
+
+
+def test_stored_published_versions_with_hidden_connection_are_denied(
+    client, tmp_path, monkeypatch
+):
+    from sqlalchemy import select
+
+    from app.models.dag_version import DagVersion
+    from app.models.run import Run
+
+    _install_plugin(tmp_path, monkeypatch, "scoped_query.py", PLUGIN_SOURCE)
+    try:
+        team_a = create_team(client, "Team A")
+        team_b = create_team(client, "Team B")
+        foreign = client.post(
+            "/data-sources", json=_body("/data-sources", "team-a-db", team_a)
+        ).json()
+        folder_id = create_folder(client, "Legacy version folder")
+        editor_b = _editor(client, "legacy-editor", folder_id)
+        add_team_member(client, team_b, "legacy-editor")
+        task = client.post(
+            "/dags", json={"name": "legacy task", "folder_id": folder_id}
+        )
+        assert task.status_code == 201, task.text
+        task_id = int(task.json()["id"])
+        templated_definition = {
+            "nodes": [
+                {
+                    "id": "lookup",
+                    "display_name": "lookup",
+                    "operator": "scoped_query",
+                    "config": {"source": "{{ var.pick }}"},
+                }
+            ],
+            "edges": [],
+            "variables": [{"name": "pick", "value": str(foreign["id"])}],
+        }
+        literal_definition = {
+            "nodes": [
+                {
+                    "id": "lookup",
+                    "display_name": "lookup",
+                    "operator": "scoped_query",
+                    "config": {"source": foreign["id"]},
+                }
+            ],
+            "edges": [],
+        }
+        # Simulate versions published before the scope fix or by an unrestricted
+        # actor: they bypass the save/publish check completely.
+        with get_session_factory()() as session:
+            first = DagVersion(
+                dag_id=task_id,
+                version=1,
+                definition=templated_definition,
+                published=True,
+            )
+            second = DagVersion(
+                dag_id=task_id,
+                version=2,
+                definition=literal_definition,
+                published=True,
+            )
+            session.add_all([first, second])
+            session.commit()
+            first_id = first.id
+            second_id = second.id
+
+        templated_calls = (
+            (
+                "debug",
+                lambda: client.post(
+                    f"/dags/{task_id}/debug",
+                    headers=editor_b,
+                    json={"dag_version_id": first_id},
+                ),
+            ),
+            (
+                "dry-run",
+                lambda: client.post(
+                    f"/dags/{task_id}/dry-run",
+                    headers=editor_b,
+                    json={"dag_version_id": first_id},
+                ),
+            ),
+            (
+                "try-run",
+                lambda: client.post(
+                    f"/dags/{task_id}/try-run",
+                    headers=editor_b,
+                    json={"node_id": "lookup", "dag_version_id": first_id},
+                ),
+            ),
+            (
+                "trigger",
+                lambda: client.post(
+                    f"/dags/{task_id}/trigger",
+                    headers=editor_b,
+                    json={"dag_version_id": first_id},
+                ),
+            ),
+        )
+        for label, call in templated_calls:
+            rejected = call()
+            assert rejected.status_code == 403, (label, rejected.text)
+            assert "fixed connection reference" in rejected.json()["detail"], label
+
+        literal_calls = (
+            (
+                "debug",
+                lambda: client.post(
+                    f"/dags/{task_id}/debug",
+                    headers=editor_b,
+                    json={"dag_version_id": second_id},
+                ),
+            ),
+            (
+                "dry-run",
+                lambda: client.post(
+                    f"/dags/{task_id}/dry-run",
+                    headers=editor_b,
+                    json={"dag_version_id": second_id},
+                ),
+            ),
+            (
+                "try-run",
+                lambda: client.post(
+                    f"/dags/{task_id}/try-run",
+                    headers=editor_b,
+                    json={"node_id": "lookup", "dag_version_id": second_id},
+                ),
+            ),
+            (
+                "trigger",
+                lambda: client.post(
+                    f"/dags/{task_id}/trigger",
+                    headers=editor_b,
+                    json={"dag_version_id": second_id},
+                ),
+            ),
+        )
+        for label, call in literal_calls:
+            rejected = call()
+            assert rejected.status_code == 403, (label, rejected.text)
+            assert "not available to your team" in rejected.json()["detail"], label
+            assert foreign["name"] not in rejected.text, label
+
+        with get_session_factory()() as session:
+            assert (
+                len(
+                    session.scalars(
+                        select(DagVersion).where(DagVersion.dag_id == task_id)
+                    ).all()
+                )
+                == 2
+            )
+            assert (
+                session.scalars(select(Run).where(Run.dag_id == task_id)).all()
+                == []
+            )
+    finally:
+        _restore_plugins(monkeypatch)
+
+
+def test_runtime_scope_helper_checks_final_connection_id(client):
+    from app.services.connection_scope import (
+        node_connection_scope_error,
+        run_connection_team_ids,
+    )
+
+    team_a = create_team(client, "Team A")
+    team_b = create_team(client, "Team B")
+    foreign = client.post(
+        "/data-sources", json=_body("/data-sources", "team-a-db", team_a)
+    ).json()
+    global_source = client.post(
+        "/data-sources", json=_body("/data-sources", "global-db")
+    ).json()
+    create_local_user(client, "runtime-editor")
+    add_team_member(client, team_b, "runtime-editor")
+    with get_session_factory()() as session:
+        allowed = run_connection_team_ids(
+            session, triggered_by="runtime-editor", scheduled=False
+        )
+        assert allowed == frozenset({team_b})
+        denied = node_connection_scope_error(
+            session,
+            allowed,
+            node_id="sql",
+            operator="sql_execute",
+            config={"data_source": foreign["id"]},
+        )
+        assert denied == "sql: data source is not available to your team"
+        assert (
+            node_connection_scope_error(
+                session,
+                allowed,
+                node_id="sql",
+                operator="sql_execute",
+                config={"data_source": global_source["id"]},
+            )
+            is None
+        )
+        placeholder = node_connection_scope_error(
+            session,
+            allowed,
+            node_id="sql",
+            operator="sql_execute",
+            config={"data_source": "{{ var.pick }}"},
+        )
+        assert placeholder == "sql: data source must be a fixed connection reference"
+        assert (
+            run_connection_team_ids(
+                session, triggered_by="runtime-editor", scheduled=True
+            )
+            is None
+        )
+        assert (
+            run_connection_team_ids(
+                session, triggered_by="local-admin", scheduled=False
+            )
+            is None
+        )
+
+
+def test_dynamic_connection_lookup_is_denied_at_runtime_by_team_scope(
+    client,
+    tmp_path,
+    monkeypatch,
+    pg_target,
+    sequential_executor_for_legacy_tests,
+):
+    from app.worker import poll_once
+
+    _install_plugin(
+        tmp_path, monkeypatch, "dynamic_lookup.py", DYNAMIC_LOOKUP_PLUGIN_SOURCE
+    )
+    try:
+        team_a = create_team(client, "Team A")
+        team_b = create_team(client, "Team B")
+        created = client.post(
+            "/data-sources",
+            json={
+                "name": "team-a-live-db",
+                "jdbc_url": pg_target.jdbc_url,
+                "driver": "postgresql",
+                "username": pg_target.username,
+                "password": pg_target.password,
+                "team_id": team_a,
+            },
+        )
+        assert created.status_code == 201, created.text
+        foreign = created.json()
+        folder_id = create_folder(client, "Dynamic folder")
+        editor_b = _editor(client, "dynamic-editor", folder_id)
+        add_team_member(client, team_b, "dynamic-editor")
+        task = client.post(
+            "/dags", json={"name": "dynamic task", "folder_id": folder_id}
+        )
+        assert task.status_code == 201, task.text
+        task_id = int(task.json()["id"])
+        definition = {
+            "nodes": [
+                {
+                    "id": "lookup",
+                    "display_name": "lookup",
+                    "operator": "dynamic_lookup",
+                    "config": {"source": "{{ var.pick }}"},
+                }
+            ],
+            "edges": [],
+            "variables": [{"name": "pick", "value": str(foreign["id"])}],
+        }
+
+        # Debug executes on demand: the plugin renders {{ var.pick }} to the
+        # foreign id, and the broker must refuse the final resolved row.
+        debug = client.post(
+            f"/dags/{task_id}/debug",
+            headers=editor_b,
+            json={"definition": definition},
+        )
+        assert debug.status_code == 201, debug.text
+        debug_body = debug.json()
+        assert debug_body["status"] == "failed", debug_body
+        debug_attempt = next(
+            row for row in debug_body["attempts"] if row["node_id"] == "lookup"
+        )
+        debug_log = client.get(
+            f"/runs/{debug_body['id']}/attempts/{debug_attempt['id']}/log"
+        ).json()["content"]
+        assert "not available to your team" in debug_log, debug_log
+        assert "DYNAMIC_QUERY_RAN" not in debug_log, debug_log
+
+        # The same definition can be published, but a formal run is refused at
+        # runtime before the hidden connection is opened or queried.
+        published = client.post(
+            f"/dags/{task_id}/versions",
+            headers=editor_b,
+            json={"definition": definition},
+        )
+        assert published.status_code == 201, published.text
+        triggered = client.post(
+            f"/dags/{task_id}/trigger",
+            headers=editor_b,
+            json={"dag_version_id": published.json()["id"]},
+        )
+        assert triggered.status_code == 201, triggered.text
+        run_id = int(triggered.json()["id"])
+        assert poll_once() == run_id
+        run_body = client.get(f"/runs/{run_id}").json()
+        assert run_body["status"] == "failed", run_body
+        attempt = next(
+            row for row in run_body["attempts"] if row["node_id"] == "lookup"
+        )
+        log = client.get(
+            f"/runs/{run_id}/attempts/{attempt['id']}/log"
+        ).json()["content"]
+        assert "not available to your team" in log, log
+        assert "DYNAMIC_QUERY_RAN" not in log, log
+    finally:
+        _restore_plugins(monkeypatch)
