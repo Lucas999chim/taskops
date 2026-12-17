@@ -135,24 +135,30 @@ export function UsersPanel() {
   const [resetValue, setResetValue] = useState("");
   const [resetSaving, setResetSaving] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
-    const [response, teamResponse] = await Promise.all([
-      apiFetch("/users"),
-      apiFetch("/teams"),
-    ]);
-    const body = await readJson(response);
-    const teamBody = await readJson(teamResponse);
-    if (!response.ok) {
-      setRows([]);
-      setError(explain(body, response.status));
-      return;
+    setLoading(true);
+    try {
+      const [response, teamResponse] = await Promise.all([
+        apiFetch("/users"),
+        apiFetch("/teams"),
+      ]);
+      const body = await readJson(response);
+      const teamBody = await readJson(teamResponse);
+      if (!response.ok) {
+        setRows([]);
+        setError(explain(body, response.status));
+        return;
+      }
+      setError(null);
+      setRows(Array.isArray(body) ? (body as UserRow[]) : []);
+      setTeams(Array.isArray(teamBody) ? (teamBody as TeamRow[]) : []);
+    } finally {
+      setLoading(false);
     }
-    setError(null);
-    setRows(Array.isArray(body) ? (body as UserRow[]) : []);
-    setTeams(Array.isArray(teamBody) ? (teamBody as TeamRow[]) : []);
   }, []);
 
   useEffect(() => {
@@ -453,6 +459,7 @@ export function UsersPanel() {
             Teams
             <Select<number>
               aria-label="Teams"
+              loading={loading}
               mode="multiple"
               showSearch
               placeholder="Select teams"
@@ -1106,6 +1113,7 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
   const [roles, setRoles] = useState<RoleRow[]>([]);
   const [teams, setTeams] = useState<TeamRow[]>([]);
   const [users, setUsers] = useState<UserRow[]>([]);
+  const [loading, setLoading] = useState(true);
   const [name, setName] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1124,36 +1132,41 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
   const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
-    const [folderResponse, roleResponse, teamResponse, userResponse] = await Promise.all([
-      apiFetch("/folders"),
-      apiFetch("/roles"),
-      apiFetch("/teams"),
-      apiFetch("/users"),
-    ]);
-    const folderBody = await readJson(folderResponse);
-    const roleBody = await readJson(roleResponse);
-    const teamBody = await readJson(teamResponse);
-    const userBody = await readJson(userResponse);
-    if (!folderResponse.ok) {
-      setError(explain(folderBody, folderResponse.status));
-      return;
+    setLoading(true);
+    try {
+      const [folderResponse, roleResponse, teamResponse, userResponse] = await Promise.all([
+        apiFetch("/folders"),
+        apiFetch("/roles"),
+        apiFetch("/teams"),
+        apiFetch("/users"),
+      ]);
+      const folderBody = await readJson(folderResponse);
+      const roleBody = await readJson(roleResponse);
+      const teamBody = await readJson(teamResponse);
+      const userBody = await readJson(userResponse);
+      if (!folderResponse.ok) {
+        setError(explain(folderBody, folderResponse.status));
+        return;
+      }
+      setError(null);
+      setFolders(Array.isArray(folderBody) ? (folderBody as FolderRow[]) : []);
+      const roleRows = Array.isArray(roleBody) ? (roleBody as RoleRow[]) : [];
+      setRoles(roleRows);
+      setTeams(Array.isArray(teamBody) ? (teamBody as TeamRow[]) : []);
+      setUsers(
+        Array.isArray(userBody)
+          ? (userBody as UserRow[]).filter((row) => row && row.is_active === true)
+          : [],
+      );
+      setDraft((current) => ({
+        ...current,
+        role_id: roleRows.some((row) => row.id === current.role_id)
+          ? current.role_id
+          : (roleRows[0]?.id ?? 1),
+      }));
+    } finally {
+      setLoading(false);
     }
-    setError(null);
-    setFolders(Array.isArray(folderBody) ? (folderBody as FolderRow[]) : []);
-    const roleRows = Array.isArray(roleBody) ? (roleBody as RoleRow[]) : [];
-    setRoles(roleRows);
-    setTeams(Array.isArray(teamBody) ? (teamBody as TeamRow[]) : []);
-    setUsers(
-      Array.isArray(userBody)
-        ? (userBody as UserRow[]).filter((row) => row && row.is_active === true)
-        : [],
-    );
-    setDraft((current) => ({
-      ...current,
-      role_id: roleRows.some((row) => row.id === current.role_id)
-        ? current.role_id
-        : (roleRows[0]?.id ?? 1),
-    }));
   }, []);
 
   useEffect(() => {
@@ -1373,6 +1386,7 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
                 <Tag>{entry.subject_type}</Tag>
                 <span className="font-mono">{entry.subject_id}</span>
                 <Select<number>
+                  loading={loading}
                   value={entry.role_id}
                   options={roles.map((role) => ({ value: role.id, label: role.name }))}
                   onChange={(value) =>
@@ -1424,6 +1438,7 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
             {draft.subject_type === "team" ? (
               <Select<number>
                 aria-label="ACL team"
+                loading={loading}
                 value={Number(draft.subject_id) || undefined}
                 placeholder="Team"
                 showSearch
@@ -1434,6 +1449,7 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
             ) : (
               <Select<string>
                 aria-label="ACL username"
+                loading={loading}
                 value={draft.subject_id || undefined}
                 placeholder="Enabled user"
                 showSearch
@@ -1446,6 +1462,7 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
               />
             )}
             <Select<number>
+              loading={loading}
               value={draft.role_id}
               options={roles.map((role) => ({ value: role.id, label: role.name }))}
               onChange={(value) => setDraft((current) => ({ ...current, role_id: value }))}

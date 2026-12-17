@@ -156,6 +156,7 @@ export function SensorFields({
         saved={config.host ?? ""}
         rows={connections.hosts}
         failed={connections.hostsFailed}
+        loading={connections.hostsLoading}
         canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ host: id })}
         required
@@ -243,6 +244,7 @@ export function SqlSensorFields({
         saved={config.data_source ?? ""}
         rows={connections.sources}
         failed={connections.sourcesFailed}
+        loading={connections.sourcesLoading}
         canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ data_source: id })}
         required

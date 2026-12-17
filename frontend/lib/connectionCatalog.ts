@@ -12,12 +12,16 @@ export type ConnectionLists = {
   canManageConnections: boolean;
   hosts: readonly NamedConnection[];
   hostsFailed: boolean;
+  hostsLoading: boolean;
   sources: readonly NamedConnection[];
   sourcesFailed: boolean;
+  sourcesLoading: boolean;
   http: readonly NamedConnection[];
   httpFailed: boolean;
+  httpLoading: boolean;
   smtp: readonly NamedConnection[];
   smtpFailed: boolean;
+  smtpLoading: boolean;
 };
 
 export function readNamedConnections(body: unknown): NamedConnection[] | null {
@@ -62,23 +66,42 @@ export function useConnectionLists(
     canManageConnections,
     hosts: hosts.rows,
     hostsFailed: hosts.failed,
+    hostsLoading: hosts.loading,
     sources: sources.rows,
     sourcesFailed: sources.failed,
+    sourcesLoading: sources.loading,
     http: http.rows,
     httpFailed: http.failed,
+    httpLoading: http.loading,
     smtp: smtp.rows,
     smtpFailed: smtp.failed,
+    smtpLoading: smtp.loading,
   };
 }
 
-function useNamedConnections(path: string, enabled = true): { rows: NamedConnection[]; failed: boolean } {
-  const [state, setState] = useState<{ rows: NamedConnection[]; failed: boolean }>({
+type NamedConnectionsState = {
+  rows: NamedConnection[];
+  failed: boolean;
+  /** Path of the last settled request; null while disabled so re-enabling loads at once. */
+  settledPath: string | null;
+};
+
+function useNamedConnections(path: string, enabled = true): NamedConnectionsState & { loading: boolean } {
+  const [state, setState] = useState<NamedConnectionsState>({
     rows: [],
     failed: false,
+    settledPath: null,
   });
+  const loading = enabled && state.settledPath !== path;
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setState((current) =>
+        current.settledPath === null ? current : { ...current, settledPath: null },
+      );
+      return;
+    }
     let stopped = false;
     void (async () => {
       try {
@@ -86,9 +109,13 @@ function useNamedConnections(path: string, enabled = true): { rows: NamedConnect
         const body: unknown = await response.json().catch(() => null);
         if (stopped) return;
         const rows = response.ok ? readNamedConnections(body) : null;
-        setState(rows ? { rows, failed: false } : { rows: [], failed: true });
+        setState(
+          rows
+            ? { rows, failed: false, settledPath: path }
+            : { rows: [], failed: true, settledPath: path },
+        );
       } catch {
-        if (!stopped) setState({ rows: [], failed: true });
+        if (!stopped) setState({ rows: [], failed: true, settledPath: path });
       }
     })();
     return () => {
@@ -96,5 +123,5 @@ function useNamedConnections(path: string, enabled = true): { rows: NamedConnect
     };
   }, [enabled, path]);
 
-  return state;
+  return { ...state, loading };
 }

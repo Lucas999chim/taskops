@@ -146,6 +146,7 @@ export function DesignView({
   const [versionChoice, setVersionChoice] = useState<VersionChoice>(CANVAS_VERSION);
   const versionChoiceRef = useRef<VersionChoice>(versionChoice);
   const sidebarRef = useRef<HTMLElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     versionChoiceRef.current = versionChoice;
   }, [versionChoice]);
@@ -1328,6 +1329,7 @@ export function DesignView({
   return (
     <OperatorCatalogProvider entries={catalogEntries}>
     <div
+      ref={rootRef}
       data-embedded={embedded ? "true" : undefined}
       style={{
         display: "flex",
@@ -1371,6 +1373,7 @@ export function DesignView({
             <span className="design-target-label">Version</span>
             <Select<VersionChoice>
               aria-label="Version"
+              loading={loading}
               style={{ width: 216 }}
               value={versionChoice}
               onChange={(value) => {
@@ -1699,6 +1702,11 @@ export function DesignView({
           operator={selected?.data.operator ?? null}
           pluginEntry={selected ? selectedEntry : null}
           catalogStatus={operatorCatalog.status}
+          resolveReturnFocus={() =>
+            rootRef.current?.querySelector<HTMLElement>(
+              '[data-testid="inspector-guide-button"]',
+            ) ?? null
+          }
         />
       </div>
       <Drawer
@@ -1783,6 +1791,7 @@ export function DesignView({
                       <span className="inspector-label">Folder</span>
                       <Select<string>
                         aria-label="Folder"
+                        loading={loading}
                         style={{ width: "100%" }}
                         value={folderId === null ? "" : String(folderId)}
                         onChange={(value) =>

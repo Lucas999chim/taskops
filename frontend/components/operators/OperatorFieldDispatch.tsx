@@ -91,6 +91,7 @@ export function operatorFields(
           saved={config.host ?? ""}
           rows={connections.hosts}
           failed={connections.hostsFailed}
+          loading={connections.hostsLoading}
           canManageConnections={connections.canManageConnections}
           onPick={(id) => patch({ host: id })}
           required

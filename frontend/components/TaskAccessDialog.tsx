@@ -193,6 +193,7 @@ export function TaskAccessDialog({
                 <span className="min-w-24 font-mono">{entry.subject_id}</span>
                 <Select<number>
                   aria-label="ACL role"
+                  loading={loading}
                   value={entry.role_id}
                   options={roles.map((role) => ({ value: role.id, label: role.name }))}
                   onChange={(value) =>
@@ -253,6 +254,7 @@ export function TaskAccessDialog({
               {draft.subject_type === "team" ? (
                 <Select<number>
                   aria-label="ACL team"
+                  loading={loading}
                   value={Number(draft.subject_id) || undefined}
                   placeholder="Team"
                   showSearch
@@ -265,6 +267,7 @@ export function TaskAccessDialog({
               ) : (
                 <Select<string>
                   aria-label="ACL username"
+                  loading={loading}
                   value={draft.subject_id || undefined}
                   placeholder="Enabled user"
                   showSearch
@@ -280,6 +283,7 @@ export function TaskAccessDialog({
               )}
               <Select<number>
                 aria-label="New ACL role"
+                loading={loading}
                 value={draft.role_id}
                 options={roles.map((role) => ({ value: role.id, label: role.name }))}
                 onChange={(value) => setDraft((current) => ({ ...current, role_id: value }))}

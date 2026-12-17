@@ -114,6 +114,7 @@ export function ResourceSelect({
   saved,
   rows,
   failed,
+  loading = false,
   canManageConnections = false,
   onPick,
   required = false,
@@ -124,6 +125,7 @@ export function ResourceSelect({
   saved: string;
   rows: readonly NamedConnection[];
   failed: boolean;
+  loading?: boolean;
   canManageConnections?: boolean;
   onPick: (id: string) => void;
   required?: boolean;
@@ -142,7 +144,7 @@ export function ResourceSelect({
   }
   const hint = failed
     ? connectionFailedHint(canManageConnections)
-    : options.length === 0
+    : options.length === 0 && !loading
       ? connectionEmptyHint(canManageConnections)
       : undefined;
   return (
@@ -151,6 +153,7 @@ export function ResourceSelect({
         showSearch
         optionFilterProp="label"
         allowClear
+        loading={loading}
         style={{ width: "100%" }}
         value={matched ? matched.id : current || undefined}
         options={options}

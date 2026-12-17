@@ -46,6 +46,7 @@ export function SqlExecuteFields({
         saved={config.data_source ?? ""}
         rows={connections.sources}
         failed={connections.sourcesFailed}
+        loading={connections.sourcesLoading}
         canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ data_source: id })}
         required
@@ -155,6 +156,7 @@ export function SqlCheckFields({
         saved={config.data_source ?? ""}
         rows={connections.sources}
         failed={connections.sourcesFailed}
+        loading={connections.sourcesLoading}
         canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ data_source: id })}
         required
@@ -200,6 +202,7 @@ export function SqlBranchFields({
         saved={config.data_source ?? ""}
         rows={connections.sources}
         failed={connections.sourcesFailed}
+        loading={connections.sourcesLoading}
         canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ data_source: id })}
         required
@@ -279,6 +282,7 @@ export function ExportFields({
         saved={config.data_source ?? ""}
         rows={connections.sources}
         failed={connections.sourcesFailed}
+        loading={connections.sourcesLoading}
         canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ data_source: id })}
         required

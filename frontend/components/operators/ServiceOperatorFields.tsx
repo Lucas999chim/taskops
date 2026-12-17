@@ -33,6 +33,7 @@ export function HttpFields({
         saved={config.http_connection ?? ""}
         rows={connections.http}
         failed={connections.httpFailed}
+        loading={connections.httpLoading}
         canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ http_connection: id })}
         required
@@ -147,6 +148,7 @@ export function EmailFields({
         saved={config.smtp_connection ?? ""}
         rows={connections.smtp}
         failed={connections.smtpFailed}
+        loading={connections.smtpLoading}
         canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ smtp_connection: id })}
         required
@@ -214,6 +216,7 @@ export function SftpFields({
         saved={config.host ?? ""}
         rows={connections.hosts}
         failed={connections.hostsFailed}
+        loading={connections.hostsLoading}
         canManageConnections={connections.canManageConnections}
         onPick={(id) => patch({ host: id })}
         required

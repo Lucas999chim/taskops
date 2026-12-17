@@ -310,16 +310,32 @@ export function configValue(config: Record<string, unknown>, param: OperatorPara
 export function connectionRowsForKind(
   connections: ConnectionLists,
   kind: ConnectionKind | null,
-): { rows: readonly NamedConnection[]; failed: boolean } | null {
+): { rows: readonly NamedConnection[]; failed: boolean; loading: boolean } | null {
   switch (kind) {
     case "data_source":
-      return { rows: connections.sources, failed: connections.sourcesFailed };
+      return {
+        rows: connections.sources,
+        failed: connections.sourcesFailed,
+        loading: connections.sourcesLoading,
+      };
     case "host":
-      return { rows: connections.hosts, failed: connections.hostsFailed };
+      return {
+        rows: connections.hosts,
+        failed: connections.hostsFailed,
+        loading: connections.hostsLoading,
+      };
     case "http_connection":
-      return { rows: connections.http, failed: connections.httpFailed };
+      return {
+        rows: connections.http,
+        failed: connections.httpFailed,
+        loading: connections.httpLoading,
+      };
     case "smtp_connection":
-      return { rows: connections.smtp, failed: connections.smtpFailed };
+      return {
+        rows: connections.smtp,
+        failed: connections.smtpFailed,
+        loading: connections.smtpLoading,
+      };
     case null:
       return null;
   }

@@ -49,6 +49,7 @@ export function OperatorGuideDrawer({
   operator,
   pluginEntry = null,
   catalogStatus = "ready",
+  resolveReturnFocus,
 }: {
   open: boolean;
   tab: OperatorGuideTab;
@@ -58,10 +59,13 @@ export function OperatorGuideDrawer({
   operator: string | null;
   pluginEntry?: OperatorCatalogEntry | null;
   catalogStatus?: OperatorCatalogStatus;
+  /** Fallback trigger when the original trigger unmounted while the drawer was open. */
+  resolveReturnFocus?: () => HTMLElement | null;
 }) {
   const drawerRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
+  const resolveReturnFocusRef = useRef(resolveReturnFocus);
   const onCloseRef = useRef(onClose);
   const tabRefs = useRef<Partial<Record<OperatorGuideTab, HTMLButtonElement | null>>>({});
   const idPrefix = `operator-guide-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
@@ -76,6 +80,10 @@ export function OperatorGuideDrawer({
   }, [onClose]);
 
   useEffect(() => {
+    resolveReturnFocusRef.current = resolveReturnFocus;
+  }, [resolveReturnFocus]);
+
+  useEffect(() => {
     if (!open) return;
     const previouslyFocused = document.activeElement;
     triggerRef.current = previouslyFocused instanceof HTMLElement ? previouslyFocused : null;
@@ -86,7 +94,12 @@ export function OperatorGuideDrawer({
     return () => {
       const trigger = triggerRef.current;
       triggerRef.current = null;
-      if (trigger?.isConnected) trigger.focus();
+      if (trigger?.isConnected) {
+        trigger.focus();
+        return;
+      }
+      const fallback = resolveReturnFocusRef.current?.();
+      if (fallback?.isConnected) fallback.focus();
     };
   }, [open]);
 
@@ -217,7 +230,7 @@ export function OperatorGuideDrawer({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                aria-controls={`${idPrefix}-panel-${item.id}`}
+                aria-controls={active ? `${idPrefix}-panel-${item.id}` : undefined}
                 tabIndex={active ? 0 : -1}
                 onClick={() => onTabChange(item.id)}
                 className={cn(
