@@ -386,6 +386,90 @@ async function pickerOptions(
   return names;
 }
 
+test("connection team scope keeps an existing team and explains the fallback when teams fail", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await adminLogin(page);
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const team = await json(
+    await page.request.post("/api/teams", { data: { name: `E2E Hint Team ${suffix}` } }),
+  );
+  const globalName = `E2E Hint Global DS ${suffix}`;
+  const scopedName = `E2E Hint Scoped DS ${suffix}`;
+  await json(
+    await page.request.post("/api/data-sources", {
+      data: { name: globalName, jdbc_url: "jdbc:postgresql://db.internal:5432/app" },
+    }),
+  );
+  await json(
+    await page.request.post("/api/data-sources", {
+      data: {
+        name: scopedName,
+        jdbc_url: "jdbc:postgresql://team.internal:5432/app",
+        team_id: team.id,
+      },
+    }),
+  );
+
+  await page.route("**/api/teams", async (route) => {
+    await route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ detail: "Teams unavailable" }),
+    });
+  });
+  await page.goto("/connections");
+  await expect(page.getByRole("heading", { name: "Connections", level: 1 })).toBeVisible();
+  const drawer = page.getByRole("dialog");
+
+  // New connection: no existing team binding, so only Global is selectable.
+  await page.getByRole("button", { name: "+ New data source" }).click();
+  await expect(drawer.getByText("New data source")).toBeVisible();
+  await expect(
+    drawer.getByText(
+      "Teams could not be loaded (Teams unavailable). Only Global is available.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await drawer.getByRole("button", { name: "Cancel" }).click();
+  await expect(drawer).toBeHidden();
+
+  // Existing Global connection: same fallback message.
+  await page.getByLabel("Search data sources").fill(globalName);
+  const globalRow = page.getByRole("row").filter({ hasText: globalName });
+  await expect(globalRow).toBeVisible();
+  await globalRow.getByRole("button", { name: "Edit" }).click();
+  await expect(drawer.getByText("Edit data source")).toBeVisible();
+  await expect(
+    drawer.getByText(
+      "Teams could not be loaded (Teams unavailable). Only Global is available.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await drawer.getByRole("button", { name: "Cancel" }).click();
+  await expect(drawer).toBeHidden();
+
+  // Existing Team #N connection: keeps the binding and explains both options.
+  await page.getByLabel("Search data sources").fill(scopedName);
+  const scopedRow = page.getByRole("row").filter({ hasText: scopedName });
+  await expect(scopedRow).toBeVisible();
+  await scopedRow.getByRole("button", { name: "Edit" }).click();
+  await expect(drawer.getByText("Edit data source")).toBeVisible();
+  await expect(drawer.getByRole("combobox", { name: "Team scope" })).toContainText(
+    `Team #${team.id}`,
+  );
+  await expect(
+    drawer.getByText(
+      "Teams could not be loaded (Teams unavailable). You can keep the current team or switch to Global.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(drawer.getByText("Only Global is available.", { exact: false })).toHaveCount(0);
+  await drawer.getByRole("button", { name: "Cancel" }).click();
+  await expect(drawer).toBeHidden();
+});
+
 test("connection team scope filters lists and Design pickers and revokes removed members", async ({
   page,
 }) => {

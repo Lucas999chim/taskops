@@ -295,6 +295,20 @@ def validate_manifest(raw: object) -> tuple[str, dict[str, object], tuple[ParamS
     return plugin_id, manifest, params
 
 
+def _contains_template(value: object) -> bool:
+    """Return True when a string or nested container holds template syntax."""
+    if isinstance(value, str):
+        return "{{" in value or "}}" in value
+    if isinstance(value, dict):
+        return any(
+            _contains_template(key) or _contains_template(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, (list, tuple)):
+        return any(_contains_template(item) for item in value)
+    return False
+
+
 def _params(raw: object) -> tuple[ParamSpec, ...]:
     if raw is None:
         return ()
@@ -344,14 +358,17 @@ def _params(raw: object) -> tuple[ParamSpec, ...]:
         if param_type == "connection" and templateable:
             raise ManifestError(f"param {name} type connection cannot be templateable")
         default = item.get("default")
-        if (
-            param_type == "connection"
-            and isinstance(default, str)
-            and ("{{" in default or "}}" in default)
-        ):
-            raise ManifestError(
-                f"param {name} connection default cannot contain a template"
-            )
+        if param_type == "connection":
+            if _contains_template(default):
+                raise ManifestError(
+                    f"param {name} connection default cannot contain a template"
+                )
+            if default is not None and (
+                isinstance(default, bool) or not isinstance(default, (str, int))
+            ):
+                raise ManifestError(
+                    f"param {name} connection default must be a connection name or id"
+                )
         description = item.get("description", "")
         if not isinstance(description, str):
             raise ManifestError(f"param {name} description must be a string")

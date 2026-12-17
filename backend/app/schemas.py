@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, Strict, field_validator
 
 from app.models.dag import DEFAULT_CONCURRENCY, DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM
 from app.models.run import CLEAR_CASCADE_DEFAULT
@@ -32,6 +32,7 @@ DataSourceExtra = Annotated[
 ]
 HostExtra = Annotated[dict[str, Any] | None, BeforeValidator(_parse_extra("host"))]
 UnvalidatedInputs = Any
+StrictPositiveInt = Annotated[int, Strict(), Field(ge=1)]
 
 
 class DagCreate(BaseModel):
@@ -125,7 +126,7 @@ class DataSourceCreate(BaseModel):
     password: str | None = Field(default=None, max_length=1024)
     extra: DataSourceExtra = None
     max_concurrency: int | None = Field(default=None, ge=1)
-    team_id: int | None = Field(default=None, ge=1)
+    team_id: StrictPositiveInt | None = None
 
     @field_validator("jdbc_url")
     @classmethod
@@ -148,7 +149,7 @@ class DataSourceUpdate(BaseModel):
     password: str | None = Field(default=None, max_length=1024)
     extra: DataSourceExtra = None
     max_concurrency: int | None = Field(default=None, ge=1)
-    team_id: int | None = Field(default=None, ge=1)
+    team_id: StrictPositiveInt | None = None
 
     @field_validator("jdbc_url")
     @classmethod
@@ -173,7 +174,7 @@ class HostCreate(BaseModel):
     private_key: str | None = Field(default=None, max_length=65536)
     extra: HostExtra = None
     max_concurrency: int | None = Field(default=None, ge=1)
-    team_id: int | None = Field(default=None, ge=1)
+    team_id: StrictPositiveInt | None = None
 
 
 class HostUpdate(BaseModel):
@@ -187,7 +188,7 @@ class HostUpdate(BaseModel):
     private_key: str | None = Field(default=None, max_length=65536)
     extra: HostExtra = None
     max_concurrency: int | None = Field(default=None, ge=1)
-    team_id: int | None = Field(default=None, ge=1)
+    team_id: StrictPositiveInt | None = None
 
 
 class HttpConnectionCreate(BaseModel):
@@ -196,7 +197,7 @@ class HttpConnectionCreate(BaseModel):
     username: str | None = Field(default=None, max_length=255)
     password: str | None = Field(default=None, max_length=8192)
     max_concurrency: int | None = Field(default=None, ge=1)
-    team_id: int | None = Field(default=None, ge=1)
+    team_id: StrictPositiveInt | None = None
 
     @field_validator("base_url")
     @classmethod
@@ -210,7 +211,7 @@ class HttpConnectionUpdate(BaseModel):
     username: str | None = Field(default=None, max_length=255)
     password: str | None = Field(default=None, max_length=8192)
     max_concurrency: int | None = Field(default=None, ge=1)
-    team_id: int | None = Field(default=None, ge=1)
+    team_id: StrictPositiveInt | None = None
 
     @field_validator("base_url")
     @classmethod
@@ -236,7 +237,7 @@ class SmtpConnectionCreate(BaseModel):
     password: str | None = Field(default=None, max_length=8192)
     from_address: str = Field(min_length=1, max_length=320)
     max_concurrency: int | None = Field(default=None, ge=1)
-    team_id: int | None = Field(default=None, ge=1)
+    team_id: StrictPositiveInt | None = None
 
     @field_validator("host")
     @classmethod
@@ -258,7 +259,7 @@ class SmtpConnectionUpdate(BaseModel):
     password: str | None = Field(default=None, max_length=8192)
     from_address: str | None = Field(default=None, min_length=1, max_length=320)
     max_concurrency: int | None = Field(default=None, ge=1)
-    team_id: int | None = Field(default=None, ge=1)
+    team_id: StrictPositiveInt | None = None
 
     @field_validator("host")
     @classmethod

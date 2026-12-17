@@ -147,6 +147,7 @@ export function DesignView({
   const versionChoiceRef = useRef<VersionChoice>(versionChoice);
   const sidebarRef = useRef<HTMLElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     versionChoiceRef.current = versionChoice;
   }, [versionChoice]);
@@ -1571,7 +1572,10 @@ export function DesignView({
                 onAdd={addOperator}
               />
               <div
+                ref={canvasRef}
                 className="design-canvas"
+                data-testid="design-canvas"
+                tabIndex={-1}
                 style={{ opacity: loading ? 0.6 : 1, minWidth: 0 }}
               >
                 <WatchedCanvas
@@ -1705,7 +1709,9 @@ export function DesignView({
           resolveReturnFocus={() =>
             rootRef.current?.querySelector<HTMLElement>(
               '[data-testid="inspector-guide-button"]',
-            ) ?? null
+            ) ??
+            canvasRef.current ??
+            null
           }
         />
       </div>
