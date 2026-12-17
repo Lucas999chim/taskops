@@ -315,12 +315,26 @@ def _index_names(url: str, table: str) -> set[str]:
         engine.dispose()
 
 
-def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(database):
-    from alembic import command
+def _run_alembic(database: str, action: str, revision: str) -> None:
+    """Run a revision through an owned connection, like ``init_db`` does.
+
+    Leaving ``connection`` unset takes the CLI path, whose ``fileConfig`` call
+    disables existing loggers for the rest of the pytest process.
+    """
     from app.database import _alembic_config
 
-    config = _alembic_config()
-    command.upgrade(config, "0001_baseline")
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            getattr(command, action)(_alembic_config(connection), revision)
+    finally:
+        engine.dispose()
+
+
+def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(database):
+    from app.database import _alembic_config
+
+    _run_alembic(database, "upgrade", "0001_baseline")
     tables = ("data_sources", "hosts", "http_connections", "smtp_connections")
     engine = create_engine(database)
     try:
@@ -353,7 +367,7 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
     finally:
         engine.dispose()
 
-    command.upgrade(config, "head")
+    _run_alembic(database, "upgrade", "head")
     assert _scalar(database, "SELECT version_num FROM alembic_version") == "0002_connection_team_scope"
     for table in tables:
         assert "team_id" in _columns(database, table), table
@@ -384,7 +398,7 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
     finally:
         engine.dispose()
 
-    command.downgrade(config, "0001_baseline")
+    _run_alembic(database, "downgrade", "0001_baseline")
     assert _scalar(database, "SELECT version_num FROM alembic_version") == "0001_baseline"
     for table in tables:
         assert "team_id" not in _columns(database, table), table
@@ -395,7 +409,7 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
         ), table
         assert _scalar(database, f"SELECT count(*) FROM {table}") == 1
 
-    command.upgrade(config, "head")
+    _run_alembic(database, "upgrade", "head")
     assert _scalar(database, "SELECT version_num FROM alembic_version") == "0002_connection_team_scope"
     for table in tables:
         assert "team_id" in _columns(database, table), table
