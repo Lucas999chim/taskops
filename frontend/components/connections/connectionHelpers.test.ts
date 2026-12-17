@@ -8,6 +8,7 @@ import {
   parseSmtpConnections,
   readTeamOptions,
   scopeLabel,
+  teamScopeHint,
 } from "@/components/connections/connectionHelpers";
 
 describe("connection team scope", () => {
@@ -78,6 +79,18 @@ describe("connection team scope", () => {
   it("labels team scopes and falls back when the team name is missing", () => {
     expect(scopeLabel({ team_id: 3, team_name: "Payments" })).toBe("Payments");
     expect(scopeLabel({ team_id: 3, team_name: null })).toBe("Team #3");
+  });
+
+  it("keeps the team hint accurate when teams fail to load", () => {
+    expect(teamScopeHint(7, "Service unavailable")).toBe(
+      "Teams could not be loaded (Service unavailable). You can keep the current team or switch to Global.",
+    );
+    expect(teamScopeHint(null, "Service unavailable")).toBe(
+      "Teams could not be loaded (Service unavailable). Only Global is available.",
+    );
+    expect(teamScopeHint(7, null)).toBe(
+      "Global connections are visible to every editor. A team-scoped connection is visible only to members of that team.",
+    );
   });
 
   it("reads team select options from the GET /teams payload", () => {

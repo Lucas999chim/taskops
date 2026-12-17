@@ -352,6 +352,15 @@ export function scopeLabel(row: { team_id: number | null; team_name: string | nu
   return row.team_name ?? `Team #${row.team_id}`;
 }
 
+export function teamScopeHint(value: number | null, error: string | null): string {
+  if (!error) {
+    return "Global connections are visible to every editor. A team-scoped connection is visible only to members of that team.";
+  }
+  return value !== null
+    ? `Teams could not be loaded (${error}). You can keep the current team or switch to Global.`
+    : `Teams could not be loaded (${error}). Only Global is available.`;
+}
+
 export function readTeamOptions(body: unknown): TeamOption[] {
   if (!Array.isArray(body)) return [];
   const teams: TeamOption[] = [];

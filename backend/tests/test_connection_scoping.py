@@ -235,6 +235,41 @@ def test_create_and_update_team_scope_validation_and_audit(client):
     )
 
 
+def test_connection_team_id_rejects_bool_and_string(client):
+    team_a = create_team(client, "Strict Team")
+    for kind in CONNECTION_LISTS:
+        name = f"strict-{kind.strip('/')}"
+        created = client.post(kind, json=_body(kind, name, team_a))
+        assert created.status_code == 201, created.text
+        row_id = created.json()["id"]
+
+        for invalid in (True, False, "1"):
+            bad_create = client.post(kind, json=_body(kind, f"{name}-bad", invalid))
+            assert bad_create.status_code == 422, (kind, invalid, bad_create.text)
+            bad_patch = client.patch(f"{kind}/{row_id}", json={"team_id": invalid})
+            assert bad_patch.status_code == 422, (kind, invalid, bad_patch.text)
+
+        rows = client.get(kind).json()
+        assert f"{name}-bad" not in {item["name"] for item in rows}
+        assert {item["id"]: item for item in rows}[row_id]["team_id"] == team_a
+
+        cleared = client.patch(f"{kind}/{row_id}", json={"team_id": None})
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["team_id"] is None
+
+        rebound = client.patch(f"{kind}/{row_id}", json={"team_id": team_a})
+        assert rebound.status_code == 200, rebound.text
+        assert rebound.json()["team_id"] == team_a
+
+        explicit = client.post(kind, json=_body(kind, f"{name}-explicit", team_a))
+        assert explicit.status_code == 201, explicit.text
+        assert explicit.json()["team_id"] == team_a
+
+        explicit_global = client.post(kind, json=_body(kind, f"{name}-null", None))
+        assert explicit_global.status_code == 201, explicit_global.text
+        assert explicit_global.json()["team_id"] is None
+
+
 def test_editor_cannot_add_or_rebind_foreign_team_connections(client):
     team_a = create_team(client, "Team A")
     team_b = create_team(client, "Team B")
@@ -714,6 +749,25 @@ def _install_plugin(tmp_path, monkeypatch, name: str, source: str) -> None:
     registry.reset()
 
 
+def _connection_default_plugin_source(plugin_id: str, default: object) -> str:
+    manifest = {
+        "id": plugin_id,
+        "label": plugin_id,
+        "category": "Custom",
+        "description": "Connection parameter default validation.",
+        "params": [
+            {
+                "name": "source",
+                "label": "Source",
+                "type": "connection",
+                "connection_kind": "data_source",
+                "default": default,
+            }
+        ],
+    }
+    return f"MANIFEST = {manifest!r}\n\ndef run(params, ctx):\n    return {{}}\n"
+
+
 def _restore_plugins(monkeypatch) -> None:
     registry.reset()
     monkeypatch.delenv("TASKOPS_PLUGINS_DIR", raising=False)
@@ -734,6 +788,85 @@ def test_templateable_connection_parameter_manifest_is_rejected(
         errors = {row["file"]: row["error"] for row in body["errors"]}
         assert "scoped_template.py" in errors
         assert "cannot be templateable" in errors["scoped_template.py"]
+    finally:
+        _restore_plugins(monkeypatch)
+
+
+@pytest.mark.parametrize("default", ["warehouse", 7, None])
+def test_connection_default_accepts_reference_forms(default):
+    from app.services.operators.plugin_runner import validate_manifest
+
+    plugin_id, _, params = validate_manifest(
+        {
+            "id": "connection_default_ok",
+            "label": "Connection Default OK",
+            "params": [
+                {
+                    "name": "source",
+                    "label": "Source",
+                    "type": "connection",
+                    "connection_kind": "data_source",
+                    "default": default,
+                }
+            ],
+        }
+    )
+    assert plugin_id == "connection_default_ok"
+    assert params[0].default == default
+
+
+@pytest.mark.parametrize(
+    "default",
+    [
+        ["{{ var.pick }}"],
+        {"id": "{{ var.pick }}"},
+        {"{{ var.pick }}": "warehouse"},
+        [{"id": ["prefix", "{{ var.pick }}"]}],
+    ],
+)
+def test_nested_connection_default_template_manifest_is_rejected(
+    client, tmp_path, monkeypatch, default
+):
+    plugin_id = "nested_connection_default"
+    _install_plugin(
+        tmp_path,
+        monkeypatch,
+        f"{plugin_id}.py",
+        _connection_default_plugin_source(plugin_id, default),
+    )
+    try:
+        response = client.get("/operators/catalog")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert plugin_id not in {row["id"] for row in body["operators"]}
+        errors = {row["file"]: row["error"] for row in body["errors"]}
+        assert errors[f"{plugin_id}.py"] == (
+            "param source connection default cannot contain a template"
+        )
+    finally:
+        _restore_plugins(monkeypatch)
+
+
+@pytest.mark.parametrize("default", [["warehouse"], {"id": "warehouse"}, True])
+def test_non_reference_connection_default_manifest_is_rejected(
+    client, tmp_path, monkeypatch, default
+):
+    plugin_id = "invalid_connection_default"
+    _install_plugin(
+        tmp_path,
+        monkeypatch,
+        f"{plugin_id}.py",
+        _connection_default_plugin_source(plugin_id, default),
+    )
+    try:
+        response = client.get("/operators/catalog")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert plugin_id not in {row["id"] for row in body["operators"]}
+        errors = {row["file"]: row["error"] for row in body["errors"]}
+        assert errors[f"{plugin_id}.py"] == (
+            "param source connection default must be a connection name or id"
+        )
     finally:
         _restore_plugins(monkeypatch)
 

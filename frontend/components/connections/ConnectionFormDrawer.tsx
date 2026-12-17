@@ -9,7 +9,7 @@ import {
 } from "@/lib/sqlDrivers";
 import type { ReactNode } from "react";
 import { ProbeBadge } from "@/components/connections/ConnectionColumns";
-import { sheetTitle } from "@/components/connections/connectionHelpers";
+import { sheetTitle, teamScopeHint } from "@/components/connections/connectionHelpers";
 import type { SmtpSecurity, TeamOption } from "@/components/connections/connectionTypes";
 import type { ConnectionsController } from "@/components/connections/useConnectionsController";
 
@@ -413,11 +413,7 @@ export function TeamScopeField({
         options={options}
         onChange={(next) => onChange(typeof next === "number" && next > 0 ? next : null)}
       />
-      <FieldHint>
-        {error
-          ? `Teams could not be loaded (${error}). Only Global is available.`
-          : "Global connections are visible to every editor. A team-scoped connection is visible only to members of that team."}
-      </FieldHint>
+      <FieldHint>{teamScopeHint(value, error)}</FieldHint>
     </Field>
   );
 }

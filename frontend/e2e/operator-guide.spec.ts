@@ -614,3 +614,71 @@ test("operator guide drawer traps focus, wires ARIA tabs, supports arrow keys, a
   await expect(drawer).toBeHidden();
   await expect(inspectorGuideButton).toBeFocused();
 });
+
+test("guide drawer returns focus to the canvas after clearing the selected node", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  const dagId = await createDraftTask(
+    page,
+    `E2E guide canvas focus ${Date.now()}`,
+    guideDefinition(),
+  );
+  await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(6);
+
+  const drawer = page.getByTestId("operator-guide-drawer");
+  const guideButton = page.getByRole("button", { name: "? Guide", exact: true });
+  await page.getByTestId("operator-node-n_bash").click();
+  await expect(guideButton).toBeEnabled();
+  await guideButton.click();
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByRole("heading", { name: "Bash", level: 2 })).toBeVisible();
+
+  // Clicking a blank spot on the pane clears the node selection while the
+  // drawer stays open, so the original trigger and the inspector guide button
+  // both unmount before Escape closes the drawer.
+  const blankPoint = await page.evaluate(() => {
+    const pane = document.querySelector<HTMLElement>(".react-flow__pane");
+    if (!pane) return null;
+    const rect = pane.getBoundingClientRect();
+    const drawerEl = document.querySelector<HTMLElement>('[data-testid="operator-guide-drawer"]');
+    const drawerLeft = drawerEl ? drawerEl.getBoundingClientRect().left : rect.right;
+    const right = Math.min(rect.right, drawerLeft) - 16;
+    for (let y = rect.top + 16; y < rect.bottom - 16; y += 20) {
+      for (let x = rect.left + 16; x < right; x += 20) {
+        const target = document.elementFromPoint(x, y);
+        if (
+          !target ||
+          target.closest(".react-flow__node, .react-flow__edge, .react-flow__panel, .canvas-toolbar-dock") ||
+          target.closest(".react-flow__pane") !== pane
+        ) {
+          continue;
+        }
+        return { x, y };
+      }
+    }
+    return null;
+  });
+  expect(blankPoint).not.toBeNull();
+  await page.mouse.click(blankPoint!.x, blankPoint!.y);
+
+  await expect(drawer.getByRole("heading", { name: "Select a node", level: 2 })).toBeVisible();
+  await expect(
+    page.locator('#design-inspector [data-testid="inspector-guide-button"]'),
+  ).toHaveCount(0);
+
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  const canvas = page.getByTestId("design-canvas");
+  await expect(canvas).toBeFocused();
+  await expect(page.locator("body")).not.toBeFocused();
+  expect(
+    await page.evaluate(() => {
+      const active = document.activeElement;
+      const canvasEl = document.querySelector('[data-testid="design-canvas"]');
+      return Boolean(active && canvasEl && canvasEl.contains(active));
+    }),
+  ).toBe(true);
+});
