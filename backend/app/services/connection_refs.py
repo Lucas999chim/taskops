@@ -96,7 +96,7 @@ def _definition_references(
         operator_key = operator if isinstance(operator, str) else ""
         keys = keys_by_operator.get(operator_key)
         if keys is None:
-            keys = _reference_keys(kind) | _plugin_reference_keys(operator, kind)
+            keys = reference_keys_for(operator, kind)
             keys_by_operator[operator_key] = keys
         if _config_references(session, node.get("config"), kind, row_id, keys):
             return True
@@ -137,6 +137,15 @@ def _plugin_reference_keys(operator: object, kind: ConnectionKind) -> frozenset[
         for param in registry.connection_params(operator)
         if param.connection_kind in (None, kind)
     )
+
+
+def reference_keys_for(operator: object, kind: ConnectionKind) -> frozenset[str]:
+    """Config keys that reference ``kind`` for one operator.
+
+    Built-in key names apply to every node, plus every connection parameter a
+    custom operator declares for this connection kind.
+    """
+    return _reference_keys(kind) | _plugin_reference_keys(operator, kind)
 
 
 def _reference_keys(kind: ConnectionKind) -> frozenset[str]:

@@ -129,7 +129,7 @@ def test_fresh_database_starts_at_head_with_triggers(database):
     init_db()
     init_db()
 
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0001_baseline"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0002_connection_team_scope"
     tables = _tables(database)
     assert set(Base.metadata.tables) <= tables
     assert {
@@ -171,7 +171,7 @@ def test_unversioned_database_is_adopted_without_losing_rows(database):
     assert "alembic_version" not in _tables(database)
     init_db()
 
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0001_baseline"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0002_connection_team_scope"
     assert "schedule_cron" in _columns(database, "dags")
     assert "read_only" in _columns(database, "attempts")
     assert {"run_node_deps", "runtime_counters"} <= _tables(database)
@@ -267,7 +267,7 @@ def test_failed_startup_rolls_back_the_whole_alembic_upgrade(database, monkeypat
 
     monkeypatch.setattr(database_module, "_ensure_audit_purge_guard", original)
     init_db()
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0001_baseline"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0002_connection_team_scope"
 
 
 def test_concurrent_startup_waits_for_the_advisory_lock(database):
@@ -296,4 +296,113 @@ def test_concurrent_startup_waits_for_the_advisory_lock(database):
     thread.join(timeout=5)
 
     assert waited >= 0.2
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0002_connection_team_scope"
+
+
+def _foreign_keys(url: str, table: str) -> list[dict]:
+    engine = create_engine(url)
+    try:
+        return inspect(engine).get_foreign_keys(table)
+    finally:
+        engine.dispose()
+
+
+def _index_names(url: str, table: str) -> set[str]:
+    engine = create_engine(url)
+    try:
+        return {index["name"] for index in inspect(engine).get_indexes(table)}
+    finally:
+        engine.dispose()
+
+
+def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(database):
+    from alembic import command
+    from app.database import _alembic_config
+
+    config = _alembic_config()
+    command.upgrade(config, "0001_baseline")
+    tables = ("data_sources", "hosts", "http_connections", "smtp_connections")
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            team_id = connection.execute(
+                text("INSERT INTO teams (name) VALUES ('Team A') RETURNING id")
+            ).scalar_one()
+            connection.execute(
+                text(
+                    "INSERT INTO data_sources (name, jdbc_url) "
+                    "VALUES ('legacy-db', 'jdbc:postgresql://db:5432/app')"
+                )
+            )
+            connection.execute(
+                text("INSERT INTO hosts (name, hostname) VALUES ('legacy-host', '10.0.0.5')")
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO http_connections (name, base_url) "
+                    "VALUES ('legacy-http', 'https://example.test')"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO smtp_connections "
+                    "(name, host, port, security, from_address) "
+                    "VALUES ('legacy-smtp', 'smtp.example.test', 587, 'starttls', 'ops@example.test')"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    command.upgrade(config, "head")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0002_connection_team_scope"
+    for table in tables:
+        assert "team_id" in _columns(database, table), table
+        assert f"ix_{table}_team_id" in _index_names(database, table), table
+        foreign_keys = [
+            fk
+            for fk in _foreign_keys(database, table)
+            if list(fk.get("constrained_columns") or []) == ["team_id"]
+        ]
+        assert len(foreign_keys) == 1, (table, foreign_keys)
+        assert foreign_keys[0]["referred_table"] == "teams"
+        assert (foreign_keys[0].get("options") or {}).get("ondelete", "").upper() == "SET NULL"
+        assert _scalar(database, f"SELECT count(*) FROM {table} WHERE team_id IS NULL") == 1
+
+    # The foreign key keeps its ON DELETE SET NULL contract at the database
+    # level even if a row is removed outside the guarded admin route.
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text("UPDATE data_sources SET team_id = :team WHERE name = 'legacy-db'"),
+                {"team": team_id},
+            )
+            connection.execute(text("DELETE FROM teams WHERE id = :team"), {"team": team_id})
+            assert connection.execute(
+                text("SELECT team_id FROM data_sources WHERE name = 'legacy-db'")
+            ).scalar_one() is None
+    finally:
+        engine.dispose()
+
+    command.downgrade(config, "0001_baseline")
     assert _scalar(database, "SELECT version_num FROM alembic_version") == "0001_baseline"
+    for table in tables:
+        assert "team_id" not in _columns(database, table), table
+        assert f"ix_{table}_team_id" not in _index_names(database, table), table
+        assert not any(
+            list(fk.get("constrained_columns") or []) == ["team_id"]
+            for fk in _foreign_keys(database, table)
+        ), table
+        assert _scalar(database, f"SELECT count(*) FROM {table}") == 1
+
+    command.upgrade(config, "head")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0002_connection_team_scope"
+    for table in tables:
+        assert "team_id" in _columns(database, table), table
+        assert _scalar(database, f"SELECT count(*) FROM {table} WHERE team_id IS NULL") == 1
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            command.check(_alembic_config(connection))
+    finally:
+        engine.dispose()

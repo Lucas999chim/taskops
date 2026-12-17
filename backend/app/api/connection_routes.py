@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -12,6 +12,7 @@ from app.api.deps import (
     require,
 )
 from app.database import get_db
+from app.models.access import Team
 from app.models.data_source import DataSource
 from app.models.host import Host
 from app.models.http_connection import HttpConnection
@@ -26,7 +27,12 @@ from app.schemas import (
     SmtpConnectionCreate,
     SmtpConnectionUpdate,
 )
-from app.services.access import can_read_connections, is_global_admin
+from app.services.access import (
+    can_read_connections,
+    is_global_admin,
+    visible_connection_team_ids,
+)
+from app.services.audit_log import append_audit
 from app.services.connection_probe import (
     ProbeTargetMissing,
     probe_data_source,
@@ -74,6 +80,57 @@ def _connection_list(
     return [connection_ref_payload(row) for row in rows]
 
 
+def _list_connection_rows(session: Session, model, actor: Actor) -> list:
+    """Rows the actor may see: Global always, team-scoped only for own teams."""
+    query = select(model).order_by(model.id.asc())
+    team_ids = visible_connection_team_ids(session, actor)
+    if team_ids is not None:
+        if team_ids:
+            query = query.where(
+                or_(model.team_id.is_(None), model.team_id.in_(sorted(team_ids)))
+            )
+        else:
+            query = query.where(model.team_id.is_(None))
+    return list(session.scalars(query).all())
+
+
+def _validated_team(session: Session, team_id: int | None) -> Team | None:
+    if team_id is None:
+        return None
+    team = session.get(Team, team_id)
+    if team is None:
+        raise HTTPException(status_code=422, detail="team not found")
+    return team
+
+
+def _audit_connection(
+    session: Session,
+    actor: Actor,
+    action: str,
+    kind: str,
+    row: DataSource | Host | HttpConnection | SmtpConnection,
+    *,
+    changed_fields: list[str] | None = None,
+) -> None:
+    team = row.team if row.team_id is not None else None
+    detail: dict = {
+        "kind": kind,
+        "name": row.name,
+        "team_id": row.team_id,
+        "team_name": team.name if team is not None else None,
+    }
+    if changed_fields is not None:
+        detail["changed_fields"] = changed_fields
+    append_audit(
+        session,
+        actor=actor.username,
+        action=action,
+        resource_type="connection",
+        resource_id=str(row.id),
+        detail=detail,
+    )
+
+
 def _empty_as_none(value: str | None) -> str | None:
     if value is None or value == "":
         return None
@@ -102,7 +159,8 @@ def create_data_source(
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    require(request, "write_connections")
+    actor = require(request, "write_connections")
+    team = _validated_team(session, body.team_id)
     row = DataSource(
         name=body.name,
         jdbc_url=body.jdbc_url,
@@ -112,6 +170,7 @@ def create_data_source(
         password_ciphertext=encrypt_secret(body.password) if body.password else None,
         extra=body.extra,
         max_concurrency=body.max_concurrency,
+        team=team,
     )
     _reject_driver_pair(row.driver, row.jdbc_url)
     session.add(row)
@@ -119,12 +178,14 @@ def create_data_source(
         session.flush()
     except IntegrityError:
         raise HTTPException(status_code=409, detail="data source name already exists") from None
+    _audit_connection(session, actor, "connection_created", "data_source", row)
     return data_source_payload(row)
 
 
 @router.post("/hosts", status_code=201)
 def create_host(body: HostCreate, request: Request, session: Session = Depends(get_db)) -> dict:
-    require(request, "write_connections")
+    actor = require(request, "write_connections")
+    team = _validated_team(session, body.team_id)
     password = body.password if body.password else None
     private_key = body.private_key if body.private_key else None
     row = Host(
@@ -137,26 +198,28 @@ def create_host(body: HostCreate, request: Request, session: Session = Depends(g
         private_key_ciphertext=encrypt_secret(private_key) if private_key else None,
         extra=body.extra,
         max_concurrency=body.max_concurrency,
+        team=team,
     )
     session.add(row)
     try:
         session.flush()
     except IntegrityError:
         raise HTTPException(status_code=409, detail="host name already exists") from None
+    _audit_connection(session, actor, "connection_created", "host", row)
     return host_payload(row)
 
 
 @router.get("/hosts")
 def list_hosts(request: Request, session: Session = Depends(get_db)) -> list[dict]:
     actor = _require_connection_read(request, session)
-    rows = list(session.scalars(select(Host).order_by(Host.id.asc())).all())
+    rows = _list_connection_rows(session, Host, actor)
     return _connection_list(actor, rows, host_payload)
 
 
 @router.get("/data-sources")
 def list_data_sources(request: Request, session: Session = Depends(get_db)) -> list[dict]:
     actor = _require_connection_read(request, session)
-    rows = list(session.scalars(select(DataSource).order_by(DataSource.id.asc())).all())
+    rows = _list_connection_rows(session, DataSource, actor)
     return _connection_list(actor, rows, data_source_payload)
 
 
@@ -167,11 +230,13 @@ def update_data_source(
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    require(request, "write_connections")
+    actor = require(request, "write_connections")
     row = session.get(DataSource, source_id)
     if row is None:
         raise HTTPException(status_code=404, detail="data source not found")
     fields = body.model_fields_set
+    if "team_id" in fields:
+        row.team = _validated_team(session, body.team_id)
     if "name" in fields:
         if body.name is None:
             raise HTTPException(status_code=422, detail="name is required")
@@ -196,6 +261,10 @@ def update_data_source(
         session.flush()
     except IntegrityError:
         raise HTTPException(status_code=409, detail="data source name already exists") from None
+    _audit_connection(
+        session, actor, "connection_updated", "data_source", row,
+        changed_fields=sorted(fields),
+    )
     return data_source_payload(row)
 
 
@@ -206,11 +275,13 @@ def update_host(
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    require(request, "write_connections")
+    actor = require(request, "write_connections")
     row = session.get(Host, host_id)
     if row is None:
         raise HTTPException(status_code=404, detail="host not found")
     fields = body.model_fields_set
+    if "team_id" in fields:
+        row.team = _validated_team(session, body.team_id)
     if "name" in fields:
         if body.name is None:
             raise HTTPException(status_code=422, detail="name is required")
@@ -237,6 +308,10 @@ def update_host(
         session.flush()
     except IntegrityError:
         raise HTTPException(status_code=409, detail="host name already exists") from None
+    _audit_connection(
+        session, actor, "connection_updated", "host", row,
+        changed_fields=sorted(fields),
+    )
     return host_payload(row)
 
 
@@ -285,26 +360,29 @@ def create_http_connection(
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    require(request, "write_connections")
+    actor = require(request, "write_connections")
+    team = _validated_team(session, body.team_id)
     row = HttpConnection(
         name=body.name,
         base_url=body.base_url,
         username=_empty_as_none(body.username),
         password_ciphertext=encrypt_secret(body.password) if body.password else None,
         max_concurrency=body.max_concurrency,
+        team=team,
     )
     session.add(row)
     try:
         session.flush()
     except IntegrityError:
         raise HTTPException(status_code=409, detail="http connection name already exists") from None
+    _audit_connection(session, actor, "connection_created", "http_connection", row)
     return http_connection_payload(row)
 
 
 @router.get("/http-connections")
 def list_http_connections(request: Request, session: Session = Depends(get_db)) -> list[dict]:
     actor = _require_connection_read(request, session)
-    rows = list(session.scalars(select(HttpConnection).order_by(HttpConnection.id.asc())).all())
+    rows = _list_connection_rows(session, HttpConnection, actor)
     return _connection_list(actor, rows, http_connection_payload)
 
 
@@ -315,11 +393,13 @@ def update_http_connection(
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    require(request, "write_connections")
+    actor = require(request, "write_connections")
     row = session.get(HttpConnection, connection_id)
     if row is None:
         raise HTTPException(status_code=404, detail="http connection not found")
     fields = body.model_fields_set
+    if "team_id" in fields:
+        row.team = _validated_team(session, body.team_id)
     if "name" in fields:
         if body.name is None:
             raise HTTPException(status_code=422, detail="name is required")
@@ -338,6 +418,10 @@ def update_http_connection(
         session.flush()
     except IntegrityError:
         raise HTTPException(status_code=409, detail="http connection name already exists") from None
+    _audit_connection(
+        session, actor, "connection_updated", "http_connection", row,
+        changed_fields=sorted(fields),
+    )
     return http_connection_payload(row)
 
 
@@ -386,7 +470,8 @@ def create_smtp_connection(
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    require(request, "write_connections")
+    actor = require(request, "write_connections")
+    team = _validated_team(session, body.team_id)
     row = SmtpConnection(
         name=body.name,
         host=body.host,
@@ -396,19 +481,21 @@ def create_smtp_connection(
         password_ciphertext=encrypt_secret(body.password) if body.password else None,
         from_address=body.from_address,
         max_concurrency=body.max_concurrency,
+        team=team,
     )
     session.add(row)
     try:
         session.flush()
     except IntegrityError:
         raise HTTPException(status_code=409, detail="smtp connection name already exists") from None
+    _audit_connection(session, actor, "connection_created", "smtp_connection", row)
     return smtp_connection_payload(row)
 
 
 @router.get("/smtp-connections")
 def list_smtp_connections(request: Request, session: Session = Depends(get_db)) -> list[dict]:
     actor = _require_connection_read(request, session)
-    rows = list(session.scalars(select(SmtpConnection).order_by(SmtpConnection.id.asc())).all())
+    rows = _list_connection_rows(session, SmtpConnection, actor)
     return _connection_list(actor, rows, smtp_connection_payload)
 
 
@@ -419,11 +506,13 @@ def update_smtp_connection(
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    require(request, "write_connections")
+    actor = require(request, "write_connections")
     row = session.get(SmtpConnection, connection_id)
     if row is None:
         raise HTTPException(status_code=404, detail="smtp connection not found")
     fields = body.model_fields_set
+    if "team_id" in fields:
+        row.team = _validated_team(session, body.team_id)
     if "name" in fields:
         if body.name is None:
             raise HTTPException(status_code=422, detail="name is required")
@@ -454,6 +543,10 @@ def update_smtp_connection(
         session.flush()
     except IntegrityError:
         raise HTTPException(status_code=409, detail="smtp connection name already exists") from None
+    _audit_connection(
+        session, actor, "connection_updated", "smtp_connection", row,
+        changed_fields=sorted(fields),
+    )
     return smtp_connection_payload(row)
 
 

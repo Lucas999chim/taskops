@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from sqlalchemy import CheckConstraint, Integer, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import CheckConstraint, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.models.access import Team
 from app.models.base import Base, TimestampMixin
 
 
@@ -21,3 +22,10 @@ class HttpConnection(Base, TimestampMixin):
     username: Mapped[str | None] = mapped_column(String(255), nullable=True)
     password_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
     max_concurrency: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Optional team scope. NULL means Global: visible to every editor.
+    team_id: Mapped[int | None] = mapped_column(
+        ForeignKey("teams.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    team: Mapped[Team | None] = relationship("Team", lazy="joined")

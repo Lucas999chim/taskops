@@ -477,3 +477,48 @@ def test_a_task_move_checks_the_task_before_the_folder(client):
     response = client.patch(f"/dags/{task}", headers=headers, json={"concurrency": 2, "folder_id": folder})
     assert response.status_code == 403, response.text
     assert response.json()["detail"] == "forbidden"
+
+
+def test_team_admin_cannot_manage_connections_or_evade_team_delete_guard(client):
+    team_id = create_team(client, "Scoped Team")
+    add_team_member(client, team_id, "teamlead", is_team_admin=True)
+    create_local_user(client, "teamlead")
+    headers = login(client, "teamlead")
+
+    # Connection administration stays with global admins only.
+    for path, body in (
+        (
+            "/data-sources",
+            {"name": "teamlead-db", "jdbc_url": "jdbc:postgresql://db:5432/app"},
+        ),
+        ("/hosts", {"name": "teamlead-host", "hostname": "10.0.0.9"}),
+        ("/http-connections", {"name": "teamlead-http", "base_url": "https://example.test"}),
+        (
+            "/smtp-connections",
+            {
+                "name": "teamlead-smtp",
+                "host": "smtp.example.test",
+                "from_address": "ops@example.test",
+            },
+        ),
+    ):
+        assert client.post(path, headers=headers, json=body).status_code == 403
+        assert client.get(path, headers=headers).status_code == 403
+
+    created = client.post(
+        "/data-sources",
+        json={
+            "name": "team-db",
+            "jdbc_url": "jdbc:postgresql://db:5432/app",
+            "team_id": team_id,
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["team_name"] == "Scoped Team"
+
+    # A team admin cannot delete the team, and the global admin is blocked by
+    # the connection guard while the connection is scoped to that team.
+    assert client.delete(f"/teams/{team_id}", headers=headers).status_code == 403
+    refused = client.delete(f"/teams/{team_id}")
+    assert refused.status_code == 409, refused.text
+    assert [row["name"] for row in refused.json()["detail"]["connections"]] == ["team-db"]

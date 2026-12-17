@@ -308,3 +308,99 @@ def test_full_unique_index_is_replaced_with_a_non_unique_run_state_index(
             _insert_slot(connection, 2, 1, "held")
     finally:
         engine.dispose()
+
+
+def test_legacy_connection_tables_gain_team_scope_without_losing_rows(legacy_postgres, monkeypatch):
+    from app.database import init_db
+
+    engine = create_engine(legacy_postgres)
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "CREATE TABLE data_sources ("
+                    "id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL UNIQUE, "
+                    "jdbc_url VARCHAR(1024), driver VARCHAR(255), username VARCHAR(255), "
+                    "password_ref VARCHAR(255), password_ciphertext TEXT, extra JSON, "
+                    "max_concurrency INTEGER, "
+                    "created_at TIMESTAMP NOT NULL DEFAULT now(), "
+                    "updated_at TIMESTAMP NOT NULL DEFAULT now())"
+                )
+            )
+            connection.execute(
+                text(
+                    "CREATE TABLE hosts ("
+                    "id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL UNIQUE, "
+                    "hostname VARCHAR(255) NOT NULL, port INTEGER NOT NULL DEFAULT 22, "
+                    "username VARCHAR(255), credential_ref VARCHAR(255), "
+                    "password_ciphertext TEXT, private_key_ciphertext TEXT, extra JSON, "
+                    "max_concurrency INTEGER, "
+                    "created_at TIMESTAMP NOT NULL DEFAULT now(), "
+                    "updated_at TIMESTAMP NOT NULL DEFAULT now())"
+                )
+            )
+            connection.execute(
+                text(
+                    "CREATE TABLE http_connections ("
+                    "id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL UNIQUE, "
+                    "base_url VARCHAR(1024) NOT NULL, username VARCHAR(255), "
+                    "password_ciphertext TEXT, max_concurrency INTEGER, "
+                    "created_at TIMESTAMP NOT NULL DEFAULT now(), "
+                    "updated_at TIMESTAMP NOT NULL DEFAULT now())"
+                )
+            )
+            connection.execute(
+                text(
+                    "CREATE TABLE smtp_connections ("
+                    "id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL UNIQUE, "
+                    "host VARCHAR(255) NOT NULL, port INTEGER NOT NULL DEFAULT 587, "
+                    "security VARCHAR(16) NOT NULL DEFAULT 'starttls', "
+                    "username VARCHAR(255), password_ciphertext TEXT, "
+                    "from_address VARCHAR(320) NOT NULL, max_concurrency INTEGER, "
+                    "created_at TIMESTAMP NOT NULL DEFAULT now(), "
+                    "updated_at TIMESTAMP NOT NULL DEFAULT now())"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO data_sources (name, jdbc_url) "
+                    "VALUES ('legacy-db', 'jdbc:postgresql://db:5432/app')"
+                )
+            )
+            connection.execute(
+                text("INSERT INTO hosts (name, hostname) VALUES ('legacy-host', '10.0.0.5')")
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO http_connections (name, base_url) "
+                    "VALUES ('legacy-http', 'https://example.test')"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO smtp_connections (name, host, from_address) "
+                    "VALUES ('legacy-smtp', 'smtp.example.test', 'ops@example.test')"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    init_db()
+    init_db()
+
+    for table in ("data_sources", "hosts", "http_connections", "smtp_connections"):
+        assert "team_id" in _columns(legacy_postgres, table), table
+        engine = create_engine(legacy_postgres)
+        try:
+            with engine.connect() as connection:
+                assert connection.execute(
+                    text(f"SELECT count(*) FROM {table} WHERE team_id IS NULL")
+                ).scalar_one() == 1
+                referred = {
+                    fk.get("referred_table")
+                    for fk in inspect(connection).get_foreign_keys(table)
+                    if list(fk.get("constrained_columns") or []) == ["team_id"]
+                }
+                assert referred == {"teams"}, table
+        finally:
+            engine.dispose()

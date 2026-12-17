@@ -479,6 +479,22 @@ def has_any_folder_task_edit(session: Session, actor: Actor) -> bool:
     return False
 
 
+def visible_connection_team_ids(session: Session, actor: Actor) -> set[int] | None:
+    """Team ids whose scoped connections this actor may list and reference.
+
+    ``None`` means unrestricted: global admins and legacy developers keep
+    seeing every connection. Every other identity, including service accounts
+    and identities without a username, only sees Global connections plus the
+    connections scoped to a team they belong to. Team membership is resolved
+    live on every call; a team admin is a team member here as well.
+    """
+    if is_global_admin(actor) or actor.role == "developer":
+        return None
+    if is_service_account(actor) or not actor.username:
+        return set()
+    return set(subject_team_ids(session, actor.username))
+
+
 def can_read_connections(session: Session, actor: Actor) -> bool:
     """Read-only connection references for administrators and task editors.
 
