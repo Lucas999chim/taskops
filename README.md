@@ -52,7 +52,7 @@ Remove the PostgreSQL, app-data, and log volumes as well:
 docker compose down -v
 ```
 
-To change a port or a key, edit the `.env` file you created above. `NEXT_PUBLIC_API_BASE_URL` is baked into the frontend image at build time, so rebuild with `docker compose up --build` after changing it. `CORS_ORIGINS` must include the frontend address actually opened (the default allows both `http://127.0.0.1:43123` and `http://localhost:43123`).
+To change a port or a key, edit the `.env` file you created above. The published host ports are optional: `API_HOST_PORT` (default `8765`) and `FRONTEND_HOST_PORT` (default `43123`) override the `127.0.0.1` ports when the defaults collide with a reserved range, such as the Windows Hyper-V/WinNAT dynamic range under WSL2. Containers keep listening on `8765` and `43123`, and `.env` files without these variables keep the old defaults. `NEXT_PUBLIC_API_BASE_URL` is baked into the frontend image at build time, so rebuild with `docker compose up --build` after changing it, and set it to `http://127.0.0.1:$API_HOST_PORT` when the browser calls the API directly on a custom port. `CORS_ORIGINS` must include the frontend address actually opened (the default allows both `http://127.0.0.1:43123` and `http://localhost:43123`).
 
 ## Live MySQL and PostgreSQL
 
@@ -100,6 +100,8 @@ jdbc:postgresql://postgres:5432/orchestrator
 Create the data source, run Test, then publish a task with one `sql_execute` node, `data_source` set to that name and `sql` set to `SELECT 1`, and trigger it. The attempt succeeds.
 
 `LIVE_SQL_MYSQL_HOST`, `LIVE_SQL_MYSQL_PORT`, `LIVE_SQL_MYSQL_DATABASE`, `LIVE_SQL_MYSQL_USER`, and `LIVE_SQL_MYSQL_PASSWORD` override the MySQL target for pytest. `LIVE_SQL_POSTGRES_HOST`, `LIVE_SQL_POSTGRES_PORT`, `LIVE_SQL_POSTGRES_DATABASE`, `LIVE_SQL_POSTGRES_USER`, and `LIVE_SQL_POSTGRES_PASSWORD` do the same for PostgreSQL. Compose reads the port, database, user, and password variables. It does not read the host variables: containers always use the service names above.
+
+Install the test dependencies with `pip install -r requirements.txt` (or the `requirements-dev.txt` alias); it includes the runtime requirements from `requirements-runtime.txt` plus pytest and its plugins, while the Docker image installs only `requirements-runtime.txt`.
 
 From `backend/` with the virtualenv active:
 

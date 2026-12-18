@@ -1,0 +1,2 @@
+# Development entrypoint: runtime requirements plus pytest and its plugins.
+-r requirements.txt

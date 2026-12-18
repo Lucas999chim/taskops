@@ -3,9 +3,16 @@ venv
 __pycache__
 **/__pycache__
 .pytest_cache
+.ruff_cache
+.mypy_cache
+.coverage
+htmlcov
+*.pyc
+*.pyo
 .env
 data
 logs
 *.db
 tests
 scripts
+.git
