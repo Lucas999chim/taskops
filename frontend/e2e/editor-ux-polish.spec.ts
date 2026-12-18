@@ -130,6 +130,7 @@ test("sql_branch boolean ports create labeled true and false edges and publish c
   await expect(page.locator(".operator-edge__label.is-branch-false")).toHaveText("false");
 
   await page.getByRole("button", { name: "Publish version" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /^Publish v\d+$/ }).click();
   await expect(page.getByText("Published v1", { exact: true }).first()).toBeVisible();
 
   const versions = (await (

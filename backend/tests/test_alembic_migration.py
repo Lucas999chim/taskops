@@ -129,7 +129,7 @@ def test_fresh_database_starts_at_head_with_triggers(database):
     init_db()
     init_db()
 
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0002_connection_team_scope"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0003_dag_active_version"
     tables = _tables(database)
     assert set(Base.metadata.tables) <= tables
     assert {
@@ -171,7 +171,7 @@ def test_unversioned_database_is_adopted_without_losing_rows(database):
     assert "alembic_version" not in _tables(database)
     init_db()
 
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0002_connection_team_scope"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0003_dag_active_version"
     assert "schedule_cron" in _columns(database, "dags")
     assert "read_only" in _columns(database, "attempts")
     assert {"run_node_deps", "runtime_counters"} <= _tables(database)
@@ -267,7 +267,7 @@ def test_failed_startup_rolls_back_the_whole_alembic_upgrade(database, monkeypat
 
     monkeypatch.setattr(database_module, "_ensure_audit_purge_guard", original)
     init_db()
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0002_connection_team_scope"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0003_dag_active_version"
 
 
 def test_concurrent_startup_waits_for_the_advisory_lock(database):
@@ -296,7 +296,7 @@ def test_concurrent_startup_waits_for_the_advisory_lock(database):
     thread.join(timeout=5)
 
     assert waited >= 0.2
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0002_connection_team_scope"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0003_dag_active_version"
 
 
 def _foreign_keys(url: str, table: str) -> list[dict]:
@@ -368,7 +368,7 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
         engine.dispose()
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0002_connection_team_scope"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0003_dag_active_version"
     for table in tables:
         assert "team_id" in _columns(database, table), table
         assert f"ix_{table}_team_id" in _index_names(database, table), table
@@ -410,7 +410,7 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
         assert _scalar(database, f"SELECT count(*) FROM {table}") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0002_connection_team_scope"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0003_dag_active_version"
     for table in tables:
         assert "team_id" in _columns(database, table), table
         assert _scalar(database, f"SELECT count(*) FROM {table} WHERE team_id IS NULL") == 1
@@ -418,5 +418,200 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
     try:
         with engine.begin() as connection:
             command.check(_alembic_config(connection))
+    finally:
+        engine.dispose()
+
+
+def _active_foreign_key(url: str) -> dict | None:
+    engine = create_engine(url)
+    try:
+        for foreign_key in inspect(engine).get_foreign_keys("dags"):
+            if list(foreign_key.get("constrained_columns") or []) == ["active_version_id"]:
+                return foreign_key
+    finally:
+        engine.dispose()
+    return None
+
+
+def test_dag_active_version_migration_round_trip_keeps_existing_rows(database):
+    lineage = "0002_connection_team_scope"
+    _run_alembic(database, "upgrade", lineage)
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            dag_id = connection.execute(
+                text(
+                    "INSERT INTO dags (name, concurrency, pass_output_to_downstream) "
+                    "VALUES ('legacy-task', 1, FALSE) RETURNING id"
+                )
+            ).scalar_one()
+            version_id = connection.execute(
+                text(
+                    "INSERT INTO dag_versions (dag_id, version, definition, published, archived) "
+                    "VALUES (:dag, 1, '{\"nodes\": [], \"edges\": []}', TRUE, FALSE) "
+                    "RETURNING id"
+                ),
+                {"dag": dag_id},
+            ).scalar_one()
+    finally:
+        engine.dispose()
+
+    assert "active_version_id" not in _columns(database, "dags")
+    _run_alembic(database, "upgrade", "head")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0003_dag_active_version"
+    assert "active_version_id" in _columns(database, "dags")
+    assert _scalar(database, "SELECT count(*) FROM dags WHERE active_version_id IS NULL") == 1
+    assert "ix_dags_active_version_id" in _index_names(database, "dags")
+    foreign_key = _active_foreign_key(database)
+    assert foreign_key is not None
+    assert foreign_key.get("name") == "fk_dags_active_version_id"
+    assert foreign_key["referred_table"] == "dag_versions"
+    assert (foreign_key.get("options") or {}).get("ondelete", "").upper() == "SET NULL"
+
+    # The foreign key keeps its ON DELETE SET NULL contract at the database
+    # level: removing a version clears the dangling active pointer.
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text("UPDATE dags SET active_version_id = :version WHERE id = :dag"),
+                {"version": version_id, "dag": dag_id},
+            )
+            connection.execute(
+                text("DELETE FROM dag_versions WHERE id = :version"),
+                {"version": version_id},
+            )
+            assert connection.execute(
+                text("SELECT active_version_id FROM dags WHERE id = :dag"),
+                {"dag": dag_id},
+            ).scalar_one() is None
+            version_id = connection.execute(
+                text(
+                    "INSERT INTO dag_versions (dag_id, version, definition, published, archived) "
+                    "VALUES (:dag, 2, '{\"nodes\": [], \"edges\": []}', TRUE, FALSE) "
+                    "RETURNING id"
+                ),
+                {"dag": dag_id},
+            ).scalar_one()
+            connection.execute(
+                text("UPDATE dags SET active_version_id = :version WHERE id = :dag"),
+                {"version": version_id, "dag": dag_id},
+            )
+    finally:
+        engine.dispose()
+
+    _run_alembic(database, "downgrade", lineage)
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == lineage
+    assert "active_version_id" not in _columns(database, "dags")
+    assert "ix_dags_active_version_id" not in _index_names(database, "dags")
+    assert _active_foreign_key(database) is None
+    assert _scalar(database, "SELECT count(*) FROM dags WHERE name = 'legacy-task'") == 1
+    assert _scalar(database, "SELECT count(*) FROM dag_versions WHERE dag_id = 1") == 1
+
+    _run_alembic(database, "upgrade", "head")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0003_dag_active_version"
+    assert "active_version_id" in _columns(database, "dags")
+    assert _scalar(database, "SELECT count(*) FROM dags WHERE active_version_id IS NULL") == 1
+    assert "ix_dags_active_version_id" in _index_names(database, "dags")
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            from app.database import _alembic_config
+
+            command.check(_alembic_config(connection))
+    finally:
+        engine.dispose()
+
+
+def test_dag_active_version_migration_round_trip_on_sqlite(tmp_path):
+    """The 0003 revision also upgrade/downgrades on a SQLite database file."""
+    from pathlib import Path
+
+    from alembic import command as alembic_command
+    from alembic.config import Config
+
+    backend_root = Path(__file__).resolve().parents[1]
+    sqlite_path = tmp_path / "active-version.sqlite3"
+    engine = create_engine(f"sqlite:///{sqlite_path}")
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text("CREATE TABLE dags (id INTEGER PRIMARY KEY, name VARCHAR(255) NOT NULL)")
+            )
+            connection.execute(
+                text(
+                    "CREATE TABLE dag_versions ("
+                    "id INTEGER PRIMARY KEY, "
+                    "dag_id INTEGER NOT NULL REFERENCES dags(id), "
+                    "version INTEGER NOT NULL, definition JSON NOT NULL)"
+                )
+            )
+            connection.execute(
+                text(
+                    "CREATE TABLE alembic_version "
+                    "(version_num VARCHAR(32) NOT NULL PRIMARY KEY)"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO alembic_version (version_num) "
+                    "VALUES ('0002_connection_team_scope')"
+                )
+            )
+            connection.execute(text("INSERT INTO dags (id, name) VALUES (1, 'sqlite-task')"))
+            connection.execute(
+                text(
+                    "INSERT INTO dag_versions (id, dag_id, version, definition) "
+                    "VALUES (1, 1, 1, '{\"nodes\": [], \"edges\": []}')"
+                )
+            )
+        config = Config(str(backend_root / "alembic.ini"))
+        config.set_main_option("script_location", str(backend_root / "alembic"))
+        with engine.begin() as connection:
+            config.attributes["connection"] = connection
+            alembic_command.upgrade(config, "head")
+        with engine.begin() as connection:
+            columns = {column["name"] for column in inspect(connection).get_columns("dags")}
+            indexes = {index["name"] for index in inspect(connection).get_indexes("dags")}
+            foreign_keys = [
+                fk
+                for fk in inspect(connection).get_foreign_keys("dags")
+                if list(fk.get("constrained_columns") or []) == ["active_version_id"]
+            ]
+            assert "active_version_id" in columns
+            assert "ix_dags_active_version_id" in indexes
+            assert len(foreign_keys) == 1
+            assert foreign_keys[0]["referred_table"] == "dag_versions"
+            assert connection.execute(text("SELECT count(*) FROM dags")).scalar_one() == 1
+            assert connection.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalar_one() == "0003_dag_active_version"
+
+        with engine.begin() as connection:
+            config.attributes["connection"] = connection
+            alembic_command.downgrade(config, "0002_connection_team_scope")
+        with engine.begin() as connection:
+            columns = {column["name"] for column in inspect(connection).get_columns("dags")}
+            indexes = {index["name"] for index in inspect(connection).get_indexes("dags")}
+            foreign_keys = [
+                fk
+                for fk in inspect(connection).get_foreign_keys("dags")
+                if list(fk.get("constrained_columns") or []) == ["active_version_id"]
+            ]
+            assert "active_version_id" not in columns
+            assert "ix_dags_active_version_id" not in indexes
+            assert foreign_keys == []
+            assert connection.execute(text("SELECT count(*) FROM dags")).scalar_one() == 1
+            assert connection.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalar_one() == "0002_connection_team_scope"
+
+        with engine.begin() as connection:
+            config.attributes["connection"] = connection
+            alembic_command.upgrade(config, "head")
+        with engine.begin() as connection:
+            columns = {column["name"] for column in inspect(connection).get_columns("dags")}
+            assert "active_version_id" in columns
+            assert connection.execute(text("SELECT count(*) FROM dags")).scalar_one() == 1
     finally:
         engine.dispose()

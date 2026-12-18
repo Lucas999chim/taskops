@@ -280,13 +280,14 @@ def dag_payload(
     }
 
 
-def version_payload(row: DagVersion) -> dict:
+def version_payload(row: DagVersion, *, is_active: bool = False) -> dict:
     return {
         "id": row.id,
         "dag_id": row.dag_id,
         "version": row.version,
         "published": bool(row.published),
         "archived": bool(row.archived),
+        "is_active": bool(is_active),
         "definition": sanitize_definition_html(row.definition),
         "created_at": _iso(row.created_at),
     }

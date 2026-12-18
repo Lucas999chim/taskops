@@ -63,6 +63,9 @@ class DagUpdate(BaseModel):
 
 class DagVersionCreate(BaseModel):
     definition: dict = Field(default_factory=lambda: {"nodes": [], "edges": []})
+    # Publish and promote the new version to active. Defaults to true so
+    # existing API callers keep their previous "publish runs it" behaviour.
+    set_active: bool = True
 
 
 class DraftWrite(BaseModel):

@@ -5,7 +5,13 @@ import { useEffect, useState } from "react";
 
 import { TaskRunLogs } from "@/components/TaskRunLogs";
 import { RunInputsForm } from "@/components/RunInputsForm";
-import { App, Alert, Button } from "@/components/ui/kit";
+import { App, Alert, Button, Select } from "@/components/ui/kit";
+import {
+  defaultRunVersion,
+  parseVersionOptions,
+  versionOptionLabel,
+  type VersionOption,
+} from "@/lib/activeVersion";
 import { apiFetch } from "@/lib/api";
 import {
   defaultsOf,
@@ -19,8 +25,6 @@ import {
 } from "@/lib/runInputs";
 import { isSessionEnding } from "@/lib/session";
 import { isRunActive, readRunLogs, type RunLogs } from "@/lib/taskWorkspace";
-
-type VersionOption = { id: number; version: number; archived?: boolean };
 
 export function TaskRunPanel({
   taskId,
@@ -42,6 +46,8 @@ export function TaskRunPanel({
   const { message } = App.useApp();
   const [versionId, setVersionId] = useState<number | null>(null);
   const [versionNumber, setVersionNumber] = useState<number | null>(null);
+  const [versionOptions, setVersionOptions] = useState<VersionOption[]>([]);
+  const [canSelectVersion, setCanSelectVersion] = useState(false);
   const [fields, setFields] = useState<InputField[]>([]);
   const [schemaLoading, setSchemaLoading] = useState(true);
   const [schemaError, setSchemaError] = useState<string | null>(null);
@@ -74,19 +80,32 @@ export function TaskRunPanel({
       setErrors({});
       setVersionId(null);
       setVersionNumber(null);
+      setVersionOptions([]);
+      setCanSelectVersion(false);
       try {
-        const response = await apiFetch(`/dags/${taskId}/versions`);
-        const body: unknown = await response.json().catch(() => null);
+        const [response, taskResponse] = await Promise.all([
+          apiFetch(`/dags/${taskId}/versions`),
+          apiFetch(`/dags/${taskId}`),
+        ]);
+        const [body, taskBody]: [unknown, unknown] = await Promise.all([
+          response.json().catch(() => null),
+          taskResponse.json().catch(() => null),
+        ]);
         if (cancelled) return;
         if (!response.ok || !Array.isArray(body)) {
           setSchemaLoading(false);
           setSchemaError(explain(body, response.status));
           return;
         }
-        const options = (body as VersionOption[]).filter(
-          (row) => row && typeof row.id === "number" && typeof row.version === "number",
-        );
-        const chosen = options.find((row) => row.archived !== true) ?? null;
+        const options = parseVersionOptions(body);
+        const chosen = defaultRunVersion(options);
+        const canSelect =
+          taskResponse.ok &&
+          taskBody !== null &&
+          typeof taskBody === "object" &&
+          (taskBody as { can_select_version?: unknown }).can_select_version === true;
+        setCanSelectVersion(canSelect);
+        setVersionOptions(options);
         if (chosen === null || !published) {
           setSchemaLoading(false);
           setUnpublished(true);
@@ -224,10 +243,13 @@ export function TaskRunPanel({
     setErrors({});
     try {
       const inputs = await toSubmission(fields, values);
+      // Runners always trigger the current active version on the server; only
+      // admins/editors send an explicit version choice.
+      const payload = canSelectVersion ? { dag_version_id: versionId, inputs } : { inputs };
       const response = await apiFetch(`/dags/${taskId}/trigger`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ dag_version_id: versionId, inputs }),
+        body: JSON.stringify(payload),
       });
       const body: unknown = await response.json().catch(() => null);
       const rejected = response.status === 422 ? fieldErrorsFrom(body) : null;
@@ -287,13 +309,39 @@ export function TaskRunPanel({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-foreground">Run</h2>
-            {versionNumber !== null ? (
-              <p className="mt-0.5 text-xs text-fg-muted">
-                Latest published version v{versionNumber}.
+            {versionNumber !== null && !canSelectVersion ? (
+              <p className="mt-1 text-xs text-fg-muted">
+                <span
+                  data-testid="active-version-badge"
+                  className="inline-flex items-center rounded-full border border-border bg-surface-2 px-2 py-0.5 text-xs font-medium text-fg-secondary"
+                >
+                  Active version · v{versionNumber}
+                </span>
               </p>
             ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {versionNumber !== null && canSelectVersion ? (
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-fg-muted">Version</span>
+                <Select<number>
+                  aria-label="Version"
+                  style={{ width: 180 }}
+                  value={versionId ?? undefined}
+                  onChange={(value) => {
+                    const row = versionOptions.find((item) => item.id === value);
+                    if (!row || row.archived) return;
+                    setVersionId(row.id);
+                    setVersionNumber(row.version);
+                  }}
+                  options={versionOptions.map((row) => ({
+                    value: row.id,
+                    label: versionOptionLabel(row),
+                    disabled: row.archived === true,
+                  }))}
+                />
+              </div>
+            ) : null}
             {canCancel && viewRunId !== null && active ? (
               <Button danger loading={cancelling} onClick={() => void cancelRun()}>
                 <Ban className="size-4" aria-hidden="true" />

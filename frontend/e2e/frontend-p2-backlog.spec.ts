@@ -276,7 +276,7 @@ test("unpublished task Run tab shows a neutral state and real failures stay retr
 
   await retrySection.getByRole("button", { name: "Retry" }).click();
   await expect(retrySection.getByText("Inputs could not be loaded")).toHaveCount(0);
-  await expect(retrySection.getByText("Latest published version v1.")).toBeVisible();
+  await expect(retrySection.getByRole("combobox", { name: "Version" })).toContainText("v1 (Active)");
   await expect(retrySection.locator("label").filter({ hasText: "greeting" })).toBeVisible();
   await expect.poll(() => versionCalls).toBe(3);
   await expect.poll(() => schemaCalls).toBe(2);
@@ -340,7 +340,7 @@ test("read-only versions guide users back to Draft before enabling XCom", async 
 
   await page.goto(`/tasks/${created.id}/design`);
   await expect(page.locator(".react-flow__node")).toHaveCount(6);
-  await chooseSelect(page.getByLabel("Version"), `v${version.version}`);
+  await chooseSelect(page.getByLabel("Version"), `v${version.version} (Active)`);
   await expect(page.getByText(`Viewing v${version.version} (Read-only)`)).toBeVisible();
 
   await page.getByTestId("operator-node-n4").click();

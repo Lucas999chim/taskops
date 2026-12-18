@@ -13,9 +13,12 @@ from sqlalchemy.orm import Session
 from app.api.deps import (
     current_actor,
     require,
+    require_session,
 )
 from app.api.pagination import PageParams, get_page_params
 from app.api.route_helpers import (
+    _active_versions_for,
+    _can_select_with_permissions,
     _dag_body,
     _dag_runs,
     _is_published,
@@ -31,11 +34,13 @@ from app.config import get_settings
 from app.database import get_db
 from app.errors import (
     DagNotFound,
-    DagVersionIsLatest,
+    DagVersionActive,
+    DagVersionArchived,
     DagVersionNotFound,
     DagVersionNotPublished,
     DesignLeaseLost,
     DesignLocked,
+    EmptyGraph,
     GuardedAction,
     InvalidLeaseKey,
     ScheduleRejected,
@@ -89,13 +94,16 @@ from app.services.schedule import (
     save_schedule,
     tick_schedules,
 )
+from app.services.rbac import Actor
 from app.services.serialization import (
     lease_payload,
     version_payload,
 )
 from app.services.trigger import (
+    activate_version,
     append_version,
     archive_version,
+    resolve_active_version,
 )
 from app.services.trigger_rules import trigger_rule_error
 
@@ -217,7 +225,9 @@ def list_dags(request: Request, session: Session = Depends(get_db)) -> list[dict
     pairs = _with_latest_runs(session, dags, None)
     versions = _version_numbers(session, [run for _, run in pairs if run is not None])
     folders = {row.id: row.name for row in session.scalars(select(TaskFolder)).all()}
-    permissions = task_permissions_many(session, actor, [dag for dag, _run in pairs])
+    dags_in_order = [dag for dag, _run in pairs]
+    permissions = task_permissions_many(session, actor, dags_in_order)
+    active_versions = _active_versions_for(session, dags_in_order)
     return [
         _dag_body(
             dag,
@@ -226,6 +236,17 @@ def list_dags(request: Request, session: Session = Depends(get_db)) -> list[dict
             version=versions[latest.dag_version_id] if latest is not None else None,
             permissions=permissions.get(dag.id, frozenset()),
             folder_name=folders.get(dag.folder_id) if dag.folder_id else None,
+            active_version_id=(
+                active_versions[dag.id].id if active_versions.get(dag.id) is not None else None
+            ),
+            active_version=(
+                active_versions[dag.id].version
+                if active_versions.get(dag.id) is not None
+                else None
+            ),
+            can_select_version=_can_select_with_permissions(
+                actor, permissions.get(dag.id, frozenset())
+            ),
         )
         for dag, latest in pairs
     ]
@@ -281,6 +302,7 @@ def get_dag(dag_id: int, request: Request, session: Session = Depends(get_db)) -
         published=_is_published(session, dag_id),
         permissions=permissions,
         folder_name=folder_name,
+        actor=actor,
     )
 
 
@@ -408,6 +430,7 @@ def update_dag(
         _latest_run(session, dag_id, None),
         published=_is_published(session, dag_id),
         permissions=permissions,
+        actor=actor,
     )
 
 
@@ -466,6 +489,8 @@ def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(
         _require_service_task(session, actor, dag_id)
     else:
         require_task_perm(session, actor, dag_id, "task.view")
+    dag = session.get(Dag, dag_id)
+    active = resolve_active_version(session, dag) if dag is not None else None
     rows = session.scalars(
         select(DagVersion)
         .where(
@@ -475,8 +500,14 @@ def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(
         .order_by(DagVersion.version.desc())
     ).all()
     if actor.service_account_id is not None:
-        return [_service_version_payload(row) for row in rows]
-    return [version_payload(row) for row in rows]
+        return [
+            _service_version_payload(row, is_active=active is not None and row.id == active.id)
+            for row in rows
+        ]
+    return [
+        version_payload(row, is_active=active is not None and row.id == active.id)
+        for row in rows
+    ]
 
 
 @router.get("/dags/{dag_id}/draft")
@@ -581,14 +612,65 @@ def create_dag_version(dag_id: int, body: DagVersionCreate, request: Request) ->
         problem = connection_scope_error(session, actor, dag_id, body.definition)
         if problem:
             raise HTTPException(status_code=403, detail=problem)
-        version = append_version(session, dag_id, body.definition, published=True)
         dag = session.get(Dag, dag_id)
         assert dag is not None
+        previous_active = resolve_active_version(session, dag)
+        version = append_version(session, dag_id, body.definition, published=True)
+        if body.set_active or previous_active is None:
+            dag.active_version_id = version.id
+        elif dag.active_version_id != previous_active.id:
+            # Legacy rows have active_version_id NULL and rely on the fallback
+            # newest published version. Pin the old active before the new row
+            # would otherwise become the fallback.
+            dag.active_version_id = previous_active.id
         # Publishing is also the latest draft: keep the canvas from reloading
         # an older saved draft right after a direct publish.
         dag.draft_definition = version.definition
         session.flush()
-        return {"id": version.id, "dag_id": dag_id, "version": version.version}
+        return {
+            "id": version.id,
+            "dag_id": dag_id,
+            "version": version.version,
+            "is_active": dag.active_version_id == version.id,
+        }
+
+
+@router.post("/dags/{dag_id}/versions/{version_id}/activate")
+def activate_dag_version(
+    dag_id: int,
+    version_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+    actor: Actor = Depends(require_session),
+) -> dict:
+    """Promote any published, non-archived version to active.
+
+    This deliberately does not take the Design draft lease: an editor must be
+    able to roll back while someone else holds the draft lock.
+    """
+    if is_service_account(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    require_task_perm(session, actor, dag_id, "task.publish")
+    try:
+        version = activate_version(
+            session, dag_id, version_id, actor_name=actor.username
+        )
+    except DagNotFound:
+        raise HTTPException(status_code=404, detail="dag not found") from None
+    except DagVersionNotFound:
+        raise HTTPException(status_code=404, detail="version not found") from None
+    except DagVersionArchived:
+        raise HTTPException(status_code=400, detail="version is archived") from None
+    except DagVersionNotPublished:
+        raise HTTPException(
+            status_code=400,
+            detail="This version is not published and cannot be run formally. You can debug or dry-run it.",
+        ) from None
+    except EmptyGraph:
+        raise HTTPException(status_code=400, detail="empty graph cannot be activated") from None
+    payload = version_payload(version, is_active=True)
+    session.commit()
+    return payload
 
 
 @router.post("/dags/{dag_id}/versions/{version_id}/archive")
@@ -599,7 +681,11 @@ def archive_dag_version(dag_id: int, version_id: int, request: Request) -> dict:
             dag_id, request, actor.username, "archive", permission="task.publish"
         ) as session:
             version = archive_version(session, dag_id, version_id)
-            return version_payload(version)
+            dag = session.get(Dag, dag_id)
+            active = resolve_active_version(session, dag) if dag is not None else None
+            return version_payload(
+                version, is_active=active is not None and version.id == active.id
+            )
     except DagVersionNotFound:
         raise HTTPException(status_code=404, detail="version not found") from None
     except DagVersionNotPublished:
@@ -607,8 +693,8 @@ def archive_dag_version(dag_id: int, version_id: int, request: Request) -> dict:
             status_code=400,
             detail="This version is not published and cannot be run formally. You can debug or dry-run it.",
         ) from None
-    except DagVersionIsLatest:
+    except DagVersionActive:
         raise HTTPException(
             status_code=400,
-            detail="The latest version cannot be archived.",
+            detail="The active version cannot be archived.",
         ) from None

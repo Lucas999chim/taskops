@@ -153,9 +153,13 @@ def test_old_postgres_schema_migrates_twice(legacy_postgres, monkeypatch):
     init_db()  # idempotent: a second start must not fail
 
     assert {"expires_at", "last_used_at"} <= _columns(legacy_postgres, "auth_sessions")
-    assert {"concurrency", "schedule_enabled", "schedule_cron", "draft_definition"} <= _columns(
-        legacy_postgres, "dags"
-    )
+    assert {
+        "concurrency",
+        "schedule_enabled",
+        "schedule_cron",
+        "draft_definition",
+        "active_version_id",
+    } <= _columns(legacy_postgres, "dags")
     assert "single_run" not in _columns(legacy_postgres, "dags")
     assert {
         "debug",
@@ -200,6 +204,21 @@ def test_old_postgres_schema_migrates_twice(legacy_postgres, monkeypatch):
                 text("SELECT to_regclass('run_node_deps')")
             ).scalar()
             assert counters == "run_node_deps"
+            active_foreign_keys = [
+                fk
+                for fk in inspect(connection).get_foreign_keys("dags")
+                if list(fk.get("constrained_columns") or []) == ["active_version_id"]
+            ]
+            assert len(active_foreign_keys) == 1
+            assert active_foreign_keys[0]["referred_table"] == "dag_versions"
+            assert (active_foreign_keys[0].get("options") or {}).get(
+                "ondelete", ""
+            ).upper() == "SET NULL"
+            dag_indexes = {index["name"] for index in inspect(connection).get_indexes("dags")}
+            assert "ix_dags_active_version_id" in dag_indexes
+            assert connection.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalar_one() == "0003_dag_active_version"
     finally:
         engine.dispose()
 
