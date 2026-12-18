@@ -607,6 +607,10 @@ test("a visible toast stays clear of Publish, the canvas toolbar and the inspect
   }
 
   async function dismissToasts() {
+    // Wait for the Publish dialog to finish closing: while it is open or
+    // animating out, everything behind it is aria-hidden, so role lookups see
+    // zero toasts and would skip dismissing the previous "Draft saved" toast.
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     const dismiss = page.getByRole("status").getByRole("button", { name: "Dismiss" });
     while ((await dismiss.count()) > 0) await dismiss.first().click();
     await expect(page.getByRole("status")).toHaveCount(0);
