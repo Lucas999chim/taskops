@@ -101,7 +101,7 @@ jdbc:postgresql://postgres:5432/orchestrator
 
 `LIVE_SQL_MYSQL_HOST`、`LIVE_SQL_MYSQL_PORT`、`LIVE_SQL_MYSQL_DATABASE`、`LIVE_SQL_MYSQL_USER` 與 `LIVE_SQL_MYSQL_PASSWORD` 會覆寫 pytest 使用的 MySQL 目標。`LIVE_SQL_POSTGRES_HOST`、`LIVE_SQL_POSTGRES_PORT`、`LIVE_SQL_POSTGRES_DATABASE`、`LIVE_SQL_POSTGRES_USER` 與 `LIVE_SQL_POSTGRES_PASSWORD` 對 PostgreSQL 執行相同功能。Compose 會讀取 port、資料庫、使用者與密碼變數。它不會讀取 host 變數：容器一律使用上述服務名稱。
 
-以 `pip install -r requirements-dev.txt` 安裝測試相依套件；它包含執行期相依套件，以及 pytest 與其外掛。
+以 `pip install -r requirements.txt`（或別名 `requirements-dev.txt`）安裝測試相依套件；它包含 `requirements-runtime.txt` 的執行期相依套件，以及 pytest 與其外掛；Docker 映像只安裝 `requirements-runtime.txt`。
 
 在 `backend/` 啟動 virtualenv 之後：
 

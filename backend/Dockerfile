@@ -8,8 +8,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt \
+COPY requirements-runtime.txt .
+RUN pip install --no-cache-dir -r requirements-runtime.txt \
     && find /opt/venv -type d \( -name __pycache__ -o -name tests -o -name testing \) -prune -exec rm -rf {} + \
     && find /opt/venv -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete \
     && rm -rf \
