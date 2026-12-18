@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { EmptyHint } from "@/components/EmptyHint";
 import { ListPager } from "@/components/ListPager";
 import { StatusTag } from "@/components/StatusTag";
+import { TimestampCell } from "@/components/TimestampCell";
 import { Button } from "@/components/ui/kit";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -19,7 +20,7 @@ import {
 } from "@/components/ui/table";
 import { apiFetch } from "@/lib/api";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
-import { formatDurationMs, formatInMacau, readDisplayKind, triggerLabel, type DisplayKind } from "@/lib/runDisplay";
+import { formatDurationMs, readDisplayKind, triggerLabel, type DisplayKind } from "@/lib/runDisplay";
 import { isSessionEnding } from "@/lib/session";
 import { useDelayedFlag } from "@/lib/useDelayedFlag";
 import { cn } from "@/lib/utils";
@@ -64,12 +65,14 @@ export function TaskHistoryPanel({
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   const requestSeq = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const delayed = useDelayedFlag(loading, 150);
-  const initialSkeleton = loading && runs.length === 0 && delayed;
-  const refreshBar = loading && runs.length > 0 && delayed;
+  const initialSkeleton = !hasLoaded && delayed;
+  const refreshBar = hasLoaded && delayed;
 
   const load = useCallback(async () => {
     abortRef.current?.abort();
@@ -109,6 +112,7 @@ export function TaskHistoryPanel({
       }
       setRuns(parsed.items);
       setTotal(parsed.meta.total);
+      setNow(Date.now());
     } catch (cause: unknown) {
       if (seq !== requestSeq.current) return;
       if (cause instanceof DOMException && cause.name === "AbortError") return;
@@ -116,7 +120,10 @@ export function TaskHistoryPanel({
       setTotal(0);
       setError(cause instanceof Error ? cause.message : "Request failed");
     } finally {
-      if (seq === requestSeq.current) setLoading(false);
+      if (seq === requestSeq.current) {
+        setLoading(false);
+        setHasLoaded(true);
+      }
     }
   }, [taskId, page]);
 
@@ -144,8 +151,8 @@ export function TaskHistoryPanel({
             Formal runs for this task, newest first. Pick one to read its segmented log.
           </p>
         </div>
-        <Button size="small" onClick={() => void load()} loading={loading}>
-          <RefreshCw className={cn("size-4", loading && "animate-spin")} aria-hidden="true" />
+        <Button size="small" onClick={() => void load()} loading={delayed}>
+          <RefreshCw className={cn("size-4", delayed && "animate-spin")} aria-hidden="true" />
           Refresh
         </Button>
       </div>
@@ -160,14 +167,14 @@ export function TaskHistoryPanel({
       ) : null}
 
       <div className="relative">
-        <Table className="min-w-[860px]">
+        <Table className="min-w-[960px]">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead className="h-9 px-4 py-2 text-[11px]">Run</TableHead>
-              <TableHead className="h-9 px-3 py-2 text-[11px]">Status</TableHead>
-              <TableHead className="h-9 px-3 py-2 text-[11px]">Version</TableHead>
-              <TableHead className="h-9 px-3 py-2 text-[11px]">Started</TableHead>
-              <TableHead className="h-9 px-3 py-2 text-[11px]">Duration</TableHead>
+              <TableHead className="h-9 w-[96px] px-4 py-2 text-[11px]">Run</TableHead>
+              <TableHead className="h-9 w-[120px] px-3 py-2 text-[11px]">Status</TableHead>
+              <TableHead className="h-9 w-[88px] px-3 py-2 text-[11px]">Version</TableHead>
+              <TableHead className="h-9 w-[200px] px-3 py-2 text-[11px]">Started</TableHead>
+              <TableHead className="h-9 w-[110px] px-3 py-2 text-[11px]">Duration</TableHead>
               <TableHead className="h-9 px-3 py-2 text-[11px]">Trigger</TableHead>
               <TableHead className="h-9 px-4 py-2 text-right text-[11px]">Actions</TableHead>
             </TableRow>
@@ -182,7 +189,7 @@ export function TaskHistoryPanel({
                     className="hover:bg-transparent"
                   >
                     <TableCell className="px-4 py-2">
-                      <Skeleton className="h-4 w-14" />
+                      <Skeleton className="h-4 w-10" />
                     </TableCell>
                     <TableCell className="px-3 py-2">
                       <Skeleton className="h-5 w-20 rounded-full" />
@@ -191,7 +198,7 @@ export function TaskHistoryPanel({
                       <Skeleton className="h-4 w-8" />
                     </TableCell>
                     <TableCell className="px-3 py-2">
-                      <Skeleton className="h-4 w-32" />
+                      <Skeleton className="h-4 w-36" />
                     </TableCell>
                     <TableCell className="px-3 py-2">
                       <Skeleton className="h-4 w-16" />
@@ -206,19 +213,19 @@ export function TaskHistoryPanel({
                 ))
               : runs.map((run) => (
                   <TableRow key={run.id} className="hover:bg-surface-2/60">
-                    <TableCell className="px-4 py-2 font-mono text-xs tabular-nums">
-                      #{run.id}
+                    <TableCell className="whitespace-nowrap px-4 py-2 font-mono text-xs tabular-nums">
+                      {run.id}
                     </TableCell>
                     <TableCell className="px-3 py-2">
                       <StatusTag status={run.status} />
                     </TableCell>
-                    <TableCell className="px-3 py-2 text-xs tabular-nums text-fg-secondary">
+                    <TableCell className="whitespace-nowrap px-3 py-2 text-xs tabular-nums text-fg-secondary">
                       v{run.version}
                     </TableCell>
-                    <TableCell className="px-3 py-2 text-xs tabular-nums text-fg-secondary">
-                      {formatInMacau(run.started_at ?? run.created_at)}
+                    <TableCell className="whitespace-nowrap px-3 py-2 text-xs tabular-nums text-fg-secondary">
+                      <TimestampCell value={run.started_at ?? run.created_at} now={now} />
                     </TableCell>
-                    <TableCell className="px-3 py-2 text-xs tabular-nums text-fg-secondary">
+                    <TableCell className="whitespace-nowrap px-3 py-2 text-xs tabular-nums text-fg-secondary">
                       {formatDurationMs(durationMs(run))}
                     </TableCell>
                     <TableCell className="px-3 py-2 text-xs text-fg-muted">
@@ -232,7 +239,7 @@ export function TaskHistoryPanel({
                         </Button>
                         <Link
                           href={`/runs/${run.id}`}
-                          className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-2 text-xs text-fg-secondary hover:bg-surface-2 hover:text-foreground"
+                          className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-md border border-border px-2 text-xs text-fg-secondary hover:bg-surface-2 hover:text-foreground"
                         >
                           <ArrowUpRight className="size-3.5" aria-hidden="true" />
                           DAG
@@ -241,7 +248,7 @@ export function TaskHistoryPanel({
                     </TableCell>
                   </TableRow>
                 ))}
-            {!loading && runs.length === 0 && !error ? (
+            {hasLoaded && runs.length === 0 && !error ? (
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={7}>
                   <div className="px-4 py-4">

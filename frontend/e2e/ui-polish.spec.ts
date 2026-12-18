@@ -79,7 +79,8 @@ test("history names the trigger and the Run tab leaves Design through the guard"
 
   // A clean tab switch also lands on Run, with no Exit editing button on the canvas.
   await page.getByRole("tab", { name: "Design" }).click();
-  await expect(page.getByText("You are editing")).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('[data-lease-phase="editing"]:visible')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("You are editing")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Exit editing" })).toHaveCount(0);
   await page.getByRole("tab", { name: "Run" }).click();
   await expect(page.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");

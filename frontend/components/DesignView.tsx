@@ -1332,6 +1332,7 @@ export function DesignView({
     <div
       ref={rootRef}
       data-embedded={embedded ? "true" : undefined}
+      data-lease-phase={lease.phase.kind}
       style={{
         display: "flex",
         flexDirection: "column",

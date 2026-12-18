@@ -80,13 +80,14 @@ export function formatInMacau(value: string | null | undefined): string {
   return formatInZone(value, MACAU_ZONE);
 }
 
-/** Compact Macau time for table cells: ``MM-DD HH:mm:ss``. */
+/** Full Macau timestamp for table cells: ``YYYY-MM-DD HH:mm:ss``. */
 export function formatMacauCompact(value: string | null | undefined): string {
   if (!value) return "—";
   const date = parseUtc(value);
   if (date === null) return "—";
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: MACAU_ZONE,
+    year: "numeric",
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
@@ -97,7 +98,7 @@ export function formatMacauCompact(value: string | null | undefined): string {
   const pick = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((part) => part.type === type)?.value ?? "";
   const hour = pick("hour") === "24" ? "00" : pick("hour");
-  return `${pick("month")}-${pick("day")} ${hour}:${pick("minute")}:${pick("second")}`;
+  return `${pick("year")}-${pick("month")}-${pick("day")} ${hour}:${pick("minute")}:${pick("second")}`;
 }
 
 /** Full Macau timestamp plus relative time for a hover tooltip. */

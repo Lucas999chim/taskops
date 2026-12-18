@@ -51,6 +51,7 @@ import {
   formatDurationMs,
   kindLabel,
 } from "@/lib/runDisplay";
+import { useDelayedFlag } from "@/lib/useDelayedFlag";
 import { cn } from "@/lib/utils";
 
 type Target = { run_id: number; node_id: string };
@@ -100,6 +101,7 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [selected, setSelected] = useState<Map<string, Target>>(() => new Map());
@@ -108,6 +110,10 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
   const [confirming, setConfirming] = useState(false);
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const requestSeq = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const delayedLoading = useDelayedFlag(loading, 150);
+  const initialSkeleton = !hasLoaded && delayedLoading;
+  const refreshBar = hasLoaded && delayedLoading;
   const operatorCatalog = useOperatorCatalog(Boolean(me));
   const operatorOptions = useMemo(
     () => operatorFilterOptions(operatorCatalog.entries, filters.operator),
@@ -122,6 +128,9 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
 
   const load = useCallback(
     async (silent = false) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
       const seq = requestSeq.current + 1;
       requestSeq.current = seq;
       if (runRangeError(filters)) {
@@ -130,15 +139,11 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
       }
       if (!silent) setLoading(true);
       setError(null);
-      if (runRangeError(filters) !== null) {
-        setRows([]);
-        setTotal(0);
-        if (!silent) setLoading(false);
-        return;
-      }
       try {
         const query = buildNodeRunQuery(filters, Date.now());
-        const response = await apiFetch(pagePath(`/node-runs?${query}`, page));
+        const response = await apiFetch(pagePath(`/node-runs?${query}`, page), {
+          signal: controller.signal,
+        });
         const body: unknown = await response.json().catch(() => null);
         if (seq !== requestSeq.current) return;
         if (!response.ok) {
@@ -164,22 +169,32 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         setNow(Date.now());
       } catch (cause: unknown) {
         if (seq !== requestSeq.current) return;
+        if (cause instanceof DOMException && cause.name === "AbortError") return;
         setRows([]);
         setTotal(0);
         setError(cause instanceof Error ? cause.message : "Request failed");
       } finally {
-        if (seq === requestSeq.current && !silent) setLoading(false);
+        if (seq === requestSeq.current) {
+          setLoading(false);
+          setHasLoaded(true);
+        }
       }
     },
     [filters, page],
   );
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void load();
-    }, 0);
-    return () => window.clearTimeout(timer);
+    // Fetch immediately; the delayed loading flag keeps fast responses skeleton-free.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void load();
   }, [load]);
+
+  useEffect(() => {
+    return () => {
+      requestSeq.current += 1;
+      abortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (nodeDraft === filters.node) return;
@@ -306,7 +321,7 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
       if (body.skipped.length > 0) {
         message.warning(
           `${body.skipped.length} run${body.skipped.length === 1 ? "" : "s"} skipped: ${body.skipped
-            .map((row) => `run #${row.run_id} ${reasonLabel(row.reason)}`)
+            .map((row) => `run ${row.run_id} ${reasonLabel(row.reason)}`)
             .join(", ")}`,
         );
       }
@@ -337,7 +352,7 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
               title="Refresh"
               onClick={() => void load()}
             >
-              <RefreshCw className={cn("size-4", loading && "animate-spin")} aria-hidden="true" />
+              <RefreshCw className={cn("size-4", delayedLoading && "animate-spin")} aria-hidden="true" />
             </Button>
           </>
         }
@@ -467,170 +482,195 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
       ) : null}
 
       <div
-        className="relative overflow-x-auto rounded-xl border border-border bg-card shadow-sm"
+        className="relative rounded-xl border border-border bg-card shadow-sm"
         aria-busy={loading}
+        data-testid="node-runs-table-card"
       >
-        <Table className="min-w-[1320px]">
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead className="w-10">
-                <PageCheckbox
-                  checked={allPageSelected || (selectAllMatching && rows.length > 0)}
-                  indeterminate={somePageSelected}
-                  label="Select all node runs on this page"
-                  onChange={togglePage}
-                />
-              </TableHead>
-              <TableHead className="w-[110px]">Status</TableHead>
-              <TableHead className="w-[180px]">Node</TableHead>
-              <TableHead className="w-[210px]">Task</TableHead>
-              <TableHead className="w-[170px]">Run</TableHead>
-              <TableHead className="w-[88px]">Attempt</TableHead>
-              <TableHead className="w-[104px] text-right">Duration</TableHead>
-              <TableHead className="w-[136px]">Started</TableHead>
-              <TableHead className="w-[122px]">Finished</TableHead>
-              <TableHead className="w-[240px]">Error</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {loading && rows.length === 0
-              ? Array.from({ length: 6 }).map((_value, index) => (
-                  <TableRow key={`skeleton-${index}`} className="hover:bg-transparent">
-                    <TableCell><Skeleton className="size-4" /></TableCell>
-                    <TableCell><Skeleton className="h-5 w-20 rounded-full" /></TableCell>
-                    <TableCell><Skeleton className="h-4 w-40" /></TableCell>
-                    <TableCell><Skeleton className="h-4 w-28" /></TableCell>
-                    <TableCell><Skeleton className="h-4 w-20" /></TableCell>
-                    <TableCell><Skeleton className="h-4 w-8" /></TableCell>
-                    <TableCell><Skeleton className="ml-auto h-4 w-12" /></TableCell>
-                    <TableCell><Skeleton className="h-4 w-24" /></TableCell>
-                    <TableCell><Skeleton className="h-4 w-20" /></TableCell>
-                    <TableCell><Skeleton className="h-4 w-32" /></TableCell>
-                  </TableRow>
-                ))
-              : rows.map((row) => {
-                  const key = targetKey({ run_id: row.run_id, node_id: row.node_id });
-                  const checked = selected.has(key) || selectAllMatching;
-                  return (
-                    <TableRow key={key} className={cn(checked && "bg-surface-2/60")}>
-                      <TableCell>
-                        <input
-                          type="checkbox"
-                          className="size-4 cursor-pointer accent-primary"
-                          aria-label={`Select node ${row.node_label} in run ${row.run_id}`}
-                          checked={checked}
-                          onChange={() => toggleRow(row)}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <StatusTag status={row.status} />
-                        {row.status === "rescheduled" && row.reschedule_at ? (
-                          <div className="mt-1 max-w-[13rem] text-[11px] leading-4 text-fg-muted">
-                            Next check <TimestampCell value={row.reschedule_at} now={now} />
+        <div className="relative overflow-hidden rounded-t-xl">
+          <Table className="min-w-[1420px]">
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className="w-10">
+                  <PageCheckbox
+                    checked={allPageSelected || (selectAllMatching && rows.length > 0)}
+                    indeterminate={somePageSelected}
+                    label="Select all node runs on this page"
+                    onChange={togglePage}
+                  />
+                </TableHead>
+                <TableHead className="w-[120px]">Status</TableHead>
+                <TableHead className="w-[180px]">Node</TableHead>
+                <TableHead className="w-[220px]">Task</TableHead>
+                <TableHead className="w-[120px]">Run</TableHead>
+                <TableHead className="w-[80px]">Attempt</TableHead>
+                <TableHead className="w-[100px] text-right">Duration</TableHead>
+                <TableHead className="w-[176px]">Started</TableHead>
+                <TableHead className="w-[176px]">Finished</TableHead>
+                <TableHead className="w-[220px]">Error</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {initialSkeleton
+                ? Array.from({ length: 6 }).map((_value, index) => (
+                    <TableRow
+                      key={`skeleton-${index}`}
+                      data-testid="node-runs-skeleton-row"
+                      aria-hidden="true"
+                      className="hover:bg-transparent"
+                    >
+                      <TableCell><Skeleton className="size-4" /></TableCell>
+                      <TableCell><Skeleton className="h-5 w-20 rounded-full" /></TableCell>
+                      <TableCell><Skeleton className="h-4 w-32" /></TableCell>
+                      <TableCell><Skeleton className="h-4 w-28" /></TableCell>
+                      <TableCell><Skeleton className="h-4 w-16" /></TableCell>
+                      <TableCell><Skeleton className="h-4 w-8" /></TableCell>
+                      <TableCell><Skeleton className="ml-auto h-4 w-12" /></TableCell>
+                      <TableCell><Skeleton className="h-4 w-32" /></TableCell>
+                      <TableCell><Skeleton className="h-4 w-32" /></TableCell>
+                      <TableCell><Skeleton className="h-4 w-32" /></TableCell>
+                    </TableRow>
+                  ))
+                : rows.map((row) => {
+                    const key = targetKey({ run_id: row.run_id, node_id: row.node_id });
+                    const checked = selected.has(key) || selectAllMatching;
+                    return (
+                      <TableRow key={key} className={cn(checked && "bg-surface-2/60")}>
+                        <TableCell>
+                          <input
+                            type="checkbox"
+                            className="size-4 cursor-pointer accent-primary"
+                            aria-label={`Select node ${row.node_label} in run ${row.run_id}`}
+                            checked={checked}
+                            onChange={() => toggleRow(row)}
+                          />
+                        </TableCell>
+                        <TableCell>
+                          <StatusTag status={row.status} />
+                          {row.status === "rescheduled" && row.reschedule_at ? (
+                            <div className="mt-1 max-w-[13rem] text-[11px] leading-4 text-fg-muted">
+                              Next check <TimestampCell value={row.reschedule_at} now={now} />
+                            </div>
+                          ) : null}
+                        </TableCell>
+                        <TableCell className="max-w-[200px]">
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                            <span className="line-clamp-1 max-w-[180px] text-sm font-medium text-foreground">
+                              {row.node_label}
+                            </span>
+                            {row.operator ? (
+                              <Badge variant="outline" className="font-mono text-[11px]">
+                                {row.operator}
+                              </Badge>
+                            ) : null}
+                            {row.operator && catalogReady && !knownOperators.has(row.operator) ? (
+                              <Badge
+                                variant="outline"
+                                style={{
+                                  borderColor: "var(--tone-failed-border)",
+                                  color: "var(--tone-failed-text)",
+                                }}
+                                title="This operator is not in the current catalog; its plugin may have been removed."
+                              >
+                                Unavailable
+                              </Badge>
+                            ) : null}
                           </div>
-                        ) : null}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                          <span className="line-clamp-1 max-w-[22rem] text-sm font-medium text-foreground">
-                            {row.node_label}
-                          </span>
-                          {row.operator ? (
-                            <Badge variant="outline" className="font-mono text-[11px]">
-                              {row.operator}
-                            </Badge>
-                          ) : null}
-                          {row.operator && catalogReady && !knownOperators.has(row.operator) ? (
-                            <Badge
-                              variant="outline"
-                              style={{
-                                borderColor: "var(--tone-failed-border)",
-                                color: "var(--tone-failed-text)",
-                              }}
-                              title="This operator is not in the current catalog; its plugin may have been removed."
-                            >
-                              Unavailable
-                            </Badge>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Link
-                          href={`/tasks/${row.dag_id}?tab=runs`}
-                          className="line-clamp-1 max-w-[20rem] text-sm text-foreground hover:text-primary hover:underline"
-                        >
-                          {row.dag_name}
-                        </Link>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Link
-                            href={`/runs/${row.run_id}`}
-                            className="font-mono text-sm font-medium tabular-nums text-primary hover:underline"
-                          >
-                            #{row.run_id}
-                          </Link>
-                          <Badge variant="outline" className="font-mono text-[11px] tabular-nums">
-                            v{row.version}
-                          </Badge>
-                          {row.scheduled ? <Badge variant="secondary">Scheduled</Badge> : null}
-                          {kindLabel(row.run_kind) ? (
-                            <Badge variant="outline">{kindLabel(row.run_kind)}</Badge>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <span className="font-mono text-xs tabular-nums text-fg-secondary">
-                          #{row.attempt_no}
-                          {row.retry_index > 0 ? (
-                            <span className="text-fg-muted"> .r{row.retry_index}</span>
-                          ) : null}
-                        </span>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <span className="font-mono text-sm tabular-nums text-fg-secondary">
-                          {formatDurationMs(row.duration_ms)}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <TimestampCell value={row.started_at} now={now} />
-                      </TableCell>
-                      <TableCell>
-                        <TimestampCell value={row.finished_at} now={now} />
-                      </TableCell>
-                      <TableCell>
-                        {row.error_summary ? (
+                        </TableCell>
+                        <TableCell className="max-w-[240px]">
                           <Tooltip>
                             <TooltipTrigger asChild>
-                              <span className="line-clamp-1 block max-w-[18rem] cursor-default text-xs text-destructive">
-                                {row.error_summary}
-                              </span>
+                              <Link
+                                href={`/tasks/${row.dag_id}?tab=runs`}
+                                className="block max-w-[220px] truncate text-sm text-foreground hover:text-primary hover:underline"
+                              >
+                                {row.dag_name}
+                              </Link>
                             </TooltipTrigger>
                             <TooltipContent className="max-w-sm break-words">
-                              {row.error_summary}
+                              {row.dag_name}
                             </TooltipContent>
                           </Tooltip>
-                        ) : (
-                          <span className="text-xs text-fg-muted">—</span>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-            {!loading && rows.length === 0 ? (
-              <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={10}>
-                  <div className="flex flex-col items-center gap-1 py-12 text-center">
-                    <EmptyHint
-                      title={error ? "Node runs could not be loaded" : EMPTY_COPY.title}
-                      hint={error ? "Use Retry above to load the list again." : EMPTY_COPY.hint}
-                    />
-                  </div>
-                </TableCell>
-              </TableRow>
-            ) : null}
-          </TableBody>
-        </Table>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Link
+                              href={`/runs/${row.run_id}`}
+                              className="font-mono text-sm font-medium tabular-nums text-primary hover:underline"
+                            >
+                              {row.run_id}
+                            </Link>
+                            <Badge variant="outline" className="font-mono text-[11px] tabular-nums">
+                              v{row.version}
+                            </Badge>
+                            {row.scheduled ? <Badge variant="secondary">Scheduled</Badge> : null}
+                            {kindLabel(row.run_kind) ? (
+                              <Badge variant="outline">{kindLabel(row.run_kind)}</Badge>
+                            ) : null}
+                          </div>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <span className="whitespace-nowrap font-mono text-xs tabular-nums text-fg-secondary">
+                            {row.attempt_no}
+                            {row.retry_index > 0 ? (
+                              <span className="text-fg-muted"> .r{row.retry_index}</span>
+                            ) : null}
+                          </span>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-right">
+                          <span className="font-mono text-sm tabular-nums text-fg-secondary">
+                            {formatDurationMs(row.duration_ms)}
+                          </span>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <TimestampCell value={row.started_at} now={now} />
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <TimestampCell value={row.finished_at} now={now} />
+                        </TableCell>
+                        <TableCell>
+                          {row.error_summary ? (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className="line-clamp-1 block max-w-[18rem] cursor-default text-xs text-destructive">
+                                  {row.error_summary}
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent className="max-w-sm break-words">
+                                {row.error_summary}
+                              </TooltipContent>
+                            </Tooltip>
+                          ) : (
+                            <span className="text-xs text-fg-muted">—</span>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+              {hasLoaded && rows.length === 0 ? (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={10}>
+                    <div className="flex flex-col items-center gap-1 py-12 text-center">
+                      <EmptyHint
+                        title={error ? "Node runs could not be loaded" : EMPTY_COPY.title}
+                        hint={error ? "Use Retry above to load the list again." : EMPTY_COPY.hint}
+                      />
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ) : null}
+            </TableBody>
+          </Table>
+          {refreshBar ? (
+            <div
+              role="progressbar"
+              aria-label="Loading node runs"
+              data-testid="node-runs-loading-bar"
+              className="pointer-events-none absolute inset-x-0 top-10 z-10 h-0.5 overflow-hidden bg-primary/15"
+            >
+              <span className="block h-full w-1/3 animate-pulse rounded-full bg-primary" />
+            </div>
+          ) : null}
+        </div>
         <ListPager page={page} total={total} disabled={loading} onChange={changePage} />
       </div>
 
@@ -668,7 +708,7 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                 <ul className="list-disc space-y-1 pl-5 text-xs">
                   {preview.data.skipped.map((row) => (
                     <li key={`${row.run_id}-${row.reason}`}>
-                      Run #{row.run_id}: {reasonLabel(row.reason)}
+                      Run {row.run_id}: {reasonLabel(row.reason)}
                     </li>
                   ))}
                 </ul>

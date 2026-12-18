@@ -745,7 +745,7 @@ function TaskRow({
             {lastRun ? (
               <span className="inline-flex items-center gap-1.5">
                 <StatusTag status={lastRun.status} />
-                <span>last run #{lastRun.id} · {formatRelativeTime(lastRun.finished_at ?? lastRun.started_at, now)}</span>
+                <span>last run {lastRun.id} · {formatRelativeTime(lastRun.finished_at ?? lastRun.started_at, now)}</span>
               </span>
             ) : null}
           </div>
@@ -819,7 +819,7 @@ function IssueItem({ issue, now }: { issue: IssueRow; now: number }) {
             >
               {issue.dag_name}
             </Link>
-            <span className="text-[11px] text-fg-muted">#{issue.run_id}</span>
+            <span className="text-[11px] text-fg-muted">{issue.run_id}</span>
           </div>
           <div className="mt-1 text-[11px] text-fg-muted">
             {formatMacauCompact(issue.started_at ?? issue.created_at)}

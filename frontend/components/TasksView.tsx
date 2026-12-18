@@ -421,9 +421,9 @@ export function TasksView() {
             <TableRow className="hover:bg-transparent">
               <TableHead>Task</TableHead>
               <TableHead className="w-[132px]">Schedule</TableHead>
-              <TableHead className="w-[188px]">Latest run</TableHead>
+              <TableHead className="w-[196px]">Latest run</TableHead>
               <TableHead className="w-[112px] text-right">Concurrency</TableHead>
-              <TableHead className="w-[128px]">Updated</TableHead>
+              <TableHead className="w-[132px]">Updated</TableHead>
               <TableHead className="w-[214px] text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
@@ -474,7 +474,7 @@ export function TasksView() {
                       ) : null}
                       <div className="mt-0.5 flex items-center gap-2">
                         <span className="font-mono text-[11px] tabular-nums text-fg-muted">
-                          task #{row.id}
+                          task {row.id}
                         </span>
                         {row.folder_name ? (
                           <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-2 px-1.5 py-0.5 text-[11px] text-fg-secondary">
@@ -516,16 +516,16 @@ export function TasksView() {
                     <TableCell>
                       {row.latest_run ? (
                         <div className="flex flex-col gap-1">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-nowrap items-center gap-2 whitespace-nowrap">
                             <StatusTag status={row.latest_run.status} />
                             <Link
                               href={`/runs/${row.latest_run.id}`}
-                              className="font-mono text-xs tabular-nums text-primary hover:underline"
+                              className="whitespace-nowrap font-mono text-xs tabular-nums text-primary hover:underline"
                             >
-                              #{row.latest_run.id}
+                              {row.latest_run.id}
                             </Link>
                           </div>
-                          <span className="text-[11px] tabular-nums text-fg-muted">
+                          <span className="whitespace-nowrap text-[11px] tabular-nums text-fg-muted">
                             {formatRelativeTime(row.latest_run.created_at, now)}
                           </span>
                         </div>
@@ -541,7 +541,7 @@ export function TasksView() {
                     <TableCell>
                       <Tooltip>
                         <TooltipTrigger asChild>
-                          <span className="cursor-default text-xs tabular-nums text-fg-secondary">
+                          <span className="inline-block cursor-default whitespace-nowrap text-xs tabular-nums text-fg-secondary">
                             {formatRelativeTime(row.updated_at, now)}
                           </span>
                         </TooltipTrigger>

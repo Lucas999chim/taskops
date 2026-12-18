@@ -27,22 +27,22 @@ describe("externalTaskOptions", () => {
 
   it("lists known tasks and offers a typed id that is not in the list", () => {
     expect(externalTaskOptions(tasks, "", "99")).toEqual([
-      { value: "99", label: "Use task ID #99" },
-      { value: "1", label: "#1 Daily load" },
-      { value: "42", label: "#42 Nightly sync" },
+      { value: "99", label: "Use task ID 99" },
+      { value: "1", label: "1 Daily load" },
+      { value: "42", label: "42 Nightly sync" },
     ]);
   });
 
   it("does not duplicate a typed id that is already listed", () => {
     expect(externalTaskOptions(tasks, "", "42")).toEqual([
-      { value: "1", label: "#1 Daily load" },
-      { value: "42", label: "#42 Nightly sync" },
+      { value: "1", label: "1 Daily load" },
+      { value: "42", label: "42 Nightly sync" },
     ]);
   });
 
   it("keeps a saved target id that is missing from the loaded list", () => {
     expect(externalTaskOptions([], "77", "")).toEqual([
-      { value: "77", label: "#77" },
+      { value: "77", label: "Task 77" },
     ]);
   });
 
@@ -53,8 +53,8 @@ describe("externalTaskOptions", () => {
 
   it("still offers numeric input when the task list failed to load", () => {
     expect(externalTaskOptions([], "5", "31")).toEqual([
-      { value: "31", label: "Use task ID #31" },
-      { value: "5", label: "#5" },
+      { value: "31", label: "Use task ID 31" },
+      { value: "5", label: "Task 5" },
     ]);
   });
 });

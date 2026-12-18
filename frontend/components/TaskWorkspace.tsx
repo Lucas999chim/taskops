@@ -1227,7 +1227,7 @@ export function TaskWorkspace() {
                     </span>
                   ) : null}
                   <span className="font-mono text-[11px] tabular-nums text-fg-muted">
-                    task #{detail.id}
+                    task {detail.id}
                   </span>
                   <span
                     data-testid="task-schedule"
@@ -1735,7 +1735,7 @@ function FolderPane({
                         {task.published ? null : <Badge variant="outline">Unpublished</Badge>}
                       </span>
                       <span className="mt-0.5 flex items-center gap-2 text-[11px] text-fg-muted">
-                        <span className="font-mono tabular-nums">task #{task.id}</span>
+                        <span className="font-mono tabular-nums">task {task.id}</span>
                         {task.published && task.schedule_enabled ? (
                           <span className="inline-flex items-center gap-1">
                             <CalendarClock className="size-3" aria-hidden="true" />

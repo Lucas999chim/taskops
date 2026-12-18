@@ -21,6 +21,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { apiFetch } from "@/lib/api";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import {
@@ -43,6 +44,7 @@ import {
   triggerLabel,
   type DisplayKind,
 } from "@/lib/runDisplay";
+import { useDelayedFlag } from "@/lib/useDelayedFlag";
 import { cn } from "@/lib/utils";
 
 type RunRow = {
@@ -99,14 +101,22 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [now, setNow] = useState(() => Date.now());
   const requestSeq = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const delayedLoading = useDelayedFlag(loading, 150);
+  const initialSkeleton = !hasLoaded && delayedLoading;
+  const refreshBar = hasLoaded && delayedLoading;
   const rangeError = runRangeError(filters);
 
   const load = useCallback(
     async (silent = false) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
       const seq = requestSeq.current + 1;
       requestSeq.current = seq;
       if (runRangeError(filters)) {
@@ -115,15 +125,11 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
       }
       if (!silent) setLoading(true);
       setError(null);
-      if (runRangeError(filters) !== null) {
-        setRuns([]);
-        setTotal(0);
-        if (!silent) setLoading(false);
-        return;
-      }
       try {
         const query = buildRunQuery(filters, Date.now());
-        const response = await apiFetch(pagePath(`/runs?${query}`, page));
+        const response = await apiFetch(pagePath(`/runs?${query}`, page), {
+          signal: controller.signal,
+        });
         const body: unknown = await response.json().catch(() => null);
         if (seq !== requestSeq.current) return;
         if (!response.ok) {
@@ -149,22 +155,32 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         setNow(Date.now());
       } catch (cause: unknown) {
         if (seq !== requestSeq.current) return;
+        if (cause instanceof DOMException && cause.name === "AbortError") return;
         setRuns([]);
         setTotal(0);
         setError(cause instanceof Error ? cause.message : "Request failed");
       } finally {
-        if (seq === requestSeq.current && !silent) setLoading(false);
+        if (seq === requestSeq.current) {
+          setLoading(false);
+          setHasLoaded(true);
+        }
       }
     },
     [filters, page],
   );
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void load();
-    }, 0);
-    return () => window.clearTimeout(timer);
+    // Fetch immediately; the delayed loading flag keeps fast responses skeleton-free.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void load();
   }, [load]);
+
+  useEffect(() => {
+    return () => {
+      requestSeq.current += 1;
+      abortRef.current?.abort();
+    };
+  }, []);
 
   const hasActive = runs.some((run) => RUNNING_STATUSES.has(run.status));
 
@@ -215,7 +231,7 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
               aria-live="polite"
               className="inline-flex h-8 w-7 items-center justify-center text-fg-muted"
             >
-              {loading ? <Loader2 className="size-3.5 animate-spin" aria-label="Loading runs" /> : null}
+              {delayedLoading ? <Loader2 className="size-3.5 animate-spin" aria-label="Loading runs" /> : null}
             </span>
             <button
               type="button"
@@ -255,7 +271,7 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
               title="Refresh"
               onClick={() => void load()}
             >
-              <RefreshCw className={cn("size-4", loading && "animate-spin")} aria-hidden="true" />
+              <RefreshCw className={cn("size-4", delayedLoading && "animate-spin")} aria-hidden="true" />
             </Button>
           </>
         }
@@ -303,127 +319,152 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
       ) : null}
 
       <div
-        className="relative overflow-x-auto rounded-xl border border-border bg-card shadow-sm"
+        className="relative rounded-xl border border-border bg-card shadow-sm"
         aria-busy={loading}
+        data-testid="task-runs-table-card"
       >
-        <Table className="min-w-[1180px]">
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead className="w-[112px]">Status</TableHead>
-              <TableHead className="w-[156px]">Run</TableHead>
-              <TableHead>Task</TableHead>
-              <TableHead className="w-[132px]">Nodes</TableHead>
-              <TableHead className="w-[108px] text-right">Duration</TableHead>
-              <TableHead className="w-[132px]">Scheduled</TableHead>
-              <TableHead className="w-[168px]">Started</TableHead>
-              <TableHead className="w-[126px]">Finished</TableHead>
-              <TableHead className="w-[160px]">Trigger</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {loading && runs.length === 0
-              ? Array.from({ length: 5 }).map((_value, index) => (
-                  <TableRow key={`skeleton-${index}`} className="hover:bg-transparent">
-                    <TableCell><Skeleton className="h-5 w-20 rounded-full" /></TableCell>
-                    <TableCell><Skeleton className="h-4 w-24" /></TableCell>
-                    <TableCell><Skeleton className="h-4 w-48" /></TableCell>
-                    <TableCell><Skeleton className="h-4 w-16" /></TableCell>
-                    <TableCell><Skeleton className="ml-auto h-4 w-14" /></TableCell>
-                    <TableCell><Skeleton className="h-4 w-20" /></TableCell>
-                    <TableCell><Skeleton className="h-4 w-24" /></TableCell>
-                    <TableCell><Skeleton className="h-4 w-20" /></TableCell>
-                    <TableCell><Skeleton className="h-4 w-24" /></TableCell>
-                  </TableRow>
-                ))
-              : runs.map((row) => {
-                  const duration = durationMs(row, now);
-                  const delay = queueDelayLabel(row.queue_delay_ms);
-                  return (
-                    <TableRow
-                      key={row.id}
-                      onClick={(event) => {
-                        const target = event.target as HTMLElement;
-                        if (target.closest("a")) return;
-                        router.push(`/runs/${row.id}`);
-                      }}
-                      className="cursor-pointer"
-                    >
-                      <TableCell>
-                        <StatusTag status={row.status} />
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Link
-                            href={`/runs/${row.id}`}
-                            className="font-mono text-sm font-medium tabular-nums text-primary hover:underline"
-                          >
-                            #{row.id}
-                          </Link>
-                          <Badge variant="outline" className="font-mono text-[11px] tabular-nums">
-                            v{row.version}
-                          </Badge>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Link
-                          href={`/tasks/${row.dag_id}?tab=runs`}
-                          className="line-clamp-1 max-w-[28rem] text-sm font-medium text-foreground hover:text-primary hover:underline"
-                        >
-                          {row.dag_name}
-                        </Link>
-                      </TableCell>
-                      <TableCell>
-                        <NodeProgress row={row} />
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <span className="font-mono text-sm tabular-nums text-fg-secondary">
-                          {formatDurationMs(duration)}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <TimestampCell value={row.scheduled_for} now={now} />
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-1.5">
-                          <TimestampCell value={row.started_at} now={now} />
-                          {delay ? (
-                            <span
-                              title={queueDelayTooltip(delay, row.scheduled_for)}
-                              className="inline-flex items-center rounded border border-amber-500/40 bg-amber-500/10 px-1 py-0.5 font-mono text-[10px] font-medium tabular-nums text-amber-700 dark:text-amber-400"
-                            >
-                              {delay}
-                            </span>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <TimestampCell value={row.finished_at} now={now} />
-                      </TableCell>
-                      <TableCell>
-                        <span className="inline-flex items-center gap-1 text-xs text-fg-secondary">
-                          {row.scheduled ? (
-                            <Clock3 className="size-3.5 text-fg-muted" aria-hidden="true" />
-                          ) : null}
-                          <span className="line-clamp-1">
-                            {triggerLabel(row)}
-                            {row.triggered_by && !row.scheduled ? ` · ${row.triggered_by}` : ""}
-                          </span>
-                        </span>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-            {!loading && runs.length === 0 ? (
+        <div className="relative overflow-hidden rounded-t-xl">
+          <Table className="min-w-[1380px]">
+            <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={9}>
-                  <div className="flex flex-col items-center gap-1 py-12 text-center">
-                    <EmptyHint title={emptyTitle} hint={emptyHint} />
-                  </div>
-                </TableCell>
+                <TableHead className="w-[112px]">Status</TableHead>
+                <TableHead className="w-[112px]">Run</TableHead>
+                <TableHead className="w-[220px]">Task</TableHead>
+                <TableHead className="w-[120px]">Nodes</TableHead>
+                <TableHead className="w-[100px] text-right">Duration</TableHead>
+                <TableHead className="w-[176px]">Scheduled</TableHead>
+                <TableHead className="w-[216px]">Started</TableHead>
+                <TableHead className="w-[176px]">Finished</TableHead>
+                <TableHead className="w-[156px]">Trigger</TableHead>
               </TableRow>
-            ) : null}
-          </TableBody>
-        </Table>
+            </TableHeader>
+            <TableBody>
+              {initialSkeleton
+                ? Array.from({ length: 5 }).map((_value, index) => (
+                    <TableRow
+                      key={`skeleton-${index}`}
+                      data-testid="task-runs-skeleton-row"
+                      aria-hidden="true"
+                      className="hover:bg-transparent"
+                    >
+                      <TableCell><Skeleton className="h-5 w-20 rounded-full" /></TableCell>
+                      <TableCell><Skeleton className="h-4 w-12" /></TableCell>
+                      <TableCell><Skeleton className="h-4 w-40" /></TableCell>
+                      <TableCell><Skeleton className="h-4 w-16" /></TableCell>
+                      <TableCell><Skeleton className="ml-auto h-4 w-14" /></TableCell>
+                      <TableCell><Skeleton className="h-4 w-32" /></TableCell>
+                      <TableCell><Skeleton className="h-4 w-36" /></TableCell>
+                      <TableCell><Skeleton className="h-4 w-32" /></TableCell>
+                      <TableCell><Skeleton className="h-4 w-20" /></TableCell>
+                    </TableRow>
+                  ))
+                : runs.map((row) => {
+                    const duration = durationMs(row, now);
+                    const delay = queueDelayLabel(row.queue_delay_ms);
+                    return (
+                      <TableRow
+                        key={row.id}
+                        onClick={(event) => {
+                          const target = event.target as HTMLElement;
+                          if (target.closest("a")) return;
+                          router.push(`/runs/${row.id}`);
+                        }}
+                        className="cursor-pointer"
+                      >
+                        <TableCell>
+                          <StatusTag status={row.status} />
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
+                            <Link
+                              href={`/runs/${row.id}`}
+                              className="font-mono text-sm font-medium tabular-nums text-primary hover:underline"
+                            >
+                              {row.id}
+                            </Link>
+                            <Badge variant="outline" className="font-mono text-[11px] tabular-nums">
+                              v{row.version}
+                            </Badge>
+                          </div>
+                        </TableCell>
+                        <TableCell className="max-w-[260px]">
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Link
+                                href={`/tasks/${row.dag_id}?tab=runs`}
+                                className="block max-w-[240px] truncate text-sm font-medium text-foreground hover:text-primary hover:underline"
+                              >
+                                {row.dag_name}
+                              </Link>
+                            </TooltipTrigger>
+                            <TooltipContent className="max-w-sm break-words">
+                              {row.dag_name}
+                            </TooltipContent>
+                          </Tooltip>
+                        </TableCell>
+                        <TableCell>
+                          <NodeProgress row={row} />
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-right">
+                          <span className="font-mono text-sm tabular-nums text-fg-secondary">
+                            {formatDurationMs(duration)}
+                          </span>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <TimestampCell value={row.scheduled_for} now={now} />
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
+                            <TimestampCell value={row.started_at} now={now} />
+                            {delay ? (
+                              <span
+                                title={queueDelayTooltip(delay, row.scheduled_for)}
+                                className="inline-flex shrink-0 items-center rounded border border-amber-500/40 bg-amber-500/10 px-1 py-0.5 font-mono text-[10px] font-medium tabular-nums text-amber-700 dark:text-amber-400"
+                              >
+                                {delay}
+                              </span>
+                            ) : null}
+                          </div>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <TimestampCell value={row.finished_at} now={now} />
+                        </TableCell>
+                        <TableCell>
+                          <span className="inline-flex items-center gap-1 text-xs text-fg-secondary">
+                            {row.scheduled ? (
+                              <Clock3 className="size-3.5 text-fg-muted" aria-hidden="true" />
+                            ) : null}
+                            <span className="line-clamp-1">
+                              {triggerLabel(row)}
+                              {row.triggered_by && !row.scheduled ? ` · ${row.triggered_by}` : ""}
+                            </span>
+                          </span>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+              {hasLoaded && runs.length === 0 ? (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={9}>
+                    <div className="flex flex-col items-center gap-1 py-12 text-center">
+                      <EmptyHint title={emptyTitle} hint={emptyHint} />
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ) : null}
+            </TableBody>
+          </Table>
+          {refreshBar ? (
+            <div
+              role="progressbar"
+              aria-label="Loading runs"
+              data-testid="task-runs-loading-bar"
+              className="pointer-events-none absolute inset-x-0 top-10 z-10 h-0.5 overflow-hidden bg-primary/15"
+            >
+              <span className="block h-full w-1/3 animate-pulse rounded-full bg-primary" />
+            </div>
+          ) : null}
+        </div>
         <ListPager page={page} total={total} disabled={loading} onChange={setPage} />
       </div>
     </>

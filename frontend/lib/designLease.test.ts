@@ -50,11 +50,17 @@ describe("design lease scope", () => {
     ).toMatch(/edit lock was lost/i);
   });
 
-  it("shows a read-only warning with the holder name while watching", () => {
+  it("shows a read-only warning with the holder name only while watching", () => {
     expect(leaseBanner({ kind: "watching", holder: "alice" })).toEqual({
       tone: "other",
       text: "alice is editing — canvas is read-only until they leave.",
     });
-    expect(leaseBanner(editing)).toEqual({ tone: "self", text: "You are editing" });
+    expect(leaseBanner(editing)).toBeNull();
+    expect(leaseBanner({ kind: "loading" })).toBeNull();
+    expect(leaseBanner({ kind: "claiming" })).toBeNull();
+    expect(leaseBanner({ kind: "syncing", grantedAt: 1000 })).toBeNull();
+    expect(leaseBanner({ kind: "archive" })).toBeNull();
+    expect(leaseBanner({ kind: "paused" })).toBeNull();
+    expect(leaseBanner({ kind: "closed" })).toBeNull();
   });
 });

@@ -221,7 +221,7 @@ export function nodeSummary(
       const target = text(config.external_dag_id);
       if (!target) return "";
       const nodeId = text(config.external_node_id);
-      return nodeId ? `Task #${target}.${nodeId}` : `Task #${target}`;
+      return nodeId ? `Task ${target}.${nodeId}` : `Task ${target}`;
     }
     default:
       // Unknown/custom operators: missing plugins are labeled by OperatorNode

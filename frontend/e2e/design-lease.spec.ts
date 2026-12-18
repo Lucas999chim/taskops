@@ -19,6 +19,14 @@ async function createDag(page: Page, name: string, folderId?: number): Promise<n
   return (await created.json()).id as number;
 }
 
+async function expectEditing(page: Page, timeout = 20_000) {
+  await expect(page.locator('[data-lease-phase="editing"]:visible')).toBeVisible({ timeout });
+  await expect(page.getByText("You are editing")).toHaveCount(0);
+  await expect(
+    page.getByText(/is editing — canvas is read-only until they leave\./),
+  ).toHaveCount(0);
+}
+
 function simpleDefinition(command: string, displayName = "Bash") {
   return {
     nodes: [
@@ -55,7 +63,7 @@ test("design editing claims the BFF lease and guards unsaved changes", async ({ 
   const dagId = (await created.json()).id as number;
 
   await page.goto(`/tasks/${dagId}/design`);
-  await expect(page.getByText("You are editing")).toBeVisible({ timeout: 20_000 });
+  await expectEditing(page);
   await expect(page.getByRole("button", { name: "Exit editing" })).toHaveCount(0);
   const addBash = page.getByRole("button", { name: "Bash", exact: true });
   await expect(addBash).toBeEnabled();
@@ -75,7 +83,7 @@ test("leaving standalone Design releases the lock for the next editor", async ({
   await signIn(page);
   const dagId = await createDag(page, `E2E lease release ${Date.now()}`);
   await page.goto(`/tasks/${dagId}/design`);
-  await expect(page.getByText("You are editing")).toBeVisible({ timeout: 20_000 });
+  await expectEditing(page);
   await expect(page.getByRole("button", { name: "Exit editing" })).toHaveCount(0);
 
   const nextKey = "e2e-next-editor-0123456789abcdef";
@@ -169,7 +177,7 @@ test("embedded design guards folder, task and tab navigation and saves the draft
   await page.getByRole("tab", { name: "Design" }).click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${firstId}\\?tab=design$`));
   await expect(page.locator(".react-flow__node")).toHaveCount(2, { timeout: 20_000 });
-  await expect(page.getByText("You are editing")).toBeVisible({ timeout: 20_000 });
+  await expectEditing(page);
   await expect(secondId).toBeGreaterThan(0);
 });
 
@@ -180,7 +188,7 @@ test("discarding an embedded design draft clears the dirty marker and reloads th
   await signIn(page);
   const dagId = await createDag(page, `E2E discard dirty ${Date.now()}`);
   await page.goto(`/tasks/${dagId}?tab=design`);
-  await expect(page.getByText("You are editing")).toBeVisible({ timeout: 20_000 });
+  await expectEditing(page);
   const palette = page.getByTestId("operator-palette");
   await expect(palette.getByRole("button", { name: "Bash", exact: true })).toBeEnabled();
   await palette.getByRole("button", { name: "Bash", exact: true }).click();
@@ -235,7 +243,7 @@ test("failed Save draft & leave stays on the canvas with a validation toast", as
 
   await page.goto(`/tasks/${dagId}?tab=design`);
   await expect(page.locator(".react-flow__node")).toHaveCount(2);
-  await expect(page.getByText("You are editing")).toBeVisible({ timeout: 20_000 });
+  await expectEditing(page);
   await page.locator(".react-flow__node").filter({ hasText: "Bash" }).click();
   const inspector = page.locator("#design-inspector");
   const label = inspector
@@ -273,7 +281,7 @@ test("leaving Design releases the lease and returning re-claims and reloads the 
   expect(saved.status(), await saved.text()).toBe(200);
 
   await page.goto(`/tasks/${dagId}?tab=design`);
-  await expect(page.getByText("You are editing")).toBeVisible({ timeout: 20_000 });
+  await expectEditing(page);
   const secondKey = "e2e-second-tab-0123456789abcdef";
   const viewing = await page.request.post(`/api/dags/${dagId}/design-lock`, {
     headers: { "X-Design-Lease": secondKey },
@@ -307,7 +315,7 @@ test("leaving Design releases the lease and returning re-claims and reloads the 
 
   await page.getByRole("tab", { name: "Design" }).click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${dagId}\\?tab=design$`));
-  await expect(page.getByText("You are editing")).toBeVisible({ timeout: 20_000 });
+  await expectEditing(page);
   await expect(
     page.locator(".react-flow__node").filter({ hasText: "Synced later" }),
   ).toHaveCount(1, { timeout: 20_000 });
@@ -368,6 +376,8 @@ test("watch mode shows a read-only warning, blocks edits and claims once the hol
     await page.goto(`/tasks/${dagId}?tab=design`);
     const readOnlyWarning = `${holderName} is editing — canvas is read-only until they leave.`;
     await expect(page.getByText(readOnlyWarning)).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('[data-lease-phase="watching"]:visible')).toBeVisible();
+    await expect(page.getByText("You are editing")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Exit editing" })).toHaveCount(0);
     await expect(page.getByTestId("operator-palette-item-bash")).toBeDisabled();
     await expect(page.getByRole("button", { name: "Save draft" })).toHaveCount(0);
@@ -381,11 +391,12 @@ test("watch mode shows a read-only warning, blocks edits and claims once the hol
     // Returning still watches while the holder is active, then claims after release.
     await page.getByRole("tab", { name: "Design" }).click();
     await expect(page.getByText(readOnlyWarning)).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('[data-lease-phase="watching"]:visible')).toBeVisible();
     const released = await holder.delete(`/api/dags/${dagId}/design-lock`, {
       headers: { "X-Design-Lease": holderKey },
     });
     expect(released.status()).toBe(204);
-    await expect(page.getByText("You are editing")).toBeVisible({ timeout: 20_000 });
+    await expectEditing(page);
     await expect(page.getByTestId("operator-palette-item-bash")).toBeEnabled();
     await expect(page.getByRole("button", { name: "Save draft" })).toBeVisible();
   } finally {
