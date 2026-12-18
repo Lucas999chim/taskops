@@ -1,0 +1,5 @@
+-r requirements.txt
+
+# Test-only dependencies. The runtime image installs requirements.txt only.
+pytest>=8
+pytest-timeout>=2.3,<3

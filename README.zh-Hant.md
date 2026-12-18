@@ -52,7 +52,7 @@ docker compose down
 docker compose down -v
 ```
 
-如需變更 port 或密鑰，請編輯上述步驟建立的 `.env`。`NEXT_PUBLIC_API_BASE_URL` 會在建置前端映像時寫入頁面，修改後需要以 `docker compose up --build` 重新建置。`CORS_ORIGINS` 必須包含你實際開啟的前端位址（預設同時允許 `http://127.0.0.1:43123` 與 `http://localhost:43123`）。
+如需變更 port 或密鑰，請編輯上述步驟建立的 `.env`。對外發佈的宿主機 port 為選填：可用 `API_HOST_PORT`（預設 `8765`）與 `FRONTEND_HOST_PORT`（預設 `43123`）改寫 `127.0.0.1` 上的 port，避免預設值撞到保留區段（例如 WSL2 下的 Windows Hyper-V／WinNAT 動態保留範圍）。容器內部仍監聽 `8765` 與 `43123`，沒有這兩個變數的既有 `.env` 維持原本預設。`NEXT_PUBLIC_API_BASE_URL` 會在建置前端映像時寫入頁面，修改後需要以 `docker compose up --build` 重新建置；若瀏覽器直接以自訂 port 呼叫 API，請設為 `http://127.0.0.1:$API_HOST_PORT`。`CORS_ORIGINS` 必須包含你實際開啟的前端位址（預設同時允許 `http://127.0.0.1:43123` 與 `http://localhost:43123`）。
 
 ## Live MySQL and PostgreSQL
 
@@ -100,6 +100,8 @@ jdbc:postgresql://postgres:5432/orchestrator
 建立 data source、執行一次 Test，然後發佈一個僅含一個 `sql_execute` node 的任務：`data_source` 設為該名稱，`sql` 設為 `SELECT 1`，再觸發它。該 attempt 會成功。
 
 `LIVE_SQL_MYSQL_HOST`、`LIVE_SQL_MYSQL_PORT`、`LIVE_SQL_MYSQL_DATABASE`、`LIVE_SQL_MYSQL_USER` 與 `LIVE_SQL_MYSQL_PASSWORD` 會覆寫 pytest 使用的 MySQL 目標。`LIVE_SQL_POSTGRES_HOST`、`LIVE_SQL_POSTGRES_PORT`、`LIVE_SQL_POSTGRES_DATABASE`、`LIVE_SQL_POSTGRES_USER` 與 `LIVE_SQL_POSTGRES_PASSWORD` 對 PostgreSQL 執行相同功能。Compose 會讀取 port、資料庫、使用者與密碼變數。它不會讀取 host 變數：容器一律使用上述服務名稱。
+
+以 `pip install -r requirements-dev.txt` 安裝測試相依套件；它包含執行期相依套件，以及 pytest 與其外掛。
 
 在 `backend/` 啟動 virtualenv 之後：
 

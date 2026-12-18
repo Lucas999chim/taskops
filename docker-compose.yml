@@ -27,7 +27,7 @@ services:
       context: ./backend
     init: true
     ports:
-      - "127.0.0.1:8765:8765"
+      - "127.0.0.1:${API_HOST_PORT:-8765}:8765"
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://orchestrator:change-me@postgres:5432/orchestrator}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
@@ -192,7 +192,7 @@ services:
       SESSION_ABSOLUTE_TTL_HOURS: ${SESSION_ABSOLUTE_TTL_HOURS:-12}
     init: true
     ports:
-      - "127.0.0.1:43123:43123"
+      - "127.0.0.1:${FRONTEND_HOST_PORT:-43123}:43123"
     depends_on:
       api:
         condition: service_healthy
