@@ -370,7 +370,7 @@ test("external task sensor uses unified pickers, keeps saved ids, and falls back
   const nodeField = inspector.locator('[data-field="external_node_id"]');
   await expect(page.locator("#design-inspector datalist")).toHaveCount(0);
   const taskInput = taskField.locator('input[role="combobox"]');
-  await expect(taskInput).toHaveValue(`#${target.id} ${targetName}`);
+  await expect(taskInput).toHaveValue(`${target.id} ${targetName}`);
 
   // Saved node id outside the latest version is kept and annotated.
   await expect(nodeField.locator('input[role="combobox"]')).toHaveValue(
@@ -410,11 +410,11 @@ test("external task sensor uses unified pickers, keeps saved ids, and falls back
   // the failed target lookup keeps the saved node id with a manual fallback.
   await taskInput.click();
   await taskInput.fill("999999");
-  await expect(page.getByRole("option", { name: "Use task ID #999999" })).toBeVisible();
+  await expect(page.getByRole("option", { name: "Use task ID 999999" })).toBeVisible();
   await page.keyboard.press("Enter");
-  await expect(taskInput).toHaveValue("#999999");
+  await expect(taskInput).toHaveValue("Task 999999");
   await expect(taskField).toContainText(
-    "Task #999999 is not in the loaded list. Its numeric ID is used as entered.",
+    "Task 999999 is not in the loaded list. Its numeric ID is used as entered.",
   );
   const manual = page.getByTestId("external-node-id-manual");
   await expect(manual).toBeVisible();
@@ -443,10 +443,10 @@ test("external task sensor uses unified pickers, keeps saved ids, and falls back
   await failedTaskField.locator('button[aria-label="Clear selection"]').click();
   await failedTaskInput.fill(String(target.id));
   await expect(
-    page.getByRole("option", { name: `Use task ID #${target.id}` }),
+    page.getByRole("option", { name: `Use task ID ${target.id}` }),
   ).toBeVisible();
   await page.keyboard.press("Enter");
-  await expect(failedTaskInput).toHaveValue(`#${target.id}`);
+  await expect(failedTaskInput).toHaveValue(`Task ${target.id}`);
   const reloadedNodeField = page.locator('#design-inspector [data-field="external_node_id"]');
   await expect(reloadedNodeField.locator('input[role="combobox"]')).toHaveValue(
     "Extract (bash)",

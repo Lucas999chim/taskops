@@ -346,7 +346,7 @@ export function CanvasRunProvider({
   const nodeLabel = activeNodeId ? canvasLabel(run?.definition, activeNodeId) : "";
   const historyOptions = history.map((row) => ({
     value: row.id,
-    label: `#${row.id} · ${statusLabel(row.status)} · ${formatRelativeTime(
+    label: `${row.id} · ${statusLabel(row.status)} · ${formatRelativeTime(
       row.started_at ?? row.created_at,
       now,
     )}`,
@@ -354,7 +354,7 @@ export function CanvasRunProvider({
   if (run && tryNodeId && !history.some((row) => row.id === run.id)) {
     historyOptions.unshift({
       value: run.id,
-      label: `#${run.id} · ${statusLabel(run.status)} · ${formatRelativeTime(
+      label: `${run.id} · ${statusLabel(run.status)} · ${formatRelativeTime(
         run.started_at ?? run.created_at,
         now,
       )}`,
@@ -439,7 +439,7 @@ export function CanvasRunProvider({
             <div className="run-console__title">
               <span>{nodeLabel ? `${title} · ${nodeLabel}` : title}</span>
               {run?.try_node_id ? (
-                <span className="run-console__attempt">{`Run #${run.id}`}</span>
+                <span className="run-console__attempt">{`Run ${run.id}`}</span>
               ) : null}
             </div>
             <div className="run-console__actions">
@@ -518,7 +518,7 @@ export function CanvasRunProvider({
                 <div className="design-test-console__node">
                   <span>{nodeLabel}</span>
                   {activeAttempt ? (
-                    <span className="run-console__attempt">{`#${activeAttempt.attempt_number}`}</span>
+                    <span className="run-console__attempt">{`${activeAttempt.attempt_number}`}</span>
                   ) : null}
                   {connectionWaitTag(activeAttempt) ? (
                     <Tag color="gold">{connectionWaitTag(activeAttempt)}</Tag>

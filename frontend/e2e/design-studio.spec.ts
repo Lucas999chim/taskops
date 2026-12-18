@@ -268,7 +268,8 @@ test("older published versions open read-only with a restore action", async ({ p
   expect(second.status()).toBe(201);
 
   await page.goto(`/tasks/${dagId}/design`);
-  await expect(page.getByText("You are editing")).toBeVisible();
+  await expect(page.locator('[data-lease-phase="editing"]:visible')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("You are editing")).toHaveCount(0);
   const versionSelect = page.getByLabel("Version");
   await expect(versionSelect).toBeVisible();
   await chooseSelect(versionSelect, `v${firstBody.version}`);

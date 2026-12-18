@@ -498,7 +498,7 @@ export function ExternalTaskSensorFields({
   const targetHint = tasksFailed
     ? "Tasks could not be loaded. Type a numeric task ID and press Enter to use it."
     : targetOutsideList
-      ? `Task #${targetId} is not in the loaded list. Its numeric ID is used as entered.`
+      ? `Task ${targetId} is not in the loaded list. Its numeric ID is used as entered.`
       : "Search known tasks, or type a numeric task ID and press Enter to use it.";
   const nodeHint =
     nodesStatus === "failed"

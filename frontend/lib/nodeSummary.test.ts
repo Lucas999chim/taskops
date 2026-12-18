@@ -143,12 +143,12 @@ describe("nodeSummary", () => {
       nodeSummary(
         node("external_task_sensor", { external_dag_id: "42", external_node_id: "" }),
       ),
-    ).toBe("Task #42");
+    ).toBe("Task 42");
     expect(
       nodeSummary(
         node("external_task_sensor", { external_dag_id: "42", external_node_id: "extract" }),
       ),
-    ).toBe("Task #42.extract");
+    ).toBe("Task 42.extract");
     expect(nodeSummary(node("external_task_sensor", { external_dag_id: "" }))).toBe("");
   });
 

@@ -167,8 +167,10 @@ test("admin dashboard shows KPIs, task health, issues and both themes", async ({
   await expect(failRow).toBeVisible();
   await expect(okRow.getByText("Succeeded").first()).toBeVisible();
   await expect(failRow.getByText("Failed").first()).toBeVisible();
-  // Exact Macau timestamp (MM-DD HH:mm:ss) or "Never run" on the row.
-  await expect(failRow.getByText(/^\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/).first()).toBeVisible();
+  // Exact Macau timestamp (YYYY-MM-DD HH:mm:ss) or "Never run" on the row.
+  await expect(
+    failRow.getByText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/).first(),
+  ).toBeVisible();
 
   // The failed run is listed with its node error and opens the run detail.
   const issue = page.getByTestId("dashboard-issue").filter({ hasText: failTask }).first();
@@ -350,7 +352,9 @@ test.describe("dashboard long window in Macau", () => {
       String(dagId),
     );
     await expect(
-      page.getByRole("row").filter({ has: page.getByRole("link", { name: `#${runId}` }) }),
+      page
+        .getByRole("row")
+        .filter({ has: page.getByRole("link", { name: `${runId}`, exact: true }) }),
     ).toBeVisible();
   });
 });

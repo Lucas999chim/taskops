@@ -138,7 +138,7 @@ test("Runs → Node Runs filters, selects all, previews, and clears a batch", as
   await expect(page.getByRole("columnheader", { name: "Finished" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Error" })).toBeVisible();
   const extractLine = page.getByRole("row").filter({ has: extractRow });
-  await expect(extractLine.getByText(/^\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/).first()).toBeVisible();
+  await expect(extractLine.getByText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/).first()).toBeVisible();
 
   // Selecting Custom shows Reset before any date is filled in.
   await page.getByRole("button", { name: "Custom", exact: true }).click();
@@ -193,7 +193,7 @@ test("Runs → Node Runs filters, selects all, previews, and clears a batch", as
 
   // The Task Runs tab keeps the same page title and its own structured bar.
   await page.getByRole("tab", { name: "Task Runs" }).click();
-  await expect(page).toHaveURL(/\/runs$/);
+  await expect(page).toHaveURL(/\/runs\?tab=task-runs$/);
   await expect(page.getByRole("tabpanel", { name: "Task Runs" }).getByLabel("Task filter")).toBeVisible();
   await expect(page.getByRole("tabpanel", { name: "Task Runs" }).getByLabel("Status filter")).toBeVisible();
 });
@@ -292,14 +292,14 @@ test("clearing one node keeps every other node in the table and log console", as
   await page.goto("/runs");
   const runRow = page
     .getByRole("row")
-    .filter({ has: page.getByRole("link", { name: `#${runId}` }) });
+    .filter({ has: page.getByRole("link", { name: `${runId}`, exact: true }) });
   await expect(runRow.getByRole("cell").nth(3)).toContainText("3/3");
 
   // The task console keeps a segment per node with its last log.
   await page.goto(`/tasks/${dagId}`);
   await page.getByRole("tab", { name: "History" }).click();
   await page.getByRole("button", { name: "View logs" }).first().click();
-  await expect(page.getByText(new RegExp(`^Run #${runId}$`))).toBeVisible();
+  await expect(page.getByText(new RegExp(`^Run ${runId}$`))).toBeVisible();
   await expect(page.getByRole("button", { name: /\[bash\] Start/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /\[bash\] Extract/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /\[bash\] Load/ })).toBeVisible();
@@ -348,13 +348,13 @@ test("Task Runs shows exact Macau timestamps, node progress, and a queue delay b
 
   const runRow = page
     .getByRole("row")
-    .filter({ has: page.getByRole("link", { name: `#${runId}` }) });
+    .filter({ has: page.getByRole("link", { name: `${runId}`, exact: true }) });
   const cells = runRow.getByRole("cell");
   await expect(cells.nth(3)).toContainText("3/3");
   await expect(cells.nth(6)).toHaveText(
-    /^\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\+\d|$)/,
+    /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/,
   );
-  await expect(cells.nth(7)).toHaveText(/^\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  await expect(cells.nth(7)).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
   await expect(cells.nth(8)).toContainText("Manual · ");
 
   // The tooltip carries the full Macau timestamp and relative time.
@@ -389,7 +389,7 @@ test("Task Runs shows exact Macau timestamps, node progress, and a queue delay b
   await expect(delayed).toBeVisible();
   await expect(delayed).toContainText("Schedule");
   await expect(
-    delayed.getByRole("cell").nth(5).getByText(/^\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/),
+    delayed.getByRole("cell").nth(5).getByText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/),
   ).toBeVisible();
 });
 
@@ -463,10 +463,10 @@ test("Node Runs shows failure error summaries with terminal timestamps", async (
   });
   await expect(failedRow).toContainText(String(failedNode.error_summary));
   await expect(failedRow.getByRole("cell").nth(7)).toHaveText(
-    /^(\d{2}-\d{2} \d{2}:\d{2}:\d{2}|—)$/,
+    /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}|—)$/,
   );
   await expect(failedRow.getByRole("cell").nth(8)).toHaveText(
-    /^(\d{2}-\d{2} \d{2}:\d{2}:\d{2}|—)$/,
+    /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}|—)$/,
   );
   await expect(failedRow.getByRole("cell").nth(9)).not.toHaveText("—");
 });

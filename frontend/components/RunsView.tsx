@@ -1,13 +1,13 @@
 "use client";
 
 import { ListChecks, Play } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { NodeRunsView } from "@/components/NodeRunsView";
 import { PageHeader } from "@/components/PageHeader";
 import { TaskRunsView } from "@/components/TaskRunsView";
 import { apiFetch } from "@/lib/api";
+import { useTabQuery } from "@/lib/useTabQuery";
 import { cn } from "@/lib/utils";
 
 type TaskOption = { id: number; name: string };
@@ -17,12 +17,13 @@ const TABS = [
   { value: "node-runs", label: "Node Runs", icon: ListChecks },
 ] as const;
 
-type TabValue = (typeof TABS)[number]["value"];
+const TAB_KEYS = TABS.map((item) => item.value);
 
 export function RunsView() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const tab: TabValue = searchParams.get("tab") === "node-runs" ? "node-runs" : "task-runs";
+  const [tab, selectTab] = useTabQuery<(typeof TABS)[number]["value"]>(
+    TAB_KEYS,
+    "task-runs",
+  );
   const [tasks, setTasks] = useState<TaskOption[]>([]);
 
   useEffect(() => {
@@ -50,14 +51,6 @@ export function RunsView() {
       cancelled = true;
     };
   }, []);
-
-  function selectTab(value: TabValue) {
-    const params = new URLSearchParams(searchParams.toString());
-    if (value === "node-runs") params.set("tab", "node-runs");
-    else params.delete("tab");
-    const suffix = params.toString();
-    router.replace(`/runs${suffix ? `?${suffix}` : ""}`, { scroll: false });
-  }
 
   return (
     <>

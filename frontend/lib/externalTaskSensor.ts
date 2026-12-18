@@ -21,15 +21,15 @@ export function externalTaskOptions(
 ): ExternalSelectOption[] {
   const options: ExternalSelectOption[] = tasks.map((task) => ({
     value: String(task.id),
-    label: `#${task.id} ${task.name}`,
+    label: `${task.id} ${task.name}`,
   }));
   const saved = savedTargetId.trim();
   if (saved && !options.some((option) => option.value === saved)) {
-    options.unshift({ value: saved, label: `#${saved}` });
+    options.unshift({ value: saved, label: `Task ${saved}` });
   }
   const typed = query.trim();
   if (isNumericTaskId(typed) && !options.some((option) => option.value === typed)) {
-    options.unshift({ value: typed, label: `Use task ID #${typed}` });
+    options.unshift({ value: typed, label: `Use task ID ${typed}` });
   }
   return options;
 }

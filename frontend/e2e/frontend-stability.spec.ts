@@ -374,7 +374,8 @@ test("leaving embedded Design for another task or a folder immediately releases 
   };
 
   await page.goto(`/tasks/${first.id}?tab=design`);
-  await expect(page.getByText("You are editing")).toBeVisible({ timeout: 25_000 });
+  await expect(page.locator('[data-lease-phase="editing"]:visible')).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByText("You are editing")).toHaveCount(0);
   const watchingA = await page.request.post(`/api/dags/${first.id}/design-lock`, {
     headers: { "X-Design-Lease": keyA },
   });
@@ -386,7 +387,8 @@ test("leaving embedded Design for another task or a folder immediately releases 
   await expect(page.getByRole("heading", { name: second.name, exact: true })).toBeVisible({
     timeout: 25_000,
   });
-  await expect(page.getByText("You are editing")).toBeVisible({ timeout: 25_000 });
+  await expect(page.locator('[data-lease-phase="editing"]:visible')).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByText("You are editing")).toHaveCount(0);
   await expect
     .poll(() => claimState(first.id, keyA), { timeout: 10_000 })
     .toBe("holding");

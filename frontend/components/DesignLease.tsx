@@ -151,7 +151,7 @@ export function DesignLeaseBanner({ lease }: { lease: DesignLease }) {
   if (!banner) return null;
   return (
     <Alert
-      type={banner.tone === "self" ? "success" : "warning"}
+      type="warning"
       showIcon
       style={{ marginBottom: 12 }}
       title={banner.text}

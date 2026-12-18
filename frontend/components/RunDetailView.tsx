@@ -845,7 +845,7 @@ export function RunDetailView({
                   <>
                     <span>{logNodeLabel}</span>
                     {openAttempt ? (
-                      <span className="run-console__attempt">{`#${openAttempt.attempt_number}${
+                      <span className="run-console__attempt">{`${openAttempt.attempt_number}${
                         retryLabel(openAttempt.retry_index ?? null)
                           ? ` · ${retryLabel(openAttempt.retry_index ?? null)}`
                           : ""
@@ -868,7 +868,7 @@ export function RunDetailView({
                     const suffix = retry ? ` · ${retry}` : "";
                     return {
                       value: row.id,
-                      label: `#${row.attempt_number}${suffix}`,
+                      label: `${row.attempt_number}${suffix}`,
                     };
                   })}
                   onChange={(value: number) => {

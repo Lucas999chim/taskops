@@ -13,14 +13,14 @@ export function TimestampCell({
   className?: string;
 }) {
   if (!value) {
-    return <span className="font-mono text-xs tabular-nums text-fg-muted">—</span>;
+    return <span className="whitespace-nowrap font-mono text-xs tabular-nums text-fg-muted">—</span>;
   }
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <span
           className={cn(
-            "inline-block cursor-default font-mono text-xs tabular-nums text-fg-secondary",
+            "inline-block whitespace-nowrap cursor-default font-mono text-xs tabular-nums text-fg-secondary",
             className,
           )}
         >

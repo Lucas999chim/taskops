@@ -59,10 +59,8 @@ export function leaseEditable(phase: LeasePhase): boolean {
   return phase.kind === "editing";
 }
 
-export function leaseBanner(phase: LeasePhase): { tone: "self" | "other"; text: string } | null {
+export function leaseBanner(phase: LeasePhase): { tone: "other"; text: string } | null {
   switch (phase.kind) {
-    case "editing":
-      return { tone: "self", text: "You are editing" };
     case "watching":
       return {
         tone: "other",
@@ -71,6 +69,7 @@ export function leaseBanner(phase: LeasePhase): { tone: "self" | "other"; text: 
     case "loading":
     case "claiming":
     case "syncing":
+    case "editing":
     case "archive":
     case "paused":
     case "closed":

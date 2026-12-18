@@ -95,7 +95,7 @@ export function TaskRunLogs({
         </span>
         {runId !== null ? (
           <span className="text-[11px] font-medium tabular-nums text-foreground">
-            Run #{runId}
+            Run {runId}
           </span>
         ) : null}
         {logs ? <StatusTag status={logs.status} /> : null}

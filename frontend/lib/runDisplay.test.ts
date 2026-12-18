@@ -54,8 +54,12 @@ describe("formatRelativeTime", () => {
 });
 
 describe("formatMacauCompact", () => {
-  it("renders month-day and second-precision Macau time", () => {
-    expect(formatMacauCompact("2026-12-06T02:14:08Z")).toBe("12-06 10:14:08");
+  it("renders the full year, month-day and second-precision Macau time", () => {
+    expect(formatMacauCompact("2026-12-06T02:14:08Z")).toBe("2026-12-06 10:14:08");
+  });
+
+  it("uses the Macau calendar year around New Year", () => {
+    expect(formatMacauCompact("2025-12-31T16:30:05Z")).toBe("2026-01-01 00:30:05");
   });
 
   it("returns a dash for null and invalid values", () => {

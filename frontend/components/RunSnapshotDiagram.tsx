@@ -450,7 +450,7 @@ function snapshotFlow(definition: unknown, attempts: AttemptRef[], selectedNodeI
 
 function formatAttempt(attemptNumber: number | null): string {
   if (attemptNumber === null) return "—";
-  return `#${attemptNumber}`;
+  return `${attemptNumber}`;
 }
 
 function formatRange(start: string | null, end: string | null): string {
