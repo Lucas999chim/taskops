@@ -2,5 +2,5 @@
 
 # Test-only dependencies. CI and local development install this file; the
 # runtime image installs requirements-runtime.txt only.
-pytest>=8
+pytest>=9.2.0
 pytest-timeout>=2.3,<3
