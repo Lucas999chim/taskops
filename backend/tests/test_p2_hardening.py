@@ -212,12 +212,16 @@ def test_ldap_user_without_group_attribute_returns_no_groups(client, monkeypatch
         get_settings.cache_clear()
 
 
-def test_default_secret_key_only_warns_outside_local_environments():
+def test_insecure_secret_key_detection_outside_local_environments():
     assert Settings(environment="development").insecure_secret_key() is False
     assert Settings(environment="test").insecure_secret_key() is False
     assert Settings(environment="production").insecure_secret_key() is True
     assert (
         Settings(environment="production", secret_key="a-long-random-value").insecure_secret_key()
+        is True
+    )
+    assert (
+        Settings(environment="production", secret_key="a" * 32).insecure_secret_key()
         is False
     )
 

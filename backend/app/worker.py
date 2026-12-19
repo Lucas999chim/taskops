@@ -34,7 +34,11 @@ import sys
 import threading
 import time
 
-from app.config import get_settings
+from app.config import (
+    get_settings,
+    log_insecure_cors_warning,
+    validate_secret_key,
+)
 from app.database import init_db
 from app.services.connection_gate import sweep_dead_slots
 from app.services.execution import execute_claimed_run
@@ -252,6 +256,10 @@ def _restore_shutdown_handlers(previous: dict[int, object]) -> None:
 
 def run_loop() -> None:
     settings = get_settings()
+    # The worker signs sessions as well; refuse to start a real deployment with
+    # the development key before touching the database or claiming work.
+    validate_secret_key(settings)
+    log_insecure_cors_warning(settings)
     stop = _stop_event
     stop.clear()
     previous_handlers = _install_shutdown_handlers(stop)
@@ -328,6 +336,9 @@ def main(argv: list[str] | None = None) -> None:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     args = sys.argv[1:] if argv is None else argv
+    # --once and --sweep-retention bypass run_loop(), so validate every CLI
+    # entry point before init_db() or any database access.
+    validate_secret_key(get_settings())
     try:
         if "--sweep-retention" in args:
             init_db()

@@ -52,7 +52,7 @@ docker compose down
 docker compose down -v
 ```
 
-如需變更 port 或密鑰，請編輯上述步驟建立的 `.env`。對外發佈的宿主機 port 為選填：可用 `API_HOST_PORT`（預設 `8765`）與 `FRONTEND_HOST_PORT`（預設 `43123`）改寫 `127.0.0.1` 上的 port，避免預設值撞到保留區段（例如 WSL2 下的 Windows Hyper-V／WinNAT 動態保留範圍）。容器內部仍監聽 `8765` 與 `43123`，沒有這兩個變數的既有 `.env` 維持原本預設。在 `docker compose` 下，瀏覽器呼叫前端的同源 `/api` BFF，前端容器再將請求轉發至 `API_BASE_URL=http://api:8765` 的 API，因此只修改 `API_HOST_PORT` 只會改變供直接呼叫 API 使用的宿主機 port，瀏覽器經前端操作不需重建前端映像。`NEXT_PUBLIC_API_BASE_URL` 會在建置前端映像時寫入，僅在繞過 BFF 由瀏覽器直連 API（或 BFF 未設定 `API_BASE_URL` 時作為 fallback）才生效；Compose 下由 `API_BASE_URL` 優先，僅直連 API 的部署需要設定，修改後需以 `docker compose up --build` 重新建置前端映像。若瀏覽器直接呼叫 API，`CORS_ORIGINS` 必須包含你實際開啟的前端位址（預設同時允許 `http://127.0.0.1:43123` 與 `http://localhost:43123`）。
+如需變更 port 或密鑰，請編輯上述步驟建立的 `.env`。對外發佈的宿主機 port 為選填：可用 `API_HOST_PORT`（預設 `8765`）與 `FRONTEND_HOST_PORT`（預設 `43123`）改寫 `127.0.0.1` 上的 port，避免預設值撞到保留區段（例如 WSL2 下的 Windows Hyper-V／WinNAT 動態保留範圍）。容器內部仍監聽 `8765` 與 `43123`，沒有這兩個變數的既有 `.env` 維持原本預設。在 `docker compose` 下，瀏覽器一律呼叫前端的同源 `/api/*` BFF（`frontend/lib/api.ts`），前端容器再將請求轉發至 `API_BASE_URL=http://api:8765` 的 API，因此只修改 `API_HOST_PORT` 只會改變供非瀏覽器 API 用戶端使用的宿主機 port，瀏覽器經前端操作不需重建前端映像。`NEXT_PUBLIC_API_BASE_URL` 會在建置前端映像時寫入，僅作為 BFF 伺服器端未設定 `API_BASE_URL` 時的 fallback，瀏覽器永遠不會直接呼叫 API；Compose 下由 `API_BASE_URL` 優先，因此修改它只會影響未設定 `API_BASE_URL` 的獨立 BFF，且需以 `docker compose up --build` 重新建置前端映像。`CORS_ORIGINS` 只適用於另外直接呼叫已發佈 API port 的瀏覽器用戶端；UI 的同源 `/api/*` BFF 不需要 CORS。
 
 ## Live MySQL and PostgreSQL
 

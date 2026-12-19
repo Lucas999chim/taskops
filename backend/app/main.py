@@ -13,7 +13,11 @@ from sqlalchemy import text
 from app.api.auth_routes import router as auth_router
 from app.api.integration_docs import mount_integration_docs
 from app.api.routes import router
-from app.config import get_settings
+from app.config import (
+    get_settings,
+    log_insecure_cors_warning,
+    validate_secret_key,
+)
 from app.database import get_session_factory, init_db
 from app.services.access import AccessDenied, bootstrap_rbac
 from app.services.auth import bootstrap_local_admin
@@ -27,13 +31,10 @@ logger = logging.getLogger("task_orchestrator.api")
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     settings = get_settings()
-    if settings.insecure_secret_key():
-        logger.warning(
-            "SECRET_KEY is still the development value while ENVIRONMENT=%s; "
-            "sessions can be forged. Set a long random SECRET_KEY before "
-            "exposing this deployment.",
-            settings.environment,
-        )
+    # Refuse to boot a non-development deployment with an insecure SECRET_KEY
+    # before touching the database or serving any request.
+    validate_secret_key(settings)
+    log_insecure_cors_warning(settings)
     init_db()
     bootstrap_local_admin()
     bootstrap_rbac()
