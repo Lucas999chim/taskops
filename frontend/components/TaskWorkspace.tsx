@@ -1265,24 +1265,6 @@ export function TaskWorkspace() {
               }
               extra={
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void exportCurrentTask()}
-                  >
-                    <Download className="size-3.5" aria-hidden="true" />
-                    Export JSON
-                  </Button>
-                  {canCreateTask ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setCloneOpen(true)}
-                    >
-                      <Copy className="size-3.5" aria-hidden="true" />
-                      Clone
-                    </Button>
-                  ) : null}
                   {canAccess ? (
                     <Button size="sm" variant="outline" onClick={() => setAccessOpen(true)}>
                       Access
@@ -1299,6 +1281,30 @@ export function TaskWorkspace() {
                     <RefreshCw className={cn("size-3.5", detailLoading && "animate-spin")} aria-hidden="true" />
                     Refresh
                   </Button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        size="icon"
+                        variant="outline"
+                        className="size-8"
+                        aria-label="Task actions"
+                      >
+                        <MoreHorizontal className="size-4" aria-hidden="true" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={() => void exportCurrentTask()}>
+                        <Download className="size-4" aria-hidden="true" />
+                        Export JSON
+                      </DropdownMenuItem>
+                      {canCreateTask ? (
+                        <DropdownMenuItem onSelect={() => setCloneOpen(true)}>
+                          <Copy className="size-4" aria-hidden="true" />
+                          Clone
+                        </DropdownMenuItem>
+                      ) : null}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </div>
               }
               className="mb-4"

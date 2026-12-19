@@ -115,13 +115,13 @@ test("export JSON, import with re-bound connection, missing-connection preview, 
   });
   expect(schedule.ok(), await schedule.text()).toBeTruthy();
 
-  // Export JSON from the task header downloads <slug>.taskops.json.
+  // Export JSON from the task actions menu downloads <slug>.taskops.json.
   await page.goto(`/tasks/${sourceId}`);
   await expect(page.getByRole("heading", { name: sourceName })).toBeVisible();
-  const [download] = await Promise.all([
-    page.waitForEvent("download"),
-    page.getByRole("button", { name: "Export JSON" }).click(),
-  ]);
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Task actions" }).click();
+  await page.getByRole("menuitem", { name: "Export JSON" }).click();
+  const download = await downloadPromise;
   expect(download.suggestedFilename()).toBe(`e2e-transfer-source-${suffix}.taskops.json`);
   const downloadPath = await download.path();
   expect(downloadPath).toBeTruthy();
@@ -256,11 +256,12 @@ test("export JSON, import with re-bound connection, missing-connection preview, 
     missingDraft.definition.nodes.find((node) => node.id === "db")?.config.data_source,
   ).toBeNull();
 
-  // Clone the re-bound imported task from its header into an independent
+  // Clone the re-bound imported task from its actions menu into an independent
   // Draft copy, then verify 409 duplicate-name handling stays in the dialog.
   await page.goto(`/tasks/${importedId}`);
   await expect(page.getByRole("heading", { name: sourceName })).toBeVisible();
-  await page.getByRole("button", { name: "Clone", exact: true }).click();
+  await page.getByRole("button", { name: "Task actions" }).click();
+  await page.getByRole("menuitem", { name: "Clone", exact: true }).click();
   const cloneDialog = page.getByRole("dialog");
   await expect(cloneDialog.getByRole("heading", { name: "Clone task" })).toBeVisible();
   const cloneName = `E2E Clone Target ${suffix}`;
@@ -293,7 +294,8 @@ test("export JSON, import with re-bound connection, missing-connection preview, 
   expect(clonedVersions).toHaveLength(0);
 
   // Duplicate name is refused with 409 and the dialog stays open with its message.
-  await page.getByRole("button", { name: "Clone", exact: true }).click();
+  await page.getByRole("button", { name: "Task actions" }).click();
+  await page.getByRole("menuitem", { name: "Clone", exact: true }).click();
   const duplicateDialog = page.getByRole("dialog");
   await page.locator("#clone-task-name").fill(cloneName);
   await duplicateDialog.getByRole("button", { name: "Clone task" }).click();
