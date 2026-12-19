@@ -2,6 +2,7 @@
 
 import { EmptyHint } from "@/components/EmptyHint";
 import { ListPager } from "@/components/ListPager";
+import { FailureAlertsSettings } from "@/components/FailureAlertsSettings";
 import { PageHeader } from "@/components/PageHeader";
 import { ScheduleSettings } from "@/components/ScheduleSettings";
 import { StatusTag } from "@/components/StatusTag";
@@ -311,8 +312,8 @@ export function TaskHistoryView({
             : loading && !task
               ? "Loading run history and settings."
               : allowTrigger
-                ? "Run queues a published version. Settings holds the name, concurrency, and schedule. Runs lists queued runs, debug, and dry runs."
-                : "Settings holds the name, concurrency, and schedule. Runs lists queued runs, debug, and dry runs."
+                ? "Run queues a published version. Settings holds the name, concurrency, schedule, and failure alerts. Runs lists queued runs, debug, and dry runs."
+                : "Settings holds the name, concurrency, schedule, and failure alerts. Runs lists queued runs, debug, and dry runs."
         }
         extra={
           <Space size={12}>
@@ -474,6 +475,11 @@ export function TaskHistoryView({
                     </div>
                   </section>
                 )}
+                <FailureAlertsSettings
+                  taskId={taskId}
+                  allowConfigure={allowConfigure}
+                  onSaved={() => void load()}
+                />
               </div>
             ) : null,
           },

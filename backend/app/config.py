@@ -130,6 +130,10 @@ class Settings(BaseSettings):
     # Optional dedicated bearer token for GET /metrics. Empty disables it; a
     # Global Admin session or an authorized service-account token still works.
     metrics_auth_token: str = ""
+    # Public base URL of the TaskOps UI (for example https://taskops.example).
+    # Empty omits clickable run links from failure alert email and webhook
+    # payloads.
+    public_base_url: str = ""
     # A login session is rejected once it is this old, even with activity.
     session_absolute_ttl_hours: int = Field(default=12, gt=0)
     # A login session is rejected after this long without a request.

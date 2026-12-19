@@ -42,6 +42,7 @@ from app.services.operators.process_group import (
 from app.services.mail_address import MailboxInvalid, require_mailbox
 from app.services.secrets import CredentialError, decrypt_secret
 from app.services.smtp_session import (
+    TIMEOUT_SECONDS as SMTP_TIMEOUT_SECONDS,
     SmtpDeliveryError,
     SmtpHostInvalid,
     SmtpSession,
@@ -453,7 +454,12 @@ class SmtpAuthIncomplete(Exception):
     pass
 
 
-def open_smtp(session: Session, ref: str | int) -> SmtpSession:
+def open_smtp(
+    session: Session,
+    ref: str | int,
+    *,
+    timeout: float = SMTP_TIMEOUT_SECONDS,
+) -> SmtpSession:
     row, username, password, sender = _smtp_material(session, ref)
     try:
         return open_session(
@@ -463,6 +469,7 @@ def open_smtp(session: Session, ref: str | int) -> SmtpSession:
             username=username,
             password=password,
             sender=sender,
+            timeout=timeout,
         )
     finally:
         password = None

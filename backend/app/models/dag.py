@@ -75,6 +75,37 @@ class Dag(Base, TimestampMixin):
         default=DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM,
         server_default="0",
     )
+    # Per-task failure alerts. Channel recipients and switches live in
+    # ``alert_config``; the two nullable FKs bind Team-scoped connections and
+    # use RESTRICT so deleting a referenced connection cannot silently break
+    # alerts.
+    alert_on_failure: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
+    )
+    alert_smtp_connection_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "smtp_connections.id",
+            ondelete="RESTRICT",
+            name="fk_dags_alert_smtp_connection_id",
+        ),
+        nullable=True,
+        index=True,
+    )
+    alert_http_connection_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "http_connections.id",
+            ondelete="RESTRICT",
+            name="fk_dags_alert_http_connection_id",
+        ),
+        nullable=True,
+        index=True,
+    )
+    alert_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Formal schedule. Debug and dry-run do not use these columns.
     # A tick reads the latest published version and queues one run per fire.
     schedule_enabled: Mapped[bool] = mapped_column(

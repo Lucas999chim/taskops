@@ -90,6 +90,7 @@ class TaskImportRequest(BaseModel):
     task: Any = None
     definition: Any = None
     connection_refs: Any = None
+    failure_alerts: Any = None
     name: str | None = None
     folder_id: int | None = Field(default=None, ge=1)
     dry_run: bool = False
@@ -103,6 +104,7 @@ class TaskImportRequest(BaseModel):
             "task": self.task,
             "definition": self.definition,
             "connection_refs": self.connection_refs,
+            "failure_alerts": self.failure_alerts,
         }
 
 
@@ -114,6 +116,120 @@ class TaskCloneRequest(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     folder_id: int | None = Field(default=None, ge=1)
     source: Literal["active", "draft"] = "active"
+
+
+class FailureAlertsWrite(BaseModel):
+    """Per-task failure alert settings.
+
+    Accepts the flattened shape used by the API and UI, plus the legacy nested
+    ``alert_config`` shape and ``alert_smtp_connection_id`` /
+    ``alert_http_connection_id`` aliases so integrations can use either form.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    alert_on_failure: bool = False
+    email_enabled: bool = False
+    email_to: list[str] | str | None = None
+    email_cc: list[str] | str | None = None
+    email_bcc: list[str] | str | None = None
+    webhook_enabled: bool = False
+    webhook_path: str | None = None
+    smtp_connection_id: StrictPositiveInt | None = None
+    http_connection_id: StrictPositiveInt | None = None
+    alert_smtp_connection_id: StrictPositiveInt | None = None
+    alert_http_connection_id: StrictPositiveInt | None = None
+    alert_config: dict[str, Any] | None = None
+
+    @field_validator("alert_config", mode="before")
+    @classmethod
+    def _check_alert_config(cls, value: object) -> object:
+        if value is None:
+            return None
+        if not isinstance(value, dict):
+            raise ValueError("alert_config must be an object")
+        return value
+
+    def normalized(self) -> dict[str, Any]:
+        """Merge nested ``alert_config`` and aliases into one canonical shape."""
+        config = self.alert_config or {}
+        if not isinstance(config, dict):
+            raise ValueError("alert_config must be an object")
+
+        def pick(name: str, nested: str | None = None) -> Any:
+            if name in self.model_fields_set:
+                return getattr(self, name)
+            nested_name = nested or name
+            if nested_name in config:
+                return config[nested_name]
+            return getattr(self, name)
+
+        def pick_bool(name: str) -> bool:
+            value = pick(name)
+            if not isinstance(value, bool):
+                raise ValueError(f"{name} must be a boolean")
+            return value
+
+        def pick_connection(primary: str, alias: str) -> int | None:
+            top_primary = primary in self.model_fields_set
+            top_alias = alias in self.model_fields_set
+            nested_primary = primary in config
+            nested_alias = alias in config
+            primary_value = getattr(self, primary)
+            alias_value = getattr(self, alias)
+            chosen: list[int | None] = []
+            if top_primary:
+                chosen.append(primary_value)
+            if top_alias:
+                chosen.append(alias_value)
+            if nested_primary:
+                nested_value = config.get(primary)
+                if nested_value is not None and (
+                    isinstance(nested_value, bool) or not isinstance(nested_value, int)
+                ):
+                    raise ValueError(f"{primary} must be an integer")
+                chosen.append(nested_value)
+            if nested_alias:
+                nested_value = config.get(alias)
+                if nested_value is not None and (
+                    isinstance(nested_value, bool) or not isinstance(nested_value, int)
+                ):
+                    raise ValueError(f"{alias} must be an integer")
+                chosen.append(nested_value)
+            if not chosen:
+                return None
+            first = chosen[0]
+            if any(value != first for value in chosen[1:]):
+                raise ValueError(f"{primary} and {alias} disagree")
+            return first
+
+        email_to = pick("email_to")
+        email_cc = pick("email_cc")
+        email_bcc = pick("email_bcc")
+        if email_to is None:
+            email_to = []
+        if email_cc is None:
+            email_cc = []
+        if email_bcc is None:
+            email_bcc = []
+        webhook_path = pick("webhook_path")
+        if webhook_path is None:
+            webhook_path = ""
+        return {
+            "alert_on_failure": pick_bool("alert_on_failure"),
+            "email_enabled": pick_bool("email_enabled"),
+            "email_to": email_to,
+            "email_cc": email_cc,
+            "email_bcc": email_bcc,
+            "webhook_enabled": pick_bool("webhook_enabled"),
+            "webhook_path": webhook_path,
+            "smtp_connection_id": pick_connection(
+                "smtp_connection_id", "alert_smtp_connection_id"
+            ),
+            "http_connection_id": pick_connection(
+                "http_connection_id", "alert_http_connection_id"
+            ),
+        }
 
 
 class DebugCreate(BaseModel):

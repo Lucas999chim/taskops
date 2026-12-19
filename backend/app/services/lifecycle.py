@@ -12,6 +12,7 @@ Reopening a terminal run is not a transition; that is ``app.services.clear``.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 
 from sqlalchemy import func, select, update
@@ -21,6 +22,8 @@ from app.errors import InvalidTransition, RunNotFound
 from app.models.attempt import Attempt, AttemptReadOnlyError, AttemptStatus
 from app.models.run import Run, RunStatus
 from app.services.logs import bounded_error_summary
+
+logger = logging.getLogger("task_orchestrator.lifecycle")
 
 # queued → running → success | failed | cancelled
 # queued → cancelled releases a concurrency slot that has not started.
@@ -193,6 +196,21 @@ def transition_run(
     if fresh is None:
         raise RunNotFound(run.id)
     return fresh
+
+
+def notify_failed_run(run_id: int, *, fallback_error: str | None = None) -> None:
+    """Best-effort failure-alert hook called after the failed commit.
+
+    It opens its own transaction/session inside the alert service. Any failure
+    is swallowed here so a broken SMTP server, webhook, or audit write can
+    never escape into the worker loop or alter the already-committed run.
+    """
+    try:
+        from app.services.failure_alerts import dispatch_run_failure_alerts
+
+        dispatch_run_failure_alerts(run_id, fallback_error=fallback_error)
+    except Exception:
+        logger.exception("failure alert dispatch failed for run %s", run_id)
 
 
 def set_attempt_status(

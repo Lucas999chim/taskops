@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Bell,
   CalendarClock,
   ChevronDown,
   ChevronRight,
@@ -39,6 +40,7 @@ import {
 import { CloneTaskDialog } from "@/components/CloneTaskDialog";
 import { DesignView } from "@/components/DesignView";
 import { EmptyHint } from "@/components/EmptyHint";
+import { FailureAlertsSettings } from "@/components/FailureAlertsSettings";
 import { ImportTaskDialog } from "@/components/ImportTaskDialog";
 import { useLeaveGuard } from "@/components/LeaveGuard";
 import { ListPager } from "@/components/ListPager";
@@ -271,6 +273,12 @@ export function TaskWorkspace() {
   const [designDirty, setDesignDirty] = useState(false);
   const [viewRunId, setViewRunId] = useState<number | null>(null);
   const [accessOpen, setAccessOpen] = useState(false);
+  const [alertsOpen, setAlertsOpen] = useState(false);
+  const [designSettingsRequest, setDesignSettingsRequest] = useState<{
+    tab: "alerts";
+    nonce: number;
+  } | null>(null);
+  const settingsRequestSeq = useRef(0);
   const [detailToken, setDetailToken] = useState(0);
   const loadedTaskId = useRef<number | null>(null);
   const detailSeq = useRef(0);
@@ -405,6 +413,8 @@ export function TaskWorkspace() {
           // The reader either runs the task or opens a run from History.
           setViewRunId(null);
           setDesignDirty(false);
+          setDesignSettingsRequest(null);
+          setAlertsOpen(false);
           const nextTab = requestedTab;
           const nextCanDesign =
             admin || hasTaskPermission(next.permissions, "task.edit");
@@ -689,6 +699,17 @@ export function TaskWorkspace() {
   function viewRun(id: number) {
     setViewRunId(id);
     selectTab("run");
+  }
+
+  function openFailureAlerts() {
+    if (!detail) return;
+    if (!canDesign) {
+      setAlertsOpen(true);
+      return;
+    }
+    if (effectiveTab !== "design") applyTab("design");
+    settingsRequestSeq.current += 1;
+    setDesignSettingsRequest({ tab: "alerts", nonce: settingsRequestSeq.current });
   }
 
   function openCreateFolder() {
@@ -1303,6 +1324,11 @@ export function TaskWorkspace() {
                           Clone
                         </DropdownMenuItem>
                       ) : null}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onSelect={() => openFailureAlerts()}>
+                        <Bell className="size-4" aria-hidden="true" />
+                        Failure Alerts
+                      </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </div>
@@ -1388,6 +1414,7 @@ export function TaskWorkspace() {
                   dagId={String(detail.id)}
                   embedded
                   active={effectiveTab === "design" && detailIsCurrent}
+                  settingsRequest={designSettingsRequest}
                   onDirtyChange={setDesignDirty}
                   onTaskUpdated={() => {
                     void load();
@@ -1407,6 +1434,28 @@ export function TaskWorkspace() {
                 onSaved={() => setDetailToken((value) => value + 1)}
               />
             ) : null}
+
+            <Dialog
+              open={alertsOpen && !canDesign}
+              onOpenChange={(open) => {
+                if (!open) setAlertsOpen(false);
+              }}
+            >
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Task Settings</DialogTitle>
+                  <DialogDescription>Failure Alerts</DialogDescription>
+                </DialogHeader>
+                <DialogBody>
+                  <FailureAlertsSettings taskId={String(detail.id)} allowConfigure={false} />
+                </DialogBody>
+                <DialogFooter>
+                  <Button type="button" variant="outline" onClick={() => setAlertsOpen(false)}>
+                    Close
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
           </>
         ) : (
           <EmptyHint title="Task not found" hint="Pick another task in the explorer." />

@@ -43,6 +43,9 @@ const BACKEND_ACTIONS = [
   "connection_updated",
   "task_imported",
   "task_cloned",
+  "failure_alerts_updated",
+  "alert_sent",
+  "alert_failed",
 ];
 
 describe("audit action labels", () => {
@@ -61,6 +64,15 @@ describe("audit action labels", () => {
     expect(ACTION_LABEL.task_cloned).toBe("Task cloned");
     expect(actionLabel("task_imported")).toBe("Task imported");
     expect(actionLabel("task_cloned")).toBe("Task cloned");
+  });
+
+  it("labels failure alert audit actions", () => {
+    expect(ACTION_LABEL.failure_alerts_updated).toBe("Failure alerts updated");
+    expect(ACTION_LABEL.alert_sent).toBe("Alert sent");
+    expect(ACTION_LABEL.alert_failed).toBe("Alert failed");
+    expect(actionLabel("failure_alerts_updated")).toBe("Failure alerts updated");
+    expect(actionLabel("alert_sent")).toBe("Alert sent");
+    expect(actionLabel("alert_failed")).toBe("Alert failed");
   });
 
   it("has a readable label for every backend audit action", () => {

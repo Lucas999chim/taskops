@@ -68,6 +68,7 @@ from app.services.graph import (
 from app.services.lifecycle import (
     as_status,
     load_attempts,
+    notify_failed_run,
     set_attempt_status,
     status_value,
     transition_run,
@@ -929,7 +930,11 @@ def _finish(run_id: int, target: RunStatus, detail: dict[str, object]) -> str:
             },
         )
         tx.commit()
-        return status_value(updated.status)
+        final_status = status_value(updated.status)
+        failed = as_status(updated.status) is RunStatus.FAILED
+    if failed:
+        notify_failed_run(run_id, fallback_error=summary)
+    return final_status
 
 
 def _fail_quietly(run_id: int) -> None:

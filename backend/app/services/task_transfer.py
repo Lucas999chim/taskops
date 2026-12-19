@@ -37,6 +37,13 @@ from app.services.credentials import (
     find_http_connection,
     find_smtp_connection,
 )
+from app.services.failure_alerts import (
+    FailureAlertError,
+    default_alert_config,
+    normalize_email_addresses,
+    normalize_webhook_path,
+    read_alert_config,
+)
 from app.services.graph import validate_definition
 from app.services.html_sanitize import sanitize_definition_html
 from app.services.rbac import Actor
@@ -85,6 +92,16 @@ class ReboundDefinition:
 
 
 @dataclass(frozen=True)
+class PreparedFailureAlerts:
+    alert_on_failure: bool
+    smtp_connection_id: int | None
+    http_connection_id: int | None
+    config: dict
+    missing_connections: list[dict[str, str]]
+    matched_connections: int
+
+
+@dataclass(frozen=True)
 class PreparedImport:
     name: str
     description: str | None
@@ -101,6 +118,10 @@ class PreparedImport:
     matched_connections: int
     nodes_count: int
     edges_count: int
+    alert_on_failure: bool
+    alert_smtp_connection_id: int | None
+    alert_http_connection_id: int | None
+    alert_config: dict
 
 
 def task_slug(name: str) -> str:
@@ -278,6 +299,36 @@ def select_export_definition(
     return version.definition
 
 
+def export_failure_alerts(session: Session, dag: Dag) -> dict:
+    """Portable alert settings: switches/recipients plus ``{kind,name}`` refs."""
+    config = read_alert_config(dag.alert_config)
+
+    def connection_ref(kind: ConnectionKind, connection_id: int | None) -> dict[str, str] | None:
+        if connection_id is None:
+            return None
+        model = _CONNECTION_MODELS[kind]
+        row = session.get(model, connection_id)
+        if row is None:
+            return None
+        return {"kind": kind, "name": str(getattr(row, "name"))}
+
+    return {
+        "alert_on_failure": bool(dag.alert_on_failure),
+        "email_enabled": bool(config["email_enabled"]),
+        "email_to": list(config["email_to"]),
+        "email_cc": list(config["email_cc"]),
+        "email_bcc": list(config["email_bcc"]),
+        "webhook_enabled": bool(config["webhook_enabled"]),
+        "webhook_path": str(config["webhook_path"]),
+        "smtp_connection": connection_ref(
+            "smtp_connection", dag.alert_smtp_connection_id
+        ),
+        "http_connection": connection_ref(
+            "http_connection", dag.alert_http_connection_id
+        ),
+    }
+
+
 def build_export_document(session: Session, dag: Dag, definition: dict) -> dict:
     sanitized = sanitize_definition_html(copy.deepcopy(definition))
     clean = sanitized if isinstance(sanitized, dict) else {"nodes": [], "edges": []}
@@ -290,6 +341,7 @@ def build_export_document(session: Session, dag: Dag, definition: dict) -> dict:
         "task": export_task_metadata(dag),
         "definition": clean,
         "connection_refs": export_connection_refs(session, clean),
+        "failure_alerts": export_failure_alerts(session, dag),
     }
 
 
@@ -555,6 +607,184 @@ def clone_definition_for_actor(
     return cloned, missing
 
 
+def _export_bool(raw: dict, key: str) -> bool:
+    value = raw.get(key, False)
+    if not isinstance(value, bool):
+        raise TaskTransferError(422, f"failure_alerts.{key} must be a boolean")
+    return value
+
+
+def _export_alert_ref(raw: object, field: str, expected_kind: ConnectionKind) -> str | None:
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        name = raw.strip()
+        return name or None
+    if not isinstance(raw, dict):
+        raise TaskTransferError(
+            422, f"failure_alerts.{field} must be an object with kind and name"
+        )
+    name = raw.get("name")
+    if not isinstance(name, str) or name.strip() == "":
+        raise TaskTransferError(422, f"failure_alerts.{field}.name is required")
+    kind = raw.get("kind")
+    if kind is not None and kind != expected_kind:
+        raise TaskTransferError(
+            422, f"failure_alerts.{field}.kind must be {expected_kind}"
+        )
+    return name.strip()
+
+
+def bind_imported_failure_alerts(
+    session: Session,
+    allowed: set[int] | None,
+    raw: object,
+) -> PreparedFailureAlerts:
+    """Re-bind exported alert connection refs by name within actor scope.
+
+    Legacy exports without ``failure_alerts`` stay disabled. A missing or
+    out-of-scope connection keeps the import successful, adds a structured
+    warning, clears that binding, and disables the unbound channel.
+    """
+    if raw is None:
+        return PreparedFailureAlerts(
+            alert_on_failure=False,
+            smtp_connection_id=None,
+            http_connection_id=None,
+            config=default_alert_config(),
+            missing_connections=[],
+            matched_connections=0,
+        )
+    if not isinstance(raw, dict):
+        raise TaskTransferError(422, "failure_alerts must be an object")
+    alert_on_failure = _export_bool(raw, "alert_on_failure")
+    email_enabled = _export_bool(raw, "email_enabled")
+    webhook_enabled = _export_bool(raw, "webhook_enabled")
+    try:
+        email_to = normalize_email_addresses(
+            raw.get("email_to", []), "failure_alerts.email_to"
+        )
+        email_cc = normalize_email_addresses(
+            raw.get("email_cc", []), "failure_alerts.email_cc"
+        )
+        email_bcc = normalize_email_addresses(
+            raw.get("email_bcc", []), "failure_alerts.email_bcc"
+        )
+        webhook_path = normalize_webhook_path(raw.get("webhook_path", ""))
+    except FailureAlertError as exc:
+        raise TaskTransferError(exc.status_code, exc.detail) from None
+
+    missing: list[dict[str, str]] = []
+    matched = 0
+
+    def bind_ref(field: str, kind: ConnectionKind) -> int | None:
+        nonlocal matched
+        name = _export_alert_ref(raw.get(field), field, kind)
+        if name is None:
+            return None
+        target = _visible_connection_by_name(session, kind, name, allowed)
+        if target is None:
+            missing.append(
+                {
+                    "node_id": "failure_alerts",
+                    "field": field,
+                    "kind": kind,
+                    "name": name,
+                }
+            )
+            return None
+        matched += 1
+        return int(getattr(target, "id"))
+
+    smtp_id = bind_ref("smtp_connection", "smtp_connection")
+    http_id = bind_ref("http_connection", "http_connection")
+    if smtp_id is None:
+        email_enabled = False
+    if http_id is None:
+        webhook_enabled = False
+    if alert_on_failure and not email_enabled and not webhook_enabled:
+        alert_on_failure = False
+    config = {
+        "email_enabled": bool(email_enabled),
+        "email_to": email_to,
+        "email_cc": email_cc,
+        "email_bcc": email_bcc,
+        "webhook_enabled": bool(webhook_enabled),
+        "webhook_path": webhook_path,
+    }
+    return PreparedFailureAlerts(
+        alert_on_failure=bool(alert_on_failure),
+        smtp_connection_id=smtp_id,
+        http_connection_id=http_id,
+        config=config,
+        missing_connections=missing,
+        matched_connections=matched,
+    )
+
+
+def clone_failure_alerts_for_actor(
+    session: Session,
+    allowed: set[int] | None,
+    source_dag: Dag,
+) -> PreparedFailureAlerts:
+    """Copy alert settings, clearing bindings the cloning actor cannot see."""
+    config = read_alert_config(source_dag.alert_config)
+    alert_on_failure = bool(source_dag.alert_on_failure)
+    email_enabled = bool(config["email_enabled"])
+    webhook_enabled = bool(config["webhook_enabled"])
+    missing: list[dict[str, str]] = []
+    matched = 0
+
+    def bind_existing(kind: ConnectionKind, connection_id: int | None, field: str) -> int | None:
+        nonlocal matched
+        if connection_id is None:
+            return None
+        model = _CONNECTION_MODELS[kind]
+        row = session.get(model, connection_id)
+        if row is None or not _row_visible(row, allowed):
+            # Match the clone definition warning: ids only, never hidden names.
+            missing.append(
+                {
+                    "node_id": "failure_alerts",
+                    "field": field,
+                    "kind": kind,
+                    "name": str(connection_id),
+                }
+            )
+            return None
+        matched += 1
+        return int(connection_id)
+
+    smtp_id = bind_existing(
+        "smtp_connection", source_dag.alert_smtp_connection_id, "smtp_connection"
+    )
+    http_id = bind_existing(
+        "http_connection", source_dag.alert_http_connection_id, "http_connection"
+    )
+    if smtp_id is None:
+        email_enabled = False
+    if http_id is None:
+        webhook_enabled = False
+    if alert_on_failure and not email_enabled and not webhook_enabled:
+        alert_on_failure = False
+    cloned_config = {
+        "email_enabled": bool(email_enabled),
+        "email_to": list(config["email_to"]),
+        "email_cc": list(config["email_cc"]),
+        "email_bcc": list(config["email_bcc"]),
+        "webhook_enabled": bool(webhook_enabled),
+        "webhook_path": str(config["webhook_path"]),
+    }
+    return PreparedFailureAlerts(
+        alert_on_failure=alert_on_failure,
+        smtp_connection_id=smtp_id,
+        http_connection_id=http_id,
+        config=cloned_config,
+        missing_connections=missing,
+        matched_connections=matched,
+    )
+
+
 def _optional_text(task: dict, key: str, *, max_length: int) -> str | None:
     value = task.get(key)
     if value is None:
@@ -642,6 +872,11 @@ def prepare_import(
         raise TaskTransferError(422, problem)
 
     rebound = rebind_definition(session, actor, sanitized, raw_refs)
+    raw_alerts = document.get("failure_alerts")
+    if raw_alerts is None:
+        raw_alerts = task.get("failure_alerts")
+    allowed = visible_connection_team_ids(session, actor)
+    alerts = bind_imported_failure_alerts(session, allowed, raw_alerts)
     return PreparedImport(
         name=name,
         description=description,
@@ -654,8 +889,12 @@ def prepare_import(
         schedule_end=schedule.end,
         schedule_catch_up=bool(schedule.catch_up),
         definition=rebound.definition,
-        missing_connections=rebound.missing_connections,
-        matched_connections=rebound.matched_connections,
+        missing_connections=[*rebound.missing_connections, *alerts.missing_connections],
+        matched_connections=rebound.matched_connections + alerts.matched_connections,
         nodes_count=rebound.nodes_count,
         edges_count=rebound.edges_count,
+        alert_on_failure=alerts.alert_on_failure,
+        alert_smtp_connection_id=alerts.smtp_connection_id,
+        alert_http_connection_id=alerts.http_connection_id,
+        alert_config=alerts.config,
     )

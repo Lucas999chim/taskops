@@ -14,7 +14,7 @@ from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.audit_log import EXECUTE, append_audit
 from app.services.heartbeat import current_worker_id
-from app.services.lifecycle import utcnow
+from app.services.lifecycle import notify_failed_run, utcnow
 from app.services.logs import bounded_error_summary
 from app.services.node_runs import materialize_run_nodes
 
@@ -55,6 +55,7 @@ def activate_queued_node_run(worker_id: str | None = None) -> int | None:
             if version is None:
                 facade("_fail_direct")(session, run, "missing_version")
                 tx.commit()
+                notify_failed_run(run.id, fallback_error="missing_version")
                 return run.id
             now = facade("_aware_now")()
             result = session.execute(
@@ -91,6 +92,7 @@ def activate_queued_node_run(worker_id: str | None = None) -> int | None:
                 logger.exception("could not materialize node run %s", run.id)
                 facade("_fail_direct")(session, fresh, "malformed_definition")
                 tx.commit()
+                notify_failed_run(run.id, fallback_error="malformed_definition")
                 return run.id
             tx.commit()
             return run.id

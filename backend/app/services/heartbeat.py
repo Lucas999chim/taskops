@@ -37,7 +37,12 @@ from app.errors import InvalidTransition
 from app.models.run import Run, RunStatus
 from app.models.worker_heartbeat import WorkerHeartbeat
 from app.services.audit_log import STALE_FAILED, append_audit
-from app.services.lifecycle import as_status, transition_run, utcnow
+from app.services.lifecycle import (
+    as_status,
+    notify_failed_run,
+    transition_run,
+    utcnow,
+)
 
 logger = logging.getLogger("task_orchestrator.worker")
 
@@ -230,7 +235,9 @@ def recover_stale_runs(*, actor: str = "worker") -> list[int]:
     with immediate_transaction() as tx:
         changed = _recover_locked(tx.session, cutoff=cutoff, actor=actor)
         tx.commit()
-        return changed
+    for run_id in changed:
+        notify_failed_run(run_id, fallback_error="stale_heartbeat")
+    return changed
 
 
 def _recover_locked(
@@ -289,18 +296,14 @@ def _fail(session: Session, run: Run, actor: str) -> bool:
         if exc.lost_update:
             logger.info("stale run %s changed before it could be failed", run_id)
             return False
-        session.expire_all()
-        fresh = session.get(Run, run_id)
-        if fresh is None or as_status(fresh.status) is not RunStatus.FAILED:
-            logger.info("stale run %s changed before it could be failed", run_id)
-            return False
-        updated = fresh
+        logger.info("stale run %s changed before it could be failed", run_id)
+        return False
     append_audit(
         session,
         actor=actor,
         action=STALE_FAILED,
         resource_type="run",
-        resource_id=str(updated.id),
+        resource_id=str(run.id),
         detail={
             "cause": "stale_heartbeat",
             "worker_id": previous_worker,
@@ -310,7 +313,7 @@ def _fail(session: Session, run: Run, actor: str) -> bool:
             "previous_status": current.value,
         },
     )
-    logger.info("stale run %s marked failed", updated.id)
+    logger.info("stale run %s marked failed", run.id)
     return True
 
 

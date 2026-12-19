@@ -16,7 +16,12 @@ from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.audit_log import EXECUTE, append_audit
 from app.services.graph import reachable_node_ids
-from app.services.lifecycle import as_attempt_status, as_status, utcnow
+from app.services.lifecycle import (
+    as_attempt_status,
+    as_status,
+    notify_failed_run,
+    utcnow,
+)
 from app.services.logs import bounded_error_summary
 from app.services.node_runs import ready_attempt_ids
 from app.services.run_files import remove_run_directory
@@ -287,6 +292,8 @@ def finalize_run_if_done(run_id: int) -> str | None:
         )
         dag_id = run.dag_id
         tx.commit()
+    if target is RunStatus.FAILED:
+        notify_failed_run(run_id, fallback_error=str(detail.get("cause") or "failed"))
     if running_left == 0:
         remove_run_directory(dag_id, run_id)
     return target.value

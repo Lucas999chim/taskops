@@ -47,6 +47,7 @@ from app.services.connection_probe import (
     probe_smtp,
 )
 from app.services.connection_refs import ConnectionKind, referencing_tasks
+from app.services.failure_alerts import alert_referencing_tasks
 from app.services.rbac import Actor
 from app.services.secrets import encrypt_secret
 from app.services.serialization import (
@@ -143,6 +144,18 @@ def _empty_as_none(value: str | None) -> str | None:
     return value
 
 
+def _alert_delete_detail(
+    tasks: list[dict[str, int | str]],
+) -> dict[str, object]:
+    count = len(tasks)
+    suffix = "" if count == 1 else "s"
+    return {
+        "message": f"connection is referenced by {count} task failure alert{suffix}",
+        "reference_count": count,
+        "tasks": tasks,
+    }
+
+
 def _delete_connection(
     session: Session,
     row: DataSource | Host | HttpConnection | SmtpConnection,
@@ -150,13 +163,37 @@ def _delete_connection(
     kind: ConnectionKind,
 ) -> None:
     tasks = referencing_tasks(session, kind=kind, row_id=row.id)
+    alert_tasks = alert_referencing_tasks(session, kind=kind, row_id=row.id)
+    if alert_tasks:
+        detail = _alert_delete_detail(alert_tasks)
+        if tasks:
+            detail["definition_tasks"] = tasks
+        raise HTTPException(status_code=409, detail=detail)
     if tasks:
         raise HTTPException(
             status_code=409,
             detail={"message": "connection is referenced by tasks", "tasks": tasks},
         )
-    session.delete(row)
-    session.flush()
+    row_id = row.id
+    try:
+        session.delete(row)
+        session.flush()
+    except IntegrityError:
+        # A concurrent task save bound the connection after the count above.
+        # The RESTRICT foreign key keeps alerts intact; report the fresh count.
+        session.rollback()
+        fresh_tasks = alert_referencing_tasks(session, kind=kind, row_id=row_id)
+        if fresh_tasks:
+            raise HTTPException(
+                status_code=409, detail=_alert_delete_detail(fresh_tasks)
+            ) from None
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "connection is referenced by tasks",
+                "tasks": [],
+            },
+        ) from None
 
 
 @router.post("/data-sources", status_code=201)

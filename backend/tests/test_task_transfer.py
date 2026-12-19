@@ -247,6 +247,18 @@ def test_export_defaults_to_active_and_contains_no_secrets(client):
         "task",
         "definition",
         "connection_refs",
+        "failure_alerts",
+    }
+    assert document["failure_alerts"] == {
+        "alert_on_failure": False,
+        "email_enabled": False,
+        "email_to": [],
+        "email_cc": [],
+        "email_bcc": [],
+        "webhook_enabled": False,
+        "webhook_path": "",
+        "smtp_connection": None,
+        "http_connection": None,
     }
     assert document["schema_version"] == 1
     assert document["exported_at"].endswith("Z")

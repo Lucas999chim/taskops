@@ -75,20 +75,23 @@ def open_session(
     username: str | None,
     password: str | None,
     sender: str,
+    timeout: float = TIMEOUT_SECONDS,
 ) -> SmtpSession:
     checked = require_smtp_host(host)
     if security not in _SECURITIES:
         raise SmtpDeliveryError("security is invalid")
     if port < 1 or port > 65535:
         raise SmtpDeliveryError("host is invalid")
+    if timeout <= 0:
+        raise SmtpDeliveryError("timeout is invalid")
     client: smtplib.SMTP | None = None
     secret = password or ""
     try:
         context = ssl.create_default_context()
         if security == "ssl":
-            client = smtplib.SMTP_SSL(checked, port, timeout=TIMEOUT_SECONDS, context=context)
+            client = smtplib.SMTP_SSL(checked, port, timeout=timeout, context=context)
         else:
-            client = smtplib.SMTP(checked, port, timeout=TIMEOUT_SECONDS)
+            client = smtplib.SMTP(checked, port, timeout=timeout)
         client.ehlo()
         if security == "starttls":
             client.starttls(context=context)

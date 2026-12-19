@@ -23,6 +23,9 @@ DEBUG_PRUNE = "debug_prune"
 VERSION_ACTIVATED = "version_activated"
 TASK_IMPORTED = "task_imported"
 TASK_CLONED = "task_cloned"
+FAILURE_ALERTS_UPDATED = "failure_alerts_updated"
+ALERT_SENT = "alert_sent"
+ALERT_FAILED = "alert_failed"
 
 
 def append_audit(
