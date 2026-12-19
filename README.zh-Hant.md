@@ -143,9 +143,9 @@ curl -s http://127.0.0.1:8765/health
 - 當 `METRICS_AUTH_TOKEN` 非空時，帶有相同值的 `Authorization: Bearer <token>` 會以常數時間比較通過認證。
 - 否則會把 bearer token 當成一般 session 或 service account token 驗證。Global Admin session 或已授權的 service account 會取得 `200`；缺少或無效 token 會取得 `401`，而已登入的一般非 admin 使用者會取得 `403`。
 
-指標包括：`taskops_db_up`、`taskops_workers_online`（在 `WORKER_STALE_TIMEOUT_SECONDS` 內有新鮮 `worker_heartbeats` 的 worker 數量）、`taskops_runs_active{status="queued|running"}`、`taskops_runs_total{status="success|failed|cancelled"}` 及 `taskops_attempts_rescheduled`。run 指標只計算正式 run，排除 debug、try 與 dry run。`/metrics` 不在公開 `/api-docs` 的預設白名單中。
+指標包括：`taskops_db_up`、`taskops_workers_online`（在 `WORKER_STALE_TIMEOUT_SECONDS` 內有新鮮 `worker_heartbeats` 的 worker 數量）、`taskops_runs_active{status="queued|running"}`、`taskops_runs_total{status="success|failed|cancelled"}` 及 `taskops_attempts_rescheduled`。run 指標只計算正式 run，排除 debug、try 與 dry run；`taskops_attempts_rescheduled` 亦會排除唯讀的歷史 attempt。`/metrics` 不在公開 `/api-docs` 的預設白名單中。
 
-Prometheus 抓取設定範例（正式環境建議改用 `bearer_token_file`，避免把 token 存在 `prometheus.yml`）：
+Prometheus 抓取設定範例（正式環境建議改用 `credentials_file`，避免把 token 存在 `prometheus.yml`）：
 
 ```yaml
 scrape_configs:
@@ -154,7 +154,7 @@ scrape_configs:
     scheme: https
     authorization:
       type: Bearer
-      bearer_token: "<METRICS_AUTH_TOKEN>"
+      credentials: "<METRICS_AUTH_TOKEN>"
     static_configs:
       - targets: ["orchestrator.example.com"]
 ```

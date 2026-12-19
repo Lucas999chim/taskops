@@ -98,7 +98,12 @@ def collect_metrics(session: Session | None = None) -> MetricsSnapshot:
             session.scalar(
                 select(func.count())
                 .select_from(Attempt)
-                .where(Attempt.status == AttemptStatus.RESCHEDULED)
+                .join(Run, Run.id == Attempt.run_id)
+                .where(
+                    Attempt.status == AttemptStatus.RESCHEDULED,
+                    Attempt.read_only.is_(False),
+                    _formal_run_filter(),
+                )
             )
             or 0
         )
@@ -183,7 +188,7 @@ def render_prometheus(snapshot: MetricsSnapshot) -> str:
     )
     add_family(
         "taskops_attempts_rescheduled",
-        "Attempts currently in rescheduled status across all runs.",
+        "Formal, non read-only attempts currently in rescheduled status.",
         "gauge",
         [({}, snapshot.attempts_rescheduled)],
     )

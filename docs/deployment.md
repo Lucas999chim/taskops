@@ -177,9 +177,9 @@ Keep `stop_grace_period` **above** `WORKER_SHUTDOWN_GRACE_SECONDS`, with a few s
 | `taskops_workers_online` | gauge | Workers with a `worker_heartbeats` row fresher than `WORKER_STALE_TIMEOUT_SECONDS` |
 | `taskops_runs_active{status="queued"}` / `{status="running"}` | gauge | Formal runs currently queued or running |
 | `taskops_runs_total{status="success"}` / `failed` / `cancelled` | gauge | Formal runs in each terminal status |
-| `taskops_attempts_rescheduled` | gauge | Attempts currently in `rescheduled` status across all runs |
+| `taskops_attempts_rescheduled` | gauge | Formal, non read-only attempts currently in `rescheduled` status |
 
-Debug, try, and dry runs are excluded from the formal run metrics. `taskops_runs_total` is a gauge, not a counter, because retention can delete old runs. During a database outage a static-token scrape returns `200` with `taskops_db_up 0` and zero for the other samples. `/metrics` is not part of the public `/api-docs` default whitelist.
+Debug, try, and dry runs are excluded from the formal run metrics; `taskops_attempts_rescheduled` also excludes read-only historical attempts. `taskops_runs_total` is a gauge, not a counter, because retention can delete old runs. During a database outage a static-token scrape returns `200` with `taskops_db_up 0` and zero for the other samples. `/metrics` is not part of the public `/api-docs` default whitelist.
 
 Generate `METRICS_AUTH_TOKEN` with a long random value (for example `openssl rand -hex 32`), store it in the secret manager, and give Prometheus the same value. Example scrape configuration:
 
@@ -190,12 +190,12 @@ scrape_configs:
     scheme: https
     authorization:
       type: Bearer
-      bearer_token: "<METRICS_AUTH_TOKEN>"
+      credentials: "<METRICS_AUTH_TOKEN>"
     static_configs:
       - targets: ["orchestrator.example.com"]
 ```
 
-Prefer `bearer_token_file` in production so the token is not kept in `prometheus.yml`. `docs/nginx.example.conf` adds defence in depth by routing `/metrics` to the API only for allowlisted internal scrape IPs and denying every other client:
+Prefer `credentials_file` in production so the token is not kept in `prometheus.yml`. `docs/nginx.example.conf` adds defence in depth by routing `/metrics` to the API only for allowlisted internal scrape IPs and denying every other client:
 
 ```nginx
 location = /metrics {

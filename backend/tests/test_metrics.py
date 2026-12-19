@@ -300,21 +300,43 @@ def test_metrics_reflect_live_database_state_and_exclude_non_formal_runs(
             .where(Run.debug.is_(True), Run.dry_run.is_(False), Run.try_node_id.is_(None))
             .order_by(Run.id.asc())
         )
-        assert formal_success_ids and debug_run_id is not None
+        try_run_id = session.scalar(
+            select(Run.id)
+            .where(Run.debug.is_(True), Run.dry_run.is_(False), Run.try_node_id == "n")
+            .order_by(Run.id.asc())
+        )
+        dry_run_id = session.scalar(
+            select(Run.id)
+            .where(Run.dry_run.is_(True), Run.debug.is_(False))
+            .order_by(Run.id.asc())
+        )
+        assert formal_success_ids
+        assert debug_run_id is not None and try_run_id is not None and dry_run_id is not None
         attempt_plan = [
-            (formal_success_ids[0], AttemptStatus.RESCHEDULED),
-            (formal_success_ids[0], AttemptStatus.RESCHEDULED),
-            (formal_success_ids[1], AttemptStatus.QUEUED),
-            (formal_success_ids[1], AttemptStatus.RUNNING),
-            (formal_success_ids[1], AttemptStatus.SUCCESS),
-            (formal_success_ids[1], AttemptStatus.FAILED),
-            (formal_success_ids[1], AttemptStatus.CANCELLED),
-            # Rescheduled attempts are counted across all runs, including debug.
-            (debug_run_id, AttemptStatus.RESCHEDULED),
+            # Formal active rescheduled attempts are counted.
+            (formal_success_ids[0], AttemptStatus.RESCHEDULED, False),
+            (formal_success_ids[0], AttemptStatus.RESCHEDULED, False),
+            # Historical read-only rescheduled attempts are excluded.
+            (formal_success_ids[0], AttemptStatus.RESCHEDULED, True),
+            (formal_success_ids[1], AttemptStatus.QUEUED, False),
+            (formal_success_ids[1], AttemptStatus.RUNNING, False),
+            (formal_success_ids[1], AttemptStatus.SUCCESS, False),
+            (formal_success_ids[1], AttemptStatus.FAILED, False),
+            (formal_success_ids[1], AttemptStatus.CANCELLED, False),
+            # Rescheduled attempts of debug, try-runs, and dry-runs are excluded.
+            (debug_run_id, AttemptStatus.RESCHEDULED, False),
+            (try_run_id, AttemptStatus.RESCHEDULED, False),
+            (dry_run_id, AttemptStatus.RESCHEDULED, False),
         ]
-        for run_id, status in attempt_plan:
+        for run_id, status, read_only in attempt_plan:
             session.add(
-                Attempt(run_id=run_id, node_id="n", attempt_number=1, status=status)
+                Attempt(
+                    run_id=run_id,
+                    node_id="n",
+                    attempt_number=1,
+                    status=status,
+                    read_only=read_only,
+                )
             )
         session.commit()
 
@@ -349,7 +371,9 @@ def test_metrics_reflect_live_database_state_and_exclude_non_formal_runs(
     assert metric(samples, "taskops_runs_total", status="success") == 2
     assert metric(samples, "taskops_runs_total", status="failed") == 1
     assert metric(samples, "taskops_runs_total", status="cancelled") == 1
-    assert metric(samples, "taskops_attempts_rescheduled") == 3
+    # Only the two formal, non read-only rescheduled attempts count: the
+    # read-only history and the debug, try-run, and dry-run attempts do not.
+    assert metric(samples, "taskops_attempts_rescheduled") == 2
     # Every sample in the payload is one of the formal-run label series or a
     # single-valued gauge; debug/try/dry runs never add counts.
     assert len(samples) == 8
@@ -425,21 +449,33 @@ def test_metrics_env_compose_and_docs_are_wired() -> None:
     assert "deny all;" in nginx
     assert "proxy_pass http://task_orchestrator_api/metrics;" in nginx
 
+    scrape_auth = (
+        "    authorization:\n"
+        "      type: Bearer\n"
+        '      credentials: "<METRICS_AUTH_TOKEN>"\n'
+    )
+
     deployment = (REPO_ROOT / "docs/deployment.md").read_text(encoding="utf-8")
     assert "`METRICS_AUTH_TOKEN`" in deployment
-    assert "bearer_token" in deployment
+    assert scrape_auth in deployment
+    assert "credentials_file" in deployment
+    assert "bearer_token" not in deployment
     assert "GET /metrics" in deployment
     assert "allow 10.0.0.0/8;" in deployment
     assert "deny all;" in deployment
 
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert "METRICS_AUTH_TOKEN" in readme
+    assert scrape_auth in readme
+    assert "credentials_file" in readme
+    assert "bearer_token" not in readme
     assert "GET /metrics" in readme
-    assert "bearer_token" in readme
     assert "allow 10.0.0.0/8;" in readme
 
     readme_zh = (REPO_ROOT / "README.zh-Hant.md").read_text(encoding="utf-8")
     assert "METRICS_AUTH_TOKEN" in readme_zh
+    assert scrape_auth in readme_zh
+    assert "credentials_file" in readme_zh
+    assert "bearer_token" not in readme_zh
     assert "GET /metrics" in readme_zh
-    assert "bearer_token" in readme_zh
     assert "營運監控指標" in readme_zh

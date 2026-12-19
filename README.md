@@ -143,9 +143,9 @@ Expected body: `{"status":"ok"}`.
 - When `METRICS_AUTH_TOKEN` is non-empty, `Authorization: Bearer <token>` with that value is accepted (constant-time comparison).
 - Otherwise the bearer token is checked as a normal session or service-account token. A Global Admin session or an authorized service account gets `200`; a missing or invalid token gets `401`, and an authenticated non-admin user gets `403`.
 
-Metrics: `taskops_db_up`, `taskops_workers_online` (fresh `worker_heartbeats` within `WORKER_STALE_TIMEOUT_SECONDS`), `taskops_runs_active{status="queued|running"}`, `taskops_runs_total{status="success|failed|cancelled"}`, and `taskops_attempts_rescheduled`. Run metrics count formal runs only and exclude debug, try, and dry runs. `/metrics` is not in the public `/api-docs` default whitelist.
+Metrics: `taskops_db_up`, `taskops_workers_online` (fresh `worker_heartbeats` within `WORKER_STALE_TIMEOUT_SECONDS`), `taskops_runs_active{status="queued|running"}`, `taskops_runs_total{status="success|failed|cancelled"}`, and `taskops_attempts_rescheduled`. Run metrics count formal runs only and exclude debug, try, and dry runs; `taskops_attempts_rescheduled` also excludes read-only historical attempts. `/metrics` is not in the public `/api-docs` default whitelist.
 
-Example Prometheus scrape configuration (prefer `bearer_token_file` in production so the token is not stored in `prometheus.yml`):
+Example Prometheus scrape configuration (prefer `credentials_file` in production so the token is not stored in `prometheus.yml`):
 
 ```yaml
 scrape_configs:
@@ -154,7 +154,7 @@ scrape_configs:
     scheme: https
     authorization:
       type: Bearer
-      bearer_token: "<METRICS_AUTH_TOKEN>"
+      credentials: "<METRICS_AUTH_TOKEN>"
     static_configs:
       - targets: ["orchestrator.example.com"]
 ```
