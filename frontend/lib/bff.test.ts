@@ -100,6 +100,83 @@ describe("session cookie attributes", () => {
   });
 });
 
+describe("HTTPS reverse-proxy cookie verification", () => {
+  it("keeps login and logout cookies non-Secure over plain HTTP", () => {
+    const login = request("http://frontend.local/api/auth/login");
+    expect(isSecureRequest(login)).toBe(false);
+    expect(sessionCookieOptions(login)).toMatchObject({
+      httpOnly: true,
+      sameSite: "lax",
+      secure: false,
+    });
+
+    const logout = request("http://frontend.local/api/auth/logout");
+    expect(isSecureRequest(logout)).toBe(false);
+    expect(clearedSessionCookieOptions(logout)).toMatchObject({
+      httpOnly: true,
+      sameSite: "lax",
+      secure: false,
+      maxAge: 0,
+    });
+  });
+
+  it("marks login and logout cookies Secure when X-Forwarded-Proto is https", () => {
+    const login = request("http://frontend:43123/api/auth/login", {
+      "x-forwarded-proto": "https",
+    });
+    expect(isSecureRequest(login)).toBe(true);
+    expect(sessionCookieOptions(login)).toMatchObject({
+      httpOnly: true,
+      sameSite: "lax",
+      secure: true,
+      path: "/",
+    });
+
+    const logout = request("http://frontend:43123/api/auth/logout", {
+      "x-forwarded-proto": "https",
+    });
+    const cleared = clearedSessionCookieOptions(logout);
+    expect(cleared).toMatchObject({
+      httpOnly: true,
+      sameSite: "lax",
+      secure: true,
+      path: "/",
+      maxAge: 0,
+    });
+    expect(cleared.expires.getTime()).toBe(0);
+  });
+
+  it("uses the first hop of a multi-hop X-Forwarded-Proto header", () => {
+    const login = request("http://frontend:43123/api/auth/login", {
+      "x-forwarded-proto": "https, http",
+    });
+    expect(isSecureRequest(login)).toBe(true);
+    expect(sessionCookieOptions(login)).toMatchObject({
+      httpOnly: true,
+      sameSite: "lax",
+      secure: true,
+    });
+
+    const logout = request("http://frontend:43123/api/auth/logout", {
+      "x-forwarded-proto": "https, http",
+    });
+    const cleared = clearedSessionCookieOptions(logout);
+    expect(cleared).toMatchObject({
+      httpOnly: true,
+      sameSite: "lax",
+      secure: true,
+      maxAge: 0,
+    });
+    expect(cleared.expires.getTime()).toBe(0);
+
+    const plainFirstHop = request("http://frontend:43123/api/auth/login", {
+      "x-forwarded-proto": "http, https",
+    });
+    expect(isSecureRequest(plainFirstHop)).toBe(false);
+    expect(sessionCookieOptions(plainFirstHop).secure).toBe(false);
+  });
+});
+
 describe("client address forwarding", () => {
   it("prefers the proxy-set X-Real-IP over a client-supplied forwarding chain", () => {
     const req = request("http://frontend.local/api/auth/login", {

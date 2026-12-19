@@ -6,6 +6,7 @@ the single local emergency admin and is not a fifth role.
 
 from __future__ import annotations
 
+import logging
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -14,6 +15,15 @@ from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
+
+logger = logging.getLogger("task_orchestrator.config")
+
+# Environments where local development defaults (including SECRET_KEY) are
+# allowed. Anything else is treated as a real deployment and must be secure.
+LOCAL_ENVIRONMENTS = frozenset({"development", "dev", "test", "local", "ci"})
+# Known placeholder signing keys that are never safe outside development.
+INSECURE_SECRET_KEYS = frozenset({"dev-secret", "change-me"})
+MIN_SECRET_KEY_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -111,11 +121,11 @@ class Settings(BaseSettings):
     plugin_manifest_timeout_seconds: float = Field(default=5, gt=0, le=60)
     # Seats per Data Source or Host when its max_concurrency is unset.
     connection_max_concurrency_default: int = 10
-    # Deployment label used only for safety warnings. Development and test
-    # keep the local defaults quiet; production refuses to look healthy while
-    # SECRET_KEY is still the development value.
+    # Deployment label. Outside LOCAL_ENVIRONMENTS the API and worker refuse
+    # to start unless SECRET_KEY is a long random value.
     environment: str = "development"
-    # Signs session token hashes. Change this outside local development.
+    # Signs session token hashes. At least 32 random characters outside local
+    # development; the development default is rejected at startup elsewhere.
     secret_key: str = "dev-secret"
     # A login session is rejected once it is this old, even with activity.
     session_absolute_ttl_hours: int = Field(default=12, gt=0)
@@ -186,12 +196,49 @@ class Settings(BaseSettings):
             root = BACKEND_ROOT / root
         return Path(os.path.realpath(root))
 
+    def is_development_environment(self) -> bool:
+        """True when ENVIRONMENT is one of the local/test/CI names."""
+        return self.environment.strip().lower() in LOCAL_ENVIRONMENTS
+
     def insecure_secret_key(self) -> bool:
-        """True when a non-local deployment still ships the dev signing key."""
-        local = {"dev", "development", "local", "test", "testing", "ci"}
+        """True when a non-local deployment uses an unsafe signing key.
+
+        A key is insecure when it is empty/whitespace, still a known
+        placeholder (``dev-secret`` or ``change-me``, case-insensitive), or
+        shorter than 32 characters. Local environments are always accepted so
+        development and the test suite keep their defaults.
+        """
+        if self.is_development_environment():
+            return False
+        secret = self.secret_key.strip()
         return (
-            self.secret_key == "dev-secret"
-            and self.environment.strip().lower() not in local
+            len(secret) < MIN_SECRET_KEY_LENGTH
+            or secret.lower() in INSECURE_SECRET_KEYS
+        )
+
+
+def validate_secret_key(settings: Settings) -> None:
+    """Fail fast instead of starting a non-development deployment insecurely."""
+    if not settings.insecure_secret_key():
+        return
+    raise RuntimeError(
+        "Refusing to start with an insecure SECRET_KEY for "
+        f"ENVIRONMENT={settings.environment!r}: set SECRET_KEY to a random "
+        f"value of at least {MIN_SECRET_KEY_LENGTH} characters that is not "
+        "'dev-secret' or 'change-me'."
+    )
+
+
+def log_insecure_cors_warning(settings: Settings) -> None:
+    """Warn when a non-development deployment allows every CORS origin."""
+    if settings.is_development_environment():
+        return
+    if "*" in settings.cors_origin_list():
+        logger.warning(
+            "CORS_ORIGINS allows any origin ('*') while ENVIRONMENT=%s; "
+            "any website can call the API from a browser. List the trusted "
+            "frontend origins explicitly.",
+            settings.environment,
         )
 
 

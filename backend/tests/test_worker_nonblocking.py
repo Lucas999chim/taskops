@@ -106,7 +106,7 @@ def test_poll_returns_while_the_only_slot_is_busy(client, node_env, monkeypatch)
     dag_id = _version(
         client,
         "nonblocking-single-slot",
-        _fan_out("single", {"first": "sleep 2", "second": "sleep 2"}),
+        _fan_out("single", {"first": "sleep 4", "second": "sleep 4"}),
     )
     run_id = _trigger(client, dag_id)
     ticks: list[float] = []
@@ -116,18 +116,21 @@ def test_poll_returns_while_the_only_slot_is_busy(client, node_env, monkeypatch)
     try:
         started = time.monotonic()
         assert worker.poll_once(pool) is not None
-        assert time.monotonic() - started < 1.5, "poll waited for the long node"
+        assert time.monotonic() - started < 3.0, "poll waited for the long node"
         assert pool.in_flight == 1
         assert ticks
+        # A blocking poll would have finished the long node before returning.
+        assert _attempt_status(client, run_id, "first") == "running"
 
         # The node is still running; a second poll must still tick schedules
         # and return immediately without claiming a second slot.
         time.sleep(0.2)
         started = time.monotonic()
         worker.poll_once(pool)
-        assert time.monotonic() - started < 1.5, "poll waited for the long node"
+        assert time.monotonic() - started < 3.0, "poll waited for the long node"
         assert len(ticks) >= 2
         assert pool.in_flight == 1
+        assert _attempt_status(client, run_id, "first") == "running"
 
         body = _drive_until(client, pool, run_id, "success")
         assert body["status"] == "success", body
@@ -144,7 +147,7 @@ def test_a_free_slot_claims_a_second_run_while_the_first_is_busy(client, node_en
     first_dag = _version(
         client,
         "nonblocking-run-a",
-        _fan_out("run-a", {"slow": "sleep 2"}),
+        _fan_out("run-a", {"slow": "sleep 4"}),
     )
     second_dag = _version(
         client,
@@ -160,7 +163,8 @@ def test_a_free_slot_claims_a_second_run_while_the_first_is_busy(client, node_en
         second_run = _trigger(client, second_dag)
         started = time.monotonic()
         assert worker.poll_once(pool) is not None
-        assert time.monotonic() - started < 1.5, "poll waited for the busy run"
+        assert time.monotonic() - started < 3.0, "poll waited for the busy run"
+        assert _attempt_status(client, first_run, "slow") == "running"
 
         # The second run took the free slot without waiting for the slow node.
         body = _drive_until(client, pool, second_run, "success", timeout=10)
@@ -368,7 +372,7 @@ def test_inflight_sigterm_stops_claiming_the_next_node(client, node_env):
     dag_id = _version(
         client,
         "inflight-sigterm",
-        _fan_out("inflight", {"slow": "sleep 2", "later": "true"}),
+        _fan_out("inflight", {"slow": "sleep 4", "later": "true"}),
     )
     run_id = _trigger(client, dag_id)
     stop = threading.Event()
@@ -392,8 +396,9 @@ def test_inflight_sigterm_stops_claiming_the_next_node(client, node_env):
         stop.set()
         started = time.monotonic()
         assert worker.poll_once(pool) is None
-        assert time.monotonic() - started < 1.0, "poll waited while shutting down"
+        assert time.monotonic() - started < 3.0, "poll waited while shutting down"
         assert _attempt_status(client, run_id, pending) == "queued"
+        assert _attempt_status(client, run_id, running[0]) == "running"
 
         deadline = time.monotonic() + 10
         while pool.in_flight and time.monotonic() < deadline:
@@ -414,7 +419,7 @@ def test_pool_close_reports_when_the_grace_window_expires(client, node_env):
         NODE_MAX_PARALLEL_PER_RUN="2",
         NODE_MAX_PARALLEL_GLOBAL="2",
     )
-    dag_id = _version(client, "grace-expiry", _fan_out("grace", {"slow": "sleep 2"}))
+    dag_id = _version(client, "grace-expiry", _fan_out("grace", {"slow": "sleep 4"}))
     run_id = _trigger(client, dag_id)
     pool = NodeSlotPool(worker_id="worker-grace", slots=1)
     try:
@@ -422,7 +427,7 @@ def test_pool_close_reports_when_the_grace_window_expires(client, node_env):
         assert pool.in_flight == 1
         started = time.monotonic()
         assert pool.close(0.05) is False
-        assert time.monotonic() - started < 2.0
+        assert time.monotonic() - started < 3.0
         assert _attempt_status(client, run_id, "slow") == "running"
     finally:
         pool.shutdown()
