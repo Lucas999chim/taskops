@@ -261,7 +261,9 @@ def node_tick(
             except Exception:
                 logger.exception("control lane failed")
             pool.reap()
+            last_activated = pool.last_activated
             claimed = pool.fill()
+            activated = pool.last_activated != last_activated
             if pool.in_flight == 0:
                 # A fill can activate a run whose first nodes are control
                 # nodes. Evaluate them and try once more before declaring the
@@ -271,7 +273,13 @@ def node_tick(
                 except Exception:
                     logger.exception("control lane failed")
                 again = pool.fill()
-                if pool.in_flight == 0 and claimed is None and again is None:
+                activated = activated or pool.last_activated != last_activated
+                if (
+                    pool.in_flight == 0
+                    and claimed is None
+                    and again is None
+                    and not activated
+                ):
                     break
                 continue
             # A short wait lets a due Wait wake while long nodes still hold
