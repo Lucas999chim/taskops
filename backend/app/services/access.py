@@ -525,6 +525,30 @@ def can_manage_task_access(session: Session, actor: Actor) -> bool:
     return has_any_visible_task_permission(session, actor, "task.manage_access")
 
 
+def can_select_run_version(
+    session: Session, actor: Actor | None, dag_id: int
+) -> bool:
+    """True when the actor may run a published version other than active.
+
+    Runners, operators, viewers, custom roles holding only ``task.trigger``,
+    and service accounts are locked to the active version. Global admins,
+    legacy developers, and holders of an effective ``task.edit`` or
+    ``task.publish`` on this task may pick any published non-archived version.
+    ``actor is None`` is the scheduler/system path, which always uses active.
+    """
+    if actor is None:
+        return False
+    if is_service_account(actor):
+        return False
+    if is_global_admin(actor) or actor.role == "developer":
+        return True
+    dag = session.get(Dag, dag_id)
+    if dag is None:
+        return False
+    permissions = task_permissions(session, actor, dag)
+    return bool(permissions & {"task.edit", "task.publish"})
+
+
 def require_task_perm(
     session: Session, actor: Actor, dag_id: int, permission: Permission
 ) -> tuple[Dag, frozenset[str]]:

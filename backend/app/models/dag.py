@@ -99,6 +99,21 @@ class Dag(Base, TimestampMixin):
     schedule_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Canvas draft. Not a published version. Formal trigger does not read it.
     draft_definition: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Active published version. Schedules and runners execute this snapshot.
+    # NULL on a legacy database falls back to the newest selectable published
+    # version. ``use_alter`` breaks the dags <-> dag_versions FK cycle on
+    # PostgreSQL ``create_all``; the 0003 revision adds the same named FK.
+    active_version_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "dag_versions.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_dags_active_version_id",
+        ),
+        nullable=True,
+        index=True,
+    )
 
     # Built-in example task. Seeded once at startup by
     # app.services.builtin_examples, never updated afterwards. The admin

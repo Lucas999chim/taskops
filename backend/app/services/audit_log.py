@@ -20,6 +20,7 @@ STALE_FAILED = "stale_failed"
 RETENTION_SWEEP = "retention_sweep"
 MARK_SUCCESS = "mark_success"
 DEBUG_PRUNE = "debug_prune"
+VERSION_ACTIVATED = "version_activated"
 
 
 def append_audit(

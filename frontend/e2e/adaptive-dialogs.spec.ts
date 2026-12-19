@@ -413,7 +413,7 @@ test("admin form modal and confirm dialog fit the viewport with visible footer a
   await runItem.getByRole("button", { name: "Run", exact: true }).click();
   dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Choose a version and run" })).toBeVisible();
-  await expect(dialog.getByText(/^v\d+$/).first()).toBeVisible({ timeout: 20_000 });
+  await expect(dialog.getByText(/^v\d+ \(Active\)$/).first()).toBeVisible({ timeout: 20_000 });
   await settleDialog(dialog);
   const runBox = await expectBoxInsideViewport(dialog, viewport, {
     margin: 15,

@@ -522,6 +522,19 @@ def test_each_version_keeps_its_own_input_schema(client):
     assert new_schema.json()["fields"][0]["name"] == "region"
     assert new_schema.json()["fields"][0]["required"] is True
 
+    # A service account is locked to the active version (second).
+    old_run = client.post(
+        f"/dags/{dag_id}/trigger",
+        headers=headers,
+        json={"dag_version_id": first["id"]},
+    )
+    assert old_run.status_code == 403, old_run.text
+    assert old_run.json()["detail"] == (
+        "Only admins and editors can run a non-active version."
+    )
+
+    activated = client.post(f"/dags/{dag_id}/versions/{first['id']}/activate")
+    assert activated.status_code == 200, activated.text
     old_run = client.post(
         f"/dags/{dag_id}/trigger",
         headers=headers,
@@ -529,6 +542,14 @@ def test_each_version_keeps_its_own_input_schema(client):
     )
     assert old_run.status_code == 201, old_run.text
     assert old_run.json()["dag_version_id"] == first["id"]
+    not_active = client.post(
+        f"/dags/{dag_id}/trigger",
+        headers=headers,
+        json={"dag_version_id": second["id"]},
+    )
+    assert not_active.status_code == 403, not_active.text
+    activated = client.post(f"/dags/{dag_id}/versions/{second['id']}/activate")
+    assert activated.status_code == 200, activated.text
     new_run = client.post(
         f"/dags/{dag_id}/trigger",
         headers=headers,

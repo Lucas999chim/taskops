@@ -2,6 +2,12 @@
 
 import { FollowUp } from "@/components/FollowUp";
 import { RunInputsForm } from "@/components/RunInputsForm";
+import {
+  defaultRunVersion,
+  parseVersionOptions,
+  versionOptionLabel,
+  type VersionOption,
+} from "@/lib/activeVersion";
 import { apiFetch } from "@/lib/api";
 import {
   fieldErrorsFrom,
@@ -15,12 +21,6 @@ import {
 import { App, Modal, Select, Typography } from "@/components/ui/kit";
 import { useEffect, useRef, useState } from "react";
 
-type VersionOption = {
-  id: number;
-  version: number;
-  archived?: boolean;
-};
-
 export function useTriggerRun(onTriggered: () => void | Promise<void>) {
   const { message } = App.useApp();
   const onTriggeredRef = useRef(onTriggered);
@@ -31,6 +31,7 @@ export function useTriggerRun(onTriggered: () => void | Promise<void>) {
   const [runTaskId, setRunTaskId] = useState<number | null>(null);
   const [versionOptions, setVersionOptions] = useState<VersionOption[]>([]);
   const [chosenVersionId, setChosenVersionId] = useState<number | null>(null);
+  const [canSelectVersion, setCanSelectVersion] = useState(false);
   const [versionsLoading, setVersionsLoading] = useState(false);
   const [draft, setDraft] = useState<{
     key: string;
@@ -48,20 +49,31 @@ export function useTriggerRun(onTriggered: () => void | Promise<void>) {
     setRunTaskId(taskId);
     setVersionOptions([]);
     setChosenVersionId(null);
+    setCanSelectVersion(false);
     setVersionsLoading(true);
     try {
-      const response = await apiFetch(`/dags/${taskId}/versions`);
-      const body: unknown = await response.json().catch(() => null);
+      const [response, taskResponse] = await Promise.all([
+        apiFetch(`/dags/${taskId}/versions`),
+        apiFetch(`/dags/${taskId}`),
+      ]);
+      const [body, taskBody]: [unknown, unknown] = await Promise.all([
+        response.json().catch(() => null),
+        taskResponse.json().catch(() => null),
+      ]);
       if (!response.ok || !Array.isArray(body)) {
         message.error(explain(body, response.status));
         setRunTaskId(null);
         return;
       }
-      const options = (body as VersionOption[]).filter(
-        (row) => row && typeof row.id === "number" && typeof row.version === "number",
-      );
+      const options = parseVersionOptions(body);
+      const canSelect =
+        taskResponse.ok &&
+        taskBody !== null &&
+        typeof taskBody === "object" &&
+        (taskBody as { can_select_version?: unknown }).can_select_version === true;
+      setCanSelectVersion(canSelect);
       setVersionOptions(options);
-      setChosenVersionId(options.find((row) => row.archived !== true)?.id ?? null);
+      setChosenVersionId(defaultRunVersion(options)?.id ?? null);
     } catch (cause: unknown) {
       setRunTaskId(null);
       message.error(cause instanceof Error ? cause.message : "Request failed");
@@ -76,10 +88,13 @@ export function useTriggerRun(onTriggered: () => void | Promise<void>) {
     setTriggeringId(taskId);
     try {
       const inputs = await toSubmission(schema.fields, values);
+      const payload = canSelectVersion
+        ? { dag_version_id: chosenVersionId, inputs }
+        : { inputs };
       const response = await apiFetch(`/dags/${taskId}/trigger`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ dag_version_id: chosenVersionId, inputs }),
+        body: JSON.stringify(payload),
       });
       const body: unknown = await response.json().catch(() => null);
       const rejected = response.status === 422 ? fieldErrorsFrom(body) : null;
@@ -129,12 +144,22 @@ export function useTriggerRun(onTriggered: () => void | Promise<void>) {
       onOk={() => void triggerRun()}
     >
       <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
-        The default is the latest version that is not archived. Archived versions stay in the list and cannot be selected.
+        {canSelectVersion
+          ? "The default is the active version. Archived versions stay in the list and cannot be selected."
+          : "Runners always execute the active version. The version is chosen by an admin or editor."}
       </Typography.Paragraph>
       {versionsLoading ? (
         <Typography.Text type="secondary">Loading versions</Typography.Text>
       ) : versionOptions.length === 0 ? (
         <Typography.Text type="secondary">No versions available</Typography.Text>
+      ) : !canSelectVersion ? (
+        <span
+          data-testid="active-version-badge"
+          className="inline-flex items-center rounded-full border border-border bg-surface-2 px-2 py-0.5 text-xs font-medium text-fg-secondary"
+        >
+          Active version · v
+          {versionOptions.find((row) => row.id === chosenVersionId)?.version ?? "?"}
+        </span>
       ) : (
         <Select
           aria-label="Version"
@@ -147,7 +172,7 @@ export function useTriggerRun(onTriggered: () => void | Promise<void>) {
           }}
           options={versionOptions.map((row) => ({
             value: row.id,
-            label: row.archived ? `v${row.version} · Archived` : `v${row.version}`,
+            label: versionOptionLabel(row),
             disabled: row.archived === true,
           }))}
         />

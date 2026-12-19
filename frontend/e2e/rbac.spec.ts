@@ -572,6 +572,7 @@ test("editor reads connection references and only sees writable folder moves", a
   }
   await page.getByRole("button", { name: "Save draft" }).click();
   await page.getByRole("button", { name: "Publish version" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /^Publish v\d+$/ }).click();
   await expect(page.getByText("Published v1")).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole("button", { name: "Run v1 now" })).toBeVisible();
   const published = await json(await page.request.get(`/api/dags/${task.id}/versions`));
@@ -706,6 +707,7 @@ test("editor with limited permissions does not see publish or trigger actions", 
   await page.goto(`/tasks/${task.id}/design`);
   await expect(page.getByRole("button", { name: "Publish version" })).toBeVisible();
   await page.getByRole("button", { name: "Publish version" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /^Publish v\d+$/ }).click();
   await expect(page.getByText("Published v1")).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole("button", { name: "Run v1 now" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Run now" })).toHaveCount(0);

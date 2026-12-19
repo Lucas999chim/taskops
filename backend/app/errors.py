@@ -92,11 +92,19 @@ class DagVersionNotPublished(Exception):
 
 
 class DagVersionIsLatest(Exception):
-    """The newest published version stays selectable. Archive is one-way."""
+    """Legacy alias kept for import compatibility; archive now guards active."""
 
     def __init__(self, dag_version_id: int) -> None:
         self.dag_version_id = dag_version_id
         super().__init__(f"version {dag_version_id} is the latest")
+
+
+class DagVersionActive(Exception):
+    """The active version cannot be archived. Switch active first."""
+
+    def __init__(self, dag_version_id: int) -> None:
+        self.dag_version_id = dag_version_id
+        super().__init__(f"version {dag_version_id} is active")
 
 
 class ScheduleRejected(Exception):

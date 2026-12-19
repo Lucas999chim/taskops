@@ -39,7 +39,9 @@ from app.models.dag_version import DagVersion
 from app.models.run import ListKind, Run, RunStatus
 from app.services.access import (
     AccessDenied,
+    can_select_run_version,
     is_global_admin,
+    is_service_account,
     require_task_perm,
     visible_dag_ids,
 )
@@ -62,6 +64,7 @@ from app.services.serialization import (
 from app.services.service_accounts import granted_published_task
 from app.services.trigger import (
     is_formally_published,
+    resolve_active_version,
 )
 
 _TRANSITION_LOCK_TIMEOUT_MS = 2_000
@@ -154,12 +157,18 @@ def _dag_body(
     version: int | None = None,
     permissions: frozenset[str] | None = None,
     folder_name: str | None = None,
+    active_version_id: int | None = None,
+    active_version: int | None = None,
+    can_select_version: bool = False,
 ) -> dict:
     payload = dag_payload(dag, latest, published=published, version=version)
     payload.update(summarize_schedule(dag, published=published))
     payload["folder_id"] = dag.folder_id
     payload["folder_name"] = folder_name
     payload["permissions"] = sorted(permissions or ())
+    payload["active_version_id"] = active_version_id
+    payload["active_version"] = active_version
+    payload["can_select_version"] = bool(can_select_version)
     return payload
 
 
@@ -171,6 +180,7 @@ def _one_dag_body(
     published: bool,
     permissions: frozenset[str] | None = None,
     folder_name: str | None = None,
+    actor: Actor | None = None,
 ) -> dict:
     version = None
     if latest is not None:
@@ -178,6 +188,7 @@ def _one_dag_body(
     if folder_name is None and dag.folder_id is not None:
         folder = session.get(TaskFolder, dag.folder_id)
         folder_name = folder.name if folder is not None else None
+    active = resolve_active_version(session, dag)
     return _dag_body(
         dag,
         latest,
@@ -185,7 +196,58 @@ def _one_dag_body(
         version=version,
         permissions=permissions,
         folder_name=folder_name,
+        active_version_id=active.id if active is not None else None,
+        active_version=active.version if active is not None else None,
+        can_select_version=(
+            can_select_run_version(session, actor, dag.id) if actor is not None else False
+        ),
     )
+
+
+def _active_versions_for(session: Session, dags: list[Dag]) -> dict[int, DagVersion | None]:
+    """Resolve active versions for a list endpoint in one ordered query."""
+    if not dags:
+        return {}
+    ids = [dag.id for dag in dags]
+    rows = session.scalars(
+        select(DagVersion)
+        .where(
+            DagVersion.dag_id.in_(ids),
+            DagVersion.published.is_(True),
+            DagVersion.archived.is_(False),
+        )
+        .order_by(DagVersion.version.desc(), DagVersion.id.desc())
+    ).all()
+    latest: dict[int, DagVersion] = {}
+    valid_by_id: dict[int, DagVersion] = {}
+    for row in rows:
+        if is_empty_graph(row.definition):
+            continue
+        valid_by_id[row.id] = row
+        latest.setdefault(row.dag_id, row)
+    resolved: dict[int, DagVersion | None] = {}
+    for dag in dags:
+        explicit = (
+            valid_by_id.get(dag.active_version_id)
+            if dag.active_version_id is not None
+            else None
+        )
+        if explicit is not None and explicit.dag_id == dag.id:
+            resolved[dag.id] = explicit
+        else:
+            resolved[dag.id] = latest.get(dag.id)
+    return resolved
+
+
+def _can_select_with_permissions(
+    actor: Actor,
+    permissions: frozenset[str],
+) -> bool:
+    if is_service_account(actor):
+        return False
+    if is_global_admin(actor) or actor.role == "developer":
+        return True
+    return bool(permissions & {"task.edit", "task.publish"})
 
 
 def _version_numbers(session: Session, runs: list[Run]) -> dict[int, int]:
@@ -245,8 +307,8 @@ def require_task_perm_new_session(
         session.close()
 
 
-def _service_version_payload(row: DagVersion) -> dict:
-    payload = version_payload(row)
+def _service_version_payload(row: DagVersion, *, is_active: bool = False) -> dict:
+    payload = version_payload(row, is_active=is_active)
     payload.pop("definition", None)
     return payload
 

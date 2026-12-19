@@ -3,7 +3,7 @@
 import { apiFetch } from "@/lib/api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { addEdge, useEdgesState, useNodesState, type Connection, type Edge, type EdgeChange } from "@xyflow/react";
-import { Alert, App, Button, Drawer, Dropdown, Input, InputNumber, Modal, Popconfirm, Select, Space, Tabs, Tag, Typography } from "@/components/ui/kit";
+import { Alert, App, Button, Checkbox, Drawer, Dropdown, Input, InputNumber, Modal, Popconfirm, Select, Space, Tabs, Tag, Typography } from "@/components/ui/kit";
 import type { MenuProps } from "@/components/ui/kit";
 import { Braces, ChevronDown, KeyRound, PanelRight, PlayCircle, Settings, X } from "lucide-react";
 import { CanvasRunProvider, useCanvasRun } from "@/components/CanvasRunWatch";
@@ -33,6 +33,15 @@ import {
   designFolderOptions,
 } from "@/lib/editorAccess";
 import { designLockRejection } from "@/lib/designLease";
+import {
+  activeVersionOption,
+  canArchiveVersion,
+  defaultRunVersion,
+  nextVersionNumber,
+  parseVersionOption,
+  versionOptionLabel,
+  type VersionOption,
+} from "@/lib/activeVersion";
 import { isGlobalAdmin, type TaskPermission } from "@/lib/session";
 import {
   definitionValidationIssues,
@@ -86,7 +95,7 @@ const EMPTY_CANVAS_HINT: CanvasHint = {
 
 type VersionChoice = number | typeof CANVAS_VERSION;
 
-type PublishNotice = { version: number; id: number | null };
+type PublishNotice = { version: number; id: number | null; isActive: boolean };
 
 type CanvasSnapshot = {
   nodes: OperatorFlowNode[];
@@ -95,11 +104,8 @@ type CanvasSnapshot = {
   selectedId: string | null;
 };
 
-type VersionRow = {
-  id: number;
-  version: number;
+type VersionRow = VersionOption & {
   definition: unknown;
-  archived?: boolean;
 };
 
 type SettingsTab = "general" | "schedule";
@@ -214,6 +220,9 @@ export function DesignView({
   const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
+  const [publishModalOpen, setPublishModalOpen] = useState(false);
+  const [publishSetActive, setPublishSetActive] = useState(true);
+  const [activatingId, setActivatingId] = useState<number | null>(null);
   const [savingDraft, setSavingDraft] = useState(false);
   const [debugging, setDebugging] = useState(false);
   const [drying, setDrying] = useState(false);
@@ -371,12 +380,12 @@ export function DesignView({
         setError(explain(versionBody, versionResponse.status));
         return false;
       }
-      const latest = latestLiveVersion(rows);
+      const active = activeVersionOption(rows);
       const draft = parseDraftDefinition(draftBody);
       setWorkdirRoot(parseWorkdirRoot(draftBody));
       setVersions(rows);
-      setVersion(latest ? latest.version : null);
-      const base = draft ?? latest?.definition ?? null;
+      setVersion(active ? active.version : null);
+      const base = draft ?? active?.definition ?? null;
       draftDefinitionRef.current = base;
       setDraftSignature(base ? signatureOf(base) : canvasSignature([], [], []));
       setVersionChoice(CANVAS_VERSION);
@@ -1096,13 +1105,14 @@ export function DesignView({
         message.error(explain(listedBody, listed.status));
         return;
       }
-      const latest = latestLiveVersion(rows);
+      const active = activeVersionOption(rows);
+      const fallback = defaultRunVersion(rows);
       setVersions(rows);
-      setVersion(latest ? latest.version : null);
+      setVersion(active ? active.version : null);
       const choice = versionChoiceRef.current;
       if (choice !== CANVAS_VERSION && liveVersionId(rows, choice) === null) {
-        setVersionChoice(latest ? latest.id : CANVAS_VERSION);
-        applyDefinition(latest?.definition);
+        setVersionChoice(fallback ? fallback.id : CANVAS_VERSION);
+        applyDefinition(fallback?.definition);
       }
       message.success(`Archived v${row.version}`);
     } catch (cause: unknown) {
@@ -1147,7 +1157,41 @@ export function DesignView({
     }
   }
 
-  async function publish(): Promise<boolean> {
+  function openPublishModal() {
+    if (archivedView || publishing) return;
+    if (blockOnCanvasValidation()) return;
+    setPublishSetActive(true);
+    setPublishModalOpen(true);
+  }
+
+  async function activateVersion(row: VersionRow) {
+    setActivatingId(row.id);
+    try {
+      const response = await apiFetch(`/dags/${dagId}/versions/${row.id}/activate`, {
+        method: "POST",
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      const listed = await apiFetch(`/dags/${dagId}/versions`);
+      const listedBody: unknown = await listed.json().catch(() => null);
+      const rows = parseVersionRows(listedBody);
+      if (listed.ok && rows) {
+        setVersions(rows);
+        const active = activeVersionOption(rows);
+        setVersion(active ? active.version : null);
+      }
+      message.success(`v${row.version} is now the active version`);
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setActivatingId(null);
+    }
+  }
+
+  async function publish(setActive = true): Promise<boolean> {
     if (archivedView) return false;
     if (blockOnCanvasValidation()) return false;
     setPublishing(true);
@@ -1156,7 +1200,7 @@ export function DesignView({
       const response = await lease.fetch(`/dags/${dagId}/versions`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ definition }),
+        body: JSON.stringify({ definition, set_active: setActive }),
       });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
@@ -1171,7 +1215,16 @@ export function DesignView({
         body && typeof body === "object" && "id" in body && typeof body.id === "number"
           ? body.id
           : null;
-      setPublishNotice(published === null ? null : { version: published, id: publishedId });
+      const publishedActive =
+        body !== null &&
+        typeof body === "object" &&
+        (body as { is_active?: unknown }).is_active === true;
+      setPublishNotice(
+        published === null
+          ? null
+          : { version: published, id: publishedId, isActive: publishedActive },
+      );
+      setPublishModalOpen(false);
       await load();
       return true;
     } catch (cause: unknown) {
@@ -1219,14 +1272,19 @@ export function DesignView({
   });
   const viewingRow = viewingVersionRow();
   const readOnly = versionChoice !== CANVAS_VERSION || !lease.editable;
-  const latestLive = latestLiveVersion(versions);
+  const activeLive = activeVersionOption(versions);
+  const nextPublishNumber = nextVersionNumber(versions);
+  const firstPublish = activeLive === null;
   const publishedNoticeRow =
     publishNotice && publishNotice !== null
       ? versions.find((row) => row.id === publishNotice.id) ??
-        (latestLive?.version === publishNotice.version ? latestLive : null)
+        (activeLive?.version === publishNotice.version ? activeLive : null)
       : null;
-  const archiveTarget =
-    chosenVersion && latestLive && chosenVersion.id !== latestLive.id ? chosenVersion : null;
+  const noticeIsActive =
+    publishNotice && publishNotice !== null
+      ? publishNotice.isActive || publishedNoticeRow?.is_active === true
+      : true;
+  const archiveTarget = canArchiveVersion(chosenVersion) ? chosenVersion : null;
   const canvasHint = !loading && workCount === 0 ? EMPTY_CANVAS_HINT : null;
 
   useEffect(() => {
@@ -1268,16 +1326,16 @@ export function DesignView({
       ? [
           {
             key: "run-published",
-            label: latestLive ? `Run Published v${latestLive.version}` : "Run Published (none yet)",
+            label: activeLive ? `Run Published v${activeLive.version}` : "Run Published (none yet)",
             description: archivedView
               ? "Archived versions cannot be run"
-              : !latestLive
+              : !activeLive
                 ? "Publish a version first"
                 : dirty
                   ? "Save or publish unsaved edits first"
                   : undefined,
-            disabled: !latestLive || dirty || archivedView,
-            onClick: () => void runPublished(latestLive),
+            disabled: !activeLive || dirty || archivedView,
+            onClick: () => void runPublished(activeLive),
           },
         ]
       : []),
@@ -1395,7 +1453,7 @@ export function DesignView({
                 { value: CANVAS_VERSION, label: "Draft (editable)" },
                 ...versions.map((row) => ({
                   value: row.id,
-                  label: versionMenuLabel(row),
+                  label: versionOptionLabel(row),
                   disabled: dirty,
                   description: dirty ? "Save or publish draft to switch versions" : undefined,
                 })),
@@ -1442,7 +1500,7 @@ export function DesignView({
               </Button>
             </Dropdown>
             {!archivedView && canPublish ? (
-              <Button type="primary" loading={publishing} onClick={() => void publish()}>
+              <Button type="primary" loading={publishing} onClick={openPublishModal}>
                 Publish version
               </Button>
             ) : null}
@@ -1467,6 +1525,17 @@ export function DesignView({
               <Button size="small" onClick={backToDraft}>
                 Back to Draft
               </Button>
+              {!viewingRow.archived && viewingRow.is_active !== true && canPublish ? (
+                <Button
+                  size="small"
+                  type="primary"
+                  loading={activatingId === viewingRow.id}
+                  disabled={activatingId !== null}
+                  onClick={() => void activateVersion(viewingRow)}
+                >
+                  Set as active version
+                </Button>
+              ) : null}
               <Button
                 size="small"
                 type="primary"
@@ -1490,7 +1559,11 @@ export function DesignView({
               ? "Version published"
               : `Published v${publishNotice.version}`
           }
-          description="The task now runs this snapshot. Save any further draft edits separately."
+          description={
+            noticeIsActive
+              ? "The task now runs this snapshot. Save any further draft edits separately."
+              : `Published v${publishNotice && publishNotice !== null ? publishNotice.version : ""} without changing the active version.`
+          }
           action={
             <Space>
               {canTriggerTask ? (
@@ -1837,7 +1910,7 @@ export function DesignView({
                     {scheduleDirty ? <Tag color="orange">Unsaved</Tag> : null}
                   </span>
                 ),
-                children: latestLive ? (
+                children: activeLive ? (
                   <ScheduleSettings
                     taskId={dagId}
                     published
@@ -1857,6 +1930,42 @@ export function DesignView({
           />
         </div>
       </Drawer>
+
+      <Modal
+        title={`Publish v${nextPublishNumber}`}
+        open={publishModalOpen}
+        onCancel={() => {
+          if (!publishing) setPublishModalOpen(false);
+        }}
+        okText={`Publish v${nextPublishNumber}`}
+        cancelText="Cancel"
+        confirmLoading={publishing}
+        cancelButtonProps={{ disabled: publishing }}
+        onOk={() => {
+          void publish(firstPublish ? true : publishSetActive);
+        }}
+      >
+        <div className="flex flex-col gap-3">
+          <p className="m-0 text-sm text-foreground">
+            {activeLive
+              ? `v${activeLive.version} is the current active version. Schedules and runners execute the active version.`
+              : "No active version yet. The first published version becomes active automatically."}
+          </p>
+          <Checkbox
+            checked={firstPublish ? true : publishSetActive}
+            disabled={firstPublish || publishing}
+            onChange={(event) => setPublishSetActive(event.target.checked)}
+          >
+            Set as active version (used by schedules and runners)
+          </Checkbox>
+          {!firstPublish ? (
+            <p className="m-0 text-xs text-fg-muted">
+              Uncheck to publish v{nextPublishNumber} without changing the active version v
+              {activeLive?.version}.
+            </p>
+          ) : null}
+        </div>
+      </Modal>
 
       <Modal
         title="Discard unsaved changes?"
@@ -1963,7 +2072,7 @@ function designDescription(
   if (version === null) {
     return "Draft only. Publish a version before a formal run or a schedule.";
   }
-  return `Draft is saved. Latest published is v${version}. Pick a version above to view it read-only.`;
+  return `Draft is saved. Active version is v${version}. Pick a version above to view it read-only.`;
 }
 
 function signatureOf(definition: unknown): string {
@@ -1993,19 +2102,12 @@ function parseVersionRows(body: unknown): VersionRow[] | null {
   const rows: VersionRow[] = [];
   for (const item of body) {
     if (!item || typeof item !== "object") continue;
-    const row = item as VersionRow;
-    if (typeof row.id !== "number" || typeof row.version !== "number") continue;
-    rows.push({ ...row, archived: row.archived === true });
+    const parsed = parseVersionOption(item);
+    if (!parsed) continue;
+    const definition = (item as { definition?: unknown }).definition;
+    rows.push({ ...parsed, definition });
   }
   return rows;
-}
-
-function latestLiveVersion(rows: VersionRow[]): VersionRow | null {
-  return rows.reduce<VersionRow | null>((best, row) => {
-    if (row.archived) return best;
-    if (!best || row.version > best.version) return row;
-    return best;
-  }, null);
 }
 
 function liveVersionId(rows: VersionRow[], choice: VersionChoice): number | null {
@@ -2013,10 +2115,6 @@ function liveVersionId(rows: VersionRow[], choice: VersionChoice): number | null
   const row = rows.find((item) => item.id === choice);
   if (!row || row.archived) return null;
   return row.id;
-}
-
-function versionMenuLabel(row: VersionRow): string {
-  return row.archived ? `v${row.version} · Archived` : `v${row.version}`;
 }
 
 function announceRun(

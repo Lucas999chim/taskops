@@ -522,3 +522,63 @@ def test_team_admin_cannot_manage_connections_or_evade_team_delete_guard(client)
     refused = client.delete(f"/teams/{team_id}")
     assert refused.status_code == 409, refused.text
     assert [row["name"] for row in refused.json()["detail"]["connections"]] == ["team-db"]
+
+
+def test_can_select_version_follows_task_edit_and_publish_permissions(client):
+    task = publish_task(client, "select-version-rbac")
+    created = client.post(
+        f"/dags/{task}/versions",
+        json={
+            "definition": {
+                "nodes": [
+                    {
+                        "id": "n",
+                        "display_name": "n",
+                        "operator": "bash",
+                        "config": {"command": "true"},
+                    }
+                ],
+                "edges": [],
+            },
+            "set_active": False,
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["is_active"] is False
+
+    expectations = {
+        "Viewer": False,
+        "Runner": False,
+        "Operator": False,
+        "Editor": True,
+    }
+    for role, expected in expectations.items():
+        username = f"select-{role.lower()}"
+        create_local_user(client, username)
+        grant_task_acl(client, task, username, role)
+        headers = login(client, username)
+        detail = client.get(f"/dags/{task}", headers=headers)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["can_select_version"] is expected, (role, detail.text)
+    assert client.get(f"/dags/{task}").json()["can_select_version"] is True
+
+    # A custom role with only task.trigger stays locked to the active version;
+    # adding task.edit or task.publish opens version selection.
+    role = client.post(
+        "/roles",
+        json={"name": "Trigger Only", "permissions": ["task.view", "task.trigger"]},
+    )
+    assert role.status_code == 201, role.text
+    create_local_user(client, "select-custom")
+    grant_task_acl(client, task, "select-custom", "Trigger Only")
+    headers = login(client, "select-custom")
+    assert client.get(f"/dags/{task}", headers=headers).json()["can_select_version"] is False
+    for permission in ("task.edit", "task.publish"):
+        patched = client.patch(
+            f"/roles/{role.json()['id']}",
+            json={"permissions": ["task.view", "task.trigger", permission]},
+        )
+        assert patched.status_code == 200, patched.text
+        assert (
+            client.get(f"/dags/{task}", headers=headers).json()["can_select_version"] is True
+        )

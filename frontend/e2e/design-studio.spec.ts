@@ -607,6 +607,10 @@ test("a visible toast stays clear of Publish, the canvas toolbar and the inspect
   }
 
   async function dismissToasts() {
+    // Wait for the Publish dialog to finish closing: while it is open or
+    // animating out, everything behind it is aria-hidden, so role lookups see
+    // zero toasts and would skip dismissing the previous "Draft saved" toast.
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     const dismiss = page.getByRole("status").getByRole("button", { name: "Dismiss" });
     while ((await dismiss.count()) > 0) await dismiss.first().click();
     await expect(page.getByRole("status")).toHaveCount(0);
@@ -636,6 +640,7 @@ test("a visible toast stays clear of Publish, the canvas toolbar and the inspect
     // covering toast would intercept these clicks instead of completing them.
     await fitViewButton.click();
     await publishButton.click();
+    await page.getByRole("dialog").getByRole("button", { name: /^Publish v\d+$/ }).click();
     await expect(page.getByText(`Published v${index + 1}`, { exact: true })).toBeVisible();
     const versions = (await (
       await page.request.get(`/api/dags/${dagId}/versions`)
@@ -874,6 +879,7 @@ test("publishing directly with an older draft keeps the latest canvas and syncs 
   await expect(page.getByText("Unsaved").first()).toBeVisible();
 
   await page.getByRole("button", { name: "Publish version" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /^Publish v\d+$/ }).click();
   await expect(page.getByText("Published v1", { exact: true })).toBeVisible({ timeout: 20_000 });
   await expect(page.locator(".react-flow__node").filter({ hasText: "Bash latest" })).toHaveCount(1);
   await expect(page.locator(".design-page-header").getByText("Unsaved")).toHaveCount(0);

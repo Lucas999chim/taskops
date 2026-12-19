@@ -106,3 +106,10 @@ def test_connection_list_routes_require_a_session(client) -> None:
     ):
         response = client.get(path)
         assert response.status_code == 401, (path, response.status_code, response.text)
+
+
+def test_activate_version_route_requires_a_session(client) -> None:
+    client.headers.pop("Authorization", None)
+    activate = client.post("/dags/1/versions/1/activate")
+    assert activate.status_code == 401, activate.text
+    assert activate.json()["detail"] == "not authenticated"

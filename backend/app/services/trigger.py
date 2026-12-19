@@ -24,8 +24,8 @@ from app.errors import (
     BranchGraphError,
     ConcurrencyConflict,
     DagNotFound,
+    DagVersionActive,
     DagVersionArchived,
-    DagVersionIsLatest,
     DagVersionMissing,
     DagVersionNotFound,
     DagVersionNotPublished,
@@ -40,8 +40,13 @@ from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
-from app.services.access import AccessDenied
-from app.services.audit_log import TRIGGER, TRIGGER_REJECTED, append_audit
+from app.services.access import AccessDenied, can_select_run_version
+from app.services.audit_log import (
+    TRIGGER,
+    TRIGGER_REJECTED,
+    VERSION_ACTIVATED,
+    append_audit,
+)
 from app.services.connection_scope import connection_access_error
 from app.services.connection_gate import connection_waits
 from app.services.debug_retention import prune_debug_attempts
@@ -380,9 +385,11 @@ def archive_version(session: Session, dag_id: int, dag_version_id: int) -> DagVe
     """Mark one published version archived. The row and its runs stay.
 
     Already archived is a no-op. Unpublished debug snapshots are refused.
-    The latest published version is refused; there is no unarchive.
+    The currently active version is refused; switch active first. Older and
+    newer non-active versions can be archived. There is no unarchive.
     """
-    if session.get(Dag, dag_id) is None:
+    dag = session.get(Dag, dag_id)
+    if dag is None:
         raise DagNotFound(dag_id)
     version = session.get(DagVersion, dag_version_id)
     if version is None or version.dag_id != dag_id:
@@ -391,17 +398,71 @@ def archive_version(session: Session, dag_id: int, dag_version_id: int) -> DagVe
         raise DagVersionNotPublished(dag_version_id)
     if version.archived:
         return version
-    latest_number = session.scalar(
-        select(func.max(DagVersion.version)).where(
-            DagVersion.dag_id == dag_id,
-            DagVersion.published.is_(True),
-            DagVersion.archived.is_(False),
-        )
-    )
-    if latest_number is not None and version.version == latest_number:
-        raise DagVersionIsLatest(dag_version_id)
+    active = resolve_active_version(session, dag)
+    if active is not None and active.id == version.id:
+        raise DagVersionActive(dag_version_id)
     version.archived = True
     session.flush()
+    return version
+
+
+def resolve_active_version(session: Session, dag: Dag) -> DagVersion | None:
+    """Return the active published non-empty version, or the legacy fallback.
+
+    A legacy database has ``active_version_id IS NULL``; it falls back to the
+    newest published non-archived non-empty version so upgrades do not change
+    what runs. An explicit pointer that is stale, archived, empty, or belongs
+    to another task falls back the same way.
+    """
+    if dag.active_version_id is not None:
+        active = session.get(DagVersion, dag.active_version_id)
+        if (
+            active is not None
+            and active.dag_id == dag.id
+            and active.published
+            and not active.archived
+            and not is_empty_graph(active.definition)
+        ):
+            return active
+    return _latest_selectable(session, dag.id, published_only=True)
+
+
+def activate_version(
+    session: Session,
+    dag_id: int,
+    version_id: int,
+    *,
+    actor_name: str,
+) -> DagVersion:
+    """Promote one published, non-archived, non-empty version to active."""
+    dag = session.get(Dag, dag_id)
+    if dag is None:
+        raise DagNotFound(dag_id)
+    version = session.get(DagVersion, version_id)
+    if version is None or version.dag_id != dag_id:
+        raise DagVersionNotFound(version_id)
+    if version.archived:
+        raise DagVersionArchived(version_id)
+    if not version.published:
+        raise DagVersionNotPublished(version_id)
+    if is_empty_graph(version.definition):
+        raise EmptyGraph()
+    previous_active_id = dag.active_version_id
+    dag.active_version_id = version.id
+    session.flush()
+    append_audit(
+        session,
+        actor=actor_name,
+        action=VERSION_ACTIVATED,
+        resource_type="dag",
+        resource_id=str(dag.id),
+        detail={
+            "dag_id": dag.id,
+            "dag_version_id": version.id,
+            "version": version.version,
+            "previous_active_version_id": previous_active_id,
+        },
+    )
     return version
 
 
@@ -454,6 +515,16 @@ def _trigger_locked(
     if dag is None:
         raise DagNotFound(dag_id)
     version = resolve_run_version(session, dag.id, dag_version_id, published_only=True)
+    if (
+        dag_version_id is not None
+        and actor is not None
+        and not can_select_run_version(session, actor, dag.id)
+    ):
+        active = resolve_active_version(session, dag)
+        if active is None or version.id != active.id:
+            raise AccessDenied(
+                403, "Only admins and editors can run a non-active version."
+            )
     _require_external_targets(session, actor, version.definition)
     _require_connection_scope(session, actor, version.definition)
     _require_control_timeouts(version.definition)
@@ -528,7 +599,11 @@ def resolve_run_version(
         if published_only and not version.published:
             raise DagVersionNotPublished(dag_version_id)
         return version
-    version = _latest_selectable(session, dag_id, published_only=published_only)
+    if published_only:
+        dag = session.get(Dag, dag_id)
+        version = resolve_active_version(session, dag) if dag is not None else None
+    else:
+        version = _latest_selectable(session, dag_id, published_only=False)
     if version is None:
         raise DagVersionMissing(dag_id)
     return version

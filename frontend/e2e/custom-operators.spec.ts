@@ -118,6 +118,7 @@ test("custom plugin appears in the catalog, renders a schema form, runs, and fil
   await expect(page.getByText("Draft saved", { exact: false })).toBeVisible({ timeout: 15_000 });
 
   await page.getByRole("button", { name: "Publish version" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /^Publish v\d+$/ }).click();
   await expect(page.getByText(/Published v\d+/)).toBeVisible({ timeout: 15_000 });
 
   const triggered = await page.request.post(`/api/dags/${dagId}/trigger`, { data: {} });
