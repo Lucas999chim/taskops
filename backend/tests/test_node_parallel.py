@@ -113,10 +113,19 @@ def _running_executable_count(run_ids: list[int] | None = None) -> int:
         return int(session.scalar(query) or 0)
 
 
-def _sampler(run_ids: list[int], stop: threading.Event, seen: list[int]) -> None:
-    while not stop.is_set():
+def _observe_running(
+    run_ids: list[int], threads: list[threading.Thread], *, timeout: float = 60.0
+) -> list[int]:
+    """Sample running executable attempts from this thread while work runs."""
+    deadline = time.monotonic() + timeout
+    seen: list[int] = []
+    while time.monotonic() < deadline and any(
+        thread.is_alive() for thread in threads
+    ):
         seen.append(_running_executable_count(run_ids))
-        time.sleep(0.02)
+        time.sleep(0.01)
+    seen.append(_running_executable_count(run_ids))
+    return seen
 
 
 def _run_in_thread(target, *args) -> tuple[threading.Thread, list[BaseException]]:
@@ -166,20 +175,16 @@ def test_per_run_cap_allows_parallel_nodes_and_never_exceeds_it(client, node_env
         ),
     )
     run_id = _trigger(client, dag_id)
-    seen: list[int] = []
-    stop = threading.Event()
-    sampler = threading.Thread(target=_sampler, args=([run_id], stop, seen), daemon=True)
-    sampler.start()
     thread, errors = _run_in_thread(poll_once)
+    seen = _observe_running([run_id], [thread])
     thread.join(timeout=60)
-    stop.set()
-    sampler.join(timeout=2)
+    assert not thread.is_alive(), "poll_once did not converge"
     assert not errors, errors[0]
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success", body
     assert seen, "sampler did not observe the run"
     assert max(seen) <= 2, f"per-run cap exceeded: {max(seen)}"
     assert max(seen) >= 2, f"nodes never overlapped: {max(seen)}"
-    body = client.get(f"/runs/{run_id}").json()
-    assert body["status"] == "success", body
     for node_id in ("a", "b", "c", "d"):
         assert _attempt_status(client, run_id, node_id) == "success"
 
@@ -199,30 +204,55 @@ def test_global_cap_spans_runs_and_counter_never_leaks(client, node_env):
     run_a = _trigger(client, first)
     run_b = _trigger(client, second)
     init_db()
-    seen: list[int] = []
-    stop = threading.Event()
-    sampler = threading.Thread(
-        target=_sampler, args=([run_a, run_b], stop, seen), daemon=True
-    )
-    sampler.start()
     thread_a, errors_a = _run_in_thread(node_tick, "worker-a")
     thread_b, errors_b = _run_in_thread(node_tick, "worker-b")
+    seen = _observe_running([run_a, run_b], [thread_a, thread_b])
     thread_a.join(timeout=60)
     thread_b.join(timeout=60)
-    stop.set()
-    sampler.join(timeout=2)
+    assert not thread_a.is_alive(), "worker-a did not converge"
+    assert not thread_b.is_alive(), "worker-b did not converge"
     assert not errors_a, errors_a[0]
     assert not errors_b, errors_b[0]
+    assert client.get(f"/runs/{run_a}").json()["status"] == "success"
+    assert client.get(f"/runs/{run_b}").json()["status"] == "success"
     assert seen
     assert max(seen) <= 2, f"global cap exceeded: {max(seen)}"
     assert max(seen) >= 2, f"runs never overlapped: {max(seen)}"
-    assert client.get(f"/runs/{run_a}").json()["status"] == "success"
-    assert client.get(f"/runs/{run_b}").json()["status"] == "success"
     assert reconcile_runtime_counter() == 0
     with get_session_factory()() as session:
         counter = session.get(RuntimeCounter, RUNTIME_COUNTER_ID)
         assert counter is not None
         assert counter.running_nodes == 0
+
+
+def test_tick_does_not_abandon_a_run_activated_on_the_final_fill(
+    client, node_env, monkeypatch
+):
+    node_env(
+        NODE_MAX_PARALLEL_PER_RUN="1",
+        WORKER_NODE_SLOTS="1",
+        NODE_MAX_PARALLEL_GLOBAL="2",
+    )
+    dag_id = _version(
+        client, "phase4-late-activation", _fan_out("late", {"only": "true"})
+    )
+    run_id = _trigger(client, dag_id)
+    original = node_executor.activate_queued_node_run
+    calls = 0
+
+    def skip_once(worker_id=None):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return None
+        return original(worker_id)
+
+    monkeypatch.setattr(node_executor, "activate_queued_node_run", skip_once)
+    node_tick("worker-late")
+    assert calls >= 2
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success", body
+    assert _attempt_status(client, run_id, "only") == "success"
 
 
 def test_a_node_failure_leaves_an_independent_branch_running(client, node_env, tmp_path):
