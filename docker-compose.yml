@@ -60,6 +60,8 @@ services:
       API_PORT: "8765"
       ENVIRONMENT: ${ENVIRONMENT:-development}
       SECRET_KEY: ${SECRET_KEY:-dev-secret}
+      # Optional dedicated bearer token for GET /metrics; empty disables it.
+      METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:-}
       SESSION_ABSOLUTE_TTL_HOURS: ${SESSION_ABSOLUTE_TTL_HOURS:-12}
       SESSION_IDLE_TIMEOUT_MINUTES: ${SESSION_IDLE_TIMEOUT_MINUTES:-60}
       SESSION_PURGE_GRACE_DAYS: ${SESSION_PURGE_GRACE_DAYS:-7}

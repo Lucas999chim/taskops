@@ -64,6 +64,7 @@ INTERNAL_PREFIXES: tuple[str, ...] = (
     "/role-mappings",
     "/login-whitelist",
     "/scheduler",
+    "/metrics",
     "/data-sources",
     "/hosts",
     "/http-connections",

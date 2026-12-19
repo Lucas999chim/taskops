@@ -136,6 +136,45 @@ curl -s http://127.0.0.1:8765/health
 
 `DATABASE_URL` 必須是 PostgreSQL URL。複製 `.env.example` 為可選項；預設值與該檔案一致。
 
+## 營運監控指標
+
+`GET /metrics` 以 Prometheus 文字曝光格式 0.0.4（`text/plain; version=0.0.4; charset=utf-8`）提供營運監控指標，永遠需要認證：
+
+- 當 `METRICS_AUTH_TOKEN` 非空時，帶有相同值的 `Authorization: Bearer <token>` 會以常數時間比較通過認證。
+- 否則會把 bearer token 當成一般 session 或 service account token 驗證。Global Admin session 或已授權的 service account 會取得 `200`；缺少或無效 token 會取得 `401`，而已登入的一般非 admin 使用者會取得 `403`。
+
+指標包括：`taskops_db_up`、`taskops_workers_online`（在 `WORKER_STALE_TIMEOUT_SECONDS` 內有新鮮 `worker_heartbeats` 的 worker 數量）、`taskops_runs_active{status="queued|running"}`、`taskops_runs_total{status="success|failed|cancelled"}` 及 `taskops_attempts_rescheduled`。run 指標只計算正式 run，排除 debug、try 與 dry run；`taskops_attempts_rescheduled` 亦會排除唯讀的歷史 attempt。`/metrics` 不在公開 `/api-docs` 的預設白名單中。
+
+Prometheus 抓取設定範例（正式環境建議改用 `credentials_file`，避免把 token 存在 `prometheus.yml`）：
+
+```yaml
+scrape_configs:
+  - job_name: taskops
+    metrics_path: /metrics
+    scheme: https
+    authorization:
+      type: Bearer
+      credentials: "<METRICS_AUTH_TOKEN>"
+    static_configs:
+      - targets: ["orchestrator.example.com"]
+```
+
+`docs/nginx.example.conf` 只會把來自允許內部 IP 的 `/metrics` 請求轉發到 API，其餘用戶端一律拒絕；bearer token 仍然必須提供：
+
+```nginx
+location = /metrics {
+    allow 127.0.0.1;
+    allow ::1;
+    allow 10.0.0.0/8;
+    deny all;
+    proxy_pass http://task_orchestrator_api/metrics;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+}
+```
+
+請把 `10.0.0.0/8` 換成實際的 Prometheus 抓取子網。完整監控設定請見 [docs/deployment.md](docs/deployment.md)。compose 不會內建 Prometheus 或 Grafana。
+
 ## Worker
 
 在另一個 shell，於 `backend/` 使用同一個 virtualenv：
@@ -427,6 +466,6 @@ Run 頁面透過 `GET /runs/{id}/xcom` 讀取這些 row，不會解析 log 檔�
 
 ## Nginx
 
-`docs/nginx.example.conf` 展示一個位於 43123 port（Next.js 應用與其 BFF）及 8765 port（API）前面的反向代理。瀏覽器面向的 `/api/*` 會導向 Next.js 前端，包括 `/api/auth/login` 與 `/api/auth/logout`；只有 `/health` 及 BFF 的伺服器端呼叫會到 API。API upstream 應留在內部網路，不應以 `/api/*` 直接對外。
+`docs/nginx.example.conf` 展示一個位於 43123 port（Next.js 應用與其 BFF）及 8765 port（API）前面的反向代理。瀏覽器面向的 `/api/*` 會導向 Next.js 前端，包括 `/api/auth/login` 與 `/api/auth/logout`；只有 `/health`、來自允許內部 IP 的 `/metrics` 抓取及 BFF 的伺服器端呼叫會到 API。API upstream 應留在內部網路，不應以 `/api/*` 直接對外。
 
 `POST /api/auth/login` 設有兩層限流。範例代理對它套用 `limit_req`（每分鐘 10 次，突發 5 次）作為縱深防禦。API 本身把失敗次數寫入 `login_failures` 表，因此所有 worker 共用同一份計數：同一 username 或同一 client IP 在 `LOGIN_FAILURE_WINDOW_MINUTES` 窗口（預設 15 分鐘）內失敗 `LOGIN_FAILURE_LIMIT` 次（預設 5 次）後，下一次嘗試會回傳 429 與 `Retry-After`；成功登入會清除該 username 的計數。兩個值都必須是大於或等於 1 的整數，否則 API 會拒絕啟動。更改窗口長度會即時套用到現有計數 row，不需要 migration。代理以 `$remote_addr` 設定 `X-Real-IP`，BFF 再把該值轉發給 API，因此每個瀏覽器有獨立的 IP bucket。若沒有代理設定的值，BFF 會退回 peer address；但不要直接暴露 `next start`，因為它無法分辨偽造的 `X-Real-IP` 與代理設定的值。

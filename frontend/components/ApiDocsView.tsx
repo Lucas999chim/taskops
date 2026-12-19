@@ -66,7 +66,8 @@ export function ApiDocsView() {
   }, []);
 
   async function selectScope(next: DocsScope) {
-    if (next === scope || switching) return;
+    // Wait for bootstrap to finish so it cannot overwrite the chosen scope.
+    if (status !== "ready" || next === scope || switching) return;
     setSwitching(true);
     setError(null);
     try {
@@ -122,14 +123,14 @@ export function ApiDocsView() {
             >
               <ScopeButton
                 active={scope === "full"}
-                disabled={switching}
+                disabled={status !== "ready" || switching}
                 onClick={() => void selectScope("full")}
               >
                 Full API
               </ScopeButton>
               <ScopeButton
                 active={scope === "integration"}
-                disabled={switching}
+                disabled={status !== "ready" || switching}
                 onClick={() => void selectScope("integration")}
               >
                 Integration API

@@ -12,6 +12,7 @@ from sqlalchemy import text
 
 from app.api.auth_routes import router as auth_router
 from app.api.integration_docs import mount_integration_docs
+from app.api.metrics_routes import router as metrics_router
 from app.api.routes import router
 from app.config import (
     get_settings,
@@ -92,6 +93,7 @@ def create_app() -> FastAPI:
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
     app.include_router(auth_router)
+    app.include_router(metrics_router)
     app.include_router(router)
     mount_integration_docs(app)
     return app
