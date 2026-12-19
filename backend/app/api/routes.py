@@ -20,10 +20,12 @@ from app.api.identity_routes import router as identity_router
 from app.api.operator_routes import router as operator_router
 from app.api.run_routes import router as run_router
 from app.api.service_account_routes import router as service_account_router
+from app.api.task_transfer_routes import router as task_transfer_router
 from app.api.user_admin_routes import router as user_admin_router
 
 router = APIRouter(dependencies=[Depends(require_session)])
 router.include_router(service_account_router)
+router.include_router(task_transfer_router)
 router.include_router(dag_router)
 router.include_router(dag_execution_router)
 router.include_router(connection_router)

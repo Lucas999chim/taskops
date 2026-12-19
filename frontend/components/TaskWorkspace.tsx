@@ -4,6 +4,8 @@ import {
   CalendarClock,
   ChevronDown,
   ChevronRight,
+  Copy,
+  Download,
   Folder,
   FolderPlus,
   KeyRound,
@@ -17,6 +19,7 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  Upload,
 } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -33,8 +36,10 @@ import {
   type ReactNode,
 } from "react";
 
+import { CloneTaskDialog } from "@/components/CloneTaskDialog";
 import { DesignView } from "@/components/DesignView";
 import { EmptyHint } from "@/components/EmptyHint";
+import { ImportTaskDialog } from "@/components/ImportTaskDialog";
 import { useLeaveGuard } from "@/components/LeaveGuard";
 import { ListPager } from "@/components/ListPager";
 import { PageHeader } from "@/components/PageHeader";
@@ -76,6 +81,7 @@ import {
   isSessionEnding,
   type TaskPermission,
 } from "@/lib/session";
+import { downloadTaskExport } from "@/lib/taskTransfer";
 import {
   buildExplorerTree,
   oneTaskWithFolder,
@@ -276,6 +282,9 @@ export function TaskWorkspace() {
   const [createConcurrency, setCreateConcurrency] = useState(1);
   const [createFolderId, setCreateFolderId] = useState<string>("");
   const [creating, setCreating] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importFolderId, setImportFolderId] = useState<number | null>(null);
+  const [cloneOpen, setCloneOpen] = useState(false);
   const [draggingTaskId, setDraggingTaskId] = useState<number | null>(null);
   const [dragOverGroup, setDragOverGroup] = useState<string | null>(null);
 
@@ -746,6 +755,20 @@ export function TaskWorkspace() {
     }
   }
 
+  function openImport(folderId: number | null) {
+    setImportFolderId(folderId);
+    setImportOpen(true);
+  }
+
+  async function exportCurrentTask() {
+    if (!detail) return;
+    try {
+      await downloadTaskExport(detail.id, detail.name);
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Export failed");
+    }
+  }
+
   function startCreate(folder?: number | null) {
     setCreateName("");
     setCreateDescription("");
@@ -1181,6 +1204,7 @@ export function TaskWorkspace() {
               canCreateTask={canCreateTask}
               canCreateFolder={admin}
               onCreate={() => startCreate()}
+              onImport={() => openImport(null)}
               onCreateFolder={openCreateFolder}
             />
           ) : (
@@ -1193,6 +1217,7 @@ export function TaskWorkspace() {
                 folders.find((folder) => folder.id === selectedFolderId)?.can_create_task === true
               }
               onCreate={() => startCreate(selectedFolderId)}
+              onImport={() => openImport(selectedFolderId)}
             />
           )
         ) : detailLoading && detail === null ? (
@@ -1256,6 +1281,30 @@ export function TaskWorkspace() {
                     <RefreshCw className={cn("size-3.5", detailLoading && "animate-spin")} aria-hidden="true" />
                     Refresh
                   </Button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        size="icon"
+                        variant="outline"
+                        className="size-8"
+                        aria-label="Task actions"
+                      >
+                        <MoreHorizontal className="size-4" aria-hidden="true" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={() => void exportCurrentTask()}>
+                        <Download className="size-4" aria-hidden="true" />
+                        Export JSON
+                      </DropdownMenuItem>
+                      {canCreateTask ? (
+                        <DropdownMenuItem onSelect={() => setCloneOpen(true)}>
+                          <Copy className="size-4" aria-hidden="true" />
+                          Clone
+                        </DropdownMenuItem>
+                      ) : null}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </div>
               }
               className="mb-4"
@@ -1474,6 +1523,41 @@ export function TaskWorkspace() {
         </DialogContent>
       </Dialog>
 
+      {importOpen ? (
+        <ImportTaskDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setImportOpen(false);
+          }}
+          folders={folders}
+          admin={admin}
+          defaultFolderId={importFolderId}
+          onImported={(taskId) => {
+            setImportOpen(false);
+            void load();
+            requestNavigate(`/tasks/${taskId}?tab=design`);
+          }}
+        />
+      ) : null}
+
+      {cloneOpen && detail ? (
+        <CloneTaskDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setCloneOpen(false);
+          }}
+          task={detail}
+          source={detail.published ? "active" : "draft"}
+          folders={folders}
+          admin={admin}
+          onCloned={(taskId) => {
+            setCloneOpen(false);
+            void load();
+            requestNavigate(`/tasks/${taskId}?tab=design`);
+          }}
+        />
+      ) : null}
+
       <Dialog open={createOpen} onOpenChange={(open) => (!creating ? setCreateOpen(open) : null)}>
         <DialogContent>
           <DialogHeader>
@@ -1611,6 +1695,7 @@ function OverviewPane({
   canCreateTask,
   canCreateFolder,
   onCreate,
+  onImport,
   onCreateFolder,
 }: {
   tasks: TaskRow[];
@@ -1619,6 +1704,7 @@ function OverviewPane({
   canCreateTask: boolean;
   canCreateFolder: boolean;
   onCreate: () => void;
+  onImport: () => void;
   onCreateFolder: () => void;
 }) {
   const scheduled = tasks.filter((task) => task.published && task.schedule_enabled).length;
@@ -1631,6 +1717,12 @@ function OverviewPane({
         extra={
           canCreateTask || canCreateFolder ? (
             <div className="flex flex-wrap items-center gap-2">
+              {canCreateTask ? (
+                <Button variant="outline" onClick={onImport}>
+                  <Upload className="size-4" aria-hidden="true" />
+                  Import JSON
+                </Button>
+              ) : null}
               {canCreateFolder ? (
                 <Button variant="outline" onClick={onCreateFolder}>
                   <Folder className="size-4" aria-hidden="true" />
@@ -1682,11 +1774,13 @@ function FolderPane({
   tasks,
   canCreateTask,
   onCreate,
+  onImport,
 }: {
   folder: FolderRow | null;
   tasks: TaskRow[];
   canCreateTask: boolean;
   onCreate: () => void;
+  onImport: () => void;
 }) {
   const [page, setPage] = useState(1);
   const safePage = clampPage(page, tasks.length, FOLDER_PAGE_SIZE);
@@ -1698,10 +1792,16 @@ function FolderPane({
         description="Tasks in this folder. Open one to run it."
         extra={
           canCreateTask ? (
-            <Button onClick={onCreate}>
-              <Plus className="size-4" aria-hidden="true" />
-              New task
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="outline" onClick={onImport}>
+                <Upload className="size-4" aria-hidden="true" />
+                Import JSON
+              </Button>
+              <Button onClick={onCreate}>
+                <Plus className="size-4" aria-hidden="true" />
+                New task
+              </Button>
+            </div>
           ) : null
         }
       />

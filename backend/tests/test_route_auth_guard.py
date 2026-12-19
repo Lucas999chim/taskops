@@ -133,3 +133,21 @@ def test_metrics_route_forbids_non_admin_user(client) -> None:
     response = client.get("/metrics", headers=headers)
     assert response.status_code == 403, response.text
     assert response.json()["detail"] == "forbidden"
+
+
+def test_task_transfer_routes_require_a_session(client) -> None:
+    client.headers.pop("Authorization", None)
+    registered = _registered_operations()
+    assert ("GET", "/dags/{dag_id}/export") in registered
+    assert ("POST", "/dags/import") in registered
+    assert ("POST", "/dags/{dag_id}/clone") in registered
+
+    export = client.get("/dags/1/export")
+    assert export.status_code == 401, export.text
+    assert export.json()["detail"] == "not authenticated"
+    imported = client.post("/dags/import", json={"dry_run": True})
+    assert imported.status_code == 401, imported.text
+    assert imported.json()["detail"] == "not authenticated"
+    cloned = client.post("/dags/1/clone", json={"name": "Clone", "folder_id": None})
+    assert cloned.status_code == 401, cloned.text
+    assert cloned.json()["detail"] == "not authenticated"

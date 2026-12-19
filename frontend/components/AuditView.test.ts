@@ -41,6 +41,8 @@ const BACKEND_ACTIONS = [
   "api_docs_visibility_reset",
   "connection_created",
   "connection_updated",
+  "task_imported",
+  "task_cloned",
 ];
 
 describe("audit action labels", () => {
@@ -52,6 +54,13 @@ describe("audit action labels", () => {
   it("labels password_changed as Password changed", () => {
     expect(ACTION_LABEL.password_changed).toBe("Password changed");
     expect(actionLabel("password_changed")).toBe("Password changed");
+  });
+
+  it("labels task transfer actions for the audit table", () => {
+    expect(ACTION_LABEL.task_imported).toBe("Task imported");
+    expect(ACTION_LABEL.task_cloned).toBe("Task cloned");
+    expect(actionLabel("task_imported")).toBe("Task imported");
+    expect(actionLabel("task_cloned")).toBe("Task cloned");
   });
 
   it("has a readable label for every backend audit action", () => {

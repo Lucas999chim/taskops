@@ -528,3 +528,61 @@ def direct_downstream(definition: object, node_id: str) -> tuple[str, ...]:
         if isinstance(target, str) and target not in targets:
             targets.append(target)
     return tuple(targets)
+
+
+def validate_definition(definition: object) -> str | None:
+    """Return the first schema problem of an imported/published graph.
+
+    This is the single graph-schema gate for Task JSON import: it requires a
+    well-formed nodes/edges document and then applies the same publish checks
+    (display names, input schema, branch edges, control timeouts, limits,
+    trigger rules, duplicate ids, and cycles). ``None`` means valid.
+    """
+    if not isinstance(definition, dict):
+        return "definition must be a JSON object"
+    nodes = definition.get("nodes")
+    edges = definition.get("edges")
+    if not isinstance(nodes, list):
+        return "definition nodes must be a list"
+    if not isinstance(edges, list):
+        return "definition edges must be a list"
+    for node in nodes:
+        if not isinstance(node, dict):
+            return "every node must be an object"
+        node_id = node.get("id")
+        if not isinstance(node_id, str) or node_id.strip() == "":
+            return "every node requires a non-empty string id"
+        operator = node.get("operator")
+        if not isinstance(operator, str) or operator.strip() == "":
+            return f"{node_id}: operator is required"
+        config = node.get("config")
+        if config is not None and not isinstance(config, dict):
+            return f"{node_id}: config must be an object"
+    for edge in edges:
+        if not isinstance(edge, dict):
+            return "every edge must be an object"
+        source = edge.get("source")
+        target = edge.get("target")
+        if not isinstance(source, str) or source == "" or not isinstance(target, str) or target == "":
+            return "every edge requires string source and target"
+    if is_empty_graph(definition):
+        return "definition has no nodes"
+    name_problem = display_name_error(definition)
+    if name_problem:
+        return name_problem
+    # Imported lazily so this module stays free of import cycles.
+    from app.services.run_inputs import input_schema_error
+    from app.services.trigger_rules import trigger_rule_error
+
+    for check in (
+        branch_edge_error,
+        control_timeout_error,
+        limits_error,
+        trigger_rule_error,
+        duplicate_node_id_error,
+        cycle_error,
+    ):
+        problem = check(definition)
+        if problem:
+            return problem
+    return input_schema_error(definition)

@@ -547,6 +547,8 @@ export const ACTION_LABEL: Record<string, string> = {
   api_docs_visibility_reset: "API docs visibility reset",
   connection_created: "Connection created",
   connection_updated: "Connection updated",
+  task_imported: "Task imported",
+  task_cloned: "Task cloned",
 };
 
 export function actionLabel(action: string): string {

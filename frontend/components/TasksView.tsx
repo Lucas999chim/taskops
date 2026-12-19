@@ -2,6 +2,8 @@
 
 import {
   CalendarClock,
+  Copy,
+  Download,
   Folder,
   History,
   KeyRound,
@@ -14,6 +16,7 @@ import {
   Search,
   Settings,
   Trash2,
+  Upload,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -21,6 +24,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { App, Select } from "@/components/ui/kit";
 
 import { EmptyHint } from "@/components/EmptyHint";
+import { CloneTaskDialog } from "@/components/CloneTaskDialog";
+import { ImportTaskDialog } from "@/components/ImportTaskDialog";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusTag } from "@/components/StatusTag";
 import { useSession } from "@/components/SessionGate";
@@ -65,6 +70,7 @@ import { apiFetch } from "@/lib/api";
 import { formatInMacau, formatInZone, formatRelativeTime } from "@/lib/runDisplay";
 import { taskMoveFolderTargets } from "@/lib/editorAccess";
 import { hasTaskPermission, isGlobalAdmin, type TaskPermission } from "@/lib/session";
+import { downloadTaskExport } from "@/lib/taskTransfer";
 import { cn } from "@/lib/utils";
 
 type RunSummary = {
@@ -137,6 +143,8 @@ export function TasksView() {
   const [createConcurrency, setCreateConcurrency] = useState(1);
   const [createFolderId, setCreateFolderId] = useState<string>("");
   const [creating, setCreating] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [cloneTask, setCloneTask] = useState<TaskRow | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   const load = useCallback(async () => {
@@ -275,6 +283,18 @@ export function TasksView() {
     await load();
   }
 
+  async function exportTask(row: TaskRow) {
+    try {
+      await downloadTaskExport(row.id, row.name);
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Export failed");
+    }
+  }
+
+  function navigateToNewTask(taskId: number) {
+    router.push(`/tasks/${taskId}?tab=design`);
+  }
+
   const needle = keyword.trim().toLowerCase();
   const rows = useMemo(
     () =>
@@ -318,20 +338,26 @@ export function TasksView() {
         description="Open a task for its run history and settings. Run queues a published version."
         extra={
           canCreateTask ? (
-            <Button
-              onClick={() => {
-                setCreateName("");
-                setCreateDescription("");
-                setCreateConcurrency(1);
-                setCreateFolderId(
-                  admin ? "" : String(canCreateFolderIds[0] ?? ""),
-                );
-                setCreateOpen(true);
-              }}
-            >
-              <Plus className="size-4" aria-hidden="true" />
-              New task
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="outline" onClick={() => setImportOpen(true)}>
+                <Upload className="size-4" aria-hidden="true" />
+                Import JSON
+              </Button>
+              <Button
+                onClick={() => {
+                  setCreateName("");
+                  setCreateDescription("");
+                  setCreateConcurrency(1);
+                  setCreateFolderId(
+                    admin ? "" : String(canCreateFolderIds[0] ?? ""),
+                  );
+                  setCreateOpen(true);
+                }}
+              >
+                <Plus className="size-4" aria-hidden="true" />
+                New task
+              </Button>
+            </div>
           ) : null
         }
       />
@@ -608,6 +634,16 @@ export function TasksView() {
                               <Settings className="size-4" aria-hidden="true" />
                               Settings
                             </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => void exportTask(row)}>
+                              <Download className="size-4" aria-hidden="true" />
+                              Export JSON
+                            </DropdownMenuItem>
+                            {canCreateTask ? (
+                              <DropdownMenuItem onSelect={() => setCloneTask(row)}>
+                                <Copy className="size-4" aria-hidden="true" />
+                                Clone
+                              </DropdownMenuItem>
+                            ) : null}
                             {hasTaskPermission(row.permissions, "task.manage_access") ? (
                               <DropdownMenuItem onSelect={() => setAccessTask(row)}>
                                 <KeyRound className="size-4" aria-hidden="true" />
@@ -716,6 +752,38 @@ export function TasksView() {
       </div>
 
       {triggerModal}
+
+      {importOpen ? (
+        <ImportTaskDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setImportOpen(false);
+          }}
+          folders={folders}
+          admin={admin}
+          onImported={(taskId) => {
+            setImportOpen(false);
+            navigateToNewTask(taskId);
+          }}
+        />
+      ) : null}
+
+      {cloneTask ? (
+        <CloneTaskDialog
+          open
+          task={cloneTask}
+          source={cloneTask.published ? "active" : "draft"}
+          folders={folders}
+          admin={admin}
+          onOpenChange={(open) => {
+            if (!open) setCloneTask(null);
+          }}
+          onCloned={(taskId) => {
+            setCloneTask(null);
+            navigateToNewTask(taskId);
+          }}
+        />
+      ) : null}
 
       {accessTask ? (
         <TaskAccessDialog
