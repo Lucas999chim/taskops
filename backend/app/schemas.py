@@ -75,6 +75,47 @@ class DraftWrite(BaseModel):
     definition: dict
 
 
+class TaskImportRequest(BaseModel):
+    """Portable task JSON import.
+
+    Accepts the export document either wrapped in ``document`` or spread at the
+    top level, together with the target name/folder and the dry-run switch.
+    Graph and metadata validation happens in the transfer service so wrapped
+    and flat payloads share one code path.
+    """
+
+    document: dict[str, Any] | None = None
+    schema_version: Any = None
+    exported_at: Any = None
+    task: Any = None
+    definition: Any = None
+    connection_refs: Any = None
+    name: str | None = None
+    folder_id: int | None = Field(default=None, ge=1)
+    dry_run: bool = False
+
+    def export_document(self) -> dict[str, Any]:
+        if self.document is not None:
+            return self.document
+        return {
+            "schema_version": self.schema_version,
+            "exported_at": self.exported_at,
+            "task": self.task,
+            "definition": self.definition,
+            "connection_refs": self.connection_refs,
+        }
+
+
+class TaskCloneRequest(BaseModel):
+    """Clone a task's active or draft definition into a new Draft task."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=255)
+    folder_id: int | None = Field(default=None, ge=1)
+    source: Literal["active", "draft"] = "active"
+
+
 class DebugCreate(BaseModel):
     definition: dict | None = None
     dag_version_id: int | None = Field(default=None, ge=1)

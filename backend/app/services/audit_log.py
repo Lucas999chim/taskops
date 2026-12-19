@@ -21,6 +21,8 @@ RETENTION_SWEEP = "retention_sweep"
 MARK_SUCCESS = "mark_success"
 DEBUG_PRUNE = "debug_prune"
 VERSION_ACTIVATED = "version_activated"
+TASK_IMPORTED = "task_imported"
+TASK_CLONED = "task_cloned"
 
 
 def append_audit(
