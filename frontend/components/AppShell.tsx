@@ -3,6 +3,7 @@
 import {
   BookOpen,
   Cable,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -21,6 +22,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
+import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useTheme } from "@/components/theme-provider";
 import { LeaveGuard, useLeaveGuard } from "@/components/LeaveGuard";
@@ -28,7 +30,13 @@ import { useSession } from "@/components/SessionGate";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { apiFetch } from "@/lib/api";
 import type { RoleName } from "@/lib/session";
-import { beginSessionEnd, canConfigure, isGlobalAdmin, managesAnyTeam } from "@/lib/session";
+import {
+  beginSessionEnd,
+  canChangePassword,
+  canConfigure,
+  isGlobalAdmin,
+  managesAnyTeam,
+} from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 type NavItem = {
@@ -283,6 +291,8 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const { resolvedTheme, setTheme } = useTheme();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const localPasswordAccount = canChangePassword(me);
 
   const items = useMemo(
     () => (me ? NAV_ITEMS.filter((item) => visible(me, item.href)) : []),
@@ -396,6 +406,18 @@ function AppShellFrame({ children }: { children: ReactNode }) {
             </span>
           </div>
 
+          {localPasswordAccount ? (
+            <button
+              type="button"
+              onClick={() => setPasswordOpen(true)}
+              aria-label="Change password"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+            >
+              <KeyRound className="size-3.5" aria-hidden="true" />
+              <span className="hidden text-xs xl:inline">Change password</span>
+            </button>
+          ) : null}
+
           <button
             type="button"
             onClick={() => void logout()}
@@ -487,6 +509,19 @@ function AppShellFrame({ children }: { children: ReactNode }) {
                 <span className="block truncate text-[11px] text-fg-muted">{me?.role ?? ""}</span>
               </span>
             </div>
+            {localPasswordAccount ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setPasswordOpen(true);
+                }}
+                className="mt-1 flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-fg-secondary outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+              >
+                <KeyRound className="size-4" aria-hidden="true" />
+                Change password
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => {
@@ -516,6 +551,10 @@ function AppShellFrame({ children }: { children: ReactNode }) {
 
       {paletteOpen ? (
         <CommandPalette onClose={() => setPaletteOpen(false)} items={items} />
+      ) : null}
+
+      {localPasswordAccount && passwordOpen ? (
+        <ChangePasswordDialog open onOpenChange={setPasswordOpen} />
       ) : null}
     </div>
   );

@@ -41,6 +41,14 @@ export function canConfigure(role: RoleName) {
   return role === "developer" || role === "admin";
 }
 
+/**
+ * Only local password accounts (the built-in admin and local users) can change
+ * their own password. LDAP identities change it in the identity provider.
+ */
+export function canChangePassword(me: Pick<SessionUser, "auth_source"> | null) {
+  return me?.auth_source === "local" || me?.auth_source === "local_user";
+}
+
 export function canTrigger(role: RoleName) {
   return role === "operator" || role === "developer" || role === "admin";
 }

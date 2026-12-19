@@ -350,6 +350,37 @@ def revoke_token(session: Session, token: str) -> bool:
     return True
 
 
+def revoke_other_sessions(session: Session, *, username: str, token: str) -> int:
+    """Revoke every active session of ``username`` except the caller's token.
+
+    Returns the number of rows revoked. The caller commits the transaction.
+    """
+    current_hash = _token_hash(token)
+    rows = session.scalars(
+        select(AuthSession).where(
+            AuthSession.username == username,
+            AuthSession.revoked_at.is_(None),
+            AuthSession.token_hash != current_hash,
+        )
+    ).all()
+    now = utcnow()
+    for row in rows:
+        row.revoked_at = now
+    session.flush()
+    return len(rows)
+
+
+def public_auth_source(auth_source: str) -> str:
+    """Collapse internal session sources to the public ``local`` / ``ldap`` labels.
+
+    Local admins carry ``local`` and local users carry ``local_user`` inside
+    session rows; clients only need to know that both are local accounts.
+    """
+    if auth_source in {"local", "local_user"}:
+        return "local"
+    return auth_source
+
+
 def _token_hash(token: str) -> str:
     secret = get_settings().secret_key or "dev-secret"
     return hashlib.sha256(f"{secret}:{token}".encode()).hexdigest()

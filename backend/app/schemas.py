@@ -13,6 +13,7 @@ from app.services.connection_extra import validate_connection_extra
 from app.services.http_call import HttpBaseInvalid, require_base_url
 from app.services.jdbc_url import require_jdbc_url
 from app.services.mail_address import MailboxInvalid, require_mailbox
+from app.services.passwords import PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH
 from app.services.smtp_session import SmtpHostInvalid, require_smtp_host
 from app.services.sql_driver import normalize_driver_name
 
@@ -477,14 +478,25 @@ class RoleUpdate(BaseModel):
 
 class LocalUserCreate(BaseModel):
     username: str = Field(min_length=1, max_length=255)
-    password: str = Field(min_length=6, max_length=256)
+    password: str = Field(min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH)
     is_global_admin: bool = False
     team_ids: list[int] = Field(default_factory=list)
 
 
 class LocalUserUpdate(BaseModel):
-    password: str | None = Field(default=None, min_length=6, max_length=256)
+    password: str | None = Field(
+        default=None, min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH
+    )
     is_global_admin: bool | None = None
+
+
+class PasswordChange(BaseModel):
+    """Self-service password change for a signed-in local account."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(max_length=PASSWORD_MAX_LENGTH)
+    new_password: str = Field(min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH)
 
 
 class UserIdentityUpdate(BaseModel):
