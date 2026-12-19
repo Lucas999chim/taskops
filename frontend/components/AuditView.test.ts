@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+
+import { ACTION_LABEL, actionLabel } from "./AuditView";
+
+const BACKEND_ACTIONS = [
+  "trigger",
+  "trigger_rejected",
+  "schedule_updated",
+  "clear",
+  "clear_rejected",
+  "execute",
+  "stale_failed",
+  "retention_sweep",
+  "mark_success",
+  "debug_prune",
+  "version_activated",
+  "audit_purged",
+  "task_deleted",
+  "task_acl_updated",
+  "folder_created",
+  "folder_updated",
+  "folder_deleted",
+  "folder_acl_updated",
+  "team_created",
+  "team_updated",
+  "team_deleted",
+  "team_member_added",
+  "team_member_updated",
+  "team_member_removed",
+  "role_created",
+  "role_updated",
+  "role_deleted",
+  "user_enabled",
+  "user_disabled",
+  "local_user_created",
+  "local_user_updated",
+  "local_user_deleted",
+  "examples_visibility_changed",
+  "api_docs_visibility_changed",
+  "api_docs_visibility_reset",
+  "connection_created",
+  "connection_updated",
+];
+
+describe("audit action labels", () => {
+  it("labels version_activated as Version activated", () => {
+    expect(ACTION_LABEL.version_activated).toBe("Version activated");
+    expect(actionLabel("version_activated")).toBe("Version activated");
+  });
+
+  it("has a readable label for every backend audit action", () => {
+    for (const action of BACKEND_ACTIONS) {
+      const label = actionLabel(action);
+      expect(label, action).not.toBe(action);
+      expect(label, action).not.toContain("_");
+    }
+  });
+
+  it("humanizes unknown snake_case actions instead of leaking the raw key", () => {
+    expect(actionLabel("future_version_action")).toBe("Future version action");
+    expect(actionLabel("api_key_rotated")).toBe("API key rotated");
+    expect(actionLabel("plain")).toBe("Plain");
+  });
+});

@@ -120,6 +120,9 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
       const seq = requestSeq.current + 1;
       requestSeq.current = seq;
       if (runRangeError(filters)) {
+        setRuns([]);
+        setTotal(0);
+        setError(null);
         setLoading(false);
         return;
       }
@@ -324,18 +327,18 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         data-testid="task-runs-table-card"
       >
         <div className="relative overflow-hidden rounded-t-xl">
-          <Table className="min-w-[1380px]">
+          <Table className="min-w-[1180px] table-fixed">
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="w-[112px]">Status</TableHead>
-                <TableHead className="w-[112px]">Run</TableHead>
-                <TableHead className="w-[220px]">Task</TableHead>
-                <TableHead className="w-[120px]">Nodes</TableHead>
-                <TableHead className="w-[100px] text-right">Duration</TableHead>
-                <TableHead className="w-[176px]">Scheduled</TableHead>
-                <TableHead className="w-[216px]">Started</TableHead>
-                <TableHead className="w-[176px]">Finished</TableHead>
-                <TableHead className="w-[156px]">Trigger</TableHead>
+                <TableHead className="w-[128px] px-3">Status</TableHead>
+                <TableHead className="w-[116px] px-3">Run</TableHead>
+                <TableHead className="w-[112px] px-3">Task</TableHead>
+                <TableHead className="w-[68px] px-3">Nodes</TableHead>
+                <TableHead className="w-[76px] px-3 text-right">Duration</TableHead>
+                <TableHead className="w-[168px] px-3">Scheduled</TableHead>
+                <TableHead className="w-[220px] px-3">Started</TableHead>
+                <TableHead className="w-[168px] px-3">Finished</TableHead>
+                <TableHead className="w-[124px] px-3">Trigger</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -347,15 +350,15 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                       aria-hidden="true"
                       className="hover:bg-transparent"
                     >
-                      <TableCell><Skeleton className="h-5 w-20 rounded-full" /></TableCell>
-                      <TableCell><Skeleton className="h-4 w-12" /></TableCell>
-                      <TableCell><Skeleton className="h-4 w-40" /></TableCell>
-                      <TableCell><Skeleton className="h-4 w-16" /></TableCell>
-                      <TableCell><Skeleton className="ml-auto h-4 w-14" /></TableCell>
-                      <TableCell><Skeleton className="h-4 w-32" /></TableCell>
-                      <TableCell><Skeleton className="h-4 w-36" /></TableCell>
-                      <TableCell><Skeleton className="h-4 w-32" /></TableCell>
-                      <TableCell><Skeleton className="h-4 w-20" /></TableCell>
+                      <TableCell className="px-3"><Skeleton className="h-5 w-20 rounded-full" /></TableCell>
+                      <TableCell className="px-3"><Skeleton className="h-4 w-12" /></TableCell>
+                      <TableCell className="px-3"><Skeleton className="h-4 w-20" /></TableCell>
+                      <TableCell className="px-3"><Skeleton className="h-4 w-12" /></TableCell>
+                      <TableCell className="px-3"><Skeleton className="ml-auto h-4 w-14" /></TableCell>
+                      <TableCell className="px-3"><Skeleton className="h-4 w-28" /></TableCell>
+                      <TableCell className="px-3"><Skeleton className="h-4 w-28" /></TableCell>
+                      <TableCell className="px-3"><Skeleton className="h-4 w-28" /></TableCell>
+                      <TableCell className="px-3"><Skeleton className="h-4 w-16" /></TableCell>
                     </TableRow>
                   ))
                 : runs.map((row) => {
@@ -371,10 +374,10 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                         }}
                         className="cursor-pointer"
                       >
-                        <TableCell>
+                        <TableCell className="px-3">
                           <StatusTag status={row.status} />
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="px-3">
                           <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
                             <Link
                               href={`/runs/${row.id}`}
@@ -387,12 +390,12 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                             </Badge>
                           </div>
                         </TableCell>
-                        <TableCell className="max-w-[260px]">
+                        <TableCell className="max-w-[112px] px-3">
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <Link
                                 href={`/tasks/${row.dag_id}?tab=runs`}
-                                className="block max-w-[240px] truncate text-sm font-medium text-foreground hover:text-primary hover:underline"
+                                className="block w-full truncate text-sm font-medium text-foreground hover:text-primary hover:underline"
                               >
                                 {row.dag_name}
                               </Link>
@@ -402,18 +405,18 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                             </TooltipContent>
                           </Tooltip>
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="px-3">
                           <NodeProgress row={row} />
                         </TableCell>
-                        <TableCell className="whitespace-nowrap text-right">
+                        <TableCell className="whitespace-nowrap px-3 text-right">
                           <span className="font-mono text-sm tabular-nums text-fg-secondary">
                             {formatDurationMs(duration)}
                           </span>
                         </TableCell>
-                        <TableCell className="whitespace-nowrap">
+                        <TableCell className="whitespace-nowrap px-3">
                           <TimestampCell value={row.scheduled_for} now={now} />
                         </TableCell>
-                        <TableCell className="whitespace-nowrap">
+                        <TableCell className="whitespace-nowrap px-3">
                           <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
                             <TimestampCell value={row.started_at} now={now} />
                             {delay ? (
@@ -426,15 +429,15 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                             ) : null}
                           </div>
                         </TableCell>
-                        <TableCell className="whitespace-nowrap">
+                        <TableCell className="whitespace-nowrap px-3">
                           <TimestampCell value={row.finished_at} now={now} />
                         </TableCell>
-                        <TableCell>
-                          <span className="inline-flex items-center gap-1 text-xs text-fg-secondary">
+                        <TableCell className="max-w-[124px] px-3">
+                          <span className="flex min-w-0 items-center gap-1 text-xs text-fg-secondary">
                             {row.scheduled ? (
-                              <Clock3 className="size-3.5 text-fg-muted" aria-hidden="true" />
+                              <Clock3 className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
                             ) : null}
-                            <span className="line-clamp-1">
+                            <span className="min-w-0 truncate">
                               {triggerLabel(row)}
                               {row.triggered_by && !row.scheduled ? ` · ${row.triggered_by}` : ""}
                             </span>
@@ -443,7 +446,7 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                       </TableRow>
                     );
                   })}
-              {hasLoaded && runs.length === 0 ? (
+              {hasLoaded && runs.length === 0 && !rangeError ? (
                 <TableRow className="hover:bg-transparent">
                   <TableCell colSpan={9}>
                     <div className="flex flex-col items-center gap-1 py-12 text-center">

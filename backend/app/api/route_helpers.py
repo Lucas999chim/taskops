@@ -64,6 +64,7 @@ from app.services.serialization import (
 from app.services.service_accounts import granted_published_task
 from app.services.trigger import (
     is_formally_published,
+    next_version_number,
     resolve_active_version,
 )
 
@@ -189,7 +190,7 @@ def _one_dag_body(
         folder = session.get(TaskFolder, dag.folder_id)
         folder_name = folder.name if folder is not None else None
     active = resolve_active_version(session, dag)
-    return _dag_body(
+    payload = _dag_body(
         dag,
         latest,
         published=published,
@@ -202,6 +203,10 @@ def _one_dag_body(
             can_select_run_version(session, actor, dag.id) if actor is not None else False
         ),
     )
+    # Includes unpublished debug/try-run snapshots, so a Publish preview can
+    # match the version number the next POST /dags/{id}/versions will create.
+    payload["next_version"] = next_version_number(session, dag.id)
+    return payload
 
 
 def _active_versions_for(session: Session, dags: list[Dag]) -> dict[int, DagVersion | None]:

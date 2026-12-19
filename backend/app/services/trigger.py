@@ -360,6 +360,14 @@ def _require_input_schema(definition: object) -> None:
     raise InputSchemaInvalid(where, reason)
 
 
+def next_version_number(session: Session, dag_id: int) -> int:
+    """Next version number across all rows, including unpublished snapshots."""
+    current = session.scalar(
+        select(func.max(DagVersion.version)).where(DagVersion.dag_id == dag_id)
+    )
+    return int(current or 0) + 1
+
+
 def append_version(
     session: Session,
     dag_id: int,
@@ -367,12 +375,9 @@ def append_version(
     *,
     published: bool,
 ) -> DagVersion:
-    current = session.scalar(
-        select(func.max(DagVersion.version)).where(DagVersion.dag_id == dag_id)
-    )
     version = DagVersion(
         dag_id=dag_id,
-        version=(current or 0) + 1,
+        version=next_version_number(session, dag_id),
         definition=sanitize_definition_html(definition),
         published=published,
     )

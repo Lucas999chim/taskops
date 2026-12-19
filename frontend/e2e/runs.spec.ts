@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { chooseSelect } from "./select";
 
@@ -14,15 +14,19 @@ async function signIn(page: Page) {
 }
 
 async function pickDateTime(
-  page: Page,
+  target: Page | Locator,
   label: string,
   ymd: string,
   hour: string,
   minute: string,
 ) {
   const [year, month, day] = ymd.split("-").map(Number);
-  await page.getByRole("button", { name: label }).click();
-  const dialog = page.getByRole("dialog", { name: "Choose date and time" });
+  await target.getByRole("button", { name: label }).click();
+  const owner =
+    typeof (target as Locator).page === "function"
+      ? (target as Locator).page()
+      : (target as Page);
+  const dialog = owner.getByRole("dialog", { name: "Choose date and time" });
   await expect(dialog).toBeVisible();
   await dialog.getByLabel("Month", { exact: true }).selectOption(String(month));
   await dialog.getByLabel("Year", { exact: true }).selectOption(String(year));
@@ -391,6 +395,214 @@ test("Task Runs shows exact Macau timestamps, node progress, and a queue delay b
   await expect(
     delayed.getByRole("cell").nth(5).getByText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/),
   ).toBeVisible();
+});
+
+test("Invalid custom ranges clear stale Task Runs and Node Runs rows", async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  const name = `E2E invalid range ${Date.now()}`;
+  const created = await page.request.post("/api/dags", {
+    data: { name, concurrency: 10 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const version = await page.request.post(`/api/dags/${dagId}/versions`, {
+    data: { definition: chainDefinition() },
+  });
+  expect(version.status()).toBe(201);
+  const triggered = await page.request.post(`/api/dags/${dagId}/trigger`, {
+    data: {},
+  });
+  expect(triggered.status()).toBe(201);
+  const runId = (await triggered.json()).id as number;
+  await expect
+    .poll(
+      async () => {
+        const body = await (await page.request.get(`/api/runs/${runId}`)).json();
+        return body.status;
+      },
+      { timeout: 40_000 },
+    )
+    .toBe("success");
+
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Macau" });
+  const shiftDay = (days: number) =>
+    new Date(Date.now() + days * 86_400_000).toLocaleDateString("en-CA", {
+      timeZone: "Asia/Macau",
+    });
+  const yesterday = shiftDay(-1);
+  const tomorrow = shiftDay(1);
+
+  await page.goto(`/runs?tab=task-runs&dag_id=${dagId}`);
+  const taskPanel = page.getByRole("tabpanel", { name: "Task Runs" });
+  const taskRunLink = taskPanel.getByRole("link", { name: String(runId), exact: true });
+  await expect(taskRunLink).toBeVisible({ timeout: 20_000 });
+  const taskRange = taskPanel.getByRole("group", { name: "Time range" });
+  await taskRange.getByRole("button", { name: "Custom", exact: true }).click();
+
+  // End before start: the error shows and the previously loaded rows disappear.
+  await pickDateTime(taskPanel, "Started from", tomorrow, "00", "00");
+  await pickDateTime(taskPanel, "Started to", today, "00", "00");
+  await expect(
+    taskPanel.getByRole("alert").filter({ hasText: "The end cannot be before the start" }),
+  ).toBeVisible();
+  await expect(taskRunLink).toHaveCount(0);
+
+  // A range over 90 days is also rejected and keeps the stale rows cleared.
+  await pickDateTime(taskPanel, "Started from", "2020-01-01", "00", "00");
+  await pickDateTime(taskPanel, "Started to", today, "00", "00");
+  await expect(
+    taskPanel.getByRole("alert").filter({ hasText: "Custom ranges are limited to 90 days" }),
+  ).toBeVisible();
+  await expect(taskRunLink).toHaveCount(0);
+
+  // A valid range reloads the list normally.
+  await pickDateTime(taskPanel, "Started from", yesterday, "00", "00");
+  await pickDateTime(taskPanel, "Started to", tomorrow, "23", "59");
+  await expect(taskPanel.getByRole("alert")).toHaveCount(0);
+  await expect(taskRunLink).toBeVisible({ timeout: 20_000 });
+
+  // Node Runs behaves the same way.
+  await page.getByRole("tab", { name: "Node Runs" }).click();
+  const nodePanel = page.getByRole("tabpanel", { name: "Node Runs" });
+  const nodeRunLink = nodePanel.getByRole("link", { name: String(runId), exact: true }).first();
+  await expect(nodeRunLink).toBeVisible({ timeout: 20_000 });
+  const nodeRange = nodePanel.getByRole("group", { name: "Time range" });
+  await nodeRange.getByRole("button", { name: "Custom", exact: true }).click();
+  await pickDateTime(nodePanel, "Started from", tomorrow, "00", "00");
+  await pickDateTime(nodePanel, "Started to", today, "00", "00");
+  await expect(
+    nodePanel.getByRole("alert").filter({ hasText: "The end cannot be before the start" }),
+  ).toBeVisible();
+  await expect(nodePanel.getByRole("link", { name: String(runId), exact: true })).toHaveCount(0);
+
+  await pickDateTime(nodePanel, "Started from", yesterday, "00", "00");
+  await pickDateTime(nodePanel, "Started to", tomorrow, "23", "59");
+  await expect(nodePanel.getByRole("alert")).toHaveCount(0);
+  await expect(nodeRunLink).toBeVisible({ timeout: 20_000 });
+});
+
+test("Task Runs fits all nine columns at 1280px without horizontal scrolling", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const name = `E2E task table 1280 ${Date.now()}`;
+  const created = await page.request.post("/api/dags", {
+    data: { name, concurrency: 10 },
+  });
+  expect(created.status()).toBe(201);
+  const dagId = (await created.json()).id as number;
+  const version = await page.request.post(`/api/dags/${dagId}/versions`, {
+    data: { definition: chainDefinition() },
+  });
+  expect(version.status()).toBe(201);
+  const triggered = await page.request.post(`/api/dags/${dagId}/trigger`, {
+    data: {},
+  });
+  expect(triggered.status()).toBe(201);
+  const runId = (await triggered.json()).id as number;
+  await expect
+    .poll(
+      async () => {
+        const body = await (await page.request.get(`/api/runs/${runId}`)).json();
+        return body.status;
+      },
+      { timeout: 40_000 },
+    )
+    .toBe("success");
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`/runs?tab=task-runs&dag_id=${dagId}`);
+  const panel = page.getByRole("tabpanel", { name: "Task Runs" });
+  const headers = [
+    "Status",
+    "Run",
+    "Task",
+    "Nodes",
+    "Duration",
+    "Scheduled",
+    "Started",
+    "Finished",
+    "Trigger",
+  ];
+  for (const header of headers) {
+    await expect(panel.getByRole("columnheader", { name: header, exact: true })).toBeVisible();
+  }
+  const runRow = panel
+    .getByRole("link", { name: String(runId), exact: true })
+    .locator("xpath=ancestor::tr");
+  await expect(runRow).toBeVisible({ timeout: 20_000 });
+
+  const checkNoOverflow = async () => {
+    const sizes = await panel.locator('[data-slot="table-container"]').evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+    }));
+    expect(sizes.scrollWidth, "Task Runs table horizontal overflow").toBeLessThanOrEqual(
+      sizes.clientWidth + 1,
+    );
+    const pageOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(pageOverflow, "page horizontal overflow").toBeLessThanOrEqual(1);
+    const tableBox = await panel.locator("table").boundingBox();
+    const triggerBox = await runRow.getByRole("cell").nth(8).boundingBox();
+    expect(tableBox).not.toBeNull();
+    expect(triggerBox).not.toBeNull();
+    expect(triggerBox!.x + triggerBox!.width).toBeLessThanOrEqual(
+      tableBox!.x + tableBox!.width + 1,
+    );
+  };
+  await checkNoOverflow();
+
+  // Scheduled, Started, and Finished stay single-line full timestamps at 1280px.
+  const checkTimestamp = async (cell: Locator) => {
+    const stamp = cell.locator("span.font-mono").first();
+    await expect(stamp).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    const metrics = await stamp.evaluate((element) => {
+      const cell = element.closest("td")?.getBoundingClientRect();
+      const box = element.getBoundingClientRect();
+      return {
+        whiteSpace: getComputedStyle(element).whiteSpace,
+        rects: element.getClientRects().length,
+        height: box.height,
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth,
+        insideCell: cell
+          ? box.left >= cell.left - 1 && box.right <= cell.right + 1
+          : false,
+      };
+    });
+    expect(metrics.whiteSpace).toBe("nowrap");
+    expect(metrics.rects).toBe(1);
+    expect(metrics.height).toBeLessThan(24);
+    expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
+    expect(metrics.insideCell, "timestamp must stay inside its cell").toBe(true);
+  };
+  await checkTimestamp(runRow.getByRole("cell").nth(6));
+  await checkTimestamp(runRow.getByRole("cell").nth(7));
+
+  // A scheduled row with a queue-delay badge also keeps every column visible.
+  await page.route("**/api/runs?*", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const first = Array.isArray(body.items) ? body.items[0] : null;
+    if (first) {
+      first.scheduled = true;
+      first.scheduled_for = first.started_at ?? first.created_at;
+      first.queue_delay_ms = 42_000;
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  const delayedRow = panel.getByRole("row").filter({ hasText: "+42s" });
+  await expect(delayedRow).toBeVisible({ timeout: 20_000 });
+  await checkTimestamp(delayedRow.getByRole("cell").nth(5));
+  await checkTimestamp(delayedRow.getByRole("cell").nth(6));
+  await checkTimestamp(delayedRow.getByRole("cell").nth(7));
+  await expect(delayedRow.getByRole("cell").nth(8)).toContainText("Schedule");
+  await checkNoOverflow();
 });
 
 test("Node Runs shows failure error summaries with terminal timestamps", async ({

@@ -507,22 +507,59 @@ function readAudit(item: unknown): AuditRow | null {
   };
 }
 
-const ACTION_LABEL: Record<string, string> = {
+export const ACTION_LABEL: Record<string, string> = {
   trigger: "Trigger",
   trigger_rejected: "Trigger rejected",
   schedule_updated: "Schedule updated",
   clear: "Clear",
   clear_rejected: "Clear rejected",
   execute: "Execute",
-  mark_success: "Mark success",
-  debug_prune: "Debug prune",
   stale_requeue: "Stale requeue",
   stale_failed: "Stale failed",
+  retention_sweep: "Retention sweep",
+  mark_success: "Mark success",
+  debug_prune: "Debug prune",
+  version_activated: "Version activated",
   audit_purged: "Audit purged",
+  task_deleted: "Task deleted",
+  task_acl_updated: "Task ACL updated",
+  folder_created: "Folder created",
+  folder_updated: "Folder updated",
+  folder_deleted: "Folder deleted",
+  folder_acl_updated: "Folder ACL updated",
+  team_created: "Team created",
+  team_updated: "Team updated",
+  team_deleted: "Team deleted",
+  team_member_added: "Team member added",
+  team_member_updated: "Team member updated",
+  team_member_removed: "Team member removed",
+  role_created: "Role created",
+  role_updated: "Role updated",
+  role_deleted: "Role deleted",
+  user_enabled: "User enabled",
+  user_disabled: "User disabled",
+  local_user_created: "Local user created",
+  local_user_updated: "Local user updated",
+  local_user_deleted: "Local user deleted",
+  examples_visibility_changed: "Examples visibility changed",
+  api_docs_visibility_changed: "API docs visibility changed",
+  api_docs_visibility_reset: "API docs visibility reset",
+  connection_created: "Connection created",
+  connection_updated: "Connection updated",
 };
 
-function actionLabel(action: string): string {
-  return ACTION_LABEL[action] ?? action;
+export function actionLabel(action: string): string {
+  const known = ACTION_LABEL[action];
+  if (known) return known;
+  const words = action.split("_").filter(Boolean);
+  if (words.length === 0) return action;
+  return words
+    .map((word, index) => {
+      const lower = word.toLowerCase();
+      if (lower === "api") return "API";
+      return index === 0 ? lower.charAt(0).toUpperCase() + lower.slice(1) : lower;
+    })
+    .join(" ");
 }
 
 function resourceLabel(type: string): string {
