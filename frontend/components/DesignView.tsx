@@ -37,7 +37,8 @@ import {
   activeVersionOption,
   canArchiveVersion,
   defaultRunVersion,
-  nextVersionNumber,
+  nextPublishVersion,
+  parseNextVersion,
   parseVersionOption,
   versionOptionLabel,
   type VersionOption,
@@ -148,6 +149,7 @@ export function DesignView({
   const canTriggerTask = permissions?.includes("task.trigger") ?? false;
   const [taskName, setTaskName] = useState("");
   const [versions, setVersions] = useState<VersionRow[]>([]);
+  const [nextVersion, setNextVersion] = useState<number | null>(null);
   const [version, setVersion] = useState<number | null>(null);
   const [versionChoice, setVersionChoice] = useState<VersionChoice>(CANVAS_VERSION);
   const versionChoiceRef = useRef<VersionChoice>(versionChoice);
@@ -330,6 +332,7 @@ export function DesignView({
         setError(explain(draftBody, draftResponse.status));
         return false;
       }
+      setNextVersion(parseNextVersion(taskBody));
       if (taskBody && typeof taskBody === "object") {
         const task = taskBody as {
           name?: unknown;
@@ -1157,10 +1160,19 @@ export function DesignView({
     }
   }
 
-  function openPublishModal() {
+  async function openPublishModal() {
     if (archivedView || publishing) return;
     if (blockOnCanvasValidation()) return;
     setPublishSetActive(true);
+    try {
+      // Debug, dry-run, and try-run snapshots consume version numbers. Refresh
+      // the backend's next_version so the confirmation matches the publish.
+      const response = await apiFetch(`/dags/${dagId}`);
+      const body: unknown = await response.json().catch(() => null);
+      if (response.ok) setNextVersion(parseNextVersion(body));
+    } catch {
+      // Keep the last known value; the publish response still reports the created version.
+    }
     setPublishModalOpen(true);
   }
 
@@ -1273,7 +1285,7 @@ export function DesignView({
   const viewingRow = viewingVersionRow();
   const readOnly = versionChoice !== CANVAS_VERSION || !lease.editable;
   const activeLive = activeVersionOption(versions);
-  const nextPublishNumber = nextVersionNumber(versions);
+  const nextPublishNumber = nextPublishVersion(nextVersion, versions);
   const firstPublish = activeLive === null;
   const publishedNoticeRow =
     publishNotice && publishNotice !== null

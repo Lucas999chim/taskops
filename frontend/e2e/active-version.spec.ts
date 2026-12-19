@@ -412,3 +412,36 @@ test("Publish & leave keeps the default set_active behavior on first publish", a
   const rows = await versionRows(page, task.id);
   expect(rows[0]).toMatchObject({ version: 1, is_active: true, archived: false });
 });
+
+test("Publish preview matches the created version after an unpublished debug snapshot", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const task = await createTask(page, `preview-${Date.now()}`);
+  await json(
+    await page.request.put(`/api/dags/${task.id}/draft`, {
+      data: { definition: definition("echo draft") },
+    }),
+  );
+  await page.goto(`/tasks/${task.id}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+
+  // A debug run without dag_version_id stores an unpublished snapshot at v1.
+  const debugged = await json(
+    await page.request.post(`/api/dags/${task.id}/debug`, {
+      data: { definition: definition("echo debug") },
+    }),
+  );
+  expect(debugged.id).toBeGreaterThan(0);
+  const detail = await json(await page.request.get(`/api/dags/${task.id}`));
+  expect(detail.next_version).toBe(2);
+
+  await page.getByRole("button", { name: "Publish version" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Publish v2" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Publish v2", exact: true }).click();
+  await expect(page.getByText("Published v2", { exact: true })).toBeVisible({ timeout: 20_000 });
+  const rows = await versionRows(page, task.id);
+  expect(rows.map((row) => [row.version, row.is_active])).toEqual([[2, true]]);
+});

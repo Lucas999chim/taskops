@@ -134,6 +134,11 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
       const seq = requestSeq.current + 1;
       requestSeq.current = seq;
       if (runRangeError(filters)) {
+        setRows([]);
+        setTotal(0);
+        setError(null);
+        setSelected(new Map());
+        setSelectAllMatching(false);
         setLoading(false);
         return;
       }
@@ -646,7 +651,7 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
                       </TableRow>
                     );
                   })}
-              {hasLoaded && rows.length === 0 ? (
+              {hasLoaded && rows.length === 0 && !rangeError ? (
                 <TableRow className="hover:bg-transparent">
                   <TableCell colSpan={10}>
                     <div className="flex flex-col items-center gap-1 py-12 text-center">

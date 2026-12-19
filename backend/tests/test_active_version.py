@@ -74,6 +74,28 @@ def _clock(monkeypatch, moment: datetime) -> dict[str, datetime]:
     return state
 
 
+def test_publish_preview_next_version_counts_unpublished_snapshots(client):
+    dag_id = _dag(client, "next-version-preview")
+    assert client.get(f"/dags/{dag_id}").json()["next_version"] == 1
+
+    first = _publish(client, dag_id, "echo v1")
+    detail = client.get(f"/dags/{dag_id}").json()
+    assert detail["next_version"] == 2
+
+    debugged = client.post(
+        f"/dags/{dag_id}/debug", json={"definition": _bash("echo draft")}
+    )
+    assert debugged.status_code == 201, debugged.text
+    assert debugged.json()["dag_version_id"] != first["id"]
+    detail = client.get(f"/dags/{dag_id}").json()
+    assert detail["active_version"] == 1
+    assert detail["next_version"] == 3
+
+    published = _publish(client, dag_id, "echo v2")
+    assert published["version"] == detail["next_version"]
+    assert client.get(f"/dags/{dag_id}").json()["next_version"] == 4
+
+
 def test_first_publish_is_active_and_later_publish_respects_set_active(client):
     dag_id = _dag(client, "active-publish")
 

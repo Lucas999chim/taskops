@@ -4,7 +4,9 @@ import {
   activeVersionOption,
   canArchiveVersion,
   defaultRunVersion,
+  nextPublishVersion,
   nextVersionNumber,
+  parseNextVersion,
   parseVersionOptions,
   versionOptionLabel,
   type VersionOption,
@@ -52,6 +54,16 @@ describe("activeVersion helpers", () => {
   it("computes the next publish number from every version row", () => {
     expect(nextVersionNumber(rows)).toBe(4);
     expect(nextVersionNumber([])).toBe(1);
+  });
+
+  it("prefers the backend next_version over published rows and falls back when absent", () => {
+    expect(parseNextVersion({ next_version: 5 })).toBe(5);
+    expect(parseNextVersion({ next_version: 0 })).toBeNull();
+    expect(parseNextVersion({ next_version: "5" })).toBeNull();
+    expect(parseNextVersion(null)).toBeNull();
+    expect(nextPublishVersion(5, rows)).toBe(5);
+    expect(nextPublishVersion(null, rows)).toBe(4);
+    expect(nextPublishVersion(null, [])).toBe(1);
   });
 
   it("allows archiving only non-active, non-archived versions", () => {
