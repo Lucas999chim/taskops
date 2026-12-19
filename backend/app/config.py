@@ -127,6 +127,9 @@ class Settings(BaseSettings):
     # Signs session token hashes. At least 32 random characters outside local
     # development; the development default is rejected at startup elsewhere.
     secret_key: str = "dev-secret"
+    # Optional dedicated bearer token for GET /metrics. Empty disables it; a
+    # Global Admin session or an authorized service-account token still works.
+    metrics_auth_token: str = ""
     # A login session is rejected once it is this old, even with activity.
     session_absolute_ttl_hours: int = Field(default=12, gt=0)
     # A login session is rejected after this long without a request.

@@ -14,6 +14,7 @@ from fastapi.routing import APIRoute
 
 from app.api.deps import require_session
 from app.main import app
+from tests.rbac_helpers import create_local_user, login
 
 ALLOWED_ROUTES = {
     ("GET", "/health"): "public liveness probe",
@@ -22,6 +23,10 @@ ALLOWED_ROUTES = {
     ("POST", "/auth/logout"): "self-authenticates the bearer token",
     ("GET", "/auth/me"): "self-authenticates the bearer token",
     ("GET", "/auth/permissions"): "self-authenticates the bearer token",
+    ("GET", "/metrics"): (
+        "self-authenticates the bearer token: static METRICS_AUTH_TOKEN, "
+        "Global Admin session, or authorized service account"
+    ),
     ("GET", "/openapi.json"): "public documentation schema",
     ("GET", "/docs"): "public documentation UI",
 }
@@ -84,7 +89,7 @@ def test_allowlist_is_tiny_and_has_no_stale_entries() -> None:
         "allowlist entries that no longer match a route: "
         f"{sorted(set(ALLOWED_ROUTES) - registered)}"
     )
-    assert len(ALLOWED_ROUTES) <= 8
+    assert len(ALLOWED_ROUTES) <= 9
 
 
 def test_no_duplicate_method_and_path_pairs() -> None:
@@ -113,3 +118,18 @@ def test_activate_version_route_requires_a_session(client) -> None:
     activate = client.post("/dags/1/versions/1/activate")
     assert activate.status_code == 401, activate.text
     assert activate.json()["detail"] == "not authenticated"
+
+
+def test_metrics_route_requires_authentication(client) -> None:
+    client.headers.pop("Authorization", None)
+    response = client.get("/metrics")
+    assert response.status_code == 401, response.text
+    assert response.json()["detail"] == "not authenticated"
+
+
+def test_metrics_route_forbids_non_admin_user(client) -> None:
+    create_local_user(client, "metrics-viewer")
+    headers = login(client, "metrics-viewer")
+    response = client.get("/metrics", headers=headers)
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"] == "forbidden"

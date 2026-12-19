@@ -136,6 +136,45 @@ Expected body: `{"status":"ok"}`.
 
 `DATABASE_URL` must be a PostgreSQL URL. Copying `.env.example` is optional; the defaults match that file.
 
+## Operational metrics
+
+`GET /metrics` exposes Prometheus text exposition format 0.0.4 (`text/plain; version=0.0.4; charset=utf-8`) for operational monitoring. It is never unauthenticated:
+
+- When `METRICS_AUTH_TOKEN` is non-empty, `Authorization: Bearer <token>` with that value is accepted (constant-time comparison).
+- Otherwise the bearer token is checked as a normal session or service-account token. A Global Admin session or an authorized service account gets `200`; a missing or invalid token gets `401`, and an authenticated non-admin user gets `403`.
+
+Metrics: `taskops_db_up`, `taskops_workers_online` (fresh `worker_heartbeats` within `WORKER_STALE_TIMEOUT_SECONDS`), `taskops_runs_active{status="queued|running"}`, `taskops_runs_total{status="success|failed|cancelled"}`, and `taskops_attempts_rescheduled`. Run metrics count formal runs only and exclude debug, try, and dry runs. `/metrics` is not in the public `/api-docs` default whitelist.
+
+Example Prometheus scrape configuration (prefer `bearer_token_file` in production so the token is not stored in `prometheus.yml`):
+
+```yaml
+scrape_configs:
+  - job_name: taskops
+    metrics_path: /metrics
+    scheme: https
+    authorization:
+      type: Bearer
+      bearer_token: "<METRICS_AUTH_TOKEN>"
+    static_configs:
+      - targets: ["orchestrator.example.com"]
+```
+
+`docs/nginx.example.conf` routes `/metrics` to the API only for allowlisted internal scrape IPs and denies every other client; the bearer token is still required:
+
+```nginx
+location = /metrics {
+    allow 127.0.0.1;
+    allow ::1;
+    allow 10.0.0.0/8;
+    deny all;
+    proxy_pass http://task_orchestrator_api/metrics;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+}
+```
+
+Replace `10.0.0.0/8` with the real Prometheus scrape subnet(s). See [docs/deployment.md](docs/deployment.md) for the full monitoring setup. The compose stack does not bundle Prometheus or Grafana.
+
 ## Worker
 
 In another shell, from `backend/` with the same virtualenv active:
@@ -441,6 +480,6 @@ The run page reads these rows through `GET /runs/{id}/xcom` and does not parse t
 
 ## Nginx
 
-`docs/nginx.example.conf` shows a reverse proxy in front of port 43123 (the Next.js app and its BFF) and port 8765 (the API). Browser-facing `/api/*` goes to the frontend, including `/api/auth/login` and `/api/auth/logout`; only `/health` and the BFF's server-side calls go to the API. Keep the API upstream on the internal network instead of exposing it as `/api/*`.
+`docs/nginx.example.conf` shows a reverse proxy in front of port 43123 (the Next.js app and its BFF) and port 8765 (the API). Browser-facing `/api/*` goes to the frontend, including `/api/auth/login` and `/api/auth/logout`; only `/health`, allowlisted internal `/metrics` scrapes, and the BFF's server-side calls go to the API. Keep the API upstream on the internal network instead of exposing it as `/api/*`.
 
 `POST /api/auth/login` has two rate limits. The example proxy applies `limit_req` to it (10 requests per minute, burst 5) as defence in depth. The API itself stores failures in the `login_failures` table so every worker shares them: `LOGIN_FAILURE_LIMIT` failed logins (default 5) in a `LOGIN_FAILURE_WINDOW_MINUTES` window (default 15 minutes) for one username or one client IP make the next attempt return 429 with `Retry-After`, and a successful login clears that username's counter. Both values must be integers of at least 1; the API refuses to start on anything else. Changing the window applies the new length to existing counter rows immediately, so no migration is needed. The proxy sets `X-Real-IP` from `$remote_addr` and the BFF forwards that value to the API, so each browser gets its own IP bucket. Without a proxy value the BFF falls back to the peer address, but do not expose `next start` directly: it cannot tell a forged `X-Real-IP` from a proxy-set one.

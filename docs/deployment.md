@@ -46,7 +46,7 @@ Async DR is the first upgrade when a standby is needed: a standby failure does n
 | Port | Process | Reachable from |
 | --- | --- | --- |
 | `5432` | PostgreSQL | Application hosts and the standby only; never the public internet |
-| `8765` | API | Frontend BFF, nginx `/health`, and operators on the private network; never public |
+| `8765` | API | Frontend BFF, nginx `/health` and allowlisted `/metrics` scrapes, and operators on the private network; never public |
 | `43123` | Frontend / BFF | nginx only; never public |
 | `80`, `443` | nginx | Users |
 | `22` | SSH / operations | Bastion or operations network only |
@@ -138,6 +138,7 @@ Use placeholders in documentation and inject real values from a secret manager o
 | `SESSION_PURGE_GRACE_DAYS` | api | `7`; invalid sessions are deleted after this many days; `0` deletes at the next sweep |
 | `LOGIN_FAILURE_LIMIT` | api | `5`; failures per username or client IP inside the window before the next attempt returns `429` |
 | `LOGIN_FAILURE_WINDOW_MINUTES` | api | `15`; window for the login failure counter |
+| `METRICS_AUTH_TOKEN` | api | optional; empty disables the static `/metrics` bearer token, leaving Global Admin sessions and service-account tokens. Set a long random value for Prometheus |
 
 `DATABASE_URL` must point at a stable DNS name such as `db-primary.internal`, not at a hard-coded site address. Failover and switchback change that name's target; the app configuration does not change.
 
@@ -163,12 +164,65 @@ Keep `stop_grace_period` **above** `WORKER_SHUTDOWN_GRACE_SECONDS`, with a few s
 6. **Promote to production.** Raise `NODE_MAX_PARALLEL_PER_RUN` and `WORKER_NODE_SLOTS` to `4`, and `NODE_MAX_PARALLEL_GLOBAL` to `16`. Watch `running_nodes` against the global cap, claim latency, and the `no_ready_nodes` stall counter before raising them further.
 7. **Roll back without a migration.** Set `NODE_LEVEL_CONCURRENCY=0` and restart the API and worker. New runs use the sequential executor; in-flight node-mode runs finish or fail through the normal finalizer. Clear remains the only way to reopen a terminal run.
 
+### Operational metrics (`GET /metrics`)
+
+`GET /metrics` returns Prometheus text exposition format 0.0.4 (`text/plain; version=0.0.4; charset=utf-8`) for operational monitoring. It is never unauthenticated:
+
+1. When `METRICS_AUTH_TOKEN` is non-empty, `Authorization: Bearer <token>` with that exact value is accepted using a constant-time comparison.
+2. Otherwise the bearer token is authenticated as a normal session or service-account token. A Global Admin session or an authorized service account is accepted; a missing or invalid token returns `401`, and an authenticated non-admin user returns `403`.
+
+| Metric | Type | Meaning |
+| --- | --- | --- |
+| `taskops_db_up` | gauge | `1` when PostgreSQL answered the metrics queries, `0` during an outage |
+| `taskops_workers_online` | gauge | Workers with a `worker_heartbeats` row fresher than `WORKER_STALE_TIMEOUT_SECONDS` |
+| `taskops_runs_active{status="queued"}` / `{status="running"}` | gauge | Formal runs currently queued or running |
+| `taskops_runs_total{status="success"}` / `failed` / `cancelled` | gauge | Formal runs in each terminal status |
+| `taskops_attempts_rescheduled` | gauge | Attempts currently in `rescheduled` status across all runs |
+
+Debug, try, and dry runs are excluded from the formal run metrics. `taskops_runs_total` is a gauge, not a counter, because retention can delete old runs. During a database outage a static-token scrape returns `200` with `taskops_db_up 0` and zero for the other samples. `/metrics` is not part of the public `/api-docs` default whitelist.
+
+Generate `METRICS_AUTH_TOKEN` with a long random value (for example `openssl rand -hex 32`), store it in the secret manager, and give Prometheus the same value. Example scrape configuration:
+
+```yaml
+scrape_configs:
+  - job_name: taskops
+    metrics_path: /metrics
+    scheme: https
+    authorization:
+      type: Bearer
+      bearer_token: "<METRICS_AUTH_TOKEN>"
+    static_configs:
+      - targets: ["orchestrator.example.com"]
+```
+
+Prefer `bearer_token_file` in production so the token is not kept in `prometheus.yml`. `docs/nginx.example.conf` adds defence in depth by routing `/metrics` to the API only for allowlisted internal scrape IPs and denying every other client:
+
+```nginx
+location = /metrics {
+    allow 127.0.0.1;
+    allow ::1;
+    allow 10.0.0.0/8;
+    deny all;
+    proxy_pass http://task_orchestrator_api/metrics;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+}
+```
+
+Replace `10.0.0.0/8` with the real Prometheus scrape subnet(s). The allowlist is not authentication; the bearer token is still required. The compose stack does not bundle Prometheus or Grafana. Manual check:
+
+```bash
+curl -fsS -H "Authorization: Bearer $METRICS_AUTH_TOKEN" \
+  https://orchestrator.example.com/metrics
+```
+
 ### nginx contract
 
 The proxy is the only public entry point:
 
 - `/api/*`, including `/api/auth/login` and `/api/auth/logout`, goes to the **frontend BFF** on `43123`.
 - `/health` goes to the **API** on `8765`.
+- `/metrics` goes to the **API** on `8765` only from allowlisted internal scrape IPs; every other client is denied by nginx, and the API still requires a bearer token.
 - `/` and all other UI routes go to the frontend on `43123`.
 - Never proxy `/api/*` directly to the API. The BFF owns the HttpOnly session cookie and adds the bearer token.
 - Set `Host`, `X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Host`, and `X-Forwarded-Proto`; enable HTTP/1.1 and WebSocket upgrade for the frontend.
