@@ -8,8 +8,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.deps import bearer_token, require_session
 from app.database import get_db
-from app.schemas import LoginCreate, TokenExchange
+from app.schemas import LoginCreate, PasswordChange, TokenExchange
 from app.services.access import (
     ALL_PERMISSIONS,
     can_read_connections,
@@ -19,6 +20,7 @@ from app.services.access import (
     team_admin_team_ids,
     visible_dag_ids,
 )
+from app.services.audit_log import append_audit
 from app.services.auth import (
     LoginDenial,
     LoginDenied,
@@ -26,6 +28,8 @@ from app.services.auth import (
     authenticate,
     authenticate_token,
     issue_session,
+    public_auth_source,
+    revoke_other_sessions,
     revoke_token,
 )
 from app.services.service_accounts import (
@@ -39,6 +43,8 @@ from app.services.login_limits import (
     login_retry_after,
     record_login_failure,
 )
+from app.services.passwords import change_local_password
+from app.services.rbac import Actor
 from app.services.session_retention import maybe_purge_expired_sessions
 
 logger = logging.getLogger("task_orchestrator.api")
@@ -140,6 +146,75 @@ def logout(request: Request, session: Session = Depends(get_db)) -> None:
         raise HTTPException(status_code=401, detail="not authenticated")
 
 
+# Only these internal session sources hold a local password hash. Local admins
+# are stored as ``local`` and local users as ``local_user``.
+_LOCAL_PASSWORD_SOURCES = frozenset({"local", "local_user"})
+_SERVICE_SOURCES = frozenset({"service", "service_account"})
+
+
+@router.post("/auth/change-password")
+def change_password(
+    body: PasswordChange,
+    request: Request,
+    session: Session = Depends(get_db),
+    actor: Actor = Depends(require_session),
+) -> dict:
+    """Change the signed-in local account's password and keep this session."""
+    if actor.service_account_id is not None or actor.auth_source in _SERVICE_SOURCES:
+        raise HTTPException(
+            status_code=403,
+            detail="Service accounts cannot change passwords here.",
+        )
+    if actor.auth_source not in _LOCAL_PASSWORD_SOURCES:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Password changes for LDAP accounts must be performed in your "
+                "identity provider."
+            ),
+        )
+    ip = client_ip(request)
+    retry_after = login_retry_after(session, actor.username, ip)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail="too many failed login attempts",
+            headers={"Retry-After": str(retry_after)},
+        )
+    outcome = change_local_password(
+        session,
+        username=actor.username,
+        current_password=body.current_password,
+        new_password=body.new_password,
+    )
+    if outcome == "not_found":
+        raise HTTPException(status_code=404, detail="local account not found")
+    if outcome == "mismatch":
+        record_login_failure(session, actor.username, ip)
+        # Commit before the 400 leaves this process: another worker must see
+        # the incremented counter, exactly like a failed login.
+        session.commit()
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+    if outcome == "unchanged":
+        raise HTTPException(
+            status_code=400,
+            detail="New password must be different from the current password.",
+        )
+    token = bearer_token(request) or ""
+    revoked = revoke_other_sessions(session, username=actor.username, token=token)
+    clear_login_failures(session, actor.username, ip)
+    append_audit(
+        session,
+        actor=actor.username,
+        action="password_changed",
+        resource_type="user",
+        resource_id=actor.username,
+        detail={"username": actor.username, "revoked_other_sessions": revoked},
+    )
+    session.commit()
+    return {"status": "ok", "revoked_other_sessions": revoked}
+
+
 @router.get("/auth/me")
 def me(request: Request, session: Session = Depends(get_db)) -> dict:
     token = _bearer(request)
@@ -167,7 +242,7 @@ def me(request: Request, session: Session = Depends(get_db)) -> dict:
     return {
         "username": actor.username,
         "role": actor.role,
-        "auth_source": actor.auth_source,
+        "auth_source": public_auth_source(actor.auth_source),
         "is_global_admin": admin,
         "team_admin_of": team_admin_team_ids(session, actor),
         "global_permissions": sorted(ALL_PERMISSIONS) if admin else [],

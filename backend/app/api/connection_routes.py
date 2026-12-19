@@ -1,4 +1,10 @@
-"""Data source, host, HTTP, and SMTP connection administration."""
+"""Data source, host, HTTP, and SMTP connection administration.
+
+Writes commit before they return. The ``get_db`` dependency commits in its
+teardown, which FastAPI runs after the response has been sent, so a client
+that reads immediately after a 201/204 can otherwise observe the pre-write
+state.
+"""
 
 from __future__ import annotations
 
@@ -179,7 +185,9 @@ def create_data_source(
     except IntegrityError:
         raise HTTPException(status_code=409, detail="data source name already exists") from None
     _audit_connection(session, actor, "connection_created", "data_source", row)
-    return data_source_payload(row)
+    payload = data_source_payload(row)
+    session.commit()
+    return payload
 
 
 @router.post("/hosts", status_code=201)
@@ -206,7 +214,9 @@ def create_host(body: HostCreate, request: Request, session: Session = Depends(g
     except IntegrityError:
         raise HTTPException(status_code=409, detail="host name already exists") from None
     _audit_connection(session, actor, "connection_created", "host", row)
-    return host_payload(row)
+    payload = host_payload(row)
+    session.commit()
+    return payload
 
 
 @router.get("/hosts")
@@ -265,7 +275,9 @@ def update_data_source(
         session, actor, "connection_updated", "data_source", row,
         changed_fields=sorted(fields),
     )
-    return data_source_payload(row)
+    payload = data_source_payload(row)
+    session.commit()
+    return payload
 
 
 @router.patch("/hosts/{host_id}")
@@ -312,7 +324,9 @@ def update_host(
         session, actor, "connection_updated", "host", row,
         changed_fields=sorted(fields),
     )
-    return host_payload(row)
+    payload = host_payload(row)
+    session.commit()
+    return payload
 
 
 @router.post("/data-sources/{source_id}/test")
@@ -352,6 +366,7 @@ def delete_data_source(
     if row is None:
         raise HTTPException(status_code=404, detail="data source not found")
     _delete_connection(session, row, kind="data_source")
+    session.commit()
 
 
 @router.post("/http-connections", status_code=201)
@@ -376,7 +391,9 @@ def create_http_connection(
     except IntegrityError:
         raise HTTPException(status_code=409, detail="http connection name already exists") from None
     _audit_connection(session, actor, "connection_created", "http_connection", row)
-    return http_connection_payload(row)
+    payload = http_connection_payload(row)
+    session.commit()
+    return payload
 
 
 @router.get("/http-connections")
@@ -422,7 +439,9 @@ def update_http_connection(
         session, actor, "connection_updated", "http_connection", row,
         changed_fields=sorted(fields),
     )
-    return http_connection_payload(row)
+    payload = http_connection_payload(row)
+    session.commit()
+    return payload
 
 
 @router.post("/http-connections/{connection_id}/test")
@@ -449,6 +468,7 @@ def delete_http_connection(
     if row is None:
         raise HTTPException(status_code=404, detail="http connection not found")
     _delete_connection(session, row, kind="http_connection")
+    session.commit()
 
 
 @router.delete("/hosts/{host_id}", status_code=204)
@@ -462,6 +482,7 @@ def delete_host(
     if row is None:
         raise HTTPException(status_code=404, detail="host not found")
     _delete_connection(session, row, kind="host")
+    session.commit()
 
 
 @router.post("/smtp-connections", status_code=201)
@@ -489,7 +510,9 @@ def create_smtp_connection(
     except IntegrityError:
         raise HTTPException(status_code=409, detail="smtp connection name already exists") from None
     _audit_connection(session, actor, "connection_created", "smtp_connection", row)
-    return smtp_connection_payload(row)
+    payload = smtp_connection_payload(row)
+    session.commit()
+    return payload
 
 
 @router.get("/smtp-connections")
@@ -547,7 +570,9 @@ def update_smtp_connection(
         session, actor, "connection_updated", "smtp_connection", row,
         changed_fields=sorted(fields),
     )
-    return smtp_connection_payload(row)
+    payload = smtp_connection_payload(row)
+    session.commit()
+    return payload
 
 
 @router.post("/smtp-connections/{connection_id}/test")
@@ -574,3 +599,4 @@ def delete_smtp_connection(
     if row is None:
         raise HTTPException(status_code=404, detail="smtp connection not found")
     _delete_connection(session, row, kind="smtp_connection")
+    session.commit()

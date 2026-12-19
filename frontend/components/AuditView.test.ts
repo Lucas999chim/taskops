@@ -32,6 +32,7 @@ const BACKEND_ACTIONS = [
   "role_deleted",
   "user_enabled",
   "user_disabled",
+  "password_changed",
   "local_user_created",
   "local_user_updated",
   "local_user_deleted",
@@ -46,6 +47,11 @@ describe("audit action labels", () => {
   it("labels version_activated as Version activated", () => {
     expect(ACTION_LABEL.version_activated).toBe("Version activated");
     expect(actionLabel("version_activated")).toBe("Version activated");
+  });
+
+  it("labels password_changed as Password changed", () => {
+    expect(ACTION_LABEL.password_changed).toBe("Password changed");
+    expect(actionLabel("password_changed")).toBe("Password changed");
   });
 
   it("has a readable label for every backend audit action", () => {
