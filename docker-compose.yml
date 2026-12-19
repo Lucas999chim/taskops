@@ -62,6 +62,8 @@ services:
       SECRET_KEY: ${SECRET_KEY:-dev-secret}
       # Optional dedicated bearer token for GET /metrics; empty disables it.
       METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:-}
+      # Optional public UI base URL for clickable /runs/<id> alert links.
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
       SESSION_ABSOLUTE_TTL_HOURS: ${SESSION_ABSOLUTE_TTL_HOURS:-12}
       SESSION_IDLE_TIMEOUT_MINUTES: ${SESSION_IDLE_TIMEOUT_MINUTES:-60}
       SESSION_PURGE_GRACE_DAYS: ${SESSION_PURGE_GRACE_DAYS:-7}
@@ -121,6 +123,7 @@ services:
       # non-development deployment with an insecure SECRET_KEY.
       ENVIRONMENT: ${ENVIRONMENT:-development}
       SECRET_KEY: ${SECRET_KEY:-dev-secret}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
       LOG_DIR: ${LOG_DIR:-logs}
       OPERATOR_TIMEOUT_SECONDS: ${OPERATOR_TIMEOUT_SECONDS:-0}
       OPERATOR_TIMEOUT_MAX_SECONDS: ${OPERATOR_TIMEOUT_MAX_SECONDS:-86400}

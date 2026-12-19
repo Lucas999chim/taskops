@@ -55,6 +55,7 @@ from app.schemas import (
     DagUpdate,
     DagVersionCreate,
     DraftWrite,
+    FailureAlertsWrite,
     PythonSyntaxHint,
     PythonSyntaxIn,
     PythonSyntaxOut,
@@ -76,6 +77,13 @@ from app.services.design_lock import LeaseKey, holding
 from app.services.design_lock import claim as claim_lease
 from app.services.design_lock import release as release_lease
 from app.services.external_task_refs import external_task_error
+from app.services.failure_alerts import (
+    FailureAlertError,
+    failure_alerts_payload,
+    send_test_alert,
+    update_failure_alerts,
+    validate_failure_alert_settings,
+)
 from app.services.graph import (
     branch_edge_error,
     control_timeout_error,
@@ -303,6 +311,87 @@ def get_dag(dag_id: int, request: Request, session: Session = Depends(get_db)) -
         permissions=permissions,
         folder_name=folder_name,
         actor=actor,
+    )
+
+
+@router.get("/dags/{dag_id}/failure-alerts")
+def get_dag_failure_alerts(
+    dag_id: int, request: Request, session: Session = Depends(get_db)
+) -> dict:
+    actor = current_actor(request)
+    dag, _permissions = require_task_perm(session, actor, dag_id, "task.view")
+    return failure_alerts_payload(dag)
+
+
+@router.put("/dags/{dag_id}/failure-alerts")
+def put_dag_failure_alerts(
+    dag_id: int,
+    body: FailureAlertsWrite,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    actor = current_actor(request)
+    dag, _permissions = require_task_perm(session, actor, dag_id, "task.edit")
+    try:
+        values = body.normalized()
+        payload = update_failure_alerts(session, actor, dag, **values)
+    except FailureAlertError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    session.commit()
+    return payload
+
+
+@router.post("/dags/{dag_id}/failure-alerts/test")
+def test_dag_failure_alerts(
+    dag_id: int,
+    request: Request,
+    body: FailureAlertsWrite | None = None,
+    session: Session = Depends(get_db),
+) -> dict:
+    """Send a live test alert through the saved or submitted enabled channels."""
+    actor = current_actor(request)
+    dag, _permissions = require_task_perm(session, actor, dag_id, "task.edit")
+    if body is None:
+        saved = failure_alerts_payload(dag)
+        values = {
+            "alert_on_failure": saved["alert_on_failure"],
+            "email_enabled": saved["email_enabled"],
+            "email_to": saved["email_to"],
+            "email_cc": saved["email_cc"],
+            "email_bcc": saved["email_bcc"],
+            "webhook_enabled": saved["webhook_enabled"],
+            "webhook_path": saved["webhook_path"],
+            "smtp_connection_id": saved["smtp_connection_id"],
+            "http_connection_id": saved["http_connection_id"],
+        }
+    else:
+        try:
+            values = body.normalized()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+    try:
+        config, smtp_id, http_id = validate_failure_alert_settings(
+            session, actor, **values
+        )
+    except FailureAlertError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
+    if not config["email_enabled"] and not config["webhook_enabled"]:
+        raise HTTPException(
+            status_code=422,
+            detail="enable email or webhook alerts before sending a test",
+        )
+    return send_test_alert(
+        dag,
+        email_enabled=bool(config["email_enabled"]),
+        email_to=list(config["email_to"]),
+        email_cc=list(config["email_cc"]),
+        email_bcc=list(config["email_bcc"]),
+        smtp_connection_id=smtp_id,
+        webhook_enabled=bool(config["webhook_enabled"]),
+        webhook_path=str(config["webhook_path"]),
+        http_connection_id=http_id,
     )
 
 

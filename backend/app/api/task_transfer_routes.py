@@ -26,10 +26,13 @@ from app.services.audit_log import (
     TASK_IMPORTED,
     append_audit,
 )
+from app.services.access import visible_connection_team_ids
+from app.services.failure_alerts import build_failure_alerts_payload
 from app.services.task_transfer import (
     TaskTransferError,
     build_export_document,
     clone_definition_for_actor,
+    clone_failure_alerts_for_actor,
     ensure_name_available,
     prepare_import,
     select_export_definition,
@@ -142,6 +145,12 @@ def import_dag(
         "permissions": sorted(permissions),
         "warnings": warnings,
         "definition": prepared.definition,
+        "failure_alerts": build_failure_alerts_payload(
+            alert_on_failure=prepared.alert_on_failure,
+            smtp_connection_id=prepared.alert_smtp_connection_id,
+            http_connection_id=prepared.alert_http_connection_id,
+            config=prepared.alert_config,
+        ),
     }
     if body.dry_run:
         return payload
@@ -152,6 +161,10 @@ def import_dag(
         folder_id=body.folder_id,
         concurrency=prepared.concurrency,
         pass_output_to_downstream=prepared.pass_output_to_downstream,
+        alert_on_failure=prepared.alert_on_failure,
+        alert_smtp_connection_id=prepared.alert_smtp_connection_id,
+        alert_http_connection_id=prepared.alert_http_connection_id,
+        alert_config=prepared.alert_config,
         schedule_enabled=False,
         schedule_cron=prepared.schedule_cron,
         schedule_daily_time=prepared.schedule_daily_time,
@@ -185,6 +198,11 @@ def import_dag(
             "missing_connections": prepared.missing_connections,
             "schedule_enabled": False,
             "published": False,
+            "failure_alerts": {
+                "alert_on_failure": prepared.alert_on_failure,
+                "email_enabled": prepared.alert_config["email_enabled"],
+                "webhook_enabled": prepared.alert_config["webhook_enabled"],
+            },
         },
     )
     session.commit()
@@ -234,6 +252,10 @@ def clone_dag(
         )
     except TaskTransferError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
+    cloned_alerts = clone_failure_alerts_for_actor(
+        session, visible_connection_team_ids(session, actor), source_dag
+    )
+    missing_connections = [*missing_connections, *cloned_alerts.missing_connections]
 
     dag = Dag(
         name=name,
@@ -241,6 +263,10 @@ def clone_dag(
         folder_id=body.folder_id,
         concurrency=source_dag.concurrency,
         pass_output_to_downstream=source_dag.pass_output_to_downstream,
+        alert_on_failure=cloned_alerts.alert_on_failure,
+        alert_smtp_connection_id=cloned_alerts.smtp_connection_id,
+        alert_http_connection_id=cloned_alerts.http_connection_id,
+        alert_config=cloned_alerts.config,
         schedule_enabled=False,
         schedule_cron=source_dag.schedule_cron,
         schedule_daily_time=source_dag.schedule_daily_time,
@@ -278,6 +304,12 @@ def clone_dag(
         "source": body.source,
         "warnings": {"missing_connections": missing_connections},
         "definition": cloned_definition,
+        "failure_alerts": build_failure_alerts_payload(
+            alert_on_failure=cloned_alerts.alert_on_failure,
+            smtp_connection_id=cloned_alerts.smtp_connection_id,
+            http_connection_id=cloned_alerts.http_connection_id,
+            config=cloned_alerts.config,
+        ),
     }
     append_audit(
         session,
@@ -293,6 +325,11 @@ def clone_dag(
             "missing_connections": missing_connections,
             "schedule_enabled": False,
             "published": False,
+            "failure_alerts": {
+                "alert_on_failure": cloned_alerts.alert_on_failure,
+                "email_enabled": cloned_alerts.config["email_enabled"],
+                "webhook_enabled": cloned_alerts.config["webhook_enabled"],
+            },
         },
     )
     session.commit()

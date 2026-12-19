@@ -549,6 +549,9 @@ export const ACTION_LABEL: Record<string, string> = {
   connection_updated: "Connection updated",
   task_imported: "Task imported",
   task_cloned: "Task cloned",
+  failure_alerts_updated: "Failure alerts updated",
+  alert_sent: "Alert sent",
+  alert_failed: "Alert failed",
 };
 
 export function actionLabel(action: string): string {

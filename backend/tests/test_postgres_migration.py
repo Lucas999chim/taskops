@@ -159,6 +159,10 @@ def test_old_postgres_schema_migrates_twice(legacy_postgres, monkeypatch):
         "schedule_cron",
         "draft_definition",
         "active_version_id",
+        "alert_on_failure",
+        "alert_smtp_connection_id",
+        "alert_http_connection_id",
+        "alert_config",
     } <= _columns(legacy_postgres, "dags")
     assert "single_run" not in _columns(legacy_postgres, "dags")
     assert {
@@ -216,9 +220,26 @@ def test_old_postgres_schema_migrates_twice(legacy_postgres, monkeypatch):
             ).upper() == "SET NULL"
             dag_indexes = {index["name"] for index in inspect(connection).get_indexes("dags")}
             assert "ix_dags_active_version_id" in dag_indexes
+            assert "ix_dags_alert_smtp_connection_id" in dag_indexes
+            assert "ix_dags_alert_http_connection_id" in dag_indexes
+            alert_fks = {
+                tuple(fk.get("constrained_columns") or []): fk
+                for fk in inspect(connection).get_foreign_keys("dags")
+                if (fk.get("constrained_columns") or [])
+                and (fk.get("constrained_columns") or [])[0]
+                in {"alert_smtp_connection_id", "alert_http_connection_id"}
+            }
+            assert set(alert_fks) == {
+                ("alert_smtp_connection_id",),
+                ("alert_http_connection_id",),
+            }
+            assert alert_fks[("alert_smtp_connection_id",)]["referred_table"] == "smtp_connections"
+            assert alert_fks[("alert_http_connection_id",)]["referred_table"] == "http_connections"
+            for foreign_key in alert_fks.values():
+                assert (foreign_key.get("options") or {}).get("ondelete", "").upper() == "RESTRICT"
             assert connection.execute(
                 text("SELECT version_num FROM alembic_version")
-            ).scalar_one() == "0003_dag_active_version"
+            ).scalar_one() == "0004_dag_failure_alerts"
     finally:
         engine.dispose()
 

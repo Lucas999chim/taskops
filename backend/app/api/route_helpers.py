@@ -46,6 +46,7 @@ from app.services.access import (
     visible_dag_ids,
 )
 from app.services.connection_gate import connection_waits
+from app.services.failure_alerts import failure_alerts_payload
 from app.services.graph import (
     is_empty_graph,
 )
@@ -206,6 +207,7 @@ def _one_dag_body(
     # Includes unpublished debug/try-run snapshots, so a Publish preview can
     # match the version number the next POST /dags/{id}/versions will create.
     payload["next_version"] = next_version_number(session, dag.id)
+    payload["failure_alerts"] = failure_alerts_payload(dag)
     return payload
 
 

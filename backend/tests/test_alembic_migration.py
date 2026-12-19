@@ -129,7 +129,7 @@ def test_fresh_database_starts_at_head_with_triggers(database):
     init_db()
     init_db()
 
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0003_dag_active_version"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
     tables = _tables(database)
     assert set(Base.metadata.tables) <= tables
     assert {
@@ -171,7 +171,7 @@ def test_unversioned_database_is_adopted_without_losing_rows(database):
     assert "alembic_version" not in _tables(database)
     init_db()
 
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0003_dag_active_version"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
     assert "schedule_cron" in _columns(database, "dags")
     assert "read_only" in _columns(database, "attempts")
     assert {"run_node_deps", "runtime_counters"} <= _tables(database)
@@ -267,7 +267,7 @@ def test_failed_startup_rolls_back_the_whole_alembic_upgrade(database, monkeypat
 
     monkeypatch.setattr(database_module, "_ensure_audit_purge_guard", original)
     init_db()
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0003_dag_active_version"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
 
 
 def test_concurrent_startup_waits_for_the_advisory_lock(database):
@@ -296,7 +296,7 @@ def test_concurrent_startup_waits_for_the_advisory_lock(database):
     thread.join(timeout=5)
 
     assert waited >= 0.2
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0003_dag_active_version"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
 
 
 def _foreign_keys(url: str, table: str) -> list[dict]:
@@ -368,7 +368,7 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
         engine.dispose()
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0003_dag_active_version"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
     for table in tables:
         assert "team_id" in _columns(database, table), table
         assert f"ix_{table}_team_id" in _index_names(database, table), table
@@ -410,7 +410,7 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
         assert _scalar(database, f"SELECT count(*) FROM {table}") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0003_dag_active_version"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
     for table in tables:
         assert "team_id" in _columns(database, table), table
         assert _scalar(database, f"SELECT count(*) FROM {table} WHERE team_id IS NULL") == 1
@@ -458,7 +458,7 @@ def test_dag_active_version_migration_round_trip_keeps_existing_rows(database):
 
     assert "active_version_id" not in _columns(database, "dags")
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0003_dag_active_version"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
     assert "active_version_id" in _columns(database, "dags")
     assert _scalar(database, "SELECT count(*) FROM dags WHERE active_version_id IS NULL") == 1
     assert "ix_dags_active_version_id" in _index_names(database, "dags")
@@ -509,7 +509,7 @@ def test_dag_active_version_migration_round_trip_keeps_existing_rows(database):
     assert _scalar(database, "SELECT count(*) FROM dag_versions WHERE dag_id = 1") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0003_dag_active_version"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
     assert "active_version_id" in _columns(database, "dags")
     assert _scalar(database, "SELECT count(*) FROM dags WHERE active_version_id IS NULL") == 1
     assert "ix_dags_active_version_id" in _index_names(database, "dags")
@@ -523,8 +523,125 @@ def test_dag_active_version_migration_round_trip_keeps_existing_rows(database):
         engine.dispose()
 
 
+def test_dag_failure_alerts_migration_round_trip_keeps_existing_rows(database):
+    lineage = "0003_dag_active_version"
+    _run_alembic(database, "upgrade", lineage)
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            smtp_id = connection.execute(
+                text(
+                    "INSERT INTO smtp_connections "
+                    "(name, host, port, security, from_address) "
+                    "VALUES ('alert-smtp', 'smtp.example.test', 587, 'starttls', "
+                    "'ops@example.test') RETURNING id"
+                )
+            ).scalar_one()
+            http_id = connection.execute(
+                text(
+                    "INSERT INTO http_connections (name, base_url) "
+                    "VALUES ('alert-http', 'https://hooks.example.test') RETURNING id"
+                )
+            ).scalar_one()
+            dag_id = connection.execute(
+                text(
+                    "INSERT INTO dags (name, concurrency, pass_output_to_downstream) "
+                    "VALUES ('existing-task', 1, FALSE) RETURNING id"
+                )
+            ).scalar_one()
+    finally:
+        engine.dispose()
+
+    assert "alert_on_failure" not in _columns(database, "dags")
+    _run_alembic(database, "upgrade", "head")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
+    assert {
+        "alert_on_failure",
+        "alert_smtp_connection_id",
+        "alert_http_connection_id",
+        "alert_config",
+    } <= _columns(database, "dags")
+    assert _scalar(
+        database, "SELECT alert_on_failure FROM dags WHERE name = 'existing-task'"
+    ) is False
+    assert _scalar(
+        database, "SELECT alert_config FROM dags WHERE name = 'existing-task'"
+    ) is None
+    indexes = _index_names(database, "dags")
+    assert "ix_dags_alert_smtp_connection_id" in indexes
+    assert "ix_dags_alert_http_connection_id" in indexes
+    alerts_fk = {
+        tuple(fk.get("constrained_columns") or []): fk
+        for fk in _foreign_keys(database, "dags")
+        if (fk.get("constrained_columns") or [])
+        and (fk.get("constrained_columns") or [])[0]
+        in {"alert_smtp_connection_id", "alert_http_connection_id"}
+    }
+    assert alerts_fk[("alert_smtp_connection_id",)]["referred_table"] == "smtp_connections"
+    assert alerts_fk[("alert_http_connection_id",)]["referred_table"] == "http_connections"
+    for foreign_key in alerts_fk.values():
+        assert (foreign_key.get("options") or {}).get("ondelete", "").upper() == "RESTRICT"
+
+    # The RESTRICT foreign keys protect bound connections even below the API.
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE dags SET alert_on_failure = TRUE, "
+                    "alert_smtp_connection_id = :smtp, alert_http_connection_id = :http "
+                    "WHERE id = :dag"
+                ),
+                {"smtp": smtp_id, "http": http_id, "dag": dag_id},
+            )
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.execute(
+                    text("DELETE FROM smtp_connections WHERE id = :id"), {"id": smtp_id}
+                )
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.execute(
+                    text("DELETE FROM http_connections WHERE id = :id"), {"id": http_id}
+                )
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE dags SET alert_on_failure = FALSE, "
+                    "alert_smtp_connection_id = NULL, alert_http_connection_id = NULL "
+                    "WHERE id = :dag"
+                ),
+                {"dag": dag_id},
+            )
+    finally:
+        engine.dispose()
+
+    _run_alembic(database, "downgrade", lineage)
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == lineage
+    remaining = _columns(database, "dags")
+    assert not remaining & {
+        "alert_on_failure",
+        "alert_smtp_connection_id",
+        "alert_http_connection_id",
+        "alert_config",
+    }
+    indexes = _index_names(database, "dags")
+    assert "ix_dags_alert_smtp_connection_id" not in indexes
+    assert "ix_dags_alert_http_connection_id" not in indexes
+    assert _scalar(database, "SELECT count(*) FROM dags WHERE name = 'existing-task'") == 1
+    assert _scalar(database, "SELECT count(*) FROM smtp_connections") == 1
+    assert _scalar(database, "SELECT count(*) FROM http_connections") == 1
+
+    _run_alembic(database, "upgrade", "head")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
+    assert "alert_on_failure" in _columns(database, "dags")
+    assert _scalar(
+        database, "SELECT alert_on_failure FROM dags WHERE name = 'existing-task'"
+    ) is False
+
+
 def test_dag_active_version_migration_round_trip_on_sqlite(tmp_path):
-    """The 0003 revision also upgrade/downgrades on a SQLite database file."""
+    """The active-version and failure-alert revisions round-trip on SQLite."""
     from pathlib import Path
 
     from alembic import command as alembic_command
@@ -585,7 +702,7 @@ def test_dag_active_version_migration_round_trip_on_sqlite(tmp_path):
             assert connection.execute(text("SELECT count(*) FROM dags")).scalar_one() == 1
             assert connection.execute(
                 text("SELECT version_num FROM alembic_version")
-            ).scalar_one() == "0003_dag_active_version"
+            ).scalar_one() == "0004_dag_failure_alerts"
 
         with engine.begin() as connection:
             config.attributes["connection"] = connection

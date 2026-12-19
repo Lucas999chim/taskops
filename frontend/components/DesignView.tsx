@@ -80,6 +80,7 @@ import {
   useOperatorCatalog,
   type OperatorCatalogEntry,
 } from "@/lib/operatorCatalog";
+import { FailureAlertsSettings } from "@/components/FailureAlertsSettings";
 import { ScheduleSettings } from "@/components/ScheduleSettings";
 
 
@@ -109,7 +110,7 @@ type VersionRow = VersionOption & {
   definition: unknown;
 };
 
-type SettingsTab = "general" | "schedule";
+type SettingsTab = "general" | "schedule" | "alerts";
 
 type SettingsBaseline = {
   name: string;
@@ -127,6 +128,7 @@ export function DesignView({
   dagId,
   embedded = false,
   active = true,
+  settingsRequest = null,
   onTaskUpdated,
   onDirtyChange,
 }: {
@@ -135,6 +137,8 @@ export function DesignView({
   embedded?: boolean;
   /** Embedded panes only own the Design lease while the Design tab is active. */
   active?: boolean;
+  /** Workspace menu request to open one Task settings tab. */
+  settingsRequest?: { tab: "alerts"; nonce: number } | null;
   /** Let the surrounding workspace refresh after task settings change. */
   onTaskUpdated?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -245,6 +249,7 @@ export function DesignView({
     folderId: null,
   });
   const [scheduleDirty, setScheduleDirty] = useState(false);
+  const [alertsDirty, setAlertsDirty] = useState(false);
   const [pendingSettingsAction, setPendingSettingsAction] = useState<PendingSettingsAction | null>(
     null,
   );
@@ -283,15 +288,33 @@ export function DesignView({
   }, []);
   const watchedRunId = watched?.dagId === dagId ? watched.runId : null;
 
-  // The task header links straight to #schedule. Hydration keeps the server's
-  // false state, so read the hash once the page is interactive.
+  // Deep links (#schedule, #failure-alerts) open the matching Task settings
+  // tab. Hydration keeps the server's false state, so read the hash once the
+  // page is interactive and follow later hash changes from the task menu.
   useEffect(() => {
-    if (window.location.hash === "#schedule") {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setSettingsTab("schedule");
-      setSettingsOpen(true);
-    }
+    const openFromHash = () => {
+      if (window.location.hash === "#schedule") {
+        setSettingsTab("schedule");
+        setSettingsOpen(true);
+      } else if (window.location.hash === "#failure-alerts") {
+        setSettingsTab("alerts");
+        setSettingsOpen(true);
+      }
+    };
+    openFromHash();
+    window.addEventListener("hashchange", openFromHash);
+    return () => window.removeEventListener("hashchange", openFromHash);
   }, []);
+
+  useEffect(() => {
+    if (!settingsRequest) return;
+    const timer = window.setTimeout(() => {
+      setSettingsTab(settingsRequest.tab);
+      setPendingSettingsAction(null);
+      setSettingsOpen(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [settingsRequest]);
 
   const applyDefinition = useCallback((definition: unknown) => {
     const flow = flowFromDefinition(definition);
@@ -923,9 +946,16 @@ export function DesignView({
     }
   }
 
+  function settingsTabDirty(tab: SettingsTab): boolean {
+    if (tab === "general") return generalSettingsDirty;
+    if (tab === "schedule") return scheduleDirty;
+    return alertsDirty;
+  }
+
   function openSettings() {
     setSettingsTab("general");
     setScheduleDirty(false);
+    setAlertsDirty(false);
     setPendingSettingsAction(null);
     setSettingsOpen(true);
   }
@@ -941,15 +971,12 @@ export function DesignView({
     setSettingsOpen(false);
     setPendingSettingsAction(null);
     setScheduleDirty(false);
+    setAlertsDirty(false);
   }
 
   function requestCloseSettings() {
-    if (settingsTab === "general" && generalSettingsDirty) {
-      setPendingSettingsAction({ kind: "close", from: "general" });
-      return;
-    }
-    if (settingsTab === "schedule" && scheduleDirty) {
-      setPendingSettingsAction({ kind: "close", from: "schedule" });
+    if (settingsTabDirty(settingsTab)) {
+      setPendingSettingsAction({ kind: "close", from: settingsTab });
       return;
     }
     closeSettings();
@@ -957,29 +984,23 @@ export function DesignView({
 
   function requestSettingsTab(next: SettingsTab) {
     if (next === settingsTab) return;
-    if (settingsTab === "general" && generalSettingsDirty) {
-      setPendingSettingsAction({ kind: "switch", from: "general", tab: next });
+    if (settingsTabDirty(settingsTab)) {
+      setPendingSettingsAction({ kind: "switch", from: settingsTab, tab: next });
       return;
     }
-    if (settingsTab === "schedule" && scheduleDirty) {
-      setPendingSettingsAction({ kind: "switch", from: "schedule", tab: next });
-      return;
-    }
-    if (next === "general") setScheduleDirty(false);
+    if (next !== "schedule") setScheduleDirty(false);
+    if (next !== "alerts") setAlertsDirty(false);
     setSettingsTab(next);
   }
 
   function requestManageAccess() {
-    if (settingsTab === "general" && generalSettingsDirty) {
-      setPendingSettingsAction({ kind: "access", from: "general" });
-      return;
-    }
-    if (settingsTab === "schedule" && scheduleDirty) {
-      setPendingSettingsAction({ kind: "access", from: "schedule" });
+    if (settingsTabDirty(settingsTab)) {
+      setPendingSettingsAction({ kind: "access", from: settingsTab });
       return;
     }
     setSettingsOpen(false);
     setScheduleDirty(false);
+    setAlertsDirty(false);
     setAccessOpen(true);
   }
 
@@ -988,7 +1009,8 @@ export function DesignView({
     if (!action) return;
     setPendingSettingsAction(null);
     if (action.from === "general") resetGeneralSettings();
-    else setScheduleDirty(false);
+    else if (action.from === "schedule") setScheduleDirty(false);
+    else setAlertsDirty(false);
     if (action.kind === "close") {
       closeSettings();
       return;
@@ -998,7 +1020,8 @@ export function DesignView({
       setAccessOpen(true);
       return;
     }
-    if (action.tab === "general") setScheduleDirty(false);
+    if (action.tab !== "schedule") setScheduleDirty(false);
+    if (action.tab !== "alerts") setAlertsDirty(false);
     setSettingsTab(action.tab);
   }
 
@@ -1938,6 +1961,23 @@ export function DesignView({
                   />
                 ),
               },
+              {
+                key: "alerts",
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    Failure Alerts
+                    {alertsDirty ? <Tag color="orange">Unsaved</Tag> : null}
+                  </span>
+                ),
+                children: (
+                  <FailureAlertsSettings
+                    taskId={dagId}
+                    allowConfigure={allowed}
+                    onDirtyChange={setAlertsDirty}
+                    onSaved={() => onTaskUpdated?.()}
+                  />
+                ),
+              },
             ]}
           />
         </div>
@@ -1990,7 +2030,9 @@ export function DesignView({
       >
         {pendingSettingsAction?.from === "schedule"
           ? "The schedule has unsaved changes. Switching tabs or closing settings will discard them."
-          : "Task settings have unsaved changes. Switching tabs or closing settings will discard them."}
+          : pendingSettingsAction?.from === "alerts"
+            ? "Failure alert settings have unsaved changes. Switching tabs or closing settings will discard them."
+            : "Task settings have unsaved changes. Switching tabs or closing settings will discard them."}
       </Modal>
     </div>
     </OperatorCatalogProvider>
