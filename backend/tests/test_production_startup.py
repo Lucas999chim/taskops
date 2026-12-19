@@ -19,6 +19,24 @@ from app.config import (
 LONG_SECRET = "9f2c7d4a1b8e6f03c5d2a7b9e4f1c8d6"  # 32 random-looking characters
 
 
+def test_compose_maps_environment_and_secret_key_to_api_and_worker():
+    """The official Compose stack must give both services the same settings."""
+    from pathlib import Path
+
+    compose = (
+        Path(__file__).resolve().parents[2] / "docker-compose.yml"
+    ).read_text(encoding="utf-8")
+    for service, next_service in (("api", "worker"), ("worker", "frontend")):
+        block = compose.split(f"\n  {service}:", 1)[1].split(
+            f"\n  {next_service}:", 1
+        )[0]
+        environment = block.split("\n    environment:\n", 1)[1].split(
+            "\n    volumes:\n", 1
+        )[0]
+        assert "ENVIRONMENT: ${ENVIRONMENT:-development}" in environment
+        assert "SECRET_KEY: ${SECRET_KEY:-dev-secret}" in environment
+
+
 @pytest.mark.parametrize("environment", sorted(LOCAL_ENVIRONMENTS))
 @pytest.mark.parametrize("secret_key", ["", "dev-secret", "change-me", "short"])
 def test_local_environments_keep_development_defaults(environment, secret_key):
