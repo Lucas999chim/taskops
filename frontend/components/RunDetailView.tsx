@@ -1,6 +1,7 @@
 "use client";
 
 import { AttemptLog } from "@/components/AttemptLog";
+import { LogSearchBar } from "@/components/LogSearchBar";
 import { XcomPanel } from "@/components/XcomPanel";
 import { EmptyHint } from "@/components/EmptyHint";
 import { Forbidden } from "@/components/Forbidden";
@@ -27,6 +28,8 @@ import { parseDefinition } from "@/lib/dagDefinition";
 import { canMarkNodeSuccess, canMarkRunSuccess } from "@/lib/markSuccess";
 import { useOperatorCatalog } from "@/lib/operatorCatalog";
 import { downstreamInOrder } from "@/lib/retryPlan";
+import { linesForNode, scrollLogTarget } from "@/lib/logSearch";
+import { useLogSearch, type LogSearchTarget } from "@/lib/useLogSearch";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
 import {
   documentIsVisible,
@@ -35,7 +38,14 @@ import {
 } from "@/lib/useDocumentVisible";
 import { canMutateRun } from "@/lib/session";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   Alert,
   App,
@@ -177,6 +187,36 @@ export function RunDetailView({
   const logBodyRef = useRef<HTMLDivElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const onLogScroll = usePinnedLogScroll(logBodyRef, logText, logAttemptId);
+  const logLines = useMemo(
+    () => linesForNode(logNodeId ?? "log", logText),
+    [logNodeId, logText],
+  );
+  const [logScrollTarget, setLogScrollTarget] = useState<
+    | { kind: "match"; nodeId: string; lineIndex: number; matchIndex: number }
+    | { kind: "error"; nodeId: string; lineIndex: number }
+    | null
+  >(null);
+  const handleLogSearchNavigate = useCallback((target: LogSearchTarget) => {
+    setLogScrollTarget(
+      target.kind === "match"
+        ? {
+            kind: "match",
+            nodeId: target.match.nodeId,
+            lineIndex: target.match.lineIndex,
+            matchIndex: target.match.index,
+          }
+        : {
+            kind: "error",
+            nodeId: target.line.nodeId,
+            lineIndex: target.line.lineIndex,
+          },
+    );
+  }, []);
+  const logSearch = useLogSearch({
+    lines: logLines,
+    onNavigate: handleLogSearchNavigate,
+  });
+  const { reset: resetLogSearch } = logSearch;
 
   useEffect(() => {
     if (!visible) return;
@@ -330,8 +370,40 @@ export function RunDetailView({
     };
   }, [logAttemptId, runId]);
 
+  useEffect(() => {
+    if (logScrollTarget === null) return;
+    const body = logBodyRef.current;
+    if (!body) return;
+    let element: Element | null = null;
+    if (logScrollTarget.kind === "match") {
+      for (const candidate of body.querySelectorAll("[data-log-match]")) {
+        if (
+          candidate.getAttribute("data-log-match") ===
+          String(logScrollTarget.matchIndex)
+        ) {
+          element = candidate;
+          break;
+        }
+      }
+    }
+    if (!element) {
+      const key = `${logScrollTarget.nodeId}:${logScrollTarget.lineIndex}`;
+      for (const candidate of body.querySelectorAll("[data-log-line]")) {
+        if (candidate.getAttribute("data-log-line") === key) {
+          element = candidate;
+          break;
+        }
+      }
+    }
+    scrollLogTarget(body, element);
+  }, [logScrollTarget]);
+
   function openLog(context: AttemptContext) {
     switchConsoleTab("logs");
+    if (context.nodeId !== logNodeId || context.attemptId !== logAttemptId) {
+      resetLogSearch();
+      setLogScrollTarget(null);
+    }
     setLogNodeId(context.nodeId);
     setLogAttemptId(context.attemptId);
     setLogText("");
@@ -910,6 +982,23 @@ export function RunDetailView({
                     {logError ? (
                       <Alert type="error" showIcon style={{ marginBottom: 8 }} title={logError} />
                     ) : null}
+                    {logNodeId !== null ? (
+                      <div className="mb-2">
+                        <LogSearchBar
+                          query={logSearch.query}
+                          onQueryChange={logSearch.setQuery}
+                          total={logSearch.matches.length}
+                          activeIndex={logSearch.activeIndex}
+                          onPrev={() => logSearch.navigate(-1)}
+                          onNext={() => logSearch.navigate(1)}
+                          errorsOnly={logSearch.errorsOnly}
+                          onToggleErrorsOnly={logSearch.toggleErrorsOnly}
+                          errorCount={logSearch.errorCount}
+                          onNextError={logSearch.nextError}
+                          disabled={logAttemptId === null || logEmpty}
+                        />
+                      </div>
+                    ) : null}
                     {logNodeId === null ? (
                       <Empty
                         image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -939,7 +1028,17 @@ export function RunDetailView({
                         {logLoading && logText === "" ? (
                           "Reading log"
                         ) : (
-                          <AttemptLog text={logText} terminal />
+                          <AttemptLog
+                            text={logText}
+                            terminal
+                            matches={logSearch.matches}
+                            activeMatchIndex={logSearch.activeIndex}
+                            errorsOnly={logSearch.errorsOnly}
+                            activeErrorLine={
+                              logSearch.activeErrorLine?.lineIndex ?? null
+                            }
+                            lineKeyPrefix={logNodeId ?? "log"}
+                          />
                         )}
                       </div>
                     )}

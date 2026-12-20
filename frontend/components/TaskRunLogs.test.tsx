@@ -1,0 +1,273 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { TaskRunLogs } from "@/components/TaskRunLogs";
+import type { RunLogNode, RunLogs } from "@/lib/taskWorkspace";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function node(overrides: Partial<RunLogNode> & { node_id: string; log: string }): RunLogNode {
+  return {
+    label: overrides.node_id,
+    operator_type: "bash",
+    attempt_id: 11,
+    attempt_number: 1,
+    retry_index: 0,
+    status: "success",
+    started_at: "2026-12-20T10:00:01Z",
+    finished_at: "2026-12-20T10:00:02Z",
+    duration_ms: 1000,
+    error: null,
+    log_truncated: false,
+    log_omitted: false,
+    log_bytes: overrides.log.length,
+    failure_cause: null,
+    ...overrides,
+  };
+}
+
+function sampleLogs(): RunLogs {
+  return {
+    run_id: 7,
+    dag_id: 3,
+    dag_name: "demo",
+    status: "failed",
+    version: 1,
+    created_at: "2026-12-20T10:00:00Z",
+    started_at: "2026-12-20T10:00:01Z",
+    finished_at: "2026-12-20T10:00:05Z",
+    updated_at: "2026-12-20T10:00:05Z",
+    nodes: [
+      node({
+        node_id: "say",
+        label: "say-hi",
+        log: [
+          "[2026-12-20T10:00:01.000Z] INFO - started bash",
+          "[2026-12-20T10:00:01.100Z] INFO - Needle one",
+          "[2026-12-20T10:00:01.200Z] INFO - nothing in this line",
+          "[2026-12-20T10:00:01.300Z] INFO - needle two and NEEDLE three",
+        ].join("\n") + "\n",
+      }),
+      node({
+        node_id: "fail",
+        label: "fail-step",
+        status: "failed",
+        error: "exit 1",
+        log: [
+          "[2026-12-20T10:00:02.000Z] INFO - started bash",
+          "[2026-12-20T10:00:02.100Z] INFO - booting",
+          "[2026-12-20T10:00:02.200Z] WARN - retrying soon",
+          "[2026-12-20T10:00:02.300Z] ERROR - bash exited with code 1",
+          "[2026-12-20T10:00:02.400Z] INFO - Traceback (most recent call last):",
+          "[2026-12-20T10:00:02.500Z] INFO - child failed with exit code 2",
+          "[2026-12-20T10:00:02.600Z] INFO - all good now",
+        ].join("\n") + "\n",
+      }),
+    ],
+  };
+}
+
+function flush() {
+  return act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  )?.set;
+  setter?.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+describe("TaskRunLogs search", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    document.body.innerHTML = "";
+  });
+
+  async function render(logs: RunLogs | null = sampleLogs(), runId: number | null = 7) {
+    act(() => {
+      root.render(
+        <TaskRunLogs
+          runId={runId}
+          logs={logs}
+          loading={false}
+          error={null}
+          onRetry={() => undefined}
+        />,
+      );
+    });
+    await flush();
+  }
+
+  function searchInput(): HTMLInputElement {
+    const input = container.querySelector<HTMLInputElement>('[data-testid="log-search-input"]');
+    expect(input).not.toBeNull();
+    return input!;
+  }
+
+  function countText(): string {
+    return (
+      container.querySelector('[data-testid="log-search-count"]')?.textContent?.trim() ?? ""
+    );
+  }
+
+  function activeMarks(): Element[] {
+    return Array.from(container.querySelectorAll('[data-log-match-active="true"]'));
+  }
+
+  it("highlights keyword matches, shows the count, and navigates with buttons and keys", async () => {
+    await render();
+    // Non-failed nodes start collapsed; typing a keyword opens the matching one.
+    expect(container.textContent).not.toContain("Needle one");
+    expect(countText()).toBe("0 / 0");
+
+    const input = searchInput();
+    act(() => setInputValue(input, "needle"));
+    await flush();
+
+    expect(countText()).toBe("1 / 3");
+    expect(container.textContent).toContain("Needle one");
+    const marks = Array.from(container.querySelectorAll("mark.log-match"));
+    expect(marks.map((mark) => mark.textContent)).toEqual(["Needle", "needle", "NEEDLE"]);
+    expect(activeMarks().map((mark) => mark.getAttribute("data-log-match"))).toEqual(["0"]);
+
+    const next = container.querySelector<HTMLButtonElement>('[data-testid="log-search-next"]')!;
+    const prev = container.querySelector<HTMLButtonElement>('[data-testid="log-search-prev"]')!;
+    act(() => next.click());
+    expect(countText()).toBe("2 / 3");
+    expect(activeMarks().map((mark) => mark.getAttribute("data-log-match"))).toEqual(["1"]);
+
+    act(() => next.click());
+    expect(countText()).toBe("3 / 3");
+    act(() => next.click());
+    expect(countText()).toBe("1 / 3");
+    act(() => prev.click());
+    expect(countText()).toBe("3 / 3");
+
+    // Enter advances and Shift+Enter goes back.
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(countText()).toBe("1 / 3");
+    act(() => {
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true }),
+      );
+    });
+    expect(countText()).toBe("3 / 3");
+
+    // A keyword with no occurrence reports 0 / 0 and leaves no marks.
+    act(() => setInputValue(input, "absent-token"));
+    await flush();
+    expect(countText()).toBe("0 / 0");
+    expect(container.querySelectorAll("mark.log-match")).toHaveLength(0);
+  });
+
+  it("Errors only filters to error lines and Next error cycles through them", async () => {
+    await render();
+    const errorsOnly = container.querySelector<HTMLButtonElement>(
+      '[data-testid="log-errors-only"]',
+    )!;
+    const nextError = container.querySelector<HTMLButtonElement>(
+      '[data-testid="log-next-error"]',
+    )!;
+    expect(container.querySelector('[data-testid="log-error-count"]')?.textContent).toBe(
+      "3 errors",
+    );
+
+    act(() => errorsOnly.click());
+    await flush();
+
+    expect(errorsOnly.getAttribute("aria-pressed")).toBe("true");
+    const rows = Array.from(container.querySelectorAll("[data-log-line]"));
+    expect(rows).toHaveLength(3);
+    expect(rows.every((row) => row.getAttribute("data-log-error") === "true")).toBe(true);
+    expect(rows[0].getAttribute("data-log-line")).toBe("fail:3");
+    expect(rows[0].getAttribute("data-log-error-active")).toBe("true");
+    expect(container.textContent).not.toContain("booting");
+    expect(container.textContent).not.toContain("all good now");
+
+    act(() => nextError.click());
+    expect(
+      container.querySelector('[data-log-error-active="true"]')?.getAttribute("data-log-line"),
+    ).toBe("fail:4");
+    act(() => nextError.click());
+    expect(
+      container.querySelector('[data-log-error-active="true"]')?.getAttribute("data-log-line"),
+    ).toBe("fail:5");
+    act(() => nextError.click());
+    expect(
+      container.querySelector('[data-log-error-active="true"]')?.getAttribute("data-log-line"),
+    ).toBe("fail:3");
+
+    // Turning Errors only off restores every line and clears the filter state.
+    act(() => errorsOnly.click());
+    await flush();
+    expect(errorsOnly.getAttribute("aria-pressed")).toBe("false");
+    // The failed node stays open with all seven rows; the collapsed node stays closed.
+    expect(container.querySelectorAll("[data-log-line]")).toHaveLength(7);
+    expect(container.textContent).toContain("booting");
+  });
+
+  it("keeps the search state and counts accurate across live polling and node filtering", async () => {
+    await render();
+    const input = searchInput();
+    act(() => setInputValue(input, "needle"));
+    await flush();
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="log-search-next"]')!.click());
+    expect(countText()).toBe("2 / 3");
+
+    // Polling appends new log lines: the active match stays put and the total grows.
+    const updated = sampleLogs();
+    updated.updated_at = "2026-12-20T10:00:06Z";
+    updated.nodes[0] = {
+      ...updated.nodes[0],
+      log:
+        updated.nodes[0].log +
+        "[2026-12-20T10:00:01.400Z] INFO - more needle and needle\n",
+    };
+    await render(updated);
+    expect(countText()).toBe("2 / 5");
+    expect(activeMarks().map((mark) => mark.getAttribute("data-log-match"))).toEqual(["1"]);
+
+    // Node filter still narrows the console and the search follows the visible node.
+    const filter = container.querySelector<HTMLButtonElement>('button[aria-label="Node filter"]')!;
+    act(() => filter.click());
+    await flush();
+    const option = Array.from(document.querySelectorAll('[role="option"]')).find((row) =>
+      row.textContent?.includes("fail-step"),
+    );
+    expect(option).toBeTruthy();
+    act(() => (option as HTMLElement).click());
+    await flush();
+    expect(container.textContent).not.toContain("Needle one");
+    expect(container.textContent).toContain("booting");
+    expect(countText()).toBe("0 / 0");
+  });
+
+  it("disables search controls when no run is selected", async () => {
+    await render(null, null);
+    expect(searchInput().disabled).toBe(true);
+    const errorsOnly = container.querySelector<HTMLButtonElement>(
+      '[data-testid="log-errors-only"]',
+    )!;
+    expect(errorsOnly.disabled).toBe(true);
+    expect(countText()).toBe("0 / 0");
+  });
+});

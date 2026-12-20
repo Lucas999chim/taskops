@@ -10,12 +10,25 @@ import {
   Terminal,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { AttemptLog } from "@/components/AttemptLog";
+import { LogSearchBar } from "@/components/LogSearchBar";
 import { StatusTag } from "@/components/StatusTag";
 import { App, Select } from "@/components/ui/kit";
 import { copyText } from "@/lib/clipboard";
+import {
+  collectLogLines,
+  scrollLogTarget,
+  type LogMatch,
+} from "@/lib/logSearch";
 import { formatDurationMs, formatInMacau } from "@/lib/runDisplay";
 import {
   filterSegments,
@@ -25,8 +38,20 @@ import {
   type RunLogNode,
   type RunLogs,
 } from "@/lib/taskWorkspace";
+import { useLogSearch, type LogSearchTarget } from "@/lib/useLogSearch";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
 import { cn } from "@/lib/utils";
+
+type LogScrollTarget =
+  | { kind: "match"; nodeId: string; lineIndex: number; matchIndex: number }
+  | { kind: "error"; nodeId: string; lineIndex: number };
+
+type NodeLogHighlight = {
+  matches: readonly LogMatch[];
+  activeMatchIndex: number | null;
+  errorsOnly: boolean;
+  activeErrorLine: number | null;
+};
 
 export function TaskRunLogs({
   runId,
@@ -44,13 +69,49 @@ export function TaskRunLogs({
   const { message } = App.useApp();
   const [nodeFilter, setNodeFilter] = useState("all");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [scrollTarget, setScrollTarget] = useState<LogScrollTarget | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const nodes = useMemo(() => logs?.nodes ?? [], [logs]);
   const activeFilter =
     nodeFilter !== "all" && nodes.some((node) => node.node_id === nodeFilter)
       ? nodeFilter
       : "all";
-  const visible = filterSegments(nodes, activeFilter);
+  const visible = useMemo(
+    () => filterSegments(nodes, activeFilter),
+    [nodes, activeFilter],
+  );
+  const lines = useMemo(() => collectLogLines(visible), [visible]);
+  const handleSearchNavigate = useCallback((target: LogSearchTarget) => {
+    const nodeId =
+      target.kind === "match" ? target.match.nodeId : target.line.nodeId;
+    setCollapsed((current) =>
+      current[nodeId] === false ? current : { ...current, [nodeId]: false },
+    );
+    setScrollTarget(
+      target.kind === "match"
+        ? {
+            kind: "match",
+            nodeId: target.match.nodeId,
+            lineIndex: target.match.lineIndex,
+            matchIndex: target.match.index,
+          }
+        : {
+            kind: "error",
+            nodeId: target.line.nodeId,
+            lineIndex: target.line.lineIndex,
+          },
+    );
+  }, []);
+  const search = useLogSearch({ lines, onNavigate: handleSearchNavigate });
+  const matchesByNode = useMemo(() => {
+    const grouped = new Map<string, LogMatch[]>();
+    for (const match of search.matches) {
+      const list = grouped.get(match.nodeId);
+      if (list) list.push(match);
+      else grouped.set(match.nodeId, [match]);
+    }
+    return grouped;
+  }, [search.matches]);
   const summary = summarizeSegments(nodes);
   const signature = `${logs?.updated_at ?? ""}:${activeFilter}:${visible.map((node) => node.log.length).join(",")}`;
   const onScroll = usePinnedLogScroll(bodyRef, signature, runId);
@@ -62,6 +123,55 @@ export function TaskRunLogs({
     }, 0);
     return () => window.clearTimeout(timer);
   }, [logs]);
+
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body || scrollTarget === null) return;
+    let element: Element | null = null;
+    if (scrollTarget.kind === "match") {
+      for (const candidate of body.querySelectorAll("[data-log-match]")) {
+        if (
+          candidate.getAttribute("data-log-match") ===
+          String(scrollTarget.matchIndex)
+        ) {
+          element = candidate;
+          break;
+        }
+      }
+    }
+    if (!element) {
+      const key = `${scrollTarget.nodeId}:${scrollTarget.lineIndex}`;
+      for (const candidate of body.querySelectorAll("[data-log-line]")) {
+        if (candidate.getAttribute("data-log-line") === key) {
+          element = candidate;
+          break;
+        }
+      }
+    }
+    scrollLogTarget(body, element);
+  }, [scrollTarget]);
+
+  function handleToggleErrorsOnly() {
+    if (!search.errorsOnly) {
+      const errorNodes = new Set(
+        lines.filter((line) => line.isError).map((line) => line.nodeId),
+      );
+      if (errorNodes.size > 0) {
+        setCollapsed((current) => {
+          let changed = false;
+          const next = { ...current };
+          for (const nodeId of errorNodes) {
+            if (next[nodeId] !== false) {
+              next[nodeId] = false;
+              changed = true;
+            }
+          }
+          return changed ? next : current;
+        });
+      }
+    }
+    search.toggleErrorsOnly();
+  }
 
   async function copyAll() {
     const copied = await copyText(segmentsAsText(visible));
@@ -158,6 +268,22 @@ export function TaskRunLogs({
         </div>
       </div>
 
+      <div className="border-b border-border px-3 py-1.5">
+        <LogSearchBar
+          query={search.query}
+          onQueryChange={search.setQuery}
+          total={search.matches.length}
+          activeIndex={search.activeIndex}
+          onPrev={() => search.navigate(-1)}
+          onNext={() => search.navigate(1)}
+          errorsOnly={search.errorsOnly}
+          onToggleErrorsOnly={handleToggleErrorsOnly}
+          errorCount={search.errorCount}
+          onNextError={search.nextError}
+          disabled={!logs || visible.length === 0}
+        />
+      </div>
+
       <div
         ref={bodyRef}
         onScroll={onScroll}
@@ -210,6 +336,15 @@ export function TaskRunLogs({
                     [node.node_id]: current[node.node_id] !== true,
                   }))
                 }
+                highlight={{
+                  matches: matchesByNode.get(node.node_id) ?? [],
+                  activeMatchIndex: search.activeIndex,
+                  errorsOnly: search.errorsOnly,
+                  activeErrorLine:
+                    search.activeErrorLine?.nodeId === node.node_id
+                      ? search.activeErrorLine.lineIndex
+                      : null,
+                }}
               />
             ))}
           </div>
@@ -249,10 +384,12 @@ function NodeSegment({
   node,
   open,
   onToggle,
+  highlight,
 }: {
   node: RunLogNode;
   open: boolean;
   onToggle: () => void;
+  highlight: NodeLogHighlight;
 }) {
   const failed = node.status === "failed";
   return (
@@ -309,7 +446,14 @@ function NodeSegment({
           ) : null}
           {node.log ? (
             <div className="overflow-x-auto">
-              <AttemptLog text={node.log} />
+              <AttemptLog
+                text={node.log}
+                matches={highlight.matches}
+                activeMatchIndex={highlight.activeMatchIndex}
+                errorsOnly={highlight.errorsOnly}
+                activeErrorLine={highlight.activeErrorLine}
+                lineKeyPrefix={node.node_id}
+              />
             </div>
           ) : node.log_omitted ? null : (
             <p className="py-2 text-[11px] text-fg-muted">
