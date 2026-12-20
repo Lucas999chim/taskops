@@ -25,6 +25,7 @@ from app.services.lifecycle import status_value
 from app.services.logs import attempt_log_file, log_row_details, log_timestamp
 from app.services.html_sanitize import sanitize_definition_html
 from app.services.node_runs import ready_attempt_ids, run_node_counts
+from app.services.reschedule import wake_hidden
 from app.services.run_inputs import inputs_payload
 
 
@@ -82,9 +83,13 @@ def attempt_payload(
         "selected_nodes": attempt.selected_nodes,
         "failure_cause": attempt.failure_cause,
         "lease_expires_at": _iso(attempt.lease_expires_at),
-        # Reschedule foundation. Additive for existing API clients.
+        # Reschedule foundation. Additive for existing API clients. A wake time
+        # derived from a secret Variable or sensitive input stays internal for
+        # the scheduler and is never returned by the API.
         "first_started_at": _iso(attempt.first_started_at),
-        "reschedule_at": _iso(attempt.reschedule_at),
+        "reschedule_at": (
+            None if wake_hidden(attempt.sensor_state) else _iso(attempt.reschedule_at)
+        ),
         "reschedule_summary": _reschedule_summary(attempt.sensor_state),
         "sensor_state": attempt.sensor_state,
     }

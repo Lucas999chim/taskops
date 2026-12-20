@@ -235,7 +235,8 @@ test("wait node with a secret target masks logs and reschedule summaries", async
   test.setTimeout(90_000);
   const suffix = `${Date.now()}`;
   const key = `E2E_WAIT_${suffix}`;
-  const wakeAt = "2099-01-01T00:00:00+00:00";
+  const wakeAt = "2099-01-01T08:00:00+08:00";
+  const wakeAtUtc = "2099-01-01T00:00:00+00:00";
   await signIn(page);
   try {
     await json(
@@ -295,11 +296,14 @@ test("wait node with a secret target masks logs and reschedule summaries", async
     const wait = (body.attempts as Array<Record<string, unknown>>).find(
       (row) => row.node_id === "wait",
     )!;
-    expect(wait.reschedule_at).not.toBeNull();
+    expect(wait.reschedule_at).toBeNull();
     expect(wait.reschedule_summary).toBe("wait until ***");
     expect((wait.sensor_state as Record<string, unknown>).summary).toBe("wait until ***");
-    expect(JSON.stringify(wait.sensor_state)).not.toContain(wakeAt);
+    expect((wait.sensor_state as Record<string, unknown>).__wake_hidden__).toBe(true);
+    expect(JSON.stringify(body)).not.toContain(wakeAt);
+    expect(JSON.stringify(body)).not.toContain(wakeAtUtc);
     expect(String(wait.reschedule_summary)).not.toContain(wakeAt);
+    expect(String(wait.reschedule_summary)).not.toContain(wakeAtUtc);
 
     const logResponse = await page.request.get(
       `/api/runs/${runId}/attempts/${wait.id as number}/log`,
@@ -309,6 +313,7 @@ test("wait node with a secret target masks logs and reschedule summaries", async
     expect(log).toContain("running timedelta: wait until ***");
     expect(log).toContain("rescheduled (round 1): wait until ***; next check at ***");
     expect(log).not.toContain(wakeAt);
+    expect(log).not.toContain(wakeAtUtc);
 
     const cancelled = await page.request.post(`/api/runs/${runId}/cancel`);
     expect(cancelled.ok()).toBeTruthy();

@@ -80,8 +80,15 @@ def resolve_wait(
     run_scheduled_for: datetime | None,
     run_created_at: datetime | None,
     now: datetime | None = None,
+    mask_target: bool = False,
 ) -> WaitSpec:
-    """Resolve a Wait configuration into one aware UTC target time."""
+    """Resolve a Wait configuration into one aware UTC target time.
+
+    ``mask_target`` hides the displayed ``target_time`` in ``detail`` and
+    ``summary`` as ``***``. Callers set it when the target came from a secret
+    Variable or sensitive input, so reformatting the timestamp to UTC cannot
+    leak the resolved value through logs or persisted summaries.
+    """
     moment = aware(now) or datetime.now(timezone.utc)
     mode = config.get("mode", DEFAULT_MODE)
     if mode not in WAIT_MODES:
@@ -137,7 +144,7 @@ def resolve_wait(
         target = parsed.astimezone(timezone.utc)
     except (OverflowError, ValueError):
         raise WaitRejected("target_time is outside the supported datetime range") from None
-    shown = target.isoformat()
+    shown = "***" if mask_target else target.isoformat()
     return WaitSpec(
         mode=mode,
         target=target,
@@ -156,23 +163,29 @@ def run_timedelta(
     first_started_at: datetime | None = None,
     run_scheduled_for: datetime | None = None,
     run_created_at: datetime | None = None,
+    visible: dict | None = None,
 ) -> OperatorOutcome:
     append_log(log_path, started_message(OPERATOR), level="INFO")
+    # A Wait whose rendered config differs once secret values are masked has a
+    # secret-derived target: hide the displayed time in logs and summaries.
+    mask_target = visible is not None and visible != config
     try:
         spec = resolve_wait(
             config,
             first_started_at=first_started_at,
             run_scheduled_for=run_scheduled_for,
             run_created_at=run_created_at,
+            mask_target=mask_target,
         )
     except WaitRejected as exc:
         append_log(log_path, failed_message(OPERATOR, exc.reason), level="ERROR")
         return OperatorOutcome("failed", exc.reason, retryable=False)
     append_log(log_path, running_message(OPERATOR, spec.detail), level="INFO")
     if preview:
+        shown = "***" if mask_target else spec.target.isoformat()
         append_log(
             log_path,
-            f"preview: would reschedule until {spec.target.isoformat()}; "
+            f"preview: would reschedule until {shown}; "
             "debug/try run does not wait",
             level="INFO",
         )
@@ -224,6 +237,7 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
         first_started_at=ctx.first_started_at,
         run_scheduled_for=ctx.run_scheduled_for,
         run_created_at=ctx.run_created_at,
+        visible=dict(ctx.visible) if isinstance(ctx.visible, dict) else None,
     )
 
 

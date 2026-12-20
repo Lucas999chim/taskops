@@ -275,16 +275,29 @@ def _evaluate_wait(
     xcom, _typed = load_run_xcom(session, run.id)
     try:
         with open_scope(run.id, definition, dry_run=False) as scope:
+            sites = expand_sites(WAIT_OPERATOR)
+            parents = direct_parents(definition, attempt.node_id or "")
             config = render_templates(
                 dict(raw),
-                sites=expand_sites(WAIT_OPERATOR),
-                parents=direct_parents(definition, attempt.node_id or ""),
+                sites=sites,
+                parents=parents,
                 xcom=xcom,
                 scope=scope,
+            )
+            visible = render_templates(
+                dict(raw),
+                sites=sites,
+                parents=parents,
+                xcom=xcom,
+                scope=scope.for_log(),
             )
     except Exception as exc:
         append_log(log_path, failed_message(WAIT_OPERATOR, str(exc)), level="ERROR")
         return AttemptStatus.FAILED, now, {}, True, True
+    # A masked render means a secret Variable or sensitive input fed this Wait
+    # config. Hide the displayed target regardless of how the resolved value
+    # was formatted: UTC normalisation can differ textually from the secret.
+    hide_wake = visible != config
     started = aware(attempt.first_started_at)
     first_log = started is None
     if started is None:
@@ -301,6 +314,7 @@ def _evaluate_wait(
                 run_scheduled_for=run.scheduled_for,
                 run_created_at=run.created_at,
                 now=now,
+                mask_target=hide_wake,
             )
         except WaitRejected as exc:
             append_log(log_path, failed_message(WAIT_OPERATOR, exc.reason), level="ERROR")
@@ -346,6 +360,7 @@ def _evaluate_wait(
                 log_path=log_path,
                 first_started_at=started,
                 soft_fail=config.get("soft_fail") is True,
+                hide_wake=hide_wake,
             )
         except SensorStateTooLarge as exc:
             append_log(log_path, str(exc), level="ERROR")
@@ -367,12 +382,21 @@ def _evaluate_external_sensor(
     xcom, _typed = load_run_xcom(session, run.id)
     try:
         with open_scope(run.id, definition, dry_run=False) as scope:
+            sites = expand_sites(EXTERNAL_TASK_SENSOR_OPERATOR)
+            parents = direct_parents(definition, attempt.node_id or "")
             config = render_templates(
                 dict(raw),
-                sites=expand_sites(EXTERNAL_TASK_SENSOR_OPERATOR),
-                parents=direct_parents(definition, attempt.node_id or ""),
+                sites=sites,
+                parents=parents,
                 xcom=xcom,
                 scope=scope,
+            )
+            visible = render_templates(
+                dict(raw),
+                sites=sites,
+                parents=parents,
+                xcom=xcom,
+                scope=scope.for_log(),
             )
     except Exception as exc:
         append_log(
@@ -381,6 +405,9 @@ def _evaluate_external_sensor(
             level="ERROR",
         )
         return AttemptStatus.FAILED, now, {}, True, True
+    # Masked render: a secret value shaped this sensor config. Stored detail
+    # must not echo the resolved target id, even in a reformatted numeric form.
+    hidden = visible != config
     started = aware(attempt.first_started_at)
     first_log = started is None
     if started is None:
@@ -416,7 +443,9 @@ def _evaluate_external_sensor(
                 log_path,
                 running_message(
                     EXTERNAL_TASK_SENSOR_OPERATOR,
-                    scope.mask_text(external_sensor_detail(spec)),
+                    "waiting for external task"
+                    if hidden
+                    else scope.mask_text(external_sensor_detail(spec)),
                 ),
                 level="INFO",
             )
@@ -431,9 +460,14 @@ def _evaluate_external_sensor(
             triggered_by=run.triggered_by,
             scheduled=bool(run.scheduled),
         )
-        detail = scope.mask_text(decision.detail)
+        if hidden and decision.kind == "wait":
+            detail = "waiting for external task"
+        else:
+            detail = scope.mask_text(decision.detail)
         if decision.kind == "success":
             payload = external_sensor_xcom(spec, decision)
+            if payload is not None and hidden:
+                payload = {key: scope.mask_text(value) for key, value in payload.items()}
             if payload is not None:
                 try:
                     append_log(log_path, xcom_line(payload), level="INFO")
@@ -479,6 +513,7 @@ def _evaluate_external_sensor(
                 log_path=log_path,
                 first_started_at=started,
                 soft_fail=spec.soft_fail,
+                hide_wake=hidden,
             )
         except SensorStateTooLarge as exc:
             append_log(log_path, str(exc), level="ERROR")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import timezone
 
 import pytest
 from sqlalchemy import select
@@ -15,6 +16,7 @@ from app.models.audit import Audit
 from app.models.variable import Variable
 from app.services.node_runner import _mask_outcome
 from app.services.operators.types import OperatorOutcome
+from app.services.reschedule import wake_hidden
 from app.services.secrets import decrypt_secret
 from app.services.xcom import BoundInput, ExpandSite, TemplateScope, render_templates
 from app.worker import poll_once
@@ -601,7 +603,19 @@ def test_secret_variables_are_masked_in_logs_and_log_previews(client):
     assert "1234" in mixed.secret_values()
 
 
-def test_wait_secret_target_masks_attempt_log_and_public_summary(client, node_mode):
+@pytest.mark.parametrize(
+    ("key", "secret", "utc_iso"),
+    [
+        ("QA_WAKE_AT", "2099-01-01T00:00:00+00:00", "2099-01-01T00:00:00+00:00"),
+        # Reformatting to UTC must not leak a secret that was written with an
+        # offset: masking relies on the masked render, not substring matching.
+        ("QA_WAKE_OFFSET", "2099-06-01T08:30:00+08:00", "2099-06-01T00:30:00+00:00"),
+        ("QA_WAKE_Z", "2099-03-01T12:00:00Z", "2099-03-01T12:00:00+00:00"),
+    ],
+)
+def test_wait_secret_target_masks_attempt_log_and_public_summary(
+    client, node_mode, key, secret, utc_iso
+):
     team_id = create_team(client, "Wait Secret Team")
     folder_id = create_folder(client, "Wait Secret Folder")
     create_local_user(client, "wait-runner")
@@ -609,10 +623,7 @@ def test_wait_secret_target_masks_attempt_log_and_public_summary(client, node_mo
     grant_folder_acl(client, folder_id, "wait-runner", "Runner")
     runner = login(client, "wait-runner")
 
-    wake_at = "2099-01-01T00:00:00+00:00"
-    created = _create_variable(
-        client, "QA_WAKE_AT", wake_at, team_id=team_id, is_secret=True
-    )
+    created = _create_variable(client, key, secret, team_id=team_id, is_secret=True)
     assert created.status_code == 201, created.text
     dag_id = _publish_definition(
         client,
@@ -625,7 +636,7 @@ def test_wait_secret_target_masks_attempt_log_and_public_summary(client, node_mo
                     "operator": "timedelta",
                     "config": {
                         "mode": "target_time",
-                        "target_time": "{{ var.QA_WAKE_AT }}",
+                        "target_time": f"{{{{ var.{key} }}}}",
                     },
                 }
             ],
@@ -643,31 +654,41 @@ def test_wait_secret_target_masks_attempt_log_and_public_summary(client, node_mo
     assert body["status"] == "running"
     wait = next(row for row in body["attempts"] if row["node_id"] == "wait")
     assert wait["status"] == "rescheduled"
-    assert wait["reschedule_at"] is not None
+    # The real wake time stays internal for the scheduler; the Run API hides it.
+    assert wait["reschedule_at"] is None
     assert wait["reschedule_summary"] == "wait until ***"
     assert wait["sensor_state"] == {
         "summary": "wait until ***",
         "__summary__": "wait until ***",
         "__round__": 1,
         "__soft_fail__": False,
+        "__wake_hidden__": True,
     }
-    assert wake_at not in json.dumps(wait["sensor_state"])
-    assert wake_at not in str(wait["reschedule_summary"])
+    serialized = json.dumps(body)
+    assert secret not in serialized
+    assert utc_iso not in serialized
 
     log = client.get(f"/runs/{run_id}/attempts/{wait['id']}/log").json()["content"]
-    assert wake_at not in log
+    assert secret not in log
+    assert utc_iso not in log
     assert "running timedelta: wait until ***" in log
     assert "rescheduled (round 1): wait until ***; next check at ***" in log
 
     with get_session_factory()() as session:
         attempt = session.get(Attempt, wait["id"])
-        assert wake_at not in json.dumps(attempt.sensor_state)
+        assert wake_hidden(attempt.sensor_state) is True
+        assert attempt.reschedule_at is not None
+        assert attempt.reschedule_at.astimezone(timezone.utc).isoformat() == utc_iso
+        assert secret not in json.dumps(attempt.sensor_state)
 
     listed = client.get("/node-runs", params={"kind": "formal", "status": "rescheduled"})
     assert listed.status_code == 200, listed.text
     row = next(item for item in listed.json()["items"] if item["attempt_id"] == wait["id"])
+    assert row["reschedule_at"] is None
     assert row["reschedule_summary"] == "wait until ***"
-    assert wake_at not in json.dumps(row)
+    row_text = json.dumps(row)
+    assert secret not in row_text
+    assert utc_iso not in row_text
 
 
 def test_node_runner_masks_reschedule_summary_and_sensor_state():

@@ -38,6 +38,7 @@ from app.models.dag_version import DagVersion
 from app.models.run import ListKind
 from app.services.logs import attempt_log_file, log_row_details, log_timestamp
 from app.services.rbac import Actor, sees_all_runs
+from app.services.reschedule import wake_hidden
 
 MAX_PAGE_LIMIT = 200
 
@@ -453,7 +454,11 @@ def _payload(row) -> dict:
         "attempt_no": int(row["attempt_number"] or 0),
         "retry_index": int(row["retry_index"] or 0),
         "status": status,
-        "reschedule_at": _iso(row["reschedule_at"]) if status == "rescheduled" else None,
+        "reschedule_at": (
+            _iso(row["reschedule_at"])
+            if status == "rescheduled" and not wake_hidden(row["sensor_state"])
+            else None
+        ),
         "reschedule_summary": _reschedule_summary(row["sensor_state"]),
         "started_at": started_at,
         "finished_at": finished_at,
