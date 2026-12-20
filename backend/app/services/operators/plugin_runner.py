@@ -509,6 +509,7 @@ def execute(spec: PluginSpec, ctx: AttemptCtx) -> OperatorOutcome:
                 operator=spec.operator_id,
                 run_dir=ctx.run_dir,
                 allowed_connection_team_ids=ctx.allowed_connection_team_ids,
+                local_variables=ctx.local_variables,
             )
     except OutsideWorkdir:
         append_log(ctx.log_path, OUTSIDE_WORKDIR, level="ERROR")
@@ -625,6 +626,7 @@ def _poke_sensor_once(
                     run_dir=ctx.run_dir,
                     announce=False,
                     allowed_connection_team_ids=ctx.allowed_connection_team_ids,
+                    local_variables=ctx.local_variables,
                 )
                 payload = read_result(target)
             finally:

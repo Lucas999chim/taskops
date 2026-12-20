@@ -37,8 +37,10 @@ test("centralized variables create, execute, mask secrets, and delete", async ({
   const suffix = `${Date.now()}`;
   const plainKey = `E2E_PLAIN_${suffix}`;
   const secretKey = `E2E_SECRET_${suffix}`;
+  const localKey = `E2E_LOCAL_${suffix}`;
   const plainValue = `plain-value-${suffix}`;
   const secretValue = `s3cr3t-${suffix}-value`;
+  const localValue = `local-value-${suffix}`;
   const consoleErrors: string[] = [];
   page.on("console", (message) => {
     if (message.type() === "error") consoleErrors.push(message.text());
@@ -117,6 +119,10 @@ test("centralized variables create, execute, mask secrets, and delete", async ({
       `print("sdk_default=" + str(taskops.variable("E2E_MISSING_${suffix}", default="/tmp")))`,
       `print("sdk_secret=" + taskops.variable("${secretKey}"))`,
     ].join("\n");
+    const localCode = [
+      "import taskops",
+      `print("sdk_local=" + taskops.variable("${localKey}"))`,
+    ].join("\n");
     const definition = {
       nodes: [
         {
@@ -133,9 +139,15 @@ test("centralized variables create, execute, mask secrets, and delete", async ({
           operator: "python",
           config: { code: pythonCode },
         },
+        {
+          id: "sdk_local",
+          display_name: "sdk_local",
+          operator: "python",
+          config: { code: localCode },
+        },
       ],
       edges: [],
-      variables: [],
+      variables: [{ name: localKey, value: localValue }],
     };
     await json(
       await page.request.post(`/api/dags/${dagId}/versions`, {
@@ -178,6 +190,15 @@ test("centralized variables create, execute, mask secrets, and delete", async ({
     expect(pythonLog).toContain("sdk_secret=***");
     expect(pythonLog).not.toContain(secretValue);
 
+    const localAttempt = attempts.find((row) => row.node_id === "sdk_local");
+    expect(localAttempt).toMatchObject({ status: "success" });
+    const localLogResponse = await page.request.get(
+      `/api/runs/${runId}/attempts/${localAttempt!.id as number}/log`,
+    );
+    expect(localLogResponse.ok()).toBeTruthy();
+    const localLog = (await localLogResponse.json()).content as string;
+    expect(localLog).toContain(`sdk_local=${localValue}`);
+
     // Edit the secret variable's description without replacing its value.
     await search.fill(secretKey);
     await secretRow.getByRole("button", { name: "Edit" }).click();
@@ -205,5 +226,93 @@ test("centralized variables create, execute, mask secrets, and delete", async ({
   } finally {
     await deleteVariableByKey(page, plainKey);
     await deleteVariableByKey(page, secretKey);
+  }
+});
+
+test("wait node with a secret target masks logs and reschedule summaries", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const suffix = `${Date.now()}`;
+  const key = `E2E_WAIT_${suffix}`;
+  const wakeAt = "2099-01-01T00:00:00+00:00";
+  await signIn(page);
+  try {
+    await json(
+      await page.request.post("/api/variables", {
+        data: {
+          key,
+          value: wakeAt,
+          is_secret: true,
+          description: "E2E wait target",
+        },
+      }),
+    );
+    const created = await json(
+      await page.request.post("/api/dags", {
+        data: { name: `E2E Wait Secret ${suffix}`, concurrency: 2 },
+      }),
+    );
+    const dagId = created.id as number;
+    await json(
+      await page.request.post(`/api/dags/${dagId}/versions`, {
+        data: {
+          definition: {
+            nodes: [
+              {
+                id: "wait",
+                display_name: "wait",
+                operator: "timedelta",
+                config: {
+                  mode: "target_time",
+                  target_time: `{{ var.${key} }}`,
+                },
+              },
+            ],
+            edges: [],
+            variables: [],
+          },
+        },
+      }),
+    );
+    const triggered = await json(
+      await page.request.post(`/api/dags/${dagId}/trigger`, { data: { inputs: {} } }),
+    );
+    const runId = triggered.id as number;
+    await expect
+      .poll(
+        async () => {
+          const body = await (await page.request.get(`/api/runs/${runId}`)).json();
+          const wait = (body.attempts as Array<Record<string, unknown>>).find(
+            (row) => row.node_id === "wait",
+          );
+          return typeof wait?.status === "string" ? wait.status : "";
+        },
+        { timeout: 45_000 },
+      )
+      .toBe("rescheduled");
+    const body = await (await page.request.get(`/api/runs/${runId}`)).json();
+    const wait = (body.attempts as Array<Record<string, unknown>>).find(
+      (row) => row.node_id === "wait",
+    )!;
+    expect(wait.reschedule_at).not.toBeNull();
+    expect(wait.reschedule_summary).toBe("wait until ***");
+    expect((wait.sensor_state as Record<string, unknown>).summary).toBe("wait until ***");
+    expect(JSON.stringify(wait.sensor_state)).not.toContain(wakeAt);
+    expect(String(wait.reschedule_summary)).not.toContain(wakeAt);
+
+    const logResponse = await page.request.get(
+      `/api/runs/${runId}/attempts/${wait.id as number}/log`,
+    );
+    expect(logResponse.ok()).toBeTruthy();
+    const log = (await logResponse.json()).content as string;
+    expect(log).toContain("running timedelta: wait until ***");
+    expect(log).toContain("rescheduled (round 1): wait until ***; next check at ***");
+    expect(log).not.toContain(wakeAt);
+
+    const cancelled = await page.request.post(`/api/runs/${runId}/cancel`);
+    expect(cancelled.ok()).toBeTruthy();
+  } finally {
+    await deleteVariableByKey(page, key);
   }
 });

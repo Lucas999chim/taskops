@@ -23,6 +23,7 @@ import os
 import subprocess
 import sys
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -107,6 +108,7 @@ def run_python(
     run_dir: Path | None = None,
     announce: bool = True,
     allowed_connection_team_ids: frozenset[int] | None = None,
+    local_variables: Mapping[str, str] | None = None,
 ) -> OperatorOutcome:
     """Run one source string in an isolated interpreter.
 
@@ -134,6 +136,7 @@ def run_python(
         run_dir=run_dir,
         cancel=cancel,
         allowed_connection_team_ids=allowed_connection_team_ids,
+        local_variables=local_variables,
     )
     broker.start()
     try:
@@ -331,6 +334,7 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
                     operator="python",
                     run_dir=ctx.run_dir,
                     allowed_connection_team_ids=ctx.allowed_connection_team_ids,
+                    local_variables=ctx.local_variables,
                 )
         except OutsideWorkdir:
             append_log(ctx.log_path, OUTSIDE_WORKDIR, level="ERROR")
@@ -346,6 +350,7 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
                 extra_env=_with_context(extra_env, ctx, mode, cwd),
                 run_dir=ctx.run_dir,
                 allowed_connection_team_ids=ctx.allowed_connection_team_ids,
+                local_variables=ctx.local_variables,
             )
     except OutsideWorkdir:
         append_log(ctx.log_path, OUTSIDE_WORKDIR, level="ERROR")

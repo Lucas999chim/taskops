@@ -679,12 +679,16 @@ def _jsonable(value: object) -> object:
     return value
 
 
+def task_local_variables(definition: object) -> dict[str, str]:
+    """Task-local ``definition.variables`` as a name -> value mapping."""
+    if not isinstance(definition, dict):
+        return {}
+    return {item.name: item.value for item in parse_variables(definition.get("variables"))}
+
+
 @contextmanager
 def open_scope(run_id: int, definition: object, *, dry_run: bool) -> Iterator[TemplateScope]:
-    variables = {
-        item.name: item.value
-        for item in parse_variables(definition.get("variables") if isinstance(definition, dict) else None)
-    }
+    variables = task_local_variables(definition)
     centralized, secret_variables, centralized_secrets = _centralized_variables(
         run_id,
         definition,

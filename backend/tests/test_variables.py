@@ -8,11 +8,15 @@ import pytest
 from sqlalchemy import select
 
 import taskops
+from app.config import get_settings
 from app.database import get_session_factory
+from app.models.attempt import Attempt
 from app.models.audit import Audit
 from app.models.variable import Variable
+from app.services.node_runner import _mask_outcome
+from app.services.operators.types import OperatorOutcome
 from app.services.secrets import decrypt_secret
-from app.services.xcom import ExpandSite, TemplateScope, render_templates
+from app.services.xcom import BoundInput, ExpandSite, TemplateScope, render_templates
 from app.worker import poll_once
 from tests.rbac_helpers import (
     add_team_member,
@@ -24,6 +28,16 @@ from tests.rbac_helpers import (
 )
 
 pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
+
+
+@pytest.fixture()
+def node_mode(monkeypatch):
+    monkeypatch.setenv("NODE_LEVEL_CONCURRENCY", "1")
+    monkeypatch.setenv("NODE_CANCEL_POLL_MS", "50")
+    monkeypatch.setenv("NODE_LEASE_TTL_SECONDS", "60")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 def _create_variable(
@@ -576,6 +590,116 @@ def test_secret_variables_are_masked_in_logs_and_log_previews(client):
     assert visible["command"] == "echo *** visible"
     assert secret_value not in json.dumps(visible)
 
+    # mask_text() also covers sensitive inputs and keeps longer secrets first.
+    mixed = TemplateScope(
+        variables={"TOKEN": secret_value},
+        inputs={"pin": BoundInput("string", "1234", True, False)},
+        secret_variables=frozenset({"TOKEN"}),
+    )
+    assert mixed.mask_text(f"token={secret_value} pin=1234") == "token=*** pin=***"
+    assert secret_value in mixed.secret_values()
+    assert "1234" in mixed.secret_values()
+
+
+def test_wait_secret_target_masks_attempt_log_and_public_summary(client, node_mode):
+    team_id = create_team(client, "Wait Secret Team")
+    folder_id = create_folder(client, "Wait Secret Folder")
+    create_local_user(client, "wait-runner")
+    add_team_member(client, team_id, "wait-runner")
+    grant_folder_acl(client, folder_id, "wait-runner", "Runner")
+    runner = login(client, "wait-runner")
+
+    wake_at = "2099-01-01T00:00:00+00:00"
+    created = _create_variable(
+        client, "QA_WAKE_AT", wake_at, team_id=team_id, is_secret=True
+    )
+    assert created.status_code == 201, created.text
+    dag_id = _publish_definition(
+        client,
+        "Wait secret masking",
+        {
+            "nodes": [
+                {
+                    "id": "wait",
+                    "display_name": "wait",
+                    "operator": "timedelta",
+                    "config": {
+                        "mode": "target_time",
+                        "target_time": "{{ var.QA_WAKE_AT }}",
+                    },
+                }
+            ],
+            "edges": [],
+            "variables": [],
+        },
+        folder_id=folder_id,
+    )
+    triggered = client.post(f"/dags/{dag_id}/trigger", json={"inputs": {}}, headers=runner)
+    assert triggered.status_code == 201, triggered.text
+    run_id = int(triggered.json()["id"])
+    assert poll_once() is not None
+
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "running"
+    wait = next(row for row in body["attempts"] if row["node_id"] == "wait")
+    assert wait["status"] == "rescheduled"
+    assert wait["reschedule_at"] is not None
+    assert wait["reschedule_summary"] == "wait until ***"
+    assert wait["sensor_state"] == {
+        "summary": "wait until ***",
+        "__summary__": "wait until ***",
+        "__round__": 1,
+        "__soft_fail__": False,
+    }
+    assert wake_at not in json.dumps(wait["sensor_state"])
+    assert wake_at not in str(wait["reschedule_summary"])
+
+    log = client.get(f"/runs/{run_id}/attempts/{wait['id']}/log").json()["content"]
+    assert wake_at not in log
+    assert "running timedelta: wait until ***" in log
+    assert "rescheduled (round 1): wait until ***; next check at ***" in log
+
+    with get_session_factory()() as session:
+        attempt = session.get(Attempt, wait["id"])
+        assert wake_at not in json.dumps(attempt.sensor_state)
+
+    listed = client.get("/node-runs", params={"kind": "formal", "status": "rescheduled"})
+    assert listed.status_code == 200, listed.text
+    row = next(item for item in listed.json()["items"] if item["attempt_id"] == wait["id"])
+    assert row["reschedule_summary"] == "wait until ***"
+    assert wake_at not in json.dumps(row)
+
+
+def test_node_runner_masks_reschedule_summary_and_sensor_state():
+    secret_value = "top-secret-value-4242"
+    scope = TemplateScope(
+        variables={"TOKEN": secret_value},
+        inputs={},
+        secret_variables=frozenset({"TOKEN"}),
+    )
+    outcome = OperatorOutcome(
+        "reschedule",
+        f"poll with {secret_value}",
+        wake_at=None,
+        sensor_state={
+            "summary": f"waiting with {secret_value}",
+            "nested": [f"path/{secret_value}", 3],
+            "kept": True,
+        },
+        summary=f"waiting with {secret_value}",
+    )
+    masked = _mask_outcome(outcome, scope)
+    assert secret_value not in json.dumps(masked.sensor_state)
+    assert masked.summary == "waiting with ***"
+    assert masked.message == "poll with ***"
+    assert masked.sensor_state == {
+        "summary": "waiting with ***",
+        "nested": ["path/***", 3],
+        "kept": True,
+    }
+    plain = OperatorOutcome("success", "completed", summary="no secrets")
+    assert _mask_outcome(plain, scope) is plain
+
 
 # ---------------------------------------------------------------------------
 # Python SDK
@@ -659,3 +783,119 @@ def test_taskops_variable_resolves_scope_defaults_and_masks_secrets(client):
     # Invalid keys are refused before any broker request.
     with pytest.raises(taskops.TaskOpsError):
         taskops.variable("bad-key")
+
+
+def test_taskops_variable_prefers_task_local_over_team_and_global(client):
+    team_id = create_team(client, "SDK Local Team")
+    folder_id = create_folder(client, "SDK Local Folder")
+    create_local_user(client, "sdk-local-runner")
+    add_team_member(client, team_id, "sdk-local-runner")
+    grant_folder_acl(client, folder_id, "sdk-local-runner", "Runner")
+    runner = login(client, "sdk-local-runner")
+
+    secret_value = "local-team-secret-888"
+    assert _create_variable(client, "REPORT_ROOT", "/global/reports").status_code == 201
+    assert (
+        _create_variable(
+            client, "REPORT_ROOT", "/team/reports", team_id=team_id
+        ).status_code
+        == 201
+    )
+    assert (
+        _create_variable(
+            client, "TEAM_SECRET", secret_value, team_id=team_id, is_secret=True
+        ).status_code
+        == 201
+    )
+
+    code = "\n".join(
+        [
+            "import json, taskops",
+            'root = taskops.variable("REPORT_ROOT")',
+            'local_only = taskops.variable("LOCAL_ONLY")',
+            'missing = taskops.variable("MISSING_KEY", default="/tmp")',
+            'secret = taskops.variable("TEAM_SECRET")',
+            'print("root=" + root)',
+            'print("local_only=" + local_only)',
+            'print("default=" + str(missing))',
+            'print("secret=" + secret)',
+            'print("XCOM " + json.dumps({"root": root, "local_only": local_only}))',
+        ]
+    )
+    definition = {
+        "nodes": [
+            {
+                "id": "py",
+                "display_name": "py",
+                "operator": "python",
+                "config": {"code": code},
+            }
+        ],
+        "edges": [],
+        "variables": [
+            {"name": "REPORT_ROOT", "value": "/local/reports"},
+            {"name": "LOCAL_ONLY", "value": "local-only-value-152"},
+        ],
+    }
+    dag_id = _publish_definition(
+        client,
+        "SDK local precedence",
+        definition,
+        folder_id=folder_id,
+        pass_output=True,
+    )
+    _, body, log = _run_as(client, dag_id, runner)
+    assert body["status"] == "success", log
+    assert "root=/local/reports" in log
+    assert "local_only=local-only-value-152" in log
+    assert "default=/tmp" in log
+    assert "secret=***" in log
+    assert "/team/reports" not in log
+    assert "/global/reports" not in log
+    assert secret_value not in log
+    xcom = client.get(f"/runs/{body['id']}/xcom")
+    assert xcom.status_code == 200, xcom.text
+    values = next(
+        row["xcom"]["values"] for row in xcom.json()["attempts"] if row["node_id"] == "py"
+    )
+    assert values == {"root": "/local/reports", "local_only": "local-only-value-152"}
+
+    # Python Branch uses the same parent-side broker and precedence.
+    branch_definition = {
+        "nodes": [
+            {
+                "id": "gate",
+                "display_name": "gate",
+                "operator": "python_branch",
+                "config": {
+                    "code": (
+                        "import taskops\n"
+                        "pick = taskops.variable('PICK')\n"
+                        "print('BRANCH ' + ('\"left\"' if pick == 'left-local' else '\"right\"'))\n"
+                    )
+                },
+            },
+            {"id": "left", "display_name": "left", "operator": "bash", "config": {"command": "true"}},
+            {"id": "right", "display_name": "right", "operator": "bash", "config": {"command": "true"}},
+        ],
+        "edges": [
+            {"source": "gate", "target": "left"},
+            {"source": "gate", "target": "right"},
+        ],
+        "variables": [{"name": "PICK", "value": "left-local"}],
+    }
+    branch_dag = _publish_definition(
+        client, "SDK branch local precedence", branch_definition, folder_id=folder_id
+    )
+    triggered = client.post(
+        f"/dags/{branch_dag}/trigger", json={"inputs": {}}, headers=runner
+    )
+    assert triggered.status_code == 201, triggered.text
+    branch_run = int(triggered.json()["id"])
+    assert poll_once() == branch_run
+    branch_body = client.get(f"/runs/{branch_run}").json()
+    statuses = {row["node_id"]: row["status"] for row in branch_body["attempts"]}
+    assert branch_body["status"] == "success", branch_body
+    assert statuses["gate"] == "success"
+    assert statuses["left"] == "success"
+    assert statuses["right"] == "cancelled"

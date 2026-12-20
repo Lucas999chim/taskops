@@ -389,7 +389,7 @@ export const PLACEHOLDERS_GUIDE: PlaceholderGuideSection = {
       body:
         "{{ var.<key> }} resolves in this order: a task-local variable in the Inputs drawer, a team-scoped centralized Variable for a team the run's triggering identity belongs to, then a Global centralized Variable. Keys match [A-Za-z_][A-Za-z0-9_]* and are managed on the Variables page. A missing key fails with variable missing: <name>. Existing tasks with task-local variables keep their value because task-local always wins.",
       bullets: [
-        "Python and Python Branch nodes can call taskops.variable(\"KEY\") to read the same team-scoped or Global value at runtime; task-local variables are render-time only.",
+        "Python and Python Branch nodes can call taskops.variable(\"KEY\") to read the same value at runtime with the same precedence: task-local first, then team-scoped, then Global.",
         "taskops.variable(\"KEY\", default=\"/tmp\") returns the default when the key is missing; without a default it raises KeyError and fails the script.",
         "Secret centralized Variables are decrypted only in the parent process, registered with the log masker, and rendered as *** in log previews while the operator still receives the real value.",
         "Team-scoped values win over Global values, so UAT and Prod teams can keep different endpoints under the same key.",
@@ -765,7 +765,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         details: [
           "Runs in a separate python -I interpreter with source fed through stdin; syntax is pre-checked before the process starts.",
           "Supports templates; input.* is rendered as a Python literal.",
-          "Call taskops.variable(\"KEY\") to read a centralized Variable at runtime; taskops.variable(\"KEY\", default=...) returns a fallback when missing.",
+          "Call taskops.variable(\"KEY\") to read a task-local or centralized Variable at runtime (task-local first, then Team, then Global); taskops.variable(\"KEY\", default=...) returns a fallback when missing.",
           "Print XCOM {json} lines (or use taskops.push_xcom) to publish outputs.",
         ],
       },

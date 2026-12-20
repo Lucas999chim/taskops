@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 from app.database import get_session_factory
@@ -46,7 +47,7 @@ from app.services.operators.log_text import failed_message
 from app.services.operators.process_group import set_parent_death_signal
 from app.services.operators.types import OperatorOutcome
 from app.services.run_files import run_dir_path
-from app.services.run_inputs import open_scope
+from app.services.run_inputs import open_scope, task_local_variables
 from app.services.secrets import CredentialError
 from app.services.xcom import TemplateError, render_templates
 from app.services.xcom_store import load_run_xcom
@@ -167,7 +168,10 @@ def _run(attempt_id: int) -> OperatorOutcome:
     ) = loaded
     try:
         with open_scope(run_id, definition, dry_run=False) as scope:
-            return _run_operator(
+            # Task-local variables win before Team/Global rows, both for
+            # {{ var.<key> }} and for taskops.variable() in the Python broker.
+            local_variables = task_local_variables(definition)
+            outcome = _run_operator(
                 attempt_id=attempt_id,
                 run_id=run_id,
                 dag_id=dag_id,
@@ -188,7 +192,11 @@ def _run(attempt_id: int) -> OperatorOutcome:
                 run_triggered_by=run_triggered_by,
                 run_scheduled=run_scheduled,
                 connection_team_ids=connection_team_ids,
+                local_variables=local_variables,
             )
+            # Reschedule summaries and sensor state cross the result pipe and
+            # are persisted, so mask template secrets while the scope is live.
+            return _mask_outcome(outcome, scope)
     except CredentialError:
         append_log(log_path, "inputs decrypt failed", level="ERROR")
         return OperatorOutcome("failed", "inputs_decrypt_failed", retryable=False)
@@ -270,6 +278,7 @@ def _run_operator(
     run_triggered_by,
     run_scheduled,
     connection_team_ids: frozenset[int] | None = None,
+    local_variables: dict[str, str] | None = None,
 ) -> OperatorOutcome:
     operator = node.get("operator")
     if operator in ("start", "branch", "empty"):
@@ -333,11 +342,48 @@ def _run_operator(
             run_triggered_by=run_triggered_by,
             run_scheduled=run_scheduled,
             allowed_connection_team_ids=connection_team_ids,
+            local_variables=local_variables or {},
         )
     )
     if outcome.status == "failed" and not _is_retryable_failure(outcome.message):
         return OperatorOutcome("failed", outcome.message, retryable=False)
     return outcome
+
+
+def _mask_outcome(outcome: OperatorOutcome, scope) -> OperatorOutcome:
+    """Mask resolved template secrets in everything this outcome persists.
+
+    ``message`` can become a failure summary, ``summary`` is stored in
+    ``sensor_state`` and returned by the Run API, and operator-owned sensor
+    state (for example a path or SQL preview) may repeat the rendered value.
+    """
+    message = scope.mask_text(outcome.message)
+    summary = None if outcome.summary is None else scope.mask_text(outcome.summary)
+    sensor_state = _mask_state(outcome.sensor_state, scope)
+    if (
+        message == outcome.message
+        and summary == outcome.summary
+        and sensor_state == outcome.sensor_state
+    ):
+        return outcome
+    return replace(
+        outcome,
+        message=message,
+        summary=summary,
+        sensor_state=sensor_state,
+    )
+
+
+def _mask_state(value: object, scope) -> object:
+    if isinstance(value, str):
+        return scope.mask_text(value)
+    if isinstance(value, list):
+        return [_mask_state(item, scope) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_mask_state(item, scope) for item in value)
+    if isinstance(value, dict):
+        return {key: _mask_state(item, scope) for key, item in value.items()}
+    return value
 
 
 def _write_result(fd: int, outcome: OperatorOutcome) -> None:

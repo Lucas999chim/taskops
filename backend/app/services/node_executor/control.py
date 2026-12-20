@@ -35,6 +35,7 @@ from app.services.logs import (
     attempt_error_summary,
     attempt_log_file,
     bounded_error_summary,
+    redacting,
 )
 from app.services.operators.branch import run_branch
 from app.services.operators.catalog import expand_sites
@@ -288,61 +289,68 @@ def _evaluate_wait(
     first_log = started is None
     if started is None:
         started = now
-    try:
-        spec = resolve_wait(
-            config,
-            first_started_at=started,
-            run_scheduled_for=run.scheduled_for,
-            run_created_at=run.created_at,
-            now=now,
-        )
-    except WaitRejected as exc:
-        append_log(log_path, failed_message(WAIT_OPERATOR, exc.reason), level="ERROR")
-        return AttemptStatus.FAILED, started, {}, True, True
-    except (OverflowError, ValueError) as exc:
-        # A legacy snapshot with an out-of-range number must fail this one
-        # attempt, never escape into node_tick or the worker loop.
-        append_log(
-            log_path,
-            failed_message(WAIT_OPERATOR, f"wait target is out of range: {exc}"),
-            level="ERROR",
-        )
-        return AttemptStatus.FAILED, started, {}, True, True
-    if first_log:
-        append_log(log_path, started_message(WAIT_OPERATOR), level="INFO")
-        append_log(log_path, running_message(WAIT_OPERATOR, spec.detail), level="INFO")
-    timeout_seconds = effective_timeout(config)
-    remaining = remaining_timeout(started, timeout_seconds, now=now)
-    if remaining is not None and remaining <= 0:
-        target = timeout_target(config, attempt.sensor_state)
-        if target is AttemptStatus.CANCELLED:
-            append_log(log_path, cancelled_message(WAIT_OPERATOR), level="WARN")
-        else:
+    # Every log line written while resolving, parking, and waking this Wait
+    # attempt passes through the template secret scope. The stored summary is
+    # masked explicitly because it is persisted in sensor_state and returned
+    # by the Run API (reschedule_summary) outside this thread's log scope.
+    with redacting(scope.secret_values()):
+        try:
+            spec = resolve_wait(
+                config,
+                first_started_at=started,
+                run_scheduled_for=run.scheduled_for,
+                run_created_at=run.created_at,
+                now=now,
+            )
+        except WaitRejected as exc:
+            append_log(log_path, failed_message(WAIT_OPERATOR, exc.reason), level="ERROR")
+            return AttemptStatus.FAILED, started, {}, True, True
+        except (OverflowError, ValueError) as exc:
+            # A legacy snapshot with an out-of-range number must fail this one
+            # attempt, never escape into node_tick or the worker loop.
             append_log(
                 log_path,
-                failed_message(WAIT_OPERATOR, "timeout; deadline reached"),
+                failed_message(WAIT_OPERATOR, f"wait target is out of range: {exc}"),
                 level="ERROR",
             )
-        return target, started, {"failure_cause": "timeout"}, True, target is AttemptStatus.FAILED
-    if now >= spec.target:
-        append_log(log_path, exited_message(WAIT_OPERATOR, 0, spec.detail), level="INFO")
-        return AttemptStatus.SUCCESS, started, {}, True, False
-    try:
-        park_control_attempt(
-            session,
-            attempt,
-            run,
-            wake_at=spec.target,
-            operator_state={"summary": spec.summary},
-            summary=spec.summary,
-            log_path=log_path,
-            first_started_at=started,
-            soft_fail=config.get("soft_fail") is True,
-        )
-    except SensorStateTooLarge as exc:
-        append_log(log_path, str(exc), level="ERROR")
-        return AttemptStatus.FAILED, started, {"failure_cause": "sensor_state_limit"}, True, True
-    return None
+            return AttemptStatus.FAILED, started, {}, True, True
+        detail = scope.mask_text(spec.detail)
+        summary = scope.mask_text(spec.summary)
+        if first_log:
+            append_log(log_path, started_message(WAIT_OPERATOR), level="INFO")
+            append_log(log_path, running_message(WAIT_OPERATOR, detail), level="INFO")
+        timeout_seconds = effective_timeout(config)
+        remaining = remaining_timeout(started, timeout_seconds, now=now)
+        if remaining is not None and remaining <= 0:
+            target = timeout_target(config, attempt.sensor_state)
+            if target is AttemptStatus.CANCELLED:
+                append_log(log_path, cancelled_message(WAIT_OPERATOR), level="WARN")
+            else:
+                append_log(
+                    log_path,
+                    failed_message(WAIT_OPERATOR, "timeout; deadline reached"),
+                    level="ERROR",
+                )
+            return target, started, {"failure_cause": "timeout"}, True, target is AttemptStatus.FAILED
+        if now >= spec.target:
+            append_log(log_path, exited_message(WAIT_OPERATOR, 0, detail), level="INFO")
+            return AttemptStatus.SUCCESS, started, {}, True, False
+        try:
+            park_control_attempt(
+                session,
+                attempt,
+                run,
+                wake_at=spec.target,
+                operator_state={"summary": summary},
+                summary=summary,
+                log_path=log_path,
+                first_started_at=started,
+                soft_fail=config.get("soft_fail") is True,
+            )
+        except SensorStateTooLarge as exc:
+            append_log(log_path, str(exc), level="ERROR")
+            return AttemptStatus.FAILED, started, {"failure_cause": "sensor_state_limit"}, True, True
+        return None
 
 
 def _evaluate_external_sensor(
@@ -377,98 +385,105 @@ def _evaluate_external_sensor(
     first_log = started is None
     if started is None:
         started = now
-    try:
-        spec = parse_external_sensor(config)
-    except ExternalSensorRejected as exc:
-        append_log(
-            log_path,
-            failed_message(EXTERNAL_TASK_SENSOR_OPERATOR, exc.reason),
-            level="ERROR",
-        )
-        return AttemptStatus.FAILED, started, {}, True, True
-    timeout_seconds = effective_timeout(config)
-    remaining = remaining_timeout(started, timeout_seconds, now=now)
-    if remaining is not None and remaining <= 0:
-        target = timeout_target(config, attempt.sensor_state)
-        if target is AttemptStatus.CANCELLED:
-            append_log(log_path, cancelled_message(EXTERNAL_TASK_SENSOR_OPERATOR), level="WARN")
-        else:
+    # Template secrets resolved for this node (for example a secret
+    # external_run_id) must not reach the log or the stored public summary.
+    with redacting(scope.secret_values()):
+        try:
+            spec = parse_external_sensor(config)
+        except ExternalSensorRejected as exc:
             append_log(
                 log_path,
-                failed_message(EXTERNAL_TASK_SENSOR_OPERATOR, "timeout; deadline reached"),
+                failed_message(EXTERNAL_TASK_SENSOR_OPERATOR, exc.reason),
                 level="ERROR",
             )
-        return target, started, {"failure_cause": "timeout"}, True, target is AttemptStatus.FAILED
-    if first_log:
-        append_log(log_path, started_message(EXTERNAL_TASK_SENSOR_OPERATOR), level="INFO")
-        append_log(
-            log_path,
-            running_message(EXTERNAL_TASK_SENSOR_OPERATOR, external_sensor_detail(spec)),
-            level="INFO",
-        )
-    decision = evaluate_external_sensor(
-        session,
-        spec,
-        current_run_id=run.id,
-        current_dag_id=run.dag_id,
-        scheduled_for=run.scheduled_for,
-        created_at=run.created_at,
-        now=now,
-        triggered_by=run.triggered_by,
-        scheduled=bool(run.scheduled),
-    )
-    if decision.kind == "success":
-        payload = external_sensor_xcom(spec, decision)
-        if payload is not None:
-            try:
-                append_log(log_path, xcom_line(payload), level="INFO")
-            except XcomError as exc:
+            return AttemptStatus.FAILED, started, {}, True, True
+        timeout_seconds = effective_timeout(config)
+        remaining = remaining_timeout(started, timeout_seconds, now=now)
+        if remaining is not None and remaining <= 0:
+            target = timeout_target(config, attempt.sensor_state)
+            if target is AttemptStatus.CANCELLED:
+                append_log(log_path, cancelled_message(EXTERNAL_TASK_SENSOR_OPERATOR), level="WARN")
+            else:
                 append_log(
                     log_path,
-                    f"{EXTERNAL_TASK_SENSOR_OPERATOR} xcom skipped: {exc.reason}",
-                    level="WARN",
+                    failed_message(EXTERNAL_TASK_SENSOR_OPERATOR, "timeout; deadline reached"),
+                    level="ERROR",
                 )
-            dag = session.get(Dag, run.dag_id)
-            requested = bool(dag and dag.pass_output_to_downstream) or bool(
-                node.get("pass_output_to_downstream", False)
+            return target, started, {"failure_cause": "timeout"}, True, target is AttemptStatus.FAILED
+        if first_log:
+            append_log(log_path, started_message(EXTERNAL_TASK_SENSOR_OPERATOR), level="INFO")
+            append_log(
+                log_path,
+                running_message(
+                    EXTERNAL_TASK_SENSOR_OPERATOR,
+                    scope.mask_text(external_sensor_detail(spec)),
+                ),
+                level="INFO",
             )
-            if requested:
-                _store_control_xcom(
-                    session,
-                    run_id=run.id,
-                    node_id=attempt.node_id or "",
-                    attempt_id=attempt.id,
-                    payload=payload,
-                )
-        append_log(
-            log_path,
-            exited_message(EXTERNAL_TASK_SENSOR_OPERATOR, 0, decision.detail),
-            level="INFO",
-        )
-        return AttemptStatus.SUCCESS, started, {}, True, False
-    if decision.kind == "failed":
-        append_log(
-            log_path,
-            failed_message(EXTERNAL_TASK_SENSOR_OPERATOR, decision.detail),
-            level="ERROR",
-        )
-        return AttemptStatus.FAILED, started, {}, True, True
-    try:
-        park_control_attempt(
+        decision = evaluate_external_sensor(
             session,
-            attempt,
-            run,
-            wake_at=now + timedelta(seconds=spec.poke_interval_seconds),
-            operator_state={},
-            summary=decision.detail,
-            log_path=log_path,
-            first_started_at=started,
-            soft_fail=spec.soft_fail,
+            spec,
+            current_run_id=run.id,
+            current_dag_id=run.dag_id,
+            scheduled_for=run.scheduled_for,
+            created_at=run.created_at,
+            now=now,
+            triggered_by=run.triggered_by,
+            scheduled=bool(run.scheduled),
         )
-    except SensorStateTooLarge as exc:
-        append_log(log_path, str(exc), level="ERROR")
-        return AttemptStatus.FAILED, started, {"failure_cause": "sensor_state_limit"}, True, True
-    return None
+        detail = scope.mask_text(decision.detail)
+        if decision.kind == "success":
+            payload = external_sensor_xcom(spec, decision)
+            if payload is not None:
+                try:
+                    append_log(log_path, xcom_line(payload), level="INFO")
+                except XcomError as exc:
+                    append_log(
+                        log_path,
+                        f"{EXTERNAL_TASK_SENSOR_OPERATOR} xcom skipped: {exc.reason}",
+                        level="WARN",
+                    )
+                dag = session.get(Dag, run.dag_id)
+                requested = bool(dag and dag.pass_output_to_downstream) or bool(
+                    node.get("pass_output_to_downstream", False)
+                )
+                if requested:
+                    _store_control_xcom(
+                        session,
+                        run_id=run.id,
+                        node_id=attempt.node_id or "",
+                        attempt_id=attempt.id,
+                        payload=payload,
+                    )
+            append_log(
+                log_path,
+                exited_message(EXTERNAL_TASK_SENSOR_OPERATOR, 0, detail),
+                level="INFO",
+            )
+            return AttemptStatus.SUCCESS, started, {}, True, False
+        if decision.kind == "failed":
+            append_log(
+                log_path,
+                failed_message(EXTERNAL_TASK_SENSOR_OPERATOR, detail),
+                level="ERROR",
+            )
+            return AttemptStatus.FAILED, started, {}, True, True
+        try:
+            park_control_attempt(
+                session,
+                attempt,
+                run,
+                wake_at=now + timedelta(seconds=spec.poke_interval_seconds),
+                operator_state={},
+                summary=detail,
+                log_path=log_path,
+                first_started_at=started,
+                soft_fail=spec.soft_fail,
+            )
+        except SensorStateTooLarge as exc:
+            append_log(log_path, str(exc), level="ERROR")
+            return AttemptStatus.FAILED, started, {"failure_cause": "sensor_state_limit"}, True, True
+        return None
 
 
 def _store_control_xcom(

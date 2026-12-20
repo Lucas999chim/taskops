@@ -210,6 +210,7 @@ def _poke_once(
                     run_dir=ctx.run_dir,
                     announce=False,
                     allowed_connection_team_ids=ctx.allowed_connection_team_ids,
+                    local_variables=ctx.local_variables,
                 )
                 if ran.status == "success":
                     result = read_result(target)

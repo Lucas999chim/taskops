@@ -72,8 +72,8 @@ class TemplateScope:
     variables: Mapping[str, str]
     inputs: Mapping[str, BoundInput]
     # Keys resolved from a secret centralized Variable. Their rendered value
-    # stays available to the operator, while log previews and error messages
-    # use for_log() and see "***" instead.
+    # stays available to the operator, while log previews, error messages and
+    # public summaries use for_log()/mask_text() and see "***" instead.
     secret_variables: frozenset[str] = frozenset()
 
     def for_log(self) -> TemplateScope:
@@ -87,6 +87,37 @@ class TemplateScope:
         for name, value in self.variables.items():
             masked_vars[name] = _MASK if name in self.secret_variables else value
         return TemplateScope(masked_vars, hidden, self.secret_variables)
+
+    def secret_values(self) -> tuple[str, ...]:
+        """Every concrete secret string this scope resolved, longest first.
+
+        Covers secret centralized Variables and non-empty sensitive inputs so a
+        log redaction scope or a stored public summary can mask both. Numbers,
+        booleans and file paths are skipped; strings and list items are kept.
+        """
+        values: set[str] = set()
+        for name in self.secret_variables:
+            value = self.variables.get(name)
+            if isinstance(value, str) and value:
+                values.add(value)
+        for bound in self.inputs.values():
+            if not bound.sensitive or bound.empty:
+                continue
+            item = bound.value
+            if isinstance(item, str) and item:
+                values.add(item)
+            elif isinstance(item, (list, tuple)):
+                for entry in item:
+                    if isinstance(entry, str) and entry:
+                        values.add(entry)
+        return tuple(sorted(values, key=len, reverse=True))
+
+    def mask_text(self, text: str) -> str:
+        """Replace every resolved secret value in ``text`` with ``***``."""
+        masked = text
+        for secret in self.secret_values():
+            masked = masked.replace(secret, _MASK)
+        return masked
 
 
 def parse_xcom_log(text: str) -> dict[str, str]:

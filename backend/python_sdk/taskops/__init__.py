@@ -80,13 +80,14 @@ _MISSING = object()
 
 
 def variable(key: str, default: object = _MISSING) -> Any:
-    """Read a centralized Variable within this run's Team scope.
+    """Read a Task variable within this run's scope.
 
-    Resolution order is the team-scoped Variable for a team the triggering
-    identity belongs to, then the Global Variable. Secret values are decrypted
-    by the parent process and masked in the attempt log. A missing key raises
-    ``KeyError`` unless ``default`` is supplied. Task-local ``{{ var.<key> }}``
-    values are render-time only and are not visible here.
+    Resolution order matches ``{{ var.<key> }}``: task-local variables from the
+    task definition first, then the Team-scoped centralized Variable for a team
+    the triggering identity belongs to, then the Global Variable. Secret
+    centralized values are decrypted by the parent process and masked in the
+    attempt log. A missing key raises ``KeyError`` unless ``default`` is
+    supplied.
     """
     if not isinstance(key, str) or len(key) > 128 or _VARIABLE_KEY.fullmatch(key) is None:
         raise TaskOpsError("variable key is invalid")
