@@ -211,10 +211,11 @@ python -m app.worker --once
 
 ## Retention
 
-只有兩類資料會被清理，而且僅限已完結的 run（`success`、`failed`、`cancelled`）：`attempt_xcom` 行，以及 `logs/{dag_id}/{run_id}/{attempt_id}.log` 下的 attempt log 檔案。queued 與 running 的 run 一律不會被觸及。每個截止期都是獨立設定，以日為單位，預設 30，`0` 代表永久保留：
+有三類資料會被清理，而且僅限已完結的 run（`success`、`failed`、`cancelled`）：`attempt_xcom` 行、`logs/{dag_id}/{run_id}/{attempt_id}.log` 下的 attempt log 檔案，以及選擇啟用後的整段 run 歷史。queued 與 running 的 run 一律不會被觸及。每個截止期都是獨立設定，以日為單位，`0` 代表該類資料永久保留：
 
-- `ATTEMPT_XCOM_RETENTION_DAYS` 管理已儲存的 XCom 行
-- `ATTEMPT_LOG_RETENTION_DAYS` 管理 attempt log 檔案
+- `ATTEMPT_XCOM_RETENTION_DAYS` 管理已儲存的 XCom 行（預設 30）
+- `ATTEMPT_LOG_RETENTION_DAYS` 管理 attempt log 檔案（預設 30）
+- `RUN_HISTORY_RETENTION_DAYS` 管理已完結 run 及其 attempts、XCom 行、依賴行、輸入檔案、schedule fires 與 log 目錄（預設 `0`，永久保留 run 歷史）
 
 Worker 啟動時執行一次掃描，之後最多每小時一次。手動執行一次 sweep 後結束：
 
@@ -222,7 +223,9 @@ Worker 啟動時執行一次掃描，之後最多每小時一次。手動執行�
 python -m app.worker --sweep-retention
 ```
 
-行刪除以每批約 500 行進行，使單次 sweep 不會長時間鎖住整張表；sweep 為 idempotent：以相同截止期再次執行時不會找到任何資料。僅清除空資料夾的 sweep 不會寫入 audit row；刪除過行或 log 檔案的 sweep 會寫入一筆 `retention_sweep` audit，記錄兩個截止期與兩個數量。空資料夾只會在 log root 之下、且僅在所屬 run 已完結時清除：queued 或 running run 的空資料夾、run id 無法讀取或資料庫中沒有對應 run row 的資料夾一律保留，dag 層資料夾與 root 本身亦保留。run 與 attempt 歷史，以及 audit，不會被此 sweep 清理。
+列刪除以短批次進行，使單次 sweep 不會長時間鎖住整張表：每批約 500 筆 XCom 行，以及 200 個 run 連同其子資料列。sweep 為 idempotent：以相同截止期再次執行時不會找到任何資料。僅清除空資料夾的 sweep 不會寫入 audit row；刪除過行、log 檔案或 run 的 sweep 會寫入一筆 `retention_sweep` audit，記錄所有截止期與數量。空資料夾只會在 log root 之下、且僅在所屬 run 已完結時清除：queued 或 running run 的空資料夾、run id 無法讀取或資料庫中沒有對應 run row 的資料夾一律保留，dag 層資料夾與 root 本身亦保留。run 與 attempt 歷史預設保留；audit 不會被此 sweep 清理，仍由自身的清除政策管理。
+
+當 `RUN_HISTORY_RETENTION_DAYS=N`（`N > 0`）時，sweep 會以每批 200 個為單位，選出 `finished_at` 早於 `N` 天的已完結 run。對每個選中的 run，先刪除相依的 `connection_slots`、`attempt_xcom`、`run_node_deps`、`run_input_files` 與 `schedule_fires` 資料列，再刪除該 run 的 `attempts` 與 `runs` 資料列，最後移除 `LOG_DIR` 下該 run 的目錄及其中殘留的 attempt log 檔案。queued 或 running、近期、或沒有 `finished_at` 的 run 一律不會被選中。sweep 回傳值與 `retention_sweep` audit detail 都會包含 `deleted_runs` 與 `run_history_cutoff`。
 
 XCom 行過期之後，僅重跑下游 node 的 Clear 會以 `xcom missing: <node>.<key>` 失敗，情況與從未儲存過值的 run 相同。log 檔案過期之後，run 頁面仍然會列出該 attempt，但其 log 開啟後為空。
 

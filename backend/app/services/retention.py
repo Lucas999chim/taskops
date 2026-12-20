@@ -1,21 +1,25 @@
-"""Retention sweep for XCom rows and attempt log files.
+"""Retention sweep for XCom rows, attempt log files, and finished run history.
 
-Scope is exactly those two. Run and attempt history, audits, and everything
-else are not cleaned here. Only finished runs (success, failed, cancelled)
-are touched; a queued or running run is never cleaned. Each setting is days,
-defaults to 30, and 0 keeps that side forever.
+Scope is those three. Each setting is days, 0 keeps that side forever:
+``ATTEMPT_XCOM_RETENTION_DAYS`` and ``ATTEMPT_LOG_RETENTION_DAYS`` default to
+30; ``RUN_HISTORY_RETENTION_DAYS`` defaults to 0 so run history is kept until
+opted in. Audits are never cleaned here; their own purge policy governs them.
+Only finished runs (success, failed, cancelled) are touched; a queued or
+running run is never cleaned.
 
 The worker sweeps once at startup and at most once an hour after that;
 ``python -m app.worker --sweep-retention`` runs one sweep and exits. Row
-deletes go in batches of about 500 so one sweep cannot hold the write lock
-for a full table. A sweep that removes only empty directories writes no
-audit row; one that removes rows or log files writes a single
-``retention_sweep`` audit with both cutoffs and counts.
+deletes go in short batches so one sweep cannot hold the write lock for a
+full table: about 500 XCom rows, and 200 runs with all of their child rows.
+A sweep that removes only empty directories writes no audit row; one that
+removes rows, log files, or runs writes a single ``retention_sweep`` audit
+with every cutoff and count.
 
 Empty directories are pruned only below the log root and only when the run
 they belong to has finished: a queued or running run's empty directory, and
 one whose run id cannot be read or has no run row, stays. Dag-level
-directories stay too.
+directories stay too. When run history retention deletes a run, its whole
+log directory is removed as well, so no attempt logs or files remain.
 
 After XCom rows expire, a Clear that re-runs only downstream nodes fails on
 the missing key, and after a log file expires the run page still lists the
@@ -27,16 +31,26 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.database import get_session_factory, immediate_transaction
+from app.database import (
+    allow_run_history_purge,
+    get_session_factory,
+    immediate_transaction,
+)
+from app.models.attempt import Attempt
 from app.models.attempt_xcom import AttemptXcom
+from app.models.connection_slot import ConnectionSlot
 from app.models.run import Run, RunStatus
+from app.models.run_input_file import RunInputFile
+from app.models.run_node_dep import RunNodeDep
+from app.models.schedule_fire import ScheduleFire
 from app.services.audit_log import RETENTION_SWEEP, append_audit
 from app.services.lifecycle import as_status, utcnow
 from app.services.logs import log_root
@@ -45,13 +59,15 @@ logger = logging.getLogger("task_orchestrator.worker")
 
 # Rows deleted per batch, so one transaction stays short.
 BATCH_ROWS = 500
+# Runs deleted per batch together with their child rows.
+RUN_BATCH_ROWS = 200
 # Only these run statuses may be cleaned.
 FINISHED_STATUSES = (RunStatus.SUCCESS, RunStatus.FAILED, RunStatus.CANCELLED)
 _LOG_NAME = re.compile(r"\A\d+\.log\Z")
 
 
 def sweep_retention(*, actor: str = "worker", now: datetime | None = None) -> dict:
-    """Delete expired XCom rows and attempt log files of finished runs.
+    """Delete expired XCom rows, log files, and (when opted in) run history.
 
     Returns the counts so callers can log them and tests can assert them.
     Idempotent: a second sweep with the same cutoffs finds nothing left.
@@ -59,30 +75,37 @@ def sweep_retention(*, actor: str = "worker", now: datetime | None = None) -> di
     settings = get_settings()
     xcom_days = settings.attempt_xcom_retention_days
     log_days = settings.attempt_log_retention_days
+    run_days = settings.run_history_retention_days
     moment = utcnow() if now is None else now
     xcom_cutoff = moment - timedelta(days=xcom_days) if xcom_days > 0 else None
     log_cutoff = moment - timedelta(days=log_days) if log_days > 0 else None
+    run_cutoff = moment - timedelta(days=run_days) if run_days > 0 else None
     xcom_rows = _delete_expired_xcom_rows(xcom_cutoff)
     session = get_session_factory()()
     try:
         log_files, log_dirs = _delete_expired_log_files(log_cutoff, session)
     finally:
         session.close()
-    if xcom_rows or log_files:
+    deleted_runs = _delete_expired_runs(run_cutoff)
+    if xcom_rows or log_files or deleted_runs:
         _append_sweep_audit(
             actor=actor,
             xcom_cutoff=xcom_cutoff,
             log_cutoff=log_cutoff,
+            run_cutoff=run_cutoff,
             xcom_rows=xcom_rows,
             log_files=log_files,
             log_dirs=log_dirs,
+            deleted_runs=deleted_runs,
         )
     return {
         "xcom_rows": xcom_rows,
         "log_files": log_files,
         "log_dirs_removed": log_dirs,
+        "deleted_runs": deleted_runs,
         "xcom_cutoff": xcom_cutoff,
         "log_cutoff": log_cutoff,
+        "run_history_cutoff": run_cutoff,
     }
 
 
@@ -107,6 +130,80 @@ def _delete_expired_xcom_rows(cutoff: datetime | None) -> int:
             tx.session.execute(delete(AttemptXcom).where(AttemptXcom.id.in_(ids)))
             tx.commit()
             deleted += len(ids)
+
+
+def _delete_expired_runs(cutoff: datetime | None) -> int:
+    """Delete finished runs older than ``cutoff`` in bounded batches.
+
+    Only success, failed, or cancelled runs that have a finished_at older
+    than the cutoff are selected. Child rows are removed before the run row
+    so every foreign key stays satisfied: connection slots, XCom rows,
+    dependency rows, input files, and schedule fires, then attempts and the
+    run itself. Each batch commits before its log directories are removed.
+    """
+    if cutoff is None:
+        return 0
+    deleted = 0
+    while True:
+        with immediate_transaction() as tx:
+            rows = tx.session.execute(
+                select(Run.id, Run.dag_id)
+                .where(Run.status.in_(FINISHED_STATUSES))
+                .where(Run.finished_at.is_not(None))
+                .where(Run.finished_at < cutoff)
+                .order_by(Run.finished_at.asc(), Run.id.asc())
+                .limit(RUN_BATCH_ROWS)
+            ).all()
+            if not rows:
+                tx.commit()
+                return deleted
+            run_ids = [int(row.id) for row in rows]
+            pairs = [(int(row.dag_id), int(row.id)) for row in rows]
+            _delete_run_children(tx.session, run_ids)
+            result = tx.session.execute(delete(Run).where(Run.id.in_(run_ids)))
+            deleted += int(result.rowcount or 0)
+            tx.commit()
+        for dag_id, run_id in pairs:
+            _remove_run_log_directory(dag_id, run_id)
+
+
+def _delete_run_children(session: Session, run_ids: list[int]) -> None:
+    """Delete every row that references the runs before the runs themselves."""
+    attempt_ids = select(Attempt.id).where(Attempt.run_id.in_(run_ids))
+    session.execute(
+        delete(ConnectionSlot).where(
+            or_(
+                ConnectionSlot.run_id.in_(run_ids),
+                ConnectionSlot.attempt_id.in_(attempt_ids),
+            )
+        )
+    )
+    session.execute(
+        delete(AttemptXcom).where(
+            or_(
+                AttemptXcom.run_id.in_(run_ids),
+                AttemptXcom.attempt_id.in_(attempt_ids),
+            )
+        )
+    )
+    session.execute(delete(RunNodeDep).where(RunNodeDep.run_id.in_(run_ids)))
+    allow_run_history_purge(session)
+    session.execute(delete(RunInputFile).where(RunInputFile.run_id.in_(run_ids)))
+    session.execute(delete(ScheduleFire).where(ScheduleFire.run_id.in_(run_ids)))
+    session.execute(delete(Attempt).where(Attempt.run_id.in_(run_ids)))
+
+
+def _remove_run_log_directory(dag_id: int, run_id: int) -> None:
+    """Best-effort removal of one deleted run's log directory."""
+    path = log_root() / str(dag_id) / str(run_id)
+    try:
+        if path.is_symlink():
+            path.unlink(missing_ok=True)
+            return
+        if path.exists():
+            shutil.rmtree(path)
+    except OSError:
+        logger.warning("could not remove log directory %s/%s", dag_id, run_id)
 
 
 def _delete_expired_log_files(cutoff: datetime | None, session: Session) -> tuple[int, int]:
@@ -222,9 +319,11 @@ def _append_sweep_audit(
     actor: str,
     xcom_cutoff: datetime | None,
     log_cutoff: datetime | None,
+    run_cutoff: datetime | None,
     xcom_rows: int,
     log_files: int,
     log_dirs: int,
+    deleted_runs: int,
 ) -> None:
     with immediate_transaction() as tx:
         append_audit(
@@ -236,9 +335,11 @@ def _append_sweep_audit(
             detail={
                 "xcom_cutoff": _iso(xcom_cutoff),
                 "log_cutoff": _iso(log_cutoff),
+                "run_history_cutoff": _iso(run_cutoff),
                 "xcom_rows_deleted": xcom_rows,
                 "log_files_deleted": log_files,
                 "log_dirs_removed": log_dirs,
+                "deleted_runs": deleted_runs,
             },
         )
         tx.commit()

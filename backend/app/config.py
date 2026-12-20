@@ -114,6 +114,12 @@ class Settings(BaseSettings):
     # startup and at most once an hour after that.
     attempt_xcom_retention_days: int = Field(default=30, ge=0)
     attempt_log_retention_days: int = Field(default=30, ge=0)
+    # Retention for finished runs (success, failed, cancelled) whose
+    # finished_at is older than this many days. 0 (the default) keeps run
+    # history forever. When > 0 the sweep deletes those runs with their
+    # attempts, XCom rows, dependency rows, input files, schedule fires, and
+    # log directories; audits stay untouched.
+    run_history_retention_days: int = Field(default=0, ge=0)
     # Fernet key. Empty means the process creates backend/data/credential.key.
     # Operators never read this value.
     credential_key: str = ""

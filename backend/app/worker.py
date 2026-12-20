@@ -218,11 +218,12 @@ def sweep_retention_logged() -> dict:
     The caller ensures the schema exists; this function never runs DDL.
     """
     swept = sweep_retention()
-    if swept["xcom_rows"] or swept["log_files"]:
+    if swept["xcom_rows"] or swept["log_files"] or swept.get("deleted_runs"):
         logger.info(
-            "retention sweep removed %s xcom rows and %s log files",
+            "retention sweep removed %s xcom rows, %s log files and %s runs",
             swept["xcom_rows"],
             swept["log_files"],
+            swept.get("deleted_runs", 0),
         )
     return swept
 
