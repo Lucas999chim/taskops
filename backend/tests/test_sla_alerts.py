@@ -8,12 +8,15 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
+from sqlalchemy import create_engine, select, text
+from sqlalchemy.orm import Session
+
 from app.config import get_settings
 from app.database import get_session_factory
 from app.models.attempt import Attempt, AttemptStatus
 from app.models.run import Run, RunStatus
 from app.services.lifecycle import utcnow
-from app.services.sla_alerts import format_sla_duration, sweep_sla_alerts
+from app.services.sla_alerts import _candidates, format_sla_duration, sweep_sla_alerts
 from app.worker import poll_once
 from tests.test_failure_alerts import (
     HTTP_PASSWORD,
@@ -1098,6 +1101,157 @@ def test_export_import_clone_preserves_sla_seconds(client):
     assert orphan_clone_alerts["sla_seconds"] is None
     assert orphan_clone_alerts["email_enabled"] is False
     assert orphan_clone_alerts["webhook_enabled"] is False
+
+
+def test_sla_sweep_not_starved_by_older_unbreached_active_runs(
+    client, allow_loopback, monkeypatch
+):
+    sink = SmtpSink()
+    capture = CaptureServer()
+    try:
+        monkeypatch.setenv("PUBLIC_BASE_URL", "")
+        get_settings.cache_clear()
+        smtp = _smtp_connection(client, "Starvation SMTP", sink.port)
+        http = _http_connection(client, "Starvation Hook", capture.base_url)
+        long_id = _task(client, "Long SLA Task")
+        _publish(client, long_id, _simple_definition())
+        long_version = _version_id(client, long_id)
+        short_id = _task(client, "Short SLA Task")
+        _publish(client, short_id, _simple_definition())
+        short_version = _version_id(client, short_id)
+        for dag_id, sla in ((long_id, 604800), (short_id, 60)):
+            saved = _put_alerts(
+                client,
+                dag_id,
+                alert_on_failure=False,
+                email_enabled=True,
+                email_to=["ops@example.com"],
+                smtp_connection_id=smtp["id"],
+                webhook_enabled=True,
+                http_connection_id=http["id"],
+                webhook_path="/hook",
+                sla_seconds=sla,
+            )
+            assert saved.status_code == 200, saved.text
+
+        # 55 older active formal runs with a 7-day threshold have not breached;
+        # they must not crowd out the newer run whose 60s threshold elapsed.
+        for hours in range(55, 0, -1):
+            _insert_run(long_id, long_version, started_ago=hours * 3600)
+        breached = _insert_run(short_id, short_version, started_ago=120)
+
+        assert sweep_sla_alerts() == [breached]
+        assert len(sink.deliveries) == 1
+        assert len(capture.requests) == 1
+        payload = json.loads(capture.requests[0]["body"])
+        assert payload["run_id"] == breached
+        assert payload["task_id"] == short_id
+        sent = _audits(client, "sla_alert_sent")
+        assert [row["resource_id"] for row in sent] == [str(breached)]
+        assert _audits(client, "sla_alert_failed") == []
+        assert _run_row(breached).status is RunStatus.RUNNING
+        assert _run_row(breached).sla_alerted_at is not None
+
+        # The older unbreached runs stay unclaimed and alert nothing.
+        with get_session_factory()() as session:
+            older = session.scalars(select(Run).where(Run.dag_id == long_id)).all()
+            assert len(older) == 55
+            assert all(row.sla_alerted_at is None for row in older)
+
+        assert sweep_sla_alerts() == []
+        assert len(sink.deliveries) == 1
+        assert len(capture.requests) == 1
+    finally:
+        sink.close()
+        capture.close()
+
+
+def test_sla_candidates_sql_pushdown_on_sqlite(tmp_path):
+    """The breach predicate filters in SQLite's dialect too (no starvation)."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'sla-candidates.sqlite3'}")
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "CREATE TABLE dags ("
+                    "id INTEGER PRIMARY KEY, "
+                    "name VARCHAR(255) NOT NULL, "
+                    "sla_seconds INTEGER)"
+                )
+            )
+            connection.execute(
+                text(
+                    "CREATE TABLE runs ("
+                    "id INTEGER PRIMARY KEY, "
+                    "dag_id INTEGER NOT NULL, "
+                    "dag_version_id INTEGER NOT NULL, "
+                    "status VARCHAR(32) NOT NULL, "
+                    "debug BOOLEAN NOT NULL DEFAULT 0, "
+                    "dry_run BOOLEAN NOT NULL DEFAULT 0, "
+                    "started_at DATETIME, "
+                    "sla_alerted_at DATETIME)"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO dags (id, name, sla_seconds) VALUES "
+                    "(1, 'long-sla', 604800), (2, 'short-sla', 60)"
+                )
+            )
+        now = utcnow()
+        with Session(engine) as session:
+            for hours in range(55, 0, -1):
+                session.execute(
+                    text(
+                        "INSERT INTO runs (dag_id, dag_version_id, status, started_at) "
+                        "VALUES (1, 1, 'running', :started)"
+                    ),
+                    {
+                        "started": (now - timedelta(hours=hours)).strftime(
+                            "%Y-%m-%d %H:%M:%S.%f"
+                        )
+                    },
+                )
+            breached = session.execute(
+                text(
+                    "INSERT INTO runs (dag_id, dag_version_id, status, started_at) "
+                    "VALUES (2, 1, 'running', :started) RETURNING id"
+                ),
+                {
+                    "started": (now - timedelta(seconds=120)).strftime(
+                        "%Y-%m-%d %H:%M:%S.%f"
+                    )
+                },
+            ).scalar_one()
+            # A queued, a debug, and an already-claimed run stay filtered out.
+            session.execute(
+                text(
+                    "INSERT INTO runs (dag_id, dag_version_id, status, started_at) "
+                    "VALUES (2, 1, 'queued', :started)"
+                ),
+                {"started": (now - timedelta(seconds=600)).strftime("%Y-%m-%d %H:%M:%S.%f")},
+            )
+            session.execute(
+                text(
+                    "INSERT INTO runs (dag_id, dag_version_id, status, debug, started_at) "
+                    "VALUES (2, 1, 'running', 1, :started)"
+                ),
+                {"started": (now - timedelta(seconds=600)).strftime("%Y-%m-%d %H:%M:%S.%f")},
+            )
+            session.execute(
+                text(
+                    "INSERT INTO runs (dag_id, dag_version_id, status, started_at, sla_alerted_at) "
+                    "VALUES (2, 1, 'running', :started, :claimed)"
+                ),
+                {
+                    "started": (now - timedelta(seconds=600)).strftime("%Y-%m-%d %H:%M:%S.%f"),
+                    "claimed": now.strftime("%Y-%m-%d %H:%M:%S.%f"),
+                },
+            )
+            session.commit()
+            assert _candidates(session, now) == [int(breached)]
+    finally:
+        engine.dispose()
 
 
 def test_format_sla_duration_labels():

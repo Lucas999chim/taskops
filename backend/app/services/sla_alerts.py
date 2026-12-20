@@ -22,6 +22,7 @@ from app.models.dag import Dag
 from app.models.run import Run, RunStatus
 from app.services.audit_log import SLA_ALERT_FAILED, SLA_ALERT_SENT
 from app.services.failure_alerts import (
+    SLA_MIN_SECONDS,
     _iso_utc,
     _trigger_type,
     _write_alert_audit,
@@ -34,9 +35,9 @@ from app.services.logs import bounded_error_summary
 
 logger = logging.getLogger("task_orchestrator.sla_alerts")
 
-# One sweep reads at most this many candidate rows and dispatches at most this
-# many alerts, so a backlog can never make a worker poll unbounded.
-SLA_SWEEP_BATCH_LIMIT = 50
+# One sweep dispatches at most this many alerts, so a backlog can never make a
+# worker poll unbounded. The breach condition is filtered in SQL, so earlier
+# runs with a longer (not yet elapsed) threshold cannot starve breached runs.
 SLA_SWEEP_DISPATCH_LIMIT = 10
 
 
@@ -73,15 +74,33 @@ def _active_nodes(session, run_id: int) -> list[str]:
     return sorted(active)
 
 
-def _candidates(session, now: datetime) -> list[int]:
-    """Bounded read of breached active formal runs whose task has an SLA.
+def _breached_expression(dialect: str, now: datetime):
+    """SQL predicate ``now - runs.started_at >= dags.sla_seconds``.
 
-    The per-task threshold is evaluated in SQL before the batch limit, so older
-    active runs that have not breached yet can never crowd out breached runs.
+    The comparison runs in SQL so runs with an earlier start but a longer,
+    not-yet-elapsed threshold can never crowd breached runs out of the
+    result limit. PostgreSQL extracts epoch seconds from the timestamp
+    difference; SQLite stores datetimes as text, where ``julianday`` gives the
+    elapsed days.
     """
-    elapsed_seconds = func.extract("epoch", literal(now) - Run.started_at)
+    if dialect == "sqlite":
+        elapsed_seconds = (
+            func.julianday(literal(now)) - func.julianday(Run.started_at)
+        ) * 86400.0
+    else:
+        elapsed_seconds = func.extract("epoch", literal(now) - Run.started_at)
+    return elapsed_seconds >= Dag.sla_seconds
+
+
+def _candidates(session, now: datetime) -> list[int]:
+    """Bounded read of breached active formal runs whose task has an SLA."""
+    # Thresholds are validated to >= 60 seconds, so a younger run cannot have
+    # breached yet; this coarse bound narrows the scan before the exact SQL
+    # comparison and the dispatch limit keep the result bounded.
+    earliest = now - timedelta(seconds=SLA_MIN_SECONDS)
+    dialect = session.get_bind().dialect.name
     rows = session.execute(
-        select(Run.id, Run.started_at, Dag.sla_seconds)
+        select(Run.id)
         .join(Dag, Dag.id == Run.dag_id)
         .where(
             Run.status == RunStatus.RUNNING,
@@ -90,23 +109,13 @@ def _candidates(session, now: datetime) -> list[int]:
             Run.started_at.is_not(None),
             Run.sla_alerted_at.is_(None),
             Dag.sla_seconds.is_not(None),
-            elapsed_seconds >= Dag.sla_seconds,
+            Run.started_at <= earliest,
+            _breached_expression(dialect, now),
         )
         .order_by(Run.started_at.asc(), Run.id.asc())
-        .limit(SLA_SWEEP_BATCH_LIMIT)
-    ).all()
-    breached: list[int] = []
-    for run_id, started_at, sla_seconds in rows:
-        if started_at is None or sla_seconds is None:
-            continue
-        # Exact Python guard for timestamp precision at the threshold boundary.
-        elapsed = now - _naive_utc(started_at)
-        if elapsed < timedelta(seconds=int(sla_seconds)):
-            continue
-        breached.append(int(run_id))
-        if len(breached) >= SLA_SWEEP_DISPATCH_LIMIT:
-            break
-    return breached
+        .limit(SLA_SWEEP_DISPATCH_LIMIT)
+    ).scalars().all()
+    return [int(run_id) for run_id in rows]
 
 
 def _claim_run(run_id: int, claimed_at: datetime) -> bool:
