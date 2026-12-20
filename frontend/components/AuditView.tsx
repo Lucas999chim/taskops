@@ -552,6 +552,8 @@ export const ACTION_LABEL: Record<string, string> = {
   failure_alerts_updated: "Failure alerts updated",
   alert_sent: "Alert sent",
   alert_failed: "Alert failed",
+  scheduler_paused: "Scheduler paused",
+  scheduler_resumed: "Scheduler resumed",
 };
 
 export function actionLabel(action: string): string {

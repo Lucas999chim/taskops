@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { examplesToggleMessage, readExamplesSetting } from "@/lib/systemSettings";
+import {
+  boundedSchedulerReason,
+  examplesToggleMessage,
+  formatPausedAt,
+  readExamplesSetting,
+  readSchedulerMaintenance,
+  schedulerMaintenanceMessage,
+  SCHEDULER_REASON_MAX_CHARS,
+} from "@/lib/systemSettings";
 
 describe("readExamplesSetting", () => {
   it("reads the boolean from the admin payload", () => {
@@ -20,5 +28,59 @@ describe("examplesToggleMessage", () => {
   it("names the state the switch just applied", () => {
     expect(examplesToggleMessage(true)).toContain("visible");
     expect(examplesToggleMessage(false)).toContain("hidden");
+  });
+});
+
+describe("readSchedulerMaintenance", () => {
+  it("reads the paused state, bounded reason, actor and timestamp", () => {
+    expect(
+      readSchedulerMaintenance({
+        paused: true,
+        reason: "DB upgrade",
+        paused_by: "admin",
+        paused_at: "2026-10-15T08:00:00",
+      }),
+    ).toEqual({
+      paused: true,
+      reason: "DB upgrade",
+      paused_by: "admin",
+      paused_at: "2026-10-15T08:00:00",
+    });
+    expect(readSchedulerMaintenance({ paused: true, reason: "x".repeat(400) })?.reason).toHaveLength(
+      SCHEDULER_REASON_MAX_CHARS,
+    );
+  });
+
+  it("fills optional fields and rejects a payload without a boolean paused flag", () => {
+    expect(readSchedulerMaintenance({ paused: false })).toEqual({
+      paused: false,
+      reason: "",
+      paused_by: null,
+      paused_at: null,
+    });
+    expect(readSchedulerMaintenance(null)).toBeNull();
+    expect(readSchedulerMaintenance({})).toBeNull();
+    expect(readSchedulerMaintenance({ paused: "true" })).toBeNull();
+  });
+});
+
+describe("scheduler maintenance helpers", () => {
+  it("trims and bounds the reason without changing short text", () => {
+    expect(boundedSchedulerReason("  DB upgrade  ")).toBe("DB upgrade");
+    expect(boundedSchedulerReason("x".repeat(400))).toHaveLength(SCHEDULER_REASON_MAX_CHARS);
+  });
+
+  it("names the maintenance state in user-facing messages", () => {
+    expect(schedulerMaintenanceMessage(true)).toBe("Schedules paused for maintenance");
+    expect(schedulerMaintenanceMessage(false)).toBe("Schedules resumed");
+  });
+
+  it("treats a naive server timestamp as UTC", () => {
+    const expected = new Date("2026-10-15T08:00:00Z").toLocaleString("en-US", { hour12: false });
+    expect(formatPausedAt("2026-10-15T08:00:00")).toBe(expected);
+    expect(formatPausedAt("2026-10-15T08:00:00+00:00")).toBe(expected);
+    expect(formatPausedAt("2026-10-15T16:00:00+08:00")).toBe(expected);
+    expect(formatPausedAt(null)).toBe("");
+    expect(formatPausedAt("not-a-date")).toBe("not-a-date");
   });
 });

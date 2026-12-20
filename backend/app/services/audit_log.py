@@ -26,6 +26,8 @@ TASK_CLONED = "task_cloned"
 FAILURE_ALERTS_UPDATED = "failure_alerts_updated"
 ALERT_SENT = "alert_sent"
 ALERT_FAILED = "alert_failed"
+SCHEDULER_PAUSED = "scheduler_paused"
+SCHEDULER_RESUMED = "scheduler_resumed"
 
 
 def append_audit(

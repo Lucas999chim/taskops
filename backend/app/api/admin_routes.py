@@ -24,6 +24,7 @@ from app.schemas import (
     ExamplesSettingWrite,
     RoleCreate,
     RoleUpdate,
+    SchedulerMaintenanceWrite,
     TeamCreate,
     TeamMemberCreate,
     TeamMemberUpdate,
@@ -46,12 +47,22 @@ from app.services.api_docs_settings import (
     set_public_api_docs_operations,
     unknown_operations,
 )
-from app.services.audit_log import append_audit
+from app.services.audit_log import (
+    SCHEDULER_PAUSED,
+    SCHEDULER_RESUMED,
+    append_audit,
+)
 from app.services.connection_scope import team_connection_bindings
+from app.services.lifecycle import utcnow
 from app.services.rbac import can
+from app.services.schedule import advance_schedule_cursors
 from app.services.system_settings import (
     DEFAULT_SHOW_BUILTIN_EXAMPLES,
+    SCHEDULER_MAINTENANCE,
     SHOW_BUILTIN_EXAMPLES,
+    bounded_scheduler_reason,
+    default_scheduler_maintenance,
+    scheduler_maintenance,
     set_setting,
     show_builtin_examples,
 )
@@ -497,6 +508,75 @@ def update_examples_setting(
         if isinstance(row.value, bool)
         else DEFAULT_SHOW_BUILTIN_EXAMPLES
     }
+
+
+@router.get("/admin/settings/scheduler")
+def get_scheduler_maintenance(
+    request: Request, session: Session = Depends(get_db)
+) -> dict:
+    """Read the scheduler maintenance switch. Global admin only."""
+    actor = current_actor(request)
+    if not is_global_admin(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    return scheduler_maintenance(session)
+
+
+@router.put("/admin/settings/scheduler")
+def update_scheduler_maintenance(
+    body: SchedulerMaintenanceWrite,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> dict:
+    """Pause or resume scheduled fires. Every replica reads this on its next tick."""
+    actor = current_actor(request)
+    if not is_global_admin(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    current = scheduler_maintenance(session)
+    moment = utcnow()
+    if body.paused:
+        reason = bounded_scheduler_reason(body.reason)
+        if current["paused"]:
+            # Repeating pause keeps the original actor and start time. A new
+            # non-empty reason replaces the one shown in the banner.
+            if reason and reason != current["reason"]:
+                current = {**current, "reason": reason}
+                set_setting(session, SCHEDULER_MAINTENANCE, current)
+        else:
+            current = {
+                "paused": True,
+                "reason": reason,
+                "paused_by": actor.username,
+                "paused_at": moment.isoformat(),
+            }
+            set_setting(session, SCHEDULER_MAINTENANCE, current)
+            append_audit(
+                session,
+                actor=actor.username,
+                action=SCHEDULER_PAUSED,
+                resource_type="system_setting",
+                resource_id=SCHEDULER_MAINTENANCE,
+                detail={"reason": reason},
+            )
+    elif current["paused"]:
+        # Only a real transition advances cursors and writes the audit row.
+        updated_dags = 0
+        if body.skip_missed_on_resume:
+            updated_dags = advance_schedule_cursors(session, moment)
+        current = default_scheduler_maintenance()
+        set_setting(session, SCHEDULER_MAINTENANCE, current)
+        append_audit(
+            session,
+            actor=actor.username,
+            action=SCHEDULER_RESUMED,
+            resource_type="system_setting",
+            resource_id=SCHEDULER_MAINTENANCE,
+            detail={
+                "skip_missed_on_resume": bool(body.skip_missed_on_resume),
+                "updated_dag_count": updated_dags,
+            },
+        )
+    session.commit()
+    return current
 
 
 @router.get("/admin/settings/api-docs")

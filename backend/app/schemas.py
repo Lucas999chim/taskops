@@ -666,6 +666,14 @@ class ExamplesSettingWrite(BaseModel):
     show_builtin_examples: bool
 
 
+class SchedulerMaintenanceWrite(BaseModel):
+    """The Admin → System Health scheduler maintenance switch."""
+
+    paused: bool
+    reason: str = Field(default="", max_length=240)
+    skip_missed_on_resume: bool = True
+
+
 class ApiDocsOperationWrite(BaseModel):
     """One operation selected for the public API reference."""
 
