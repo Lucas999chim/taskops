@@ -1399,7 +1399,12 @@ export function TaskWorkspace() {
                 hidden={effectiveTab !== "history"}
                 aria-hidden={effectiveTab === "history" ? undefined : "true"}
               >
-                <TaskHistoryPanel key={detail.id} taskId={detail.id} onViewRun={viewRun} />
+                <TaskHistoryPanel
+                  key={detail.id}
+                  taskId={detail.id}
+                  onViewRun={viewRun}
+                  active={effectiveTab === "history"}
+                />
               </div>
             ) : null}
             {designMounted && canDesign ? (

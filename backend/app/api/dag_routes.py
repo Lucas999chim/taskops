@@ -599,10 +599,57 @@ def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(
     ]
 
 
+@router.get(
+    "/dags/{dag_id}/versions/{version_id}",
+    summary="Get one published version of a task with its definition",
+)
+def get_dag_version(
+    dag_id: int,
+    version_id: int,
+    request: Request,
+    session: Session = Depends(get_db),
+    actor: Actor = Depends(require_session),
+) -> dict:
+    """Return one published snapshot with its full definition for diffing.
+
+    The list route keeps returning definitions for compatibility, while the
+    diff dialog fetches one snapshot per side on demand through this route.
+    ``created_by`` stays null: dag_versions has no actor column and this
+    change adds no migration.
+    """
+    if is_service_account(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    require_task_perm(session, actor, dag_id, "task.view")
+    version = session.get(DagVersion, version_id)
+    if version is None or version.dag_id != dag_id or not version.published:
+        raise HTTPException(status_code=404, detail="version not found")
+    dag = session.get(Dag, dag_id)
+    active = resolve_active_version(session, dag) if dag is not None else None
+    payload = version_payload(
+        version, is_active=active is not None and version.id == active.id
+    )
+    return {
+        "id": payload["id"],
+        "version": payload["version"],
+        "is_active": payload["is_active"],
+        "archived": payload["archived"],
+        "created_at": payload["created_at"],
+        "created_by": None,
+        "definition": payload["definition"],
+    }
+
+
 @router.get("/dags/{dag_id}/draft")
 def get_dag_draft(dag_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
+    """Read the saved draft canvas.
+
+    task.view is enough so viewers can diff the draft against the active
+    version. Writing the draft still requires task.edit.
+    """
     actor = current_actor(request)
-    dag, _permissions = require_task_perm(session, actor, dag_id, "task.edit")
+    if is_service_account(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    dag, _permissions = require_task_perm(session, actor, dag_id, "task.view")
     return {
         "definition": sanitize_definition_html(dag.draft_definition),
         "workdir_root": str(get_settings().operator_workdir_path()),

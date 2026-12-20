@@ -132,6 +132,14 @@ def test_activate_version_route_requires_a_session(client) -> None:
     assert activate.json()["detail"] == "not authenticated"
 
 
+def test_version_detail_route_requires_a_session(client) -> None:
+    client.headers.pop("Authorization", None)
+    assert ("GET", "/dags/{dag_id}/versions/{version_id}") in _registered_operations()
+    detail = client.get("/dags/1/versions/1")
+    assert detail.status_code == 401, detail.text
+    assert detail.json()["detail"] == "not authenticated"
+
+
 def test_metrics_route_requires_authentication(client) -> None:
     client.headers.pop("Authorization", None)
     response = client.get("/metrics")
