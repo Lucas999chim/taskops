@@ -5,6 +5,7 @@ import {
   clearedSessionCookieOptions,
   clientIp,
   forwardedBrowserHeaders,
+  isPublicBffRequest,
   isSameOrigin,
   isSecureRequest,
   isStateChanging,
@@ -58,6 +59,17 @@ describe("BFF request guards", () => {
     });
     expect(isSameOrigin(proxied)).toBe(true);
     expect(isSecureRequest(proxied)).toBe(true);
+  });
+
+  it("exposes only GET/HEAD /api/system/env as a public BFF route", () => {
+    expect(isPublicBffRequest("GET", "/api/system/env")).toBe(true);
+    expect(isPublicBffRequest("HEAD", "/api/system/env")).toBe(true);
+    expect(isPublicBffRequest("POST", "/api/system/env")).toBe(false);
+    expect(isPublicBffRequest("GET", "/api/system/env/extra")).toBe(false);
+    expect(isPublicBffRequest("GET", "/api/system/env/../dags")).toBe(false);
+    expect(isPublicBffRequest("GET", "/api/system")).toBe(false);
+    expect(isPublicBffRequest("GET", "/api/dags")).toBe(false);
+    expect(isPublicBffRequest("GET", "/api/auth/me")).toBe(false);
   });
 
   it("allows requests without an Origin header but marks only unsafe methods", () => {

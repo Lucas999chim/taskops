@@ -1,0 +1,68 @@
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/api", () => ({ apiFetch: vi.fn() }));
+
+import {
+  ENV_BADGE_TONE_CLASSES,
+  ENV_BADGE_TONES,
+  cleanEnvLabel,
+  envTitlePrefix,
+  readEnvBadge,
+  withEnvTitlePrefix,
+} from "@/lib/envBadge";
+
+describe("environment badge response parsing", () => {
+  it("accepts only the narrow label and tone contract", () => {
+    for (const tone of ENV_BADGE_TONES) {
+      expect(readEnvBadge({ label: "UAT", tone })).toEqual({ label: "UAT", tone });
+    }
+    expect(
+      readEnvBadge({ label: " PROD\nEU ", tone: "red", secret: "hidden", version: "1.2.3" }),
+    ).toEqual({ label: "PROD EU", tone: "red" });
+  });
+
+  it("rejects malformed payloads and unknown tones", () => {
+    expect(readEnvBadge(null)).toBeNull();
+    expect(readEnvBadge("PROD")).toBeNull();
+    expect(readEnvBadge({ label: "PROD" })).toBeNull();
+    expect(readEnvBadge({ label: "PROD", tone: "purple" })).toBeNull();
+    expect(readEnvBadge({ label: "   ", tone: "red" })).toBeNull();
+    expect(readEnvBadge({ label: 123, tone: "red" })).toBeNull();
+  });
+
+  it("collapses control characters, whitespace, and bounds labels", () => {
+    expect(cleanEnvLabel("  UAT\n\tEU\u0000 ")).toBe("UAT EU");
+    expect(cleanEnvLabel("X".repeat(80))).toBe("X".repeat(24));
+  });
+});
+
+describe("environment title prefix", () => {
+  it("prefixes a browser title and keeps a single prefix across route changes", () => {
+    expect(withEnvTitlePrefix("TaskOps", "PROD")).toBe("[PROD] TaskOps");
+    expect(withEnvTitlePrefix("Tasks · TaskOps", "UAT")).toBe("[UAT] Tasks · TaskOps");
+    expect(withEnvTitlePrefix("[UAT] Tasks · TaskOps", "UAT")).toBe("[UAT] Tasks · TaskOps");
+    expect(withEnvTitlePrefix("[UAT] [UAT] Tasks · TaskOps", "UAT")).toBe(
+      "[UAT] Tasks · TaskOps",
+    );
+    expect(withEnvTitlePrefix("Runs · TaskOps", "STAGING")).toBe("[STAGING] Runs · TaskOps");
+  });
+
+  it("normalizes custom labels and omits the prefix when the label is empty", () => {
+    expect(envTitlePrefix(" PROD-EU ")).toBe("[PROD-EU] ");
+    expect(envTitlePrefix("   ")).toBe("");
+    expect(withEnvTitlePrefix("TaskOps", "  ")).toBe("TaskOps");
+    expect(withEnvTitlePrefix("TaskOps", "UAT\nEU")).toBe("[UAT EU] TaskOps");
+  });
+
+  it("maps every tone to a distinct high-contrast palette", () => {
+    expect(new Set(ENV_BADGE_TONES.map((tone) => ENV_BADGE_TONE_CLASSES[tone])).size).toBe(
+      ENV_BADGE_TONES.length,
+    );
+    expect(ENV_BADGE_TONE_CLASSES.red).toContain("bg-rose-600");
+    expect(ENV_BADGE_TONE_CLASSES.red).toContain("text-white");
+    expect(ENV_BADGE_TONE_CLASSES.amber).toContain("bg-amber-400");
+    expect(ENV_BADGE_TONE_CLASSES.amber).toContain("text-amber-950");
+    expect(ENV_BADGE_TONE_CLASSES.blue).toContain("bg-blue-600");
+    expect(ENV_BADGE_TONE_CLASSES.neutral).toContain("bg-slate-100");
+  });
+});

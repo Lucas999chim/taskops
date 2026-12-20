@@ -23,6 +23,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
+import { EnvBadge } from "@/components/EnvBadge";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useTheme } from "@/components/theme-provider";
 import { LeaveGuard, useLeaveGuard } from "@/components/LeaveGuard";
@@ -344,6 +345,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
         style={{ height: TOP_BAR_HEIGHT }}
       >
         <Brand />
+        <EnvBadge />
 
         <nav aria-label="Primary" className="hidden min-w-0 items-center gap-0.5 lg:flex">
           {topItems.map((item) => {

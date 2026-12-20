@@ -1,6 +1,9 @@
 export const SESSION_COOKIE = "session";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+// Read-only BFF routes that must work before a session exists (the login
+// screen renders the public environment badge before signing in).
+const PUBLIC_BFF_PATHS = new Set(["/api/system/env"]);
 const DEFAULT_SESSION_TTL_HOURS = 12;
 
 export function backendBase(): string {
@@ -31,6 +34,11 @@ export function forwardedBrowserHeaders(request: Request): Headers {
 
 export function isStateChanging(method: string): boolean {
   return !SAFE_METHODS.has(method.toUpperCase());
+}
+
+export function isPublicBffRequest(method: string, pathname: string): boolean {
+  const upper = method.toUpperCase();
+  return (upper === "GET" || upper === "HEAD") && PUBLIC_BFF_PATHS.has(pathname);
 }
 
 /**

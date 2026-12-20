@@ -24,6 +24,58 @@ LOCAL_ENVIRONMENTS = frozenset({"development", "dev", "test", "local", "ci"})
 # Known placeholder signing keys that are never safe outside development.
 INSECURE_SECRET_KEYS = frozenset({"dev-secret", "change-me"})
 MIN_SECRET_KEY_LENGTH = 32
+# Allowed palette tones for the public environment identification badge.
+ENV_BANNER_TONES = frozenset({"red", "amber", "blue", "neutral"})
+ENV_BANNER_LABEL_MAX_LENGTH = 24
+# Inferred badge label and tone for well-known ENVIRONMENT values.
+_ENV_BANNER_PRESETS: dict[str, tuple[str, str]] = {
+    "production": ("PROD", "red"),
+    "prod": ("PROD", "red"),
+    "uat": ("UAT", "amber"),
+    "staging": ("STAGING", "amber"),
+    "stage": ("UAT", "amber"),
+    "preprod": ("UAT", "amber"),
+    "development": ("DEV", "neutral"),
+    "dev": ("DEV", "neutral"),
+    "local": ("DEV", "neutral"),
+    "test": ("DEV", "neutral"),
+    "ci": ("DEV", "neutral"),
+}
+
+
+def _clean_env_banner_text(value: str | None) -> str:
+    """Collapse whitespace/control characters and bound display text length."""
+    if not value:
+        return ""
+    chars = [
+        " " if ch.isspace() or ord(ch) < 32 or ord(ch) == 127 else ch
+        for ch in str(value)
+    ]
+    return " ".join("".join(chars).split())[:ENV_BANNER_LABEL_MAX_LENGTH].strip()
+
+
+def resolve_env_banner(
+    environment: str,
+    label_override: str = "",
+    tone_override: str = "",
+) -> dict[str, str]:
+    """Resolve the public environment badge from ENVIRONMENT and overrides.
+
+    Unknown environments keep an uppercased, sanitized name with a neutral
+    tone. Invalid tone overrides fall back to the inferred tone.
+    """
+    env_name = (environment or "").strip().lower()
+    preset = _ENV_BANNER_PRESETS.get(env_name)
+    if preset is not None:
+        default_label, default_tone = preset
+    else:
+        default_label = _clean_env_banner_text(environment).upper() or "DEV"
+        default_tone = "neutral"
+    label = _clean_env_banner_text(label_override) or default_label
+    tone = str(tone_override or "").strip().lower()
+    if tone not in ENV_BANNER_TONES:
+        tone = default_tone
+    return {"label": label, "tone": tone}
 
 
 class Settings(BaseSettings):
@@ -122,8 +174,15 @@ class Settings(BaseSettings):
     # Seats per Data Source or Host when its max_concurrency is unset.
     connection_max_concurrency_default: int = 10
     # Deployment label. Outside LOCAL_ENVIRONMENTS the API and worker refuse
-    # to start unless SECRET_KEY is a long random value.
+    # to start unless SECRET_KEY is a long random value. It also drives the
+    # public UI environment badge unless ENV_BANNER_LABEL/TONE override it.
     environment: str = "development"
+    # Optional public UI environment badge override (for example UAT, PROD,
+    # STAGING). Empty infers the label from ENVIRONMENT.
+    env_banner_label: str = ""
+    # Optional badge palette override: red, amber, blue, or neutral. Empty
+    # (or an unrecognized value) infers the tone from ENVIRONMENT.
+    env_banner_tone: str = ""
     # Signs session token hashes. At least 32 random characters outside local
     # development; the development default is rejected at startup elsewhere.
     secret_key: str = "dev-secret"
@@ -206,6 +265,14 @@ class Settings(BaseSettings):
     def is_development_environment(self) -> bool:
         """True when ENVIRONMENT is one of the local/test/CI names."""
         return self.environment.strip().lower() in LOCAL_ENVIRONMENTS
+
+    def env_banner(self) -> dict[str, str]:
+        """Return the public, non-sensitive display metadata for the UI badge."""
+        return resolve_env_banner(
+            self.environment,
+            self.env_banner_label,
+            self.env_banner_tone,
+        )
 
     def insecure_secret_key(self) -> bool:
         """True when a non-local deployment uses an unsafe signing key.
