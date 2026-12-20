@@ -415,8 +415,18 @@ function nodeSummary(node: JsonRecord): DiffNodeSummary {
   };
 }
 
+function redactNodeSnapshot(node: JsonRecord): unknown {
+  const withSafeInputs: JsonRecord = { ...node };
+  if (Array.isArray(node.inputs)) {
+    withSafeInputs.inputs = node.inputs.map((item) =>
+      isRecord(item) ? sanitizeInputField(item) : item,
+    );
+  }
+  return redactValue(withSafeInputs).value;
+}
+
 function snapshotLines(node: JsonRecord, status: "added" | "removed"): DiffLine[] {
-  const lines = splitLines(prettyJson(node));
+  const lines = splitLines(prettyJson(redactNodeSnapshot(node)));
   return lines.map((text, index) => ({
     type: status === "added" ? "add" : "remove",
     leftLine: status === "removed" ? index + 1 : null,

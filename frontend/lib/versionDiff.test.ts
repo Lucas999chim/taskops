@@ -567,6 +567,90 @@ describe("buildFieldDiff", () => {
   });
 });
 
+describe("node snapshot redaction", () => {
+  const SENSITIVE_NODE = {
+    id: "call_api",
+    display_name: "Call API",
+    operator: "http",
+    pass_output_to_downstream: false,
+    config: {
+      api_token: "added-api-secret",
+      headers: [
+        { name: "Authorization", value: "Bearer added-bearer-secret" },
+        { name: "X-Trace", value: "trace-1" },
+      ],
+      env: { API_KEY: "added-env-secret", LOG_LEVEL: "info" },
+    },
+    inputs: [
+      {
+        name: "password",
+        type: "string",
+        required: true,
+        sensitive: true,
+        default: "input-leak-secret",
+      },
+    ],
+    position: { x: 10, y: 20 },
+  };
+  const SECRETS = [
+    "added-api-secret",
+    "added-bearer-secret",
+    "added-env-secret",
+    "input-leak-secret",
+  ];
+
+  it("masks api_token, Authorization header, env secret, and sensitive input in an added node snapshot", () => {
+    const diff = diffDefinitions(
+      { nodes: [START_V1], edges: [] },
+      { nodes: [START_V1, SENSITIVE_NODE], edges: [] },
+    );
+    const added = diff.nodes.find((node) => node.id === "call_api")!;
+    expect(added.status).toBe("added");
+    expect(added.snapshotLines.length).toBeGreaterThan(0);
+    expect(added.snapshotLines.every((line) => line.type === "add")).toBe(true);
+    expect(added.snapshotLines.every((line) => line.leftLine === null)).toBe(true);
+
+    const serialized = JSON.stringify(diff);
+    for (const secret of SECRETS) {
+      expect(serialized).not.toContain(secret);
+    }
+    const text = added.snapshotLines.map((line) => line.text).join("\n");
+    expect(text).toContain('"api_token": "[redacted]"');
+    expect(text).toContain('"name": "Authorization"');
+    expect(text).toContain('"value": "[redacted]"');
+    expect(text).toContain('"API_KEY": "[redacted]"');
+    expect(text).toContain('"LOG_LEVEL": "info"');
+    expect(text).toContain('"name": "X-Trace"');
+    expect(text).toContain('"value": "trace-1"');
+    expect(text).toContain('"default": "[redacted]"');
+    expect(text).toContain('"display_name": "Call API"');
+  });
+
+  it("masks the same secrets in a removed node snapshot", () => {
+    const diff = diffDefinitions(
+      { nodes: [START_V1, SENSITIVE_NODE], edges: [] },
+      { nodes: [START_V1], edges: [] },
+    );
+    const removed = diff.nodes.find((node) => node.id === "call_api")!;
+    expect(removed.status).toBe("removed");
+    expect(removed.snapshotLines.length).toBeGreaterThan(0);
+    expect(removed.snapshotLines.every((line) => line.type === "remove")).toBe(true);
+    expect(removed.snapshotLines.every((line) => line.rightLine === null)).toBe(true);
+
+    const serialized = JSON.stringify(diff);
+    for (const secret of SECRETS) {
+      expect(serialized).not.toContain(secret);
+    }
+    const text = removed.snapshotLines.map((line) => line.text).join("\n");
+    expect(text).toContain('"api_token": "[redacted]"');
+    expect(text).toContain('"name": "Authorization"');
+    expect(text).toContain('"value": "[redacted]"');
+    expect(text).toContain('"API_KEY": "[redacted]"');
+    expect(text).toContain('"LOG_LEVEL": "info"');
+    expect(text).toContain('"default": "[redacted]"');
+  });
+});
+
 describe("serialization helpers", () => {
   it("sorts object keys canonically for stable equality", () => {
     expect(canonicalJson({ b: 1, a: { d: 2, c: 3 } })).toBe('{"a":{"c":3,"d":2},"b":1}');
