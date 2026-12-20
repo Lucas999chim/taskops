@@ -49,6 +49,8 @@ const BACKEND_ACTIONS = [
   "failure_alerts_updated",
   "alert_sent",
   "alert_failed",
+  "sla_alert_sent",
+  "sla_alert_failed",
   "scheduler_paused",
   "scheduler_resumed",
 ];
@@ -78,6 +80,10 @@ describe("audit action labels", () => {
     expect(actionLabel("failure_alerts_updated")).toBe("Failure alerts updated");
     expect(actionLabel("alert_sent")).toBe("Alert sent");
     expect(actionLabel("alert_failed")).toBe("Alert failed");
+    expect(ACTION_LABEL.sla_alert_sent).toBe("SLA alert sent");
+    expect(ACTION_LABEL.sla_alert_failed).toBe("SLA alert failed");
+    expect(actionLabel("sla_alert_sent")).toBe("SLA alert sent");
+    expect(actionLabel("sla_alert_failed")).toBe("SLA alert failed");
   });
 
   it("labels scheduler maintenance audit actions", () => {

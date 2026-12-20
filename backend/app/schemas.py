@@ -5,7 +5,15 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, Strict, field_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    Strict,
+    StrictInt,
+    field_validator,
+)
 
 from app.models.dag import DEFAULT_CONCURRENCY, DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM
 from app.models.run import CLEAR_CASCADE_DEFAULT
@@ -140,6 +148,7 @@ class FailureAlertsWrite(BaseModel):
     alert_smtp_connection_id: StrictPositiveInt | None = None
     alert_http_connection_id: StrictPositiveInt | None = None
     alert_config: dict[str, Any] | None = None
+    sla_seconds: StrictInt | None = None
 
     @field_validator("alert_config", mode="before")
     @classmethod
@@ -215,8 +224,14 @@ class FailureAlertsWrite(BaseModel):
         webhook_path = pick("webhook_path")
         if webhook_path is None:
             webhook_path = ""
+        sla_seconds = pick("sla_seconds")
+        if sla_seconds is not None and (
+            isinstance(sla_seconds, bool) or not isinstance(sla_seconds, int)
+        ):
+            raise ValueError("sla_seconds must be an integer number of seconds or null")
         return {
             "alert_on_failure": pick_bool("alert_on_failure"),
+            "sla_seconds": sla_seconds,
             "email_enabled": pick_bool("email_enabled"),
             "email_to": email_to,
             "email_cc": email_cc,

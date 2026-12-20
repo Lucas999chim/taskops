@@ -12,6 +12,7 @@ import time
 import uuid
 
 import pytest
+import sqlalchemy as sa
 from alembic import command
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
@@ -129,7 +130,7 @@ def test_fresh_database_starts_at_head_with_triggers(database):
     init_db()
     init_db()
 
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
     tables = _tables(database)
     assert set(Base.metadata.tables) <= tables
     assert {
@@ -171,7 +172,7 @@ def test_unversioned_database_is_adopted_without_losing_rows(database):
     assert "alembic_version" not in _tables(database)
     init_db()
 
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
     assert "schedule_cron" in _columns(database, "dags")
     assert "read_only" in _columns(database, "attempts")
     assert {"run_node_deps", "runtime_counters"} <= _tables(database)
@@ -267,7 +268,7 @@ def test_failed_startup_rolls_back_the_whole_alembic_upgrade(database, monkeypat
 
     monkeypatch.setattr(database_module, "_ensure_audit_purge_guard", original)
     init_db()
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
 
 
 def test_concurrent_startup_waits_for_the_advisory_lock(database):
@@ -296,7 +297,7 @@ def test_concurrent_startup_waits_for_the_advisory_lock(database):
     thread.join(timeout=5)
 
     assert waited >= 0.2
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
 
 
 def _foreign_keys(url: str, table: str) -> list[dict]:
@@ -368,7 +369,7 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
         engine.dispose()
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
     for table in tables:
         assert "team_id" in _columns(database, table), table
         assert f"ix_{table}_team_id" in _index_names(database, table), table
@@ -410,7 +411,7 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
         assert _scalar(database, f"SELECT count(*) FROM {table}") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
     for table in tables:
         assert "team_id" in _columns(database, table), table
         assert _scalar(database, f"SELECT count(*) FROM {table} WHERE team_id IS NULL") == 1
@@ -458,7 +459,7 @@ def test_dag_active_version_migration_round_trip_keeps_existing_rows(database):
 
     assert "active_version_id" not in _columns(database, "dags")
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
     assert "active_version_id" in _columns(database, "dags")
     assert _scalar(database, "SELECT count(*) FROM dags WHERE active_version_id IS NULL") == 1
     assert "ix_dags_active_version_id" in _index_names(database, "dags")
@@ -509,7 +510,7 @@ def test_dag_active_version_migration_round_trip_keeps_existing_rows(database):
     assert _scalar(database, "SELECT count(*) FROM dag_versions WHERE dag_id = 1") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
     assert "active_version_id" in _columns(database, "dags")
     assert _scalar(database, "SELECT count(*) FROM dags WHERE active_version_id IS NULL") == 1
     assert "ix_dags_active_version_id" in _index_names(database, "dags")
@@ -554,7 +555,7 @@ def test_dag_failure_alerts_migration_round_trip_keeps_existing_rows(database):
 
     assert "alert_on_failure" not in _columns(database, "dags")
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
     assert {
         "alert_on_failure",
         "alert_smtp_connection_id",
@@ -633,7 +634,7 @@ def test_dag_failure_alerts_migration_round_trip_keeps_existing_rows(database):
     assert _scalar(database, "SELECT count(*) FROM http_connections") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
     assert "alert_on_failure" in _columns(database, "dags")
     assert _scalar(
         database, "SELECT alert_on_failure FROM dags WHERE name = 'existing-task'"
@@ -696,13 +697,14 @@ def test_dag_active_version_migration_round_trip_on_sqlite(tmp_path):
                 if list(fk.get("constrained_columns") or []) == ["active_version_id"]
             ]
             assert "active_version_id" in columns
+            assert "sla_seconds" in columns
             assert "ix_dags_active_version_id" in indexes
             assert len(foreign_keys) == 1
             assert foreign_keys[0]["referred_table"] == "dag_versions"
             assert connection.execute(text("SELECT count(*) FROM dags")).scalar_one() == 1
             assert connection.execute(
                 text("SELECT version_num FROM alembic_version")
-            ).scalar_one() == "0005_variables"
+            ).scalar_one() == "0006_dag_sla_alerts"
 
         with engine.begin() as connection:
             config.attributes["connection"] = connection
@@ -716,6 +718,7 @@ def test_dag_active_version_migration_round_trip_on_sqlite(tmp_path):
                 if list(fk.get("constrained_columns") or []) == ["active_version_id"]
             ]
             assert "active_version_id" not in columns
+            assert "sla_seconds" not in columns
             assert "ix_dags_active_version_id" not in indexes
             assert foreign_keys == []
             assert connection.execute(text("SELECT count(*) FROM dags")).scalar_one() == 1
@@ -749,7 +752,7 @@ def test_variables_migration_round_trip_and_constraints(database):
     assert "variables" not in _tables(database)
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
     assert "variables" in _tables(database)
     assert {
         "id",
@@ -854,6 +857,137 @@ def test_variables_migration_round_trip_and_constraints(database):
     assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
     assert "variables" in _tables(database)
     assert _variable_global_index_is_partial(database)
+
+
+def _check_constraints(url: str, table: str) -> dict[str, str]:
+    engine = create_engine(url)
+    try:
+        return {
+            str(constraint.get("name")): str(constraint.get("sqltext") or "")
+            for constraint in inspect(engine).get_check_constraints(table)
+        }
+    finally:
+        engine.dispose()
+
+
+def test_dag_sla_alerts_migration_round_trip_and_constraints(database):
+    assert _tables(database) == set()
+    _run_alembic(database, "upgrade", "0005_variables")
+    assert "sla_seconds" not in _columns(database, "dags")
+    assert "sla_alerted_at" not in _columns(database, "runs")
+
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            dag_id = connection.execute(
+                text(
+                    "INSERT INTO dags (name, concurrency, pass_output_to_downstream) "
+                    "VALUES ('sla-existing-task', 1, FALSE) RETURNING id"
+                )
+            ).scalar_one()
+            version_id = connection.execute(
+                text(
+                    "INSERT INTO dag_versions (dag_id, version, definition, published) "
+                    "VALUES (:dag, 1, '{\"nodes\": [], \"edges\": []}'::json, TRUE) "
+                    "RETURNING id"
+                ),
+                {"dag": dag_id},
+            ).scalar_one()
+            run_id = connection.execute(
+                text(
+                    "INSERT INTO runs (dag_id, dag_version_id, status, triggered_by, started_at) "
+                    "VALUES (:dag, :version, 'running', 'legacy', now()) RETURNING id"
+                ),
+                {"dag": dag_id, "version": version_id},
+            ).scalar_one()
+    finally:
+        engine.dispose()
+    assert "sla_seconds" not in _columns(database, "dags")
+    assert "sla_alerted_at" not in _columns(database, "runs")
+
+    _run_alembic(database, "upgrade", "head")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
+    assert {"sla_seconds"} <= _columns(database, "dags")
+    assert {"sla_alerted_at"} <= _columns(database, "runs")
+    checks = _check_constraints(database, "dags")
+    assert "ck_dags_sla_seconds_min" in checks
+    check_sql = checks["ck_dags_sla_seconds_min"].replace('"', "")
+    assert "sla_seconds" in check_sql and "60" in check_sql and "NULL" in check_sql.upper()
+
+    engine = create_engine(database)
+    try:
+        dag_columns = {
+            column["name"]: column for column in inspect(engine).get_columns("dags")
+        }
+        run_columns = {
+            column["name"]: column for column in inspect(engine).get_columns("runs")
+        }
+    finally:
+        engine.dispose()
+    assert dag_columns["sla_seconds"]["nullable"] is True
+    assert isinstance(dag_columns["sla_seconds"]["type"], sa.Integer)
+    assert run_columns["sla_alerted_at"]["nullable"] is True
+    assert isinstance(run_columns["sla_alerted_at"]["type"], sa.DateTime)
+
+    # Existing rows stay valid; NULL is allowed and the lower bound is enforced.
+    assert _scalar(database, "SELECT sla_seconds FROM dags WHERE name = 'sla-existing-task'") is None
+    assert (
+        _scalar(
+            database,
+            "SELECT count(*) FROM runs WHERE status = 'running' AND sla_alerted_at IS NULL",
+        )
+        == 1
+    )
+    engine = create_engine(database)
+    try:
+        for valid in (60, 300, 604800, None):
+            with engine.begin() as connection:
+                connection.execute(
+                    text("UPDATE dags SET sla_seconds = :value WHERE id = :dag"),
+                    {"value": valid, "dag": dag_id},
+                )
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.execute(
+                    text("UPDATE dags SET sla_seconds = 59 WHERE id = :dag"),
+                    {"dag": dag_id},
+                )
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.execute(
+                    text("UPDATE dags SET sla_seconds = -1 WHERE id = :dag"),
+                    {"dag": dag_id},
+                )
+        with engine.begin() as connection:
+            connection.execute(
+                text("UPDATE dags SET sla_seconds = 60 WHERE id = :dag"), {"dag": dag_id}
+            )
+            connection.execute(
+                text("UPDATE runs SET sla_alerted_at = now() WHERE id = :run"),
+                {"run": run_id},
+            )
+            claimed = connection.execute(
+                text("SELECT sla_alerted_at FROM runs WHERE id = :run"), {"run": run_id}
+            ).scalar_one()
+            assert claimed is not None
+    finally:
+        engine.dispose()
+
+    _run_alembic(database, "upgrade", "head")  # idempotent at head
+
+    _run_alembic(database, "downgrade", "0005_variables")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
+    assert "sla_seconds" not in _columns(database, "dags")
+    assert "sla_alerted_at" not in _columns(database, "runs")
+    assert "ck_dags_sla_seconds_min" not in _check_constraints(database, "dags")
+    assert _scalar(database, "SELECT count(*) FROM dags WHERE name = 'sla-existing-task'") == 1
+    assert _scalar(database, f"SELECT count(*) FROM runs WHERE id = {int(run_id)}") == 1
+
+    _run_alembic(database, "upgrade", "head")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
+    assert {"sla_seconds"} <= _columns(database, "dags")
+    assert {"sla_alerted_at"} <= _columns(database, "runs")
+    assert _scalar(database, "SELECT sla_seconds FROM dags WHERE name = 'sla-existing-task'") is None

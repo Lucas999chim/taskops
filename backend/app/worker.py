@@ -19,6 +19,10 @@ configured timeout. Those runs are marked failed; there is no automatic
 requeue, so a node that already succeeded is not run again. Use Clear to pick
 the nodes to retry.
 
+Each poll also runs one bounded SLA warning sweep (``app.services.sla_alerts``)
+for active formal runs whose task sets ``sla_seconds``. An alert never changes
+the run status.
+
 Retention is separate from the poll: the worker sweeps expired
 ``attempt_xcom`` rows and attempt log files of finished runs once at startup
 and at most once an hour after that. ``--sweep-retention`` runs one sweep and
@@ -58,6 +62,7 @@ from app.services.node_executor import (
 from app.services.retention import sweep_retention
 from app.services.run_files import sweep_idle_run_directories
 from app.services.schedule import tick_schedules
+from app.services.sla_alerts import sweep_sla_alerts
 
 logger = logging.getLogger("task_orchestrator.worker")
 
@@ -195,6 +200,10 @@ def _poll_once(pool: NodeSlotPool | None = None) -> int | None:
     except Exception:
         logger.exception("dead connection-slot sweep failed")
     sweep_run_directories_if_due()
+    try:
+        sweep_sla_alerts()
+    except Exception:
+        logger.exception("SLA alert sweep failed")
     # The legacy lane (debug/try-run/dry-run, which always stay sequential)
     # blocks until its run finishes. With a pool, never start it while node
     # work is queued or running, or the non-blocking poll lane would stall

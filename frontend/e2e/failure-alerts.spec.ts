@@ -170,6 +170,20 @@ test("Task Settings saves failure alerts and reports per-channel test results", 
   ).toBeVisible();
   await pathInput.fill("/hooks/taskops");
 
+  // SLA warning threshold: optional, whole seconds, 60..604800.
+  const slaInput = drawer.getByLabel("SLA warning threshold (seconds)");
+  await expect(slaInput).toHaveValue("");
+  await slaInput.fill("30");
+  await expect(drawer.getByText("Enter at least 60 seconds (1 minute).")).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await slaInput.fill("604801");
+  await expect(drawer.getByText("Enter at most 604800 seconds (7 days).")).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await slaInput.fill("300");
+  await expect(
+    drawer.getByText("Fires after 5 minutes (300 seconds) of active run time."),
+  ).toBeVisible();
+
   const save = drawer.getByRole("button", { name: "Save", exact: true });
   await expect(save).toBeEnabled();
   await save.click();
@@ -190,6 +204,7 @@ test("Task Settings saves failure alerts and reports per-channel test results", 
     webhook_enabled: boolean;
     webhook_path: string;
     http_connection_id: number | null;
+    sla_seconds: number | null;
   };
   expect(saved.alert_on_failure).toBe(true);
   expect(saved.email_enabled).toBe(true);
@@ -200,12 +215,14 @@ test("Task Settings saves failure alerts and reports per-channel test results", 
   expect(saved.webhook_enabled).toBe(true);
   expect(saved.webhook_path).toBe("/hooks/taskops");
   expect(saved.http_connection_id).toBe(http.id as number);
+  expect(saved.sla_seconds).toBe(300);
 
   const audits = (await json(
     await page.request.get("/api/audits?action=failure_alerts_updated&limit=50"),
   )) as { items: Array<{ resource_id: string; detail: Record<string, unknown> }> };
   const audit = audits.items.find((item) => item.resource_id === String(dagId));
   expect(audit?.detail.alert_on_failure).toBe(true);
+  expect(audit?.detail.sla_seconds).toBe(300);
 
   // Send Test Alert sends live through both enabled channels and shows each result.
   await drawer.getByRole("button", { name: "Send Test Alert" }).click();
@@ -229,6 +246,7 @@ test("Task Settings saves failure alerts and reports per-channel test results", 
   await expect(reopened.getByLabel("Webhook path")).toHaveValue("/hooks/taskops");
   await expect(reopened.getByLabel("SMTP connection")).toHaveValue(smtpName);
   await expect(reopened.getByLabel("HTTP connection")).toHaveValue(httpName);
+  await expect(reopened.getByLabel("SLA warning threshold (seconds)")).toHaveValue("300");
   await reopened.getByRole("button", { name: "Cancel", exact: true }).click();
 
   expect(errors).toEqual([]);
@@ -272,6 +290,7 @@ test("Viewer reads saved failure alerts from Task settings without edit or test 
         webhook_enabled: false,
         webhook_path: "",
         http_connection_id: null,
+        sla_seconds: 600,
       },
     }),
   );
@@ -293,6 +312,9 @@ test("Viewer reads saved failure alerts from Task settings without edit or test 
   await expect(dialog.getByRole("heading", { name: "Task Settings" })).toBeVisible();
   await expect(dialog.getByTestId("failure-alerts-readonly")).toContainText("Read-only.");
   await expect(dialog.getByTestId("failure-alerts-readonly")).toContainText("ops@example.com");
+  await expect(dialog.getByTestId("failure-alerts-readonly")).toContainText(
+    "10 minutes (600 seconds)",
+  );
   await expect(dialog.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Send Test Alert" })).toHaveCount(0);
 

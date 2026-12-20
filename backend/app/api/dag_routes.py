@@ -365,6 +365,7 @@ def test_dag_failure_alerts(
             "webhook_path": saved["webhook_path"],
             "smtp_connection_id": saved["smtp_connection_id"],
             "http_connection_id": saved["http_connection_id"],
+            "sla_seconds": saved["sla_seconds"],
         }
     else:
         try:
@@ -372,7 +373,7 @@ def test_dag_failure_alerts(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
     try:
-        config, smtp_id, http_id = validate_failure_alert_settings(
+        config, smtp_id, http_id, _sla = validate_failure_alert_settings(
             session, actor, **values
         )
     except FailureAlertError as exc:

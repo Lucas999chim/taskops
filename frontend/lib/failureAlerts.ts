@@ -8,6 +8,7 @@ export type FailureAlertsState = {
   webhook_enabled: boolean;
   webhook_path: string;
   http_connection_id: number | null;
+  sla_seconds: number | null;
 };
 
 export type FailureAlertsForm = {
@@ -20,6 +21,7 @@ export type FailureAlertsForm = {
   webhookEnabled: boolean;
   webhookPath: string;
   httpConnectionId: string;
+  slaSeconds: string;
 };
 
 export type FailureAlertsPayload = {
@@ -32,7 +34,11 @@ export type FailureAlertsPayload = {
   webhook_enabled: boolean;
   webhook_path: string;
   http_connection_id: number | null;
+  sla_seconds: number | null;
 };
+
+export const SLA_MIN_SECONDS = 60;
+export const SLA_MAX_SECONDS = 604800;
 
 export type ChannelTestResult = {
   ok: boolean;
@@ -55,6 +61,7 @@ export const EMPTY_FAILURE_ALERTS: FailureAlertsState = {
   webhook_enabled: false,
   webhook_path: "",
   http_connection_id: null,
+  sla_seconds: null,
 };
 
 function stringList(value: unknown): string[] {
@@ -63,6 +70,10 @@ function stringList(value: unknown): string[] {
 }
 
 function optionalId(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null;
+}
+
+function optionalSlaSeconds(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null;
 }
 
@@ -83,6 +94,7 @@ export function readFailureAlerts(body: unknown): FailureAlertsState | null {
     http_connection_id: optionalId(
       record.http_connection_id ?? record.alert_http_connection_id,
     ),
+    sla_seconds: optionalSlaSeconds(record.sla_seconds),
   };
 }
 
@@ -126,7 +138,46 @@ export function formFromFailureAlerts(state: FailureAlertsState): FailureAlertsF
     webhookPath: state.webhook_path,
     httpConnectionId:
       state.http_connection_id === null ? "" : String(state.http_connection_id),
+    slaSeconds: state.sla_seconds === null ? "" : String(state.sla_seconds),
   };
+}
+
+export function parseSlaSeconds(value: string): number | null {
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const seconds = Number(trimmed);
+  return Number.isSafeInteger(seconds) ? seconds : null;
+}
+
+export function slaSecondsError(value: string): string | null {
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  const seconds = parseSlaSeconds(trimmed);
+  if (seconds === null) {
+    return "Enter a whole number of seconds.";
+  }
+  if (seconds < SLA_MIN_SECONDS) {
+    return "Enter at least 60 seconds (1 minute).";
+  }
+  if (seconds > SLA_MAX_SECONDS) {
+    return "Enter at most 604800 seconds (7 days).";
+  }
+  return null;
+}
+
+export function formatSlaSeconds(seconds: number | null): string | null {
+  if (seconds === null) return null;
+  for (const [unitSeconds, label] of [
+    [86400, "day"],
+    [3600, "hour"],
+    [60, "minute"],
+  ] as const) {
+    if (seconds > 0 && seconds % unitSeconds === 0) {
+      const count = seconds / unitSeconds;
+      return `${count} ${label}${count === 1 ? "" : "s"}`;
+    }
+  }
+  return `${seconds} second${seconds === 1 ? "" : "s"}`;
 }
 
 export function payloadFromFailureAlertsForm(form: FailureAlertsForm): FailureAlertsPayload {
@@ -148,6 +199,7 @@ export function payloadFromFailureAlertsForm(form: FailureAlertsForm): FailureAl
       Number.isInteger(http) && http > 0 && String(http) === form.httpConnectionId
         ? http
         : null,
+    sla_seconds: parseSlaSeconds(form.slaSeconds),
   };
 }
 
@@ -204,6 +256,7 @@ export type FailureAlertsValidation = {
   webhookPath: string | null;
   httpConnection: string | null;
   master: string | null;
+  slaSeconds: string | null;
 };
 
 export function validateFailureAlertsForm(
@@ -217,9 +270,17 @@ export function validateFailureAlertsForm(
     webhookPath: null,
     httpConnection: null,
     master: null,
+    slaSeconds: null,
   };
-  if (form.alertOnFailure && !form.emailEnabled && !form.webhookEnabled) {
+  result.slaSeconds = slaSecondsError(form.slaSeconds);
+  const hasChannel = form.emailEnabled || form.webhookEnabled;
+  if (form.alertOnFailure && !hasChannel) {
     result.master = "Enable email or webhook alerts.";
+  }
+  if (result.slaSeconds === null && form.slaSeconds.trim() !== "" && !hasChannel) {
+    result.master =
+      result.master ??
+      "Enable email or webhook alerts to use an SLA warning threshold.";
   }
   if (form.alertOnFailure || form.emailEnabled) {
     result.emailTo = emailListError(form.emailTo, { required: form.emailEnabled });
@@ -256,7 +317,8 @@ export function failureAlertsFormDirty(
     baseline.smtpConnectionId !== current.smtpConnectionId ||
     baseline.webhookEnabled !== current.webhookEnabled ||
     baseline.webhookPath !== current.webhookPath ||
-    baseline.httpConnectionId !== current.httpConnectionId
+    baseline.httpConnectionId !== current.httpConnectionId ||
+    baseline.slaSeconds !== current.slaSeconds
   );
 }
 
