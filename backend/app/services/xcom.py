@@ -71,6 +71,10 @@ class BoundInput:
 class TemplateScope:
     variables: Mapping[str, str]
     inputs: Mapping[str, BoundInput]
+    # Keys resolved from a secret centralized Variable. Their rendered value
+    # stays available to the operator, while log previews and error messages
+    # use for_log() and see "***" instead.
+    secret_variables: frozenset[str] = frozenset()
 
     def for_log(self) -> TemplateScope:
         hidden: dict[str, BoundInput] = {}
@@ -79,7 +83,10 @@ class TemplateScope:
                 hidden[name] = BoundInput(bound.type, None, True, False, masked=True)
             else:
                 hidden[name] = bound
-        return TemplateScope(self.variables, hidden)
+        masked_vars: dict[str, str] = {}
+        for name, value in self.variables.items():
+            masked_vars[name] = _MASK if name in self.secret_variables else value
+        return TemplateScope(masked_vars, hidden, self.secret_variables)
 
 
 def parse_xcom_log(text: str) -> dict[str, str]:

@@ -129,7 +129,7 @@ def test_fresh_database_starts_at_head_with_triggers(database):
     init_db()
     init_db()
 
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
     tables = _tables(database)
     assert set(Base.metadata.tables) <= tables
     assert {
@@ -171,7 +171,7 @@ def test_unversioned_database_is_adopted_without_losing_rows(database):
     assert "alembic_version" not in _tables(database)
     init_db()
 
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
     assert "schedule_cron" in _columns(database, "dags")
     assert "read_only" in _columns(database, "attempts")
     assert {"run_node_deps", "runtime_counters"} <= _tables(database)
@@ -267,7 +267,7 @@ def test_failed_startup_rolls_back_the_whole_alembic_upgrade(database, monkeypat
 
     monkeypatch.setattr(database_module, "_ensure_audit_purge_guard", original)
     init_db()
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
 
 
 def test_concurrent_startup_waits_for_the_advisory_lock(database):
@@ -296,7 +296,7 @@ def test_concurrent_startup_waits_for_the_advisory_lock(database):
     thread.join(timeout=5)
 
     assert waited >= 0.2
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
 
 
 def _foreign_keys(url: str, table: str) -> list[dict]:
@@ -368,7 +368,7 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
         engine.dispose()
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
     for table in tables:
         assert "team_id" in _columns(database, table), table
         assert f"ix_{table}_team_id" in _index_names(database, table), table
@@ -410,7 +410,7 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
         assert _scalar(database, f"SELECT count(*) FROM {table}") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
     for table in tables:
         assert "team_id" in _columns(database, table), table
         assert _scalar(database, f"SELECT count(*) FROM {table} WHERE team_id IS NULL") == 1
@@ -458,7 +458,7 @@ def test_dag_active_version_migration_round_trip_keeps_existing_rows(database):
 
     assert "active_version_id" not in _columns(database, "dags")
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
     assert "active_version_id" in _columns(database, "dags")
     assert _scalar(database, "SELECT count(*) FROM dags WHERE active_version_id IS NULL") == 1
     assert "ix_dags_active_version_id" in _index_names(database, "dags")
@@ -509,7 +509,7 @@ def test_dag_active_version_migration_round_trip_keeps_existing_rows(database):
     assert _scalar(database, "SELECT count(*) FROM dag_versions WHERE dag_id = 1") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
     assert "active_version_id" in _columns(database, "dags")
     assert _scalar(database, "SELECT count(*) FROM dags WHERE active_version_id IS NULL") == 1
     assert "ix_dags_active_version_id" in _index_names(database, "dags")
@@ -554,7 +554,7 @@ def test_dag_failure_alerts_migration_round_trip_keeps_existing_rows(database):
 
     assert "alert_on_failure" not in _columns(database, "dags")
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
     assert {
         "alert_on_failure",
         "alert_smtp_connection_id",
@@ -633,7 +633,7 @@ def test_dag_failure_alerts_migration_round_trip_keeps_existing_rows(database):
     assert _scalar(database, "SELECT count(*) FROM http_connections") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
     assert "alert_on_failure" in _columns(database, "dags")
     assert _scalar(
         database, "SELECT alert_on_failure FROM dags WHERE name = 'existing-task'"
@@ -702,7 +702,7 @@ def test_dag_active_version_migration_round_trip_on_sqlite(tmp_path):
             assert connection.execute(text("SELECT count(*) FROM dags")).scalar_one() == 1
             assert connection.execute(
                 text("SELECT version_num FROM alembic_version")
-            ).scalar_one() == "0004_dag_failure_alerts"
+            ).scalar_one() == "0005_variables"
 
         with engine.begin() as connection:
             config.attributes["connection"] = connection
@@ -732,3 +732,128 @@ def test_dag_active_version_migration_round_trip_on_sqlite(tmp_path):
             assert connection.execute(text("SELECT count(*) FROM dags")).scalar_one() == 1
     finally:
         engine.dispose()
+
+
+def _variable_global_index_is_partial(url: str) -> bool:
+    definition = _index_definition(url, "ux_variables_global_key")
+    return (
+        "UNIQUE INDEX" in definition
+        and "team_id IS NULL" in definition
+        and "key" in definition
+    )
+
+
+def test_variables_migration_round_trip_and_constraints(database):
+    assert "variables" not in _tables(database)
+    _run_alembic(database, "upgrade", "0004_dag_failure_alerts")
+    assert "variables" not in _tables(database)
+
+    _run_alembic(database, "upgrade", "head")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
+    assert "variables" in _tables(database)
+    assert {
+        "id",
+        "key",
+        "value",
+        "is_secret",
+        "description",
+        "team_id",
+        "created_at",
+        "updated_at",
+    } <= _columns(database, "variables")
+    assert "ix_variables_team_id" in _index_names(database, "variables")
+    assert _variable_global_index_is_partial(database)
+    foreign_keys = [
+        fk
+        for fk in _foreign_keys(database, "variables")
+        if list(fk.get("constrained_columns") or []) == ["team_id"]
+    ]
+    assert len(foreign_keys) == 1, foreign_keys
+    assert foreign_keys[0]["referred_table"] == "teams"
+    assert (foreign_keys[0].get("options") or {}).get("ondelete", "").upper() == "SET NULL"
+
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            team_a = connection.execute(
+                text("INSERT INTO teams (name) VALUES ('Variables A') RETURNING id")
+            ).scalar_one()
+            team_b = connection.execute(
+                text("INSERT INTO teams (name) VALUES ('Variables B') RETURNING id")
+            ).scalar_one()
+            connection.execute(
+                text(
+                    "INSERT INTO variables (key, value) VALUES ('API_HOST', 'global.example')"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO variables (key, value, team_id) "
+                    "VALUES ('API_HOST', 'a.example', :team)"
+                ),
+                {"team": team_a},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO variables (key, value, team_id) "
+                    "VALUES ('API_HOST', 'b.example', :team)"
+                ),
+                {"team": team_b},
+            )
+            # Defaults populate the required columns when callers omit them.
+            row = connection.execute(
+                text(
+                    "SELECT is_secret, description FROM variables "
+                    "WHERE key = 'API_HOST' AND team_id IS NULL"
+                )
+            ).one()
+            assert row.is_secret is False
+            assert row.description == ""
+
+        # A second Global row with the same key violates the partial unique index.
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "INSERT INTO variables (key, value) "
+                        "VALUES ('API_HOST', 'duplicate.example')"
+                    )
+                )
+        # The same key twice in one team violates (team_id, key).
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "INSERT INTO variables (key, value, team_id) "
+                        "VALUES ('API_HOST', 'duplicate.example', :team)"
+                    ),
+                    {"team": team_a},
+                )
+        # Removing a team keeps a unique-key row and clears team_id (SET NULL).
+        with engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM variables WHERE key = 'API_HOST' AND team_id = :team"),
+                {"team": team_b},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO variables (key, value, team_id) "
+                    "VALUES ('TEAM_ONLY', 'kept', :team)"
+                ),
+                {"team": team_b},
+            )
+            connection.execute(text("DELETE FROM teams WHERE id = :team"), {"team": team_b})
+            assert connection.execute(
+                text("SELECT team_id FROM variables WHERE key = 'TEAM_ONLY'")
+            ).scalar_one() is None
+    finally:
+        engine.dispose()
+
+    _run_alembic(database, "downgrade", "0004_dag_failure_alerts")
+    assert "variables" not in _tables(database)
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
+
+    _run_alembic(database, "upgrade", "head")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0005_variables"
+    assert "variables" in _tables(database)
+    assert _variable_global_index_is_partial(database)

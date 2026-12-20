@@ -411,6 +411,33 @@ class SmtpConnectionCreate(BaseModel):
         return _smtp_mailbox(value)
 
 
+class VariableCreate(BaseModel):
+    key: str = Field(min_length=1, max_length=128)
+    value: str = Field(max_length=65536)
+    is_secret: bool = False
+    description: str = Field(default="", max_length=4096)
+    team_id: StrictPositiveInt | None = None
+
+    @field_validator("key")
+    @classmethod
+    def check_key(cls, value: str) -> str:
+        from app.services.variables import valid_key
+
+        if not valid_key(value):
+            raise ValueError("key must match [A-Za-z_][A-Za-z0-9_]*")
+        return value
+
+
+class VariableUpdate(BaseModel):
+    """Partial update. Omitted fields stay as they are; an omitted ``value``
+    keeps the stored secret ciphertext intact."""
+
+    value: str | None = Field(default=None, max_length=65536)
+    is_secret: bool | None = None
+    description: str | None = Field(default=None, max_length=4096)
+    team_id: StrictPositiveInt | None = None
+
+
 class SmtpConnectionUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     host: str | None = Field(default=None, min_length=1, max_length=255)

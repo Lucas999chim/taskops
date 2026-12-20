@@ -273,7 +273,7 @@ export const PLACEHOLDERS_GUIDE: PlaceholderGuideSection = {
   anchor: "placeholders",
   title: "Placeholders",
   summary:
-    "Template syntax for task inputs, task variables, and upstream XCom values — and which fields expand them.",
+    "Template syntax for task inputs, task and centralized variables, and upstream XCom values — and which fields expand them.",
   syntaxRows: [
     {
       syntax: "{{ input.<name> }}",
@@ -283,8 +283,10 @@ export const PLACEHOLDERS_GUIDE: PlaceholderGuideSection = {
     },
     {
       syntax: "{{ var.<name> }}",
-      scope: "Task variables defined in the Inputs drawer for this task.",
-      valueType: "Always text; substituted literally (no automatic shell/SQL quoting).",
+      scope:
+        "Task-local variables in the Inputs drawer, then a team-scoped centralized Variable for the run's team, then a Global centralized Variable (Variables page).",
+      valueType:
+        "Always text; substituted literally (no automatic shell/SQL quoting). Secret centralized Variables render as *** in log previews and are redacted from stdout/stderr.",
     },
     {
       syntax: "{{ xcom.<node_id>.<key> }}",
@@ -380,6 +382,22 @@ export const PLACEHOLDERS_GUIDE: PlaceholderGuideSection = {
           "With input.region = \"O'Brien\", the SQL field SELECT * FROM orders WHERE region = {{ input.region }} becomes a safe SQL string literal.",
         language: "sql",
         code: "SELECT count(*) AS rows FROM orders WHERE region = {{ input.region }}",
+      },
+    },
+    {
+      title: "Centralized Variables resolve after task-local variables",
+      body:
+        "{{ var.<key> }} resolves in this order: a task-local variable in the Inputs drawer, a team-scoped centralized Variable for a team the run's triggering identity belongs to, then a Global centralized Variable. Keys match [A-Za-z_][A-Za-z0-9_]* and are managed on the Variables page. A missing key fails with variable missing: <name>. Existing tasks with task-local variables keep their value because task-local always wins.",
+      bullets: [
+        "Python and Python Branch nodes can call taskops.variable(\"KEY\") to read the same team-scoped or Global value at runtime; task-local variables are render-time only.",
+        "taskops.variable(\"KEY\", default=\"/tmp\") returns the default when the key is missing; without a default it raises KeyError and fails the script.",
+        "Secret centralized Variables are decrypted only in the parent process, registered with the log masker, and rendered as *** in log previews while the operator still receives the real value.",
+        "Team-scoped values win over Global values, so UAT and Prod teams can keep different endpoints under the same key.",
+      ],
+      example: {
+        title: "Read a centralized Variable in Python",
+        language: "python",
+        code: 'import taskops\nroot = taskops.variable("REPORT_ROOT")\nbucket = taskops.variable("MISSING_BUCKET", default="sandbox")\nprint("root", root, bucket)',
       },
     },
     {
@@ -747,6 +765,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         details: [
           "Runs in a separate python -I interpreter with source fed through stdin; syntax is pre-checked before the process starts.",
           "Supports templates; input.* is rendered as a Python literal.",
+          "Call taskops.variable(\"KEY\") to read a centralized Variable at runtime; taskops.variable(\"KEY\", default=...) returns a fallback when missing.",
           "Print XCOM {json} lines (or use taskops.push_xcom) to publish outputs.",
         ],
       },
@@ -794,7 +813,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       {
         title: "Environment injected for Python nodes",
         body:
-          "Python, Python Branch, Python Sensor, and plugins receive TASKOPS_XCOM_JSON (direct parents' typed XCom values as JSON), TASKOPS_DOWNSTREAM_IDS (direct child node ids as JSON), and TASKOPS_CONTEXT_JSON (run_id, dag_id, attempt_id, node_id, mode, workdir, attempt, retry_index). Node env can override TASKOPS_XCOM_JSON and TASKOPS_DOWNSTREAM_IDS, but TASKOPS_CONTEXT_JSON is always injected after node env and cannot be overridden. The taskops SDK is importable for get_connection, get_context, get_xcom, and push_xcom.",
+          "Python, Python Branch, Python Sensor, and plugins receive TASKOPS_XCOM_JSON (direct parents' typed XCom values as JSON), TASKOPS_DOWNSTREAM_IDS (direct child node ids as JSON), and TASKOPS_CONTEXT_JSON (run_id, dag_id, attempt_id, node_id, mode, workdir, attempt, retry_index). Node env can override TASKOPS_XCOM_JSON and TASKOPS_DOWNSTREAM_IDS, but TASKOPS_CONTEXT_JSON is always injected after node env and cannot be overridden. The taskops SDK is importable for get_connection, get_context, get_xcom, push_xcom, and variable.",
         bullets: [
           "A Python exception or non-zero exit fails the attempt; syntax errors are refused before the interpreter starts with only a line number (no source text) in the log.",
           "Cancel and timeout kill the process group. Memory, file size, open-file, and CPU limits apply; a limit failure reports resource limit exceeded.",

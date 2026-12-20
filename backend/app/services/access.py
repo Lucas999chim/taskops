@@ -513,6 +513,28 @@ def can_read_connections(session: Session, actor: Actor) -> bool:
     return has_any_visible_task_permission(session, actor, "task.edit")
 
 
+def can_manage_all_variables(actor: Actor) -> bool:
+    """Global admins and legacy developers may manage every Variable."""
+    return is_global_admin(actor) or actor.role == "developer"
+
+
+def can_read_variables(session: Session, actor: Actor) -> bool:
+    """Read-only Variables metadata for Global/Team admins and task editors.
+
+    Service accounts and identities without a username never read Variables.
+    A team admin may read without any task permission; any actor holding an
+    effective ``task.edit`` (the same rule as connection pickers) may read the
+    list too. Everyone else gets 403.
+    """
+    if can_manage_all_variables(actor):
+        return True
+    if is_service_account(actor) or not actor.username:
+        return False
+    if team_admin_team_ids(session, actor):
+        return True
+    return can_read_connections(session, actor)
+
+
 def can_manage_task_access(session: Session, actor: Actor) -> bool:
     """True when any visible task grants this actor ``task.manage_access``.
 

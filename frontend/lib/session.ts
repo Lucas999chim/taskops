@@ -41,6 +41,7 @@ export type SessionUser = {
   global_permissions?: TaskPermission[];
   can_clear_any?: boolean;
   can_read_connections?: boolean;
+  can_read_variables?: boolean;
   scheduler_paused?: SchedulerPausedStatus;
 };
 
@@ -78,4 +79,30 @@ export function isGlobalAdmin(me: SessionUser | null) {
 
 export function managesAnyTeam(me: SessionUser | null) {
   return Boolean(me?.team_admin_of && me.team_admin_of.length > 0);
+}
+
+/** Global admins and legacy developers manage Variables in every scope. */
+export function canManageAllVariables(me: SessionUser | null) {
+  return isGlobalAdmin(me) || canConfigure(me?.role ?? "viewer");
+}
+
+/** Team admins manage their own teams' Variables; task editors only read. */
+export function canReadVariables(me: SessionUser | null) {
+  if (!me) return false;
+  if (me.can_read_variables !== undefined) return Boolean(me.can_read_variables);
+  return (
+    canManageAllVariables(me) ||
+    managesAnyTeam(me) ||
+    Boolean(me.can_read_connections)
+  );
+}
+
+export function canWriteVariable(
+  me: SessionUser | null,
+  variable: { team_id: number | null },
+) {
+  if (!me) return false;
+  if (canManageAllVariables(me)) return true;
+  if (variable.team_id === null) return false;
+  return Boolean(me.team_admin_of?.includes(variable.team_id));
 }

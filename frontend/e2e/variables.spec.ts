@@ -1,0 +1,209 @@
+import { expect, test, type APIResponse, type Page } from "@playwright/test";
+
+const ADMIN_USERNAME = process.env.E2E_USERNAME ?? "admin";
+const ADMIN_PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
+
+async function signIn(page: Page) {
+  await page.goto("/login");
+  await page.getByPlaceholder("Username").fill(ADMIN_USERNAME);
+  await page.locator('input[type="password"]').fill(ADMIN_PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/$/);
+}
+
+async function json(response: APIResponse) {
+  expect(
+    response.ok(),
+    `${response.url()} ${response.status()} ${await response.text()}`,
+  ).toBeTruthy();
+  return response.json();
+}
+
+async function deleteVariableByKey(page: Page, key: string) {
+  const listed = await page.request.get("/api/variables");
+  if (!listed.ok()) return;
+  const rows = (await listed.json()) as Array<{ id: number; key: string }>;
+  for (const row of rows) {
+    if (row.key === key) {
+      await page.request.delete(`/api/variables/${row.id}`);
+    }
+  }
+}
+
+test("centralized variables create, execute, mask secrets, and delete", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const suffix = `${Date.now()}`;
+  const plainKey = `E2E_PLAIN_${suffix}`;
+  const secretKey = `E2E_SECRET_${suffix}`;
+  const plainValue = `plain-value-${suffix}`;
+  const secretValue = `s3cr3t-${suffix}-value`;
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  page.on("pageerror", (error) => consoleErrors.push(error.message));
+
+  await signIn(page);
+  try {
+    await page.goto("/variables");
+    await expect(page.getByRole("heading", { name: "Variables", level: 1 })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Variables" }).first()).toBeVisible();
+
+    // Create a plain Global variable through the dialog.
+    await page.getByRole("button", { name: "New variable" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("heading", { name: "New variable" })).toBeVisible();
+    await dialog.getByLabel("Key").fill(plainKey);
+    await dialog.getByLabel("Value", { exact: true }).fill(plainValue);
+    await dialog.getByLabel("Description").fill("E2E plain value");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await expect(dialog).toBeHidden();
+
+    const search = page.getByLabel("Search variables");
+    await search.fill(plainKey);
+    const plainRow = page.getByRole("row").filter({ hasText: plainKey });
+    await expect(plainRow).toContainText(plainValue);
+    await expect(plainRow).toContainText("Global");
+    await expect(plainRow).toContainText("Plain");
+
+    // Create a Secret Global variable through the same dialog.
+    await page.getByRole("button", { name: "New variable" }).click();
+    const secretDialog = page.getByRole("dialog");
+    await expect(secretDialog.getByRole("heading", { name: "New variable" })).toBeVisible();
+    await secretDialog.getByLabel("Key").fill(secretKey);
+    const secretSwitch = secretDialog.getByRole("switch", { name: "Secret value" });
+    await expect(secretSwitch).toHaveAttribute("aria-checked", "false");
+    await secretSwitch.click();
+    await expect(secretSwitch).toHaveAttribute("aria-checked", "true");
+    await secretDialog.getByLabel("Value (secret)").fill(secretValue);
+    await secretDialog.getByLabel("Description").fill("E2E secret value");
+    await secretDialog.getByRole("button", { name: "Create" }).click();
+    await expect(secretDialog).toBeHidden();
+
+    await search.fill(secretKey);
+    const secretRow = page.getByRole("row").filter({ hasText: secretKey });
+    await expect(secretRow).toContainText("••••••••");
+    await expect(secretRow).toContainText("Secret");
+    await expect(secretRow).not.toContainText(secretValue);
+    await expect(page.locator("body")).not.toContainText(secretValue);
+
+    // The API never returns the secret plaintext either.
+    const listed = await page.request.get("/api/variables");
+    expect(listed.ok()).toBeTruthy();
+    const listedText = await listed.text();
+    expect(listedText).not.toContain(secretValue);
+    const secretApiRow = (
+      JSON.parse(listedText) as Array<Record<string, unknown>>
+    ).find((row) => row.key === secretKey);
+    expect(secretApiRow).toMatchObject({
+      value: null,
+      is_secret: true,
+      has_value: true,
+      value_masked: "••••••••",
+    });
+
+    // Execute a Bash task that uses both variables via {{ var.<key> }}.
+    const created = await json(
+      await page.request.post("/api/dags", {
+        data: { name: `E2E Variables ${suffix}`, concurrency: 2 },
+      }),
+    );
+    const dagId = created.id as number;
+    const pythonCode = [
+      "import taskops",
+      `print("sdk_plain=" + taskops.variable("${plainKey}"))`,
+      `print("sdk_default=" + str(taskops.variable("E2E_MISSING_${suffix}", default="/tmp")))`,
+      `print("sdk_secret=" + taskops.variable("${secretKey}"))`,
+    ].join("\n");
+    const definition = {
+      nodes: [
+        {
+          id: "echo_vars",
+          display_name: "echo_vars",
+          operator: "bash",
+          config: {
+            command: `echo "plain={{ var.${plainKey} }} secret={{ var.${secretKey} }}"`,
+          },
+        },
+        {
+          id: "sdk_vars",
+          display_name: "sdk_vars",
+          operator: "python",
+          config: { code: pythonCode },
+        },
+      ],
+      edges: [],
+      variables: [],
+    };
+    await json(
+      await page.request.post(`/api/dags/${dagId}/versions`, {
+        data: { definition },
+      }),
+    );
+    const triggered = await json(
+      await page.request.post(`/api/dags/${dagId}/trigger`, { data: { inputs: {} } }),
+    );
+    const runId = triggered.id as number;
+    await expect
+      .poll(
+        async () =>
+          (await (await page.request.get(`/api/runs/${runId}`)).json()).status as string,
+        { timeout: 45_000 },
+      )
+      .toBe("success");
+    const run = await (await page.request.get(`/api/runs/${runId}`)).json();
+    const attempts = run.attempts as Array<Record<string, unknown>>;
+    const bashAttempt = attempts.find((row) => row.node_id === "echo_vars");
+    expect(bashAttempt).toBeTruthy();
+    const logResponse = await page.request.get(
+      `/api/runs/${runId}/attempts/${bashAttempt!.id as number}/log`,
+    );
+    expect(logResponse.ok()).toBeTruthy();
+    const log = (await logResponse.json()).content as string;
+    expect(log).toContain(`plain=${plainValue}`);
+    expect(log).toContain("secret=***");
+    expect(log).not.toContain(secretValue);
+
+    const pythonAttempt = attempts.find((row) => row.node_id === "sdk_vars");
+    expect(pythonAttempt).toMatchObject({ status: "success" });
+    const pythonLogResponse = await page.request.get(
+      `/api/runs/${runId}/attempts/${pythonAttempt!.id as number}/log`,
+    );
+    expect(pythonLogResponse.ok()).toBeTruthy();
+    const pythonLog = (await pythonLogResponse.json()).content as string;
+    expect(pythonLog).toContain(`sdk_plain=${plainValue}`);
+    expect(pythonLog).toContain("sdk_default=/tmp");
+    expect(pythonLog).toContain("sdk_secret=***");
+    expect(pythonLog).not.toContain(secretValue);
+
+    // Edit the secret variable's description without replacing its value.
+    await search.fill(secretKey);
+    await secretRow.getByRole("button", { name: "Edit" }).click();
+    const editDialog = page.getByRole("dialog");
+    await expect(editDialog.getByRole("heading", { name: "Edit variable" })).toBeVisible();
+    await expect(editDialog.getByLabel("Key")).toBeDisabled();
+    await expect(editDialog.getByLabel("Value (secret)")).toHaveValue("");
+    await editDialog.getByLabel("Description").fill("E2E secret edited");
+    await editDialog.getByRole("button", { name: "Save" }).click();
+    await expect(editDialog).toBeHidden();
+    await expect(secretRow).toContainText("E2E secret edited");
+
+    // Delete both variables through the Delete dialog.
+    for (const key of [secretKey, plainKey]) {
+      await search.fill(key);
+      const row = page.getByRole("row").filter({ hasText: key });
+      await row.getByRole("button", { name: "Delete" }).click();
+      const deleteDialog = page.getByRole("dialog");
+      await expect(deleteDialog).toContainText(`Delete variable “${key}”?`);
+      await deleteDialog.getByRole("button", { name: "Delete" }).click();
+      await expect(deleteDialog).toBeHidden();
+      await expect(page.getByRole("row").filter({ hasText: key })).toHaveCount(0);
+    }
+    expect(consoleErrors).toEqual([]);
+  } finally {
+    await deleteVariableByKey(page, plainKey);
+    await deleteVariableByKey(page, secretKey);
+  }
+});

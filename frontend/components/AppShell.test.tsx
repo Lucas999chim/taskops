@@ -11,6 +11,10 @@ const session = vi.hoisted(() => ({
     username: string;
     role: string;
     auth_source: string;
+    is_global_admin?: boolean;
+    team_admin_of?: number[];
+    can_read_connections?: boolean;
+    can_read_variables?: boolean;
     scheduler_paused?: { paused: boolean; reason?: string; paused_at?: string | null };
   },
 }));
@@ -261,5 +265,49 @@ describe("AppShell change-password entry", () => {
 
     expect(maintenanceBanner()).toBeNull();
     expect(document.body.textContent).not.toContain("Schedules paused for maintenance");
+  });
+
+  it("shows Variables navigation for team admins and task editors without Connections access", async () => {
+    mockEnv({ environment_label: "DEV", environment_tone: "neutral" });
+    session.me = {
+      username: "team-admin",
+      role: "user",
+      auth_source: "local_user",
+      team_admin_of: [4],
+      can_read_variables: true,
+      can_read_connections: false,
+    };
+    render();
+    await settle();
+
+    expect(document.querySelector('a[href="/variables"]')).not.toBeNull();
+    expect(document.querySelector('a[href="/connections"]')).toBeNull();
+
+    session.me = {
+      username: "editor",
+      role: "user",
+      auth_source: "local_user",
+      can_read_variables: true,
+      can_read_connections: true,
+    };
+    render();
+    await settle();
+    expect(document.querySelector('a[href="/variables"]')).not.toBeNull();
+  });
+
+  it("hides Variables navigation from a plain viewer with no read permission", async () => {
+    mockEnv({ environment_label: "DEV", environment_tone: "neutral" });
+    session.me = {
+      username: "viewer",
+      role: "viewer",
+      auth_source: "local_user",
+      can_read_variables: false,
+      can_read_connections: false,
+      team_admin_of: [],
+    };
+    render();
+    await settle();
+
+    expect(document.querySelector('a[href="/variables"]')).toBeNull();
   });
 });

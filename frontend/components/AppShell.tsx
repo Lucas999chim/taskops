@@ -15,6 +15,7 @@ import {
   Search,
   Settings,
   Sun,
+  Variable as VariableIcon,
   Workflow,
   X,
   type LucideIcon,
@@ -31,13 +32,15 @@ import { LeaveGuard, useLeaveGuard } from "@/components/LeaveGuard";
 import { useSession } from "@/components/SessionGate";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { apiFetch } from "@/lib/api";
-import type { RoleName } from "@/lib/session";
 import {
   beginSessionEnd,
   canChangePassword,
   canConfigure,
+  canReadVariables,
   isGlobalAdmin,
   managesAnyTeam,
+  type RoleName,
+  type SessionUser,
 } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
@@ -54,6 +57,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/tasks", label: "Tasks", icon: Workflow },
   { href: "/runs", label: "Runs", icon: Play },
   { href: "/connections", label: "Connections", icon: Cable },
+  { href: "/variables", label: "Variables", icon: VariableIcon },
   { href: "/audit", label: "Audit", icon: ScrollText, primary: false },
   { href: "/admin", label: "Admin", icon: Settings },
 ];
@@ -72,11 +76,16 @@ function visible(
     role: RoleName;
     is_global_admin?: boolean;
     team_admin_of?: number[];
+    can_read_connections?: boolean;
+    can_read_variables?: boolean;
   },
   href: string,
 ) {
   if (href === "/connections") {
     return canConfigure(me.role) || isGlobalAdmin(me as never);
+  }
+  if (href === "/variables") {
+    return canReadVariables(me as SessionUser);
   }
   if (href === "/admin") return isGlobalAdmin(me as never) || managesAnyTeam(me as never);
   if (href === "/audit") return isGlobalAdmin(me as never);

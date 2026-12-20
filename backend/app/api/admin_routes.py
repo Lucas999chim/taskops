@@ -208,6 +208,22 @@ def delete_team(
             },
         )
 
+    # Never let deleting a team silently downgrade its private variables to
+    # Global. Refuse and list the bound variables until an admin deletes them
+    # or moves them to another Team scope first.
+    from app.services.variables import team_variable_bindings
+
+    variable_bindings = team_variable_bindings(session, team_id)
+    if variable_bindings:
+        keys = ", ".join(str(item["key"]) for item in variable_bindings)
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": f"team is still scoped to variables: {keys}",
+                "variables": variable_bindings,
+            },
+        )
+
     subject = str(team_id)
     session.execute(
         delete(TaskAcl).where(

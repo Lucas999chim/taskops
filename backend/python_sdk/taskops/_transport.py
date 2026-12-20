@@ -34,6 +34,7 @@ _ERRORS = {
     "ConnectionOperationError": ConnectionOperationError,
     "LocalPathError": LocalPathError,
     "BrokerError": ConnectionOperationError,
+    "KeyError": KeyError,
 }
 
 

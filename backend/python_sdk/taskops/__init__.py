@@ -16,10 +16,11 @@ from the attempt log.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from . import testing
-from ._transport import current_mock
+from ._transport import current_mock, request as _broker_request
 from .context import get_context
 from .errors import (
     AmbiguousConnectionError,
@@ -71,7 +72,34 @@ __all__ = [
     "get_xcom",
     "push_xcom",
     "testing",
+    "variable",
 ]
+
+_VARIABLE_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+_MISSING = object()
+
+
+def variable(key: str, default: object = _MISSING) -> Any:
+    """Read a centralized Variable within this run's Team scope.
+
+    Resolution order is the team-scoped Variable for a team the triggering
+    identity belongs to, then the Global Variable. Secret values are decrypted
+    by the parent process and masked in the attempt log. A missing key raises
+    ``KeyError`` unless ``default`` is supplied. Task-local ``{{ var.<key> }}``
+    values are render-time only and are not visible here.
+    """
+    if not isinstance(key, str) or len(key) > 128 or _VARIABLE_KEY.fullmatch(key) is None:
+        raise TaskOpsError("variable key is invalid")
+    try:
+        response = _broker_request({"op": "variable", "key": key})
+    except KeyError:
+        if default is not _MISSING:
+            return default
+        raise
+    value = response.get("value")
+    if not isinstance(value, str):
+        raise ConnectionOperationError("broker returned an invalid variable")
+    return value
 
 
 def get_connection(name: str | int, kind: str | None = None) -> BaseConnectionHook:

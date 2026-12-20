@@ -40,6 +40,7 @@ from app.models.run_node_dep import RunNodeDep
 from app.models.runtime_counter import RUNTIME_COUNTER_ID, RuntimeCounter
 from app.models.schedule_fire import ScheduleFire
 from app.models.user_identity import UserIdentity
+from app.models.variable import Variable
 from app.models.service_account import (
     ServiceAccount,
     ServiceAccountGrant,
@@ -98,5 +99,6 @@ __all__ = [
     "ServiceToken",
     "SystemSetting",
     "UserIdentity",
+    "Variable",
     "WorkerHeartbeat",
 ]

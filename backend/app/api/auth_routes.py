@@ -14,6 +14,7 @@ from app.schemas import LoginCreate, PasswordChange, TokenExchange
 from app.services.access import (
     ALL_PERMISSIONS,
     can_read_connections,
+    can_read_variables,
     chunks,
     is_global_admin,
     task_permissions_many,
@@ -249,6 +250,7 @@ def me(request: Request, session: Session = Depends(get_db)) -> dict:
         "global_permissions": sorted(ALL_PERMISSIONS) if admin else [],
         "can_clear_any": can_clear_any,
         "can_read_connections": can_read_connections(session, actor),
+        "can_read_variables": can_read_variables(session, actor),
         "scheduler_paused": scheduler_maintenance_banner(session),
     }
 

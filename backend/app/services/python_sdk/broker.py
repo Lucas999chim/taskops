@@ -49,6 +49,10 @@ from app.services.safe_local import (
     open_read,
 )
 from app.services.sftp_session import SftpError
+from app.services.variables import (
+    resolve_centralized_variable as _resolve_variable,
+)
+from app.services.variables import valid_key as _valid_variable_key
 
 MAX_REQUEST_BYTES = 1_048_576
 MAX_RESPONSE_BYTES = 16_777_216
@@ -113,6 +117,12 @@ class ConnectionKindError(BrokerError):
 
 class ConnectionOperationError(BrokerError):
     code = "ConnectionOperationError"
+
+
+class VariableNotFoundError(BrokerError):
+    """The requested centralized Variable key does not exist in this scope."""
+
+    code = "KeyError"
 
 
 class LocalPathError(BrokerError):
@@ -306,6 +316,27 @@ class ConnectionBroker:
             }
 
     # -- operations --------------------------------------------------------
+
+    def _op_variable(self, request: dict[str, object]) -> dict[str, object]:
+        """Resolve one centralized Variable for ``taskops.variable(key)``.
+
+        Runs in the parent, within the same run team scope as connections. A
+        secret is decrypted here and registered with the live ``LogMasker``
+        before the child ever receives the string, so stdout/stderr and
+        driver errors cannot print it.
+        """
+        key = request.get("key")
+        if not isinstance(key, str) or not _valid_variable_key(key):
+            raise BrokerError("variable key is invalid")
+        with get_session_factory()() as session:
+            resolved = _resolve_variable(
+                session, key, team_ids=self._allowed_team_ids, decrypt=True
+            )
+        if resolved is None:
+            raise VariableNotFoundError(f"variable not found: {key}")
+        if resolved.is_secret and resolved.value:
+            self.masker.add([resolved.value])
+        return {"value": resolved.value, "is_secret": bool(resolved.is_secret)}
 
     def _stop_requested(self) -> bool:
         if self._closing.is_set():

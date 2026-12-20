@@ -32,6 +32,7 @@ from app.services.secrets import (
     encrypt_secret,
 )
 from app.services.xcom import BoundInput, TemplateError, TemplateScope
+from app.services.variables import referenced_variable_keys, resolve_centralized_variable
 
 InputType = Literal["string", "select", "number", "boolean", "file", "string[]", "number[]"]
 INPUT_TYPES: tuple[InputType, ...] = (
@@ -684,17 +685,69 @@ def open_scope(run_id: int, definition: object, *, dry_run: bool) -> Iterator[Te
         item.name: item.value
         for item in parse_variables(definition.get("variables") if isinstance(definition, dict) else None)
     }
+    centralized, secret_variables, centralized_secrets = _centralized_variables(
+        run_id,
+        definition,
+        local_names=set(variables),
+        dry_run=dry_run,
+    )
+    variables.update(centralized)
     root: Path | None = None
     try:
         inputs, secrets, root = _bind_inputs(run_id, dry_run=dry_run, root=root)
+        scope = TemplateScope(variables, inputs, frozenset(secret_variables))
         if dry_run:
-            yield TemplateScope(variables, inputs)
+            yield scope
             return
-        with redacting(secrets):
-            yield TemplateScope(variables, inputs)
+        with redacting([*secrets, *centralized_secrets]):
+            yield scope
     finally:
         if root is not None:
             shutil.rmtree(root, ignore_errors=True)
+
+
+def _centralized_variables(
+    run_id: int,
+    definition: object,
+    *,
+    local_names: set[str],
+    dry_run: bool,
+) -> tuple[dict[str, str], set[str], list[str]]:
+    """Resolve referenced central Variables in the run's live team scope.
+
+    Task-local variables win before this lookup (their names are skipped).
+    Secrets are decrypted only for a real run; dry-run only needs to know the
+    key resolves, so its value stays empty and never touches the Fernet key.
+    """
+    keys = referenced_variable_keys(definition) - local_names
+    if not keys:
+        return {}, set(), []
+    # Imported here so the connection scope module keeps no dependency on
+    # input binding at import time.
+    from app.services.connection_scope import run_connection_team_ids
+
+    with get_session_factory()() as session:
+        run = session.get(Run, run_id)
+        team_ids = run_connection_team_ids(
+            session,
+            triggered_by=run.triggered_by if run is not None else None,
+            scheduled=bool(run.scheduled) if run is not None else False,
+        )
+        values: dict[str, str] = {}
+        secret_keys: set[str] = set()
+        secret_values: list[str] = []
+        for key in sorted(keys):
+            resolved = resolve_centralized_variable(
+                session, key, team_ids=team_ids, decrypt=not dry_run
+            )
+            if resolved is None:
+                continue
+            values[key] = resolved.value
+            if resolved.is_secret:
+                secret_keys.add(key)
+                if not dry_run and resolved.value:
+                    secret_values.append(resolved.value)
+    return values, secret_keys, secret_values
 
 
 def _bind_inputs(
