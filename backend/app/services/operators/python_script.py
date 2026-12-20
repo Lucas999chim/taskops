@@ -15,6 +15,7 @@ import re
 import secrets
 import subprocess
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -215,6 +216,7 @@ def run_inline(
     extra_env: dict[str, str],
     operator: str,
     allowed_connection_team_ids: frozenset[int] | None = None,
+    local_variables: Mapping[str, str] | None = None,
 ) -> OperatorOutcome:
     """Run inline source through the existing bootstrap, with extra env."""
     from app.services.operators.python import run_python
@@ -227,6 +229,7 @@ def run_inline(
         cwd=cwd,
         extra_env=extra_env,
         allowed_connection_team_ids=allowed_connection_team_ids,
+        local_variables=local_variables,
     )
 
 
@@ -242,6 +245,7 @@ def run_file(
     operator: str,
     run_dir: Path | None = None,
     allowed_connection_team_ids: frozenset[int] | None = None,
+    local_variables: Mapping[str, str] | None = None,
 ) -> OperatorOutcome:
     append_log(log_path, started_message(operator), level="INFO")
     append_log(
@@ -262,6 +266,7 @@ def run_file(
         run_dir=run_dir,
         cancel=cancel,
         allowed_connection_team_ids=allowed_connection_team_ids,
+        local_variables=local_variables,
     )
     broker.start()
     try:

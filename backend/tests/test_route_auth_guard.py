@@ -114,6 +114,17 @@ def test_connection_list_routes_require_a_session(client) -> None:
         assert response.status_code == 401, (path, response.status_code, response.text)
 
 
+def test_variable_routes_require_a_session(client) -> None:
+    client.headers.pop("Authorization", None)
+    assert client.get("/variables").status_code == 401
+    created = client.post("/variables", json={"key": "NO_AUTH", "value": "nope"})
+    assert created.status_code == 401, created.text
+    patched = client.patch("/variables/1", json={"description": "nope"})
+    assert patched.status_code == 401, patched.text
+    deleted = client.delete("/variables/1")
+    assert deleted.status_code == 401, deleted.text
+
+
 def test_system_env_route_is_public_and_returns_only_display_metadata(client) -> None:
     client.headers.pop("Authorization", None)
     response = client.get("/system/env")

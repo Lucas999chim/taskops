@@ -82,7 +82,7 @@ from app.services.logs import (
 from app.services.node_runs import materialize_run_node_deps, materialize_run_nodes
 from app.services.run_files import remove_run_directory, run_dir_path
 from app.services.timeouts import effective_timeout
-from app.services.run_inputs import open_scope
+from app.services.run_inputs import open_scope, task_local_variables
 from app.services.retry_policy import node_retry_limit
 from app.services.trigger_rules import cancelled_by_rule, evaluate, trigger_rule_of
 from app.services.operators.binding import AttemptCtx
@@ -650,6 +650,7 @@ def _run_node(
             run_triggered_by=run_triggered_by,
             run_scheduled=run_scheduled,
             allowed_connection_team_ids=connection_team_ids,
+            local_variables=task_local_variables(definition),
         )
     )
     if outcome.status == "reschedule":

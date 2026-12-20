@@ -103,6 +103,9 @@ class AttemptCtx:
     # None is unrestricted (admin/scheduled), otherwise only Global rows or
     # rows scoped to one of these team ids may be used.
     allowed_connection_team_ids: frozenset[int] | None = None
+    # Task-local variables from definition.variables. The Python SDK broker
+    # checks these first, before Team and Global centralized Variables.
+    local_variables: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

@@ -34,7 +34,13 @@ MAX_SENSOR_STATE_BYTES = 4096
 ENGINE_SUMMARY_KEY = "__summary__"
 ENGINE_ROUND_KEY = "__round__"
 ENGINE_SOFT_FAIL_KEY = "__soft_fail__"
+ENGINE_WAKE_HIDDEN_KEY = "__wake_hidden__"
 LOG_EVERY_ROUNDS = 10
+
+
+def wake_hidden(state: object) -> bool:
+    """True when a parked attempt's wake time came from a secret value."""
+    return isinstance(state, Mapping) and state.get(ENGINE_WAKE_HIDDEN_KEY) is True
 
 
 class SensorStateTooLarge(ValueError):
@@ -103,12 +109,15 @@ def engine_state(
     summary: str,
     round_no: int,
     soft_fail: bool = False,
+    hide_wake: bool = False,
 ) -> dict:
     """Merge engine bookkeeping into the operator state and enforce the bound."""
     state = dict(operator_state or {})
     state[ENGINE_SUMMARY_KEY] = summary
     state[ENGINE_ROUND_KEY] = round_no
     state[ENGINE_SOFT_FAIL_KEY] = bool(soft_fail)
+    if hide_wake:
+        state[ENGINE_WAKE_HIDDEN_KEY] = True
     try:
         encoded = json.dumps(state, ensure_ascii=False, separators=(",", ":"))
     except (TypeError, ValueError) as exc:
@@ -127,6 +136,7 @@ def log_round(
     state: Mapping[str, object],
     wake_at: datetime,
     summary: str,
+    hide_wake: bool = False,
 ) -> None:
     """Write a wait line only on the first round, a summary change, or N rounds."""
     previous_summary = (
@@ -138,10 +148,12 @@ def log_round(
     if round_no != 1 and previous_summary == summary and round_no % LOG_EVERY_ROUNDS:
         return
     suffix = f": {summary}" if summary else ""
+    # A secret-derived target prints as ***: the UTC-normalised wake time can
+    # differ textually from the secret while still revealing its value.
+    next_check = "***" if hide_wake else wake_at.astimezone(timezone.utc).isoformat()
     append_log(
         log_path,
-        f"rescheduled (round {round_no}){suffix}; next check at "
-        f"{wake_at.astimezone(timezone.utc).isoformat()}",
+        f"rescheduled (round {round_no}){suffix}; next check at {next_check}",
         level="INFO",
     )
 
@@ -255,6 +267,7 @@ def park_control_attempt(
     log_path,
     first_started_at: datetime,
     soft_fail: bool = False,
+    hide_wake: bool = False,
 ) -> bool:
     """Park a queued inline attempt (the Wait control node) inside a transaction."""
     moment = datetime.now(timezone.utc)
@@ -266,6 +279,7 @@ def park_control_attempt(
         summary=summary,
         round_no=round_no,
         soft_fail=soft_fail,
+        hide_wake=hide_wake,
     )
     result = session.execute(
         update(Attempt)
@@ -295,6 +309,7 @@ def park_control_attempt(
         state=state,
         wake_at=wake,
         summary=summary,
+        hide_wake=hide_wake,
     )
     return True
 

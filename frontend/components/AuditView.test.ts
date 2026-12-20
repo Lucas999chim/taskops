@@ -41,6 +41,9 @@ const BACKEND_ACTIONS = [
   "api_docs_visibility_reset",
   "connection_created",
   "connection_updated",
+  "variable_created",
+  "variable_updated",
+  "variable_deleted",
   "task_imported",
   "task_cloned",
   "failure_alerts_updated",
@@ -90,6 +93,15 @@ describe("audit action labels", () => {
       expect(label, action).not.toBe(action);
       expect(label, action).not.toContain("_");
     }
+  });
+
+  it("labels centralized variable audit actions", () => {
+    expect(ACTION_LABEL.variable_created).toBe("Variable created");
+    expect(ACTION_LABEL.variable_updated).toBe("Variable updated");
+    expect(ACTION_LABEL.variable_deleted).toBe("Variable deleted");
+    expect(actionLabel("variable_created")).toBe("Variable created");
+    expect(actionLabel("variable_updated")).toBe("Variable updated");
+    expect(actionLabel("variable_deleted")).toBe("Variable deleted");
   });
 
   it("humanizes unknown snake_case actions instead of leaking the raw key", () => {

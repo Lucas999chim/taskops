@@ -22,6 +22,7 @@ from app.api.run_routes import router as run_router
 from app.api.service_account_routes import router as service_account_router
 from app.api.task_transfer_routes import router as task_transfer_router
 from app.api.user_admin_routes import router as user_admin_router
+from app.api.variable_routes import router as variable_router
 
 router = APIRouter(dependencies=[Depends(require_session)])
 router.include_router(service_account_router)
@@ -32,6 +33,7 @@ router.include_router(connection_router)
 router.include_router(operator_router)
 router.include_router(run_router)
 router.include_router(audit_router)
+router.include_router(variable_router)
 router.include_router(identity_router)
 router.include_router(dag_delete_router)
 router.include_router(folder_acl_router)

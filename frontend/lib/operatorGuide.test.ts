@@ -204,6 +204,19 @@ describe("operator guide accuracy notes", () => {
     expect(exportText).toContain("attachments");
   });
 
+  it("documents centralized Variables precedence and taskops.variable()", () => {
+    const placeholders = JSON.stringify(PLACEHOLDERS_GUIDE);
+    expect(placeholders).toContain("centralized Variable");
+    expect(placeholders).toContain("Task-local variables");
+    expect(placeholders).toContain("Global centralized Variable");
+    expect(placeholders).toContain("taskops.variable(");
+    expect(placeholders).toContain("KeyError");
+    expect(placeholders).toContain("***");
+    const python = entryText(OPERATOR_GUIDE.python);
+    expect(python).toContain("taskops.variable(");
+    expect(python).toContain("centralized Variable");
+  });
+
   it("uses the singular input placeholder syntax and real Wait timezone default", () => {
     const placeholders = JSON.stringify(PLACEHOLDERS_GUIDE);
     expect(placeholders).toContain("{{ input.<name> }}");

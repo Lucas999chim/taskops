@@ -29,6 +29,7 @@ import signal
 import socket
 import subprocess
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,10 @@ from app.services.safe_local import (
     open_read,
 )
 from app.services.sftp_session import SftpError
+from app.services.variables import (
+    resolve_centralized_variable as _resolve_variable,
+)
+from app.services.variables import valid_key as _valid_variable_key
 
 MAX_REQUEST_BYTES = 1_048_576
 MAX_RESPONSE_BYTES = 16_777_216
@@ -115,6 +120,12 @@ class ConnectionOperationError(BrokerError):
     code = "ConnectionOperationError"
 
 
+class VariableNotFoundError(BrokerError):
+    """The requested centralized Variable key does not exist in this scope."""
+
+    code = "KeyError"
+
+
 class LocalPathError(BrokerError):
     code = "LocalPathError"
 
@@ -139,11 +150,13 @@ class ConnectionBroker:
         run_dir: str | Path | None = None,
         cancel: object | None = None,
         allowed_connection_team_ids: frozenset[int] | None = None,
+        local_variables: Mapping[str, str] | None = None,
     ) -> None:
         self.log_path = Path(log_path)
         self.workdir = Path(workdir).resolve()
         self.run_dir = Path(run_dir).resolve() if run_dir is not None else None
         self._allowed_team_ids = allowed_connection_team_ids
+        self._local_variables = dict(local_variables or {})
         self.masker = LogMasker()
         self._cancel = cancel
         self._closing = threading.Event()
@@ -306,6 +319,33 @@ class ConnectionBroker:
             }
 
     # -- operations --------------------------------------------------------
+
+    def _op_variable(self, request: dict[str, object]) -> dict[str, object]:
+        """Resolve one Variable for ``taskops.variable(key)``.
+
+        Resolution follows the template precedence exactly: task-local
+        ``definition.variables`` first, then the Team-scoped centralized row
+        for the run's team scope, then the Global row. A secret centralized
+        value is decrypted here and registered with the live ``LogMasker``
+        before the child ever receives the string, so stdout/stderr and
+        driver errors cannot print it.
+        """
+        key = request.get("key")
+        if not isinstance(key, str) or not _valid_variable_key(key):
+            raise BrokerError("variable key is invalid")
+        if key in self._local_variables:
+            # Task-local variables live in the published definition; they are
+            # never secret centralized rows, so no masker entry is needed.
+            return {"value": self._local_variables[key], "is_secret": False}
+        with get_session_factory()() as session:
+            resolved = _resolve_variable(
+                session, key, team_ids=self._allowed_team_ids, decrypt=True
+            )
+        if resolved is None:
+            raise VariableNotFoundError(f"variable not found: {key}")
+        if resolved.is_secret and resolved.value:
+            self.masker.add([resolved.value])
+        return {"value": resolved.value, "is_secret": bool(resolved.is_secret)}
 
     def _stop_requested(self) -> bool:
         if self._closing.is_set():
