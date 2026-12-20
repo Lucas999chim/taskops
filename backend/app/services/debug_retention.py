@@ -20,6 +20,7 @@ from datetime import datetime
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
+from app.database import allow_run_history_purge
 from app.models.attempt import Attempt
 from app.models.attempt_xcom import AttemptXcom
 from app.models.connection_slot import ConnectionSlot
@@ -105,6 +106,7 @@ def _delete_run(session: Session, run: Run) -> int:
     session.execute(delete(ConnectionSlot).where(ConnectionSlot.run_id == run_id))
     session.execute(delete(AttemptXcom).where(AttemptXcom.run_id == run_id))
     session.execute(delete(RunNodeDep).where(RunNodeDep.run_id == run_id))
+    allow_run_history_purge(session)
     session.execute(delete(RunInputFile).where(RunInputFile.run_id == run_id))
     # Debug runs are never scheduled, but the foreign key still has to be
     # cleared on databases that reused an id for a schedule fire.

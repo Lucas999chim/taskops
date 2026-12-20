@@ -1175,10 +1175,15 @@ _POSTGRES_TRIGGER_SQL = (
     "DROP TRIGGER IF EXISTS runs_inputs_pinned ON runs",
     "CREATE TRIGGER runs_inputs_pinned BEFORE UPDATE ON runs "
     "FOR EACH ROW EXECUTE FUNCTION tor_runs_inputs_pinned()",
-    # Stored input file bytes are immutable after the run starts.
+    # Stored input file bytes are immutable after the run starts. The only
+    # allowed delete is the retention sweep, which opts in per transaction.
     """
     CREATE OR REPLACE FUNCTION tor_run_input_files_immutable() RETURNS trigger AS $$
     BEGIN
+        IF TG_OP = 'DELETE'
+           AND current_setting('tor.run_history_purge', true) = 'on' THEN
+            RETURN OLD;
+        END IF;
         RAISE EXCEPTION 'run input files are pinned';
     END;
     $$ LANGUAGE plpgsql
@@ -1196,3 +1201,19 @@ def _ensure_postgres_triggers(connection: Connection) -> None:
     """Install the append-only and pin guards as PostgreSQL triggers."""
     for statement in _POSTGRES_TRIGGER_SQL:
         connection.execute(text(statement))
+
+
+RUN_HISTORY_PURGE_SETTING = "tor.run_history_purge"
+
+
+def allow_run_history_purge(session: Session) -> None:
+    """Allow deleting pinned run_input_files rows in this transaction only.
+
+    The delete trigger raises unless ``tor.run_history_purge`` is ``on``. The
+    setting is transaction-local (``set_config(..., true)``) so it clears on
+    commit or rollback and never leaks to another statement.
+    """
+    session.execute(
+        text("SELECT set_config(:setting, 'on', true)"),
+        {"setting": RUN_HISTORY_PURGE_SETTING},
+    )

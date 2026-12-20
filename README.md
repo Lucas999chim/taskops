@@ -213,10 +213,11 @@ Rollout and rollback are covered in `docs/deployment.md` under "Node-level concu
 
 ## Retention
 
-Only two kinds of data are cleaned, and only for finished runs (`success`, `failed`, `cancelled`): `attempt_xcom` rows and attempt log files under `logs/{dag_id}/{run_id}/{attempt_id}.log`. Queued and running runs are never touched. Each cutoff is its own setting in days, default 30, and `0` keeps that side forever:
+Three kinds of data can be cleaned, and only for finished runs (`success`, `failed`, `cancelled`): `attempt_xcom` rows, attempt log files under `logs/{dag_id}/{run_id}/{attempt_id}.log`, and, when opted in, whole run history. Queued and running runs are never touched. Each cutoff is its own setting in days, and `0` keeps that side forever:
 
-- `ATTEMPT_XCOM_RETENTION_DAYS` for stored XCom rows
-- `ATTEMPT_LOG_RETENTION_DAYS` for attempt log files
+- `ATTEMPT_XCOM_RETENTION_DAYS` for stored XCom rows (default 30)
+- `ATTEMPT_LOG_RETENTION_DAYS` for attempt log files (default 30)
+- `RUN_HISTORY_RETENTION_DAYS` for finished runs with their attempts, XCom rows, dependency rows, input files, schedule fires, and log directories (default `0`, keeps run history forever)
 
 The worker sweeps once at startup and at most once an hour after that. Run one sweep by hand and exit:
 
@@ -224,7 +225,9 @@ The worker sweeps once at startup and at most once an hour after that. Run one s
 python -m app.worker --sweep-retention
 ```
 
-Row deletes go in batches of about 500 so one sweep does not hold the write lock on a full table, and the sweep is idempotent: a second sweep with the same cutoff finds nothing. A sweep that removes only empty directories writes no audit row; one that removes rows or log files writes a single `retention_sweep` audit with both cutoffs and both counts. Empty directories are pruned only below the log root and only when the run they belong to has finished: a queued or running run's empty directory, and one whose run id cannot be read or has no run row, stays, as do dag-level directories and the root itself. Run and attempt history and audits are not cleaned by this sweep.
+Row deletes go in short batches so one sweep does not hold the write lock on a full table: about 500 XCom rows and 200 runs with their child rows. The sweep is idempotent: a second sweep with the same cutoff finds nothing. A sweep that removes only empty directories writes no audit row; one that removes rows, log files, or runs writes a single `retention_sweep` audit with every cutoff and count. Empty directories are pruned only below the log root and only when the run they belong to has finished: a queued or running run's empty directory, and one whose run id cannot be read or has no run row, stays, as do dag-level directories and the root itself. Run and attempt history are kept by default; audits are never cleaned by this sweep and stay governed by their own purge policy.
+
+When `RUN_HISTORY_RETENTION_DAYS=N` (`N > 0`), the sweep selects finished runs whose `finished_at` is older than `N` days, in batches of 200. For each selected run it deletes the dependent `connection_slots`, `attempt_xcom`, `run_node_deps`, `run_input_files`, and `schedule_fires` rows, then the run's `attempts`, then the `runs` row, and finally removes the run's directory under `LOG_DIR` with any attempt log files left in it. Runs that are queued or running, recent, or missing `finished_at` are never selected. The sweep result and the `retention_sweep` audit detail both include `deleted_runs` and `run_history_cutoff`.
 
 After XCom rows expire, a Clear that re-runs only downstream nodes fails on `xcom missing: <node>.<key>`, as it did for a run that never stored values. After a log file expires, the run page still lists the attempt, but its log opens empty.
 

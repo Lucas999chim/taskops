@@ -22,3 +22,20 @@ def test_node_level_concurrency_zero_rolls_back(monkeypatch):
     settings = Settings(_env_file=None)
     assert settings.node_level_concurrency == 0
     assert settings.node_level_concurrency_enabled is False
+
+
+def test_run_history_retention_defaults_to_zero(monkeypatch):
+    monkeypatch.delenv("RUN_HISTORY_RETENTION_DAYS", raising=False)
+    settings = Settings(_env_file=None)
+    assert settings.run_history_retention_days == 0
+
+
+def test_run_history_retention_rejects_negative_days(monkeypatch):
+    from pydantic import ValidationError
+
+    monkeypatch.setenv("RUN_HISTORY_RETENTION_DAYS", "-1")
+    try:
+        Settings(_env_file=None)
+    except ValidationError:
+        return
+    raise AssertionError("RUN_HISTORY_RETENTION_DAYS=-1 must be rejected")
