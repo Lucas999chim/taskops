@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, RefreshCw, ScrollText } from "lucide-react";
+import { ArrowUpRight, GitCompare, RefreshCw, ScrollText } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -8,6 +8,11 @@ import { EmptyHint } from "@/components/EmptyHint";
 import { ListPager } from "@/components/ListPager";
 import { StatusTag } from "@/components/StatusTag";
 import { TimestampCell } from "@/components/TimestampCell";
+import {
+  DRAFT_SELECTION,
+  VersionDiffDialog,
+  versionSelection,
+} from "@/components/VersionDiffDialog";
 import { Button } from "@/components/ui/kit";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -22,6 +27,7 @@ import { apiFetch } from "@/lib/api";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import { formatDurationMs, readDisplayKind, triggerLabel, type DisplayKind } from "@/lib/runDisplay";
 import { isSessionEnding } from "@/lib/session";
+import { diffDefinitions } from "@/lib/versionDiff";
 import { useDelayedFlag } from "@/lib/useDelayedFlag";
 import { cn } from "@/lib/utils";
 
@@ -54,12 +60,49 @@ function readRunRow(raw: unknown): RunRow | null {
   };
 }
 
+type HistoryVersionRow = {
+  id: number;
+  version: number;
+  is_active: boolean;
+  archived: boolean;
+  definition?: unknown;
+};
+
+function readHistoryVersions(body: unknown): HistoryVersionRow[] | null {
+  if (!Array.isArray(body)) return null;
+  const rows: HistoryVersionRow[] = [];
+  for (const item of body) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    if (typeof record.id !== "number" || typeof record.version !== "number") continue;
+    rows.push({
+      id: record.id,
+      version: record.version,
+      is_active: record.is_active === true,
+      archived: record.archived === true,
+      definition: record.definition,
+    });
+  }
+  return rows;
+}
+
+function readHistoryDraft(body: unknown): unknown | null {
+  if (!body || typeof body !== "object" || !("definition" in body)) return null;
+  const definition = (body as { definition?: unknown }).definition;
+  return typeof definition === "object" && definition !== null && !Array.isArray(definition)
+    ? definition
+    : null;
+}
+
 export function TaskHistoryPanel({
   taskId,
   onViewRun,
+  active = true,
 }: {
   taskId: number;
   onViewRun: (runId: number) => void;
+  /** False while another workspace tab is showing; re-checks the draft on return. */
+  active?: boolean;
 }) {
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [page, setPage] = useState(1);
@@ -68,6 +111,17 @@ export function TaskHistoryPanel({
   const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [diffOpen, setDiffOpen] = useState(false);
+  const [diffSeed, setDiffSeed] = useState<{ base: string; target: string }>({
+    base: "",
+    target: "",
+  });
+  const [compareSeed, setCompareSeed] = useState<{ base: string; target: string }>({
+    base: "",
+    target: "",
+  });
+  const [activeSelection, setActiveSelection] = useState<string | null>(null);
+  const [draftAhead, setDraftAhead] = useState(false);
   const requestSeq = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const delayed = useDelayedFlag(loading, 150);
@@ -138,6 +192,80 @@ export function TaskHistoryPanel({
     return () => abortRef.current?.abort();
   }, []);
 
+  const checkDraft = useCallback(async () => {
+    if (isSessionEnding()) {
+      setDraftAhead(false);
+      setActiveSelection(null);
+      return;
+    }
+    try {
+      const [versionResponse, draftResponse] = await Promise.all([
+        apiFetch(`/dags/${taskId}/versions`),
+        apiFetch(`/dags/${taskId}/draft`),
+      ]);
+      if (!versionResponse.ok) {
+        setDraftAhead(false);
+        setActiveSelection(null);
+        return;
+      }
+      const versionBody: unknown = await versionResponse.json().catch(() => null);
+      const draftBody: unknown = draftResponse.ok
+        ? await draftResponse.json().catch(() => null)
+        : null;
+      const rows = readHistoryVersions(versionBody);
+      if (!rows) {
+        setDraftAhead(false);
+        setActiveSelection(null);
+        return;
+      }
+      const draftDefinition = draftResponse.ok ? readHistoryDraft(draftBody) : null;
+      const sorted = [...rows].sort((left, right) => right.version - left.version);
+      if (sorted.length >= 2) {
+        setCompareSeed({
+          base: versionSelection(sorted[1].id),
+          target: versionSelection(sorted[0].id),
+        });
+      } else if (sorted.length === 1) {
+        const only = versionSelection(sorted[0].id);
+        setCompareSeed({ base: only, target: draftDefinition ? DRAFT_SELECTION : only });
+      } else if (draftDefinition) {
+        setCompareSeed({ base: DRAFT_SELECTION, target: DRAFT_SELECTION });
+      } else {
+        setCompareSeed({ base: "", target: "" });
+      }
+      const activeRow = sorted.find((row) => row.is_active && !row.archived) ?? null;
+      if (!activeRow || draftDefinition === null || activeRow.definition === undefined) {
+        setActiveSelection(null);
+        setDraftAhead(false);
+        return;
+      }
+      setActiveSelection(versionSelection(activeRow.id));
+      setDraftAhead(!diffDefinitions(activeRow.definition, draftDefinition).identical);
+    } catch {
+      setDraftAhead(false);
+      setActiveSelection(null);
+    }
+  }, [taskId]);
+
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setTimeout(() => {
+      void checkDraft();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [active, checkDraft]);
+
+  function openCompare() {
+    setDiffSeed(compareSeed);
+    setDiffOpen(true);
+  }
+
+  function openCompareWithActive() {
+    if (!activeSelection) return;
+    setDiffSeed({ base: activeSelection, target: DRAFT_SELECTION });
+    setDiffOpen(true);
+  }
+
   return (
     <section
       aria-label="Run history"
@@ -151,10 +279,33 @@ export function TaskHistoryPanel({
             Formal runs for this task, newest first. Pick one to read its segmented log.
           </p>
         </div>
-        <Button size="small" onClick={() => void load()} loading={delayed}>
-          <RefreshCw className={cn("size-4", delayed && "animate-spin")} aria-hidden="true" />
-          Refresh
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="small" onClick={openCompare} data-testid="compare-versions-button">
+            <GitCompare className="size-4" aria-hidden="true" />
+            Compare
+          </Button>
+          {draftAhead && activeSelection ? (
+            <Button
+              size="small"
+              onClick={openCompareWithActive}
+              data-testid="compare-with-active-button"
+            >
+              <GitCompare className="size-4" aria-hidden="true" />
+              Compare with Active
+            </Button>
+          ) : null}
+          <Button
+            size="small"
+            onClick={() => {
+              void load();
+              void checkDraft();
+            }}
+            loading={delayed}
+          >
+            <RefreshCw className={cn("size-4", delayed && "animate-spin")} aria-hidden="true" />
+            Refresh
+          </Button>
+        </div>
       </div>
 
       {error ? (
@@ -275,6 +426,13 @@ export function TaskHistoryPanel({
       </div>
 
       <ListPager page={page} total={total} disabled={loading} onChange={setPage} />
+      <VersionDiffDialog
+        open={diffOpen}
+        onOpenChange={setDiffOpen}
+        taskId={taskId}
+        initialBase={diffSeed.base}
+        initialTarget={diffSeed.target}
+      />
     </section>
   );
 }

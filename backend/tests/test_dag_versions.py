@@ -420,6 +420,97 @@ def test_archive_rejects_missing_foreign_and_unpublished_versions(client):
     assert client.post(f"/dags/{dag_id}/versions/{published.json()['id']}/unarchive").status_code == 404
 
 
+def test_version_detail_returns_one_snapshot_and_enforces_task_view(client):
+    from tests.rbac_helpers import create_local_user, grant_task_acl, login
+
+    dag_id = _dag(client, "version-detail")
+    first_definition = _bash("echo v1")
+    second_definition = _bash("echo v2")
+    first = client.post(f"/dags/{dag_id}/versions", json={"definition": first_definition})
+    second = client.post(
+        f"/dags/{dag_id}/versions",
+        json={"definition": second_definition, "set_active": False},
+    )
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+    first_id = first.json()["id"]
+    second_id = second.json()["id"]
+
+    detail = client.get(f"/dags/{dag_id}/versions/{first_id}")
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert set(body) == {
+        "id",
+        "version",
+        "is_active",
+        "archived",
+        "created_at",
+        "created_by",
+        "definition",
+    }
+    assert body["id"] == first_id
+    assert body["version"] == 1
+    assert body["is_active"] is True
+    assert body["archived"] is False
+    assert body["created_by"] is None
+    assert isinstance(body["created_at"], str) and body["created_at"]
+    assert body["definition"] == first_definition
+
+    archived = client.post(f"/dags/{dag_id}/versions/{second_id}/archive")
+    assert archived.status_code == 200, archived.text
+    second_detail = client.get(f"/dags/{dag_id}/versions/{second_id}")
+    assert second_detail.status_code == 200, second_detail.text
+    assert second_detail.json()["is_active"] is False
+    assert second_detail.json()["archived"] is True
+    assert second_detail.json()["definition"] == second_definition
+
+    # A debug snapshot is not a published version and stays hidden.
+    debugged = client.post(
+        f"/dags/{dag_id}/debug",
+        json={"definition": _bash("echo debug")},
+    )
+    assert debugged.status_code == 201, debugged.text
+    snapshot_id = debugged.json()["dag_version_id"]
+    hidden = client.get(f"/dags/{dag_id}/versions/{snapshot_id}")
+    assert hidden.status_code == 404, hidden.text
+    assert hidden.json()["detail"] == "version not found"
+    assert client.get(f"/dags/{dag_id}/versions/999999").status_code == 404
+    other = _dag(client, "version-detail-other")
+    foreign = client.get(f"/dags/{other}/versions/{first_id}")
+    assert foreign.status_code == 404, foreign.text
+    assert foreign.json()["detail"] == "version not found"
+    assert client.get("/dags/999/versions/1").status_code == 404
+
+    # Viewers can read version details and the saved draft for diffing, but
+    # still cannot write the draft.
+    create_local_user(client, "diff-viewer")
+    grant_task_acl(client, dag_id, "diff-viewer", "Viewer")
+    viewer_headers = login(client, "diff-viewer")
+    viewer_detail = client.get(f"/dags/{dag_id}/versions/{first_id}", headers=viewer_headers)
+    assert viewer_detail.status_code == 200, viewer_detail.text
+    assert viewer_detail.json()["definition"] == first_definition
+    saved = client.put(f"/dags/{dag_id}/draft", json={"definition": _bash("echo draft")})
+    assert saved.status_code == 200, saved.text
+    viewer_draft = client.get(f"/dags/{dag_id}/draft", headers=viewer_headers)
+    assert viewer_draft.status_code == 200, viewer_draft.text
+    assert viewer_draft.json()["definition"] == _bash("echo draft")
+    viewer_write = client.put(
+        f"/dags/{dag_id}/draft",
+        headers=viewer_headers,
+        json={"definition": _bash("echo viewer edit")},
+    )
+    assert viewer_write.status_code == 403, viewer_write.text
+
+    # An authenticated user without a grant gets 403, not 404.
+    create_local_user(client, "diff-outsider")
+    outsider_headers = login(client, "diff-outsider")
+    denied = client.get(f"/dags/{dag_id}/versions/{first_id}", headers=outsider_headers)
+    assert denied.status_code == 403, denied.text
+    assert denied.json()["detail"] == "forbidden"
+    denied_draft = client.get(f"/dags/{dag_id}/draft", headers=outsider_headers)
+    assert denied_draft.status_code == 403, denied_draft.text
+
+
 def test_viewer_cannot_archive_a_version(client):
     from tests.rbac_helpers import create_local_user, grant_task_acl, login
 
