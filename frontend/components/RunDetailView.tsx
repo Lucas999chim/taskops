@@ -976,7 +976,13 @@ export function RunDetailView({
               </div>
             </div>
             {consoleOpen ? (
-              <div className="run-console__body">
+              <div
+                className={
+                  consoleTab === "logs"
+                    ? "run-console__body run-console__body--logs"
+                    : "run-console__body"
+                }
+              >
                 {consoleTab === "logs" ? (
                   <>
                     {logError ? (

@@ -2180,6 +2180,22 @@
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
 }
 
+/* The run-detail logs tab stacks the search toolbar, the log viewport and the
+   EOF note in one column. The log takes exactly the height left over and owns
+   the only vertical scrollbar, so pinning it to the bottom always reveals the
+   last line instead of pushing it below the console body. */
+.run-console__body--logs {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+
+.run-console__body--logs .run-console__log {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 48px;
+}
+
 .run-console__eof {
   margin: 8px 0 0;
   font-size: 11px;

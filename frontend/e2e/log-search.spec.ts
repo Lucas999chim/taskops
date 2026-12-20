@@ -57,11 +57,11 @@ async function waitForRun(page: Page, runId: number, want: string) {
   throw new Error(`run ${runId} did not reach ${want}`);
 }
 
-async function createFailedRun(page: Page) {
+async function createFailedRun(page: Page, command?: string) {
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
   // Build the searched tokens from pieces (%s and ${W}) so the echoed
   // command line in the log does not contain them as literal substrings.
-  const command = [
+  const defaultCommand = [
     "W=need",
     "printf 'alpha-%s-line\\n' ok",
     'printf "beta-${W}le one\\n"',
@@ -80,7 +80,7 @@ async function createFailedRun(page: Page) {
   const dagId = created.id as number;
   await json(
     await page.request.post(`/api/dags/${dagId}/versions`, {
-      data: { definition: logSearchDefinition(command) },
+      data: { definition: logSearchDefinition(command ?? defaultCommand) },
     }),
   );
   const triggered = await page.request.post(`/api/dags/${dagId}/trigger`, {
@@ -159,6 +159,68 @@ test("run detail log console searches keywords and jumps to errors", async ({ pa
   await expect(consoleBody).toContainText("beta-needle one", { timeout: 20_000 });
 
   await exerciseLogSearch(page.locator(".run-console"));
+});
+
+test("run detail log console keeps the last line visible when pinned to the bottom", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const longCommand = [
+    "i=0",
+    "while [ $i -lt 100 ]; do i=$((i+1)); printf 'filler-%03d\\n' \"$i\"; done",
+    "echo 'Traceback (most recent call last):' >&2",
+    "echo 'child failed with exit code 3' >&2",
+    "exit 1",
+  ].join("; ");
+  const { runId } = await createFailedRun(page, longCommand);
+
+  await page.goto(`/runs/${runId}`);
+  await expect(page.locator("[data-status='failed']").first()).toBeVisible({
+    timeout: 30_000,
+  });
+  await page.locator(".react-flow__node").filter({ hasText: "work-step" }).click();
+  const log = page.locator(".run-console__log");
+  await expect(log).toContainText("filler-100", { timeout: 20_000 });
+  await expect(log).toContainText("bash exited with code 1", { timeout: 20_000 });
+
+  for (const viewport of [
+    { width: 1440, height: 960 },
+    { width: 1280, height: 720 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    const metrics = await log.evaluate((node) => {
+      const logEl = node as HTMLElement;
+      const body = logEl.closest(".run-console__body") as HTMLElement;
+      logEl.scrollTop = logEl.scrollHeight;
+      logEl.dispatchEvent(new Event("scroll"));
+      const lines = logEl.querySelectorAll("[data-log-line]");
+      const last = lines[lines.length - 1] as HTMLElement;
+      const bodyRect = body.getBoundingClientRect();
+      const logRect = logEl.getBoundingClientRect();
+      const lastRect = last.getBoundingClientRect();
+      return {
+        bodyClientHeight: body.clientHeight,
+        bodyScrollHeight: body.scrollHeight,
+        logBottom: logRect.bottom,
+        bodyBottom: bodyRect.bottom,
+        logTop: logRect.top,
+        lastTop: lastRect.top,
+        lastBottom: lastRect.bottom,
+        lastHeight: lastRect.height,
+        lastText: last.textContent ?? "",
+      };
+    });
+    const label = `${viewport.width}x${viewport.height} ${JSON.stringify(metrics)}`;
+    // Only the log viewport scrolls; the console body must not overflow.
+    expect(metrics.bodyScrollHeight, label).toBeLessThanOrEqual(metrics.bodyClientHeight + 1);
+    expect(metrics.logBottom, label).toBeLessThanOrEqual(metrics.bodyBottom);
+    // Pinned to the bottom, the final log line is fully inside the log viewport.
+    expect(metrics.lastTop, label).toBeGreaterThanOrEqual(metrics.logTop);
+    expect(metrics.lastBottom, label).toBeLessThanOrEqual(metrics.logBottom);
+    expect(metrics.lastHeight, label).toBeGreaterThan(15);
+  }
 });
 
 test("task workspace run logs searches keywords and jumps to errors", async ({ page }) => {
