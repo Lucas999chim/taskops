@@ -52,6 +52,9 @@ logger = logging.getLogger("task_orchestrator.failure_alerts")
 ALERT_TIMEOUT_SECONDS = 10.0
 MAX_EMAIL_RECIPIENTS = 100
 MAX_WEBHOOK_PATH_LENGTH = 1024
+# Optional duration SLA warning threshold bounds, in seconds.
+SLA_MIN_SECONDS = 60
+SLA_MAX_SECONDS = 604800
 
 ALERT_FIELDS = (
     "alert_on_failure",
@@ -63,6 +66,7 @@ ALERT_FIELDS = (
     "http_connection_id",
     "webhook_enabled",
     "webhook_path",
+    "sla_seconds",
 )
 
 
@@ -127,6 +131,7 @@ def build_failure_alerts_payload(
     smtp_connection_id: int | None,
     http_connection_id: int | None,
     config: dict[str, Any],
+    sla_seconds: int | None = None,
 ) -> dict[str, Any]:
     return {
         "alert_on_failure": bool(alert_on_failure),
@@ -138,6 +143,7 @@ def build_failure_alerts_payload(
         "http_connection_id": http_connection_id,
         "webhook_enabled": bool(config["webhook_enabled"]),
         "webhook_path": str(config["webhook_path"]),
+        "sla_seconds": sla_seconds,
         "alert_smtp_connection_id": smtp_connection_id,
         "alert_http_connection_id": http_connection_id,
         "alert_config": {
@@ -157,7 +163,27 @@ def failure_alerts_payload(dag: Dag) -> dict[str, Any]:
         smtp_connection_id=dag.alert_smtp_connection_id,
         http_connection_id=dag.alert_http_connection_id,
         config=read_alert_config(dag.alert_config),
+        sla_seconds=dag.sla_seconds,
     )
+
+
+def normalize_sla_seconds(value: object) -> int | None:
+    """Validate the optional duration SLA warning threshold in seconds."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise FailureAlertError(
+            422, "sla_seconds must be an integer number of seconds or null"
+        )
+    if value < SLA_MIN_SECONDS:
+        raise FailureAlertError(
+            422, f"sla_seconds must be at least {SLA_MIN_SECONDS} seconds"
+        )
+    if value > SLA_MAX_SECONDS:
+        raise FailureAlertError(
+            422, f"sla_seconds must be at most {SLA_MAX_SECONDS} seconds"
+        )
+    return value
 
 
 def normalize_email_addresses(value: object, field: str) -> list[str]:
@@ -256,7 +282,8 @@ def validate_failure_alert_settings(
     webhook_path: object,
     smtp_connection_id: int | None,
     http_connection_id: int | None,
-) -> tuple[dict[str, Any], int | None, int | None]:
+    sla_seconds: object = None,
+) -> tuple[dict[str, Any], int | None, int | None, int | None]:
     """Validate every alert field and Team Scope binding before a write/test."""
     smtp_id = _visible_alert_connection(
         session, actor, kind="smtp", connection_id=smtp_connection_id
@@ -268,6 +295,7 @@ def validate_failure_alert_settings(
     cc = normalize_email_addresses(email_cc, "email_cc")
     bcc = normalize_email_addresses(email_bcc, "email_bcc")
     path = normalize_webhook_path(webhook_path)
+    sla = normalize_sla_seconds(sla_seconds)
 
     if email_enabled:
         if smtp_id is None:
@@ -286,6 +314,10 @@ def validate_failure_alert_settings(
         raise FailureAlertError(
             422, "enable email or webhook alerts when failure alerts are enabled"
         )
+    if sla is not None and not email_enabled and not webhook_enabled:
+        raise FailureAlertError(
+            422, "enable email or webhook alerts when an SLA warning threshold is set"
+        )
 
     config = {
         "email_enabled": bool(email_enabled),
@@ -295,7 +327,7 @@ def validate_failure_alert_settings(
         "webhook_enabled": bool(webhook_enabled),
         "webhook_path": path,
     }
-    return config, smtp_id, http_id
+    return config, smtp_id, http_id, sla
 
 
 def update_failure_alerts(
@@ -312,8 +344,9 @@ def update_failure_alerts(
     webhook_path: object,
     smtp_connection_id: int | None,
     http_connection_id: int | None,
+    sla_seconds: object = None,
 ) -> dict[str, Any]:
-    config, smtp_id, http_id = validate_failure_alert_settings(
+    config, smtp_id, http_id, sla = validate_failure_alert_settings(
         session,
         actor,
         alert_on_failure=alert_on_failure,
@@ -325,12 +358,14 @@ def update_failure_alerts(
         webhook_path=webhook_path,
         smtp_connection_id=smtp_connection_id,
         http_connection_id=http_connection_id,
+        sla_seconds=sla_seconds,
     )
     previous = failure_alerts_payload(dag)
     dag.alert_on_failure = bool(alert_on_failure)
     dag.alert_smtp_connection_id = smtp_id
     dag.alert_http_connection_id = http_id
     dag.alert_config = config
+    dag.sla_seconds = sla
     payload = failure_alerts_payload(dag)
     changed_fields = [key for key in ALERT_FIELDS if previous.get(key) != payload.get(key)]
     append_audit(
@@ -346,6 +381,7 @@ def update_failure_alerts(
             "smtp_connection_id": payload["smtp_connection_id"],
             "http_connection_id": payload["http_connection_id"],
             "webhook_path": payload["webhook_path"],
+            "sla_seconds": payload["sla_seconds"],
             "recipient_counts": {
                 "to": len(payload["email_to"]),
                 "cc": len(payload["email_cc"]),

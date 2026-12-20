@@ -140,6 +140,9 @@ class Run(Base):
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Set once when the worker claims this run for its duration SLA warning.
+    # The atomic claim guarantees at-most-once alerting across worker replicas.
+    sla_alerted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Set when a worker claims the run. Cleared when Clear reopens the run.
     worker_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # Last proof the claiming worker was still executing this run.

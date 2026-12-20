@@ -9,13 +9,18 @@ import { useConnectionLists, type NamedConnection } from "@/lib/connectionCatalo
 import { canManageConnections } from "@/lib/editorAccess";
 import {
   EMPTY_FAILURE_ALERTS,
+  SLA_MAX_SECONDS,
+  SLA_MIN_SECONDS,
   channelStatusLabel,
   failureAlertsFormDirty,
+  formatSlaSeconds,
   formFromFailureAlerts,
   hasValidationErrors,
+  parseSlaSeconds,
   payloadFromFailureAlertsForm,
   readFailureAlerts,
   readFailureAlertTestResult,
+  slaSecondsError,
   validateFailureAlertsForm,
   type FailureAlertsForm,
   type FailureAlertsState,
@@ -139,6 +144,10 @@ export function FailureAlertsSettings({
   const validation = useMemo(() => validateFailureAlertsForm(form), [form]);
   const hasErrors = hasValidationErrors(validation);
   const dirty = failureAlertsFormDirty(baseline, form);
+  const slaPreview =
+    slaSecondsError(form.slaSeconds) === null && form.slaSeconds.trim() !== ""
+      ? formatSlaSeconds(parseSlaSeconds(form.slaSeconds))
+      : null;
 
   useEffect(() => {
     onDirtyChange?.(allowConfigure && dirty);
@@ -230,8 +239,11 @@ export function FailureAlertsSettings({
     }
   }
 
-  const emailDisabled = !allowConfigure || loading || !form.alertOnFailure;
-  const webhookDisabled = !allowConfigure || loading || !form.alertOnFailure;
+  // SLA warnings reuse the task's Email/Webhook channels, so channels stay
+  // editable while an SLA threshold is entered even if failure alerts are off.
+  const channelsActive = form.alertOnFailure || form.slaSeconds.trim() !== "";
+  const emailDisabled = !allowConfigure || loading || !channelsActive;
+  const webhookDisabled = !allowConfigure || loading || !channelsActive;
 
   return (
     <section id="failure-alerts" data-testid="failure-alerts-settings" aria-label="Failure Alerts">
@@ -239,7 +251,15 @@ export function FailureAlertsSettings({
         <Typography.Title level={5} style={{ margin: 0, fontSize: 16 }}>
           Failure Alerts
         </Typography.Title>
-        {saved ? <Tag>{saved.alert_on_failure ? "Enabled" : "Off"}</Tag> : null}
+        {saved ? (
+          <Tag>
+            {saved.alert_on_failure
+              ? "Enabled"
+              : saved.sla_seconds !== null
+                ? "SLA only"
+                : "Off"}
+          </Tag>
+        ) : null}
         {allowConfigure && dirty ? <Tag color="orange">Unsaved</Tag> : null}
       </div>
       <div style={panelStyle}>
@@ -274,6 +294,12 @@ export function FailureAlertsSettings({
               <dl className="m-0 grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-2">
                 <dt className="text-fg-muted">Failure alerts</dt>
                 <dd className="m-0">{saved.alert_on_failure ? "Enabled" : "Off"}</dd>
+                <dt className="text-fg-muted">SLA warning</dt>
+                <dd className="m-0">
+                  {saved.sla_seconds === null
+                    ? "Off"
+                    : `${formatSlaSeconds(saved.sla_seconds)} (${saved.sla_seconds} seconds)`}
+                </dd>
                 <dt className="text-fg-muted">Email</dt>
                 <dd className="m-0 break-words">
                   {saved.email_enabled
@@ -318,6 +344,42 @@ export function FailureAlertsSettings({
                   {validation.master}
                 </p>
               ) : null}
+            </div>
+
+            <div className="rounded-lg border border-border p-3">
+              <label
+                htmlFor="failure-alert-sla-seconds"
+                className="mb-1 block text-sm font-medium"
+              >
+                SLA warning threshold (seconds)
+              </label>
+              <Input
+                id="failure-alert-sla-seconds"
+                aria-label="SLA warning threshold (seconds)"
+                type="text"
+                inputMode="numeric"
+                value={form.slaSeconds}
+                placeholder="Optional, e.g. 300 (5 minutes)"
+                disabled={loading}
+                onChange={(event) => update("slaSeconds", event.target.value)}
+              />
+              <p className="m-0 mt-1 text-xs text-fg-muted">
+                Optional. {SLA_MIN_SECONDS} seconds (1 minute) to {SLA_MAX_SECONDS} seconds (7
+                days). SLA warnings use this task&apos;s Email/Webhook channels and fire once when
+                a formal run stays
+                active (running or waiting in a rescheduled sensor) longer than this threshold,
+                without cancelling the run.
+              </p>
+              {slaPreview ? (
+                <p className="m-0 mt-1 text-xs text-fg-secondary">
+                  Fires after {slaPreview}
+                  {slaPreview === `${form.slaSeconds.trim()} seconds`
+                    ? ""
+                    : ` (${form.slaSeconds.trim()} seconds)`}{" "}
+                  of active run time.
+                </p>
+              ) : null}
+              {errorText(validation.slaSeconds)}
             </div>
 
             <div className="rounded-lg border border-border p-3">

@@ -163,6 +163,7 @@ def test_old_postgres_schema_migrates_twice(legacy_postgres, monkeypatch):
         "alert_smtp_connection_id",
         "alert_http_connection_id",
         "alert_config",
+        "sla_seconds",
     } <= _columns(legacy_postgres, "dags")
     assert "single_run" not in _columns(legacy_postgres, "dags")
     assert {
@@ -174,6 +175,7 @@ def test_old_postgres_schema_migrates_twice(legacy_postgres, monkeypatch):
         "heartbeat_at",
         "requeue_count",
         "inputs",
+        "sla_alerted_at",
     } <= _columns(legacy_postgres, "runs")
     assert "read_only" in _columns(legacy_postgres, "attempts")
     assert {
@@ -239,7 +241,7 @@ def test_old_postgres_schema_migrates_twice(legacy_postgres, monkeypatch):
                 assert (foreign_key.get("options") or {}).get("ondelete", "").upper() == "RESTRICT"
             assert connection.execute(
                 text("SELECT version_num FROM alembic_version")
-            ).scalar_one() == "0005_variables"
+            ).scalar_one() == "0006_dag_sla_alerts"
     finally:
         engine.dispose()
 

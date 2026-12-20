@@ -41,6 +41,7 @@ from app.services.failure_alerts import (
     FailureAlertError,
     default_alert_config,
     normalize_email_addresses,
+    normalize_sla_seconds,
     normalize_webhook_path,
     read_alert_config,
 )
@@ -99,6 +100,7 @@ class PreparedFailureAlerts:
     config: dict
     missing_connections: list[dict[str, str]]
     matched_connections: int
+    sla_seconds: int | None = None
 
 
 @dataclass(frozen=True)
@@ -122,6 +124,7 @@ class PreparedImport:
     alert_smtp_connection_id: int | None
     alert_http_connection_id: int | None
     alert_config: dict
+    sla_seconds: int | None = None
 
 
 def task_slug(name: str) -> str:
@@ -320,6 +323,7 @@ def export_failure_alerts(session: Session, dag: Dag) -> dict:
         "email_bcc": list(config["email_bcc"]),
         "webhook_enabled": bool(config["webhook_enabled"]),
         "webhook_path": str(config["webhook_path"]),
+        "sla_seconds": dag.sla_seconds,
         "smtp_connection": connection_ref(
             "smtp_connection", dag.alert_smtp_connection_id
         ),
@@ -661,6 +665,16 @@ def bind_imported_failure_alerts(
     email_enabled = _export_bool(raw, "email_enabled")
     webhook_enabled = _export_bool(raw, "webhook_enabled")
     try:
+        # Older exports omit sla_seconds; treat that as disabled.
+        sla_seconds = normalize_sla_seconds(raw.get("sla_seconds"))
+    except FailureAlertError as exc:
+        raise TaskTransferError(422, f"failure_alerts.{exc.detail}") from None
+    if sla_seconds is not None and not email_enabled and not webhook_enabled:
+        raise TaskTransferError(
+            422,
+            "failure_alerts.sla_seconds requires email or webhook alerts to be enabled",
+        )
+    try:
         email_to = normalize_email_addresses(
             raw.get("email_to", []), "failure_alerts.email_to"
         )
@@ -704,6 +718,10 @@ def bind_imported_failure_alerts(
         webhook_enabled = False
     if alert_on_failure and not email_enabled and not webhook_enabled:
         alert_on_failure = False
+    if sla_seconds is not None and not email_enabled and not webhook_enabled:
+        # No delivery channel survived binding, so an SLA with nowhere to send
+        # is cleared instead of leaving an invalid task configuration.
+        sla_seconds = None
     config = {
         "email_enabled": bool(email_enabled),
         "email_to": email_to,
@@ -719,6 +737,7 @@ def bind_imported_failure_alerts(
         config=config,
         missing_connections=missing,
         matched_connections=matched,
+        sla_seconds=sla_seconds,
     )
 
 
@@ -767,6 +786,10 @@ def clone_failure_alerts_for_actor(
         webhook_enabled = False
     if alert_on_failure and not email_enabled and not webhook_enabled:
         alert_on_failure = False
+    sla_seconds = source_dag.sla_seconds
+    if sla_seconds is not None and not email_enabled and not webhook_enabled:
+        # The clone lost every alert channel, so it cannot deliver SLA warnings.
+        sla_seconds = None
     cloned_config = {
         "email_enabled": bool(email_enabled),
         "email_to": list(config["email_to"]),
@@ -782,6 +805,7 @@ def clone_failure_alerts_for_actor(
         config=cloned_config,
         missing_connections=missing,
         matched_connections=matched,
+        sla_seconds=sla_seconds,
     )
 
 
@@ -897,4 +921,5 @@ def prepare_import(
         alert_smtp_connection_id=alerts.smtp_connection_id,
         alert_http_connection_id=alerts.http_connection_id,
         alert_config=alerts.config,
+        sla_seconds=alerts.sla_seconds,
     )

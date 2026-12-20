@@ -5,11 +5,14 @@ import {
   channelStatusLabel,
   emailListError,
   failureAlertsFormDirty,
+  formatSlaSeconds,
   formFromFailureAlerts,
   hasValidationErrors,
+  parseSlaSeconds,
   payloadFromFailureAlertsForm,
   readFailureAlertTestResult,
   readFailureAlerts,
+  slaSecondsError,
   validateFailureAlertsForm,
   webhookPathError,
 } from "./failureAlerts";
@@ -28,6 +31,7 @@ describe("failure alert form helpers", () => {
       webhook_enabled: true,
       webhook_path: "/hooks/taskops",
       http_connection_id: 9,
+      sla_seconds: 300,
     });
     expect(parsed).toEqual({
       alert_on_failure: true,
@@ -39,7 +43,10 @@ describe("failure alert form helpers", () => {
       webhook_enabled: true,
       webhook_path: "/hooks/taskops",
       http_connection_id: 9,
+      sla_seconds: 300,
     });
+    expect(readFailureAlerts({ sla_seconds: "300" })?.sla_seconds).toBeNull();
+    expect(readFailureAlerts({ sla_seconds: 0 })?.sla_seconds).toBeNull();
   });
 
   it("converts between api state and comma-separated form fields", () => {
@@ -53,8 +60,10 @@ describe("failure alert form helpers", () => {
       webhook_enabled: true,
       webhook_path: "/hook",
       http_connection_id: 4,
+      sla_seconds: 600,
     });
     expect(form.emailTo).toBe("ops@example.com, dev@example.com");
+    expect(form.slaSeconds).toBe("600");
     expect(payloadFromFailureAlertsForm(form)).toEqual({
       alert_on_failure: true,
       email_enabled: true,
@@ -65,7 +74,11 @@ describe("failure alert form helpers", () => {
       webhook_enabled: true,
       webhook_path: "/hook",
       http_connection_id: 4,
+      sla_seconds: 600,
     });
+    expect(formFromFailureAlerts(EMPTY_FAILURE_ALERTS).slaSeconds).toBe("");
+    expect(payloadFromFailureAlertsForm({ ...form, slaSeconds: " 120 " }).sla_seconds).toBe(120);
+    expect(payloadFromFailureAlertsForm({ ...form, slaSeconds: "" }).sla_seconds).toBeNull();
     expect(formFromFailureAlerts(EMPTY_FAILURE_ALERTS).smtpConnectionId).toBe("");
     expect(
       payloadFromFailureAlertsForm({
@@ -125,11 +138,63 @@ describe("failure alert form helpers", () => {
     expect(hasValidationErrors(validateFailureAlertsForm(valid))).toBe(false);
   });
 
+  it("validates the optional SLA warning threshold and its channel requirement", () => {
+    const base = formFromFailureAlerts(EMPTY_FAILURE_ALERTS);
+    expect(slaSecondsError("")).toBeNull();
+    expect(slaSecondsError("60")).toBeNull();
+    expect(slaSecondsError("300")).toBeNull();
+    expect(slaSecondsError("604800")).toBeNull();
+    expect(slaSecondsError("59")).toContain("at least 60 seconds");
+    expect(slaSecondsError("604801")).toContain("at most 604800 seconds");
+    expect(slaSecondsError("-5")).toContain("whole number");
+    expect(slaSecondsError("1.5")).toContain("whole number");
+    expect(slaSecondsError("abc")).toContain("whole number");
+    expect(validateFailureAlertsForm({ ...base, slaSeconds: "300" }).master).toContain(
+      "Enable email or webhook alerts",
+    );
+    expect(validateFailureAlertsForm({ ...base, slaSeconds: "30" }).slaSeconds).toContain(
+      "at least 60 seconds",
+    );
+    expect(
+      hasValidationErrors(
+        validateFailureAlertsForm({
+          ...base,
+          slaSeconds: "300",
+          emailEnabled: true,
+          smtpConnectionId: "3",
+          emailTo: "ops@example.com",
+        }),
+      ),
+    ).toBe(false);
+    // A valid SLA threshold with a webhook channel does not require the failure toggle.
+    expect(
+      hasValidationErrors(
+        validateFailureAlertsForm({
+          ...base,
+          slaSeconds: "60",
+          webhookEnabled: true,
+          httpConnectionId: "4",
+        }),
+      ),
+    ).toBe(false);
+    expect(formatSlaSeconds(null)).toBeNull();
+    expect(formatSlaSeconds(60)).toBe("1 minute");
+    expect(formatSlaSeconds(300)).toBe("5 minutes");
+    expect(formatSlaSeconds(3600)).toBe("1 hour");
+    expect(formatSlaSeconds(86400)).toBe("1 day");
+    expect(formatSlaSeconds(604800)).toBe("7 days");
+    expect(formatSlaSeconds(90)).toBe("90 seconds");
+    expect(parseSlaSeconds(" 300 ")).toBe(300);
+    expect(parseSlaSeconds("")).toBeNull();
+    expect(parseSlaSeconds("abc")).toBeNull();
+  });
+
   it("tracks dirty state and formats per-channel test results", () => {
     const baseline = formFromFailureAlerts(EMPTY_FAILURE_ALERTS);
     expect(failureAlertsFormDirty(null, baseline)).toBe(false);
     expect(failureAlertsFormDirty(baseline, baseline)).toBe(false);
     expect(failureAlertsFormDirty(baseline, { ...baseline, alertOnFailure: true })).toBe(true);
+    expect(failureAlertsFormDirty(baseline, { ...baseline, slaSeconds: "300" })).toBe(true);
     expect(
       readFailureAlertTestResult({
         email: { ok: true, error: null, enabled: true },

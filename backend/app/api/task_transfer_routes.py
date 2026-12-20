@@ -150,6 +150,7 @@ def import_dag(
             smtp_connection_id=prepared.alert_smtp_connection_id,
             http_connection_id=prepared.alert_http_connection_id,
             config=prepared.alert_config,
+            sla_seconds=prepared.sla_seconds,
         ),
     }
     if body.dry_run:
@@ -165,6 +166,7 @@ def import_dag(
         alert_smtp_connection_id=prepared.alert_smtp_connection_id,
         alert_http_connection_id=prepared.alert_http_connection_id,
         alert_config=prepared.alert_config,
+        sla_seconds=prepared.sla_seconds,
         schedule_enabled=False,
         schedule_cron=prepared.schedule_cron,
         schedule_daily_time=prepared.schedule_daily_time,
@@ -202,6 +204,7 @@ def import_dag(
                 "alert_on_failure": prepared.alert_on_failure,
                 "email_enabled": prepared.alert_config["email_enabled"],
                 "webhook_enabled": prepared.alert_config["webhook_enabled"],
+                "sla_seconds": prepared.sla_seconds,
             },
         },
     )
@@ -267,6 +270,7 @@ def clone_dag(
         alert_smtp_connection_id=cloned_alerts.smtp_connection_id,
         alert_http_connection_id=cloned_alerts.http_connection_id,
         alert_config=cloned_alerts.config,
+        sla_seconds=cloned_alerts.sla_seconds,
         schedule_enabled=False,
         schedule_cron=source_dag.schedule_cron,
         schedule_daily_time=source_dag.schedule_daily_time,
@@ -309,6 +313,7 @@ def clone_dag(
             smtp_connection_id=cloned_alerts.smtp_connection_id,
             http_connection_id=cloned_alerts.http_connection_id,
             config=cloned_alerts.config,
+            sla_seconds=cloned_alerts.sla_seconds,
         ),
     }
     append_audit(
@@ -329,6 +334,7 @@ def clone_dag(
                 "alert_on_failure": cloned_alerts.alert_on_failure,
                 "email_enabled": cloned_alerts.config["email_enabled"],
                 "webhook_enabled": cloned_alerts.config["webhook_enabled"],
+                "sla_seconds": cloned_alerts.sla_seconds,
             },
         },
     )

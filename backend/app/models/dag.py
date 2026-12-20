@@ -42,6 +42,10 @@ class Dag(Base, TimestampMixin):
     __tablename__ = "dags"
     __table_args__ = (
         CheckConstraint("concurrency >= 1", name="ck_dags_concurrency_min"),
+        CheckConstraint(
+            "sla_seconds IS NULL OR sla_seconds >= 60",
+            name="ck_dags_sla_seconds_min",
+        ),
         # One row per non-null example key. Declared on the model so Alembic
         # and ``create_all`` create the same partial unique index that
         # ``_ensure_builtin_example_columns`` installs on legacy databases.
@@ -106,6 +110,10 @@ class Dag(Base, TimestampMixin):
         index=True,
     )
     alert_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Optional duration SLA warning threshold in seconds for formal runs.
+    # NULL disables SLA warnings. The 0006 revision enforces the lower bound
+    # (>= 60) with ``ck_dags_sla_seconds_min``; the API also caps at 7 days.
+    sla_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Formal schedule. Debug and dry-run do not use these columns.
     # A tick reads the latest published version and queues one run per fire.
     schedule_enabled: Mapped[bool] = mapped_column(

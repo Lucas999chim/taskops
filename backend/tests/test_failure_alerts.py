@@ -329,7 +329,9 @@ def test_failure_alert_settings_defaults_validation_and_audit(client):
     assert defaults.json()["email_bcc"] == []
     assert defaults.json()["smtp_connection_id"] is None
     assert defaults.json()["http_connection_id"] is None
+    assert defaults.json()["sla_seconds"] is None
     assert client.get(f"/dags/{dag_id}").json()["failure_alerts"]["alert_on_failure"] is False
+    assert client.get(f"/dags/{dag_id}").json()["failure_alerts"]["sla_seconds"] is None
 
     invalid_cases = [
         _alert_body(alert_on_failure=True),
@@ -433,6 +435,7 @@ def test_failure_alert_settings_defaults_validation_and_audit(client):
     assert audit["detail"]["webhook_enabled"] is True
     assert audit["detail"]["recipient_counts"] == {"to": 2, "cc": 1, "bcc": 1}
     assert "alert_on_failure" in audit["detail"]["changed_fields"]
+    assert audit["detail"]["sla_seconds"] is None
     assert SMTP_PASSWORD not in json.dumps(audit) and HTTP_PASSWORD not in json.dumps(audit)
 
     # Nested alert_config plus alert_* aliases are accepted too.
@@ -1141,6 +1144,7 @@ def test_export_import_clone_failure_alert_portability(client):
         "email_bcc": ["bcc@example.com"],
         "webhook_enabled": True,
         "webhook_path": "/alerts/hook?x=1",
+        "sla_seconds": None,
         "smtp_connection": {"kind": "smtp_connection", "name": "Portable Alert SMTP"},
         "http_connection": {"kind": "http_connection", "name": "Portable Alert Hook"},
     }

@@ -257,6 +257,7 @@ def test_export_defaults_to_active_and_contains_no_secrets(client):
         "email_bcc": [],
         "webhook_enabled": False,
         "webhook_path": "",
+        "sla_seconds": None,
         "smtp_connection": None,
         "http_connection": None,
     }
