@@ -7,7 +7,12 @@ import { AppShell } from "@/components/AppShell";
 import { UIProvider } from "@/components/ui/kit";
 
 const session = vi.hoisted(() => ({
-  me: null as null | { username: string; role: string; auth_source: string },
+  me: null as null | {
+    username: string;
+    role: string;
+    auth_source: string;
+    scheduler_paused?: { paused: boolean; reason?: string; paused_at?: string | null };
+  },
 }));
 
 vi.mock("next/navigation", () => ({
@@ -98,6 +103,10 @@ describe("AppShell change-password entry", () => {
 
   function envBadge() {
     return document.querySelector<HTMLElement>('[data-testid="environment-badge"]');
+  }
+
+  function maintenanceBanner() {
+    return document.querySelector<HTMLElement>('[data-testid="scheduler-paused-banner"]');
   }
 
   function mockEnv(body: unknown, status = 200) {
@@ -200,5 +209,57 @@ describe("AppShell change-password entry", () => {
 
     expect(envBadge()).toBeNull();
     expect(document.title).toBe("Dashboard · TaskOps");
+  });
+
+  it("shows the amber maintenance banner with the reason while schedules are paused", async () => {
+    mockEnv({ environment_label: "DEV", environment_tone: "neutral" });
+    session.me = {
+      username: "viewer",
+      role: "user",
+      auth_source: "local_user",
+      scheduler_paused: { paused: true, reason: "DB upgrade", paused_at: "2026-10-15T08:00:00" },
+    };
+    render();
+    await settle();
+
+    const banner = maintenanceBanner();
+    expect(banner).not.toBeNull();
+    expect(banner?.getAttribute("role")).toBe("status");
+    expect(banner?.textContent).toContain("Schedules paused for maintenance");
+    expect(banner?.textContent).toContain("DB upgrade");
+    expect(banner?.className).toContain("bg-amber-50");
+    expect(document.querySelector("header")).not.toBeNull();
+    expect(document.querySelector("main")?.textContent).toBe("content");
+  });
+
+  it("omits the reason separator when the pause has no reason", async () => {
+    mockEnv({ environment_label: "DEV", environment_tone: "neutral" });
+    session.me = {
+      username: "viewer",
+      role: "user",
+      auth_source: "local_user",
+      scheduler_paused: { paused: true, reason: "   " },
+    };
+    render();
+    await settle();
+
+    const banner = maintenanceBanner();
+    expect(banner?.textContent).toBe("Schedules paused for maintenance");
+    expect(banner?.textContent).not.toContain("·");
+  });
+
+  it("renders no maintenance strip when schedules are active", async () => {
+    mockEnv({ environment_label: "DEV", environment_tone: "neutral" });
+    session.me = {
+      username: "viewer",
+      role: "user",
+      auth_source: "local_user",
+      scheduler_paused: { paused: false, reason: "stale", paused_at: null },
+    };
+    render();
+    await settle();
+
+    expect(maintenanceBanner()).toBeNull();
+    expect(document.body.textContent).not.toContain("Schedules paused for maintenance");
   });
 });

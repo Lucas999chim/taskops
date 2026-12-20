@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  AlertTriangle,
   BookOpen,
   Cable,
   KeyRound,
@@ -294,6 +295,10 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const localPasswordAccount = canChangePassword(me);
+  const pausedStatus = me?.scheduler_paused;
+  const maintenance = pausedStatus && pausedStatus.paused === true ? pausedStatus : null;
+  const maintenanceReason =
+    typeof maintenance?.reason === "string" ? maintenance.reason.trim() : "";
 
   const items = useMemo(
     () => (me ? NAV_ITEMS.filter((item) => visible(me, item.href)) : []),
@@ -446,6 +451,23 @@ function AppShellFrame({ children }: { children: ReactNode }) {
           </button>
         </div>
       </header>
+
+      {maintenance ? (
+        <div
+          role="status"
+          data-testid="scheduler-paused-banner"
+          className="sticky z-30 flex shrink-0 items-center gap-2 border-b border-amber-300/80 bg-amber-50 px-3 py-1.5 text-xs text-amber-900 md:px-5 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
+          style={{ top: TOP_BAR_HEIGHT }}
+        >
+          <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 truncate">
+            <span className="font-semibold">Schedules paused for maintenance</span>
+            {maintenanceReason ? (
+              <span className="opacity-90"> · {maintenanceReason}</span>
+            ) : null}
+          </span>
+        </div>
+      ) : null}
 
       {menuOpen ? (
         <>

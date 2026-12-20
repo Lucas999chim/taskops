@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Literal, NewType
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -34,6 +34,7 @@ from app.models.schedule_fire import ScheduleFire
 from app.services.audit_log import SCHEDULE_UPDATED, TRIGGER_REJECTED, append_audit
 from app.services.cronexpr import CronError, CompiledCron, compile_cron, date_matches, normalize_cron
 from app.services.lifecycle import utcnow
+from app.services.system_settings import scheduler_maintenance
 from app.services.trigger import is_formally_published, trigger_locked_run
 
 logger = logging.getLogger("task_orchestrator.schedule")
@@ -388,6 +389,10 @@ def tick_schedules(now: datetime | None = None) -> dict:
     created: list[int] = []
     with immediate_transaction() as tx:
         session = tx.session
+        # Maintenance pause stops only scheduled fires. Manual triggers and
+        # runs that are already in progress stay on their own paths.
+        if scheduler_maintenance(session)["paused"]:
+            return {"created_run_ids": []}
         dags = session.scalars(select(Dag).where(Dag.schedule_enabled.is_(True))).all()
         for dag in dags:
             try:
@@ -399,6 +404,23 @@ def tick_schedules(now: datetime | None = None) -> dict:
     if created:
         logger.info("scheduled runs created: %s", created)
     return {"created_run_ids": created}
+
+
+def advance_schedule_cursors(session: Session, moment: datetime | None = None) -> int:
+    """Move every enabled schedule's cursor to ``moment`` and return the count.
+
+    Maintenance resume calls this with skip-missed enabled so windows that
+    passed during the pause cannot be backfilled as catch-up runs. Disabled
+    schedules keep their cursor untouched.
+    """
+    at = _naive_utc(moment) if moment is not None else utcnow()
+    result = session.execute(
+        update(Dag)
+        .where(Dag.schedule_enabled.is_(True))
+        .values(schedule_cursor=at)
+    )
+    session.flush()
+    return int(result.rowcount or 0)
 
 
 def is_published_dag(session: Session, dag_id: int) -> bool:

@@ -46,6 +46,7 @@ from app.services.login_limits import (
 from app.services.passwords import change_local_password
 from app.services.rbac import Actor
 from app.services.session_retention import maybe_purge_expired_sessions
+from app.services.system_settings import scheduler_maintenance_banner
 
 logger = logging.getLogger("task_orchestrator.api")
 
@@ -248,6 +249,7 @@ def me(request: Request, session: Session = Depends(get_db)) -> dict:
         "global_permissions": sorted(ALL_PERMISSIONS) if admin else [],
         "can_clear_any": can_clear_any,
         "can_read_connections": can_read_connections(session, actor),
+        "scheduler_paused": scheduler_maintenance_banner(session),
     }
 
 

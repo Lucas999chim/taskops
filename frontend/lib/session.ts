@@ -26,6 +26,12 @@ export type TaskPermission =
   | "task.delete"
   | "task.manage_access";
 
+export type SchedulerPausedStatus = {
+  paused: boolean;
+  reason?: string;
+  paused_at?: string | null;
+};
+
 export type SessionUser = {
   username: string;
   role: RoleName;
@@ -35,6 +41,7 @@ export type SessionUser = {
   global_permissions?: TaskPermission[];
   can_clear_any?: boolean;
   can_read_connections?: boolean;
+  scheduler_paused?: SchedulerPausedStatus;
 };
 
 export function canConfigure(role: RoleName) {

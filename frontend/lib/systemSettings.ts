@@ -1,4 +1,4 @@
-/** Parsing helpers for the server-wide switches in Admin → Folders. */
+/** Parsing helpers for the server-wide switches in Admin → Folders and System Health. */
 
 export function readExamplesSetting(body: unknown): boolean | null {
   if (!body || typeof body !== "object") return null;
@@ -10,4 +10,53 @@ export function examplesToggleMessage(show: boolean): string {
   return show
     ? "Built-in examples are visible again"
     : "Built-in examples are hidden from task lists";
+}
+
+export const SCHEDULER_REASON_MAX_CHARS = 240;
+
+export type SchedulerMaintenanceState = {
+  paused: boolean;
+  reason: string;
+  paused_by: string | null;
+  paused_at: string | null;
+};
+
+export const DEFAULT_SCHEDULER_MAINTENANCE: SchedulerMaintenanceState = {
+  paused: false,
+  reason: "",
+  paused_by: null,
+  paused_at: null,
+};
+
+export function readSchedulerMaintenance(body: unknown): SchedulerMaintenanceState | null {
+  if (!body || typeof body !== "object") return null;
+  const record = body as Record<string, unknown>;
+  if (typeof record.paused !== "boolean") return null;
+  return {
+    paused: record.paused,
+    reason: typeof record.reason === "string" ? record.reason.slice(0, SCHEDULER_REASON_MAX_CHARS) : "",
+    paused_by: typeof record.paused_by === "string" ? record.paused_by : null,
+    paused_at: typeof record.paused_at === "string" ? record.paused_at : null,
+  };
+}
+
+export function boundedSchedulerReason(value: string): string {
+  return value.trim().slice(0, SCHEDULER_REASON_MAX_CHARS);
+}
+
+export function schedulerMaintenanceMessage(paused: boolean): string {
+  return paused ? "Schedules paused for maintenance" : "Schedules resumed";
+}
+
+/**
+ * The API stores `paused_at` as naive UTC ISO text (`utcnow().isoformat()`).
+ * Treat a timestamp without an explicit offset as UTC so the banner time is
+ * correct in every browser timezone.
+ */
+export function formatPausedAt(value: string | null | undefined): string {
+  if (!value) return "";
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
+  const parsed = new Date(hasZone ? value : `${value}Z`);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleString("en-US", { hour12: false });
 }
