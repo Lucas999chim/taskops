@@ -18,6 +18,7 @@ from tests.rbac_helpers import create_local_user, login
 
 ALLOWED_ROUTES = {
     ("GET", "/health"): "public liveness probe",
+    ("GET", "/system/env"): "public environment display label",
     ("POST", "/auth/login"): "public password login",
     ("POST", "/auth/token"): "public service-account token exchange",
     ("POST", "/auth/logout"): "self-authenticates the bearer token",
@@ -89,7 +90,7 @@ def test_allowlist_is_tiny_and_has_no_stale_entries() -> None:
         "allowlist entries that no longer match a route: "
         f"{sorted(set(ALLOWED_ROUTES) - registered)}"
     )
-    assert len(ALLOWED_ROUTES) <= 9
+    assert len(ALLOWED_ROUTES) <= 10
 
 
 def test_no_duplicate_method_and_path_pairs() -> None:
@@ -111,6 +112,17 @@ def test_connection_list_routes_require_a_session(client) -> None:
     ):
         response = client.get(path)
         assert response.status_code == 401, (path, response.status_code, response.text)
+
+
+def test_system_env_route_is_public_and_returns_only_display_metadata(client) -> None:
+    client.headers.pop("Authorization", None)
+    response = client.get("/system/env")
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    body = response.json()
+    assert set(body) == {"environment_label", "environment_tone"}
+    assert isinstance(body["environment_label"], str) and body["environment_label"]
+    assert body["environment_tone"] in {"red", "amber", "blue", "neutral"}
 
 
 def test_activate_version_route_requires_a_session(client) -> None:

@@ -46,6 +46,13 @@ vi.mock("@/components/theme-provider", () => ({
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
 describe("AppShell change-password entry", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -54,12 +61,15 @@ describe("AppShell change-password entry", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
+    document.title = "Dashboard · TaskOps";
   });
 
   afterEach(() => {
     act(() => root.unmount());
     document.body.innerHTML = "";
+    document.title = "";
     session.me = null;
+    vi.unstubAllGlobals();
   });
 
   function render() {
@@ -74,10 +84,26 @@ describe("AppShell change-password entry", () => {
     );
   }
 
+  async function settle() {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
   function changePasswordButtons() {
     return Array.from(document.querySelectorAll("button")).filter(
       (button) => button.getAttribute("aria-label") === "Change password",
     );
+  }
+
+  function envBadge() {
+    return document.querySelector<HTMLElement>('[data-testid="environment-badge"]');
+  }
+
+  function mockEnv(body: unknown, status = 200) {
+    const fetchMock = vi.fn(async () => jsonResponse(body, status));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
   }
 
   it("shows Change password for local accounts and opens the dialog", () => {
@@ -101,5 +127,78 @@ describe("AppShell change-password entry", () => {
     render();
     expect(changePasswordButtons()).toHaveLength(0);
     expect(document.body.textContent).not.toContain("Change password");
+  });
+
+  it("shows a red PROD pill and prefixes the title once across route changes", async () => {
+    const fetchMock = mockEnv({ environment_label: "PROD", environment_tone: "red" });
+    session.me = { username: "admin", role: "admin", auth_source: "local" };
+    render();
+    await settle();
+
+    const badge = envBadge();
+    expect(badge).not.toBeNull();
+    expect(badge?.textContent).toBe("PROD");
+    expect(badge?.getAttribute("data-tone")).toBe("red");
+    expect(badge?.className).toContain("bg-rose-600");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/system/env",
+      expect.objectContaining({ cache: "no-store", credentials: "same-origin" }),
+    );
+    expect(document.title).toBe("[PROD] Dashboard · TaskOps");
+
+    // Next.js metadata updates replace the <title> text on navigation; the
+    // observer re-applies one prefix rather than stacking another.
+    document.title = "Tasks · TaskOps";
+    await settle();
+    expect(document.title).toBe("[PROD] Tasks · TaskOps");
+
+    document.title = "[PROD] Tasks · TaskOps";
+    await settle();
+    expect(document.title).toBe("[PROD] Tasks · TaskOps");
+    expect(document.title).not.toContain("[PROD] [PROD]");
+  });
+
+  it("shows an amber UAT pill and [UAT] title prefix", async () => {
+    mockEnv({ environment_label: "UAT", environment_tone: "amber" });
+    document.title = "Sign in · TaskOps";
+    render();
+    await settle();
+
+    const badge = envBadge();
+    expect(badge?.textContent).toBe("UAT");
+    expect(badge?.getAttribute("data-tone")).toBe("amber");
+    expect(badge?.className).toContain("bg-amber-400");
+    expect(document.title).toBe("[UAT] Sign in · TaskOps");
+  });
+
+  it("supports custom labels/tones and the subtle DEV neutral pill", async () => {
+    mockEnv({ environment_label: "CANARY-EU", environment_tone: "blue" });
+    render();
+    await settle();
+
+    expect(envBadge()?.textContent).toBe("CANARY-EU");
+    expect(envBadge()?.getAttribute("data-tone")).toBe("blue");
+    expect(envBadge()?.className).toContain("bg-blue-600");
+    expect(document.title).toBe("[CANARY-EU] Dashboard · TaskOps");
+  });
+
+  it("shows a subtle slate DEV pill with a neutral tone", async () => {
+    mockEnv({ environment_label: "DEV", environment_tone: "neutral" });
+    render();
+    await settle();
+
+    expect(envBadge()?.textContent).toBe("DEV");
+    expect(envBadge()?.getAttribute("data-tone")).toBe("neutral");
+    expect(envBadge()?.className).toContain("bg-slate-100");
+    expect(document.title).toBe("[DEV] Dashboard · TaskOps");
+  });
+
+  it("hides the badge and leaves the title unchanged when /system/env fails", async () => {
+    mockEnv({ detail: "unavailable" }, 503);
+    render();
+    await settle();
+
+    expect(envBadge()).toBeNull();
+    expect(document.title).toBe("Dashboard · TaskOps");
   });
 });

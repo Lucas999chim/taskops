@@ -59,6 +59,9 @@ services:
       API_HOST: 0.0.0.0
       API_PORT: "8765"
       ENVIRONMENT: ${ENVIRONMENT:-development}
+      # Optional UI environment badge overrides; empty infers from ENVIRONMENT.
+      ENV_BANNER_LABEL: ${ENV_BANNER_LABEL:-}
+      ENV_BANNER_TONE: ${ENV_BANNER_TONE:-}
       SECRET_KEY: ${SECRET_KEY:-dev-secret}
       # Optional dedicated bearer token for GET /metrics; empty disables it.
       METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:-}

@@ -2,7 +2,7 @@
 
 import { Loader2, LockKeyhole, ShieldCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
@@ -21,7 +21,7 @@ const DENIAL_MESSAGES = new Map<string, string>([
 
 const EMPTY_CREDENTIALS = "Enter a username and password";
 
-export function LoginForm() {
+export function LoginForm({ badge }: { badge?: ReactNode } = {}) {
   const router = useRouter();
   const usernameRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -93,6 +93,7 @@ export function LoginForm() {
               <div className="text-sm font-semibold leading-5 text-foreground">TaskOps</div>
               <div className="text-xs leading-4 text-fg-muted">Task control plane</div>
             </div>
+            {badge ? <span className="ml-auto shrink-0">{badge}</span> : null}
           </div>
 
           <div className="rounded-xl border border-border bg-card p-6 shadow-[0_1px_2px_rgba(9,9,11,0.04),0_12px_32px_-16px_rgba(9,9,11,0.18)] sm:p-7">

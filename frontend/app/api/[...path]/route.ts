@@ -8,6 +8,7 @@ import {
   clearedSessionCookieOptions,
   clientIp,
   forwardedBrowserHeaders,
+  isPublicBffRequest,
   isSameOrigin,
   isStateChanging,
 } from "@/lib/bff";
@@ -30,18 +31,23 @@ async function proxy(request: Request): Promise<NextResponse> {
     applyPrivateNoStore(response.headers);
     return response;
   }
+  const url = new URL(request.url);
+  // The public environment badge is the only route the login screen needs
+  // before a session exists; it never receives a session credential.
+  const publicRequest = isPublicBffRequest(request.method, url.pathname);
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  if (!token) {
+  if (!token && !publicRequest) {
     const response = NextResponse.json({ detail: "not authenticated" }, { status: 401 });
     applyPrivateNoStore(response.headers);
     return response;
   }
-  const url = new URL(request.url);
   // /api is a BFF prefix; the backend sees the path without it.
   const target = `${backendBase()}${url.pathname.slice(4)}${url.search}`;
   const headers = forwardedBrowserHeaders(request);
-  headers.set("authorization", `Bearer ${token}`);
-  headers.set("x-real-ip", clientIp(request));
+  if (!publicRequest && token) {
+    headers.set("authorization", `Bearer ${token}`);
+    headers.set("x-real-ip", clientIp(request));
+  }
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
   const upstream = await fetch(target, {
     method: request.method,

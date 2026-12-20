@@ -14,6 +14,7 @@ from app.api.auth_routes import router as auth_router
 from app.api.integration_docs import mount_integration_docs
 from app.api.metrics_routes import router as metrics_router
 from app.api.routes import router
+from app.api.system_routes import router as system_router
 from app.config import (
     get_settings,
     log_insecure_cors_warning,
@@ -94,6 +95,7 @@ def create_app() -> FastAPI:
 
     app.include_router(auth_router)
     app.include_router(metrics_router)
+    app.include_router(system_router)
     app.include_router(router)
     mount_integration_docs(app)
     return app
