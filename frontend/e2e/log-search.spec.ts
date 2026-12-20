@@ -59,8 +59,15 @@ async function waitForRun(page: Page, runId: number, want: string) {
 
 async function createFailedRun(page: Page) {
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  // Build the searched tokens from pieces (%s and ${W}) so the echoed
+  // command line in the log does not contain them as literal substrings.
   const command = [
-    "printf 'alpha-line\\nbeta-needle one\\ngamma-line\\nbeta-needle two and NEEDLE three\\ndelta-line\\n'",
+    "W=need",
+    "printf 'alpha-%s-line\\n' ok",
+    'printf "beta-${W}le one\\n"',
+    "printf 'gamma-%s-line\\n' ok",
+    'printf "beta-${W}le two and NE${W}LE three\\n"',
+    "printf 'delta-%s-line\\n' ok",
     "echo 'Traceback (most recent call last):' >&2",
     "echo 'child failed with exit code 3' >&2",
     "exit 1",
@@ -119,7 +126,7 @@ async function exerciseLogSearch(scope: Locator) {
   await expect(errorRows).toHaveCount(3);
   await expect(errorRows.first()).toContainText("Traceback (most recent call last):");
   await expect(errorRows.first()).toHaveAttribute("data-log-error-active", "true");
-  await expect(scope).not.toContainText("alpha-line");
+  await expect(scope.locator(".attempt-log").last()).not.toContainText("alpha-ok-line");
 
   await scope.getByRole("button", { name: "Next error", exact: true }).click();
   await expect(scope.locator('[data-log-error-active="true"]')).toContainText(
@@ -135,7 +142,7 @@ async function exerciseLogSearch(scope: Locator) {
     "aria-pressed",
     "false",
   );
-  await expect(scope.getByText("alpha-line").first()).toBeVisible();
+  await expect(scope.locator(".attempt-log").last()).toContainText("alpha-ok-line");
 }
 
 test("run detail log console searches keywords and jumps to errors", async ({ page }) => {
