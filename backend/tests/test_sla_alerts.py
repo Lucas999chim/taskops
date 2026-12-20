@@ -595,6 +595,135 @@ def test_sla_sweep_filters_non_formal_queued_and_unbreached_runs(
         capture.close()
 
 
+def test_sla_sweep_not_starved_by_older_unbreached_runs(
+    client, allow_loopback, monkeypatch
+):
+    capture = CaptureServer()
+    try:
+        monkeypatch.setenv("PUBLIC_BASE_URL", "")
+        get_settings.cache_clear()
+        http = _http_connection(
+            client, "SLA Starvation Hook", capture.base_url, with_auth=True
+        )
+
+        waiting_dag = _task(client, "SLA Starvation Waiting")
+        _publish(client, waiting_dag, _wait_definition())
+        waiting_version = _version_id(client, waiting_dag)
+        assert _put_alerts(
+            client,
+            waiting_dag,
+            alert_on_failure=False,
+            webhook_enabled=True,
+            http_connection_id=http["id"],
+            webhook_path="/waiting",
+            sla_seconds=604800,
+        ).status_code == 200
+        # More than one full candidate batch of older runs, none breached yet.
+        fillers = [
+            _insert_run(waiting_dag, waiting_version, started_ago=7200)
+            for _ in range(60)
+        ]
+
+        victim_dag = _task(client, "SLA Starvation Victim")
+        _publish(client, victim_dag, _simple_definition())
+        victim_version = _version_id(client, victim_dag)
+        assert _put_alerts(
+            client,
+            victim_dag,
+            alert_on_failure=False,
+            webhook_enabled=True,
+            http_connection_id=http["id"],
+            webhook_path="/victim",
+            sla_seconds=60,
+        ).status_code == 200
+        victim = _insert_run(victim_dag, victim_version, started_ago=180)
+        almost = _insert_run(victim_dag, victim_version, started_ago=59)
+        assert victim > max(fillers)
+
+        assert sweep_sla_alerts() == [victim]
+        assert len(capture.requests) == 1
+        assert capture.requests[0]["path"].endswith("/victim")
+        payload = json.loads(capture.requests[0]["body"])
+        assert payload["event"] == "run_sla_exceeded"
+        assert payload["run_id"] == victim
+        assert payload["sla_seconds"] == 60
+        assert [row["resource_id"] for row in _audits(client, "sla_alert_sent")] == [
+            str(victim)
+        ]
+        assert _audits(client, "sla_alert_failed") == []
+        assert all(_run_row(filler).sla_alerted_at is None for filler in fillers)
+        assert _run_row(almost).sla_alerted_at is None
+
+        # Repeated polls keep the fillers and the just-under-threshold run silent.
+        assert sweep_sla_alerts() == []
+        assert len(capture.requests) == 1
+    finally:
+        capture.close()
+
+
+def test_sla_sweep_dispatch_limit_skips_unbreached_and_progresses(
+    client, allow_loopback, monkeypatch
+):
+    capture = CaptureServer()
+    try:
+        monkeypatch.setenv("PUBLIC_BASE_URL", "")
+        get_settings.cache_clear()
+        http = _http_connection(
+            client, "SLA Batch Hook", capture.base_url, with_auth=True
+        )
+
+        waiting_dag = _task(client, "SLA Batch Waiting")
+        _publish(client, waiting_dag, _wait_definition())
+        waiting_version = _version_id(client, waiting_dag)
+        assert _put_alerts(
+            client,
+            waiting_dag,
+            alert_on_failure=False,
+            webhook_enabled=True,
+            http_connection_id=http["id"],
+            webhook_path="/waiting",
+            sla_seconds=604800,
+        ).status_code == 200
+        fillers = [
+            _insert_run(waiting_dag, waiting_version, started_ago=7200)
+            for _ in range(60)
+        ]
+
+        breached_dag = _task(client, "SLA Batch Breached")
+        _publish(client, breached_dag, _simple_definition())
+        breached_version = _version_id(client, breached_dag)
+        assert _put_alerts(
+            client,
+            breached_dag,
+            alert_on_failure=False,
+            webhook_enabled=True,
+            http_connection_id=http["id"],
+            webhook_path="/breached",
+            sla_seconds=60,
+        ).status_code == 200
+        breached = [
+            _insert_run(
+                breached_dag, breached_version, started_ago=200 - offset * 5
+            )
+            for offset in range(12)
+        ]
+
+        # One poll dispatches at most SLA_SWEEP_DISPATCH_LIMIT breached runs,
+        # oldest first, and never spends the budget on unbreached fillers.
+        assert sweep_sla_alerts() == breached[:10]
+        assert sweep_sla_alerts() == breached[10:]
+        assert sweep_sla_alerts() == []
+        delivered = [json.loads(request["body"])["run_id"] for request in capture.requests]
+        assert delivered == breached
+        assert all(request["path"].endswith("/breached") for request in capture.requests)
+        assert all(_run_row(filler).sla_alerted_at is None for filler in fillers)
+        sent_ids = {row["resource_id"] for row in _audits(client, "sla_alert_sent")}
+        assert sent_ids == {str(run_id) for run_id in breached}
+        assert _audits(client, "sla_alert_failed") == []
+    finally:
+        capture.close()
+
+
 def test_sla_delivery_failure_writes_failed_audit_and_keeps_worker_alive(
     client, allow_loopback, monkeypatch
 ):

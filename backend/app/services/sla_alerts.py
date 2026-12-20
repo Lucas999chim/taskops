@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import func, literal, select, update
 
 from app.database import get_session_factory
 from app.models.attempt import Attempt, AttemptStatus
@@ -22,7 +22,6 @@ from app.models.dag import Dag
 from app.models.run import Run, RunStatus
 from app.services.audit_log import SLA_ALERT_FAILED, SLA_ALERT_SENT
 from app.services.failure_alerts import (
-    SLA_MIN_SECONDS,
     _iso_utc,
     _trigger_type,
     _write_alert_audit,
@@ -75,10 +74,12 @@ def _active_nodes(session, run_id: int) -> list[str]:
 
 
 def _candidates(session, now: datetime) -> list[int]:
-    """Bounded read of breached active formal runs whose task has an SLA."""
-    # Thresholds are validated to >= 60 seconds, so a younger run cannot have
-    # breached yet; this coarse SQL bound keeps the candidate set small.
-    earliest = now - timedelta(seconds=SLA_MIN_SECONDS)
+    """Bounded read of breached active formal runs whose task has an SLA.
+
+    The per-task threshold is evaluated in SQL before the batch limit, so older
+    active runs that have not breached yet can never crowd out breached runs.
+    """
+    elapsed_seconds = func.extract("epoch", literal(now) - Run.started_at)
     rows = session.execute(
         select(Run.id, Run.started_at, Dag.sla_seconds)
         .join(Dag, Dag.id == Run.dag_id)
@@ -89,7 +90,7 @@ def _candidates(session, now: datetime) -> list[int]:
             Run.started_at.is_not(None),
             Run.sla_alerted_at.is_(None),
             Dag.sla_seconds.is_not(None),
-            Run.started_at <= earliest,
+            elapsed_seconds >= Dag.sla_seconds,
         )
         .order_by(Run.started_at.asc(), Run.id.asc())
         .limit(SLA_SWEEP_BATCH_LIMIT)
@@ -98,6 +99,7 @@ def _candidates(session, now: datetime) -> list[int]:
     for run_id, started_at, sla_seconds in rows:
         if started_at is None or sla_seconds is None:
             continue
+        # Exact Python guard for timestamp precision at the threshold boundary.
         elapsed = now - _naive_utc(started_at)
         if elapsed < timedelta(seconds=int(sla_seconds)):
             continue
