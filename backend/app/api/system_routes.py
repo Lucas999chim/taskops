@@ -20,8 +20,8 @@ EnvBannerTone = Literal["red", "amber", "blue", "neutral"]
 
 
 class SystemEnvResponse(BaseModel):
-    label: str
-    tone: EnvBannerTone
+    environment_label: str
+    environment_tone: EnvBannerTone
 
 
 @router.get(

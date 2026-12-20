@@ -31,21 +31,21 @@ def env_override(monkeypatch):
 @pytest.mark.parametrize(
     ("environment", "expected"),
     [
-        ("production", {"label": "PROD", "tone": "red"}),
-        ("PROD", {"label": "PROD", "tone": "red"}),
-        (" prod ", {"label": "PROD", "tone": "red"}),
-        ("uat", {"label": "UAT", "tone": "amber"}),
-        ("UAT", {"label": "UAT", "tone": "amber"}),
-        ("staging", {"label": "STAGING", "tone": "amber"}),
-        ("stage", {"label": "UAT", "tone": "amber"}),
-        ("preprod", {"label": "UAT", "tone": "amber"}),
-        ("development", {"label": "DEV", "tone": "neutral"}),
-        ("dev", {"label": "DEV", "tone": "neutral"}),
-        ("local", {"label": "DEV", "tone": "neutral"}),
-        ("test", {"label": "DEV", "tone": "neutral"}),
-        ("ci", {"label": "DEV", "tone": "neutral"}),
-        ("qa", {"label": "QA", "tone": "neutral"}),
-        ("", {"label": "DEV", "tone": "neutral"}),
+        ("production", {"environment_label": "PROD", "environment_tone": "red"}),
+        ("PROD", {"environment_label": "PROD", "environment_tone": "red"}),
+        (" prod ", {"environment_label": "PROD", "environment_tone": "red"}),
+        ("uat", {"environment_label": "UAT", "environment_tone": "amber"}),
+        ("UAT", {"environment_label": "UAT", "environment_tone": "amber"}),
+        ("staging", {"environment_label": "STAGING", "environment_tone": "amber"}),
+        ("stage", {"environment_label": "UAT", "environment_tone": "amber"}),
+        ("preprod", {"environment_label": "UAT", "environment_tone": "amber"}),
+        ("development", {"environment_label": "DEV", "environment_tone": "neutral"}),
+        ("dev", {"environment_label": "DEV", "environment_tone": "neutral"}),
+        ("local", {"environment_label": "DEV", "environment_tone": "neutral"}),
+        ("test", {"environment_label": "DEV", "environment_tone": "neutral"}),
+        ("ci", {"environment_label": "DEV", "environment_tone": "neutral"}),
+        ("qa", {"environment_label": "QA", "environment_tone": "neutral"}),
+        ("", {"environment_label": "DEV", "environment_tone": "neutral"}),
     ],
 )
 def test_badge_is_inferred_from_environment(environment: str, expected: dict[str, str]) -> None:
@@ -54,41 +54,41 @@ def test_badge_is_inferred_from_environment(environment: str, expected: dict[str
 
 def test_label_and_tone_overrides_win_over_inferred_defaults() -> None:
     assert resolve_env_banner("production", "STAGING-EU", "blue") == {
-        "label": "STAGING-EU",
-        "tone": "blue",
+        "environment_label": "STAGING-EU",
+        "environment_tone": "blue",
     }
     # A label-only override keeps the inferred tone; a tone-only override
     # keeps the inferred label. Case and surrounding spaces are ignored.
     assert resolve_env_banner("production", "  UAT  ") == {
-        "label": "UAT",
-        "tone": "red",
+        "environment_label": "UAT",
+        "environment_tone": "red",
     }
     assert resolve_env_banner("development", "", " AMBER ") == {
-        "label": "DEV",
-        "tone": "amber",
+        "environment_label": "DEV",
+        "environment_tone": "amber",
     }
     assert resolve_env_banner("development", "   ", "") == {
-        "label": "DEV",
-        "tone": "neutral",
+        "environment_label": "DEV",
+        "environment_tone": "neutral",
     }
 
 
 def test_invalid_tone_falls_back_and_label_text_is_sanitized_and_bounded() -> None:
     assert resolve_env_banner("production", "Canary", "purple") == {
-        "label": "Canary",
-        "tone": "red",
+        "environment_label": "Canary",
+        "environment_tone": "red",
     }
     assert resolve_env_banner("development", "Canary", "purple") == {
-        "label": "Canary",
-        "tone": "neutral",
+        "environment_label": "Canary",
+        "environment_tone": "neutral",
     }
     assert resolve_env_banner("uat", "  UAT\n\tEU  ", "amber") == {
-        "label": "UAT EU",
-        "tone": "amber",
+        "environment_label": "UAT EU",
+        "environment_tone": "amber",
     }
     bounded = resolve_env_banner("production", "X" * 80, "red")
-    assert bounded["label"] == "X" * ENV_BANNER_LABEL_MAX_LENGTH
-    assert len(bounded["label"]) <= ENV_BANNER_LABEL_MAX_LENGTH
+    assert bounded["environment_label"] == "X" * ENV_BANNER_LABEL_MAX_LENGTH
+    assert len(bounded["environment_label"]) <= ENV_BANNER_LABEL_MAX_LENGTH
 
 
 def test_settings_default_to_inferred_badge_and_read_env_overrides(monkeypatch) -> None:
@@ -97,7 +97,7 @@ def test_settings_default_to_inferred_badge_and_read_env_overrides(monkeypatch) 
     defaults = Settings(_env_file=None)
     assert defaults.env_banner_label == ""
     assert defaults.env_banner_tone == ""
-    assert defaults.env_banner() == {"label": "DEV", "tone": "neutral"}
+    assert defaults.env_banner() == {"environment_label": "DEV", "environment_tone": "neutral"}
 
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("ENV_BANNER_LABEL", "PROD-EU")
@@ -105,15 +105,15 @@ def test_settings_default_to_inferred_badge_and_read_env_overrides(monkeypatch) 
     settings = Settings(_env_file=None)
     assert settings.env_banner_label == "PROD-EU"
     assert settings.env_banner_tone == "blue"
-    assert settings.env_banner() == {"label": "PROD-EU", "tone": "blue"}
+    assert settings.env_banner() == {"environment_label": "PROD-EU", "environment_tone": "blue"}
 
 
 @pytest.mark.parametrize(
     ("environment", "expected"),
     [
-        ("production", {"label": "PROD", "tone": "red"}),
-        ("uat", {"label": "UAT", "tone": "amber"}),
-        ("development", {"label": "DEV", "tone": "neutral"}),
+        ("production", {"environment_label": "PROD", "environment_tone": "red"}),
+        ("uat", {"environment_label": "UAT", "environment_tone": "amber"}),
+        ("development", {"environment_label": "DEV", "environment_tone": "neutral"}),
     ],
 )
 def test_endpoint_returns_inferred_badge_without_authentication(
@@ -152,9 +152,9 @@ def test_endpoint_honours_custom_badge_and_exposes_only_safe_metadata(
     response = client.get("/system/env")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body == {"label": "PROD EU", "tone": "blue"}
-    assert set(body) == {"label", "tone"}
-    assert body["tone"] in ENV_BANNER_TONES
+    assert body == {"environment_label": "PROD EU", "environment_tone": "blue"}
+    assert set(body) == {"environment_label", "environment_tone"}
+    assert body["environment_tone"] in ENV_BANNER_TONES
     serialized = response.text
     for sensitive in (
         "super-secret-signing-key-material-9f3a",
@@ -180,4 +180,4 @@ def test_endpoint_falls_back_to_inferred_tone_for_unknown_override(
     client.headers.pop("Authorization", None)
     response = client.get("/system/env")
     assert response.status_code == 200, response.text
-    assert response.json() == {"label": "UAT", "tone": "amber"}
+    assert response.json() == {"environment_label": "UAT", "environment_tone": "amber"}

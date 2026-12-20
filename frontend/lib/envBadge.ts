@@ -6,8 +6,8 @@ export const ENV_BADGE_TONES = ["red", "amber", "blue", "neutral"] as const;
 export type EnvTone = (typeof ENV_BADGE_TONES)[number];
 
 export type EnvBadgeInfo = {
-  label: string;
-  tone: EnvTone;
+  environment_label: string;
+  environment_tone: EnvTone;
 };
 
 const MAX_ENV_LABEL_LENGTH = 24;
@@ -40,14 +40,22 @@ export function cleanEnvLabel(value: string): string {
     .trim();
 }
 
-/** Read the narrow `{ label, tone }` contract from GET /api/system/env. */
+/**
+ * Read the narrow `{ environment_label, environment_tone }` contract from
+ * GET /api/system/env.
+ */
 export function readEnvBadge(body: unknown): EnvBadgeInfo | null {
   if (!body || typeof body !== "object") return null;
   const record = body as Record<string, unknown>;
-  if (typeof record.label !== "string" || typeof record.tone !== "string") return null;
-  const label = cleanEnvLabel(record.label);
-  if (!label || !isEnvTone(record.tone)) return null;
-  return { label, tone: record.tone };
+  if (
+    typeof record.environment_label !== "string" ||
+    typeof record.environment_tone !== "string"
+  ) {
+    return null;
+  }
+  const label = cleanEnvLabel(record.environment_label);
+  if (!label || !isEnvTone(record.environment_tone)) return null;
+  return { environment_label: label, environment_tone: record.environment_tone };
 }
 
 export function envTitlePrefix(label: string): string {

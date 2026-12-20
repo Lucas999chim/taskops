@@ -130,7 +130,7 @@ describe("AppShell change-password entry", () => {
   });
 
   it("shows a red PROD pill and prefixes the title once across route changes", async () => {
-    const fetchMock = mockEnv({ label: "PROD", tone: "red" });
+    const fetchMock = mockEnv({ environment_label: "PROD", environment_tone: "red" });
     session.me = { username: "admin", role: "admin", auth_source: "local" };
     render();
     await settle();
@@ -159,7 +159,7 @@ describe("AppShell change-password entry", () => {
   });
 
   it("shows an amber UAT pill and [UAT] title prefix", async () => {
-    mockEnv({ label: "UAT", tone: "amber" });
+    mockEnv({ environment_label: "UAT", environment_tone: "amber" });
     document.title = "Sign in · TaskOps";
     render();
     await settle();
@@ -172,7 +172,7 @@ describe("AppShell change-password entry", () => {
   });
 
   it("supports custom labels/tones and the subtle DEV neutral pill", async () => {
-    mockEnv({ label: "CANARY-EU", tone: "blue" });
+    mockEnv({ environment_label: "CANARY-EU", environment_tone: "blue" });
     render();
     await settle();
 
@@ -183,7 +183,7 @@ describe("AppShell change-password entry", () => {
   });
 
   it("shows a subtle slate DEV pill with a neutral tone", async () => {
-    mockEnv({ label: "DEV", tone: "neutral" });
+    mockEnv({ environment_label: "DEV", environment_tone: "neutral" });
     render();
     await settle();
 

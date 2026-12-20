@@ -12,22 +12,31 @@ import {
 } from "@/lib/envBadge";
 
 describe("environment badge response parsing", () => {
-  it("accepts only the narrow label and tone contract", () => {
-    for (const tone of ENV_BADGE_TONES) {
-      expect(readEnvBadge({ label: "UAT", tone })).toEqual({ label: "UAT", tone });
+  it("accepts only the narrow environment_label and environment_tone contract", () => {
+    for (const environment_tone of ENV_BADGE_TONES) {
+      expect(readEnvBadge({ environment_label: "UAT", environment_tone })).toEqual({
+        environment_label: "UAT",
+        environment_tone,
+      });
     }
     expect(
-      readEnvBadge({ label: " PROD\nEU ", tone: "red", secret: "hidden", version: "1.2.3" }),
-    ).toEqual({ label: "PROD EU", tone: "red" });
+      readEnvBadge({
+        environment_label: " PROD\nEU ",
+        environment_tone: "red",
+        secret: "hidden",
+        version: "1.2.3",
+      }),
+    ).toEqual({ environment_label: "PROD EU", environment_tone: "red" });
   });
 
-  it("rejects malformed payloads and unknown tones", () => {
+  it("rejects malformed payloads, legacy label/tone fields, and unknown tones", () => {
     expect(readEnvBadge(null)).toBeNull();
     expect(readEnvBadge("PROD")).toBeNull();
-    expect(readEnvBadge({ label: "PROD" })).toBeNull();
-    expect(readEnvBadge({ label: "PROD", tone: "purple" })).toBeNull();
-    expect(readEnvBadge({ label: "   ", tone: "red" })).toBeNull();
-    expect(readEnvBadge({ label: 123, tone: "red" })).toBeNull();
+    expect(readEnvBadge({ label: "PROD", tone: "red" })).toBeNull();
+    expect(readEnvBadge({ environment_label: "PROD" })).toBeNull();
+    expect(readEnvBadge({ environment_label: "PROD", environment_tone: "purple" })).toBeNull();
+    expect(readEnvBadge({ environment_label: "   ", environment_tone: "red" })).toBeNull();
+    expect(readEnvBadge({ environment_label: 123, environment_tone: "red" })).toBeNull();
   });
 
   it("collapses control characters, whitespace, and bounds labels", () => {

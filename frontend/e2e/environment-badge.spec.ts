@@ -20,18 +20,21 @@ test("environment badge and title prefix appear on login and in the header witho
   // the payload must stay limited to display metadata.
   const envResponse = await request.get("/api/system/env");
   expect(envResponse.status()).toBe(200);
-  const env = (await envResponse.json()) as { label: string; tone: string };
-  expect(Object.keys(env).sort()).toEqual(["label", "tone"]);
-  expect(env.label.length).toBeGreaterThan(0);
-  expect(TONES).toContain(env.tone);
-  const prefix = `[${env.label}] `;
+  const env = (await envResponse.json()) as {
+    environment_label: string;
+    environment_tone: string;
+  };
+  expect(Object.keys(env).sort()).toEqual(["environment_label", "environment_tone"]);
+  expect(env.environment_label.length).toBeGreaterThan(0);
+  expect(TONES).toContain(env.environment_tone);
+  const prefix = `[${env.environment_label}] `;
   const badge = page.getByTestId("environment-badge");
 
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto("/login");
   await expect(badge).toBeVisible();
-  await expect(badge).toHaveText(env.label);
-  await expect(badge).toHaveAttribute("data-tone", env.tone);
+  await expect(badge).toHaveText(env.environment_label);
+  await expect(badge).toHaveAttribute("data-tone", env.environment_tone);
   await expect.poll(() => page.title()).toBe(`${prefix}Sign in · TaskOps`);
   const loginBadgeBox = await badge.boundingBox();
   expect(loginBadgeBox).not.toBeNull();
@@ -46,8 +49,8 @@ test("environment badge and title prefix appear on login and in the header witho
   const header = page.locator("header");
   const headerBadge = header.getByTestId("environment-badge");
   await expect(headerBadge).toBeVisible();
-  await expect(headerBadge).toHaveText(env.label);
-  await expect(headerBadge).toHaveAttribute("data-tone", env.tone);
+  await expect(headerBadge).toHaveText(env.environment_label);
+  await expect(headerBadge).toHaveAttribute("data-tone", env.environment_tone);
   await expect.poll(() => page.title()).toBe(`${prefix}Dashboard · TaskOps`);
 
   // Client-side navigation rewrites the metadata title; the prefix must

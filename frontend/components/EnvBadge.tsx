@@ -14,23 +14,23 @@ import { cn } from "@/lib/utils";
  */
 export function EnvBadge({ className }: { className?: string }) {
   const env = useSystemEnv();
-  useEnvDocumentTitle(env?.label ?? "");
+  useEnvDocumentTitle(env?.environment_label ?? "");
 
   if (!env) return null;
 
   return (
     <span
       data-testid="environment-badge"
-      data-tone={env.tone}
-      title={`Environment: ${env.label}`}
-      aria-label={`Environment: ${env.label}`}
+      data-tone={env.environment_tone}
+      title={`Environment: ${env.environment_label}`}
+      aria-label={`Environment: ${env.environment_label}`}
       className={cn(
         "inline-flex h-5 shrink-0 select-none items-center justify-center whitespace-nowrap rounded-full border px-1.5 text-[10px] font-bold leading-none tracking-wider shadow-sm",
-        ENV_BADGE_TONE_CLASSES[env.tone],
+        ENV_BADGE_TONE_CLASSES[env.environment_tone],
         className,
       )}
     >
-      {env.label}
+      {env.environment_label}
     </span>
   );
 }

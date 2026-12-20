@@ -75,7 +75,7 @@ def resolve_env_banner(
     tone = str(tone_override or "").strip().lower()
     if tone not in ENV_BANNER_TONES:
         tone = default_tone
-    return {"label": label, "tone": tone}
+    return {"environment_label": label, "environment_tone": tone}
 
 
 class Settings(BaseSettings):

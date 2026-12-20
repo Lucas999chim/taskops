@@ -120,9 +120,9 @@ def test_system_env_route_is_public_and_returns_only_display_metadata(client) ->
     assert response.status_code == 200, response.text
     assert response.headers["cache-control"] == "no-store"
     body = response.json()
-    assert set(body) == {"label", "tone"}
-    assert isinstance(body["label"], str) and body["label"]
-    assert body["tone"] in {"red", "amber", "blue", "neutral"}
+    assert set(body) == {"environment_label", "environment_tone"}
+    assert isinstance(body["environment_label"], str) and body["environment_label"]
+    assert body["environment_tone"] in {"red", "amber", "blue", "neutral"}
 
 
 def test_activate_version_route_requires_a_session(client) -> None:
