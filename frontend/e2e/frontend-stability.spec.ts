@@ -384,7 +384,9 @@ test("leaving embedded Design for another task or a folder immediately releases 
 
   await page.getByRole("link", { name: second.name, exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${second.id}\\?tab=design$`));
-  await expect(page.getByRole("heading", { name: second.name, exact: true })).toBeVisible({
+  // Embedded Design keeps an sr-only copy of the title (accessible page
+  // heading), so both headers carry the task name once the canvas loads.
+  await expect(page.getByRole("heading", { name: second.name, exact: true }).first()).toBeVisible({
     timeout: 25_000,
   });
   await expect(page.locator('[data-lease-phase="editing"]:visible')).toBeVisible({ timeout: 25_000 });
