@@ -715,6 +715,13 @@ class SchedulerMaintenanceWrite(BaseModel):
     reason: str = Field(default="", max_length=240)
     skip_missed_on_resume: bool = True
 
+    @field_validator("reason", mode="before")
+    @classmethod
+    def trim_reason(cls, value: object) -> object:
+        # Trim before enforcing max_length so surrounding whitespace does not
+        # reject an otherwise valid 240-character reason.
+        return value.strip() if isinstance(value, str) else value
+
 
 class ApiDocsOperationWrite(BaseModel):
     """One operation selected for the public API reference."""

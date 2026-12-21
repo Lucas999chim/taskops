@@ -91,7 +91,7 @@ def export_dag(
         )
     except TaskTransferError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
-    document = build_export_document(session, dag, definition)
+    document = build_export_document(session, dag, definition, actor=actor)
     response.headers["Content-Disposition"] = (
         f'attachment; filename="{task_slug(dag.name)}.taskops.json"'
     )

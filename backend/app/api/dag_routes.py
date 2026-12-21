@@ -650,11 +650,13 @@ def get_dag_draft(dag_id: int, request: Request, session: Session = Depends(get_
     actor = current_actor(request)
     if is_service_account(actor):
         raise HTTPException(status_code=403, detail="forbidden")
-    dag, _permissions = require_task_perm(session, actor, dag_id, "task.view")
-    return {
-        "definition": sanitize_definition_html(dag.draft_definition),
-        "workdir_root": str(get_settings().operator_workdir_path()),
-    }
+    dag, permissions = require_task_perm(session, actor, dag_id, "task.view")
+    payload = {"definition": sanitize_definition_html(dag.draft_definition)}
+    if "task.edit" in permissions:
+        # Viewers may diff the draft, but the server workdir path is only
+        # useful to editors and must not leak to read-only callers.
+        payload["workdir_root"] = str(get_settings().operator_workdir_path())
+    return payload
 
 
 @router.post("/dags/{dag_id}/design-lock")

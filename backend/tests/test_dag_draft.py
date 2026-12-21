@@ -7,6 +7,7 @@ import pytest
 from app.config import get_settings
 from app.services.ldap_auth import set_directory
 from app.worker import poll_once
+from tests.rbac_helpers import create_local_user, grant_task_acl, login
 
 pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
 
@@ -190,6 +191,28 @@ def test_missing_dag_has_no_draft(client):
     assert client.get("/dags/999/draft").status_code == 404
     missing = client.put("/dags/999/draft", json={"definition": DRAFT})
     assert missing.status_code == 404
+
+
+def test_viewer_draft_omits_workdir_root_but_editor_keeps_it(client):
+    dag_id = _dag(client, "draft-viewer-root")
+    published = client.post(f"/dags/{dag_id}/versions", json={"definition": PUBLISHED})
+    assert published.status_code == 201, published.text
+
+    create_local_user(client, "draft-viewer")
+    grant_task_acl(client, dag_id, "draft-viewer", "Viewer")
+    viewer = login(client, "draft-viewer")
+    viewed = client.get(f"/dags/{dag_id}/draft", headers=viewer)
+    assert viewed.status_code == 200, viewed.text
+    assert viewed.json() == {"definition": PUBLISHED}
+    assert "workdir_root" not in viewed.text
+    assert _root() not in viewed.text
+
+    create_local_user(client, "draft-editor")
+    grant_task_acl(client, dag_id, "draft-editor", "Editor")
+    editor = login(client, "draft-editor")
+    edited = client.get(f"/dags/{dag_id}/draft", headers=editor)
+    assert edited.status_code == 200, edited.text
+    assert edited.json() == {"definition": PUBLISHED, "workdir_root": _root()}
 
 
 def test_draft_names_the_real_workdir_root(client, tmp_path, monkeypatch):

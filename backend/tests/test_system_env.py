@@ -181,3 +181,11 @@ def test_endpoint_falls_back_to_inferred_tone_for_unknown_override(
     response = client.get("/system/env")
     assert response.status_code == 200, response.text
     assert response.json() == {"environment_label": "UAT", "environment_tone": "amber"}
+
+
+def test_endpoint_supports_public_head_probe(client) -> None:
+    client.headers.pop("Authorization", None)
+    response = client.head("/system/env")
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    assert response.content == b""

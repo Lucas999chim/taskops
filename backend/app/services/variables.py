@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.models.access import Team
 from app.models.variable import Variable
-from app.services.secrets import decrypt_secret, encrypt_secret
+from app.services.secrets import CredentialError, decrypt_secret, encrypt_secret
 
 # Matches ``xcom._NAME`` so the same keys work in ``{{ var.<key> }}`` and
 # ``taskops.variable("<key>")``.
@@ -49,6 +49,21 @@ def revealed_value(ciphertext: str, *, is_secret: bool) -> str:
     return decrypt_secret(ciphertext) if is_secret else ciphertext
 
 
+def _secret_has_value(ciphertext: str) -> bool:
+    """True only when a stored secret decrypts to a non-empty plaintext.
+
+    Legacy rows may hold the encryption of an empty string; they must not
+    advertise ``has_value: true``. Undecryptable ciphertext stays opaque and is
+    reported as having a value rather than claiming it is empty.
+    """
+    if not ciphertext:
+        return False
+    try:
+        return revealed_value(ciphertext, is_secret=True) != ""
+    except CredentialError:
+        return True
+
+
 def variable_payload(row: Variable) -> dict:
     """JSON-ready row. A secret value is never included in the response."""
     secret = bool(row.is_secret)
@@ -57,7 +72,7 @@ def variable_payload(row: Variable) -> dict:
         "key": row.key,
         "value": None if secret else row.value,
         "is_secret": secret,
-        "has_value": bool(row.value) if not secret else True,
+        "has_value": _secret_has_value(row.value) if secret else bool(row.value),
         "value_masked": SECRET_MASK if secret else None,
         "description": row.description or "",
         "team_id": row.team_id,

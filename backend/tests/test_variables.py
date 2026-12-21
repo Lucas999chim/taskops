@@ -17,7 +17,7 @@ from app.models.variable import Variable
 from app.services.node_runner import _mask_outcome
 from app.services.operators.types import OperatorOutcome
 from app.services.reschedule import wake_hidden
-from app.services.secrets import decrypt_secret
+from app.services.secrets import decrypt_secret, encrypt_secret
 from app.services.xcom import BoundInput, ExpandSite, TemplateScope, render_templates
 from app.worker import poll_once
 from tests.rbac_helpers import (
@@ -465,6 +465,100 @@ def test_global_admin_team_admin_and_editor_variable_permissions(client):
     assert forbidden.status_code == 403, forbidden.text
     assert "TEAM_SETTING" not in forbidden.text
     assert _create_variable(client, "VIEWER_KEY", "x", headers=viewer).status_code == 403
+
+
+def test_variable_team_scope_probing_returns_403_before_team_existence(client):
+    team_a = create_team(client, "Probe Team A")
+    team_b = create_team(client, "Probe Team B")
+    created_row = _create_variable(client, "PROBE_KEY", "owned", team_id=team_a)
+    assert created_row.status_code == 201, created_row.text
+    row_id = created_row.json()["id"]
+
+    create_local_user(client, "team-admin-probe")
+    add_team_member(client, team_a, "team-admin-probe", is_team_admin=True)
+    team_admin = login(client, "team-admin-probe")
+    # An existing foreign Team and a nonexistent Team both return 403.
+    for team_id in (team_b, 99999):
+        created = _create_variable(
+            client, "PROBE_NEW", "x", team_id=team_id, headers=team_admin
+        )
+        assert created.status_code == 403, (team_id, created.text)
+        moved = client.patch(
+            f"/variables/{row_id}", json={"team_id": team_id}, headers=team_admin
+        )
+        assert moved.status_code == 403, (team_id, moved.text)
+
+    # A non-member viewer also sees 403 for both existing and missing Teams.
+    create_local_user(client, "variable-probe-viewer")
+    viewer = login(client, "variable-probe-viewer")
+    for team_id in (team_a, 99999):
+        created = _create_variable(
+            client, "VIEWER_PROBE", "x", team_id=team_id, headers=viewer
+        )
+        assert created.status_code == 403, (team_id, created.text)
+        patched = client.patch(
+            f"/variables/{row_id}", json={"team_id": team_id}, headers=viewer
+        )
+        assert patched.status_code == 403, (team_id, patched.text)
+
+    # Only fully authorized admins learn that a missing Team is invalid.
+    missing = _create_variable(client, "ADMIN_PROBE", "x", team_id=99999)
+    assert missing.status_code == 422, missing.text
+    row = _variable(client, {}, "PROBE_KEY")
+    assert row["team_id"] == team_a
+
+
+def test_secret_variables_reject_empty_values_and_never_report_has_value(client):
+    team_id = create_team(client, "Empty Secret Team")
+    for team in (None, team_id):
+        rejected = _create_variable(
+            client, "EMPTY_SECRET", "", is_secret=True, team_id=team
+        )
+        assert rejected.status_code == 422, rejected.text
+        assert "non-empty" in rejected.json()["detail"]
+
+    created = _create_variable(
+        client, "SECRET_TO_CLEAR", "initial", is_secret=True, team_id=team_id
+    )
+    assert created.status_code == 201, created.text
+    secret_id = created.json()["id"]
+    cleared = client.patch(f"/variables/{secret_id}", json={"value": ""})
+    assert cleared.status_code == 422, cleared.text
+    assert _variable(client, {}, "SECRET_TO_CLEAR")["has_value"] is True
+
+    # An empty plaintext variable stays valid, but cannot be promoted to a secret.
+    plain = _create_variable(client, "EMPTY_PLAIN", "", is_secret=False)
+    assert plain.status_code == 201, plain.text
+    assert plain.json()["has_value"] is False
+    plain_id = plain.json()["id"]
+    assert (
+        client.patch(f"/variables/{plain_id}", json={"is_secret": True}).status_code
+        == 422
+    )
+    assert (
+        client.patch(
+            f"/variables/{plain_id}", json={"is_secret": True, "value": ""}
+        ).status_code
+        == 422
+    )
+    plain_row = _variable(client, {}, "EMPTY_PLAIN")
+    assert plain_row["is_secret"] is False
+    assert plain_row["has_value"] is False
+
+    # A legacy row holding the encryption of an empty string reports false.
+    with get_session_factory()() as session:
+        session.add(
+            Variable(
+                key="LEGACY_EMPTY_SECRET",
+                value=encrypt_secret(""),
+                is_secret=True,
+                description="",
+            )
+        )
+        session.commit()
+    legacy = _variable(client, {}, "LEGACY_EMPTY_SECRET")
+    assert legacy["is_secret"] is True
+    assert legacy["has_value"] is False
 
 
 # ---------------------------------------------------------------------------

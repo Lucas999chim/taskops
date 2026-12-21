@@ -539,6 +539,73 @@ def test_import_rebinds_connection_ids_by_kind_and_name(client):
     ).json()["definition"]
 
 
+def test_export_redacts_out_of_scope_connection_names_for_team_b_viewer(client):
+    team_a = create_team(client, "Export Privacy Team A")
+    team_b = create_team(client, "Export Privacy Team B")
+    team_a_db = _data_source(client, "Team A Private DB", team_id=team_a)
+    team_a_smtp = _smtp(client, "Team A Private SMTP", team_id=team_a)
+    team_a_http = _http(client, "Team A Private Hook", team_id=team_a)
+    global_db = _data_source(client, "Global Privacy DB")
+
+    dag_id = _create_task(client, "Scoped Privacy Export")
+    definition = _definition(
+        _sql_node(str(team_a_db["id"]), "a-db"),
+        _sql_node(team_a_db["name"], "a-db-by-name"),
+        _sql_node(str(global_db["id"]), "global-db"),
+    )
+    _publish(client, dag_id, definition)
+    alerts = client.put(
+        f"/dags/{dag_id}/failure-alerts",
+        json={
+            "alert_on_failure": True,
+            "email_enabled": True,
+            "email_to": ["ops@example.com"],
+            "email_cc": [],
+            "email_bcc": [],
+            "webhook_enabled": True,
+            "webhook_path": "/hook",
+            "smtp_connection_id": team_a_smtp["id"],
+            "http_connection_id": team_a_http["id"],
+        },
+    )
+    assert alerts.status_code == 200, alerts.text
+
+    admin_export = _export(client, dag_id)
+    assert admin_export["failure_alerts"]["smtp_connection"] == {
+        "kind": "smtp_connection",
+        "name": team_a_smtp["name"],
+    }
+    assert admin_export["failure_alerts"]["http_connection"] == {
+        "kind": "http_connection",
+        "name": team_a_http["name"],
+    }
+    assert {"kind": "data_source", "name": team_a_db["name"]} in admin_export[
+        "connection_refs"
+    ].values()
+
+    create_local_user(client, "export-privacy-viewer")
+    add_team_member(client, team_b, "export-privacy-viewer")
+    grant_task_acl(client, dag_id, "export-privacy-viewer", "Viewer")
+    headers_b = login(client, "export-privacy-viewer")
+    response = client.get(f"/dags/{dag_id}/export", headers=headers_b)
+    assert response.status_code == 200, response.text
+    exported = response.json()
+    assert "Team A Private" not in response.text
+    assert exported["failure_alerts"]["smtp_connection"] is None
+    assert exported["failure_alerts"]["http_connection"] is None
+    assert {"kind": "data_source", "name": global_db["name"]} in exported[
+        "connection_refs"
+    ].values()
+    assert all(
+        "Team A" not in json.dumps(ref)
+        for ref in exported["connection_refs"].values()
+    )
+    nodes = {node["id"]: node for node in exported["definition"]["nodes"]}
+    assert nodes["a-db"]["config"]["data_source"] == str(team_a_db["id"])
+    assert nodes["a-db-by-name"]["config"]["data_source"] is None
+    assert nodes["global-db"]["config"]["data_source"] == str(global_db["id"])
+
+
 def test_import_team_scope_missing_connections_and_no_leak(client):
     team_a = create_team(client, "Transfer Team A")
     team_b = create_team(client, "Transfer Team B")
