@@ -1,17 +1,17 @@
-# TaskOps — release checklist (scaffold)
+# TaskOps — release checklist
 
 **English** | [繁體中文](release-checklist.zh-Hant.md)
 
 Repo: https://github.com/Lucas999chim/taskops · `main` · public
-Decisions (agreed by Lucas): the role name is `developer`; Clear is allowed **only** when the run is not `running`/`queued`; the dialog **defaults to cascading downstream but can be turned off**; the confirmation text is "I understand there is no automatic rollback, and I confirm." If the repo still says "only refuse running", that comment/implementation is stale; the cases below follow this decision.  
-Markers: `✅ runnable today` | `🚧 run once the business wiring is complete (steps already written)`  
-New behaviours (concurrency, unpublished / dry-run, archive, connection deletion, Cancel) use English UI and API copy by default; the rest of this scaffold's steps are unchanged.
+Status: release verification for the current platform, aligned with `main@8c2ec49` on 2026-12-21. Every step below is executable against the running stack from section A.
+Decisions (agreed by Lucas): the role name is `developer`; Clear is allowed **only** when the run is not `running`/`queued`; the dialog **defaults to cascading downstream but can be turned off**; the confirmation text is "I understand there is no automatic rollback, and I confirm."
+API and UI copy is English; commands assume the stack from section A is running and `$TOKEN` is a bearer token from a Global Admin login (see README Exercise).
 
 ---
 
 ## A. Starting the stack (shared by every UC)
 
-### A1. API ✅
+### A1. API
 
 ```bash
 cd backend
@@ -34,7 +34,7 @@ curl -s http://127.0.0.1:8765/health
 | A1.2 | curl the health endpoint at `http://127.0.0.1:8765/health` | The body is exactly `{"status":"ok"}` |
 | A1.3 | Check the PostgreSQL connection and `backend/data/` | The configured PostgreSQL 16 database answers a simple query; `credential.key` exists or `backend/data/` is writable |
 
-### A2. Worker ✅
+### A2. Worker
 
 ```bash
 cd backend
@@ -44,11 +44,11 @@ python -m app.worker
 
 | Step | Action | Expected |
 |---|---|---|
-| A2.1 | Start the worker | The log contains `worker starting (poll=2.0s, retry=5.0s)` (the interval follows env) |
+| A2.1 | Start the worker | The log contains `worker starting (poll=2.0s, retry=5.0s, node slots=4)` (the interval and slots follow env) |
 | A2.2 | Wait one round (empty queue) | `no queued run to claim` appears |
 | A2.3 | Ctrl+C | `worker stopped`, clean exit |
 
-### A3. Frontend ✅
+### A3. Frontend
 
 ```bash
 cd frontend
@@ -60,17 +60,17 @@ npm run dev
 | Step | Action | Expected |
 |---|---|---|
 | A3.1 | Open http://127.0.0.1:43123/ | Redirects to `/tasks` |
-| A3.2 | Inspect `.env.local` | `NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8765` |
+| A3.2 | Inspect `.env.local` | `API_BASE_URL=http://127.0.0.1:8765` and `SESSION_ABSOLUTE_TTL_HOURS=12` |
 
 ---
 
-## B. Scaffold structure smoke ✅
+## B. Repository structure and shared checks
 
 | # | Action | Expected |
 |---|---|---|
-| B1 | Confirm the directories | The root has `backend/` `frontend/` `docs/nginx.example.conf` `README.md` |
-| B2 | `ls backend/app/models/` | Contains `run.py` `attempt.py` `dag.py` `dag_version.py` `role_mapping.py` `audit.py` `data_source.py` `host.py` |
-| B3 | `ls frontend/app/(console)/` | Contains `tasks` `runs` `connections` `audit` `admin` |
+| B1 | Confirm the directories | The root has `backend/` `frontend/` `docs/` `.github/workflows/ci.yml` `docker-compose.yml` `docker-compose.live-sql.yml` `README.md` |
+| B2 | `ls backend/app/models/` | Contains `dag.py` `dag_version.py` `run.py` `attempt.py` `variable.py` `access.py` `audit.py` `data_source.py` `host.py` `http_connection.py` `smtp_connection.py` `role_mapping.py` |
+| B3 | `ls "frontend/app/(console)/"` and `ls frontend/app/` | Console routes include `page.tsx` `tasks` `runs` `connections` `variables` `operator-guide` `audit` `admin`; `frontend/app/` also has `login` and `api-docs` |
 | B4 | Constant self-check (in `backend/` + venv) | See the command below |
 
 ```bash
@@ -83,106 +83,105 @@ from app.models import (
 from app.config import get_settings
 s = get_settings()
 assert CLEAR_CONFIRM_TEXT == "I understand there is no automatic rollback, and I confirm."
-assert OPERATORS == ("sql_execute", "ssh", "bash", "timedelta", "python", "python_branch", "branch", "sql_export", "http", "sftp", "sftp_sensor", "send_email")
+assert OPERATORS == (
+    "sql_execute", "sql_check", "sql_branch", "ssh", "bash", "timedelta",
+    "python", "python_branch", "python_sensor", "branch", "empty",
+    "sql_export", "http", "sftp", "sftp_sensor", "sql_sensor",
+    "external_task_sensor", "send_email",
+)
+assert len(OPERATORS) == 18
 assert DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM is False
 assert LOG_PATH_TEMPLATE == "logs/{dag_id}/{run_id}/{attempt_id}.log"
 assert {r.value for r in RoleName} == {"admin", "developer", "operator", "viewer"}
 assert {r.value for r in RunStatus} == {"queued", "running", "success", "failed", "cancelled"}
 assert s.local_admin_username == "admin"
 assert s.api_port == 8765
-print("OK", CLEAR_CONFIRM_TEXT, OPERATORS, s.local_admin_username)
+print("OK", CLEAR_CONFIRM_TEXT, len(OPERATORS), s.local_admin_username)
 PY
 ```
 
-Expected: it prints `OK ...` with no AssertionError.
+Expected: it prints `OK I understand there is no automatic rollback, and I confirm. 18 admin` with no AssertionError.
 
 ---
 
-## C. Executable steps for UC-01 to UC-18
+## C. Executable steps for UC-01 to UC-33
 
-### UC-01 Three-piece startup and health check ✅
+### UC-01 Three-piece startup and health check
 
 Precondition: none.
 
 | # | Action | Expected |
 |---|---|---|
 | 1 | Start the API per A1 | `/health` = `{"status":"ok"}` |
-| 2 | Start the worker per A2 | `no queued run to claim` appears |
-| 3 | Start the frontend per A3 | `/` → `/tasks` |
-| 4 | Open http://127.0.0.1:43123/admin in a browser | The in-page API probe succeeds (green/success Alert containing the `/health` response) |
-| 5 | Stop the API, then refresh `/admin` | HealthProbe turns into a failure notice (start the API again to recover) |
+| 2 | Start the worker per A2 | `no queued run to claim` appears while idle |
+| 3 | Start the frontend per A3 | `/login` loads; signing in lands on `/` Dashboard |
+| 4 | Sign in and open `/admin`, then the `System Health` tab | The in-page API probe succeeds and shows the `/health` response |
+| 5 | Stop the API, then refresh the probe (optional) | The health probe turns into a failure notice; start the API again to recover |
 
 Pass criteria: 1–4 all pass; 5 is optional.
 
 ---
 
-### UC-02 Route shell reachable ✅
+### UC-02 Route shell reachable
 
-Precondition: the frontend is running (the API is optional).
+Precondition: the stack from A1–A3 is running.
 
 | # | Open URL | Expected |
 |---|---|---|
-| 1 | `/login` | Title "Login"; username/password form; a note that LDAP + local admin are not wired yet |
-| 2 | `/tasks` | Title "Tasks"; a stub saying the scaffold is not ready; the "New task" button is **disabled**; empty table "No tasks"; a link "Open design canvas placeholder" |
-| 3 | `/tasks/demo/design` | The title contains `Design · demo`; an operator roster hint; an empty React Flow; a canvas Panel "Canvas placeholder, operators not implemented yet" |
-| 4 | `/runs` | Title "Runs"; the state-machine copy; a link "Open run detail placeholder"; empty table "No runs" |
-| 5 | `/runs/demo` | Title `Run demo`; the Clear warning; the **Clear button is disabled**; the log path template is shown |
-| 6 | `/connections` | Tabs "Data sources" and "Hosts"; both tables empty |
-| 7 | `/audit` | See UC-12. admin sees "Delete" and "Purge earlier records"; non-admin sees no delete entry |
-| 8 | `/admin` | A four-row role table `admin/developer/operator/viewer`; an API HealthProbe |
-| 9 | Click Tasks / Runs / Connections / Audit / Admin in the sidebar in order | The URL and the highlight agree (`AppShell.tsx`) |
-
-Shortcuts: on `/tasks`, "Open design canvas placeholder" → `/tasks/demo/design`; on `/runs`, "Open run detail placeholder" → `/runs/demo`.
-
----
-
-### UC-03 Designer placeholder and default pass-output copy ✅
-
-| # | Action | Expected |
-|---|---|---|
-| 1 | Open `/tasks/demo/design` | The canvas renders with no nodes |
-| 2 | Try to drag a node from the empty canvas | No node can be dragged (`nodesDraggable=false`) |
-| 3 | Read the in-page Alert | It says `pass_output_to_downstream` is **false by default** |
-| 4 | Read the PageHeader description | It lists five operators: `sql_execute` `ssh` `bash` `timedelta` `python` |
-
-🚧 Follow-up checks (after wiring): drag each of the five node types from the palette; a new node's field defaults to false; the canvas can be saved to `DagVersion.definition`.
+| 1 | `/login` while signed out | Username/password login form; wrong credentials stay on the page; a local admin signs in |
+| 2 | `/` (Dashboard) after login; any protected URL while signed out | Dashboard loads after login; a protected URL while signed out redirects to `/login` |
+| 3 | `/tasks` and `/tasks/{id}` | Task workspace lists visible tasks; creating and opening a task work; `/tasks/{id}/design` opens the standalone designer |
+| 4 | `/runs` and `/runs/{id}` | Run list and run detail load with attempts, logs and actions |
+| 5 | `/connections` | Tabs for Data sources, Hosts, HTTP connections and SMTP connections |
+| 6 | `/variables` | Variables page loads for users with variable read permission; the sidebar entry is hidden without it |
+| 7 | `/operator-guide` | In-app guide opens and covers all built-in operators plus `start` |
+| 8 | `/api-docs` (also signed out) | Scalar API Reference renders the public Integration subset; a Global Admin can switch to Full API |
+| 9 | `/audit` | Admin sees Delete / Purge earlier records; non-admin sees no delete or purge entry (see UC-12) |
+| 10 | `/admin` | Global Admin sees the tabs Identities, Teams, Roles, Folders, LDAP Mapping, API Clients, API Docs, Plugins, System Health; non-admin navigation hides Admin and admin API calls return 403 |
+| 11 | Click sidebar items in order | URL and highlight agree (`AppShell.tsx`); the header shows the Operator Guide link, the environment badge, and `Change password` for local-password accounts |
 
 ---
 
-### UC-04 Role enum and local admin configuration ✅ / 🚧
+### UC-03 Designer canvas and default pass-output copy
 
-**Today (model + UI copy)**
-
-| # | Action | Expected |
-|---|---|---|
-| 1 | Run the B4 constant self-check | `RoleName` has exactly four values, includes `developer`, and has no `editor` |
-| 2 | Open the `/admin` role table | Four rows matching the above; a note that role names are locked and cannot be added |
-| 3 | Read `backend/.env.example` | Contains `LOCAL_ADMIN_USERNAME=admin`; **no password field** |
-| 4 | Read the stub | The local admin comes from env and is not in the role mapping table |
-
-**🚧 After wiring**
+Precondition: signed in with task edit/publish permission.
 
 | # | Action | Expected |
 |---|---|---|
-| 5 | Sign in as viewer / operator / developer / admin in turn | Capabilities match the matrix (see the old outline §UC-04); viewer cannot trigger a Run; only admin can change `/admin` |
-| 6 | Try to create a second local emergency admin through the UI | It fails |
+| 1 | Create a task and open `/tasks/{id}/design` | React Flow canvas renders; the palette lists the built-in operators from `GET /operators/catalog` |
+| 2 | Drag an operator (for example `bash`) from the palette onto the canvas | A node appears with its config inspector; `pass_output_to_downstream` defaults to off/false |
+| 3 | Read the in-page pass-output guidance | It says `pass_output_to_downstream` is **false by default** |
+| 4 | Save the draft and publish a version | `GET /dags/{id}/versions` returns the version with the saved `definition` |
+| 5 | Try to publish an invalid graph (for example a cycle) | Save/publish is refused with the validation error |
 
 ---
 
-### UC-05 Login shell ✅ / 🚧
+### UC-04 Roles, local admin and permissions
 
 | # | Action | Expected |
 |---|---|---|
-| 1 | Open `/login` | Username, password, and a primary "Login" button |
-| 2 | Fill anything and click "Login" | Top info: login is not wired yet; the main path is LDAP, with one local admin |
-| 3 | Click "Back to task list" | Lands on `/tasks` (**no auth gate yet**) |
-| 4 | Click "Login" in the header | Lands on `/login` |
-
-🚧 After wiring: correct credentials enter the console; wrong credentials stay on the login page; after logout a direct business API call → 401; an anonymous visit to `/tasks` etc. → redirect to `/login`.
+| 1 | Run the B4 constant self-check | `RoleName` has exactly four values `admin` `developer` `operator` `viewer`; no `editor` |
+| 2 | Read `backend/.env.example` | Contains `LOCAL_ADMIN_USERNAME=admin` and `LOCAL_ADMIN_PASSWORD`; the password hashes the single local emergency admin on first boot and is not a role-mapping row |
+| 3 | Open `/admin` as Global Admin | All Admin tabs are present; the four system roles are protected in Roles and eight atomic permissions exist |
+| 4 | Sign in as viewer / operator / developer / admin in turn | Capabilities match the role matrix: viewer cannot trigger a Run; non-admin cannot change `/admin` settings (403); only Global Admin can manage Global variables |
+| 5 | Try to create a second local emergency admin through the UI or API | No such entry exists; the local emergency admin stays single |
 
 ---
 
-### UC-06 Trigger a Run + concurrency 409 ✅
+### UC-05 Login, logout and session gate
+
+| # | Action | Expected |
+|---|---|---|
+| 1 | Open `/login` signed out | Username/password login form with a primary `Login` button |
+| 2 | Submit wrong credentials | Stays on `/login` with an error; failures count toward `LOGIN_FAILURE_LIMIT`, then 429 with `Retry-After` |
+| 3 | Submit valid credentials | Signs in and lands on `/` Dashboard; the BFF sets the HttpOnly, SameSite=Lax `session` cookie |
+| 4 | Visit a protected URL while signed out | Redirects to `/login` |
+| 5 | Click log out, then reuse the old bearer token or call a business API without a token | Returns to `/login`; old token gets 401 `session revoked`; unauthenticated business API call gets 401 |
+| 6 | Local account: open the header menu → `Change password` | See UC-33 (self-service password change) |
+
+---
+
+### UC-06 Trigger a Run + concurrency 409
 
 `concurrency` is an integer ≥ 1; a new task defaults to `1`. Only formal Runs in `queued` or `running` count. debug, try-run, and dry-run do not take a slot. Precondition: the API is running; `$TOKEN` comes from the login in the README Exercise (shared by UC-14 to UC-17 below).
 
@@ -221,67 +220,52 @@ curl -s -o /tmp/conflict.json -w '%{http_code}\n' -X POST "http://127.0.0.1:8765
 
 ---
 
-### UC-07 Run / Attempt state machine 🚧
-
-Today:
+### UC-07 Run / Attempt state machine
 
 | # | Action | Expected |
 |---|---|---|
-| 1 | The five `RunStatus` values in B4 | `queued running success failed cancelled` |
-| 2 | The copy on `/runs` and `/runs/demo` | The lifecycle matches the above; it states that Attempt and Run stay in sync |
-
-After wiring:
-
-| # | Action | Expected |
-|---|---|---|
-| 3 | Trigger → the worker claims | `queued → running` |
-| 4 | Finish successfully | → `success`; the Attempt matches |
-| 5 | Fail, or cancel per UC-17 | A failure is `failed`. cancel goes only from `queued` or `running` straight to `cancelled` |
-| 6 | An illegal jump (e.g. `success → running`, or completing a `queued` run as success) | The API returns 400, `detail.message` is `invalid transition`, and both Run and Attempt keep their status |
+| 1 | B4: the five `RunStatus` values | `queued running success failed cancelled` |
+| 2 | Trigger a bash run and let a worker claim it | Run and Attempt move `queued → running`; `/runs` and `/runs/{id}` show the lifecycle |
+| 3 | Let the bash node finish successfully | Run and Attempt → `success` |
+| 4 | Run a bash node that exits 1, or cancel per UC-17 | Failure → `failed`; cancel goes only from `queued` or `running` straight to `cancelled` |
+| 5 | Run a sensor node whose first poke is not ready (see UC-09) | Attempt becomes `rescheduled` while the Run stays `running`; a later wake moves the Attempt back to `queued` then `running` |
+| 6 | On a `queued` run call `POST /runs/{id}/complete` with `{"status":"success"}` | 400 with `detail.message` = `invalid transition`, `current` and `target`; Run and Attempt keep their status |
 
 ---
 
-### UC-08 Worker claims ✅ empty loop / 🚧 real claiming
+### UC-08 Worker claims queued runs exactly once
 
 | # | Action | Expected |
 |---|---|---|
-| 1 | Start one `python -m app.worker` | The loop runs normally, see UC-01 |
-| 2 | Start a second worker in another terminal | Both connect to the DB and both print `no queued run to claim`; **neither changes a row** |
-| 3 | Read the module header comment of `worker.py` | It states the claim lock is not the API `concurrency` lock: the worker does not return 409 and does not write `trigger_rejected` |
-
-🚧 After wiring: queue one `queued` Attempt; run two workers; only one moves it to `running`; the other process does not double-execute.
+| 1 | Start one `python -m app.worker` | Log contains `worker starting …` and, while idle, `no queued run to claim` |
+| 2 | Start a second worker in another terminal | Both connect to the DB and both idle with `no queued run to claim`; neither changes a row |
+| 3 | Trigger one formal run with both workers running | Exactly one worker logs `claimed run <id>`; the other does not claim or execute the same run; the run completes once |
+| 4 | Read the module header comment of `worker.py` | It states the claim lock is not the API `concurrency` lock: the worker does not return 409 and does not write `trigger_rejected` |
+| 5 | Stop both workers with Ctrl+C | Clean shutdown; `worker stopped` is logged |
 
 ---
 
-### UC-09 Five operators + log path ✅ constants / 🚧 execution (this cut first does bash + sql_execute)
+### UC-09 Built-in operator suite and attempt logs
 
-The executable Cancel steps are in UC-17. This table keeps only operators and logs.
-
-| # | Action | Expected |
-|---|---|---|
-| 1 | B4: `OPERATORS` | Contains `branch` |
-| 2 | The `/tasks/demo/design` copy | Names the five operators |
-| 3 | The `/runs/demo` log section | Shows `logs/{dag_id}/{run_id}/{attempt_id}.log` |
-| 4 | `echo $PWD` in backend, inspect `LOG_DIR` | Defaults to `backend/logs` relative (the file may not exist during the scaffold period) |
-
-🚧 **This cut (bash + sql_execute) after wiring**:
+Precondition: API, worker and frontend are running; `$TOKEN` is a Global Admin token.
 
 | # | Action | Expected |
 |---|---|---|
-| 5 | A linear two-node graph, both `bash` (e.g. `echo a` → `echo b`), trigger + worker | Executes in topological order; both Attempts success; Run success; both logs land on the template path |
-| 6 | `sql_execute` pointing at a test DataSource with valid SQL | Attempt/Run success; the log has no plaintext password |
-| 7 | `sql_execute` with deliberately wrong SQL or a broken connection | Attempt/Run failed; neither the log nor the API response has a plaintext secret |
-| 8 | Upstream bash fails (exit 1) + a downstream bash | The downstream does not run to success; the Run fails |
-| 9 | `ssh` / `python` / `timedelta` | This table does not test the success path. The repo executes them; that is not an "explicit failure" |
-| 10 | Cancel a long-running `bash` or `sql_execute` | See UC-17. That request already leaves the run `cancelled`; the worker best-effort stops the process group or interrupts the SQL |
-| 11 | `GET` a DataSource/Connection list or detail | **No** plaintext password, no decrypted secret field for the frontend |
-| 12 | Re-run after Clear | Old Attempts stay read-only and unchanged; the new Attempt executes and writes a new log |
-
-Out of declaration: LDAP; this table does not treat the `ssh`/`python`/`timedelta` success paths as must-test. Cancel's process group and SQL interrupt are in UC-17.
+| 1 | B4: `OPERATORS` | The locked tuple of 18 ids: `sql_execute` `sql_check` `sql_branch` `ssh` `bash` `timedelta` `python` `python_branch` `python_sensor` `branch` `empty` `sql_export` `http` `sftp` `sftp_sensor` `sql_sensor` `external_task_sensor` `send_email`; `start` is a control node, not in `OPERATORS` |
+| 2 | Open `/operator-guide`; call `GET /operators/catalog` | The guide covers all 18 built-in operators plus `start` with parameters, examples and rules; the catalog returns the operator contract |
+| 3 | Check `LOG_DIR` (default `backend/logs`) and a finished run's log section | Attempt logs live at `logs/{dag_id}/{run_id}/{attempt_id}.log` (`LOG_PATH_TEMPLATE`) |
+| 4 | Publish a linear two-node bash graph (`echo a` → `echo b`), trigger and let the worker run it | Topological execution; both Attempts and the Run succeed; both logs land on the template path |
+| 5 | `sql_execute` against a test DataSource with valid SQL; then with deliberately wrong SQL or a broken connection | Valid: success; bad: failed; neither the log nor the API response contains a plaintext password |
+| 6 | Upstream bash exits 1 with a downstream bash | Downstream does not run to success; the Run fails |
+| 7 | Run the `/operator-guide` example for each remaining operator (`python`, `python_branch`, `sql_check`, `sql_branch`, `branch`, `timedelta`, `http`, `sftp`, `sftp_sensor`, `send_email`, `empty`) | Each behaves as documented in `/operator-guide`; no built-in operator is missing from the palette or guide |
+| 8 | Reschedule sensors (`sql_sensor`, `external_task_sensor`, `python_sensor`): run a sensor whose first poke is not ready and a later poke succeeds | Pending poke parks the Attempt as `rescheduled` (lease and slot released, Run stays `running`); a later poll wakes it and the next poke succeeds; a `soft_fail` timeout ends `cancelled`, otherwise `failed`; a secret-derived wake time logs `***` |
+| 9 | Cancel a long-running `bash` or `sql_execute` | See UC-17; the response is already `cancelled`, worker best-effort stops the process group or interrupts SQL |
+| 10 | `GET` a DataSource / Host / HTTP / SMTP connection list or detail | No plaintext password, private key, or token field is returned |
+| 11 | Clear and re-run a node | Old Attempts stay read-only and unchanged; the new Attempt executes and writes a new log |
 
 ---
 
-### UC-10 pass_output_to_downstream ✅
+### UC-10 pass_output_to_downstream
 
 When the upstream succeeds and the flag is true, print `XCOM {"key": "value"}` (the value is a string, boolean, or number) and it is written to that run's `attempt_xcom`. A direct downstream node writes `{{ xcom.<node id>.<key> }}` in `command`, `code`, or `sql`. Ordinary stdout does not enter env or stdin. A missing key, a non-direct upstream, invalid JSON, an oversized value, or more than 32 keys fails that attempt, and the log states the reason. Clear keeps the XCom rows of nodes it does not re-run, so a downstream-only retry can still read them; a re-run node has its old rows deleted first, and the new publish replaces the old values.
 
@@ -300,26 +284,19 @@ When the upstream succeeds and the flag is true, print `XCOM {"key": "value"}` (
 
 ---
 
-### UC-11 Clear ✅ copy shell / 🚧 behaviour
+### UC-11 Clear (cascading and confirmation text)
 
 **Agreed rule**: `running` **or** `queued` → Clear is refused; any other status can be cleared; the dialog defaults to checking "cascade downstream" but it can be turned off; the confirmation input must equal `CLEAR_CONFIRM_TEXT`.
 
 | # | Action | Expected |
 |---|---|---|
 | 1 | B4 | `CLEAR_CONFIRM_TEXT == "I understand there is no automatic rollback, and I confirm."` |
-| 2 | Open `/runs/demo` | Clear-related hints and a disabled button (the scaffold copy may still mention only running — recorded as copy debt; the implementation must refuse queued) |
-| 3 | Inspect the Clear button | **disabled** (scaffold) |
-
-🚧 After wiring (follow the decision, not the old "only running" comment):
-
-| # | Action | Expected |
-|---|---|---|
-| 4 | Clear a `running` Run | Refused |
-| 5 | Clear a `queued` Run | **Refused** (per the decision; if the repo comment is stale, open an issue/PR to fix the comment and the implementation) |
-| 6 | Clear a `success`/`failed`/`cancelled` Run with the confirmation text **off by one character** | Refused |
-| 7 | The confirmation text is exactly right and cascade stays checked | This Run and its downstream are cleared |
-| 8 | The confirmation text is right and cascade is **unchecked** | Only this Run is cleared; the downstream is kept |
-| 9 | Open the dialog, then click cancel | The data is still there |
+| 2 | On a `running` Run, click Clear or call `POST /runs/{id}/clear` | Refused (`clear_refused_while_queued_or_running`) |
+| 3 | On a `queued` Run, click Clear or call `POST /runs/{id}/clear` | **Refused** (`clear_refused_while_queued_or_running`) |
+| 4 | On a `success`/`failed`/`cancelled` Run, enter the confirmation text off by one character | Refused (`confirm_text_mismatch`); the confirmation must match exactly |
+| 5 | Enter the exact confirmation text with cascade checked (default) | This Run and its downstream are cleared; the same `run_id` is kept; old Attempts stay read-only history; audit records `clear` |
+| 6 | Enter the exact confirmation text with cascade **unchecked** | Only this Run is cleared; the downstream is kept |
+| 7 | Open the dialog, then click cancel | The data is unchanged |
 
 ---
 
@@ -341,18 +318,18 @@ Business write paths stay append-only: ordinary writes cannot UPDATE/DELETE. Onl
 
 ---
 
-### UC-13 Admin ✅ shell / 🚧 authorization
+### UC-13 Admin console
 
 | # | Action | Expected |
 |---|---|---|
-| 1 | `/admin` | Four-role table + local admin note + HealthProbe |
-| 2 | The sidebar "Admin" is reachable (no role gate yet) | The page opens |
-
-🚧: non-admin → the frontend hides the entry and the API returns 403; admin / the local `LOCAL_ADMIN_USERNAME` can enter; a second local emergency account cannot be created through the UI.
+| 1 | Global Admin opens `/admin` | Admin tabs: Identities, Teams, Roles, Folders, LDAP Mapping, API Clients, API Docs, Plugins, System Health (Scheduler Maintenance Mode + API health probe) |
+| 2 | Non-admin opens the console | The Admin navigation entry is hidden; direct non-admin calls to `/admin/settings/*` return 403 |
+| 3 | Global Admin edits roles/teams/folders/API docs settings | Changes save and audit; Team Admin manages only its own team membership |
+| 4 | Try to create a second local emergency admin | Not possible; the local account remains the single `LOCAL_ADMIN_USERNAME` identity |
 
 ---
 
-### UC-14 Unpublished copy and dry-run ✅
+### UC-14 Unpublished copy and dry-run
 
 A formal trigger cannot run an unpublished task or version. debug and dry-run can, and they do not publish that definition. A dry-run only checks the graph, configuration, and connections; it does not execute operators. Precondition: the `$TOKEN` from UC-06.
 
@@ -383,32 +360,35 @@ DRY=$(curl -s -X POST "http://127.0.0.1:8765/dags/$DAG/dry-run" \
 
 ---
 
-### UC-15 Archiving the latest version ✅
+### UC-15 Active version and archive protection
 
-`POST /dags/{id}/versions/{version_id}/archive` archives a published version and the row stays. `GET /dags/{id}/versions` includes archived rows. The latest published, unarchived version returns 400. Archiving the same old id again stays archived. There is no unarchive.
+Publishing a version defaults to `set_active: true`, which makes the new version active; the first published version always becomes active even with `set_active: false`. `POST /dags/{id}/versions/{version_id}/activate` promotes any published, non-archived, non-empty version. `POST /dags/{id}/versions/{version_id}/archive` archives a published version and the row stays; `GET /dags/{id}/versions` includes archived rows. Archiving the **active** version returns 400 and `detail` is exactly `The active version cannot be archived.` — switch the active version first. There is no unarchive. A legacy `active_version_id = NULL` or stale pointer falls back to the newest published, non-archived, non-empty version. Non-editor runners and service accounts are locked to the active version.
 
 | # | Action | Expected |
 |---|---|---|
-| 1 | Publish only v1. `POST .../versions/{v1}/archive` | 400. `detail` is exactly `The latest version cannot be archived.` `GET /dags/{id}/versions` still has only v1 with `archived` false |
-| 2 | Publish v2 and v3. Archive v3 | The same 400. All three versions are still listed |
+| 1 | Publish only v1. `POST .../versions/{v1}/archive` | 400. `detail` is exactly `The active version cannot be archived.` `GET /dags/{id}/versions` still has v1 with `archived` false |
+| 2 | Publish v2 and v3 with the default `set_active: true`. Archive v3 | The same 400 (v3 is active). All three versions stay listed; v3 is active |
 | 3 | Archive v1, then v2 | Both 200 with `archived` true. Archiving v3 is still 400. `GET .../versions` still has v1, v2, v3, with v1 and v2 `archived` true and v3 false |
-| 4 | `POST .../archive` on the already-archived v1 | 200 and still archived. `POST .../versions/{v1}/unarchive` is 404. There is no unarchive |
-| 5 | `POST /dags/{id}/debug` writes an unpublished snapshot; archive the current latest published version; then archive the snapshot id | The latest published version is still 400 with the same latest message. The snapshot is 400 with detail `This version is not published and cannot be run formally. You can debug or dry-run it.` |
-| 6 | Open the design page version table | The newest row is the English `Latest` with no Archive. An older row has Archive. The confirmation copy states that archive cannot be undone |
-| 7 | After archiving an old version, check the design page version table, the Debug target, and the version menu for a Run on the task page | The archived row is still listed, greyed out and marked `Archived`, with no Archive and not selectable for debug, dry-run, try, or a formal Run. Existing Runs of that version still open |
+| 4 | `POST .../versions/{v1}/activate` (archived v1), then `POST .../versions/{v1}/archive` again | Activate archived v1 returns 400 `version is archived`; archiving the already-archived v1 is a no-op 200 and stays archived. `POST .../versions/{v1}/unarchive` is 404; there is no unarchive |
+| 5 | Publish v4 with `{"definition": ..., "set_active": false}`; then `POST .../versions/{v4}/activate` | The publish does not change the active pointer (v3 stays active); activate returns 200 with v4 active and writes `version_activated`; v3 can now be archived |
+| 6 | `POST /dags/{id}/debug` writes an unpublished snapshot; archive the active version, and archive the snapshot id | Active version still 400 with the active message; the unpublished snapshot is 400 with `This version is not published and cannot be run formally. You can debug or dry-run it.` |
+| 7 | As operator/viewer (no `task.edit`/`task.publish`) or a service account, trigger with `dag_version_id` set to a published non-active version | 403 `Only admins and editors can run a non-active version.` Omitting `dag_version_id` runs the active version |
+| 8 | Open the design page version table after archiving an old version | The active row is marked active; archived rows stay listed, greyed out and marked `Archived`, with no Archive action and not selectable for debug, dry-run, try, or a formal Run. Existing Runs of that version still open |
 
 ```bash
-# $DAG already has a unique task name. After publishing v1 and v2 in order:
-curl -s -o /tmp/archive-latest.json -w '%{http_code}\n' \
-  -X POST "http://127.0.0.1:8765/dags/$DAG/versions/$LATEST/archive" \
+# $DAG has v1 published; $ACTIVE is the current active version id.
+curl -s -o /tmp/archive-active.json -w '%{http_code}\n' \
+  -X POST "http://127.0.0.1:8765/dags/$DAG/versions/$ACTIVE/archive" \
   -H "authorization: Bearer $TOKEN"
-# Only one version exists, or $LATEST is the current highest published version: 400
-# The latest version cannot be archived.
+# 400; detail is The active version cannot be archived.
+# Switch active first:
+curl -s -X POST "http://127.0.0.1:8765/dags/$DAG/versions/$OTHER/activate" \
+  -H "authorization: Bearer $TOKEN"
 ```
 
 ---
 
-### UC-16 Reference scan when deleting a connection ✅
+### UC-16 Reference scan when deleting a connection
 
 `DELETE /data-sources/{id}` and `DELETE /hosts/{id}`. Any `data_source` or `host` key (including nested) on any operator config in a non-archived version counts as a reference. A same-named string merely appearing in `command`, `code`, `sql`, `cwd`, `env`, or `seconds` does not count. A purely numeric string is first resolved as an id; once matched, it is not also treated as a name. An unpublished debug snapshot is not archived, so it still blocks deletion. Archived versions do not block. The 409's `detail.tasks` carries the task `id` and `name`. The response has no password or private key.
 
@@ -435,7 +415,7 @@ curl -s -o /tmp/ref.json -w '%{http_code}\n' -X DELETE "http://127.0.0.1:8765/da
 
 ---
 
-### UC-17 Cancel: straight to cancelled ✅
+### UC-17 Cancel: straight to cancelled
 
 cancel is allowed only from `queued` or `running`. This one `POST /runs/{id}/cancel` writes the Run and its writable Attempts to the terminal `cancelled`. There is no `cancelling`, `cancel_requested`, `try_cancel`, or `cancel_failed`. The worker's `CancelWatch` sees the run is no longer `running` and best-effort stops the running operator: SIGTERM to the process group for bash / python / ssh / timedelta; `cancel()` on the SQL connection for `sql_execute` when the driver provides it. The run detail shows Cancel only in those two states, and the button spinner only means this request has not returned yet.
 
@@ -457,7 +437,7 @@ curl -s -X POST "http://127.0.0.1:8765/runs/$RUN/cancel" \
 
 ---
 
-### UC-18 XCom / attempt log / run history retention ✅
+### UC-18 XCom / attempt log / run history retention
 
 Three worker-only sweeps clean only finished runs (`success` / `failed` / `cancelled`); `queued` / `running` are never touched. Each cutoff is in days and `0` keeps that side forever. `ATTEMPT_XCOM_RETENTION_DAYS` (default 30) deletes expired `attempt_xcom` rows in batches of about 500; `ATTEMPT_LOG_RETENTION_DAYS` (default 30) deletes expired attempt log files; `RUN_HISTORY_RETENTION_DAYS` (default `0`, keeps run history forever) deletes finished runs whose `finished_at` is older than the cutoff in batches of 200 with their `connection_slots`, `attempt_xcom`, `run_node_deps`, `run_input_files`, `schedule_fires`, `attempts`, `runs` rows and `LOG_DIR` directory. Runs missing `finished_at` are never selected. Unpublished debug/try-run snapshot versions left with no run reference and no active task pointer are deleted with the expired run. The worker sweeps once at startup and at most once an hour after that; `python -m app.worker --sweep-retention` runs one sweep. A sweep writes one `retention_sweep` audit (all three cutoffs and counts, including `deleted_runs`, `deleted_dag_versions`, and `run_history_cutoff`) only when it deletes rows, log files, runs, or orphaned snapshots; removing only empty directories writes none. Empty directories are pruned only below the log root and only when they belong to a finished run: a `queued` / `running` run's empty directory is kept, directories whose run id cannot be parsed or has no DB row are kept, and dag-level directories and the root itself are kept. Audits are not cleaned by this sweep; they follow their own purge policy.
 
@@ -485,7 +465,7 @@ ATTEMPT_XCOM_RETENTION_DAYS=30 ATTEMPT_LOG_RETENTION_DAYS=30 \
 
 ---
 
-### UC-19 HTTP operator auth scope ✅
+### UC-19 HTTP operator auth scope
 
 A connection with Basic or Bearer auth sends those credentials only to its own base origin. An absolute request URL must keep the base scheme, host, and port (an explicit default port matches the implicit one); a cross-origin absolute URL fails before any request is sent. A connection without auth may still request another host. Redirects are not followed.
 
@@ -498,7 +478,7 @@ A connection with Basic or Bearer auth sends those credentials only to its own b
 
 ---
 
-### UC-20 Email HTML sanitization ✅
+### UC-20 Email HTML sanitization
 
 The `send_email` node's `body_html` is sanitized before it is stored: only p, br, b, strong, i, em, u, ul, ol, li, a[href], blockquote, code, and pre survive, and links keep only http, https, and mailto. Version and draft payloads sanitize again on read, and the editor sanitizes with DOMPurify before rendering, so a row stored before this rule cannot run script.
 
@@ -511,7 +491,7 @@ The `send_email` node's `body_html` is sanitized before it is stored: only p, br
 
 ---
 
-### UC-21 Session absolute and idle expiry ✅
+### UC-21 Session absolute and idle expiry
 
 A bearer session expires `SESSION_ABSOLUTE_TTL_HOURS` after login (default 12) and is rejected after `SESSION_IDLE_TIMEOUT_MINUTES` without a request (default 60). Both limits are checked on every authenticated request; the 401 names the reason and never contains the token. Activity refreshes `last_used_at` at most once a minute, and a database upgraded from before these columns rejects its old sessions instead of keeping them forever.
 
@@ -528,7 +508,7 @@ A bearer session expires `SESSION_ABSOLUTE_TTL_HOURS` after login (default 12) a
 
 ---
 
-### UC-22 PostgreSQL 16 production database ✅
+### UC-22 PostgreSQL 16 production database
 
 The api and worker run on PostgreSQL 16 from the same `DATABASE_URL`, and an existing database is upgraded in place on startup. The critical sections keep single-writer semantics through a transaction-scoped advisory lock.
 
@@ -544,7 +524,7 @@ The api and worker run on PostgreSQL 16 from the same `DATABASE_URL`, and an exi
 
 ---
 
-### UC-23 Login token is usable immediately ✅
+### UC-23 Login token is usable immediately
 
 Login and service-token exchange commit the session row before the response is sent, so a token returned to the caller is visible on any database connection at once. A failed commit returns 500 and leaves no row.
 
@@ -557,7 +537,7 @@ Login and service-token exchange commit the session row before the response is s
 
 ---
 
-### UC-24 SQL statement splitting ✅
+### UC-24 SQL statement splitting
 
 `sql_execute` accepts exactly one SQL statement. The scanner respects single-quoted strings (with `''` escapes and PostgreSQL `E'...'` backslash escapes), double-quoted identifiers, `--` line comments, nested `/* */` block comments, and PostgreSQL `$tag$...$tag$` dollar quoting at an identifier boundary (`a$b$c` stays an identifier). A trailing semicolon is allowed; a second top-level statement, an empty or comment-only body, or an unterminated quote/comment is refused. `sql_export` (CSV/XLSX) applies the same scanner to its single result statement; its guard unwraps parentheses, `WITH` CTEs, and `EXPLAIN` options (a following parenthesised statement is still unwrapped) before rejecting a mutation, rejects a CTE body that starts with a write keyword, and accepts a bare `'INSERT'` literal as an expression.
 
@@ -573,35 +553,187 @@ Login and service-token exchange commit the session row before the response is s
 
 ---
 
-## D. Today's shortest passing set (about 15 minutes)
+### UC-25 Alembic 0001 → 0006 upgrade on PostgreSQL 16
 
-1. A1 → A2 → A3  
-2. The B4 constant self-check  
-3. UC-01, the full UC-02 table, UC-03, UC-05.1–4, UC-04.1–4, UC-11.1–3, UC-12, UC-13.1  
-4. Record the result: date / machine / all green or not / failing item numbers  
-5. Note whether the scaffold's Clear copy still mentions only running (copy debt; it does not block today's smoke)  
-6. APIs already implemented: UC-06, UC-14, UC-15, UC-16, UC-17 (need `$TOKEN`)
+The Alembic chain is `0001_baseline` → `0002_connection_team_scope` → `0003_dag_active_version` → `0004_dag_failure_alerts` → `0005_variables` → `0006_dag_sla_alerts`; `init_db` runs `alembic upgrade head` at API/worker startup.
 
-After the business PRs land, continue ticking the 🚧 rows of each UC; the Clear implementation must refuse `queued`.
+| # | Action | Expected |
+|---|---|---|
+| 1 | On a fresh PostgreSQL 16 database (`DATABASE_URL` pointing at it), from `backend/` with the venv active, run `alembic upgrade 0001_baseline`, insert one baseline row, then run `alembic upgrade head` and `alembic current` | Upgrades apply `0002`–`0006` in order with no error; `alembic current` prints `0006_dag_sla_alerts (head)`; the inserted row survives |
+| 2 | Inspect the schema after step 1 | `variables` exists; `data_sources`, `hosts`, `http_connections`, `smtp_connections` have `team_id`; `dags` has `active_version_id`, failure-alert columns, and `sla_seconds` with its minimum check; `runs` has `sla_alerted_at`; `alembic_version.version_num` is `0006_dag_sla_alerts` |
+| 3 | Run `alembic check` on the upgraded database | Exits 0 (`No new upgrade operations detected`) |
+| 4 | Start the API and worker against a fresh database without running `alembic` manually | Startup creates the schema at `0006_dag_sla_alerts`; a second start is a no-op and keeps existing rows |
+
+```bash
+cd backend && source .venv/bin/activate
+export DATABASE_URL='postgresql+psycopg://orchestrator:<password>@127.0.0.1:5432/<fresh_db>'
+alembic upgrade 0001_baseline
+alembic upgrade head
+alembic current
+alembic check
+```
 
 ---
 
-## E. Agreed rules (against the scaffold comments)
+### UC-26 Production fail-fast and HTTPS Secure cookie
+
+Outside `development`/`dev`/`test`/`local`/`ci`, both the API and worker refuse an empty, `< 32`-character, `dev-secret`, or `change-me` `SECRET_KEY`. The Next.js BFF marks the session cookie `Secure` when the request arrives over HTTPS (`X-Forwarded-Proto: https`).
+
+| # | Action | Expected |
+|---|---|---|
+| 1 | Start the API with `ENVIRONMENT=production SECRET_KEY=dev-secret` (also try a `< 32`-character key and `change-me`) | Process exits non-zero before serving; error names `Refusing to start with an insecure SECRET_KEY for ENVIRONMENT='production'` and asks for at least 32 characters |
+| 2 | Run `python -m app.worker --once` (and the normal worker) with `ENVIRONMENT=production SECRET_KEY=dev-secret` | Exits non-zero with the same refusal before touching the database |
+| 3 | Start the API and worker with `ENVIRONMENT=production` and a random `SECRET_KEY` of at least 32 characters | Both start; `/health` is `{"status":"ok"}`; `/system/env` returns `PROD` / `red` unless overridden |
+| 4 | Behind the TLS proxy, `POST /api/auth/login` with valid credentials | Response sets the `session` cookie with `HttpOnly`, `SameSite=Lax`, `Secure`, `Path=/`; over plain HTTP directly to Next.js the cookie is not `Secure` |
+| 5 | Inspect the `/api/auth/login` response and send a cross-origin `Origin` | Response has `Cache-Control: private, no-store`; a cross-origin `Origin` is rejected with 403 `cross-origin request rejected` |
+
+---
+
+### UC-27 Metrics auth and Scalar `/api-docs` public whitelist
+
+`GET /metrics` is never public; `/api-docs` renders the bundled Scalar API Reference and never exposes more than the configured public whitelist.
+
+| # | Action | Expected |
+|---|---|---|
+| 1 | Run `curl -i http://127.0.0.1:8765/metrics` without a token | 401 with `WWW-Authenticate: Bearer` |
+| 2 | Call `/metrics` with a non-admin session token, then with a Global Admin session token | Non-admin 403; Global Admin 200 with `text/plain; version=0.0.4; charset=utf-8`, exposing `taskops_db_up`, `taskops_workers_online`, `taskops_runs_active`, `taskops_runs_total`, `taskops_attempts_rescheduled` |
+| 3 | Set `METRICS_AUTH_TOKEN` to a random value, restart the API, call `/metrics` with `Authorization: Bearer <value>`, a wrong token, and a Global Admin token | Static token 200; wrong token 401; Global Admin still 200; `/metrics` has `Cache-Control: no-store` |
+| 4 | Exchange a service-account client id/secret at `POST /auth/token` and call `/metrics` with that bearer token | 200 (service-account fallback works) |
+| 5 | Open `/api-docs` signed out | Scalar page renders; badge shows `Integration API (Public · 8 endpoints)`; no external font or telemetry request is made; Try-it-out targets the same-origin BFF |
+| 6 | As anonymous or non-admin, request `/openapi.json?scope=full` (API) or `/api/openapi.json?scope=full` (BFF) | 403 `full API documentation requires a global admin session` |
+| 7 | Sign in as Global Admin and open `/api-docs` | Full API view is available and selected by default; switching to Integration API shows only the public whitelist |
+| 8 | In Admin → API Docs → API Docs Public Visibility select `GET /system/env`, click Save, then read `/api/openapi.json` signed out | The public schema includes `GET /system/env` immediately without a restart; audit has `api_docs_visibility_changed` |
+| 9 | Enable an internal admin operation (for example `GET /admin/settings/scheduler`) in the whitelist and call it anonymously | It appears in docs only; the API call still returns 401/403 |
+| 10 | Click `Reset to default (8)` | Public schema returns to the 8 default Integration operations; audit has `api_docs_visibility_reset` |
+
+---
+
+### UC-28 Centralized Variables encryption and LogMasker redaction
+
+Precondition: signed in as Global Admin (or Team Admin for team-scoped rows). Task templates resolve `{{ var.<key> }}` in the order Task-local → Team-scoped → Global; secrets are Fernet-encrypted at rest and masked in logs.
+
+| # | Action | Expected |
+|---|---|---|
+| 1 | Open `/variables`; create Global plain variable `GREETING=global-hello` and Global secret variable `API_TOKEN=super-secret-123` | Both are listed; the secret row shows `Secret` and never its plaintext |
+| 2 | Read back `GET /variables` | Plain row returns `value: "global-hello"`, `is_secret: false`; secret row returns `value: null`, `value_masked: "••••••••"`, `has_value: true` |
+| 3 | In PostgreSQL inspect `SELECT value FROM variables WHERE key='API_TOKEN'` and the `variable_created` audit detail | Stored value is ciphertext, not `super-secret-123`; audit detail carries key/scope/is_secret and no value |
+| 4 | Create a duplicate key, create a secret with an empty value, and use a Team Admin account on another team's variable | Duplicate 409 `variable key already exists`; empty secret 422 `secret variables require a non-empty value`; out-of-scope write 403 |
+| 5 | Publish a bash task that prints `{{ var.GREETING }}` and `{{ var.API_TOKEN }}`, with a task-local variable `GREETING=local-hello`; trigger and let the worker run it | Log shows `local-hello ***`; `super-secret-123` never appears in the log, API responses, or audit |
+| 6 | Remove the task-local `GREETING`; run as a Global user, then as a member of a team with Team-scoped `GREETING=team-hello` | Global run prints `global-hello ***`; team member run prints `team-hello ***` (Team wins over Global) |
+| 7 | In a `python` node call `taskops.variable("GREETING")`, `taskops.variable("API_TOKEN")`, and `taskops.variable("MISSING", default="fallback")`; also call `taskops.variable("MISSING")` without a default | Prints the resolved values with the secret masked as `***`; missing key with a default prints `fallback`; without a default raises `KeyError` and fails the attempt |
+| 8 | Short-secret boundary: create secret `PIN=42`; run bash `echo "{{ var.PIN }}"` alone, then `echo "pin={{ var.PIN }}"` | The alone line is masked to `***`; the embedded `pin=42` is not redacted — values shorter than 4 characters (`_REDACT_MIN = 4`) are masked only when they are the whole trimmed line |
+
+```bash
+curl -s -X POST http://127.0.0.1:8765/variables \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"key":"API_TOKEN","value":"super-secret-123","is_secret":true,"description":"example"}'
+# 201: {"value":null,"is_secret":true,"has_value":true,"value_masked":"••••••••",...}
+```
+
+---
+
+### UC-29 Task-level Failure Alerts and Duration SLA Alerts
+
+Configure one SMTP connection and one HTTP connection visible to the actor (test sink). Alert settings are per task via `PUT /dags/{id}/failure-alerts` or the task's Failure Alerts panel. Alerts are formal-only; SLA warnings reuse the same channels and never cancel the run.
+
+| # | Action | Expected |
+|---|---|---|
+| 1 | Save `alert_on_failure: true` with email and webhook enabled (valid `smtp_connection_id`, `email_to`, `http_connection_id`, optional `webhook_path`); click `Send Test Alert` (`POST /dags/{id}/failure-alerts/test`) | Test succeeds for both channels; email subject starts `[TaskOps Alert] Test alert for Task` and webhook payload has `event: "test_alert"`; no run is created |
+| 2 | Save `alert_on_failure: true` with neither channel enabled; call the test endpoint with no channel enabled | 422 `enable email or webhook alerts when failure alerts are enabled`; test with no channel returns 422 `enable email or webhook alerts before sending a test` |
+| 3 | Trigger a formal bash run that fails (`exit 1`) with the worker running; also run a debug failure | Formal failure sends one alert per enabled channel and writes `alert_sent`; debug failure sends nothing and writes no alert audit |
+| 4 | Set `alert_on_failure: false` and `sla_seconds: 120` with a channel enabled (failure alerts muted, SLA on) | Save succeeds; UI tag shows `SLA only`; a failed formal run sends no failure alert |
+| 5 | Trigger a formal run that stays `running` past `sla_seconds` (including an attempt waiting in a `rescheduled` sensor) and wait for the next worker poll | Exactly one SLA warning per channel; audit `sla_alert_sent`; `runs.sla_alerted_at` is set; the run keeps running (not cancelled) and later polls send no second warning |
+| 6 | Try `sla_seconds` values 59, `604800`, and `604801`; try setting a threshold with no channel enabled | 59 → 422; `604800` accepted; `604801` → 422; no channel → 422 `enable email or webhook alerts when an SLA warning threshold is set` |
+| 7 | Force an unreachable webhook/SMTP target on a failing formal run | Delivery is best-effort and bounded; audit records `alert_failed` (or `sla_alert_failed`); the run status is unchanged |
+| 8 | Turn both off (`alert_on_failure: false`, `sla_seconds: null`) and fail a formal run | No failure alert and no SLA alert; UI tag shows `Off` |
+
+---
+
+### UC-30 Global Scheduler Maintenance (`Pause Scheduler` + `skip_missed_on_resume`)
+
+Global Admins control scheduled fires in Admin → System Health → Scheduler Maintenance Mode (`GET/PUT /admin/settings/scheduler`). Manual triggers and in-flight runs are never paused.
+
+| # | Action | Expected |
+|---|---|---|
+| 1 | As non-admin call `GET` or `PUT /admin/settings/scheduler` | 403 |
+| 2 | As Global Admin pause with `{"paused": true, "reason": "DB upgrade"}` (UI `Pause all schedules`) | 200 `paused: true` with `reason`, `paused_by`, `paused_at`; audit `scheduler_paused` with reason; `GET /auth/me` returns `scheduler_paused.paused: true` with reason and `paused_at` |
+| 3 | While paused, call `POST /scheduler/tick` for a due enabled schedule and manually trigger a task | Tick returns `{"created_run_ids": []}` and creates no scheduled run; the manual trigger still returns 201; running runs finish normally |
+| 4 | Resume with `{"paused": false, "skip_missed_on_resume": true}` (checkbox `Skip missed schedules on resume` checked) | 200 paused false; enabled schedule cursors move to the resume time, pending unclaimed due fire rows before resume are deleted, audit `scheduler_resumed` has `skip_missed_on_resume: true` and `updated_dag_count`; the next tick does not queue windows missed during the pause |
+| 5 | Pause again, let a catch-up-enabled schedule pass its window, then resume with `skip_missed_on_resume: false` (checkbox unchecked) | Cursor is not advanced; the next tick queues the missed run according to the schedule's catch-up rules |
+
+---
+
+### UC-31 Task JSON Export / Import and Clone
+
+Export is credential-free; import and clone only bind connections visible in the acting user's Team Scope and never publish.
+
+| # | Action | Expected |
+|---|---|---|
+| 1 | On `/tasks` open a task's menu → `Export JSON`, or call `GET /dags/{id}/export` (also `?source=draft` and `?source=version&version_id=<id>`) | Downloads `<slug>.taskops.json` with `schema_version: 1`, `task` metadata, `definition`, and connection references; searching the document finds no password, private key, token, or other credential value |
+| 2 | Call `POST /dags/import` with the exported document and `{"dry_run": true}` | 200 preview with `published: false`, `schedule_enabled: false`, `nodes_count`/`edges_count`, matched connections, and `warnings.missing_connections`; no task is created |
+| 3 | Import as a user who can see Global + Team A connections but not Team B connections, where the export references a Team B-only connection | 201 Draft task; the Team B reference is cleared and listed in `warnings.missing_connections`; Global/Team A references are rebound by `{kind, name}`; no version is published and `schedule_enabled` is false |
+| 4 | Click `Import JSON` on `/tasks`: paste the document, preview, then import | Dialog shows the preview and any missing-connection warnings before creating the Draft task; the new task opens with no published version |
+| 5 | Open a task's menu → `Clone` (or `POST /dags/{id}/clone` with `{"name": "...", "source": "active"}` and also `"draft"`) | 201 independent Draft; schedule config copied but disabled and `schedule_cursor` cleared; failure-alert/SLA settings copied; connections outside the actor's Team Scope cleared with warnings; source task unchanged; no version published |
+| 6 | Inspect audits for the import and clone | `task_imported` / `task_cloned` record connection counts/warnings plus `published: false` and `schedule_enabled: false` |
+
+---
+
+### UC-32 Version Diff and Run Log Search
+
+| # | Action | Expected |
+|---|---|---|
+| 1 | Open a task workspace → History → `Compare`, choose two published versions (or `Compare with Active` for the saved draft) | `Compare versions` dialog shows node/edge/field changes with a changed-only toggle, added/removed/modified nodes, and line-level text/JSON diffs |
+| 2 | Compare identical versions or an unchanged draft | Dialog shows `No differences` |
+| 3 | Compare definitions containing a secret-looking field (for example a password/token value) | Values on secret-looking keys display `[redacted]` and never the raw secret |
+| 4 | Open a run with multiple node logs; type a keyword in `Search logs` on `/runs/{id}` or task logs | Case-insensitive matches are highlighted across the displayed node logs with a `current / total` count; Enter/Next and Shift+Enter/Prev cycle matches |
+| 5 | Click `Errors only`, then `Next error`; press Escape in the search field | Only lines matching `ERROR`, Python traceback, or `failed with exit code` remain; the count reflects errors and `Next error` jumps between them; Escape clears the query |
+
+---
+
+### UC-33 Self-Service Password Change and Environment Badge
+
+| # | Action | Expected |
+|---|---|---|
+| 1 | Sign in as a local account (`local` admin or `local_user`), open the header menu → `Change password` | Dialog asks for current, new, and confirm password; client validation requires current, 6–256 characters, new different from current, and confirm matching |
+| 2 | Submit a wrong current password repeatedly past `LOGIN_FAILURE_LIMIT` | 400 `Current password is incorrect.`; after the limit, 429 with `Retry-After` and the dialog shows the friendly retry message |
+| 3 | Submit a valid change while another session for the same username is active | 200 `{"status":"ok","revoked_other_sessions":n}`; current session stays signed in; the other session is revoked; the old password fails to log in and the new password succeeds; audit `password_changed` records the username and revoked count |
+| 4 | Call `POST /auth/change-password` with a service-account token, and with an LDAP session | Service account 403 `Service accounts cannot change passwords here.`; LDAP 403 `Password changes for LDAP accounts must be performed in your identity provider.`; neither account type shows the header Change password action |
+| 5 | Set `ENVIRONMENT=uat` on the API (optionally `ENV_BANNER_LABEL=UAT-2`, `ENV_BANNER_TONE=blue`) and restart; call `GET /system/env` signed out and load `/login` | Public response `{environment_label: "UAT", environment_tone: "amber"}` (or the sanitized override, max 24 chars; invalid tone falls back); the badge appears on `/login` and in the console header; the browser title is prefixed `[UAT] ` once per route |
+| 6 | Try `ENVIRONMENT=production` → `PROD` red; `staging` → `STAGING` amber; `development` → `DEV` neutral; unknown `qa2` → `QA2` neutral | Each inference matches; `GET /system/env` returns only the resolved sanitized label and tone |
+
+---
+
+## D. Shortest release smoke set (about 20 minutes)
+
+1. A1 → A2 → A3
+2. The B4 constant self-check
+3. UC-01, the full UC-02 table, UC-03, UC-04, UC-05, UC-06, UC-11, UC-12, UC-13, UC-15
+4. Record the result: date / commit SHA / machine / all green or not / failing item numbers
+5. Before a Production/UAT release, run the platform checks: UC-25 (Alembic 0001 → 0006), UC-26 (production fail-fast + Secure cookie), UC-27 (metrics + `/api-docs`), UC-28 (Variables), UC-29 (Failure/SLA alerts), UC-30 (Pause Scheduler), UC-31 (Task JSON transfer), UC-32 (Version Diff + log search), UC-33 (password change + Environment Badge)
+
+---
+
+## E. Locked rules and agreed decisions
 
 | Point | Case rule (agreed by Lucas) | Repo-status note |
 |---|---|---|
-| Roles | `viewer` / `operator` / `developer` / `admin` + the local emergency admin | Already matches the repo |
-| Clear allowed when | **Not** `running` **and not** `queued` | If a comment/UI still says "only refuse running", the coder must change it to refuse `queued` too |
-| Clear cascade | The dialog **defaults to cascading downstream, switchable off** | Default checked, can be unchecked in the implementation |
-| Clear confirmation text | `I understand there is no automatic rollback, and I confirm.` | The `CLEAR_CONFIRM_TEXT` constant already matches |
-| Design route | `/tasks/[id]/design` | Already matches the repo |
+| Roles | `viewer` / `operator` / `developer` / `admin` + the local emergency admin | Enforced by the RBAC layer and role mapping |
+| Clear allowed when | **Not** `running` **and not** `queued` | Enforced by `clear_policy.py` |
+| Clear cascade | The dialog **defaults to cascading downstream, switchable off** | Default checked, can be unchecked in the UI |
+| Clear confirmation text | `I understand there is no automatic rollback, and I confirm.` | `CLEAR_CONFIRM_TEXT` matches |
+| Design route | `/tasks/[id]/design` | Matches the repo |
 | concurrency | An integer, default `1`. Formal Runs take a slot; debug / try-run / dry-run do not. At the limit: 409 + holder | See UC-06 |
+| Active version | Publishing defaults to `set_active: true`; `POST /dags/{id}/versions/{version_id}/activate` switches active; non-editor runners and service accounts are locked to active | See UC-15 |
+| Archive | The **active** version returns 400, `The active version cannot be archived.` Switch active first; no unarchive | See UC-15 |
 | Unpublished / dry-run | A formal trigger returns 400 and the copy allows edit, debug, dry-run. A dry-run does not execute operators and does not enter formal history | See UC-14 |
-| Archive | The latest published version returns 400, `The latest version cannot be archived.` No unarchive | See UC-15 |
 | Connection deletion | Any `data_source` / `host` key (including nested, any operator). An unpublished debug snapshot still blocks; archived versions do not | See UC-16 |
 | Cancel | Only `queued`\|`running`, and the request goes straight to `cancelled`. `CancelWatch` best-effort stops the process group or interrupts the SQL | See UC-17 |
-| API | The paths above are implemented; `/health` stays public | Send Bearer after login. See the README Exercise |
+| API | Session Bearer after login; `/health`, `/system/env`, and the public `/api-docs` subset stay public; `/metrics` is never public | See UC-27; README Exercise |
 | Audit | Business writes stay append-only; ordinary writes cannot UPDATE/DELETE. Only an admin can `DELETE /audits/{id}` or `POST /audits/purge` by cutoff | Non-admin gets 403. The audit page has the entries. See UC-12 |
 | List pages | `GET /runs`, `GET /audits`, `GET /dags/{id}/runs`, `GET /dags/{id}/debug-runs`, and `GET /dags/{id}/dry-runs` take `limit` (default 50, max 200) and `offset` (default 0). The body is `items`, `total`, `limit`, `offset`, `has_more`. Runs and audits are newest id first. | Runs, Audit, and task history show next/prev. `GET /dags` stays a full list. |
+| Variables | `{{ var.<key> }}` and `taskops.variable()` resolve Task-local → Team → Global; secrets are Fernet-encrypted and masked by `LogMasker` (`< 4` characters: whole trimmed line only) | See UC-28 |
+| Operator docs | Any operator addition or parameter/behaviour change updates `frontend/lib/operatorGuide.ts` (`/operator-guide`) and its tests in the same PR | See ARCHITECTURE-LOCK Operators |
+| Alerts | Formal runs only; failure alerts muted + SLA threshold = `SLA only`; `Send Test Alert`; SLA warnings never cancel the run | See UC-29 |
+| Scheduler maintenance | `Pause Scheduler` stops scheduled fires only; manual triggers and running runs continue; resume `skip_missed_on_resume: true` skips missed windows | See UC-30 |
 
-*QA · executable release checklist · aligned with the README and the frontend shell copy*
+*QA · executable release checklist · aligned with `main@8c2ec49` on 2026-12-21*

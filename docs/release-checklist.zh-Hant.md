@@ -1,17 +1,17 @@
-# TaskOps — 發佈前檢查清單（腳手架）
+# TaskOps — 發佈前檢查清單
 
 [English](release-checklist.md) | **繁體中文**
 
 倉：https://github.com/Lucas999chim/taskops · `main` · public
-口徑（Lucas 已拍板）：角色名 `developer`；Clear **僅**在非 `running`/`queued` 時可清；彈窗**默認級聯下游但可選**；確認文案「I understand there is no automatic rollback, and I confirm.」。倉內若仍寫「僅 running 拒絕」屬待改註釋/實現，用例以本拍板爲準。  
-標記：`✅ 今日可跑`｜`🚧 業務接線後接着跑（步驟已寫好）`  
-新增行爲（concurrency、未發佈 / dry-run、歸檔、連接刪除、Cancel）的界面和接口文案默認英文；本腳手架其餘中文步驟不改。
+狀態：現行平台嘅發佈驗證清單，已按 `main@8c2ec49`（2026-12-21）對齊。以下每一步都可以直接對住 A 節起好嘅 stack 執行。
+口徑（Lucas 已拍板）：角色名 `developer`；Clear **僅**在非 `running`/`queued` 時可清；彈窗**默認級聯下游但可選**；確認文案「I understand there is no automatic rollback, and I confirm.」。
+API 與介面文案為英文；指令假設 A 節嘅 stack 已啟動，`$TOKEN` 為 Global Admin 登入取得嘅 bearer token（見 README Exercise）。
 
 ---
 
 ## A. 起服（所有 UC 共用）
 
-### A1. API ✅
+### A1. API
 
 ```bash
 cd backend
@@ -34,7 +34,7 @@ curl -s http://127.0.0.1:8765/health
 | A1.2 | 以 curl 呼叫 `http://127.0.0.1:8765/health` | 正文恰好 `{"status":"ok"}` |
 | A1.3 | 檢查 PostgreSQL 連線與 `backend/data/` | 所設定的 PostgreSQL 16 資料庫可回應簡單查詢；`credential.key` 存在，或 `backend/data/` 可寫入 |
 
-### A2. Worker ✅
+### A2. Worker
 
 ```bash
 cd backend
@@ -44,11 +44,11 @@ python -m app.worker
 
 | 步驟 | 操作 | 期望 |
 |---|---|---|
-| A2.1 | 啓動 worker | 日誌含 `worker starting (poll=2.0s, retry=5.0s)`（間隔以 env 爲準） |
+| A2.1 | 啓動 worker | 日誌含 `worker starting (poll=2.0s, retry=5.0s, node slots=4)`（間隔與 slots 以 env 爲準） |
 | A2.2 | 等一輪（隊列爲空） | 出現 `no queued run to claim` |
 | A2.3 | Ctrl+C | `worker stopped`，乾淨退出 |
 
-### A3. 前端 ✅
+### A3. 前端
 
 ```bash
 cd frontend
@@ -60,17 +60,17 @@ npm run dev
 | 步驟 | 操作 | 期望 |
 |---|---|---|
 | A3.1 | 打開 http://127.0.0.1:43123/ | 重定向到 `/tasks` |
-| A3.2 | 看 `.env.local` | `NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8765` |
+| A3.2 | 看 `.env.local` | `API_BASE_URL=http://127.0.0.1:8765` 與 `SESSION_ABSOLUTE_TTL_HOURS=12` |
 
 ---
 
-## B. 腳手架結構冒煙 ✅
+## B. 倉庫結構與共用自檢
 
 | # | 操作 | 期望 |
 |---|---|---|
-| B1 | 確認目錄 | 根下有 `backend/` `frontend/` `docs/nginx.example.conf` `README.md` |
-| B2 | `ls backend/app/models/` | 含 `run.py` `attempt.py` `dag.py` `dag_version.py` `role_mapping.py` `audit.py` `data_source.py` `host.py` |
-| B3 | `ls frontend/app/(console)/` | 含 `tasks` `runs` `connections` `audit` `admin` |
+| B1 | 確認目錄 | 根下有 `backend/` `frontend/` `docs/` `.github/workflows/ci.yml` `docker-compose.yml` `docker-compose.live-sql.yml` `README.md` |
+| B2 | `ls backend/app/models/` | 含 `dag.py` `dag_version.py` `run.py` `attempt.py` `variable.py` `access.py` `audit.py` `data_source.py` `host.py` `http_connection.py` `smtp_connection.py` `role_mapping.py` |
+| B3 | `ls "frontend/app/(console)/"` 與 `ls frontend/app/` | Console 路由含 `page.tsx` `tasks` `runs` `connections` `variables` `operator-guide` `audit` `admin`；`frontend/app/` 另有 `login` 與 `api-docs` |
 | B4 | 常量自檢（在 `backend/` + venv） | 見下命令 |
 
 ```bash
@@ -83,106 +83,105 @@ from app.models import (
 from app.config import get_settings
 s = get_settings()
 assert CLEAR_CONFIRM_TEXT == "I understand there is no automatic rollback, and I confirm."
-assert OPERATORS == ("sql_execute", "ssh", "bash", "timedelta", "python", "branch", "sql_export", "http", "sftp", "sftp_sensor")
+assert OPERATORS == (
+    "sql_execute", "sql_check", "sql_branch", "ssh", "bash", "timedelta",
+    "python", "python_branch", "python_sensor", "branch", "empty",
+    "sql_export", "http", "sftp", "sftp_sensor", "sql_sensor",
+    "external_task_sensor", "send_email",
+)
+assert len(OPERATORS) == 18
 assert DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM is False
 assert LOG_PATH_TEMPLATE == "logs/{dag_id}/{run_id}/{attempt_id}.log"
 assert {r.value for r in RoleName} == {"admin", "developer", "operator", "viewer"}
 assert {r.value for r in RunStatus} == {"queued", "running", "success", "failed", "cancelled"}
 assert s.local_admin_username == "admin"
 assert s.api_port == 8765
-print("OK", CLEAR_CONFIRM_TEXT, OPERATORS, s.local_admin_username)
+print("OK", CLEAR_CONFIRM_TEXT, len(OPERATORS), s.local_admin_username)
 PY
 ```
 
-期望：打印 `OK ...`，無 AssertionError。
+期望：打印 `OK I understand there is no automatic rollback, and I confirm. 18 admin`，無 AssertionError。
 
 ---
 
-## C. UC-01～13 可執行步驟
+## C. UC-01～33 可執行步驟
 
-### UC-01 三件套起服與健康檢查 ✅
+### UC-01 三件套起服與健康檢查
 
 前置：無。
 
 | # | 操作 | 期望 |
 |---|---|---|
 | 1 | 按 A1 起 API | `/health` = `{"status":"ok"}` |
-| 2 | 按 A2 起 Worker | 出現 `no queued run to claim` |
-| 3 | 按 A3 起前端 | `/` → `/tasks` |
-| 4 | 瀏覽器開 http://127.0.0.1:43123/admin | 頁內 API 探活成功（綠/成功 Alert，含 `/health` 響應） |
-| 5 | 停掉 API 後刷新 `/admin` | HealthProbe 變爲失敗提示（可再起 API 恢復） |
+| 2 | 按 A2 起 Worker | 閒置時日誌出現 `no queued run to claim` |
+| 3 | 按 A3 起前端 | `/login` 可開；登入後進入 `/` Dashboard |
+| 4 | 登入後開 `/admin`，切到 `System Health` 分頁 | 頁內 API 探活成功並顯示 `/health` 響應 |
+| 5 | 停掉 API 後刷新探活（可選） | 探活變為失敗提示；重起 API 可恢復 |
 
 通過標準：1–4 全過；5 可選。
 
 ---
 
-### UC-02 路由殼全可達 ✅
+### UC-02 路由殼全可達
 
-前置：前端已起（API 可選）。
+前置：A1–A3 嘅 stack 已啟動。
 
-| # | 打開 URL | 期望看見 |
+| # | 打開 URL | 期望 |
 |---|---|---|
-| 1 | `/login` | 標題「登錄」；用戶名/密碼錶單；說明 LDAP+本地 admin 未接入 |
-| 2 | `/tasks` | 標題「任務」；Stub「骨架尚未…」；「新建任務」**禁用**；空表「暫無任務」；鏈接「打開設計畫布佔位」 |
-| 3 | `/tasks/demo/design` | 標題含 `設計 · demo`；算子名單提示；空 React Flow；畫布 Panel「畫布佔位，算子尚未實現」 |
-| 4 | `/runs` | 標題「運行」；狀態機文案；鏈接「打開運行詳情佔位」；空表「暫無運行」 |
-| 5 | `/runs/demo` | 標題 `運行 demo`；Clear 警告；**Clear 按鈕禁用**；日誌路徑模板展示 |
-| 6 | `/connections` | Tabs「數據源」「主機」；兩表皆空 |
-| 7 | `/audit` | 見 UC-12。admin 有「刪除」和「清理更早記錄」；非 admin 無刪改入口 |
-| 8 | `/admin` | 角色表四行 `admin/developer/operator/viewer`；API HealthProbe |
-| 9 | 側欄依次點 任務/運行/連接/審計/管理 | URL 與高亮一致（`AppShell.tsx`） |
-
-快捷入口：`/tasks` 點「打開設計畫布佔位」→ `/tasks/demo/design`；`/runs` 點「打開運行詳情佔位」→ `/runs/demo`。
+| 1 | 未登入打開 `/login` | 用戶名/密碼登入表單；錯誤憑證留在頁內；本地 admin 可登入 |
+| 2 | 登入後 `/`（Dashboard）；未登入開任何受保護 URL | 登入後 Dashboard 載入；未登入受保護 URL 重定向 `/login` |
+| 3 | `/tasks` 與 `/tasks/{id}` | 任務工作區列出可見任務；可新建及打開任務；`/tasks/{id}/design` 打開獨立設計器 |
+| 4 | `/runs` 與 `/runs/{id}` | 運行列表與詳情載入，顯示 attempts、日誌與操作按鈕 |
+| 5 | `/connections` | 分頁：Data sources、Hosts、HTTP connections、SMTP connections |
+| 6 | `/variables` | 有 variable 讀取權限嘅用戶可載入頁面；冇權限時側欄唔顯示入口 |
+| 7 | `/operator-guide` | 應用內指南打開，覆蓋全部內建算子加 `start` |
+| 8 | `/api-docs`（未登入亦可） | Scalar API Reference 渲染公開 Integration 子集；Global Admin 可切換 Full API |
+| 9 | `/audit` | Admin 見到 Delete / Purge earlier records；非 admin 無刪改入口（見 UC-12） |
+| 10 | `/admin` | Global Admin 見到分頁 Identities、Teams、Roles、Folders、LDAP Mapping、API Clients、API Docs、Plugins、System Health；非 admin 導航隱藏 Admin，直接打 admin API 回 403 |
+| 11 | 依次點側欄項目 | URL 同高亮一致（`AppShell.tsx`）；頁頭有 Operator Guide 連結、環境徽章，本地密碼帳號有 `Change password` |
 
 ---
 
-### UC-03 設計器佔位與默認傳出文案 ✅
+### UC-03 設計器畫布與默認傳出文案
+
+前置：以有 task edit/publish 權限嘅帳號登入。
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | 打開 `/tasks/demo/design` | 畫布渲染，無節點 |
-| 2 | 嘗試拖動畫布空白處節點 | 無節點可拖（`nodesDraggable=false`） |
-| 3 | 讀頁內 Alert | 寫明 `pass_output_to_downstream` **默認 false** |
-| 4 | 讀 PageHeader description | 列出五算子：`sql_execute` `ssh` `bash` `timedelta` `python` |
-
-🚧 補測（接線後）：調色板拖入五類節點；新建節點該字段默認爲 false；可保存到 `DagVersion.definition`。
+| 1 | 新建任務並打開 `/tasks/{id}/design` | React Flow 畫布渲染；調色板列出 `GET /operators/catalog` 嘅內建算子 |
+| 2 | 由調色板拖一個算子（例如 `bash`）到畫布 | 節點出現並有配置檢查器；`pass_output_to_downstream` 默認為關/false |
+| 3 | 讀頁內傳出說明 | 寫明 `pass_output_to_downstream` **默認 false** |
+| 4 | 儲存草稿並發佈版本 | `GET /dags/{id}/versions` 返回含已儲存 `definition` 嘅版本 |
+| 5 | 嘗試發佈非法圖（例如有環） | 儲存/發佈被拒並顯示驗證錯誤 |
 
 ---
 
-### UC-04 角色枚舉與本地 admin 配置 ✅ / 🚧
-
-**今日（模型+UI 文案）**
+### UC-04 角色、本地 admin 與權限
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | 跑 B4 常量自檢 | `RoleName` 僅四值，含 `developer` 不含 `editor` |
-| 2 | 打開 `/admin` 角色表 | 四行與上一致；註明角色名鎖定不可增 |
-| 3 | 讀 `backend/.env.example` | 有 `LOCAL_ADMIN_USERNAME=admin`；**無密碼字段** |
-| 4 | 讀 Stub | 本地 admin 來自 env，不在角色映射表 |
-
-**🚧 接線後**
-
-| # | 操作 | 期望 |
-|---|---|---|
-| 5 | 分別以 viewer/operator/developer/admin 登錄 | 能力符合矩陣（見舊版大綱 §UC-04）；viewer 不可觸發 Run；僅 admin 可改 `/admin` |
-| 6 | 嘗試經 UI 再建本地應急 admin | 失敗 |
+| 1 | 跑 B4 常量自檢 | `RoleName` 恰好四值 `admin` `developer` `operator` `viewer`；無 `editor` |
+| 2 | 讀 `backend/.env.example` | 含 `LOCAL_ADMIN_USERNAME=admin` 同 `LOCAL_ADMIN_PASSWORD`；密碼於首次啟動 hash 成唯一本地應急 admin，唔係角色映射列 |
+| 3 | 以 Global Admin 打開 `/admin` | 全部 Admin 分頁存在；Roles 入面四個系統角色受保護，另有八個原子權限 |
+| 4 | 分別以 viewer / operator / developer / admin 登入 | 能力符合角色矩陣：viewer 不可觸發 Run；非 admin 不可改 `/admin` 設定（403）；只有 Global Admin 可管理 Global variables |
+| 5 | 嘗試經 UI 或 API 再建本地應急 admin | 無此入口；本地應急 admin 維持單一 |
 
 ---
 
-### UC-05 登錄殼 ✅ / 🚧
+### UC-05 登入、登出與 session 閘門
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | 打開 `/login` | 用戶名、密碼、主按鈕「登錄」 |
-| 2 | 任意填寫後點「登錄」 | 頂部 info：登錄尚未接入；主體是 LDAP，另有一個本地 admin |
-| 3 | 點「返回任務列表」 | 到 `/tasks`（**現無鑑權門禁**） |
-| 4 | 從頭欄點「登錄」 | 到 `/login` |
-
-🚧 接線後：正確憑證進控制檯；錯誤憑證留在登錄頁；登出後直打業務 API → 401；未登錄訪問 `/tasks` 等 → 重定向 `/login`。
+| 1 | 未登入打開 `/login` | 用戶名/密碼登入表單，主按鈕 `Login` |
+| 2 | 提交錯誤憑證 | 留在 `/login` 並顯示錯誤；失敗次數計入 `LOGIN_FAILURE_LIMIT`，超限回 429 同 `Retry-After` |
+| 3 | 提交正確憑證 | 登入並進入 `/` Dashboard；BFF 設 HttpOnly、SameSite=Lax 嘅 `session` cookie |
+| 4 | 未登入訪問受保護 URL | 重定向 `/login` |
+| 5 | 點登出，再用舊 bearer token 或用無 token 打業務 API | 回到 `/login`；舊 token 回 401 `session revoked`；未驗證業務 API 回 401 |
+| 6 | 本地帳號：頁頭選單 → `Change password` | 見 UC-33（自助改密碼） |
 
 ---
 
-### UC-06 觸發 Run + concurrency 409 ✅
+### UC-06 觸發 Run + concurrency 409
 
 `concurrency` 是整數，≥ 1，新建任務默認 `1`。只統計 `queued` 或 `running` 的正式 Run。debug、try-run、dry-run 不佔槽。前置：API 已起；`$TOKEN` 見 README Exercise 的登錄（下文 UC-14～17 共用）。
 
@@ -221,67 +220,52 @@ curl -s -o /tmp/conflict.json -w '%{http_code}\n' -X POST "http://127.0.0.1:8765
 
 ---
 
-### UC-07 Run / Attempt 狀態機 🚧
-
-今日：
+### UC-07 Run / Attempt 狀態機
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | B4 中 `RunStatus` 五值 | `queued running success failed cancelled` |
-| 2 | `/runs` 與 `/runs/demo` 文案 | 生命週期與上一致；說明 Attempt 與 Run 同步 |
-
-接線後：
-
-| # | 操作 | 期望 |
-|---|---|---|
-| 3 | 觸發 → Worker 領取 | `queued → running` |
-| 4 | 成功結束 | → `success`；Attempt 同狀 |
-| 5 | 失敗，或按 UC-17 cancel | 失敗爲 `failed`。cancel 只從 `queued` 或 `running` 直接到 `cancelled` |
-| 6 | 非法跳躍（如 `success → running`，或對 `queued` 調 complete success） | API 400，`detail.message` 爲 `invalid transition`；Run 與 Attempt 保持原狀態 |
+| 1 | B4：`RunStatus` 五值 | `queued running success failed cancelled` |
+| 2 | 觸發 bash Run 並由 worker 領取 | Run 與 Attempt 由 `queued → running`；`/runs` 與 `/runs/{id}` 顯示生命週期 |
+| 3 | bash 節點成功結束 | Run 與 Attempt → `success` |
+| 4 | bash 節點 exit 1，或按 UC-17 cancel | 失敗 → `failed`；cancel 只由 `queued` 或 `running` 直接到 `cancelled` |
+| 5 | 跑一個首次 poke 未就緒嘅 sensor 節點（見 UC-09） | Run 保持 `running` 時 Attempt 變 `rescheduled`；之後被喚醒，Attempt 回到 `queued` 再 `running` |
+| 6 | 對 `queued` run 呼叫 `POST /runs/{id}/complete`，正文 `{"status":"success"}` | 400，`detail.message` = `invalid transition`，附 `current` 與 `target`；Run 與 Attempt 維持原狀態 |
 
 ---
 
-### UC-08 Worker 搶單 ✅ 空環 / 🚧 真搶
+### UC-08 Worker 搶單：每條 queued run 只被認領一次
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | 只起一個 `python -m app.worker` | 循環正常，見 UC-01 |
-| 2 | 再開一個終端起第二個 worker | 兩個都連 DB、都打印 `no queued run to claim`；**都不改行** |
-| 3 | 讀 `worker.py` 模塊頭註釋 | 寫明搶單鎖不是 API `concurrency` 鎖：worker 不返回 409，不寫 `trigger_rejected` |
-
-🚧 接線後：投放一條 `queued` Attempt；雙 worker；僅一條變爲 `running`；另一進程不雙執行。
+| 1 | 起一個 `python -m app.worker` | 日誌含 `worker starting …`；閒置時有 `no queued run to claim` |
+| 2 | 另一終端起第二個 worker | 兩者都連 DB，閒置時都印 `no queued run to claim`；都唔改 row |
+| 3 | 兩個 worker 同時運行時觸發一條正式 run | 只有一個 worker 印 `claimed run <id>`；另一個唔會認領或執行同一條 run；run 只完成一次 |
+| 4 | 讀 `worker.py` 模塊頭註釋 | 寫明搶單鎖唔係 API `concurrency` 鎖：worker 唔回 409，亦唔寫 `trigger_rejected` |
+| 5 | Ctrl+C 停兩個 worker | 乾淨退出；日誌有 `worker stopped` |
 
 ---
 
-### UC-09 五算子 + 日誌路徑 ✅ 常量 / 🚧 執行（本刀先 bash + sql_execute）
+### UC-09 內建算子套件與 attempt 日誌
 
-Cancel 的可執行步驟在 UC-17。本表只保留算子與日誌。
-
-| # | 操作 | 期望 |
-|---|---|---|
-| 1 | B4：`OPERATORS` | 含 `branch` |
-| 2 | `/tasks/demo/design` 文案 | 五算子點名 |
-| 3 | `/runs/demo` 日誌項 | 展示 `logs/{dag_id}/{run_id}/{attempt_id}.log` |
-| 4 | `echo $PWD` 在 backend 看 `LOG_DIR` | 默認相對 `backend/logs`（文件腳手架期可不存在） |
-
-🚧 **本刀（bash + sql_execute）接線後**：
+前置：API、worker、前端運行中；`$TOKEN` 為 Global Admin token。
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 5 | 線性兩節點均爲 `bash`（如 `echo a` → `echo b`），trigger + worker | 拓撲順序執行；兩 Attempt success；Run success；兩份日誌落在模板路徑 |
-| 6 | `sql_execute` 指向測試 DataSource，合法 SQL | Attempt/Run success；日誌無明文密碼 |
-| 7 | `sql_execute` 故意錯誤 SQL 或壞連接 | Attempt/Run failed；日誌與 API 響應無明文 secret |
-| 8 | 上游 bash 失敗（exit 1）+ 下游 bash | 下游不跑成 success；Run failed |
-| 9 | `ssh` / `python` / `timedelta` | 本表不測成功路徑。倉內已會執行，不是「顯式失敗」 |
-| 10 | 長跑 `bash` 或 `sql_execute` 中 cancel | 見 UC-17。該請求內已是 `cancelled`；worker 側 best-effort 停進程組或打斷 SQL |
-| 11 | `GET` DataSource/Connection 列表或詳情 | **無**密碼明文、無解密 secret 字段給前端 |
-| 12 | Clear 後重跑 | 舊 Attempt 只讀不變；新 Attempt 再執行並寫新日誌 |
-
-聲明外：LDAP；本表不把 `ssh`/`python`/`timedelta` 的成功路徑當必測。Cancel 的進程組與 SQL 打斷見 UC-17。
+| 1 | B4：`OPERATORS` | 鎖定 18 個 id 嘅 tuple：`sql_execute` `sql_check` `sql_branch` `ssh` `bash` `timedelta` `python` `python_branch` `python_sensor` `branch` `empty` `sql_export` `http` `sftp` `sftp_sensor` `sql_sensor` `external_task_sensor` `send_email`；`start` 係控制節點，唔在 `OPERATORS` 內 |
+| 2 | 打開 `/operator-guide`；呼叫 `GET /operators/catalog` | 指南覆蓋全部 18 個內建算子加 `start`，有參數、例子與規則；catalog 返回算子契約 |
+| 3 | 查 `LOG_DIR`（預設 `backend/logs`）與已完成 run 嘅日誌區 | Attempt 日誌位於 `logs/{dag_id}/{run_id}/{attempt_id}.log`（`LOG_PATH_TEMPLATE`） |
+| 4 | 發佈線性兩節點 bash 圖（`echo a` → `echo b`），trigger 並由 worker 執行 | 拓撲順序執行；兩個 Attempt 與 Run 都成功；兩份日誌落在模板路徑 |
+| 5 | `sql_execute` 對測試 DataSource 用合法 SQL；再用故意錯誤 SQL 或壞連接 | 合法：成功；錯誤：失敗；日誌與 API 響應都無明文密碼 |
+| 6 | 上游 bash exit 1，下游 bash | 下游唔會跑成成功；Run failed |
+| 7 | 跑 `/operator-guide` 入面其餘算子嘅例子（`python`、`python_branch`、`sql_check`、`sql_branch`、`branch`、`timedelta`、`http`、`sftp`、`sftp_sensor`、`send_email`、`empty`） | 每個都符合 `/operator-guide` 記載；調色板與指南唔缺任何內建算子 |
+| 8 | Reschedule sensors（`sql_sensor`、`external_task_sensor`、`python_sensor`）：跑一個首次 poke 未就緒、之後 poke 成功嘅 sensor | 未就緒嘅 poke 將 Attempt 泊成 `rescheduled`（釋放 lease 與 slot，Run 保持 `running`）；之後一次 poll 喚醒，下一個 poke 成功；`soft_fail` timeout 終結為 `cancelled`，否則 `failed`；由 secret 推導嘅 wake 時間日誌顯示 `***` |
+| 9 | 取消長跑 `bash` 或 `sql_execute` | 見 UC-17；響應已係 `cancelled`，worker best-effort 停進程組或打斷 SQL |
+| 10 | `GET` DataSource / Host / HTTP / SMTP 連接列表或詳情 | 唔返回明文密碼、私鑰或 token 欄位 |
+| 11 | Clear 後重跑某節點 | 舊 Attempt 只讀不變；新 Attempt 執行並寫新日誌 |
 
 ---
 
-### UC-10 pass_output_to_downstream ✅
+### UC-10 pass_output_to_downstream
 
 上游成功且開關爲 true 時，打印 `XCOM {"鍵": "值"}`（值爲字符串、布爾或數字），寫入該 run 的 `attempt_xcom`。直接下游在 `command`、`code` 或 `sql` 裏寫 `{{ xcom.<節點id>.<鍵> }}`。普通 stdout 不進入 env 或 stdin。缺鍵、非直接上游、非法 JSON、超長或超過 32 個鍵時，該 attempt 失敗，日誌寫明原因。清 run 未重跑的節點保留自己的 XCom 行，只重跑下游時仍可讀取；被重跑的節點會先刪除舊行，新發布覆蓋舊值。
 
@@ -300,26 +284,19 @@ Cancel 的可執行步驟在 UC-17。本表只保留算子與日誌。
 
 ---
 
-### UC-11 Clear ✅ 文案殼 / 🚧 行爲
+### UC-11 Clear（級聯與確認文案）
 
 **拍板規則**：`running` **或** `queued` → 拒絕 Clear；其餘狀態可清；彈窗默認勾選「級聯下游」但可取消；確認輸入必須等於 `CLEAR_CONFIRM_TEXT`。
 
 | # | 操作 | 期望 |
 |---|---|---|
 | 1 | B4 | `CLEAR_CONFIRM_TEXT == "I understand there is no automatic rollback, and I confirm."` |
-| 2 | 打開 `/runs/demo` | 見 Clear 相關提示與禁用按鈕（腳手架文案可能仍只寫 running——記爲文案債，實現須拒 queued） |
-| 3 | 看 Clear 按鈕 | **disabled**（腳手架） |
-
-🚧 接線後（以拍板爲準，不跟舊註釋「僅 running」）：
-
-| # | 操作 | 期望 |
-|---|---|---|
-| 4 | 對 `running` Run 調 Clear | 拒絕 |
-| 5 | 對 `queued` Run 調 Clear | **拒絕**（與拍板一致；若倉註釋未改，開 issue/PR 改註釋與實現） |
-| 6 | 對 `success`/`failed`/`cancelled` 調 Clear，確認字**差一字** | 拒絕 |
-| 7 | 確認字完全一致、級聯保持默認勾選 | 本 Run + 下游清除 |
-| 8 | 確認字正確、**取消**級聯勾選 | 只清本 Run，下游保留 |
-| 9 | 打開彈窗後點取消 | 數據仍在 |
+| 2 | 對 `running` Run 點 Clear 或呼叫 `POST /runs/{id}/clear` | 拒絕（`clear_refused_while_queued_or_running`） |
+| 3 | 對 `queued` Run 點 Clear 或呼叫 `POST /runs/{id}/clear` | **拒絕**（`clear_refused_while_queued_or_running`） |
+| 4 | 對 `success`/`failed`/`cancelled` Run 輸入差一字嘅確認字 | 拒絕（`confirm_text_mismatch`）；確認字必須完全一致 |
+| 5 | 確認字完全一致，級聯保持默認勾選 | 本 Run 及下游被清；`run_id` 不變；舊 Attempt 保留為只讀歷史；審計記 `clear` |
+| 6 | 確認字完全一致，**取消**級聯勾選 | 只清本 Run，下游保留 |
+| 7 | 打開彈窗後點取消 | 數據不變 |
 
 ---
 
@@ -341,18 +318,18 @@ Cancel 的可執行步驟在 UC-17。本表只保留算子與日誌。
 
 ---
 
-### UC-13 Admin ✅ 殼 / 🚧 鑑權
+### UC-13 Admin 控制台
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | `/admin` | 四角色表 + 本地 admin 說明 + HealthProbe |
-| 2 | 側欄「管理」可進（現無角色門禁） | 頁可打開 |
-
-🚧：非 admin → 前端隱藏入口且 API 403；admin / 本地 `LOCAL_ADMIN_USERNAME` 可進；不可 UI 創建第二個本地應急賬號。
+| 1 | Global Admin 打開 `/admin` | Admin 分頁：Identities、Teams、Roles、Folders、LDAP Mapping、API Clients、API Docs、Plugins、System Health（Scheduler Maintenance Mode + API health probe） |
+| 2 | 非 admin 打開控制台 | 導航隱藏 Admin 入口；非 admin 直接打 `/admin/settings/*` 回 403 |
+| 3 | Global Admin 改角色/團隊/資料夾/API Docs 設定 | 儲存成功並寫審計；Team Admin 只可管理自己團隊成員 |
+| 4 | 嘗試再建本地應急 admin | 不可行；本地帳號維持單一 `LOCAL_ADMIN_USERNAME` 身份 |
 
 ---
 
-### UC-14 未發佈文案與 dry-run ✅
+### UC-14 未發佈文案與 dry-run
 
 正式 trigger 不能跑未發佈的任務或版本。debug 與 dry-run 可以，並且不發佈那份 definition。dry-run 只檢查圖、配置和連接，不執行算子。前置同 UC-06 的 `$TOKEN`。
 
@@ -383,32 +360,35 @@ DRY=$(curl -s -X POST "http://127.0.0.1:8765/dags/$DAG/dry-run" \
 
 ---
 
-### UC-15 歸檔最新版本 ✅
+### UC-15 生效版本與歸檔保護
 
-`POST /dags/{id}/versions/{version_id}/archive` 歸檔已發佈版本，行還在。`GET /dags/{id}/versions` 包含已歸檔行。最新已發佈且未歸檔的版本返回 400。再歸檔同一個舊 id 仍是 archived。沒有 unarchive。
+發佈版本默認 `set_active: true`，會將新版本設為生效版本；第一個發佈版本即使 `set_active: false` 都一定成為生效版本。`POST /dags/{id}/versions/{version_id}/activate` 可將任何已發佈、未歸檔、非空版本設為生效版本。`POST /dags/{id}/versions/{version_id}/archive` 歸檔已發佈版本，row 保留；`GET /dags/{id}/versions` 包含已歸檔 row。歸檔**生效中**版本回 400，`detail` 恰好 `The active version cannot be archived.`——要先切換生效版本。沒有 unarchive。舊資料 `active_version_id = NULL` 或失效指針會回退到最新已發佈、未歸檔、非空版本。非編輯 runner 與 service account 鎖定生效版本。
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | 只發布 v1。`POST .../versions/{v1}/archive` | 400。`detail` 恰好 `The latest version cannot be archived.`。`GET /dags/{id}/versions` 仍只有 v1，`archived` 爲 false |
-| 2 | 再發布 v2、v3。歸檔 v3 | 同樣 400。三版都還在列表裏 |
-| 3 | 歸檔 v1，再歸檔 v2 | 都 200，響應 `archived` 爲 true。再歸檔 v3 仍 400。`GET .../versions` 仍含 v1、v2、v3，其中 v1 與 v2 的 `archived` 爲 true，v3 爲 false |
-| 4 | 對已歸檔的 v1 再 `POST .../archive` | 200，仍是 archived。`POST .../versions/{v1}/unarchive` 爲 404。沒有 unarchive |
-| 5 | `POST /dags/{id}/debug` 寫入未發佈快照後，再歸檔當前最新已發佈版；然後歸檔該快照 id | 最新已發佈版仍 400，detail 仍是 latest 那句。快照爲 400，detail 爲 `This version is not published and cannot be run formally. You can debug or dry-run it.` |
-| 6 | 打開設計頁版本表 | 最新一行是英文 `Latest`，沒有 Archive。更舊一行有 Archive。確認文案寫明 archive cannot be undone |
-| 7 | 歸檔舊版後看設計頁版本表、Debug target，以及任務頁 Run 的版本菜單 | 已歸檔行仍在，灰色並標 `Archived`，沒有 Archive，也不能選作 debug、dry-run、try 或正式 Run。該版本已有的 Run 仍能打開 |
+| 1 | 只發佈 v1。`POST .../versions/{v1}/archive` | 400。`detail` 恰好 `The active version cannot be archived.`。`GET /dags/{id}/versions` 仍只有 v1，`archived` false |
+| 2 | 用默認 `set_active: true` 發佈 v2、v3，然後歸檔 v3 | 同樣 400（v3 生效中）。三版都在列表；v3 生效 |
+| 3 | 歸檔 v1，再歸檔 v2 | 都 200，`archived` true。再歸檔 v3 仍 400。`GET .../versions` 仍含 v1、v2、v3，v1 與 v2 `archived` true，v3 false |
+| 4 | `POST .../versions/{v1}/activate`（已歸檔 v1），再對 v1 `POST .../archive` | 激活已歸檔 v1 回 400 `version is archived`；再歸檔已歸檔 v1 為 no-op 200，維持 archived。`POST .../versions/{v1}/unarchive` 為 404；冇 unarchive |
+| 5 | 以 `{"definition": ..., "set_active": false}` 發佈 v4；再 `POST .../versions/{v4}/activate` | 發佈唔改生效指針（v3 仍生效）；activate 回 200，v4 生效並寫 `version_activated`；之後 v3 可歸檔 |
+| 6 | `POST /dags/{id}/debug` 寫入未發佈快照；歸檔生效版本，再歸檔該快照 id | 生效版本仍 400 並用生效版本訊息；未發佈快照回 400，detail 為 `This version is not published and cannot be run formally. You can debug or dry-run it.` |
+| 7 | 以 operator/viewer（冇 `task.edit`/`task.publish`）或 service account，帶非生效已發佈版本嘅 `dag_version_id` trigger | 403 `Only admins and editors can run a non-active version.`；唔帶 `dag_version_id` 就用生效版本 |
+| 8 | 歸檔舊版後看設計頁版本表 | 生效 row 標示生效中；已歸檔 row 仍列出、變灰並標 `Archived`，冇 Archive 操作，亦不可選作 debug、dry-run、try 或正式 Run。該版本已有 Run 仍可打開 |
 
 ```bash
-# $DAG 已有唯一任務名。依次發佈 v1、v2 後：
-curl -s -o /tmp/archive-latest.json -w '%{http_code}\n' \
-  -X POST "http://127.0.0.1:8765/dags/$DAG/versions/$LATEST/archive" \
+# $DAG 已發佈 v1；$ACTIVE 為目前生效版本 id。
+curl -s -o /tmp/archive-active.json -w '%{http_code}\n' \
+  -X POST "http://127.0.0.1:8765/dags/$DAG/versions/$ACTIVE/archive" \
   -H "authorization: Bearer $TOKEN"
-# 只有一版，或 $LATEST 是當前最大已發佈版本號時：400
-# The latest version cannot be archived.
+# 400；detail 為 The active version cannot be archived.
+# 先切換生效版本：
+curl -s -X POST "http://127.0.0.1:8765/dags/$DAG/versions/$OTHER/activate" \
+  -H "authorization: Bearer $TOKEN"
 ```
 
 ---
 
-### UC-16 刪除連接的引用掃描 ✅
+### UC-16 刪除連接的引用掃描
 
 `DELETE /data-sources/{id}` 與 `DELETE /hosts/{id}`。非歸檔版本里，任意算子配置上的 `data_source` 或 `host` 鍵（含嵌套）都算引用。`command`、`code`、`sql`、`cwd`、`env`、`seconds` 裏僅僅出現同名字符串不算。純數字字符串先按 id 解析，對上了就不再按名字。未發佈的 debug 快照沒有歸檔，仍阻止刪除。已歸檔版本不阻止。409 的 `detail.tasks` 是任務 `id` 與 `name`。響應裏沒有密碼或私鑰。
 
@@ -435,7 +415,7 @@ curl -s -o /tmp/ref.json -w '%{http_code}\n' -X DELETE "http://127.0.0.1:8765/da
 
 ---
 
-### UC-17 Cancel：直接進入 cancelled ✅
+### UC-17 Cancel：直接進入 cancelled
 
 只允許從 `queued` 或 `running` cancel。這一次 `POST /runs/{id}/cancel` 把 Run 和可寫 Attempt 寫成終態 `cancelled`。沒有 `cancelling`、`cancel_requested`、`try_cancel`、`cancel_failed`。worker 裏的 `CancelWatch` 看到 run 不再是 `running` 之後 best-effort 停掉正在做的算子：bash / python / ssh / timedelta 對進程組發 SIGTERM；`sql_execute` 在 driver 支援時對 SQL 連接呼叫 `cancel()`。運行詳情只在這兩個狀態顯示 Cancel，按鈕轉圈只表示這次請求還沒返回。
 
@@ -457,7 +437,7 @@ curl -s -X POST "http://127.0.0.1:8765/runs/$RUN/cancel" \
 
 ---
 
-### UC-18 XCom／attempt log／run 歷史保留清理 ✅
+### UC-18 XCom／attempt log／run 歷史保留清理
 
 三個只由 worker 執行的 sweep 只清理已完結 run（`success` / `failed` / `cancelled`）；`queued` / `running` 一律不碰。每個截止期以日為單位，`0` 代表該類資料永久保留。`ATTEMPT_XCOM_RETENTION_DAYS`（預設 30）以約 500 筆一批刪除過期的 `attempt_xcom` 行；`ATTEMPT_LOG_RETENTION_DAYS`（預設 30）刪除過期的 attempt log 檔；`RUN_HISTORY_RETENTION_DAYS`（預設 `0`，永久保留 run 歷史）以每批 200 個為單位，刪除 `finished_at` 早於截止期的已完結 run 及其 `connection_slots`、`attempt_xcom`、`run_node_deps`、`run_input_files`、`schedule_fires`、`attempts`、`runs` 資料列與 `LOG_DIR` 目錄。沒有 `finished_at` 的 run 一律不會被選中。已沒有 run 引用且沒有 active task 指向的未發佈 debug／try-run snapshot 版本會隨過期 run 一併刪除。worker 啓動時清一次、之後至多每小時一次；`python -m app.worker --sweep-retention` 單跑一次。只有刪除行、log 檔、run 或孤立 snapshot 的 sweep 才會寫一條 `retention_sweep` 審計（記三個 cutoff 與數量，包括 `deleted_runs`、`deleted_dag_versions`、`run_history_cutoff`）；只清空資料夾不寫。空資料夾只在 log root 之下清，且只清已完結 run 所屬者：`queued` / `running` run 的空目錄保留，run id 無法解析或資料庫中沒有記錄的目錄保留，dag 層目錄與 root 本身保留。審計不在清理範圍，仍跟隨自身的清除政策。
 
@@ -485,7 +465,7 @@ ATTEMPT_XCOM_RETENTION_DAYS=30 ATTEMPT_LOG_RETENTION_DAYS=30 \
 
 ---
 
-### UC-19 HTTP operator 憑據範圍 ✅
+### UC-19 HTTP operator 憑據範圍
 
 具有 Basic 或 Bearer 認證的連線只會向其自身的 base origin 發送憑據。絕對請求 URL 必須保持與 base 相同的 scheme、host 與 port（明確寫出的預設 port 與省略時視為相同）；跨 origin 的絕對 URL 會在任何請求送出之前失敗。沒有認證的連線仍然可以請求其他 host。不跟隨重新導向。
 
@@ -498,7 +478,7 @@ ATTEMPT_XCOM_RETENTION_DAYS=30 ATTEMPT_LOG_RETENTION_DAYS=30 \
 
 ---
 
-### UC-20 郵件 HTML 淨化 ✅
+### UC-20 郵件 HTML 淨化
 
 `send_email` node 的 `body_html` 在儲存之前會先淨化：只保留 p、br、b、strong、i、em、u、ul、ol、li、a[href]、blockquote、code、pre，連結只保留 http、https、mailto。版本與草稿 payload 在讀取時會再次淨化，編輯器渲染前亦以 DOMPurify 再淨化一次，所以規則實施之前寫入的 row 亦不會執行 script。
 
@@ -511,7 +491,7 @@ ATTEMPT_XCOM_RETENTION_DAYS=30 ATTEMPT_LOG_RETENTION_DAYS=30 \
 
 ---
 
-### UC-21 Session 絕對與閒置過期 ✅
+### UC-21 Session 絕對與閒置過期
 
 Bearer session 於登入後 `SESSION_ABSOLUTE_TTL_HOURS`（預設 12 小時）到期，並在 `SESSION_IDLE_TIMEOUT_MINUTES`（預設 60 分鐘）沒有請求後被拒絕。兩個限制都會在每次已驗證請求時檢查；401 會說明原因，且永不包含 token。活動會刷新 `last_used_at`，但每分鐘最多一次；由舊版本升級的資料庫會拒絕其舊 session，而不會讓它們永久有效。
 
@@ -528,7 +508,7 @@ Bearer session 於登入後 `SESSION_ABSOLUTE_TTL_HOURS`（預設 12 小時）�
 
 ---
 
-### UC-22 PostgreSQL 16 生產資料庫 ✅
+### UC-22 PostgreSQL 16 生產資料庫
 
 api 與 worker 以同一個 `DATABASE_URL` 運行於 PostgreSQL 16，既有資料庫在啟動時就地升級。關鍵區段以 transaction-scoped advisory lock 保持單一寫入語義。
 
@@ -544,7 +524,7 @@ api 與 worker 以同一個 `DATABASE_URL` 運行於 PostgreSQL 16，既有資�
 
 ---
 
-### UC-23 Login token 即時可用 ✅
+### UC-23 Login token 即時可用
 
 Login 與 service token exchange 會在送出回應之前 commit session row，因此交回 caller 的 token 即時對任何資料庫連線可見。commit 失敗會回 500，且不會留下 row。
 
@@ -557,7 +537,7 @@ Login 與 service token exchange 會在送出回應之前 commit session row，�
 
 ---
 
-### UC-24 SQL statement 切分 ✅
+### UC-24 SQL statement 切分
 
 `sql_execute` 只接受一條 SQL statement。掃描器尊重單引號字串（`''` escape 及 PostgreSQL `E'...'` 反斜線 escape）、雙引號識別碼、`--` 行註解、可嵌套的 `/* */` 區塊註解，以及只在識別碼邊界出現的 PostgreSQL `$tag$...$tag$` dollar quoting（`a$b$c` 會保持為一個識別碼）。結尾單一分號可以接受；第二條頂層 statement、空白或純註解內容、未閉合的引號／註解一律拒絕。`sql_export`（CSV／XLSX）亦以同一 scanner 判斷單一結果 statement；其守衛會先拆解括號、`WITH` CTE 與 `EXPLAIN` 選項（只跳過一個 option group，之後的 parenthesized statement 仍會拆解），再拒絕寫入語句；CTE body 以寫入 keyword 開頭亦會被拒，而單純的 `'INSERT'` 字面值會視為 expression 接受。
 
@@ -573,35 +553,187 @@ Login 與 service token exchange 會在送出回應之前 commit session row，�
 
 ---
 
-## D. 今日最短通過包（約 15 分鐘）
+### UC-25 PostgreSQL 16 上 Alembic 0001 → 0006 升級
 
-1. A1 → A2 → A3  
-2. B4 常量自檢  
-3. UC-01、UC-02 全表、UC-03、UC-05.1–4、UC-04.1–4、UC-11.1–3、UC-12、UC-13.1  
-4. 結果記錄：日期 / 機器 / 是否全綠 / 失敗項編號  
-5. 記下腳手架 Clear 文案是否仍只提 running（文案債，不擋今日冒煙）
-6. 已落地 API：UC-06、UC-14、UC-15、UC-16、UC-17（需 `$TOKEN`）
+Alembic 鏈為 `0001_baseline` → `0002_connection_team_scope` → `0003_dag_active_version` → `0004_dag_failure_alerts` → `0005_variables` → `0006_dag_sla_alerts`；`init_db` 在 API/worker 啟動時跑 `alembic upgrade head`。
 
-業務 PR 落地後按各 UC 的 🚧 行接着勾；Clear 實現必須拒 `queued`。
+| # | 操作 | 期望 |
+|---|---|---|
+| 1 | 在全新 PostgreSQL 16 資料庫（`DATABASE_URL` 指向它），於 `backend/` 啟用 venv，跑 `alembic upgrade 0001_baseline`，插入一筆 baseline row，再跑 `alembic upgrade head` 與 `alembic current` | 按序升級 `0002`–`0006` 無錯；`alembic current` 印 `0006_dag_sla_alerts (head)`；先前插入嘅 row 仍在 |
+| 2 | 第 1 步後檢查 schema | `variables` 存在；`data_sources`、`hosts`、`http_connections`、`smtp_connections` 有 `team_id`；`dags` 有 `active_version_id`、失敗告警欄位、`sla_seconds` 及其最低值 check；`runs` 有 `sla_alerted_at`；`alembic_version.version_num` 為 `0006_dag_sla_alerts` |
+| 3 | 對升級後資料庫跑 `alembic check` | 退出碼 0（`No new upgrade operations detected`） |
+| 4 | 對全新資料庫手動唔跑 `alembic`，直接起 API 與 worker | 啟動建立 schema 至 `0006_dag_sla_alerts`；第二次啟動無副作用並保留既有 row |
+
+```bash
+cd backend && source .venv/bin/activate
+export DATABASE_URL='postgresql+psycopg://orchestrator:<password>@127.0.0.1:5432/<fresh_db>'
+alembic upgrade 0001_baseline
+alembic upgrade head
+alembic current
+alembic check
+```
 
 ---
 
-## E. 已拍板口徑（相對腳手架註釋）
+### UC-26 生產環境 fail-fast 與 HTTPS Secure cookie
+
+在 `development`/`dev`/`test`/`local`/`ci` 以外，API 與 worker 都會拒絕空、少於 32 字元、`dev-secret` 或 `change-me` 嘅 `SECRET_KEY`。當請求經 HTTPS 抵達（`X-Forwarded-Proto: https`），Next.js BFF 會為 session cookie 加上 `Secure`。
+
+| # | 操作 | 期望 |
+|---|---|---|
+| 1 | 以 `ENVIRONMENT=production SECRET_KEY=dev-secret` 啟動 API（亦試 `< 32` 字元 key 與 `change-me`） | 進程未提供服務即非零退出；錯誤寫明 `Refusing to start with an insecure SECRET_KEY for ENVIRONMENT='production'` 並要求至少 32 字元 |
+| 2 | 以 `ENVIRONMENT=production SECRET_KEY=dev-secret` 跑 `python -m app.worker --once`（及正常 worker） | 未接觸資料庫即非零退出，訊息同上 |
+| 3 | 以 `ENVIRONMENT=production` 加至少 32 字元隨機 `SECRET_KEY` 啟動 API 與 worker | 兩者啟動；`/health` 為 `{"status":"ok"}`；`/system/env` 回 `PROD` / `red`（除非被覆寫） |
+| 4 | 在 TLS 代理後，`POST /api/auth/login` 用正確憑證 | 響應設 `session` cookie：`HttpOnly`、`SameSite=Lax`、`Secure`、`Path=/`；直接以純 HTTP 打 Next.js 時 cookie 無 `Secure` |
+| 5 | 檢查 `/api/auth/login` 響應，並送跨來源 `Origin` | 響應有 `Cache-Control: private, no-store`；跨來源 `Origin` 被拒 403 `cross-origin request rejected` |
+
+---
+
+### UC-27 Metrics 認證與 Scalar `/api-docs` 公開白名單
+
+`GET /metrics` 永不公開；`/api-docs` 渲染內置 Scalar API Reference，只顯示設定嘅公開白名單。
+
+| # | 操作 | 期望 |
+|---|---|---|
+| 1 | 不帶 token 跑 `curl -i http://127.0.0.1:8765/metrics` | 401，附 `WWW-Authenticate: Bearer` |
+| 2 | 先用非 admin session token，再用 Global Admin session token 呼叫 `/metrics` | 非 admin 403；Global Admin 200，`text/plain; version=0.0.4; charset=utf-8`，含 `taskops_db_up`、`taskops_workers_online`、`taskops_runs_active`、`taskops_runs_total`、`taskops_attempts_rescheduled` |
+| 3 | 設 `METRICS_AUTH_TOKEN` 為隨機值並重啟 API，分別用 `Authorization: Bearer <value>`、錯 token、Global Admin token 呼叫 `/metrics` | 靜態 token 200；錯 token 401；Global Admin 仍 200；`/metrics` 有 `Cache-Control: no-store` |
+| 4 | 用 service account client id/secret 經 `POST /auth/token` 換 token，再用該 bearer token 呼叫 `/metrics` | 200（service account fallback 生效） |
+| 5 | 未登入打開 `/api-docs` | Scalar 頁渲染；徽章顯示 `Integration API (Public · 8 endpoints)`；無外部字體或 telemetry 請求；Try-it-out 指向同源 BFF |
+| 6 | 以匿名或非 admin 打 `/openapi.json?scope=full`（API）或 `/api/openapi.json?scope=full`（BFF） | 403 `full API documentation requires a global admin session` |
+| 7 | 以 Global Admin 登入並打開 `/api-docs` | 預設有 Full API 檢視並已選中；切到 Integration API 只顯示公開白名單 |
+| 8 | 在 Admin → API Docs → API Docs Public Visibility 勾選 `GET /system/env`，按 Save，再未登入讀 `/api/openapi.json` | 公開 schema 即時（無需重啟）包含 `GET /system/env`；審計有 `api_docs_visibility_changed` |
+| 9 | 在白名單啟用內部 admin 操作（例如 `GET /admin/settings/scheduler`），然後匿名呼叫 | 只係文件出現；API 呼叫仍回 401/403 |
+| 10 | 按 `Reset to default (8)` | 公開 schema 還原為預設 8 個 Integration 操作；審計有 `api_docs_visibility_reset` |
+
+---
+
+### UC-28 Centralized Variables 加密與 LogMasker 遮蔽
+
+前置：以 Global Admin 登入（Team 範圍 row 用 Team Admin）。任務模板解析 `{{ var.<key> }}` 次序為 Task-local → Team-scoped → Global；secret 在靜態儲存以 Fernet 加密並在日誌遮蔽。
+
+| # | 操作 | 期望 |
+|---|---|---|
+| 1 | 打開 `/variables`；建立 Global 明文 variable `GREETING=global-hello` 同 Global secret variable `API_TOKEN=super-secret-123` | 兩者都列出；secret row 顯示 `Secret`，永不顯示明文 |
+| 2 | 讀回 `GET /variables` | 明文 row 回 `value: "global-hello"`、`is_secret: false`；secret row 回 `value: null`、`value_masked: "••••••••"`、`has_value: true` |
+| 3 | 在 PostgreSQL 查 `SELECT value FROM variables WHERE key='API_TOKEN'` 及 `variable_created` 審計 detail | 儲存值為密文，唔係 `super-secret-123`；審計 detail 只有 key/scope/is_secret，無 value |
+| 4 | 建重複 key、建空值 secret、用 Team Admin 帳號改另一團隊 variable | 重複 409 `variable key already exists`；空值 secret 422 `secret variables require a non-empty value`；越權寫 403 |
+| 5 | 發佈 bash 任務印 `{{ var.GREETING }}` 與 `{{ var.API_TOKEN }}`，並設 task-local variable `GREETING=local-hello`；trigger 並由 worker 執行 | 日誌顯示 `local-hello ***`；`super-secret-123` 唔會出現於日誌、API 響應或審計 |
+| 6 | 移除 task-local `GREETING`；先以 Global 用戶跑，再以擁有 Team-scoped `GREETING=team-hello` 嘅團隊成員跑 | Global run 印 `global-hello ***`；團隊成員 run 印 `team-hello ***`（Team 優先於 Global） |
+| 7 | 在 `python` 節點呼叫 `taskops.variable("GREETING")`、`taskops.variable("API_TOKEN")`、`taskops.variable("MISSING", default="fallback")`；再呼叫無 default 嘅 `taskops.variable("MISSING")` | 印出解析值，secret 遮蔽為 `***`；有 default 嘅缺鍵印 `fallback`；無 default 拋 `KeyError` 並令 attempt 失敗 |
+| 8 | 短 secret 邊界：建 secret `PIN=42`；bash 先 `echo "{{ var.PIN }}"` 單獨一行，再 `echo "pin={{ var.PIN }}"` | 單獨一行遮蔽為 `***`；內嵌 `pin=42` 唔會被遮蔽——少於 4 字元（`_REDACT_MIN = 4`）嘅 secret 只在整條 trimmed line 等於該值時才遮蔽 |
+
+```bash
+curl -s -X POST http://127.0.0.1:8765/variables \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"key":"API_TOKEN","value":"super-secret-123","is_secret":true,"description":"example"}'
+# 201: {"value":null,"is_secret":true,"has_value":true,"value_masked":"••••••••",...}
+```
+
+---
+
+### UC-29 任務級 Failure Alerts 與 Duration SLA Alerts
+
+先配置一個 actor 可見嘅 SMTP 連線與一個 HTTP 連線（測試接收端）。告警設定為每任務，經 `PUT /dags/{id}/failure-alerts` 或任務嘅 Failure Alerts 面板設定。告警只限正式 run；SLA 警告重用相同通道，永不取消 run。
+
+| # | 操作 | 期望 |
+|---|---|---|
+| 1 | 儲存 `alert_on_failure: true`，啟用 email 與 webhook（有效 `smtp_connection_id`、`email_to`、`http_connection_id`、可選 `webhook_path`）；按 `Send Test Alert`（`POST /dags/{id}/failure-alerts/test`） | 兩個通道測試成功；email 主旨以 `[TaskOps Alert] Test alert for Task` 開頭，webhook payload 有 `event: "test_alert"`；唔會建立 run |
+| 2 | 儲存 `alert_on_failure: true` 但兩個通道都停用；再在無通道下呼叫測試端點 | 422 `enable email or webhook alerts when failure alerts are enabled`；無通道測試回 422 `enable email or webhook alerts before sending a test` |
+| 3 | 觸發會失敗（`exit 1`）嘅正式 bash run 並讓 worker 執行；另跑一個 debug 失敗 | 正式失敗對每個已啟用通道送一次告警並寫 `alert_sent`；debug 失敗唔送告警亦唔寫告警審計 |
+| 4 | 設 `alert_on_failure: false` 與 `sla_seconds: 120`，保持有通道啟用（靜音失敗告警，SLA 繼續） | 儲存成功；UI tag 顯示 `SLA only`；正式 run 失敗唔送 failure alert |
+| 5 | 觸發一條正式 run 令其超過 `sla_seconds` 仍 `running`（包括 attempt 泊在 `rescheduled` 嘅 sensor），等下一個 worker poll | 每個通道恰好一次 SLA 警告；審計 `sla_alert_sent`；`runs.sla_alerted_at` 已設；run 繼續運行（唔取消），之後 poll 唔再送第二次 |
+| 6 | 試 `sla_seconds` 值 59、`604800`、`604801`；再試無通道下設門檻 | 59 → 422；`604800` 接受；`604801` → 422；無通道 → 422 `enable email or webhook alerts when an SLA warning threshold is set` |
+| 7 | 在會失敗嘅正式 run 上，令 webhook/SMTP 目標不可達 | 派送係 best-effort 且有上限；審計寫 `alert_failed`（或 `sla_alert_failed`）；run 狀態不變 |
+| 8 | 兩個都關（`alert_on_failure: false`、`sla_seconds: null`）再令正式 run 失敗 | 無 failure alert 亦無 SLA alert；UI tag 顯示 `Off` |
+
+---
+
+### UC-30 全域 Scheduler Maintenance（`Pause Scheduler` + `skip_missed_on_resume`）
+
+Global Admin 在 Admin → System Health → Scheduler Maintenance Mode 控制排程觸發（`GET/PUT /admin/settings/scheduler`）。手動 trigger 與進行中 run 永不受暫停影響。
+
+| # | 操作 | 期望 |
+|---|---|---|
+| 1 | 非 admin 呼叫 `GET` 或 `PUT /admin/settings/scheduler` | 403 |
+| 2 | Global Admin 暫停：`{"paused": true, "reason": "DB upgrade"}`（UI `Pause all schedules`） | 200 `paused: true`，含 `reason`、`paused_by`、`paused_at`；審計 `scheduler_paused` 記 reason；`GET /auth/me` 回 `scheduler_paused.paused: true` 含 reason 與 `paused_at` |
+| 3 | 暫停期間對到期已啟用 schedule 呼叫 `POST /scheduler/tick`，再手動 trigger 任務 | tick 回 `{"created_run_ids": []}`，唔建排程 run；手動 trigger 仍 201；運行中 run 正常完成 |
+| 4 | 以 `{"paused": false, "skip_missed_on_resume": true}` 恢復（勾選 `Skip missed schedules on resume`） | 200 paused false；已啟用 schedule 嘅 cursor 移到恢復時間，恢復前未認領嘅到期 fire rows 被刪，審計 `scheduler_resumed` 有 `skip_missed_on_resume: true` 與 `updated_dag_count`；下一個 tick 唔會補跑暫停期間錯過嘅窗口 |
+| 5 | 再次暫停，讓開啟 catch-up 嘅 schedule 錯過窗口，再以 `skip_missed_on_resume: false` 恢復（取消勾選） | cursor 不推進；下一個 tick 按該 schedule 嘅 catch-up 規則補跑錯過嘅 run |
+
+---
+
+### UC-31 Task JSON 匯出 / 匯入與 Clone
+
+匯出唔含憑證；匯入與 clone 只綁定操作者在 Team Scope 內可見嘅連線，且永不發佈。
+
+| # | 操作 | 期望 |
+|---|---|---|
+| 1 | 在 `/tasks` 打開任務選單 → `Export JSON`，或呼叫 `GET /dags/{id}/export`（亦可 `?source=draft` 與 `?source=version&version_id=<id>`） | 下載 `<slug>.taskops.json`，含 `schema_version: 1`、`task` metadata、`definition` 與連線引用；全份文件搵唔到任何密碼、私鑰、token 或其他憑證值 |
+| 2 | 用匯出文件呼叫 `POST /dags/import`，正文加 `{"dry_run": true}` | 200 預覽，含 `published: false`、`schedule_enabled: false`、`nodes_count`/`edges_count`、已配對連線與 `warnings.missing_connections`；唔會建立任務 |
+| 3 | 以可見 Global + Team A 連線、不可見 Team B 連線嘅用戶匯入，而匯出文件引用一個 Team B 專屬連線 | 201 建立 Draft 任務；Team B 引用被清除並列入 `warnings.missing_connections`；Global/Team A 引用按 `{kind, name}` 重新綁定；唔發佈任何版本且 `schedule_enabled` 為 false |
+| 4 | 在 `/tasks` 按 `Import JSON`：貼上文件、預覽、再匯入 | 對話框在建立 Draft 任務前顯示預覽與缺失連線警告；新任務打開時無已發佈版本 |
+| 5 | 打開任務選單 → `Clone`（或 `POST /dags/{id}/clone`，正文 `{"name": "...", "source": "active"}`，亦試 `"draft"`） | 201 獨立 Draft；排程設定複製但停用且 `schedule_cursor` 清空；failure-alert/SLA 設定複製；操作者 Team Scope 外嘅連線清除並警告；來源任務不變；唔發佈版本 |
+| 6 | 查看匯入與 clone 嘅審計 | `task_imported` / `task_cloned` 記低連線數量/警告，以及 `published: false`、`schedule_enabled: false` |
+
+---
+
+### UC-32 Version Diff 與 Run Log Search
+
+| # | 操作 | 期望 |
+|---|---|---|
+| 1 | 打開任務工作區 → History → `Compare`，揀兩個已發佈版本（或草稿改動後按 `Compare with Active`） | `Compare versions` 對話框顯示節點/邊/欄位變更，有只看變更切換、新增/移除/修改節點，以及逐行文字/JSON diff |
+| 2 | 比較相同版本或不變草稿 | 對話框顯示 `No differences` |
+| 3 | 比較含秘密字樣欄位（例如 password/token 值）嘅 definition | 秘密字樣 key 嘅值顯示 `[redacted]`，永不顯示原始 secret |
+| 4 | 打開有多個節點日誌嘅 run；在 `/runs/{id}` 或任務日誌嘅 `Search logs` 輸入關鍵字 | 對顯示中嘅節點日誌做大小寫不敏感高亮搜尋，顯示 `current / total`；Enter/Next 與 Shift+Enter/Prev 切換匹配 |
+| 5 | 按 `Errors only`，再按 `Next error`；在搜尋框按 Escape | 只保留符合 `ERROR`、Python traceback 或 `failed with exit code` 嘅行；錯誤數跟隨篩選，`Next error` 在錯誤行之間跳轉；Escape 清空搜尋字 |
+
+---
+
+### UC-33 自助改密碼與環境徽章
+
+| # | 操作 | 期望 |
+|---|---|---|
+| 1 | 以本地帳號登入（`local` admin 或 `local_user`），頁頭選單 → `Change password` | 對話框要求輸入 current、new、confirm；前端驗證 current 必填、新密碼 6–256 字元、不可與現有密碼相同、confirm 一致 |
+| 2 | 連續多次提交錯誤 current 密碼超過 `LOGIN_FAILURE_LIMIT` | 400 `Current password is incorrect.`；超限後 429 附 `Retry-After`，對話框顯示友善重試訊息 |
+| 3 | 在另一 session 對同一用戶名活躍時提交有效改密 | 200 `{"status":"ok","revoked_other_sessions":n}`；目前 session 保持登入；其他 session 被撤銷；舊密碼登入失敗、新密碼成功；審計 `password_changed` 記用戶名與撤銷數 |
+| 4 | 用 service account token 與 LDAP session 呼叫 `POST /auth/change-password` | Service account 403 `Service accounts cannot change passwords here.`；LDAP 403 `Password changes for LDAP accounts must be performed in your identity provider.`；兩種帳號都唔顯示頁頭 Change password |
+| 5 | 設 API `ENVIRONMENT=uat`（可選 `ENV_BANNER_LABEL=UAT-2`、`ENV_BANNER_TONE=blue`）並重啟；未登入呼叫 `GET /system/env` 及開 `/login` | 公開響應 `{environment_label: "UAT", environment_tone: "amber"}`（或清理後嘅覆寫值，最多 24 字元；非法 tone 回退）；徽章出現在 `/login` 與控制台頁頭；瀏覽器標題每次路由只加一次前綴 `[UAT] ` |
+| 6 | 分別試 `ENVIRONMENT=production` → `PROD` red；`staging` → `STAGING` amber；`development` → `DEV` neutral；未知 `qa2` → `QA2` neutral | 每個推斷都符合；`GET /system/env` 只返回解析後清理過嘅 label 與 tone |
+
+---
+
+## D. 最短發佈冒煙包（約 20 分鐘）
+
+1. A1 → A2 → A3
+2. B4 常量自檢
+3. UC-01、UC-02 全表、UC-03、UC-04、UC-05、UC-06、UC-11、UC-12、UC-13、UC-15
+4. 記錄結果：日期 / commit SHA / 機器 / 是否全綠 / 失敗項編號
+5. 上 Production/UAT 前，跑平台檢查：UC-25（Alembic 0001 → 0006）、UC-26（生產 fail-fast + Secure cookie）、UC-27（metrics + `/api-docs`）、UC-28（Variables）、UC-29（Failure/SLA alerts）、UC-30（Pause Scheduler）、UC-31（Task JSON transfer）、UC-32（Version Diff + log search）、UC-33（改密碼 + Environment Badge）
+
+---
+
+## E. 鎖定規則與已拍板口徑
 
 | 點 | 用例口徑（Lucas 拍板） | 倉現狀注意 |
 |---|---|---|
-| 角色 | `viewer` / `operator` / `developer` / `admin` + 本地應急 admin | 已與倉一致 |
-| Clear 可清條件 | **非** `running` **且非** `queued` | 註釋/UI 若仍寫「僅 running 拒絕」→ 開發人員需改成也拒 `queued` |
-| Clear 級聯 | 彈窗**默認級聯下游，可選關閉** | 實現時默認勾選、可取消 |
-| Clear 確認文案 | `I understand there is no automatic rollback, and I confirm.` | 常量 `CLEAR_CONFIRM_TEXT` 已對齊 |
-| 設計路由 | `/tasks/[id]/design` | 已與倉一致 |
+| 角色 | `viewer` / `operator` / `developer` / `admin` + 本地應急 admin | 由 RBAC 層與角色映射強制執行 |
+| Clear 可清條件 | **非** `running` **且非** `queued` | 由 `clear_policy.py` 強制執行 |
+| Clear 級聯 | 彈窗**默認級聯下游，可選關閉** | 默認勾選，UI 可取消 |
+| Clear 確認文案 | `I understand there is no automatic rollback, and I confirm.` | `CLEAR_CONFIRM_TEXT` 一致 |
+| 設計路由 | `/tasks/[id]/design` | 與倉一致 |
 | concurrency | 整數，默認 `1`。正式 Run 佔槽；debug / try-run / dry-run 不佔。滿則 409 + holder | 見 UC-06 |
+| 生效版本 | 發佈默認 `set_active: true`；`POST /dags/{id}/versions/{version_id}/activate` 切換生效；非編輯 runner 與 service account 鎖定生效版本 | 見 UC-15 |
+| 歸檔 | **生效中**版本回 400，`The active version cannot be archived.` 要先切換生效版本；冇 unarchive | 見 UC-15 |
 | 未發佈 / dry-run | 正式 trigger 400，文案允許 edit、debug、dry-run。dry-run 不執行算子，不進正式歷史 | 見 UC-14 |
-| 歸檔 | 最新已發佈版本 400，`The latest version cannot be archived.` 沒有 unarchive | 見 UC-15 |
 | 刪除連接 | 任意 `data_source` / `host` 鍵（含嵌套、任意算子）。未發佈 debug 快照仍阻止；已歸檔版本不阻止 | 見 UC-16 |
 | Cancel | 僅 `queued`\|`running`，該請求直接 `cancelled`。`CancelWatch` best-effort 停進程組或打斷 SQL | 見 UC-17 |
-| API | 上列路徑已落地；`/health` 仍公開 | 登錄後帶 Bearer。見 README Exercise |
-| 審計 | 業務寫入仍 append-only，普通寫入不可 UPDATE/DELETE。僅 admin 可 `DELETE /audits/{id}` 或 `POST /audits/purge` 按截止時間歸檔/清理 | 非 admin 403。審計頁有對應入口。見 UC-12 |
+| API | 登入後帶 session Bearer；`/health`、`/system/env` 與 `/api-docs` 公開子集保持公開；`/metrics` 永不公開 | 見 UC-27；README Exercise |
+| 審計 | 業務寫入仍 append-only，普通寫入不可 UPDATE/DELETE。僅 admin 可 `DELETE /audits/{id}` 或 `POST /audits/purge` 按截止時間清理 | 非 admin 403。審計頁有對應入口。見 UC-12 |
 | List pages | `GET /runs`, `GET /audits`, `GET /dags/{id}/runs`, `GET /dags/{id}/debug-runs`, and `GET /dags/{id}/dry-runs` take `limit` (default 50, max 200) and `offset` (default 0). The body is `items`, `total`, `limit`, `offset`, `has_more`. Runs and audits are newest id first. | Runs, Audit, and task history show next/prev. `GET /dags` stays a full list. |
+| Variables | `{{ var.<key> }}` 與 `taskops.variable()` 按 Task-local → Team → Global 解析；secret 用 Fernet 加密並由 `LogMasker` 遮蔽（少於 4 字元：只在整條 trimmed line 吻合時） | 見 UC-28 |
+| 算子文件 | 任何算子新增或參數/行為改動，同一 PR 內更新 `frontend/lib/operatorGuide.ts`（`/operator-guide`）及其測試 | 見 ARCHITECTURE-LOCK Operators |
+| 告警 | 只限正式 run；靜音 failure alerts + SLA 門檻 = `SLA only`；`Send Test Alert`；SLA 警告永不取消 run | 見 UC-29 |
+| Scheduler 維護 | `Pause Scheduler` 只停排程觸發；手動 trigger 與進行中 run 繼續；恢復 `skip_missed_on_resume: true` 跳過錯過窗口 | 見 UC-30 |
 
-*品質驗證 · 可執行檢查清單版 · 對齊 README 與前端殼文案*
+*品質驗證 · 可執行檢查清單版 · 已按 `main@8c2ec49`（2026-12-21）對齊*
