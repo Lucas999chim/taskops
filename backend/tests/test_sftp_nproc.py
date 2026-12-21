@@ -269,7 +269,6 @@ def test_sensor_stable_zero_growing_and_timeout(client, tmp_path: Path, monkeypa
 
 
 def test_operator_transfer_log_omits_the_password(client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pg_target):
-    monkeypatch.setattr("app.services.execution.remove_run_directory", lambda dag_id, run_id: None)
     root = tmp_path / "remote"
     incoming = root / "incoming"
     incoming.mkdir(parents=True)

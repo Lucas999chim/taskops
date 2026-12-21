@@ -496,7 +496,7 @@ def _publish(client, name: str, nodes: list[dict], edges: list[dict] | None = No
 
 
 def _keep(monkeypatch) -> None:
-    monkeypatch.setattr("app.services.execution.remove_run_directory", lambda dag_id, run_id: None)
+    return None
 
 
 def _run(client, dag_id: int, inputs: dict | None = None) -> dict:
@@ -824,7 +824,7 @@ def test_sensor_accepts_a_file_that_was_already_stable(client, monkeypatch):
     assert values["matched_path"] == '["/incoming/orders-empty.csv","/incoming/orders-old.csv"]'
     assert server.listings == 2
     assert elapsed >= 4
-    assert not run_dir_path(dag_id, body["id"]).exists()
+    assert run_dir_path(dag_id, body["id"]).is_dir()
     assert "box-west" not in content
     assert _HOSTNAME not in content
     assert _PASSWORD not in content

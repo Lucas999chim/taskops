@@ -81,7 +81,7 @@ from app.services.logs import (
     bounded_error_summary,
 )
 from app.services.node_runs import materialize_run_node_deps, materialize_run_nodes
-from app.services.run_files import remove_run_directory, run_dir_path
+from app.services.run_files import run_dir_path
 from app.services.timeouts import effective_timeout
 from app.services.run_inputs import open_scope, task_local_variables
 from app.services.retry_policy import compute_retry_delay_seconds, node_retry_limit
@@ -402,7 +402,6 @@ def _execute(run_id: int, *, worker_process: bool = False) -> str:
                 {"cause": "operator_failed", "reason": exc.reason},
             )
     finally:
-        remove_run_directory(dag_id, run_id)
         gate.close()
         beat.close()
         watch.close()

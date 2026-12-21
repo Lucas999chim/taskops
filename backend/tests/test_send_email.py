@@ -199,7 +199,7 @@ def _parsed(raw: bytes) -> Message:
 
 
 def _keep(monkeypatch) -> None:
-    monkeypatch.setattr("app.services.execution.remove_run_directory", lambda dag_id, run_id: None)
+    return None
 
 
 def test_sent_message_contains_html_and_the_extracted_plain_text(client):

@@ -166,6 +166,20 @@ def test_metrics_route_forbids_non_admin_user(client) -> None:
     assert response.json()["detail"] == "forbidden"
 
 
+def test_run_artifact_routes_require_a_session(client) -> None:
+    client.headers.pop("Authorization", None)
+    registered = _registered_operations()
+    assert ("GET", "/runs/{run_id}/artifacts") in registered
+    assert ("GET", "/runs/{run_id}/artifacts/{artifact_path:path}") in registered
+
+    listing = client.get("/runs/1/artifacts")
+    assert listing.status_code == 401, listing.text
+    assert listing.json()["detail"] == "not authenticated"
+    download = client.get("/runs/1/artifacts/report.csv")
+    assert download.status_code == 401, download.text
+    assert download.json()["detail"] == "not authenticated"
+
+
 def test_task_transfer_routes_require_a_session(client) -> None:
     client.headers.pop("Authorization", None)
     registered = _registered_operations()

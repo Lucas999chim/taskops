@@ -94,6 +94,7 @@ def taskops_context(
     attempt: int = 1,
     retry_index: int = 0,
     macros: Mapping[str, str] | None = None,
+    run_dir: str | None = None,
 ) -> dict[str, object]:
     payload: dict[str, object] = {
         "run_id": run_id,
@@ -105,6 +106,8 @@ def taskops_context(
         "attempt": attempt,
         "retry_index": retry_index,
     }
+    if run_dir is not None:
+        payload["run_dir"] = run_dir
     if macros:
         for key, macro in CONTEXT_MACRO_KEYS:
             value = macros.get(macro)

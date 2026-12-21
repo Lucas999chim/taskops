@@ -203,6 +203,7 @@ def _poke_once(
                         node_id=ctx.node_id,
                         mode=OPERATOR,
                         workdir=cwd,
+                        run_dir=str(ctx.run_dir),
                         attempt=ctx.attempt,
                         retry_index=ctx.retry_index,
                         macros=ctx.macros,

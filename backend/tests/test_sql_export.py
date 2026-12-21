@@ -82,7 +82,7 @@ def _node(config: dict, *, node_id: str = "export", inputs: list[dict] | None = 
 
 
 def _keep(monkeypatch) -> None:
-    monkeypatch.setattr("app.services.execution.remove_run_directory", lambda dag_id, run_id: None)
+    return None
 
 
 def _run(client, dag_id: int, inputs: dict | None = None) -> dict:

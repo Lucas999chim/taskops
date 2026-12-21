@@ -22,7 +22,9 @@ Empty directories are pruned only below the log root and only when the run
 they belong to has finished: a queued or running run's empty directory, and
 one whose run id cannot be read or has no run row, stays. Dag-level
 directories stay too. When run history retention deletes a run, its whole
-log directory is removed as well, so no attempt logs or files remain.
+log directory and its shared run artifact directory are removed as well, so
+no attempt logs or files remain. Artifacts of runs that are still kept are
+never removed by this sweep.
 
 After XCom rows expire, a Clear that re-runs only downstream nodes fails on
 the missing key, and after a log file expires the run page still lists the
@@ -59,6 +61,7 @@ from app.models.schedule_fire import ScheduleFire
 from app.services.audit_log import RETENTION_SWEEP, append_audit
 from app.services.lifecycle import as_status, utcnow
 from app.services.logs import log_root
+from app.services.run_files import remove_run_directory
 
 logger = logging.getLogger("task_orchestrator.worker")
 
@@ -91,7 +94,7 @@ def sweep_retention(*, actor: str = "worker", now: datetime | None = None) -> di
         log_files, log_dirs = _delete_expired_log_files(log_cutoff, session)
     finally:
         session.close()
-    deleted_runs, deleted_versions = _delete_expired_runs(run_cutoff)
+    deleted_runs, deleted_versions, deleted_run_dirs = _delete_expired_runs(run_cutoff)
     if xcom_rows or log_files or deleted_runs or deleted_versions:
         _append_sweep_audit(
             actor=actor,
@@ -103,6 +106,7 @@ def sweep_retention(*, actor: str = "worker", now: datetime | None = None) -> di
             log_dirs=log_dirs,
             deleted_runs=deleted_runs,
             deleted_dag_versions=deleted_versions,
+            run_dirs=deleted_run_dirs,
         )
     return {
         "xcom_rows": xcom_rows,
@@ -110,6 +114,7 @@ def sweep_retention(*, actor: str = "worker", now: datetime | None = None) -> di
         "log_dirs_removed": log_dirs,
         "deleted_runs": deleted_runs,
         "deleted_dag_versions": deleted_versions,
+        "run_dirs_removed": deleted_run_dirs,
         "xcom_cutoff": xcom_cutoff,
         "log_cutoff": log_cutoff,
         "run_history_cutoff": run_cutoff,
@@ -139,7 +144,7 @@ def _delete_expired_xcom_rows(cutoff: datetime | None) -> int:
             deleted += len(ids)
 
 
-def _delete_expired_runs(cutoff: datetime | None) -> tuple[int, int]:
+def _delete_expired_runs(cutoff: datetime | None) -> tuple[int, int, int]:
     """Delete finished runs older than ``cutoff`` in bounded batches.
 
     Only success, failed, or cancelled runs that have a finished_at older
@@ -148,12 +153,14 @@ def _delete_expired_runs(cutoff: datetime | None) -> tuple[int, int]:
     dependency rows, input files, and schedule fires, then attempts and the
     run itself. Unpublished snapshot versions orphaned by the deleted runs
     are removed in the same transaction. Each batch commits before its log
-    directories are removed. Returns ``(deleted_runs, deleted_dag_versions)``.
+    and run artifact directories are removed. Returns
+    ``(deleted_runs, deleted_dag_versions, removed_run_directories)``.
     """
     if cutoff is None:
-        return 0, 0
+        return 0, 0, 0
     deleted = 0
     deleted_versions = 0
+    deleted_run_dirs = 0
     while True:
         with immediate_transaction() as tx:
             rows = tx.session.execute(
@@ -166,7 +173,7 @@ def _delete_expired_runs(cutoff: datetime | None) -> tuple[int, int]:
             ).all()
             if not rows:
                 tx.commit()
-                return deleted, deleted_versions
+                return deleted, deleted_versions, deleted_run_dirs
             run_ids = [int(row.id) for row in rows]
             version_ids = sorted({int(row.dag_version_id) for row in rows})
             pairs = [(int(row.dag_id), int(row.id)) for row in rows]
@@ -179,6 +186,8 @@ def _delete_expired_runs(cutoff: datetime | None) -> tuple[int, int]:
             tx.commit()
         for dag_id, run_id in pairs:
             _remove_run_log_directory(dag_id, run_id)
+            if remove_run_directory(dag_id, run_id):
+                deleted_run_dirs += 1
 
 
 def _delete_orphan_debug_versions(session: Session, version_ids: list[int]) -> int:
@@ -358,6 +367,7 @@ def _append_sweep_audit(
     log_dirs: int,
     deleted_runs: int,
     deleted_dag_versions: int,
+    run_dirs: int,
 ) -> None:
     with immediate_transaction() as tx:
         append_audit(
@@ -375,6 +385,7 @@ def _append_sweep_audit(
                 "log_dirs_removed": log_dirs,
                 "deleted_runs": deleted_runs,
                 "dag_versions_deleted": deleted_dag_versions,
+                "run_dirs_removed": run_dirs,
             },
         )
         tx.commit()

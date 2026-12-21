@@ -286,6 +286,7 @@ def _context(cwd: str, ctx: AttemptCtx, mode: str) -> dict[str, object]:
         "node_id": ctx.node_id,
         "mode": mode,
         "workdir": cwd,
+        "run_dir": str(ctx.run_dir),
         "attempt": ctx.attempt,
         "retry_index": ctx.retry_index,
         "macros": ctx.macros,

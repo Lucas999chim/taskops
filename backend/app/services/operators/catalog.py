@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from app.models.dag_version import OPERATORS
+from app.services.operators.identity import OperatorIdentityError, hand_to_operator
+from app.services.run_files import RunFileError, run_directory
 from app.services.operators.bash import check as check_bash
 from app.services.operators.bash import execute as execute_bash
 from app.services.operators.binding import (
@@ -268,7 +272,12 @@ def run_operator(ctx: AttemptCtx) -> OperatorOutcome:
             ctx.operator,
             f"operator plugin '{ctx.operator}' not found",
         )
-    return binding.run(ctx)
+    try:
+        directory = run_directory(ctx.dag_id, ctx.run_id)
+        hand_to_operator(directory)
+    except (RunFileError, OperatorIdentityError) as exc:
+        return refused(ctx.log_path, ctx.operator, str(exc))
+    return binding.run(replace(ctx, run_dir=directory))
 
 
 def check_operator(operator: object, config: dict, env: CheckEnv) -> str | None:

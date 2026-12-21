@@ -14,6 +14,7 @@ from app.api.deps import (
     forbid_run_mutate,
     forbid_run_read,
     require,
+    require_session,
 )
 from app.api.pagination import PageParams, count_rows, get_page_params, page_payload
 from app.api.route_helpers import (
@@ -65,6 +66,13 @@ from app.services.node_run_explorer import (
 )
 from app.services.node_runs import run_node_progress_counts
 from app.services.run_logs import run_logs_payload
+from app.services.run_files import (
+    RunFileError,
+    artifact_content_disposition,
+    artifact_content_type,
+    list_run_artifacts,
+    resolve_run_artifact,
+)
 from app.services.run_range import RangeError, validate_started_range
 from app.services.serialization import (
     run_list_payload,
@@ -373,6 +381,75 @@ def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -
     if actor.service_account_id is not None:
         strip_run_definition(payload)
     return payload
+
+
+@router.get(
+    "/runs/{run_id}/artifacts",
+    dependencies=[Depends(require_session)],
+    summary="List output files produced by one run",
+)
+def list_run_artifacts_route(
+    run_id: int, request: Request, session: Session = Depends(get_db)
+) -> dict:
+    """List regular files in the run's shared artifact directory.
+
+    Requires ``task.view`` on the run's task. A missing or already-cleaned run
+    directory returns an empty list with ``truncated: false``. Hidden files,
+    internal metadata directories, symlinks, and in-progress ``.partial`` files
+    are omitted; at most 200 files are returned in path order.
+    """
+    actor = _run_reader(request)
+    run = session.get(Run, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    if actor.service_account_id is not None:
+        forbid_run_read(actor, run)
+    else:
+        require_task_perm(session, actor, run.dag_id, "task.view")
+    return list_run_artifacts(run.dag_id, run.id)
+
+
+@router.get(
+    "/runs/{run_id}/artifacts/{artifact_path:path}",
+    dependencies=[Depends(require_session)],
+    response_model=None,
+    summary="Download one run artifact as an attachment",
+)
+def download_run_artifact(
+    run_id: int,
+    artifact_path: str,
+    request: Request,
+    session: Session = Depends(get_db),
+) -> FileResponse:
+    """Download one artifact below the run's shared directory.
+
+    Path traversal, absolute paths, backslashes, null bytes, hidden names, and
+    symlinks at any component are refused with 400; missing files return 404.
+    The response always carries an attachment disposition and ``nosniff``.
+    """
+    actor = _run_reader(request)
+    run = session.get(Run, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    if actor.service_account_id is not None:
+        forbid_run_read(actor, run)
+    else:
+        require_task_perm(session, actor, run.dag_id, "task.view")
+    try:
+        path = resolve_run_artifact(run.dag_id, run.id, artifact_path)
+    except RunFileError as exc:
+        if exc.reason in {"file is missing", "path is not a file"}:
+            raise HTTPException(status_code=404, detail="artifact not found") from None
+        raise HTTPException(status_code=400, detail="invalid artifact path") from None
+    name = path.name
+    return FileResponse(
+        path,
+        media_type=artifact_content_type(name),
+        headers={
+            "Content-Disposition": artifact_content_disposition(name),
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get(

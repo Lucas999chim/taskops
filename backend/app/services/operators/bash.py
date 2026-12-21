@@ -73,13 +73,15 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
     keep = ctx.config.get("keep_working_directory") is True
     try:
         with attempt_dir(ctx.dag_id, ctx.attempt_id, ctx.node_id, keep=keep) as cwd:
+            extra_env = string_env(ctx.config.get("env")) or {}
+            extra_env["TASKOPS_RUN_DIR"] = str(ctx.run_dir)
             return run_bash(
                 command=ctx.config.get("command", ""),
                 log_path=ctx.log_path,
                 cancel=ctx.cancel,
                 timeout_seconds=ctx.timeout_seconds,
                 cwd=cwd,
-                extra_env=string_env(ctx.config.get("env")),
+                extra_env=extra_env,
                 shown=text_field(ctx.visible, "command"),
             )
     except OutsideWorkdir:

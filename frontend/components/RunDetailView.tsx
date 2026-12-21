@@ -2,6 +2,7 @@
 
 import { AttemptLog } from "@/components/AttemptLog";
 import { LogSearchBar } from "@/components/LogSearchBar";
+import { RunArtifactsPanel, parseRunArtifacts, type RunArtifact } from "@/components/RunArtifactsPanel";
 import { XcomPanel } from "@/components/XcomPanel";
 import { EmptyHint } from "@/components/EmptyHint";
 import { Forbidden } from "@/components/Forbidden";
@@ -142,7 +143,7 @@ type RunBody = {
   permissions?: string[];
 };
 
-type ConsoleTab = "logs" | "xcom";
+type ConsoleTab = "logs" | "xcom" | "artifacts";
 
 export function RunDetailView({
   runId,
@@ -167,9 +168,15 @@ export function RunDetailView({
     initialNode !== null || searchParams.get("console") !== null,
   );
   const [consoleHeight, setConsoleHeight] = useState(CONSOLE_DEFAULT_HEIGHT);
-  const [consoleTab, setConsoleTab] = useState<ConsoleTab>(() =>
-    searchParams.get("console") === "xcom" ? "xcom" : "logs",
-  );
+  const [consoleTab, setConsoleTab] = useState<ConsoleTab>(() => {
+    const tab = searchParams.get("console");
+    return tab === "xcom" || tab === "artifacts" ? tab : "logs";
+  });
+  const [artifacts, setArtifacts] = useState<RunArtifact[]>([]);
+  const [artifactsTruncated, setArtifactsTruncated] = useState(false);
+  const [artifactsLoading, setArtifactsLoading] = useState(false);
+  const [artifactsError, setArtifactsError] = useState<string | null>(null);
+  const [artifactsReloadToken, setArtifactsReloadToken] = useState(0);
   const [logAttemptId, setLogAttemptId] = useState<number | null>(initialAttempt);
   const [logText, setLogText] = useState("");
   const [logOffset, setLogOffset] = useState(0);
@@ -307,6 +314,67 @@ export function RunDetailView({
       controller.abort();
     };
   }, [run?.dag_id]);
+
+  const runLoaded = run !== null;
+  const runStatus = run?.status ?? null;
+
+  useEffect(() => {
+    if (!runLoaded || !visible) return;
+    let stopped = false;
+    let timer = 0;
+    const controller = new AbortController();
+
+    async function loadArtifacts(reload: boolean) {
+      if (reload) {
+        setArtifacts([]);
+        setArtifactsTruncated(false);
+        setArtifactsError(null);
+        setArtifactsLoading(true);
+      }
+      try {
+        const response = await apiFetch(`/runs/${runId}/artifacts`, {
+          signal: controller.signal,
+        });
+        const body: unknown = await response.json().catch(() => null);
+        if (stopped) return;
+        if (!response.ok) {
+          setArtifactsError(explainFailure(body, response.status));
+          return;
+        }
+        const parsed = parseRunArtifacts(body);
+        if (!parsed) {
+          setArtifactsError("Artifacts response has an unexpected format");
+          return;
+        }
+        setArtifacts(parsed.artifacts);
+        setArtifactsTruncated(parsed.truncated);
+        setArtifactsError(null);
+      } catch (error: unknown) {
+        if (stopped || (error instanceof DOMException && error.name === "AbortError")) return;
+        setArtifactsError(error instanceof Error ? error.message : "Request failed");
+      } finally {
+        if (!stopped && reload) setArtifactsLoading(false);
+      }
+    }
+
+    void loadArtifacts(true);
+    if (runStatus === "queued" || runStatus === "running") {
+      const poll = () => {
+        timer = window.setTimeout(() => {
+          if (stopped) return;
+          void loadArtifacts(false).finally(() => {
+            if (!stopped) poll();
+          });
+        }, 1500);
+      };
+      poll();
+    }
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [runId, runLoaded, runStatus, artifactsReloadToken, visible]);
 
   useEffect(() => {
     if (logAttemptId === null) return;
@@ -997,9 +1065,37 @@ export function RunDetailView({
                 >
                   XCom Output
                 </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={consoleTab === "artifacts"}
+                  className={`run-console__tab${consoleTab === "artifacts" ? " is-active" : ""}`}
+                  onClick={() => switchConsoleTab("artifacts")}
+                  title={artifacts.length > 0 ? `${artifacts.length} artifacts` : "Artifacts"}
+                >
+                  Artifacts
+                  {artifacts.length > 0 ? (
+                    <span
+                      className="run-console__tab-badge"
+                      data-testid="artifacts-badge"
+                      aria-hidden="true"
+                    >
+                      {artifacts.length}
+                    </span>
+                  ) : null}
+                </button>
               </div>
               <div className="run-console__title">
-                {logNodeLabel ? (
+                {consoleTab === "artifacts" ? (
+                  <>
+                    <span>Run artifacts</span>
+                    <span className="run-console__attempt">
+                      {artifacts.length > 0
+                        ? `${artifacts.length} file${artifacts.length === 1 ? "" : "s"}`
+                        : "No files"}
+                    </span>
+                  </>
+                ) : logNodeLabel ? (
                   <>
                     <span>{logNodeLabel}</span>
                     {openAttempt ? (
@@ -1015,43 +1111,47 @@ export function RunDetailView({
                 )}
               </div>
               <div className="run-console__actions">
-                <Select
-                  size="small"
-                  style={{ width: 180 }}
-                  placeholder="Select an attempt"
-                  value={logAttemptId ?? undefined}
-                  disabled={logAttempts.length === 0}
-                  options={logAttempts.map((row) => {
-                    const retry = retryLabel(row.retry_index);
-                    const suffix = retry ? ` · ${retry}` : "";
-                    return {
-                      value: row.id,
-                      label: `${row.attempt_number}${suffix}`,
-                    };
-                  })}
-                  onChange={(value: number) => {
-                    if (logNodeId === null) return;
-                    openLog({ nodeId: logNodeId, attemptId: value });
-                  }}
-                />
-                <Button
-                  size="small"
-                  icon={copiedLog ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-                  aria-label="Copy logs"
-                  disabled={logText === ""}
-                  onClick={() => void copyLog()}
-                >
-                  {copiedLog ? "Copied" : "Copy"}
-                </Button>
-                <Button
-                  size="small"
-                  icon={<Download />}
-                  disabled={logAttemptId === null}
-                  loading={downloading}
-                  onClick={() => void downloadLog()}
-                >
-                  Download
-                </Button>
+                {consoleTab !== "artifacts" ? (
+                  <>
+                    <Select
+                      size="small"
+                      style={{ width: 180 }}
+                      placeholder="Select an attempt"
+                      value={logAttemptId ?? undefined}
+                      disabled={logAttempts.length === 0}
+                      options={logAttempts.map((row) => {
+                        const retry = retryLabel(row.retry_index);
+                        const suffix = retry ? ` · ${retry}` : "";
+                        return {
+                          value: row.id,
+                          label: `${row.attempt_number}${suffix}`,
+                        };
+                      })}
+                      onChange={(value: number) => {
+                        if (logNodeId === null) return;
+                        openLog({ nodeId: logNodeId, attemptId: value });
+                      }}
+                    />
+                    <Button
+                      size="small"
+                      icon={copiedLog ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+                      aria-label="Copy logs"
+                      disabled={logText === ""}
+                      onClick={() => void copyLog()}
+                    >
+                      {copiedLog ? "Copied" : "Copy"}
+                    </Button>
+                    <Button
+                      size="small"
+                      icon={<Download />}
+                      disabled={logAttemptId === null}
+                      loading={downloading}
+                      onClick={() => void downloadLog()}
+                    >
+                      Download
+                    </Button>
+                  </>
+                ) : null}
                 <Button
                   size="small"
                   aria-label={consoleOpen ? "Collapse console" : "Expand console"}
@@ -1066,7 +1166,9 @@ export function RunDetailView({
                 className={
                   consoleTab === "logs"
                     ? "run-console__body run-console__body--logs"
-                    : "run-console__body"
+                    : consoleTab === "artifacts"
+                      ? "run-console__body run-console__body--artifacts"
+                      : "run-console__body"
                 }
               >
                 {consoleTab === "logs" ? (
@@ -1140,6 +1242,15 @@ export function RunDetailView({
                       </Typography.Paragraph>
                     ) : null}
                   </>
+                ) : consoleTab === "artifacts" ? (
+                  <RunArtifactsPanel
+                    runId={runId}
+                    artifacts={artifacts}
+                    loading={artifactsLoading}
+                    error={artifactsError}
+                    truncated={artifactsTruncated}
+                    onRetry={() => setArtifactsReloadToken((value) => value + 1)}
+                  />
                 ) : logNodeId === null ? (
                   <Empty
                     image={Empty.PRESENTED_IMAGE_SIMPLE}

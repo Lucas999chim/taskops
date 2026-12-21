@@ -238,7 +238,8 @@ export const ADVANCED_SETTINGS_GUIDE: AdvanceGuideSection = {
         "With keep_working_directory on, Bash, Python, Python Branch, and Python Sensor use the persistent folder {OPERATOR_WORKDIR_ROOT}/{task_id}/{node_id}. It survives retries and later runs and is not deleted automatically, so clean it yourself when done.",
         "Each node has its own kept folder; keep_working_directory does not point two different nodes at the same directory.",
         "Cross-node file hand-off uses the run's shared file folder {OPERATOR_WORKDIR_ROOT}/files/{task_id}/{run_id}. SQL Export and HTTP write files there; SFTP local_path, HTTP Body file (body_file), and Send Email attachments read from there. Relative paths must stay inside that folder (no absolute paths, '..', or backslashes).",
-        "Workers sweep the shared run file folders of runs that are no longer running on the run-directory sweep interval (RUN_DIRECTORY_SWEEP_SECONDS, default 60 seconds). Finished runs are therefore not a permanent file store; download or transfer what you need before relying on it.",
+        "Bash, Python, Python Branch, Python Sensor, and plugins receive TASKOPS_RUN_DIR pointing at this run's shared file folder. Write files there to make them available as run artifacts; taskops.get_context() also exposes run_dir.",
+        "Run artifacts stay on disk while the run and its logs are kept. Open the run page's Artifacts tab at /runs/:id to view each file's path, size, and modified time and download it. RUN_HISTORY_RETENTION_DAYS removes the folder when the finished run is purged (pruning old debug attempts removes theirs too).",
         "Turn on Share output (XCom) on the producer so its output_path can be read with {{ xcom.<node_id>.output_path }} by downstream nodes.",
       ],
       example: {
@@ -824,6 +825,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
           "Bash runs as its own process group with standard output and error merged into the attempt log. Cancel or timeout kills the whole process group. The process receives a small baseline environment plus the node's Environment variables (Advanced) and does not receive connection credentials or the credential key. Resource limits apply to memory, open files, file size, and CPU.",
         bullets: [
           "Without keep_working_directory, the command runs in a temporary folder deleted when the attempt ends. With it on, the command runs in the persistent {OPERATOR_WORKDIR_ROOT}/{task_id}/{node_id} folder.",
+          "Bash receives TASKOPS_RUN_DIR pointing at the run's shared file folder. Files written there appear in the run page's Artifacts tab at /runs/:id and stay until RUN_HISTORY_RETENTION_DAYS purges the run.",
           "A non-zero exit code fails the attempt; a timeout fails it with failure_cause timeout and is never retried.",
           "XCOM lines must start with XCOM and a space, followed by one JSON object per line. See the Advanced tab for the exact size and type limits.",
         ],
@@ -913,7 +915,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       {
         title: "Environment injected for Python nodes",
         body:
-          "Python, Python Branch, Python Sensor, and plugins receive TASKOPS_XCOM_JSON (direct parents' typed XCom values as JSON), TASKOPS_DOWNSTREAM_IDS (direct child node ids as JSON), and TASKOPS_CONTEXT_JSON (run_id, dag_id, attempt_id, node_id, mode, workdir, attempt, retry_index, ds, ds_nodash, yesterday_ds, yesterday_ds_nodash, tomorrow_ds, tomorrow_ds_nodash, ts, ts_nodash, logical_date, timezone, trigger_type, dag_name). Node env can override TASKOPS_XCOM_JSON and TASKOPS_DOWNSTREAM_IDS, but TASKOPS_CONTEXT_JSON is always injected after node env and cannot be overridden. The taskops SDK is importable for get_connection, get_context, get_xcom, push_xcom, and variable.",
+          "Python, Python Branch, Python Sensor, and plugins receive TASKOPS_XCOM_JSON (direct parents' typed XCom values as JSON), TASKOPS_DOWNSTREAM_IDS (direct child node ids as JSON), TASKOPS_RUN_DIR (the run's shared file folder), and TASKOPS_CONTEXT_JSON (run_id, dag_id, attempt_id, node_id, mode, workdir, run_dir, attempt, retry_index, ds, ds_nodash, yesterday_ds, yesterday_ds_nodash, tomorrow_ds, tomorrow_ds_nodash, ts, ts_nodash, logical_date, timezone, trigger_type, dag_name). Node env can override TASKOPS_XCOM_JSON and TASKOPS_DOWNSTREAM_IDS. TASKOPS_RUN_DIR is injected after node env and cannot be overridden. TASKOPS_CONTEXT_JSON is always injected after node env and cannot be overridden. The taskops SDK is importable for get_connection, get_context, get_xcom, push_xcom, and variable.",
         bullets: [
           "A Python exception or non-zero exit fails the attempt; syntax errors are refused before the interpreter starts with only a line number (no source text) in the log.",
           "Cancel and timeout kill the process group. Memory, file size, open-file, and CPU limits apply; a limit failure reports resource limit exceeded.",
@@ -1355,7 +1357,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
           "The file is written atomically to the run's shared file folder {OPERATOR_WORKDIR_ROOT}/files/{task_id}/{run_id}. When at least one row is exported, the operator publishes XCom keys row_count, format, output_path, and byte_size (plus sheets for XLSX, a JSON string of [{name,row_count}]). If the query returns zero rows, no file is created; it logs row_count 0, the format, and for XLSX sheets \"[]\", with no output_path. Downstream SFTP (local_path), HTTP (body_source=file, body_file), and Send Email (attachments) resolve paths relative to this same shared run folder — use {{ xcom.<node_id>.output_path }} instead of hardcoding the attempt-id filename. The upstream must have Share output (XCom) on. Values are streamed in batches; numeric and string cells are formatted as text for CSV and as inline strings/numbers for XLSX.",
         bullets: [
           "Read-only guard: one statement per query, no mutation keywords, and no SELECT INTO. Export rejects non-finite numeric values and control characters.",
-          "The shared run folder is swept by workers once the run is no longer running; move or download the file with a downstream node during the run.",
+          "The shared run folder is kept after the run finishes. Open the run page's Artifacts tab at /runs/:id to view and download exported CSV/XLSX files; they stay until the run is purged by RUN_HISTORY_RETENTION_DAYS.",
           "With Share output off, the file is still written and the XCOM line stays in the log, but downstream {{ xcom.* }} references fail with xcom missing.",
           "This operator does not use keep_working_directory; its output location is the run file folder, not the operator cwd.",
         ],
@@ -1543,7 +1545,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
           "SFTP always resolves local_path inside {OPERATOR_WORKDIR_ROOT}/files/{task_id}/{run_id} (the shared run file folder), not the bash/python working directory. On success it logs XCom keys local_path, remote_path, byte_size, and direction; with Share output on, a later node (Send Email, HTTP body_file, another SFTP) can read them. A missing upload source or an out-of-folder path is refused before connecting. Transfer timeout is deterministic and not retried; other SFTP errors may be retried.",
         bullets: [
           "Downloaded files can be attached with Send Email using {{ xcom.download.local_path }}.",
-          "The shared run folder is swept by workers after the run is no longer running.",
+          "The shared run folder is kept after the run finishes; downloaded files appear in the Artifacts tab at /runs/:id until the run is purged by RUN_HISTORY_RETENTION_DAYS.",
         ],
       },
     ],
