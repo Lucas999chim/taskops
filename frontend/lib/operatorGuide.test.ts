@@ -267,6 +267,20 @@ describe("operator guide accuracy notes", () => {
     expect(exportText).toContain("SFTP");
     expect(exportText).toContain("body_file");
     expect(exportText).toContain("attachments");
+    expect(exportText).toContain("Artifacts");
+    expect(exportText).toContain("/runs/:id");
+    expect(exportText).toContain("RUN_HISTORY_RETENTION_DAYS");
+  });
+
+  it("documents TASKOPS_RUN_DIR and the run Artifacts tab", () => {
+    const bashText = entryText(OPERATOR_GUIDE.bash);
+    expect(bashText).toContain("TASKOPS_RUN_DIR");
+    expect(bashText).toContain("/runs/:id");
+    expect(bashText).toContain("Artifacts");
+    expect(bashText).toContain("RUN_HISTORY_RETENTION_DAYS");
+    const placeholders = entryText(OPERATOR_GUIDE.python);
+    expect(placeholders).toContain("TASKOPS_RUN_DIR");
+    expect(placeholders).toContain("run_dir");
   });
 
   it("documents centralized Variables precedence and taskops.variable()", () => {

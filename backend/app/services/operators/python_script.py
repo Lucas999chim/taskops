@@ -414,6 +414,7 @@ def context_env(
     attempt: int = 1,
     retry_index: int = 0,
     macros: Mapping[str, str] | None = None,
+    run_dir: str | None = None,
 ) -> str:
     """JSON attempt identity the ``taskops`` SDK returns from ``get_context``."""
     payload = taskops_context(
@@ -426,6 +427,7 @@ def context_env(
         attempt=attempt,
         retry_index=retry_index,
         macros=macros,
+        run_dir=run_dir,
     )
     return json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
 
@@ -434,11 +436,16 @@ def with_context_env(
     extra_env: dict[str, str],
     *,
     macros: Mapping[str, str] | None = None,
+    run_dir: str | None = None,
     **context: object,
 ) -> dict[str, str]:
     """Add the attempt context after node env, so it cannot be overridden."""
     merged = dict(extra_env)
-    merged["TASKOPS_CONTEXT_JSON"] = context_env(macros=macros, **context)  # type: ignore[arg-type]
+    if run_dir is not None:
+        merged["TASKOPS_RUN_DIR"] = run_dir
+    merged["TASKOPS_CONTEXT_JSON"] = context_env(
+        macros=macros, run_dir=run_dir, **context  # type: ignore[arg-type]
+    )
     return merged
 
 

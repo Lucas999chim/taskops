@@ -200,7 +200,7 @@ def test_run_directory_is_created_and_removed(tmp_path):
     assert (outside / "safe.txt").read_text(encoding="utf-8") == "safe"
 
 
-def test_sweep_keeps_a_running_run_and_drops_the_others(client, tmp_path):
+def test_sweep_keeps_retained_runs_and_drops_orphans(client, tmp_path):
     dag_id, version_id = _dag(client)
     running_id = _add_run(dag_id, version_id, RunStatus.RUNNING)
     finished_id = _add_run(dag_id, version_id, RunStatus.SUCCESS)
@@ -208,9 +208,9 @@ def test_sweep_keeps_a_running_run_and_drops_the_others(client, tmp_path):
     kept = root / str(running_id)
     kept.mkdir(parents=True)
     (kept / "keep.txt").write_text("a", encoding="utf-8")
-    dropped = root / str(finished_id)
-    dropped.mkdir(parents=True)
-    (dropped / "drop.txt").write_text("b", encoding="utf-8")
+    retained = root / str(finished_id)
+    retained.mkdir(parents=True)
+    (retained / "drop.txt").write_text("b", encoding="utf-8")
     orphan = root / "999999"
     orphan.mkdir(parents=True)
     outside = tmp_path / "outside"
@@ -220,22 +220,22 @@ def test_sweep_keeps_a_running_run_and_drops_the_others(client, tmp_path):
     link.symlink_to(outside, target_is_directory=True)
     sweep_idle_run_directories()
     assert (kept / "keep.txt").read_text(encoding="utf-8") == "a"
-    assert dropped.exists() is False
+    assert (retained / "drop.txt").read_text(encoding="utf-8") == "b"
     assert orphan.exists() is False
     assert link.exists() is False
     assert (outside / "safe.txt").read_text(encoding="utf-8") == "safe"
 
 
-def test_worker_poll_removes_a_finished_run_directory(client):
+def test_worker_poll_keeps_a_finished_run_directory(client):
     dag_id, version_id = _dag(client)
     finished_id = _add_run(dag_id, version_id, RunStatus.SUCCESS)
     directory = run_directory(dag_id, finished_id)
     (directory / "old.txt").write_text("z", encoding="utf-8")
     assert poll_once() is None
-    assert directory.exists() is False
+    assert (directory / "old.txt").read_text(encoding="utf-8") == "z"
 
 
-def test_a_finished_claim_removes_the_run_directory(client):
+def test_a_finished_claim_keeps_the_run_directory(client):
     dag_id, _version_id = _dag(client)
     queued = client.post(f"/dags/{dag_id}/trigger", json={"triggered_by": "ada"})
     assert queued.status_code == 201, queued.text
@@ -244,4 +244,4 @@ def test_a_finished_claim_removes_the_run_directory(client):
     directory = run_directory(dag_id, run_id)
     (directory / "left.txt").write_text("x", encoding="utf-8")
     assert execute_claimed_run(run_id) == "success"
-    assert directory.exists() is False
+    assert (directory / "left.txt").read_text(encoding="utf-8") == "x"

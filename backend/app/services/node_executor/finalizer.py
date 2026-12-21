@@ -24,7 +24,6 @@ from app.services.lifecycle import (
 )
 from app.services.logs import bounded_error_summary
 from app.services.node_runs import ready_attempt_ids
-from app.services.run_files import remove_run_directory
 
 from ._lookup import facade
 
@@ -290,12 +289,9 @@ def finalize_run_if_done(run_id: int) -> str | None:
                 "attempt_ids": [a.id for a in facade("_current_attempts")(session, run.id).values()],
             },
         )
-        dag_id = run.dag_id
         tx.commit()
     if target is RunStatus.FAILED:
         notify_failed_run(run_id, fallback_error=str(detail.get("cause") or "failed"))
-    if running_left == 0:
-        remove_run_directory(dag_id, run_id)
     return target.value
 
 
@@ -425,12 +421,12 @@ def finalize_completed_node_runs(batch_size: int = 200) -> list[int]:
 def _cleanup_terminal_node_runs(limit: int = 50) -> None:
     with get_session_factory()() as session:
         rows = session.execute(
-            select(Run.id, Run.status, Run.dag_id)
+            select(Run.id, Run.status)
             .where(Run.status.in_(tuple(_TERMINAL)), Run.node_mode.is_(True))
             .order_by(Run.id.asc())
             .limit(limit)
         ).all()
-    for run_id, status, dag_id in rows:
+    for run_id, status in rows:
         with get_session_factory()() as session:
             running = facade("_running_executable_count")(session, run_id)
             if running:
@@ -453,7 +449,6 @@ def _cleanup_terminal_node_runs(limit: int = 50) -> None:
                 .values(**cleanup_values)
             )
             session.commit()
-        remove_run_directory(dag_id, run_id)
 
 
 # ---------------------------------------------------------------------------

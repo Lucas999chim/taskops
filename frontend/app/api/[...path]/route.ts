@@ -20,6 +20,7 @@ const FORWARDED_RESPONSE_HEADERS = [
   "etag",
   "last-modified",
   "retry-after",
+  "x-content-type-options",
 ];
 
 async function proxy(request: Request): Promise<NextResponse> {
