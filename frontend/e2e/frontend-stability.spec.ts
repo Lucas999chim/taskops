@@ -50,9 +50,10 @@ test("audit filters keep visible rows without blur and ignore stale responses", 
     timeout: 15_000,
   });
 
-  const requested: string[] = [];
-  page.on("request", (request) => {
-    if (request.url().includes("/api/audits")) requested.push(request.url());
+  const nextKeyword = `no-match-${stamp}`;
+  let releaseNextQuery: (() => void) | undefined;
+  const nextQueryGate = new Promise<void>((resolve) => {
+    releaseNextQuery = resolve;
   });
 
   await page.route("**/api/audits**", async (route) => {
@@ -61,7 +62,9 @@ test("audit filters keep visible rows without blur and ignore stale responses", 
       return;
     }
     const query = new URL(route.request().url()).searchParams.get("q") ?? "";
-    await new Promise((resolve) => setTimeout(resolve, query === slowName ? 800 : 500));
+    // Hold the new query's response until the loading-state assertions finish so
+    // slow workers can never race a fixed time delay.
+    if (query === nextKeyword) await nextQueryGate;
     try {
       await route.continue();
     } catch {
@@ -69,20 +72,26 @@ test("audit filters keep visible rows without blur and ignore stale responses", 
     }
   });
 
-  const nextKeyword = `no-match-${stamp}`;
+  const nextQueryRequested = page.waitForRequest(
+    (request) => {
+      if (!request.url().includes("/api/audits")) return false;
+      return new URL(request.url()).searchParams.get("q") === nextKeyword;
+    },
+    { timeout: 10_000 },
+  );
   await search.fill(nextKeyword);
-  await expect
-    .poll(() =>
-      requested.some((url) => new URL(url).searchParams.get("q") === nextKeyword),
-    )
-    .toBe(true);
+  await nextQueryRequested;
 
   // The previous row and the table stay on screen while the new query loads.
-  await expect(rowWith(slowName)).toBeVisible();
-  await expect(page.locator('[data-testid="table-skeleton-row"]')).toHaveCount(0);
-  await expect(tableBox).toHaveAttribute("aria-busy", "true");
-  await expect(tableBox.locator('[class*="backdrop-blur"]')).toHaveCount(0);
-  await expect(page.getByTestId("table-loading-bar")).toBeVisible({ timeout: 3_000 });
+  try {
+    await expect(rowWith(slowName)).toBeVisible();
+    await expect(page.locator('[data-testid="table-skeleton-row"]')).toHaveCount(0);
+    await expect(tableBox).toHaveAttribute("aria-busy", "true");
+    await expect(tableBox.locator('[class*="backdrop-blur"]')).toHaveCount(0);
+    await expect(page.getByTestId("table-loading-bar")).toBeVisible({ timeout: 3_000 });
+  } finally {
+    releaseNextQuery?.();
+  }
 
   await expect(page.getByText("No audit entries match these filters")).toBeVisible({
     timeout: 10_000,
