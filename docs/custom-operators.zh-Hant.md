@@ -1,6 +1,6 @@
 # 自訂算子外掛
 
-TaskOps 可從應用程式映像之外的 Python 檔案載入自訂算子。API 與 worker 會掃描同一個目錄 `TASKOPS_PLUGINS_DIR`，並將已載入的外掛合併到 `GET /operators/catalog`，與十二個內建算子並列。新增、修改或刪除檔案後不需要重新啟動；Admin → Plugins 頁面亦提供一鍵重新載入。
+TaskOps 可從應用程式映像之外的 Python 檔案載入自訂算子。API 與 worker 會掃描同一個目錄 `TASKOPS_PLUGINS_DIR`，並將已載入的外掛合併到 `GET /operators/catalog`，與十八個內建算子並列。新增、修改或刪除檔案後不需要重新啟動；Admin → Plugins 頁面亦提供一鍵重新載入。
 
 ## 掛載目錄
 
@@ -111,7 +111,7 @@ def run(params, ctx):
 `python`、`python_branch` 與外掛節點均可匯入內建的 SDK：
 
 ```python
-from taskops import get_connection, get_context, get_xcom, push_xcom
+from taskops import get_connection, get_context, get_xcom, push_xcom, variable
 ```
 
 ### 連線
@@ -142,6 +142,10 @@ response = get_connection("billing", kind="http").get("/health")
 - `get_xcom(key="token")` 會搜尋直接父節點；若多於一個父節點發佈該鍵，會引發 `XcomLookupError`。
 
 `push_xcom(**kwargs)` 透過既有的 `XCOM` stdout 協定發佈字串、數字或布林值。僅可直接父節點可見；非上游節點會傳回預設值。
+
+### 變數
+
+`variable(key, default=...)` 會先讀取 task-local 變數，再讀取執行所屬觸發身分所屬團隊的 team-scoped 集中式 Variable，最後讀取 Global 集中式 Variable；回傳字串值。缺少鍵且未提供 `default` 時會引發 `KeyError`。祕密集中式 Variable 由父程序解密、登記到日誌遮蔽器，並在 attempt log 中遮蔽。遮蔽器只在行內遮蔽至少 4 個字元（`_REDACT_MIN = 4`）的祕密；較短的祕密只有在整行去空白後就是該值時才會遮蔽。
 
 ### 內容
 

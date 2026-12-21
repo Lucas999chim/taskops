@@ -105,7 +105,13 @@ Use placeholders in documentation and inject real values from a secret manager o
 | `DB_MAX_OVERFLOW` | api, worker | `10` |
 | `DB_POOL_TIMEOUT` | api, worker | `30` seconds |
 | `DB_POOL_RECYCLE_SECONDS` | api, worker | `1800` |
-| `SECRET_KEY` | api, worker | Long random value; signs session token hashes |
+| `API_HOST` | api | `0.0.0.0`; bind address |
+| `API_PORT` | api | `8765` |
+| `ENVIRONMENT` | api, worker | `development` (default). Only `development`, `dev`, `test`, `local`, and `ci` (case-insensitive, surrounding whitespace ignored) are local exemptions; any other value, including `testing`, is treated as a real deployment and must pass the `SECRET_KEY` check. Also selects the default UI environment badge and enables the non-local wildcard `CORS_ORIGINS` warning |
+| `SECRET_KEY` | api, worker | Signs session token hashes. Outside the local environments the API and worker fail fast at startup when it is empty/whitespace, shorter than 32 characters after trimming, `dev-secret`, or `change-me` (case-insensitive). Use at least 32 random characters |
+| `ENV_BANNER_LABEL` | api | Optional public UI badge label; whitespace and control characters are collapsed and it is capped at 24 characters. Empty infers from `ENVIRONMENT`: `PROD` (red) for production/prod, `UAT` (amber) for uat/stage/preprod, `STAGING` (amber) for staging, `DEV` (neutral) for development/dev/local/test/ci, otherwise the sanitized uppercased value with neutral tone |
+| `ENV_BANNER_TONE` | api | Optional badge palette override: `red`, `amber`, `blue`, or `neutral`. Empty or unrecognized falls back to the inferred tone. Public `GET /system/env` returns only the resolved label and tone |
+| `PUBLIC_BASE_URL` | api, worker | Optional public TaskOps UI base URL (for example `https://taskops.example.com`). Failure alert and run-SLA alert emails/webhooks use it to build clickable `<base>/runs/<id>` links; trailing slashes are stripped and empty omits the links |
 | `CREDENTIAL_KEY` | api, worker | Fernet key; same value in both roles, stored in the secret manager |
 | `CORS_ORIGINS` | api | `https://orchestrator.example.com` |
 | `LOCAL_ADMIN_USERNAME` | api | `admin` |
@@ -113,9 +119,11 @@ Use placeholders in documentation and inject real values from a secret manager o
 | `LDAP_URL`, `LDAP_BASE_DN`, `LDAP_USER_DN_TEMPLATE`, `LDAP_GROUP_ATTRIBUTE`, `LDAP_BIND_DN`, `LDAP_BIND_PASSWORD` | api | Set only when directory login is used; use placeholders in examples |
 | `LOG_DIR` | api, worker | `/app/logs` |
 | `WORKER_POLL_INTERVAL_SECONDS` | worker | `2` |
+| `WORKER_RETRY_SECONDS` | worker | `5`; wait after a poll-loop error |
 | `WORKER_HEARTBEAT_INTERVAL_SECONDS` | worker | `5`; must stay below the stale timeout |
 | `WORKER_STALE_TIMEOUT_SECONDS` | api, worker | `60` |
-| `WORKER_SHUTDOWN_GRACE_SECONDS` | worker | `10`; SIGTERM/SIGINT grace for in-flight node slots before exit. Keep Docker `stop_grace_period` above this value |
+| `WORKER_SHUTDOWN_GRACE_SECONDS` | worker | `10` (0–300); SIGTERM/SIGINT grace for in-flight node slots before exit. Keep Docker `stop_grace_period` above this value |
+| `RUN_DIRECTORY_SWEEP_SECONDS` | worker | `60`; interval for sweeping idle run directories on the poll lane; `0` sweeps on every poll |
 | `WORKER_HOSTNAME` | worker | optional; overrides `socket.gethostname()` as the worker identity prefix and healthcheck scope |
 | `NODE_LEVEL_CONCURRENCY` | api, worker | `1` (default, node mode); `0` rolls new formal/scheduled runs back to the sequential executor |
 | `NODE_MAX_PARALLEL_PER_RUN` | api, worker | `4`; executable nodes of one run that may run at once |
@@ -129,16 +137,32 @@ Use placeholders in documentation and inject real values from a secret manager o
 | `NODE_DEFAULT_TIMEOUT_SECONDS` | api, worker | `0`; no deadline. A node may set `config.timeout_seconds` |
 | `NODE_DEFAULT_MAX_RETRIES` | api, worker | `0`; fallback when a node has no `config.max_retries`; capped at 5 |
 | `NODE_RUN_STALL_SECONDS` | api, worker | `300`; a running node-mode run with no ready node fails after this |
-| `ATTEMPT_XCOM_RETENTION_DAYS` | worker | `30`; `0` keeps forever |
-| `ATTEMPT_LOG_RETENTION_DAYS` | worker | `30`; `0` keeps forever |
-| `API_BASE_URL` | frontend | `http://api.internal:8765`; server-side BFF target |
-| `NEXT_PUBLIC_API_BASE_URL` | frontend build arg | `https://orchestrator.example.com`; the browser uses same-origin `/api`, but keep the build arg aligned with the public origin |
+| `OPERATOR_TIMEOUT_SECONDS` | api, worker | `0`; fallback deadline for operators, in seconds. `0` means no deadline |
+| `OPERATOR_TIMEOUT_MAX_SECONDS` | api, worker | `86400`; upper clamp for any non-zero deadline (1–86400) |
+| `OPERATOR_RLIMIT_AS_BYTES` | api, worker | `1073741824`; operator address-space limit |
+| `OPERATOR_RLIMIT_NOFILE` | api, worker | `256`; operator open-file limit |
+| `OPERATOR_RLIMIT_FSIZE_BYTES` | api, worker | `33554432`; operator file-size limit |
+| `OPERATOR_MAX_PROCS` | api, worker | `256`; `RLIMIT_NPROC` per operator UID (fork-bomb guard); `0` disables it. The default applies only under a dedicated `OPERATOR_RUN_AS_USER`; an explicit non-default value is always honored |
+| `OPERATOR_LOG_MAX_BYTES` | api, worker | `10485760` |
+| `OPERATOR_WORKDIR_ROOT` | api, worker | `data/work` |
+| `OPERATOR_RUN_AS_USER` | api, worker | optional; unprivileged account that runs operator subprocesses (Compose: `taskrunner`, uid 10001). Empty keeps the historical local behavior; `root` is refused. The child gets that uid/primary gid and no supplementary groups |
+| `HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS` | api, worker | `0`; set to `1` only when tasks legitimately call private/internal hosts. Otherwise private, loopback, link-local, reserved, and metadata addresses are refused |
+| `HTTP_OPERATOR_ALLOWED_HOSTS` | api, worker | optional comma-separated hostnames, IPs, or CIDRs that stay reachable either way (for example `postgres,10.0.0.0/8`); empty means none |
+| `PYTHON_SCRIPTS_DIR` | api, worker | `/scripts`; read-only root for `python` / `python_branch` Script file mode |
+| `TASKOPS_PLUGINS_DIR` | api, worker | optional read-only root for custom operator plugins; empty or missing means no plugins. Compose mounts `./plugins` there as `/plugins` |
+| `PLUGIN_MANIFEST_TIMEOUT_SECONDS` | api, worker | `5` (greater than 0 and at most 60); wall-clock deadline for probing one plugin manifest |
+| `CONNECTION_MAX_CONCURRENCY_DEFAULT` | api, worker | `10`; default seats per Data Source or Host when its `max_concurrency` is unset |
+| `ATTEMPT_XCOM_RETENTION_DAYS` | worker | `30`; `0` keeps forever. See [Data retention](#data-retention) |
+| `ATTEMPT_LOG_RETENTION_DAYS` | worker | `30`; `0` keeps forever. See [Data retention](#data-retention) |
+| `RUN_HISTORY_RETENTION_DAYS` | worker | `0` (default; keeps finished run history forever). When greater than 0, finished runs older than this many days are deleted with their attempts, child rows, and log directories; orphaned unpublished snapshots are removed too. See [Data retention](#data-retention) |
+| `API_BASE_URL` | frontend | `http://api:8765` under Compose; server-side BFF target. Standalone default is `http://127.0.0.1:8765` |
+| `NEXT_PUBLIC_API_BASE_URL` | frontend build arg | `http://127.0.0.1:8765` (Compose default); baked into the frontend image at build time and used only as the server-side BFF fallback when `API_BASE_URL` is unset. The browser always calls same-origin `/api/*`; under Compose `API_BASE_URL` takes precedence, so changing this value only affects a standalone BFF without `API_BASE_URL` and requires rebuilding the frontend image |
 | `SESSION_ABSOLUTE_TTL_HOURS` | api, frontend | `12` |
 | `SESSION_IDLE_TIMEOUT_MINUTES` | api | `60`; a session is rejected after this much inactivity |
 | `SESSION_PURGE_GRACE_DAYS` | api | `7`; invalid sessions are deleted after this many days; `0` deletes at the next sweep |
 | `LOGIN_FAILURE_LIMIT` | api | `5`; failures per username or client IP inside the window before the next attempt returns `429` |
 | `LOGIN_FAILURE_WINDOW_MINUTES` | api | `15`; window for the login failure counter |
-| `METRICS_AUTH_TOKEN` | api | optional; empty disables the static `/metrics` bearer token, leaving Global Admin sessions and service-account tokens. Set a long random value for Prometheus |
+| `METRICS_AUTH_TOKEN` | api | Optional static Bearer token for `GET /metrics`, compared in constant time. Setting it adds the static credential; a Global Admin session or authorized service-account Bearer token is still accepted. Empty disables only the static token. Set a long random value for Prometheus |
 
 `DATABASE_URL` must point at a stable DNS name such as `db-primary.internal`, not at a hard-coded site address. Failover and switchback change that name's target; the app configuration does not change.
 
@@ -168,8 +192,8 @@ Keep `stop_grace_period` **above** `WORKER_SHUTDOWN_GRACE_SECONDS`, with a few s
 
 `GET /metrics` returns Prometheus text exposition format 0.0.4 (`text/plain; version=0.0.4; charset=utf-8`) for operational monitoring. It is never unauthenticated:
 
-1. When `METRICS_AUTH_TOKEN` is non-empty, `Authorization: Bearer <token>` with that exact value is accepted using a constant-time comparison.
-2. Otherwise the bearer token is authenticated as a normal session or service-account token. A Global Admin session or an authorized service account is accepted; a missing or invalid token returns `401`, and an authenticated non-admin user returns `403`.
+1. When `METRICS_AUTH_TOKEN` is non-empty, setting it adds a static credential: `Authorization: Bearer <token>` with that exact value is accepted using a constant-time comparison. This does not disable the fallback in step 2.
+2. Any other bearer token, including every token when `METRICS_AUTH_TOKEN` is unset, is authenticated as a normal session or service-account token. A Global Admin session or an authorized service account is accepted; a missing or invalid token returns `401`, and an authenticated non-admin user returns `403`.
 
 | Metric | Type | Meaning |
 | --- | --- | --- |
@@ -215,6 +239,16 @@ Replace `10.0.0.0/8` with the real Prometheus scrape subnet(s). The allowlist is
 curl -fsS -H "Authorization: Bearer $METRICS_AUTH_TOKEN" \
   https://orchestrator.example.com/metrics
 ```
+
+### Data retention
+
+Retention is worker-only: the worker sweeps once at startup and at most once an hour after that, and `python -m app.worker --sweep-retention` runs one sweep and exits. Only finished runs (`success`, `failed`, `cancelled`) are ever touched; queued and running runs are never cleaned. Each cutoff is in days, and `0` keeps that side forever:
+
+- `ATTEMPT_XCOM_RETENTION_DAYS` (default 30) deletes expired `attempt_xcom` rows of finished runs in batches of about 500.
+- `ATTEMPT_LOG_RETENTION_DAYS` (default 30) deletes expired `{attempt_id}.log` files of finished runs, then prunes empty directories below `LOG_DIR`. Only `{dag_id}/{run_id}` directories belonging to finished runs are removed; a queued or running run's directory, a directory whose run id cannot be parsed or has no run row, dag-level directories, and the log root itself stay.
+- `RUN_HISTORY_RETENTION_DAYS` (default `0`, keeping run history forever) deletes finished runs whose `finished_at` is older than the cutoff in batches of 200. For each selected run it deletes the dependent `connection_slots`, `attempt_xcom`, `run_node_deps`, `run_input_files`, and `schedule_fires` rows, then the run's `attempts`, then the `runs` row, and finally removes the run's directory under `LOG_DIR` with any attempt log files left in it. Runs missing `finished_at` are never selected. Unpublished debug/try-run snapshot `dag_versions` rows left with no run reference and no active task pointer are removed too.
+
+The sweep is idempotent: a second sweep with the same cutoff finds nothing. A sweep that deletes rows, log files, runs, or orphaned snapshot versions writes one `retention_sweep` audit row whose `detail` carries every cutoff and count (`xcom_cutoff`, `log_cutoff`, `run_history_cutoff`, `xcom_rows_deleted`, `log_files_deleted`, `log_dirs_removed`, `deleted_runs`, `dag_versions_deleted`). Removing only empty directories writes no audit row. Audits are not cleaned by this sweep; they follow their own purge policy. After XCom rows expire, a Clear that re-runs only downstream nodes fails with `xcom missing: <node>.<key>`; after a log file expires, the run page still lists the attempt but its log opens empty.
 
 ### nginx contract
 

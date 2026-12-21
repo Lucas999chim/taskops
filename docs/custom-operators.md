@@ -2,7 +2,7 @@
 
 TaskOps can load custom operators from Python files outside the application
 image. The API and worker scan one directory, `TASKOPS_PLUGINS_DIR`, and merge
-the loaded plugins into `GET /operators/catalog` next to the fifteen built-in
+the loaded plugins into `GET /operators/catalog` next to the eighteen built-in
 operators. Editing, adding, or deleting a file is picked up without a restart;
 the Admin → Plugins page also offers a one-click reload.
 
@@ -172,7 +172,7 @@ def poke(context):
 `python`, `python_branch`, and plugin nodes can import the bundled SDK:
 
 ```python
-from taskops import get_connection, get_context, get_xcom, push_xcom
+from taskops import get_connection, get_context, get_xcom, push_xcom, variable
 ```
 
 ### Connections
@@ -211,6 +211,17 @@ credential values from the attempt log.
 `push_xcom(**kwargs)` publishes string, number, or boolean values through the
 existing `XCOM` stdout protocol. Only direct parents are visible; a node that is
 not upstream returns the default.
+
+### Variables
+
+`variable(key, default=...)` reads a task-local variable first, then a
+team-scoped centralized Variable for a team the run's triggering identity
+belongs to, then a Global centralized Variable. It returns the string value. A
+missing key raises `KeyError` unless `default` is supplied. Secret centralized
+Variables are decrypted in the parent process, registered with the log masker,
+and masked in the attempt log. The masker only redacts secrets of at least 4
+characters (`_REDACT_MIN = 4`) inside a line; a shorter secret is masked only
+when it is the whole trimmed line.
 
 ### Context
 

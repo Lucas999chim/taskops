@@ -140,8 +140,8 @@ curl -s http://127.0.0.1:8765/health
 
 `GET /metrics` 以 Prometheus 文字曝光格式 0.0.4（`text/plain; version=0.0.4; charset=utf-8`）提供營運監控指標，永遠需要認證：
 
-- 當 `METRICS_AUTH_TOKEN` 非空時，帶有相同值的 `Authorization: Bearer <token>` 會以常數時間比較通過認證。
-- 否則會把 bearer token 當成一般 session 或 service account token 驗證。Global Admin session 或已授權的 service account 會取得 `200`；缺少或無效 token 會取得 `401`，而已登入的一般非 admin 使用者會取得 `403`。
+- 當 `METRICS_AUTH_TOKEN` 非空時，設定它會新增一組靜態憑證：帶有完全相同值的 `Authorization: Bearer <token>` 會以常數時間比較通過認證。這不會停用下一項的 fallback。
+- 其他任何 bearer token（包含未設定 `METRICS_AUTH_TOKEN` 時的所有 token）都會當成一般 session 或 service account token 驗證。Global Admin session 或已授權的 service account 會取得 `200`；缺少或無效 token 會取得 `401`，而已登入的一般非 admin 使用者會取得 `403`。
 
 指標包括：`taskops_db_up`、`taskops_workers_online`（在 `WORKER_STALE_TIMEOUT_SECONDS` 內有新鮮 `worker_heartbeats` 的 worker 數量）、`taskops_runs_active{status="queued|running"}`、`taskops_runs_total{status="success|failed|cancelled"}` 及 `taskops_attempts_rescheduled`。run 指標只計算正式 run，排除 debug、try 與 dry run；`taskops_attempts_rescheduled` 亦會排除唯讀的歷史 attempt。`/metrics` 不在公開 `/api-docs` 的預設白名單中。
 
@@ -225,7 +225,7 @@ python -m app.worker --sweep-retention
 
 列刪除以短批次進行，使單次 sweep 不會長時間鎖住整張表：每批約 500 筆 XCom 行，以及 200 個 run 連同其子資料列。sweep 為 idempotent：以相同截止期再次執行時不會找到任何資料。僅清除空資料夾的 sweep 不會寫入 audit row；刪除過行、log 檔案或 run 的 sweep 會寫入一筆 `retention_sweep` audit，記錄所有截止期與數量。空資料夾只會在 log root 之下、且僅在所屬 run 已完結時清除：queued 或 running run 的空資料夾、run id 無法讀取或資料庫中沒有對應 run row 的資料夾一律保留，dag 層資料夾與 root 本身亦保留。run 與 attempt 歷史預設保留；audit 不會被此 sweep 清理，仍由自身的清除政策管理。
 
-當 `RUN_HISTORY_RETENTION_DAYS=N`（`N > 0`）時，sweep 會以每批 200 個為單位，選出 `finished_at` 早於 `N` 天的已完結 run。對每個選中的 run，先刪除相依的 `connection_slots`、`attempt_xcom`、`run_node_deps`、`run_input_files` 與 `schedule_fires` 資料列，再刪除該 run 的 `attempts` 與 `runs` 資料列，最後移除 `LOG_DIR` 下該 run 的目錄及其中殘留的 attempt log 檔案。queued 或 running、近期、或沒有 `finished_at` 的 run 一律不會被選中。sweep 回傳值與 `retention_sweep` audit detail 都會包含 `deleted_runs` 與 `run_history_cutoff`。
+當 `RUN_HISTORY_RETENTION_DAYS=N`（`N > 0`）時，sweep 會以每批 200 個為單位，選出 `finished_at` 早於 `N` 天的已完結 run。對每個選中的 run，先刪除相依的 `connection_slots`、`attempt_xcom`、`run_node_deps`、`run_input_files` 與 `schedule_fires` 資料列，再刪除該 run 的 `attempts` 與 `runs` 資料列，最後移除 `LOG_DIR` 下該 run 的目錄及其中殘留的 attempt log 檔案。queued 或 running、近期、或沒有 `finished_at` 的 run 一律不會被選中。已沒有 run 引用且沒有 active task 指向的未發佈 debug／try-run snapshot 版本會在同一交易中刪除。sweep 回傳值與 `retention_sweep` audit detail 都會包含 `deleted_runs`、`deleted_dag_versions` 與 `run_history_cutoff`。
 
 XCom 行過期之後，僅重跑下游 node 的 Clear 會以 `xcom missing: <node>.<key>` 失敗，情況與從未儲存過值的 run 相同。log 檔案過期之後，run 頁面仍然會列出該 attempt，但其 log 開啟後為空。
 
@@ -389,7 +389,7 @@ curl -s -X POST http://127.0.0.1:8765/runs/1/clear \
 }
 ```
 
-`bash` 的 config 為 `{"command": "echo hello"}`。可選的 `env`、`timeout_seconds` 與 `keep_working_directory` 適用於 bash。超過 `OPERATOR_TIMEOUT_MAX_SECONDS` 的 timeout 會以上限執行。bash 與 python 執行時僅具有 `PATH`、`HOME`、`LANG`、`LC_ALL`、`TMPDIR`、`TZ`、`USER` 與 node 的 `env`，並受 `OPERATOR_RLIMIT_AS_BYTES`、`OPERATOR_RLIMIT_NOFILE`、`OPERATOR_RLIMIT_FSIZE_BYTES` 限制，另加由 node timeout 得出的 CPU 限制。超過其中一項限制的程序會以 `resource limit exceeded` 失敗。此版本沒有限制算子可以 fork 多少個程序；該項保護延後實作。沒有 `keep_working_directory` 時，程序會在 `OPERATOR_WORKDIR_ROOT` 之下的臨時資料夾執行，attempt 結束時刪除。具有該設定時，資料夾為 `{root}/{task id}/{node id}` 並保留。已儲存的 `cwd` 會被忽略。這不是檔案系統 jail：root 以外的絕對路徑仍然可以使用。`sql_execute` 亦接受 `timeout_seconds`。Data source 透過 `POST /data-sources` 建立。密碼在儲存之前會以 `CREDENTIAL_KEY` 加密。API 永遠不會回傳它。只有後端會解密，而且僅在開啟連線時。算子不會讀取 ciphertext 或明文密碼。
+`bash` 的 config 為 `{"command": "echo hello"}`。可選的 `env`、`timeout_seconds` 與 `keep_working_directory` 適用於 bash。超過 `OPERATOR_TIMEOUT_MAX_SECONDS` 的 timeout 會以上限執行。bash 與 python 執行時僅具有 `PATH`、`HOME`、`LANG`、`LC_ALL`、`TMPDIR`、`TZ`、`USER` 與 node 的 `env`，並受 `OPERATOR_RLIMIT_AS_BYTES`、`OPERATOR_RLIMIT_NOFILE`、`OPERATOR_RLIMIT_FSIZE_BYTES` 限制，另加由 node timeout 得出的 CPU 限制。超過其中一項限制的程序會以 `resource limit exceeded` 失敗。算子亦會取得 `RLIMIT_NPROC`（`OPERATOR_MAX_PROCS`，預設 256，`0` 停用），以限制單一任務內的 fork bomb；預設值只在算子切換至專用的 `OPERATOR_RUN_AS_USER` 帳號時套用，而明確設定的非預設值一律生效。沒有 `keep_working_directory` 時，程序會在 `OPERATOR_WORKDIR_ROOT` 之下的臨時資料夾執行，attempt 結束時刪除。具有該設定時，資料夾為 `{root}/{task id}/{node id}` 並保留。已儲存的 `cwd` 會被忽略。這不是檔案系統 jail：root 以外的絕對路徑仍然可以使用。`sql_execute` 亦接受 `timeout_seconds`。Data source 透過 `POST /data-sources` 建立。密碼在儲存之前會以 `CREDENTIAL_KEY` 加密。API 永遠不會回傳它。只有後端會解密，而且僅在開啟連線時。算子不會讀取 ciphertext 或明文密碼。
 
 `sql_execute` 可以開啟 MySQL、PostgreSQL 或 Oracle。對可選 Compose 伺服器的真實 MySQL 或 PostgreSQL `SELECT 1` 說明於 [Live MySQL and PostgreSQL](#live-mysql-and-postgresql)。CI 會從 `docker-compose.live-sql.yml` 啟動這些伺服器，並以 `LIVE_SQL=1` 執行 pytest。Oracle 不在該 smoke 的範圍。Data source 的 `driver` 選擇客戶端：MySQL（PyMySQL）、PostgreSQL（psycopg）、Oracle（python-oracledb，thin mode）。空的 driver 會由 JDBC subprotocol 推斷。URL subprotocol 必須與所選 driver 相符。PostgreSQL 接受 `jdbc:postgres:`。範例：`jdbc:mysql://host:3306/database`、`jdbc:postgresql://host:5432/database`、`jdbc:oracle:thin:@//host:1521/service` 與 `jdbc:oracle:thin:@host:1521:ORCL`。不支援的 driver 或 subprotocol 會令該 attempt 與連線測試以清晰的英文錯誤失敗。儲存 driver 時，不相符會回傳 HTTP 422。`POST /data-sources` 會拒絕不是 `jdbc:<subprotocol>:<subname>` 的 URL。`POST /data-sources/{id}/test` 與 `POST /hosts/{id}/test` 會為 developer 與 admin 檢查連線。正文為 `{"ok": true}` 或 `{"ok": false, "error": "..."}`，不包含密碼或私鑰。`DELETE /data-sources/{id}` 與 `DELETE /hosts/{id}` 會在沒有非歸檔任務版本再指名該連線時移除它。版本透過任何算子（包括巢狀欄位）上任何 `data_source` config 欄位指名 data source，並透過任何 `host` config 欄位指名 host。未發佈的 debug snapshot 不算歸檔，因此仍然阻止刪除。已歸檔版本不會。若仍有版本指名該連線，回應為 HTTP 409，`detail.tasks` 會列出每個引用任務的 `id` 與 `name`。該 row 保留。
 
@@ -422,6 +422,8 @@ URL 上的 JDBC 查詢參數會作為 URL 的一部分儲存，不會套用為 d
 `branch` 的 config 為 `{"left_node": "up", "left_field": "row_count", "op": "==", "right": 0}`。`left_node` 為直接上游 node。`left_field` 為該 node 發佈的其中一個 key，例如 `row_count`、`ok` 或 `status`。`op` 為 `==`、`!=`、`>`、`>=`、`<`、`<=` 其中之一。`right` 為 JSON 數字、字串或 boolean。該 node 具有兩條出邊，標記為 `true` 與 `false`。比較結果會選擇要執行的邊。缺失欄位、null 或類型不符會令 node 失敗，不會執行 false 邊。只有 JSON `true` 與 `false` 是 boolean。`1` 與 `"true"` 皆不是 true。發佈與 debug 會拒絕沒有這兩個 label 的 branch。
 
 Worker 會為每個執行過的 attempt 寫入 `logs/{dag_id}/{run_id}/{attempt_id}.log`。行格式、level 與算子訊息僅在 [docs/attempt-log-standard.md](docs/attempt-log-standard.md) 定義。
+
+寫入每一行之前，`LogMasker` 會把已登錄的祕密（連線密碼、私鑰行、敏感 input 與祕密集中式 Variable）替換成 `***`。少於 4 個字元（`_REDACT_MIN = 4`）的祕密只有在整行去空白後就是該值時才會遮蔽；嵌在較長行內的出現不會被遮蔽。
 
 `GET /runs/{id}/attempts/{attempt_id}/log?offset=0` 會續讀該檔案。`offset` 為 byte index，不是行 index。JSON 正文包含 `content`、`next_offset` 與 `eof`。`content` 為該切片的 UTF-8 文字。`next_offset` 為下一個 byte index。當 `next_offset` 位於檔案目前結尾時，`eof` 為 true。不在結尾的切片會停在 UTF-8 字元邊界。Run 詳細資料的 log 對話框會輪詢 `next_offset` 並附加，因此不會重讀前綴。當 attempt 仍然為 queued 或 running 時，對話框在 `eof` 之後會繼續輪詢，以防檔案繼續增長。對話框會解析相同的行：具有前綴的行會顯示時間戳、level chip 與訊息；沒有前綴的行僅顯示訊息。
 

@@ -53,7 +53,7 @@ The meta database is PostgreSQL 16, through the SQLAlchemy engine and `init_db`.
 
 ## Logging
 
-One file per Attempt: `logs/{dag_id}/{run_id}/{attempt_id}.log`. The UI continues reading by byte offset and can download the file. There is no task-level aggregate log. Line format and operator messages follow `docs/attempt-log-standard.md`.
+One file per Attempt: `logs/{dag_id}/{run_id}/{attempt_id}.log`. The UI continues reading by byte offset and can download the file. There is no task-level aggregate log. Line format and operator messages follow `docs/attempt-log-standard.md`. Before a line is written, `LogMasker` replaces registered secrets (connection passwords, private-key lines, sensitive inputs, and secret centralized Variables) with `***`. Values shorter than 4 characters (`_REDACT_MIN = 4`) are masked only when they are the whole trimmed line; an embedded occurrence in a longer line is not redacted.
 
 ## Clear & retry
 
@@ -70,11 +70,11 @@ One file per Attempt: `logs/{dag_id}/{run_id}/{attempt_id}.log`. The UI continue
 
 API and worker are separate processes. Claim does `UPDATE queued → running` plus `worker_id`; heartbeat; a stale running run is always marked `failed` (`cause=stale_heartbeat`), with no automatic requeue — use Clear to pick nodes. Poll interval is 1–2 seconds.
 
-Retention is worker-only: one sweep at startup, then at most once an hour (`--sweep-retention` runs one sweep and exits). Its scope is exactly `attempt_xcom` rows and attempt log files, and only for finished runs (success / failed / cancelled); `ATTEMPT_XCOM_RETENTION_DAYS` and `ATTEMPT_LOG_RETENTION_DAYS` default to 30, with 0 meaning forever. A sweep writes one `retention_sweep` audit only when it deletes rows or log files (never for removing empty directories alone). Empty directories are pruned only below the log root and only when they belong to a finished run; a queued or running run's directory, a run id that cannot be read or has no run row, dag-level directories, and the log root itself are kept.
+Retention is worker-only: one sweep at startup, then at most once an hour (`--sweep-retention` runs one sweep and exits). Only finished runs (success / failed / cancelled) are touched, never queued or running runs. Each setting is days and 0 keeps that side forever: `ATTEMPT_XCOM_RETENTION_DAYS` (default 30) deletes expired `attempt_xcom` rows in batches of about 500; `ATTEMPT_LOG_RETENTION_DAYS` (default 30) deletes expired attempt log files; `RUN_HISTORY_RETENTION_DAYS` (default 0, keeps run history forever) deletes finished runs whose `finished_at` is older than the cutoff in batches of 200 with their connection slots, XCom rows, dependency rows, input files, schedule fires, attempts, and log directories, plus orphaned unpublished debug/try-run snapshot versions with no remaining run reference and no active task pointer. Runs missing `finished_at` are never selected. A sweep writes one `retention_sweep` audit only when it deletes rows, log files, runs, or orphaned snapshot versions (never for removing empty directories alone), including every cutoff and count. Empty directories are pruned only below the log root and only when they belong to a finished run; a queued or running run's directory, a run id that cannot be read or has no run row, dag-level directories, and the log root itself are kept. Audits are never cleaned by this sweep.
 
 ## Env & deployment
 
-`DATABASE_URL` (`postgresql+psycopg://`), `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT`, `DB_POOL_RECYCLE_SECONDS`, `SECRET_KEY`, `LDAP_*`, `CREDENTIAL_KEY`, `LOG_DIR`, and the local admin bootstrap switch.
+`DATABASE_URL` (`postgresql+psycopg://`), `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT`, `DB_POOL_RECYCLE_SECONDS`, `ENVIRONMENT` (`development`/`dev`/`test`/`local`/`ci` are the local exemptions; any other value, including `testing`, is a real deployment), `SECRET_KEY` (non-local API/worker startup fails fast when empty, shorter than 32 characters, `dev-secret`, or `change-me`), `ENV_BANNER_LABEL`, `ENV_BANNER_TONE`, `PUBLIC_BASE_URL`, `METRICS_AUTH_TOKEN` (adds static `/metrics` Bearer auth while the Global Admin session / authorized service-account Bearer fallback stays active), `ATTEMPT_XCOM_RETENTION_DAYS`, `ATTEMPT_LOG_RETENTION_DAYS`, `RUN_HISTORY_RETENTION_DAYS`, `TASKOPS_PLUGINS_DIR`, `LDAP_*`, `CREDENTIAL_KEY`, `LOG_DIR`, and the local admin bootstrap switch.
 
 ## Initial scaffold scope
 

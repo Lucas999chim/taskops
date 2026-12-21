@@ -286,7 +286,7 @@ export const PLACEHOLDERS_GUIDE: PlaceholderGuideSection = {
       scope:
         "Task-local variables in the Inputs drawer, then a team-scoped centralized Variable for the run's team, then a Global centralized Variable (Variables page).",
       valueType:
-        "Always text; substituted literally (no automatic shell/SQL quoting). Secret centralized Variables render as *** in log previews and are redacted from stdout/stderr.",
+        "Always text; substituted literally (no automatic shell/SQL quoting). Secret centralized Variables render as *** in log previews and are redacted from stdout/stderr; secrets shorter than 4 characters are masked only when they are the whole trimmed line.",
     },
     {
       syntax: "{{ xcom.<node_id>.<key> }}",
@@ -372,7 +372,7 @@ export const PLACEHOLDERS_GUIDE: PlaceholderGuideSection = {
       body:
         "input.* is typed and context-aware: in command fields it is shell-quoted, in code fields it becomes a Python literal (repr), and in SQL fields it becomes a properly quoted SQL literal for strings/numbers/booleans/lists. For SQL inputs, text containing a backslash, semicolon, or NUL is refused with input cannot be used in sql. In plain fields (paths, args, subjects, bodies, etc.) input.* is inserted as raw text. var.* and xcom.* are always inserted literally in every field, so use care when composing shell or SQL text from them.",
       bullets: [
-        "Sensitive inputs are masked as *** in the attempt log and rendered as quoted values for the operator.",
+        "Sensitive inputs are masked as *** in the attempt log and rendered as quoted values for the operator. Secrets shorter than 4 characters are masked only when they are the whole trimmed line.",
         "File inputs render as their saved file path.",
         "string[] renders as space-separated shell-quoted words in commands, a Python list in code, and comma-separated SQL literals in SQL. number[] renders space-separated in commands and comma-separated in SQL.",
       ],
@@ -391,7 +391,7 @@ export const PLACEHOLDERS_GUIDE: PlaceholderGuideSection = {
       bullets: [
         "Python and Python Branch nodes can call taskops.variable(\"KEY\") to read the same value at runtime with the same precedence: task-local first, then team-scoped, then Global.",
         "taskops.variable(\"KEY\", default=\"/tmp\") returns the default when the key is missing; without a default it raises KeyError and fails the script.",
-        "Secret centralized Variables are decrypted only in the parent process, registered with the log masker, and rendered as *** in log previews while the operator still receives the real value.",
+        "Secret centralized Variables are decrypted only in the parent process, registered with the log masker, and rendered as *** in log previews while the operator still receives the real value. Secrets shorter than 4 characters (`_REDACT_MIN = 4`) are masked only when they are the whole trimmed line, not when embedded in a longer line.",
         "Team-scoped values win over Global values, so UAT and Prod teams can keep different endpoints under the same key.",
       ],
       example: {
