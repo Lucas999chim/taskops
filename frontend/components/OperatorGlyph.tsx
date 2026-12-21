@@ -148,6 +148,7 @@ const OPERATOR_ICONS: Record<string, ReactNode> = {
   sftp_sensor: <Radar aria-hidden="true" />,
   sql_sensor: <Radar aria-hidden="true" />,
   external_task_sensor: <Workflow aria-hidden="true" />,
+  trigger_task: <Play aria-hidden="true" />,
   send_email: <Mail aria-hidden="true" />,
 };
 

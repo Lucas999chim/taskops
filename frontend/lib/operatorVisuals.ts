@@ -24,6 +24,7 @@ const OPERATOR_ACCENTS: Record<NodeOperator, string> = {
   sql_sensor: "#0f766e",
   external_task_sensor: "#7e22ce",
   send_email: "#ec4899",
+  trigger_task: "#be123c",
 };
 
 const CUSTOM_ACCENTS = [

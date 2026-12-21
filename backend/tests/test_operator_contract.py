@@ -20,6 +20,7 @@ from app.services.operators import sql_check as sql_check_module
 from app.services.operators import sql_execute as sql_execute_module
 from app.services.operators import sql_sensor as sql_sensor_module
 from app.services.operators import timedelta as timedelta_module
+from app.services.operators import trigger_task as trigger_task_module
 from app.services.operators.binding import PARAM_TYPES
 from app.services.operators.catalog import BINDINGS
 from app.services.operators.contract import (
@@ -101,6 +102,9 @@ def test_contract_enums_match_the_operator_check_functions():
     )
     assert set(CONTRACT_ENUMS["sql_branch_modes"]) == set(sql_branch_module._MODES)
     assert set(CONTRACT_ENUMS["sql_fetch_modes"]) == set(sql_execute_module._FETCH_MODES)
+    assert set(CONTRACT_ENUMS["trigger_on_conflicts"]) == set(
+        trigger_task_module.ON_CONFLICT_VALUES
+    )
 
 
 def test_catalog_endpoint_serves_the_contract(client):

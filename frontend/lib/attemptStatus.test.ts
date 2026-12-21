@@ -5,6 +5,7 @@ import {
   failureCauseLabel,
   isControlAttempt,
   retryLabel,
+  triggerChildRunId,
   type AttemptRef,
 } from "./attemptStatus";
 
@@ -56,5 +57,16 @@ describe("node display helpers", () => {
     expect(isControlAttempt(attempt({ node_class: "control" }))).toBe(true);
     expect(isControlAttempt(attempt({ node_class: "executable" }))).toBe(false);
     expect(isControlAttempt(null)).toBe(false);
+  });
+});
+
+describe("triggerChildRunId", () => {
+  it("reads the persisted trigger_task child run id", () => {
+    expect(triggerChildRunId(attempt({ sensor_state: { child_run_id: 17 } }))).toBe(17);
+    expect(triggerChildRunId(attempt({ sensor_state: { child_run_id: "18" } }))).toBe(18);
+    expect(triggerChildRunId(attempt({ sensor_state: { child_run_id: 0 } }))).toBeNull();
+    expect(triggerChildRunId(attempt({ sensor_state: { child_run_id: "x" } }))).toBeNull();
+    expect(triggerChildRunId(attempt({ sensor_state: null }))).toBeNull();
+    expect(triggerChildRunId(null)).toBeNull();
   });
 });

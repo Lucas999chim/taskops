@@ -266,6 +266,26 @@ def _walk(node: object, path: tuple[str, ...], visit: Callable[[str], str | None
     if not path:
         return
     step, rest = path[0], path[1:]
+    if step == "**":
+        # Recursively visit every nested string inside an object or array.
+        # ``trigger_task`` uses this for its arbitrary JSON ``inputs`` map.
+        if isinstance(node, dict):
+            for key, value in list(node.items()):
+                if isinstance(value, str):
+                    replacement = visit(value)
+                    if replacement is not None:
+                        node[key] = replacement
+                elif isinstance(value, (dict, list)):
+                    _walk(value, path, visit)
+        elif isinstance(node, list):
+            for index, item in enumerate(node):
+                if isinstance(item, str):
+                    replacement = visit(item)
+                    if replacement is not None:
+                        node[index] = replacement
+                elif isinstance(item, (dict, list)):
+                    _walk(item, path, visit)
+        return
     if step == "*":
         if isinstance(node, list):
             if not rest:

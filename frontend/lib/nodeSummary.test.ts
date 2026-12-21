@@ -150,6 +150,13 @@ describe("nodeSummary", () => {
       ),
     ).toBe("Task 42.extract");
     expect(nodeSummary(node("external_task_sensor", { external_dag_id: "" }))).toBe("");
+    expect(
+      nodeSummary(node("trigger_task", { target_dag_id: "42", wait_for_completion: true })),
+    ).toBe("Task 42 · wait");
+    expect(
+      nodeSummary(node("trigger_task", { target_dag_id: "42", wait_for_completion: false })),
+    ).toBe("Task 42 · fire and forget");
+    expect(nodeSummary(node("trigger_task", { target_dag_id: "" }))).toBe("");
   });
 
   it("keeps start, empty, and custom plugin summaries compact and safe", () => {

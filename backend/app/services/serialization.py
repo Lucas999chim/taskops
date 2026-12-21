@@ -211,6 +211,8 @@ def run_summary_payload(run: Run, *, version: int) -> dict:
         "kind": run.kind,
         "status": status_value(run.status),
         "triggered_by": run.triggered_by,
+        "parent_run_id": run.parent_run_id,
+        "trigger_depth": int(run.trigger_depth or 0),
         "debug": bool(run.debug),
         "try_node_id": run.try_node_id,
         "dry_run": bool(run.dry_run),

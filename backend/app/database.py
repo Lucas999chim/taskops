@@ -160,6 +160,21 @@ def immediate_transaction(
         tx.close()
 
 
+def lock_trigger_section(session) -> None:
+    """Take the critical-section advisory lock inside an existing transaction.
+
+    The node-mode control lane opens its own attempt transaction without the
+    global advisory lock. A ``trigger_task`` evaluation that queues a child
+    run takes this same transaction-scoped lock first, so its concurrency
+    check and insert serialize with every API trigger exactly like
+    ``immediate_transaction()``.
+    """
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(:key)"),
+        {"key": _POSTGRES_TRANSACTION_LOCK_KEY},
+    )
+
+
 def _postgres_transaction(
     connection: Connection,
     timeout_ms: int | None = None,
@@ -319,6 +334,7 @@ def _migrate_schema(connection: Connection) -> None:
     _ensure_run_scheduled(connection)
     _ensure_run_scheduled_for(connection)
     _ensure_run_inputs(connection)
+    _ensure_run_parent_trigger(connection)
     _ensure_auth_session_lifetime(connection)
     _ensure_auth_session_indexes(connection)
     _ensure_auth_session_identity(connection)
@@ -824,6 +840,43 @@ def _ensure_connection_slot_multi_target(connection: Connection) -> None:
         text(
             "CREATE INDEX IF NOT EXISTS ix_connection_slots_attempt_id "
             "ON connection_slots (attempt_id)"
+        )
+    )
+
+
+def _ensure_run_parent_trigger(connection: Connection) -> None:
+    """Add trigger_task lineage columns, FK, and index to existing runs.
+
+    Matches revision 0007 on fresh databases: ``parent_run_id`` is nullable
+    with ON DELETE SET NULL, ``trigger_depth`` defaults to 0 for every
+    existing row.
+    """
+    columns = _table_columns(connection, "runs")
+    if columns is None:
+        return
+    if "parent_run_id" not in columns:
+        connection.execute(text("ALTER TABLE runs ADD COLUMN parent_run_id INTEGER"))
+    if "trigger_depth" not in columns:
+        connection.execute(
+            text(
+                "ALTER TABLE runs ADD COLUMN trigger_depth INTEGER NOT NULL DEFAULT 0"
+            )
+        )
+    has_fk = any(
+        list(fk.get("constrained_columns") or []) == ["parent_run_id"]
+        for fk in inspect(connection).get_foreign_keys("runs")
+    )
+    if not has_fk:
+        connection.execute(
+            text(
+                "ALTER TABLE runs ADD CONSTRAINT fk_runs_parent_run_id "
+                "FOREIGN KEY (parent_run_id) REFERENCES runs (id) ON DELETE SET NULL"
+            )
+        )
+    connection.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_runs_parent_run_id "
+            "ON runs (parent_run_id)"
         )
     )
 

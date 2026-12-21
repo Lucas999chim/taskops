@@ -7,7 +7,7 @@ import { TRIGGER_RULES, triggerRuleDescription, type TriggerRule } from "@/lib/t
 /**
  * Single source of truth for the in-app operator guide.
  *
- * Every built-in operator (18 operators plus `start`) must have an entry in
+ * Every built-in operator (19 operators plus `start`) must have an entry in
  * `OPERATOR_GUIDE`. The Record<NodeOperator, ...> type makes a missing entry
  * a compile-time error when a built-in operator is added.
  *
@@ -37,7 +37,7 @@ export const GUIDE_CATEGORIES: readonly GuideCategory[] = [
   {
     id: "control",
     label: "Control",
-    description: "Start, joins, and branch routing.",
+    description: "Start, joins, branch routing, and cross-task triggers.",
   },
   {
     id: "script",
@@ -259,7 +259,7 @@ export const ADVANCED_SETTINGS_GUIDE: AdvanceGuideSection = {
         "A direct downstream node reads one key with {{ xcom.<node_id>.<key> }} in a templated field. The upstream must be a direct parent (an edge from that node); otherwise the attempt fails with xcom upstream is not a direct parent.",
         "Template substitution uses the string form of the value. The Branch operator reads the original JSON type (bool, number, string), so JSON true is not the string \"true\".",
         "Python, Python Branch, Python Sensor, and plugins also receive direct-parent values in TASKOPS_XCOM_JSON; taskops.push_xcom(...) / ctx.push_xcom(...) writes the same XCOM protocol.",
-        "Built-in XCom keys: SQL Execute fetch_mode scalar → scalar; first_row → first_row (JSON text). SQL Check → passed, check_mode, first_row. SQL Export → row_count, format, output_path, byte_size, and sheets (XLSX). HTTP → output_path, status_code, headers. SFTP → local_path, remote_path, byte_size, direction. SFTP Sensor → matched_path (JSON array text), host. SQL Sensor → first_row, success_condition. Python Sensor → ready, result_type, result (scalar only). External Task Sensor → external_run_id, external_status, external_node_id. Wait, Branch, SQL Branch, Empty, Start, and Send Email publish no XCom keys.",
+        "Built-in XCom keys: SQL Execute fetch_mode scalar → scalar; first_row → first_row (JSON text). SQL Check → passed, check_mode, first_row. SQL Export → row_count, format, output_path, byte_size, and sheets (XLSX). HTTP → output_path, status_code, headers. SFTP → local_path, remote_path, byte_size, direction. SFTP Sensor → matched_path (JSON array text), host. SQL Sensor → first_row, success_condition. Python Sensor → ready, result_type, result (scalar only). External Task Sensor → external_run_id, external_status, external_node_id. Trigger Task → child_run_id, target_dag_id, child_status. Wait, Branch, SQL Branch, Empty, Start, and Send Email publish no XCom keys.",
         "Clear keeps stored XCom values of upstream nodes it does not re-run; a re-run node replaces its published keys.",
       ],
       example: {
@@ -409,6 +409,10 @@ export const PLACEHOLDERS_GUIDE: PlaceholderGuideSection = {
     {
       scope: "External Task Sensor",
       fields: "external_run_id",
+    },
+    {
+      scope: "Trigger Task",
+      fields: "inputs (JSON string values, including nested object values and list items)",
     },
     {
       scope: "Wait",
@@ -2208,6 +2212,112 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       "No Environment block: attachments are read only from the shared run file folder.",
     ],
     xcom: { supported: false, note: "Send Email publishes no XCom output.", keys: [] },
+  },
+
+  trigger_task: {
+    id: "trigger_task",
+    label: operatorLabel("trigger_task"),
+    category: "control",
+    builtin: true,
+    kind: "standard",
+    summary:
+      "Trigger another task's active published version as a formal child run, optionally passing templated JSON inputs and optionally waiting for the child to finish without holding a worker slot.",
+    params: [
+      {
+        name: "target_dag_id",
+        label: "Target task",
+        type: "string",
+        required: true,
+        summary: "Numeric id of the target task. The child always runs the target's active published version at trigger time.",
+        details: ["The target must exist, be visible to the editor, and have an active published (non-archived, non-empty) version; otherwise the node fails without queuing a run."],
+      },
+      {
+        name: "inputs",
+        label: "Inputs (JSON)",
+        type: "object | string",
+        summary: "Optional JSON object passed to the child run and validated against the target's input schema. Accepts an object or JSON object text; templates render inside every string value.",
+        details: [
+          "Supported templates: {{ ds }} and the other date/run macros, {{ xcom.<upstream>.<key> }}, {{ var.<name> }}, and {{ input.<name> }}.",
+          "Invalid JSON, non-object values, or inputs rejected by the target input schema fail this node cleanly before a child run is queued.",
+        ],
+      },
+      {
+        name: "wait_for_completion",
+        label: "Wait for completion",
+        type: "boolean",
+        summary: "Default true. On checks the child run on the control lane until it reaches a terminal state; Off queues the child run and succeeds immediately.",
+        details: ["A waiting node parks as rescheduled between pokes, holding no worker slot and no lease."],
+      },
+      {
+        name: "poke_interval_seconds",
+        label: "Check every (seconds)",
+        type: "number",
+        summary: "Seconds between checks while waiting: 5 to 3600, default 15.",
+      },
+      {
+        name: "on_conflict",
+        label: "On concurrency conflict",
+        type: "select",
+        summary: "fail (default) fails this node when the target task is at its concurrency cap; wait parks the node as rescheduled and retries the trigger on each poke until a slot frees or timeout_seconds expires.",
+        details: ["A concurrency rejection records one trigger_rejected audit row for the wait; later retries of the same park do not repeat it."],
+      },
+      {
+        name: "propagate_failure",
+        label: "Propagate child failure",
+        type: "boolean",
+        summary: "Default true. When waiting, a child run ending failed or cancelled fails this parent node. When off, this node still succeeds and publishes the child status.",
+        details: ["Only relevant while waiting; wait_for_completion=false never inspects the child outcome."],
+      },
+    ],
+    templateFields: ["inputs (every string value, nested included)"],
+    examples: [
+      {
+        title: "Wait for a downstream task with templated inputs",
+        language: "json",
+        code: '{\n  "target_dag_id": "42",\n  "inputs": {\n    "region": "{{ input.region }}",\n    "triggered_for": "{{ ds }}",\n    "upstream_file": "{{ xcom.export.output_path }}"\n  },\n  "wait_for_completion": true,\n  "poke_interval_seconds": 15,\n  "propagate_failure": true,\n  "timeout_seconds": 3600\n}',
+      },
+      {
+        title: "Fire and forget, retrying while the target is busy",
+        language: "json",
+        code: '{\n  "target_dag_id": "42",\n  "wait_for_completion": false,\n  "on_conflict": "wait",\n  "poke_interval_seconds": 15\n}',
+      },
+    ],
+    rules: [
+      {
+        title: "Control lane, idempotent child, and failure propagation",
+        body:
+          "In node mode trigger_task runs on the inline control lane with no child process, lease, or worker slot. The first evaluation queues the child run through the same trigger lock as a manual trigger, with triggered_by task:<parent dag id>:run:<parent run id>, parent_run_id set to the parent run, and trigger_depth one higher than the parent's. The child run id is stored in the attempt's sensor_state in the same transaction as the child insert: every later poke polls that same child run and never queues a duplicate. With wait_for_completion=true the attempt parks as rescheduled every poke_interval_seconds and wakes until the child is success, failed, or cancelled; success succeeds, failed/cancelled fails when propagate_failure is on, otherwise the node succeeds with the child status in XCom. With wait_for_completion=false the node succeeds as soon as the child is queued (or, with on_conflict=wait, as soon as a slot is free and the child is queued).",
+        bullets: [
+          "The child runs the target task's active published version at trigger time; the target's own concurrency cap applies.",
+          "XCom output (when Share output is on): child_run_id, target_dag_id, child_status. Values are stored as text.",
+          "Cancelling the parent run cancels this waiting node but does NOT cancel a queued or running child run: child runs have independent lifecycles in v1.",
+          "A target that fails or is cancelled propagates only as described above; the child's run history is linked back through parent_run_id and the Triggered Run link on the parent run page.",
+        ],
+      },
+      {
+        title: "Guards, permissions, and previews",
+        body:
+          "Saving a draft, publishing, importing, or cloning validates every trigger_task node: target_dag_id must be a positive task id, the target must exist, a task cannot trigger itself, and the editor needs task.trigger or task.view on the target (private tasks cannot be probed and their names are never disclosed in the refusal). At run time the root run's actor must still hold task.trigger on the target; scheduled runs keep the authorization recorded at publish time, and depth follows the parent_run_id chain. parent_run.trigger_depth + 1 must be <= 5 or the node fails with trigger_depth_exceeded (root runs start at depth 0). The target must have an active published version. Dry-run, debug, and try-run previews validate the target, active version, depth limit, runtime permission, and rendered inputs without queuing any formal child run, log 'debug/dry-run preview: would trigger task <name> (<id>)', and succeed.",
+        bullets: [
+          "Quick-start 1: the target task must already be published; drafts and archived-only tasks are refused at run time.",
+          "Quick-start 2: grant the runner task.trigger on the target (Viewer is enough to edit the parent, not to run it).",
+          "timeout_seconds bounds the whole wait from first_started_at across reschedules, including time spent waiting for a concurrency slot; when it expires the attempt fails (not retried).",
+          "Test this node runs one debug/try-run preview; it never creates a formal child run.",
+        ],
+      },
+    ],
+    advancedNotes: [
+      "Wait timeout rule: timeout_seconds is the total wait budget from first_started_at across reschedules and concurrency retries; it is not a per-poke timeout. On expiry the attempt fails and is not retried.",
+      "Debug, dry-run, and try-run previews validate the target task, active version, depth limit, permissions, and rendered inputs, log 'debug/dry-run preview: would trigger task <name> (<id>)', and never queue a formal child run.",
+      "Child runs have independent lifecycles: cancelling this parent run does not cancel a queued or running child run in v1.",
+      "Share output (XCom): supported. Publishes child_run_id, target_dag_id, and child_status on success.",
+      "No Environment block: this operator triggers TaskOps runs directly and needs no connection or workdir.",
+    ],
+    xcom: {
+      supported: true,
+      note: "Publishes child_run_id, target_dag_id, and child_status on success when Share output is on.",
+      keys: ["child_run_id", "target_dag_id", "child_status"],
+    },
   },
 };
 

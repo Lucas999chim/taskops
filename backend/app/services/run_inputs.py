@@ -834,6 +834,7 @@ def _centralized_variables(
             session,
             triggered_by=run.triggered_by if run is not None else None,
             scheduled=bool(run.scheduled) if run is not None else False,
+            run=run,
         )
         values: dict[str, str] = {}
         secret_keys: set[str] = set()

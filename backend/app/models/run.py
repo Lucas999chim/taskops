@@ -174,6 +174,18 @@ class Run(Base):
     )
     # Snapshot of NODE_MAX_PARALLEL_PER_RUN at activation.
     node_max_parallel: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Cross-task trigger lineage. parent_run_id points at the run whose
+    # trigger_task node queued this child; trigger_depth counts hops from the
+    # original run (a root run has depth 0) and is capped by MAX_TRIGGER_DEPTH.
+    parent_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("runs.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    trigger_depth: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
     # Claim/completion progress for the node-mode stall guard.
     last_progress_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),

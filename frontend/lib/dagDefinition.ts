@@ -37,6 +37,7 @@ export const OPERATORS = [
   "sql_sensor",
   "external_task_sensor",
   "send_email",
+  "trigger_task",
 ] as const;
 
 export const BRANCH_OPS = ["==", "!=", ">", ">=", "<", "<="] as const;
@@ -95,12 +96,17 @@ export const EXTERNAL_SENSOR_STATES = [
   "cancelled",
 ] as const;
 export type ExternalSensorState = (typeof EXTERNAL_SENSOR_STATES)[number];
+
+export const TRIGGER_ON_CONFLICTS = ["fail", "wait"] as const;
+export type TriggerOnConflict = (typeof TRIGGER_ON_CONFLICTS)[number];
 export type HeaderPair = { name: string; value: string };
 export type SheetDraft = { name: string; sql: string };
 
 export const START_OPERATOR = "start";
 export const MAX_WAIT_SECONDS = 31_536_000;
 export const MAX_SENSOR_POKE_SECONDS = 86_400;
+export const MIN_TRIGGER_POKE_SECONDS = 5;
+export const MAX_TRIGGER_POKE_SECONDS = 3_600;
 export const MAX_TIMEOUT_SECONDS = 86_400;
 export const MAX_RETRY_DELAY_SECONDS = 86_400;
 
@@ -199,6 +205,12 @@ export type OperatorConfig = {
   external_run_id?: string;
   allowed_states?: ExternalSensorState[];
   failed_states?: ExternalSensorState[];
+  /** Trigger Task: downstream target task id, inputs, wait/conflict options. */
+  target_dag_id?: string;
+  inputs?: string | Record<string, unknown>;
+  wait_for_completion?: boolean;
+  on_conflict?: TriggerOnConflict;
+  propagate_failure?: boolean;
   smtp_connection?: string;
   to?: string;
   cc?: string;
@@ -279,6 +291,8 @@ export function operatorLabel(operator: string): string {
       return "External Task Sensor";
     case "send_email":
       return "Send Email";
+    case "trigger_task":
+      return "Trigger Task";
     default:
       return operator.trim() || "Operator";
   }
@@ -351,6 +365,14 @@ export function defaultConfig(operator: string): OperatorConfig {
         failed_states: ["failed", "cancelled"],
         poke_interval_seconds: 30,
         soft_fail: false,
+      };
+    case "trigger_task":
+      return {
+        target_dag_id: "",
+        wait_for_completion: true,
+        poke_interval_seconds: 15,
+        on_conflict: "fail",
+        propagate_failure: true,
       };
     case "send_email":
       return {
@@ -921,6 +943,39 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
   if (allowedStates) config.allowed_states = allowedStates;
   const failedStates = readSensorStates(source.failed_states);
   if (failedStates) config.failed_states = failedStates;
+  if (typeof source.target_dag_id === "string" || typeof source.target_dag_id === "number") {
+    config.target_dag_id = String(source.target_dag_id);
+  }
+  if ("inputs" in source && source.inputs !== undefined) {
+    if (typeof source.inputs === "string") {
+      config.inputs = source.inputs;
+    } else if (
+      source.inputs &&
+      typeof source.inputs === "object" &&
+      !Array.isArray(source.inputs)
+    ) {
+      config.inputs = { ...(source.inputs as Record<string, unknown>) };
+    } else {
+      // Keep invalid raw values visible so Save draft and Publish refuse them.
+      config.inputs = source.inputs as string | Record<string, unknown>;
+    }
+  }
+  if (typeof source.wait_for_completion === "boolean") {
+    config.wait_for_completion = source.wait_for_completion;
+  } else if (operator === "trigger_task" && source.wait_for_completion !== undefined) {
+    // Keep invalid legacy values visible so Save draft and Publish refuse them.
+    config.wait_for_completion = source.wait_for_completion as boolean;
+  }
+  if (source.on_conflict === "fail" || source.on_conflict === "wait") {
+    config.on_conflict = source.on_conflict;
+  } else if (operator === "trigger_task" && source.on_conflict !== undefined) {
+    config.on_conflict = source.on_conflict as "fail" | "wait";
+  }
+  if (typeof source.propagate_failure === "boolean") {
+    config.propagate_failure = source.propagate_failure;
+  } else if (operator === "trigger_task" && source.propagate_failure !== undefined) {
+    config.propagate_failure = source.propagate_failure as boolean;
+  }
   if (typeof source.smtp_connection === "string" || typeof source.smtp_connection === "number") {
     config.smtp_connection = String(source.smtp_connection);
   }
@@ -1121,6 +1176,19 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
         : ["failed", "cancelled"];
     next.poke_interval_seconds = config.poke_interval_seconds ?? 30;
     if (config.soft_fail === true) next.soft_fail = true;
+  }
+  if (operator === "trigger_task") {
+    next.target_dag_id = config.target_dag_id ?? "";
+    const inputs = config.inputs;
+    if (typeof inputs === "string") {
+      if (inputs.trim() !== "") next.inputs = inputs;
+    } else if (inputs && typeof inputs === "object" && Object.keys(inputs).length > 0) {
+      next.inputs = inputs;
+    }
+    next.wait_for_completion = config.wait_for_completion !== false;
+    next.poke_interval_seconds = config.poke_interval_seconds ?? 15;
+    next.on_conflict = config.on_conflict === "wait" ? "wait" : "fail";
+    next.propagate_failure = config.propagate_failure !== false;
   }
   if (operator === "send_email") {
     next.smtp_connection = config.smtp_connection ?? "";

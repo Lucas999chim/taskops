@@ -42,7 +42,18 @@ export type AttemptRef = {
   first_started_at?: string | null;
   reschedule_at?: string | null;
   reschedule_summary?: string | null;
+  sensor_state?: Record<string, unknown> | null;
 };
+
+/** Child run id stored by trigger_task in the attempt's sensor_state. */
+export function triggerChildRunId(attempt: { sensor_state?: unknown } | null): number | null {
+  const state = attempt?.sensor_state;
+  if (!state || typeof state !== "object") return null;
+  const raw = (state as { child_run_id?: unknown }).child_run_id;
+  if (typeof raw === "number" && Number.isInteger(raw) && raw > 0) return raw;
+  if (typeof raw === "string" && /^[1-9][0-9]*$/.test(raw)) return Number(raw);
+  return null;
+}
 
 export const CONNECTION_WAIT_TAG = "Waiting for connection";
 

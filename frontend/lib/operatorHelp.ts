@@ -16,6 +16,7 @@ export function supportsPassOutput(operator: string): boolean {
     case "sftp_sensor":
     case "sql_sensor":
     case "external_task_sensor":
+    case "trigger_task":
       return true;
     case "start":
     case "branch":

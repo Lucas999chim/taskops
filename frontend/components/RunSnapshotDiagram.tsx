@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import {
   attemptForNode,
   attemptIdForNode,
@@ -7,6 +8,7 @@ import {
   failureCauseLabel,
   retryLabel,
   snapshotNodeLabel,
+  triggerChildRunId,
   type AttemptRef,
 } from "@/lib/attemptStatus";
 import { parseDefinition } from "@/lib/dagDefinition";
@@ -50,6 +52,7 @@ type SnapshotNodeData = {
   failureCause: string | null;
   waitTag: string | null;
   waitMessage: string | null;
+  childRunId: number | null;
 };
 
 type SnapshotNode = Node<SnapshotNodeData, "snapshot">;
@@ -163,6 +166,7 @@ function SnapshotNodeView({ id, data }: NodeProps<SnapshotNode>) {
           control={data.control}
           failureCause={data.failureCause}
           waitMessage={data.waitMessage}
+          childRunId={data.childRunId}
           onLogs={() => openAttempts(id)}
         />
       }
@@ -347,6 +351,7 @@ function NodeHoverCard({
   control,
   failureCause,
   waitMessage,
+  childRunId,
   onLogs,
 }: {
   operatorName: string;
@@ -359,6 +364,7 @@ function NodeHoverCard({
   control: boolean;
   failureCause: string | null;
   waitMessage: string | null;
+  childRunId: number | null;
   onLogs: () => void;
 }) {
   const failureLabel = failureCauseLabel(failureCause);
@@ -384,6 +390,20 @@ function NodeHoverCard({
           <span style={{ color: "var(--foreground)" }}>{row.value}</span>
         </div>
       ))}
+      {childRunId !== null ? (
+        <div style={{ display: "flex", gap: 8, fontSize: 12, lineHeight: "20px" }}>
+          <span style={{ width: 72, color: "var(--fg-secondary)" }}>Child run</span>
+          <Link
+            href={`/runs/${childRunId}`}
+            data-testid="snapshot-triggered-run-link"
+            style={{ color: "#2563eb", textDecoration: "underline" }}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {`Triggered Run #${childRunId}`}
+          </Link>
+        </div>
+      ) : null}
       <Button
         size="small"
         style={{ marginTop: 8 }}
@@ -430,6 +450,7 @@ function snapshotFlow(definition: unknown, attempts: AttemptRef[], selectedNodeI
         failureCause: attempt?.failure_cause ?? null,
         waitTag: connectionWaitTag(attempt),
         waitMessage: attempt?.connection_wait?.message ?? null,
+        childRunId: triggerChildRunId(attempt),
       },
     };
   });

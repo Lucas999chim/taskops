@@ -420,3 +420,73 @@ describe("retry delay validation", () => {
     ).toBe(true);
   });
 });
+
+describe("trigger_task validation", () => {
+  it("requires a numeric target task", () => {
+    expect(issueFields("trigger_task")).toEqual([
+      { field: "target_dag_id", tab: "config", message: "Target task is required." },
+    ]);
+    expect(issueFields("trigger_task", { target_dag_id: "abc" })).toEqual([
+      {
+        field: "target_dag_id",
+        tab: "config",
+        message: "Task id must be a positive whole number.",
+      },
+    ]);
+    expect(issueFields("trigger_task", { target_dag_id: "7" })).toEqual([]);
+  });
+
+  it("validates inputs JSON, timing, conflict policy, and booleans", () => {
+    expect(issueFields("trigger_task", { target_dag_id: "7", inputs: "not json" })).toContainEqual({
+      field: "inputs",
+      tab: "config",
+      message: "Inputs must be a JSON object.",
+    });
+    expect(issueFields("trigger_task", { target_dag_id: "7", inputs: "[1]" })).toContainEqual({
+      field: "inputs",
+      tab: "config",
+      message: "Inputs must be a JSON object.",
+    });
+    expect(
+      issueFields("trigger_task", { target_dag_id: "7", inputs: '{"region": "eu"}' }),
+    ).toEqual([]);
+    expect(
+      issueFields("trigger_task", { target_dag_id: "7", inputs: "{{ var.payload }}" }),
+    ).toEqual([]);
+    expect(
+      issueFields("trigger_task", { target_dag_id: "7", poke_interval_seconds: 4 }),
+    ).toContainEqual({
+      field: "poke_interval_seconds",
+      tab: "config",
+      message: "Check interval must be between 5 and 3600 seconds.",
+    });
+    expect(
+      issueFields("trigger_task", { target_dag_id: "7", poke_interval_seconds: 3601 }),
+    ).toContainEqual({
+      field: "poke_interval_seconds",
+      tab: "config",
+      message: "Check interval must be between 5 and 3600 seconds.",
+    });
+    expect(
+      issueFields("trigger_task", { target_dag_id: "7", on_conflict: "retry" }),
+    ).toContainEqual({
+      field: "on_conflict",
+      tab: "config",
+      message: "Conflict handling must be fail or wait.",
+    });
+    expect(
+      issueFields("trigger_task", { target_dag_id: "7", wait_for_completion: "yes" }),
+    ).toContainEqual({
+      field: "wait_for_completion",
+      tab: "config",
+      message: "Wait for completion must be true or false.",
+    });
+    expect(
+      issueFields("trigger_task", { target_dag_id: "7", propagate_failure: 1 }),
+    ).toContainEqual({
+      field: "propagate_failure",
+      tab: "config",
+      message: "Propagate failure must be true or false.",
+    });
+  });
+});

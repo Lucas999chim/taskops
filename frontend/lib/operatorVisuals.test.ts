@@ -22,6 +22,7 @@ describe("operatorAccent", () => {
       "sql_sensor",
       "external_task_sensor",
       "send_email",
+      "trigger_task",
     ] as const;
     const accents = operators.map((operator) => operatorAccent(operator));
     expect(new Set(accents).size).toBe(operators.length);

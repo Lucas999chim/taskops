@@ -130,7 +130,7 @@ def test_fresh_database_starts_at_head_with_triggers(database):
     init_db()
     init_db()
 
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0007_trigger_task_parent"
     tables = _tables(database)
     assert set(Base.metadata.tables) <= tables
     assert {
@@ -172,7 +172,7 @@ def test_unversioned_database_is_adopted_without_losing_rows(database):
     assert "alembic_version" not in _tables(database)
     init_db()
 
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0007_trigger_task_parent"
     assert "schedule_cron" in _columns(database, "dags")
     assert "read_only" in _columns(database, "attempts")
     assert {"run_node_deps", "runtime_counters"} <= _tables(database)
@@ -268,7 +268,7 @@ def test_failed_startup_rolls_back_the_whole_alembic_upgrade(database, monkeypat
 
     monkeypatch.setattr(database_module, "_ensure_audit_purge_guard", original)
     init_db()
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0007_trigger_task_parent"
 
 
 def test_concurrent_startup_waits_for_the_advisory_lock(database):
@@ -297,7 +297,7 @@ def test_concurrent_startup_waits_for_the_advisory_lock(database):
     thread.join(timeout=5)
 
     assert waited >= 0.2
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0007_trigger_task_parent"
 
 
 def _foreign_keys(url: str, table: str) -> list[dict]:
@@ -369,7 +369,7 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
         engine.dispose()
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0007_trigger_task_parent"
     for table in tables:
         assert "team_id" in _columns(database, table), table
         assert f"ix_{table}_team_id" in _index_names(database, table), table
@@ -411,7 +411,7 @@ def test_connection_team_scope_migration_round_trip_keeps_existing_rows_global(d
         assert _scalar(database, f"SELECT count(*) FROM {table}") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0007_trigger_task_parent"
     for table in tables:
         assert "team_id" in _columns(database, table), table
         assert _scalar(database, f"SELECT count(*) FROM {table} WHERE team_id IS NULL") == 1
@@ -459,7 +459,7 @@ def test_dag_active_version_migration_round_trip_keeps_existing_rows(database):
 
     assert "active_version_id" not in _columns(database, "dags")
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0007_trigger_task_parent"
     assert "active_version_id" in _columns(database, "dags")
     assert _scalar(database, "SELECT count(*) FROM dags WHERE active_version_id IS NULL") == 1
     assert "ix_dags_active_version_id" in _index_names(database, "dags")
@@ -510,7 +510,7 @@ def test_dag_active_version_migration_round_trip_keeps_existing_rows(database):
     assert _scalar(database, "SELECT count(*) FROM dag_versions WHERE dag_id = 1") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0007_trigger_task_parent"
     assert "active_version_id" in _columns(database, "dags")
     assert _scalar(database, "SELECT count(*) FROM dags WHERE active_version_id IS NULL") == 1
     assert "ix_dags_active_version_id" in _index_names(database, "dags")
@@ -555,7 +555,7 @@ def test_dag_failure_alerts_migration_round_trip_keeps_existing_rows(database):
 
     assert "alert_on_failure" not in _columns(database, "dags")
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0007_trigger_task_parent"
     assert {
         "alert_on_failure",
         "alert_smtp_connection_id",
@@ -634,7 +634,7 @@ def test_dag_failure_alerts_migration_round_trip_keeps_existing_rows(database):
     assert _scalar(database, "SELECT count(*) FROM http_connections") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0007_trigger_task_parent"
     assert "alert_on_failure" in _columns(database, "dags")
     assert _scalar(
         database, "SELECT alert_on_failure FROM dags WHERE name = 'existing-task'"
@@ -704,7 +704,7 @@ def test_dag_active_version_migration_round_trip_on_sqlite(tmp_path):
             assert connection.execute(text("SELECT count(*) FROM dags")).scalar_one() == 1
             assert connection.execute(
                 text("SELECT version_num FROM alembic_version")
-            ).scalar_one() == "0006_dag_sla_alerts"
+            ).scalar_one() == "0007_trigger_task_parent"
 
         with engine.begin() as connection:
             config.attributes["connection"] = connection
@@ -752,7 +752,7 @@ def test_variables_migration_round_trip_and_constraints(database):
     assert "variables" not in _tables(database)
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0007_trigger_task_parent"
     assert "variables" in _tables(database)
     assert {
         "id",
@@ -857,7 +857,7 @@ def test_variables_migration_round_trip_and_constraints(database):
     assert _scalar(database, "SELECT version_num FROM alembic_version") == "0004_dag_failure_alerts"
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0007_trigger_task_parent"
     assert "variables" in _tables(database)
     assert _variable_global_index_is_partial(database)
 
@@ -909,7 +909,7 @@ def test_dag_sla_alerts_migration_round_trip_and_constraints(database):
     assert "sla_alerted_at" not in _columns(database, "runs")
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0007_trigger_task_parent"
     assert {"sla_seconds"} <= _columns(database, "dags")
     assert {"sla_alerted_at"} <= _columns(database, "runs")
     checks = _check_constraints(database, "dags")
@@ -987,7 +987,95 @@ def test_dag_sla_alerts_migration_round_trip_and_constraints(database):
     assert _scalar(database, f"SELECT count(*) FROM runs WHERE id = {int(run_id)}") == 1
 
     _run_alembic(database, "upgrade", "head")
-    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0007_trigger_task_parent"
     assert {"sla_seconds"} <= _columns(database, "dags")
     assert {"sla_alerted_at"} <= _columns(database, "runs")
     assert _scalar(database, "SELECT sla_seconds FROM dags WHERE name = 'sla-existing-task'") is None
+
+
+def test_trigger_task_parent_migration_round_trip_and_constraints(database):
+    _run_alembic(database, "upgrade", "0006_dag_sla_alerts")
+    assert "parent_run_id" not in _columns(database, "runs")
+    assert "trigger_depth" not in _columns(database, "runs")
+
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            dag_id = connection.execute(
+                text(
+                    "INSERT INTO dags (name, concurrency, pass_output_to_downstream) "
+                    "VALUES ('trigger-task-parent', 1, FALSE) RETURNING id"
+                )
+            ).scalar_one()
+            version_id = connection.execute(
+                text(
+                    "INSERT INTO dag_versions (dag_id, version, definition, published) "
+                    "VALUES (:dag, 1, '{\"nodes\": [], \"edges\": []}'::json, TRUE) "
+                    "RETURNING id"
+                ),
+                {"dag": dag_id},
+            ).scalar_one()
+            root_run = connection.execute(
+                text(
+                    "INSERT INTO runs (dag_id, dag_version_id, status, triggered_by) "
+                    "VALUES (:dag, :version, 'success', 'alice') RETURNING id"
+                ),
+                {"dag": dag_id, "version": version_id},
+            ).scalar_one()
+    finally:
+        engine.dispose()
+
+    _run_alembic(database, "upgrade", "head")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0007_trigger_task_parent"
+    assert {"parent_run_id", "trigger_depth"} <= _columns(database, "runs")
+    foreign_keys = [
+        fk
+        for fk in _foreign_keys(database, "runs")
+        if list(fk.get("constrained_columns") or []) == ["parent_run_id"]
+    ]
+    assert len(foreign_keys) == 1
+    assert foreign_keys[0]["referred_table"] == "runs"
+    assert list(foreign_keys[0]["referred_columns"] or []) == ["id"]
+    assert (foreign_keys[0].get("options") or {}).get("ondelete", "").upper() == "SET NULL"
+    assert "ix_runs_parent_run_id" in _index_names(database, "runs")
+    assert _scalar(
+        database, f"SELECT trigger_depth FROM runs WHERE id = {int(root_run)}"
+    ) == 0
+
+    engine = create_engine(database)
+    try:
+        with engine.begin() as connection:
+            child_run = connection.execute(
+                text(
+                    "INSERT INTO runs "
+                    "(dag_id, dag_version_id, status, triggered_by, parent_run_id, trigger_depth) "
+                    "VALUES (:dag, :version, 'success', 'task:1:run:1', :parent, 1) "
+                    "RETURNING id"
+                ),
+                {"dag": dag_id, "version": version_id, "parent": int(root_run)},
+            ).scalar_one()
+            connection.execute(
+                text("DELETE FROM runs WHERE id = :root"), {"root": int(root_run)}
+            )
+            assert connection.execute(
+                text("SELECT parent_run_id FROM runs WHERE id = :child"),
+                {"child": int(child_run)},
+            ).scalar_one() is None
+    finally:
+        engine.dispose()
+
+    _run_alembic(database, "downgrade", "0006_dag_sla_alerts")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0006_dag_sla_alerts"
+    assert not {"parent_run_id", "trigger_depth"} & _columns(database, "runs")
+    assert "ix_runs_parent_run_id" not in _index_names(database, "runs")
+    assert not any(
+        list(fk.get("constrained_columns") or []) == ["parent_run_id"]
+        for fk in _foreign_keys(database, "runs")
+    )
+    assert _scalar(database, "SELECT count(*) FROM runs") == 1
+
+    _run_alembic(database, "upgrade", "head")
+    assert _scalar(database, "SELECT version_num FROM alembic_version") == "0007_trigger_task_parent"
+    assert {"parent_run_id", "trigger_depth"} <= _columns(database, "runs")
+    assert _scalar(database, "SELECT trigger_depth FROM runs") == 0
+    assert _scalar(database, "SELECT parent_run_id FROM runs") is None

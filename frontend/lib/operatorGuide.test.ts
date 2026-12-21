@@ -27,9 +27,9 @@ function entryText(entry: (typeof OPERATOR_GUIDE)[NodeOperator]): string {
 }
 
 describe("operator guide coverage", () => {
-  it("covers all 18 built-in operators plus start with no extra keys", () => {
+  it("covers all 19 built-in operators plus start with no extra keys", () => {
     expect(Object.keys(OPERATOR_GUIDE).sort()).toEqual([...ALL_OPERATORS].sort());
-    expect(ALL_OPERATORS).toHaveLength(19);
+    expect(ALL_OPERATORS).toHaveLength(20);
   });
 
   it("gives every operator a complete guide with summary, parameter help, examples and rules", () => {
@@ -79,6 +79,10 @@ describe("operator guide coverage", () => {
     expect(names("external_task_sensor").has("external_run_id")).toBe(true);
     expect(names("external_task_sensor").has("allowed_states")).toBe(true);
     expect(names("external_task_sensor").has("failed_states")).toBe(true);
+    expect(names("trigger_task").has("inputs")).toBe(true);
+    expect(names("trigger_task").has("wait_for_completion")).toBe(true);
+    expect(names("trigger_task").has("on_conflict")).toBe(true);
+    expect(names("trigger_task").has("propagate_failure")).toBe(true);
     expect(names("http").has("headers")).toBe(true);
     expect(names("python").has("args")).toBe(true);
     expect(names("sql_export").has("sheets")).toBe(true);
@@ -106,7 +110,7 @@ describe("operator guide coverage", () => {
       GUIDE_CATEGORIES.map((category) => [category.id, operatorsByCategory(category.id).length]),
     );
     expect(counts).toEqual({
-      control: 3,
+      control: 4,
       script: 3,
       sql: 4,
       network: 3,
@@ -171,6 +175,60 @@ describe("operator guide accuracy notes", () => {
       expect(text, id.toLowerCase()).toContain("soft_fail");
       expect(text, id).toContain("Test this node");
     }
+  });
+
+  it("documents trigger_task orchestration, guards, preview, and independent child lifecycle", () => {
+    const text = entryText(OPERATOR_GUIDE.trigger_task);
+    for (const expected of [
+      "target_dag_id",
+      "inputs",
+      "wait_for_completion",
+      "poke_interval_seconds",
+      "on_conflict",
+      "propagate_failure",
+      "failed or cancelled",
+      "active published version",
+      "a task cannot trigger itself",
+      "task.trigger or task.view",
+      "task.trigger",
+      "parent_run_id",
+      "trigger_depth_exceeded",
+      "trigger_depth",
+      "debug/dry-run preview: would trigger task <name> (<id>)",
+      "never queue a formal child run",
+      "rescheduled",
+      "child_run_id",
+      "target_dag_id",
+      "child_status",
+      "independent lifecycles",
+      "does not cancel",
+      "never queues a duplicate",
+      "5 to 3600",
+      "15",
+      "{{ ds }}",
+      "{{ xcom.",
+      "{{ var.",
+      "{{ input.",
+      "Test this node",
+      "timeout_seconds",
+      "first_started_at",
+    ]) {
+      expect(text, expected).toContain(expected);
+    }
+    expect(OPERATOR_GUIDE.trigger_task.category).toBe("control");
+    expect(OPERATOR_GUIDE.trigger_task.xcom).toMatchObject({
+      supported: true,
+      keys: ["child_run_id", "target_dag_id", "child_status"],
+    });
+    expect(supportsPassOutput("trigger_task")).toBe(true);
+    expect(searchOperatorGuide("trigger_task").operators.map((hit) => hit.id)).toContain(
+      "trigger_task",
+    );
+    expect(searchOperatorGuide("propagate_failure").operators.map((hit) => hit.id)).toContain(
+      "trigger_task",
+    );
+    expect(JSON.stringify(ADVANCED_SETTINGS_GUIDE)).toContain("Trigger Task → child_run_id");
+    expect(JSON.stringify(PLACEHOLDERS_GUIDE)).toContain("Trigger Task");
   });
 
   it("documents external task sensor match modes and offset direction", () => {

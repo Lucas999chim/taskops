@@ -51,7 +51,10 @@ from app.services.connection_scope import connection_access_error
 from app.services.connection_gate import connection_waits
 from app.services.debug_retention import prune_debug_attempts
 from app.services.execution import execute_claimed_run
-from app.services.external_task_refs import external_task_access_error
+from app.services.external_task_refs import (
+    external_task_access_error,
+    trigger_task_access_error,
+)
 from app.services.graph import (
     branch_edge_error,
     control_timeout_error,
@@ -90,6 +93,9 @@ def trigger_locked_run(
     scheduled_for: datetime | None = None,
     audit_conflict: bool = True,
     inputs: object = None,
+    parent_run_id: int | None = None,
+    trigger_depth: int | None = None,
+    dag_version_id: int | None = None,
 ) -> dict:
     """Queue one formal run. The caller owns the immediate transaction.
 
@@ -97,18 +103,22 @@ def trigger_locked_run(
     A repeated key is rejected by the unique column. ``audit_conflict`` is false
     when that fire was already recorded as blocked, so a retry does not append
     another rejection. ``inputs`` None is an empty object. Validation runs
-    before the concurrency check.
+    before the concurrency check. ``parent_run_id`` / ``trigger_depth`` record a
+    ``trigger_task`` child's lineage; ``dag_version_id`` pins the active
+    published version when the caller already resolved it.
     """
     return _trigger_locked(
         session,
         dag_id,
         triggered_by,
-        None,
+        dag_version_id,
         scheduled=scheduled,
         schedule_fire_key=schedule_fire_key,
         scheduled_for=scheduled_for,
         audit_conflict=audit_conflict,
         inputs=inputs,
+        parent_run_id=parent_run_id,
+        trigger_depth=trigger_depth,
     )
 
 
@@ -168,7 +178,7 @@ def debug_dag(
         if dag is None:
             raise DagNotFound(dag_id)
         version = _debug_version(tx.session, dag.id, definition, dag_version_id)
-        _require_external_targets(tx.session, actor, version.definition)
+        _require_external_targets(tx.session, actor, dag.id, version.definition)
         _require_connection_scope(tx.session, actor, version.definition)
         pinned = accept_inputs(version.definition, inputs, try_node_id=None)
         payload = _queue_run(
@@ -213,7 +223,7 @@ def dry_run_dag(
         if dag is None:
             raise DagNotFound(dag_id)
         version = _debug_version(tx.session, dag.id, definition, dag_version_id)
-        _require_external_targets(tx.session, actor, version.definition)
+        _require_external_targets(tx.session, actor, dag.id, version.definition)
         _require_connection_scope(tx.session, actor, version.definition)
         pinned = accept_inputs(version.definition, inputs, try_node_id=None)
         payload = _queue_run(
@@ -259,7 +269,7 @@ def try_run_node(
         if definition is not None and dag_version_id is None:
             _require_limits(isolated)
             _require_retry_settings(isolated)
-        _require_external_targets(tx.session, actor, isolated)
+        _require_external_targets(tx.session, actor, dag.id, isolated)
         _require_connection_scope(tx.session, actor, isolated)
         _require_trigger_rules(isolated)
         pinned = accept_inputs(isolated, inputs, try_node_id=node_id)
@@ -327,9 +337,10 @@ def _require_display_names(definition: object) -> None:
 def _require_external_targets(
     session: Session,
     actor: Actor | None,
+    dag_id: int,
     definition: object,
 ) -> None:
-    """Refuse a manual debug/dry/try/trigger whose actor cannot read a target.
+    """Refuse a manual debug/dry/try/trigger whose actor cannot use a target.
 
     Scheduled and other actor-less callers keep the authorization recorded when
     the version was published; only a current actor is re-checked here.
@@ -337,6 +348,9 @@ def _require_external_targets(
     if actor is None:
         return
     problem = external_task_access_error(session, actor, definition)
+    if problem is not None:
+        raise AccessDenied(403, problem)
+    problem = trigger_task_access_error(session, actor, definition, dag_id=dag_id)
     if problem is not None:
         raise AccessDenied(403, problem)
 
@@ -525,6 +539,8 @@ def _trigger_locked(
     audit_conflict: bool = True,
     inputs: object = None,
     actor: Actor | None = None,
+    parent_run_id: int | None = None,
+    trigger_depth: int | None = None,
 ) -> dict:
     dag = session.get(Dag, dag_id)
     if dag is None:
@@ -540,7 +556,7 @@ def _trigger_locked(
             raise AccessDenied(
                 403, "Only admins and editors can run a non-active version."
             )
-    _require_external_targets(session, actor, version.definition)
+    _require_external_targets(session, actor, dag.id, version.definition)
     _require_connection_scope(session, actor, version.definition)
     _require_control_timeouts(version.definition)
     if is_empty_graph(version.definition):
@@ -584,6 +600,8 @@ def _trigger_locked(
         schedule_fire_key=schedule_fire_key,
         scheduled_for=scheduled_for,
         inputs=pinned,
+        parent_run_id=parent_run_id,
+        trigger_depth=trigger_depth,
     )
 
 
@@ -707,7 +725,10 @@ def _queue_run(
     scheduled: bool = False,
     schedule_fire_key: str | None = None,
     scheduled_for: datetime | None = None,
+    parent_run_id: int | None = None,
+    trigger_depth: int | None = None,
 ) -> dict:
+    depth = 0 if trigger_depth is None else int(trigger_depth)
     run = Run(
         dag_id=dag.id,
         dag_version_id=version.id,
@@ -720,6 +741,8 @@ def _queue_run(
         scheduled=scheduled,
         schedule_fire_key=schedule_fire_key,
         scheduled_for=_naive_utc(scheduled_for),
+        parent_run_id=parent_run_id,
+        trigger_depth=depth,
         # Snapshot the flag when the run is queued. Debug, try-run, and
         # dry-run stay sequential regardless of the flag. NODE_LEVEL_CONCURRENCY
         # defaults to 1, so a formal run is node-mode unless it is set to 0.
@@ -762,6 +785,9 @@ def _queue_run(
         detail["source_dag_version_id"] = source_version_id
     if inputs.names:
         detail["inputs"] = inputs.names
+    if parent_run_id is not None:
+        detail["parent_run_id"] = parent_run_id
+        detail["trigger_depth"] = depth
     append_audit(
         session,
         actor=triggered_by,

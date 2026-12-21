@@ -76,7 +76,7 @@ from app.services.dashboard import RangeRejected, dashboard_summary
 from app.services.design_lock import LeaseKey, holding
 from app.services.design_lock import claim as claim_lease
 from app.services.design_lock import release as release_lease
-from app.services.external_task_refs import external_task_error
+from app.services.external_task_refs import external_task_error, trigger_task_error
 from app.services.failure_alerts import (
     FailureAlertError,
     failure_alerts_payload,
@@ -705,6 +705,15 @@ def put_dag_draft(dag_id: int, body: DraftWrite, request: Request) -> dict:
         )
         if problem:
             raise HTTPException(status_code=422, detail=problem)
+        problem = trigger_task_error(
+            session,
+            actor,
+            dag_id,
+            body.definition,
+            require_complete=False,
+        )
+        if problem:
+            raise HTTPException(status_code=422, detail=problem)
         problem = connection_scope_error(session, actor, dag_id, body.definition)
         if problem:
             raise HTTPException(status_code=403, detail=problem)
@@ -747,6 +756,15 @@ def create_dag_version(dag_id: int, body: DagVersionCreate, request: Request) ->
         if problem:
             raise HTTPException(status_code=422, detail=problem)
         problem = external_task_error(
+            session,
+            actor,
+            dag_id,
+            body.definition,
+            require_complete=True,
+        )
+        if problem:
+            raise HTTPException(status_code=422, detail=problem)
+        problem = trigger_task_error(
             session,
             actor,
             dag_id,

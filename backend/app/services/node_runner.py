@@ -231,10 +231,14 @@ def _load(attempt_id: int):
         if node is None:
             return OperatorOutcome("failed", "node_not_in_graph", retryable=False)
         xcom, typed = load_run_xcom(session, run.id)
+        from app.services.external_task_refs import run_actor_identity
+
+        actor_triggered_by, actor_scheduled = run_actor_identity(session, run)
         connection_team_ids = run_connection_team_ids(
             session,
-            triggered_by=run.triggered_by,
-            scheduled=bool(run.scheduled),
+            triggered_by=actor_triggered_by,
+            scheduled=actor_scheduled,
+            run=run,
         )
         return (
             run.id,
@@ -253,8 +257,8 @@ def _load(attempt_id: int):
             attempt.first_started_at,
             run.scheduled_for,
             run.created_at,
-            run.triggered_by,
-            bool(run.scheduled),
+            actor_triggered_by,
+            actor_scheduled,
             connection_team_ids,
         )
 
