@@ -8,6 +8,7 @@ import {
   MAX_WAIT_SECONDS,
   operatorLabel,
   parseDefinition,
+  retryDefinitionError,
   serializeDefinition,
   timeoutDefinitionError,
   timeoutFieldText,
@@ -228,6 +229,56 @@ describe("custom and removed operators", () => {
   it("drops an operator id that cannot be a plugin id", () => {
     const parsed = parseDefinition(definition("not a valid id!", {}));
     expect(parsed.nodes.some((item) => item.id === "n2")).toBe(false);
+  });
+});
+
+describe("node retry settings", () => {
+  it("round-trips max_retries, retry_delay_seconds and retry_exponential_backoff", () => {
+    const parsed = parseDefinition(
+      definition("bash", {
+        command: "true",
+        max_retries: 2,
+        retry_delay_seconds: 5,
+        retry_exponential_backoff: true,
+      }),
+    );
+    const node = parsed.nodes.find((item) => item.id === "n2");
+    expect(node?.config).toMatchObject({
+      max_retries: 2,
+      retry_delay_seconds: 5,
+      retry_exponential_backoff: true,
+    });
+    const saved = serializeDefinition(parsed);
+    const savedNode = saved.nodes.find((item) => item.id === "n2");
+    expect(savedNode?.config).toMatchObject({
+      max_retries: 2,
+      retry_delay_seconds: 5,
+      retry_exponential_backoff: true,
+    });
+  });
+
+  it("clamps retry values on serialize and leaves absent keys absent", () => {
+    const parsed = parseDefinition(
+      definition("bash", {
+        command: "true",
+        max_retries: 9,
+        retry_delay_seconds: -3,
+        retry_exponential_backoff: false,
+      }),
+    );
+    const saved = serializeDefinition(parsed);
+    const node = saved.nodes.find((item) => item.id === "n2");
+    expect(node?.config.max_retries).toBe(5);
+    expect(node?.config.retry_delay_seconds).toBe(0);
+    expect(node?.config.retry_exponential_backoff).toBe(false);
+
+    const plain = serializeDefinition(
+      parseDefinition(definition("bash", { command: "true" })),
+    );
+    const plainNode = plain.nodes.find((item) => item.id === "n2");
+    expect(plainNode?.config.max_retries).toBeUndefined();
+    expect(plainNode?.config.retry_delay_seconds).toBeUndefined();
+    expect(plainNode?.config.retry_exponential_backoff).toBeUndefined();
   });
 });
 
@@ -485,5 +536,46 @@ describe("timeout field input", () => {
     expect(timeoutSecondsHint(30)).toContain("Maximum 86400 seconds");
     expect(timeoutSecondsHint(30)).not.toContain("workspace default timeout");
     expect(timeoutSecondsHint(undefined)).not.toContain("Leave empty for no limit");
+  });
+});
+
+describe("retryDefinitionError", () => {
+  it("refuses invalid retry settings and control-node retry keys", () => {
+    for (const bad of [
+      { retry_delay_seconds: -1 },
+      { retry_delay_seconds: 86_401 },
+      { retry_delay_seconds: 1.5 },
+      { retry_exponential_backoff: "yes" },
+    ]) {
+      const parsed = parseDefinition(
+        definition("bash", { command: "true", ...bad } as Record<string, unknown>),
+      );
+      expect(retryDefinitionError(parsed), JSON.stringify(bad)).not.toBeNull();
+    }
+    const valid = parseDefinition(
+      definition("bash", {
+        command: "true",
+        max_retries: 2,
+        retry_delay_seconds: 5,
+        retry_exponential_backoff: true,
+      }),
+    );
+    expect(retryDefinitionError(valid)).toBeNull();
+    const control = {
+      nodes: [
+        {
+          id: "start",
+          display_name: "Start",
+          operator: "start",
+          config: { retry_delay_seconds: 5 },
+          pass_output_to_downstream: false,
+          inputs: [],
+          position: { x: 0, y: 0 },
+        },
+      ],
+      edges: [],
+      variables: [],
+    };
+    expect(retryDefinitionError(control)).toContain("control nodes do not support");
   });
 });

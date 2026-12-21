@@ -102,6 +102,7 @@ export const START_OPERATOR = "start";
 export const MAX_WAIT_SECONDS = 31_536_000;
 export const MAX_SENSOR_POKE_SECONDS = 86_400;
 export const MAX_TIMEOUT_SECONDS = 86_400;
+export const MAX_RETRY_DELAY_SECONDS = 86_400;
 
 // Plain decimal text only; Number() would also read "0x10", "0b10" and
 // "0o10" as 16, 2 and 8, which a legacy timeout must not silently become.
@@ -157,6 +158,10 @@ export type OperatorConfig = {
   timeout_seconds?: TimeoutSeconds;
   /** Automatic retries after a transient failure, 0-5. */
   max_retries?: number;
+  /** Seconds to wait before a retry, 0-86400. 0 retries immediately. */
+  retry_delay_seconds?: number;
+  /** Double the retry wait after each failed attempt. */
+  retry_exponential_backoff?: boolean;
   env?: Record<string, string>;
   left_node?: string;
   left_field?: string;
@@ -626,6 +631,43 @@ export function timeoutDefinitionError(definition: DagDefinition): string | null
   return null;
 }
 
+/**
+ * Retry-delay settings are for executable nodes only. Save draft uses this
+ * check so an invalid value is refused before it reaches the API.
+ */
+export function retryDefinitionError(definition: DagDefinition): string | null {
+  for (const node of definition.nodes) {
+    const config = node.config;
+    const hasDelay = Object.prototype.hasOwnProperty.call(config, "retry_delay_seconds");
+    const hasBackoff = Object.prototype.hasOwnProperty.call(
+      config,
+      "retry_exponential_backoff",
+    );
+    if (!hasDelay && !hasBackoff) continue;
+    const control =
+      node.operator === "start" || node.operator === "branch" || node.operator === "empty";
+    if (control) {
+      if (hasDelay) return `${node.id}: control nodes do not support retry_delay_seconds`;
+      return `${node.id}: control nodes do not support retry_exponential_backoff`;
+    }
+    if (hasDelay) {
+      const delay = config.retry_delay_seconds;
+      if (
+        typeof delay !== "number" ||
+        !Number.isInteger(delay) ||
+        delay < 0 ||
+        delay > MAX_RETRY_DELAY_SECONDS
+      ) {
+        return `${node.id}: retry_delay_seconds must be an integer between 0 and ${MAX_RETRY_DELAY_SECONDS}`;
+      }
+    }
+    if (hasBackoff && typeof config.retry_exponential_backoff !== "boolean") {
+      return `${node.id}: retry_exponential_backoff must be true or false`;
+    }
+  }
+  return null;
+}
+
 function displayNameField(value: unknown): { display_name: string } | Record<string, never> {
   if (typeof value !== "string") return {};
   const trimmed = value.trim();
@@ -809,6 +851,20 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
     } else {
       config.timeout_seconds = raw as TimeoutSeconds;
     }
+  }
+  if (typeof source.max_retries === "number" && Number.isFinite(source.max_retries)) {
+    config.max_retries = source.max_retries;
+  }
+  if ("retry_delay_seconds" in source && source.retry_delay_seconds !== undefined) {
+    // Keep invalid raw values visible so Save draft and Publish refuse them
+    // instead of silently dropping the key and reporting a false success.
+    config.retry_delay_seconds = source.retry_delay_seconds as number;
+  }
+  if (
+    "retry_exponential_backoff" in source &&
+    source.retry_exponential_backoff !== undefined
+  ) {
+    config.retry_exponential_backoff = source.retry_exponential_backoff as boolean;
   }
   if (source.format === "csv" || source.format === "xlsx") config.format = source.format;
   if (source.encoding === "utf-8-sig" || source.encoding === "utf-8") config.encoding = source.encoding;
@@ -1106,6 +1162,18 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
   }
   if (typeof config.max_retries === "number" && Number.isFinite(config.max_retries)) {
     next.max_retries = Math.max(0, Math.min(5, Math.trunc(config.max_retries)));
+  }
+  if (
+    typeof config.retry_delay_seconds === "number" &&
+    Number.isFinite(config.retry_delay_seconds)
+  ) {
+    next.retry_delay_seconds = Math.max(
+      0,
+      Math.min(MAX_RETRY_DELAY_SECONDS, Math.trunc(config.retry_delay_seconds)),
+    );
+  }
+  if (typeof config.retry_exponential_backoff === "boolean") {
+    next.retry_exponential_backoff = config.retry_exponential_backoff;
   }
   if (
     (operator === "bash" ||

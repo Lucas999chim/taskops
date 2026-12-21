@@ -400,3 +400,23 @@ describe("nodeValidationIssues", () => {
     );
   });
 });
+
+describe("retry delay validation", () => {
+  it("uses the Advanced tab for retry delay and backoff errors", () => {
+    expect(issueFields("bash", { command: "true", retry_delay_seconds: 90000 })).toContainEqual({
+      field: "retry_delay_seconds",
+      tab: "advanced",
+      message: "Retry delay must be a whole number between 0 and 86400 seconds.",
+    });
+    expect(issueFields("bash", { command: "true", retry_exponential_backoff: "yes" })).toContainEqual({
+      field: "retry_exponential_backoff",
+      tab: "advanced",
+      message: "Exponential backoff must be true or false.",
+    });
+    expect(
+      issueFields("empty", { retry_delay_seconds: 5 }).some(
+        (issue) => issue.field === "retry_delay_seconds" && issue.tab === "advanced",
+      ),
+    ).toBe(true);
+  });
+});

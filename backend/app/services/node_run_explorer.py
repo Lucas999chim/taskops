@@ -471,6 +471,10 @@ def _reschedule_summary(state: object) -> str | None:
     if not isinstance(state, dict):
         return None
     summary = state.get("__summary__")
+    if not isinstance(summary, str) or not summary:
+        # Retry backoff rows are engine-written and store their summary under
+        # the plain ``summary`` key instead of the operator round keys.
+        summary = state.get("summary")
     return summary if isinstance(summary, str) and summary else None
 
 

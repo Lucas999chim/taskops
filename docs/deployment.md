@@ -136,6 +136,8 @@ Use placeholders in documentation and inject real values from a secret manager o
 | `TIMEOUT_KILL_GRACE_SECONDS` | worker | `1`; SIGTERM grace before SIGKILL on timeout (capped at 1 second) |
 | `NODE_DEFAULT_TIMEOUT_SECONDS` | api, worker | `0`; no deadline. A node may set `config.timeout_seconds` |
 | `NODE_DEFAULT_MAX_RETRIES` | api, worker | `0`; fallback when a node has no `config.max_retries`; capped at 5 |
+| `NODE_DEFAULT_RETRY_DELAY_SECONDS` | api, worker | `0` (0–86400); fallback base retry wait when a node has no `config.retry_delay_seconds`; `0` keeps immediate retries |
+| `NODE_RETRY_MAX_DELAY_SECONDS` | api, worker | `3600` (1–86400); cap for one retry wait, including exponential backoff |
 | `NODE_RUN_STALL_SECONDS` | api, worker | `300`; a running node-mode run with no ready node fails after this |
 | `OPERATOR_TIMEOUT_SECONDS` | api, worker | `0`; fallback deadline for operators, in seconds. `0` means no deadline |
 | `OPERATOR_TIMEOUT_MAX_SECONDS` | api, worker | `86400`; upper clamp for any non-zero deadline (1–86400) |
@@ -184,7 +186,7 @@ Keep `stop_grace_period` **above** `WORKER_SHUTDOWN_GRACE_SECONDS`, with a few s
 2. **Verify the additive contract.** `GET /runs/{id}` must include `node_mode`, `node_max_parallel`, `running_nodes`, `ready_nodes`, and `control_nodes`; each attempt must include `node_class`, `retry_index`, `ready`, `selected_edge`, `failure_cause`, and `lease_expires_at`, and must never include `lease_owner`.
 3. **Stage with conservative caps.** Keep `NODE_LEVEL_CONCURRENCY=1`, set `NODE_MAX_PARALLEL_PER_RUN=2`, `WORKER_NODE_SLOTS=2`, and `NODE_MAX_PARALLEL_GLOBAL=4`, then restart the API and worker. Keep `NODE_LEASE_TTL_SECONDS` at least twice `NODE_HEARTBEAT_INTERVAL_SECONDS`.
 4. **Exercise one parallel DAG.** Run a task with two empty downstream nodes. The header shows `Running 2 / 2`; both nodes finish, the run is `success`, and the runtime counter returns to zero. Cancel another run and confirm `Stopping N running nodes` followed by `cancelled`. A node with `config.timeout_seconds` must show `Timed out` and fail the run fast.
-5. **Exercise retries.** Set `max_retries` on one node (or `NODE_DEFAULT_MAX_RETRIES` as a fallback) and confirm a transient failure creates a new attempt with `retry_index=1` and a separate log. A timeout, cancel, template error, or invalid configuration must not create a retry.
+5. **Exercise retries.** Set `max_retries` on one node (or `NODE_DEFAULT_MAX_RETRIES` as a fallback) and confirm a transient failure creates a new attempt with `retry_index=1` and a separate log. A timeout, cancel, template error, or invalid configuration must not create a retry. Optionally set `retry_delay_seconds` (and `retry_exponential_backoff`) and confirm the waiting attempt is `rescheduled` with `reschedule_summary` `Waiting Xs before retry …`, holds no worker slot, wakes on time, and is cancelled immediately if the run is cancelled.
 6. **Promote to production.** Raise `NODE_MAX_PARALLEL_PER_RUN` and `WORKER_NODE_SLOTS` to `4`, and `NODE_MAX_PARALLEL_GLOBAL` to `16`. Watch `running_nodes` against the global cap, claim latency, and the `no_ready_nodes` stall counter before raising them further.
 7. **Roll back without a migration.** Set `NODE_LEVEL_CONCURRENCY=0` and restart the API and worker. New runs use the sequential executor; in-flight node-mode runs finish or fail through the normal finalizer. Clear remains the only way to reopen a terminal run.
 

@@ -50,6 +50,7 @@ import {
   operatorLabel,
   parseDefinition,
   serializeDefinition,
+  retryDefinitionError,
   timeoutDefinitionError,
   type NodeValidationIssue,
   type OperatorConfig,
@@ -1156,6 +1157,11 @@ export function DesignView({
       const timeoutProblem = timeoutDefinitionError(definition);
       if (timeoutProblem) {
         message.error(timeoutProblem);
+        return false;
+      }
+      const retryProblem = retryDefinitionError(definition);
+      if (retryProblem) {
+        message.error(retryProblem);
         return false;
       }
       const response = await lease.fetch(`/dags/${dagId}/draft`, {

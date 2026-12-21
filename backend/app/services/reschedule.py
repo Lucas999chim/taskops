@@ -341,6 +341,22 @@ def wake_due_reschedules(now: datetime | None = None, limit: int = 200) -> int:
             if run is None:
                 continue
             if run.status == RunStatus.RUNNING:
+                wake_state = (
+                    attempt.sensor_state
+                    if isinstance(attempt.sensor_state, dict)
+                    else {}
+                )
+                wake_values: dict[str, object] = {
+                    "status": AttemptStatus.QUEUED,
+                    "reschedule_at": None,
+                    "started_at": func.coalesce(
+                        Attempt.started_at, attempt.first_started_at
+                    ),
+                }
+                if wake_state.get("kind") == "retry_backoff":
+                    # The retry wait metadata is engine-only; the retried
+                    # attempt starts with a clean operator sensor_state.
+                    wake_values["sensor_state"] = None
                 result = session.execute(
                     update(Attempt)
                     .where(
@@ -348,13 +364,7 @@ def wake_due_reschedules(now: datetime | None = None, limit: int = 200) -> int:
                         Attempt.read_only.is_(False),
                         Attempt.status == AttemptStatus.RESCHEDULED,
                     )
-                    .values(
-                        status=AttemptStatus.QUEUED,
-                        reschedule_at=None,
-                        started_at=func.coalesce(
-                            Attempt.started_at, attempt.first_started_at
-                        ),
-                    )
+                    .values(**wake_values)
                 )
                 if result.rowcount == 1:
                     session.execute(

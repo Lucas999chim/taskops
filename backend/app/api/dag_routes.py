@@ -92,6 +92,7 @@ from app.services.graph import (
     duplicate_node_id_error,
     is_empty_graph,
     limits_error,
+    retry_settings_error,
 )
 from app.services.html_sanitize import sanitize_definition_html
 from app.services.operators.python import check_python_syntax
@@ -692,6 +693,9 @@ def put_dag_draft(dag_id: int, body: DraftWrite, request: Request) -> dict:
         problem = limits_error(body.definition)
         if problem:
             raise HTTPException(status_code=400, detail=problem)
+        problem = retry_settings_error(body.definition)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
         problem = external_task_error(
             session,
             actor,
@@ -728,6 +732,9 @@ def create_dag_version(dag_id: int, body: DagVersionCreate, request: Request) ->
         if problem:
             raise HTTPException(status_code=400, detail=problem)
         problem = limits_error(body.definition)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
+        problem = retry_settings_error(body.definition)
         if problem:
             raise HTTPException(status_code=400, detail=problem)
         problem = trigger_rule_error(body.definition)

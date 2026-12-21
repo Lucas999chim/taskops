@@ -205,23 +205,28 @@ export const ADVANCED_SETTINGS_GUIDE: AdvanceGuideSection = {
       },
     },
     {
-      title: "max_retries — automatic retries after a failure (0 to 5)",
+      title: "max_retries, retry_delay_seconds and retry_exponential_backoff — retries",
       body:
-        "max_retries is an integer from 0 to 5 (default 0). It is the number of extra attempts after the first failure: max_retries = 2 allows 3 tries in total. When the config key is absent, NODE_DEFAULT_MAX_RETRIES is used; an explicit value is clamped to 0..5 by the backend.",
+        "max_retries is an integer from 0 to 5 (default 0). It is the number of extra attempts after the first failure: max_retries = 2 allows 3 tries in total. When the config key is absent, NODE_DEFAULT_MAX_RETRIES is used; an explicit value is clamped to 0..5 by the backend. retry_delay_seconds is an integer from 0 to 86400 (default 0, or NODE_DEFAULT_RETRY_DELAY_SECONDS when the key is absent) and is clamped to 0..86400. retry_exponential_backoff is a boolean (default false). NODE_RETRY_MAX_DELAY_SECONDS (default 3600, range 1..86400) caps one retry wait.",
       bullets: [
         "Only failures marked retryable are retried: transient runtime failures such as a command exiting non-zero, a network error, or a SQL driver error.",
         "Deterministic failures are not retried: validation or template errors, missing input/variable/XCom keys, refused operators, missing files, branch parse or unknown node-id errors, SQL check/branch mismatches, resource-limit errors, and timeouts.",
         "A manual cancellation ends the attempt as cancelled and is never retried. A reschedule sensor that times out with soft_fail is also cancelled and is not retried.",
         "Each retry creates a new attempt row with the same attempt_number and retry_index + 1, with its own attempt log. The previous failed row stays in history.",
-        "The retry is queued immediately for the next worker claim; there is no configurable backoff delay.",
+        "retry_delay_seconds = 0 keeps the historical immediate retry: the next attempt is queued at once for the next worker claim.",
+        "With retry_delay_seconds > 0 in node mode, the next attempt is created directly as rescheduled with reschedule_at = now + delay and sensor_state kind retry_backoff; it holds no worker slot or lease. A later wake_due_reschedules sweep moves it back to queued so a worker slot runs it normally.",
+        "The fixed wait is min(base_delay, NODE_RETRY_MAX_DELAY_SECONDS). With retry_exponential_backoff on, the wait after failed attempt n is min(base_delay * 2^(n - 1), NODE_RETRY_MAX_DELAY_SECONDS): for base 5, failure 1 waits 5s, failure 2 waits 10s, failure 3 waits 20s.",
+        "The node-mode /runs/:id page shows a Retry backoff notice with the 'Waiting Xs before retry …' summary and scheduled wake time. Cancelling the run immediately cancels a retry-waiting rescheduled attempt and it never wakes.",
+        "In the legacy sequential executor the retry wait is a cancel-aware sleep in the same worker thread; debug and try-run previews skip the retry delay so the API request does not block.",
+        "Start, Branch, and Empty are inline control nodes and reject retry_delay_seconds and retry_exponential_backoff.",
         "If the retry budget is exhausted, the attempt fails and the run fails fast.",
       ],
       example: {
-        title: "Retry a flaky command twice",
+        title: "Back off before retrying a flaky command",
         description:
-          "Use the Advanced tab: set Retries to 2 on this Bash node. The log records 'retry 1/2 queued'.",
+          "Use the Advanced tab: set Retries to 2, Retry delay (seconds) to 5, and turn on Exponential backoff. The first retry waits 5s and the second waits 10s in rescheduled state without holding a worker slot.",
         language: "json",
-        code: '{ "command": "./sync.sh", "max_retries": 2 }',
+        code: '{ "command": "./sync.sh", "max_retries": 2, "retry_delay_seconds": 5, "retry_exponential_backoff": true }',
       },
     },
     {

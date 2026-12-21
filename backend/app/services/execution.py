@@ -30,6 +30,7 @@ resolution. It does not start bash, python, ssh, sql, or timedelta.
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Never
@@ -83,7 +84,7 @@ from app.services.node_runs import materialize_run_node_deps, materialize_run_no
 from app.services.run_files import remove_run_directory, run_dir_path
 from app.services.timeouts import effective_timeout
 from app.services.run_inputs import open_scope, task_local_variables
-from app.services.retry_policy import node_retry_limit
+from app.services.retry_policy import compute_retry_delay_seconds, node_retry_limit
 from app.services.trigger_rules import cancelled_by_rule, evaluate, trigger_rule_of
 from app.services.operators.binding import AttemptCtx
 from app.services.operators.catalog import expand_sites, run_operator
@@ -113,6 +114,7 @@ class _NodeAttempt:
     id: int
     node_id: str
     retry_index: int = 0
+    wait_seconds: int = 0
 
 
 def execute_claimed_run(run_id: int, *, worker_process: bool = False) -> str:
@@ -321,10 +323,18 @@ def _execute(run_id: int, *, worker_process: bool = False) -> str:
                                 item=item,
                                 node=node,
                                 cause=outcome.message or None,
+                                apply_delay=not preview,
                             )
                         if retry is None:
                             break
                         item = retry
+                        if item.wait_seconds > 0 and not _wait_retry_delay(
+                            item.wait_seconds,
+                            run_id=run_id,
+                            owner=owner,
+                            watch=watch,
+                        ):
+                            break
                     scan.pending.remove(pending_entry)
                     scan.finished.add(item.node_id)
                     later = [later_item.id for later_item in scan.pending]
@@ -502,14 +512,17 @@ def _queue_retry(
     item: _NodeAttempt,
     node: dict,
     cause: str | None = None,
+    apply_delay: bool = True,
 ) -> _NodeAttempt | None:
     """Mark this attempt failed and queue its retry, or return None.
 
-    The sequential executor keeps the run claimed and executes the retry
-    immediately. The row shape is identical to node mode: same attempt_number
-    (the Clear generation), retry_index + 1, and its own log path. The failed
-    intermediate row persists the operator message now, because the retry log
-    line alone disappears with the log file.
+    The sequential executor keeps the run claimed and sleeps for the configured
+    retry delay (cancel-aware) before executing the retry. The row shape is
+    identical to node mode: same attempt_number (the Clear generation),
+    retry_index + 1, and its own log path. The failed intermediate row persists
+    the operator message now, because the retry log line alone disappears with
+    the log file. Debug and try-run previews skip the delay so an API request
+    never blocks for a long retry wait.
     """
     limit = node_retry_limit(node)
     old_log_path = attempt_log_file(dag_id, run_id, item.id)
@@ -551,8 +564,55 @@ def _queue_retry(
         )
         retry_id = retry.id
         session.commit()
-    append_log(old_log_path, f"retry {new_index}/{limit} queued", level="WARN")
-    return _NodeAttempt(id=retry_id, node_id=item.node_id, retry_index=new_index)
+    configured_delay = compute_retry_delay_seconds(node, new_index)
+    delay = configured_delay if apply_delay else 0
+    if configured_delay <= 0:
+        append_log(old_log_path, f"retry {new_index}/{limit} queued", level="WARN")
+    elif not apply_delay:
+        append_log(
+            old_log_path,
+            f"retry {new_index}/{limit} queued (retry delay skipped for debug/try-run)",
+            level="WARN",
+        )
+    else:
+        append_log(
+            old_log_path,
+            f"retry {new_index}/{limit} queued after {delay}s retry delay",
+            level="WARN",
+        )
+        append_log(
+            attempt_log_file(dag_id, run_id, retry_id),
+            f"Waiting {delay}s before retry {new_index + 1}/{limit + 1}",
+            level="INFO",
+        )
+    return _NodeAttempt(
+        id=retry_id,
+        node_id=item.node_id,
+        retry_index=new_index,
+        wait_seconds=delay,
+    )
+
+
+def _wait_retry_delay(
+    seconds: int,
+    *,
+    run_id: int,
+    owner: str | None,
+    watch: CancelWatch,
+) -> bool:
+    """Sleep for a sequential retry without ignoring cancel or losing the run.
+
+    Returns False when the run was cancelled or this worker no longer owns it.
+    """
+    deadline = time.monotonic() + max(0, seconds)
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return True
+        if watch.wait(min(remaining, 0.25)):
+            return False
+        if not _touch_heartbeat(run_id, owner):
+            return False
 
 
 def _run_node(

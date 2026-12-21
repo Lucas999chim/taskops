@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -14,7 +15,7 @@ from app.models.attempt import LOG_PATH_TEMPLATE, Attempt, AttemptStatus
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.services.graph import node_map
-from app.services.retry_policy import node_retry_limit
+from app.services.retry_policy import compute_retry_delay_seconds, node_retry_limit
 from app.services.lifecycle import as_attempt_status, as_status, utcnow
 from app.services.logs import (
     append_log,
@@ -152,8 +153,10 @@ def _fail_with_retry(attempt_id: int, identity: str, cause: str) -> str | None:
     history; the new row has the same ``attempt_number`` and ``retry_index+1``.
     """
     old_log_path: Path | None = None
+    retry_log_path: Path | None = None
     limit = 0
     new_index = 0
+    delay = 0
     with immediate_transaction(advisory_lock=False) as tx:
         session = tx.session
         attempt = session.scalar(
@@ -185,6 +188,7 @@ def _fail_with_retry(attempt_id: int, identity: str, cause: str) -> str | None:
             # path settles it and fail-fast sees one failed current attempt.
             return None
         new_index = current_index + 1
+        delay = compute_retry_delay_seconds(node, new_index)
         now = facade("_aware_now")()
         result = session.execute(
             update(Attempt)
@@ -211,14 +215,26 @@ def _fail_with_retry(attempt_id: int, identity: str, cause: str) -> str | None:
         if result.rowcount != 1:
             return None
         facade("_release_global_slot")(session)
+        delayed = delay > 0
         retry = Attempt(
             run_id=run.id,
             node_id=attempt.node_id,
             attempt_number=attempt.attempt_number,
             retry_index=new_index,
-            status=AttemptStatus.QUEUED,
+            status=AttemptStatus.RESCHEDULED if delayed else AttemptStatus.QUEUED,
             read_only=False,
             created_at=utcnow(),
+            reschedule_at=now + timedelta(seconds=delay) if delayed else None,
+            sensor_state=(
+                {
+                    "kind": "retry_backoff",
+                    "summary": (
+                        f"Waiting {delay}s before retry {new_index + 1}/{limit + 1}"
+                    ),
+                }
+                if delayed
+                else None
+            ),
         )
         session.add(retry)
         session.flush()
@@ -227,17 +243,31 @@ def _fail_with_retry(attempt_id: int, identity: str, cause: str) -> str | None:
             run_id=run.id,
             attempt_id=retry.id,
         )
+        retry_log_path = attempt_log_file(run.dag_id, run.id, retry.id)
         session.execute(
             update(Run).where(Run.id == run.id).values(last_progress_at=now)
         )
         tx.commit()
     if old_log_path is None:
         return "retry"
-    append_log(
-        old_log_path,
-        f"retry {new_index}/{limit} queued",
-        level="WARN",
-    )
+    if delay > 0:
+        append_log(
+            old_log_path,
+            f"retry {new_index}/{limit} scheduled after {delay}s retry delay",
+            level="WARN",
+        )
+        if retry_log_path is not None:
+            append_log(
+                retry_log_path,
+                f"Waiting {delay}s before retry {new_index + 1}/{limit + 1}",
+                level="INFO",
+            )
+    else:
+        append_log(
+            old_log_path,
+            f"retry {new_index}/{limit} queued",
+            level="WARN",
+        )
     return "retry"
 
 

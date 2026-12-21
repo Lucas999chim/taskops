@@ -143,6 +143,12 @@ class Settings(BaseSettings):
     timeout_kill_grace_seconds: int = Field(default=1, ge=0, le=60)
     node_default_timeout_seconds: int = Field(default=0, ge=0, le=86400)
     node_default_max_retries: int = Field(default=0, ge=0, le=5)
+    # Wait before each retry. 0 keeps the immediate-retry behaviour; the
+    # upper bound is 24 hours and a node config value overrides the default.
+    node_default_retry_delay_seconds: int = Field(default=0, ge=0, le=86400)
+    # Ceiling for one retry wait when exponential backoff is on (or a node
+    # delay is configured above it).
+    node_retry_max_delay_seconds: int = Field(default=3600, ge=1, le=86400)
     node_run_stall_seconds: int = Field(default=300, ge=30, le=86400)
     operator_rlimit_as_bytes: int = Field(default=1073741824, gt=0)
     operator_rlimit_nofile: int = Field(default=256, gt=0)
