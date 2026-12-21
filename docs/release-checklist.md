@@ -457,28 +457,30 @@ curl -s -X POST "http://127.0.0.1:8765/runs/$RUN/cancel" \
 
 ---
 
-### UC-18 XCom / attempt log retention ✅
+### UC-18 XCom / attempt log / run history retention ✅
 
-The scope is only `attempt_xcom` rows and attempt log files, and only finished runs (`success` / `failed` / `cancelled`); `queued` / `running` are never touched. `ATTEMPT_XCOM_RETENTION_DAYS` and `ATTEMPT_LOG_RETENTION_DAYS` default to 30, with `0` = keep forever. The worker sweeps once at startup and at most once an hour after that; `python -m app.worker --sweep-retention` runs one sweep. Row deletes go in batches of about 500; only a sweep that deleted rows or log files writes one `retention_sweep` audit (with both cutoffs and the counts), and removing only empty directories writes none. Empty directories are pruned only below the log root and only when they belong to a finished run: a `queued` / `running` run's empty directory (the run directory itself and anything below) is kept, directories whose run id cannot be parsed or has no DB row are kept, and dag-level directories and the root itself are kept. Run / attempt history and audits are not cleaned.
+Three worker-only sweeps clean only finished runs (`success` / `failed` / `cancelled`); `queued` / `running` are never touched. Each cutoff is in days and `0` keeps that side forever. `ATTEMPT_XCOM_RETENTION_DAYS` (default 30) deletes expired `attempt_xcom` rows in batches of about 500; `ATTEMPT_LOG_RETENTION_DAYS` (default 30) deletes expired attempt log files; `RUN_HISTORY_RETENTION_DAYS` (default `0`, keeps run history forever) deletes finished runs whose `finished_at` is older than the cutoff in batches of 200 with their `connection_slots`, `attempt_xcom`, `run_node_deps`, `run_input_files`, `schedule_fires`, `attempts`, `runs` rows and `LOG_DIR` directory. Runs missing `finished_at` are never selected. Unpublished debug/try-run snapshot versions left with no run reference and no active task pointer are deleted with the expired run. The worker sweeps once at startup and at most once an hour after that; `python -m app.worker --sweep-retention` runs one sweep. A sweep writes one `retention_sweep` audit (all three cutoffs and counts, including `deleted_runs`, `deleted_dag_versions`, and `run_history_cutoff`) only when it deletes rows, log files, runs, or orphaned snapshots; removing only empty directories writes none. Empty directories are pruned only below the log root and only when they belong to a finished run: a `queued` / `running` run's empty directory is kept, directories whose run id cannot be parsed or has no DB row are kept, and dag-level directories and the root itself are kept. Audits are not cleaned by this sweep; they follow their own purge policy.
 
 Known trade-offs: after XCom rows expire, a downstream-only Clear of an old run fails with `xcom missing`; after a log file expires, the UI still lists the attempt but the old log opens empty.
 
 | # | Action | Expected |
 |---|---|---|
-| 1 | Set `ATTEMPT_XCOM_RETENTION_DAYS=30`. Create a finished run and move its XCom rows and log files to 40 days ago; create another run that has recently finished | After the sweep, the old run's rows and files are gone and the new run's are kept; one `retention_sweep` audit is written with the cutoff and counts in `detail` |
+| 1 | Set `ATTEMPT_XCOM_RETENTION_DAYS=30` and `ATTEMPT_LOG_RETENTION_DAYS=30` with `RUN_HISTORY_RETENTION_DAYS=0`. Create a finished run and move its XCom rows and log files to 40 days ago; create another run that has recently finished | After the sweep, the old run's rows and files are gone and the new run's are kept; the old run row stays; one `retention_sweep` audit is written with the cutoffs and counts in `detail` |
 | 2 | The same expired data, but the run is `queued` or `running` | Rows and files are kept as they are, with no audit |
-| 3 | Set both to `0` with even older data | Nothing is cleaned, no audit |
+| 3 | Set all three retention settings to `0` with even older data | Nothing is cleaned (no rows, log files, or runs), no audit |
 | 4 | Run the sweep again after step 1 | 0 rows, 0 files, and no new audit |
 | 5 | `python -m app.worker --sweep-retention` | Runs one sweep and exits, same effect as above |
 | 6 | Empty a finished run's run directory and sweep | That run directory is deleted; the dag-level directory and the root are kept |
 | 7 | Manually create an empty run directory for a `queued` / `running` run, then sweep | The directory is kept as it is |
 | 8 | Put a non-run directory under the log root (a non-integer run id, or a run missing from the DB), and one outside the root | The DB-missing / unparseable directory is kept, nothing outside the root is touched, and the root is kept |
 | 9 | After the old rows are gone, open that run's XCom panel, or Clear only the downstream | The panel values are empty `{}`; Clear reports `xcom missing: <node>.<key>` (the expected trade-off) |
+| 10 | Set `RUN_HISTORY_RETENTION_DAYS=30`. Create a finished run with `finished_at` 40 days ago plus its attempts, connection slots, XCom rows, dependency rows, input files, schedule fires, and log directory; also keep a recent finished run and an old queued/running run | The old finished run, every child row, and its log directory are deleted; the recent and queued/running runs stay; the result and `retention_sweep` audit record `deleted_runs` and `run_history_cutoff` |
+| 11 | With an expired debug/try-run run, also have an orphaned unpublished snapshot with no remaining run reference and no active task pointer, plus a published or active version and a snapshot still referenced by a recent run | Only the orphaned unpublished snapshot is deleted (`deleted_dag_versions`); active/published versions and referenced snapshots stay |
 
 ```bash
 cd backend
 ATTEMPT_XCOM_RETENTION_DAYS=30 ATTEMPT_LOG_RETENTION_DAYS=30 \
-  python -m app.worker --sweep-retention
+  RUN_HISTORY_RETENTION_DAYS=0 python -m app.worker --sweep-retention
 ```
 
 ---

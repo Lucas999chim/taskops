@@ -457,28 +457,30 @@ curl -s -X POST "http://127.0.0.1:8765/runs/$RUN/cancel" \
 
 ---
 
-### UC-18 XCom / attempt log 保留清理 ✅
+### UC-18 XCom／attempt log／run 歷史保留清理 ✅
 
-範圍只有 `attempt_xcom` 行與 attempt log 檔，只清已完結 run（`success` / `failed` / `cancelled`）；`queued` / `running` 一律不碰。`ATTEMPT_XCOM_RETENTION_DAYS` 與 `ATTEMPT_LOG_RETENTION_DAYS` 默認 30，`0` = 永久保留。worker 啓動清一次、之後至多每小時一次；`python -m app.worker --sweep-retention` 單跑一次。行刪除按約 500 一批；刪過行或 log 檔才寫一條 `retention_sweep`（記兩個 cutoff 與數量），只清空資料夾不寫。空資料夾只在 log root 之下清，且只清已完結 run 所屬者：`queued` / `running` run 的空目錄（run 目錄本身與其下）保留，run id 無法解析或資料庫中沒有記錄的目錄保留，dag 層目錄與 root 本身保留。run / attempt 歷史與審計不在清理範圍。
+三個只由 worker 執行的 sweep 只清理已完結 run（`success` / `failed` / `cancelled`）；`queued` / `running` 一律不碰。每個截止期以日為單位，`0` 代表該類資料永久保留。`ATTEMPT_XCOM_RETENTION_DAYS`（預設 30）以約 500 筆一批刪除過期的 `attempt_xcom` 行；`ATTEMPT_LOG_RETENTION_DAYS`（預設 30）刪除過期的 attempt log 檔；`RUN_HISTORY_RETENTION_DAYS`（預設 `0`，永久保留 run 歷史）以每批 200 個為單位，刪除 `finished_at` 早於截止期的已完結 run 及其 `connection_slots`、`attempt_xcom`、`run_node_deps`、`run_input_files`、`schedule_fires`、`attempts`、`runs` 資料列與 `LOG_DIR` 目錄。沒有 `finished_at` 的 run 一律不會被選中。已沒有 run 引用且沒有 active task 指向的未發佈 debug／try-run snapshot 版本會隨過期 run 一併刪除。worker 啓動時清一次、之後至多每小時一次；`python -m app.worker --sweep-retention` 單跑一次。只有刪除行、log 檔、run 或孤立 snapshot 的 sweep 才會寫一條 `retention_sweep` 審計（記三個 cutoff 與數量，包括 `deleted_runs`、`deleted_dag_versions`、`run_history_cutoff`）；只清空資料夾不寫。空資料夾只在 log root 之下清，且只清已完結 run 所屬者：`queued` / `running` run 的空目錄保留，run id 無法解析或資料庫中沒有記錄的目錄保留，dag 層目錄與 root 本身保留。審計不在清理範圍，仍跟隨自身的清除政策。
 
-已知取捨：XCom 過期後，舊 run 再 Clear 下游會 `xcom missing`；log 過期後，UI 仍列出 attempt 但舊 log 打開爲空。
+已知取捨：XCom 過期後，舊 run 再 Clear 下游會 `xcom missing`；log 過期後，UI 仍列出 attempt 但舊 log 打開為空。
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | 設 `ATTEMPT_XCOM_RETENTION_DAYS=30`。造一個完結 run，XCom 行與 log 檔都改爲 40 天前；再造一個剛完結的 run | sweep 後舊 run 的行與檔被刪，新 run 的保留；審計一條 `retention_sweep`，detail 記 cutoff 與數量 |
+| 1 | 設 `ATTEMPT_XCOM_RETENTION_DAYS=30`、`ATTEMPT_LOG_RETENTION_DAYS=30` 並保持 `RUN_HISTORY_RETENTION_DAYS=0`。造一個完結 run，將它的 XCom 行與 log 檔改爲 40 天前；再造一個剛完結的 run | sweep 後舊 run 的行與檔被刪、新 run 的保留，舊 run row 仍在；審計寫入一條 `retention_sweep`，detail 記各 cutoff 與數量 |
 | 2 | 同樣過期數據，但 run 是 `queued` 或 `running` | 行與檔原樣保留，無審計 |
-| 3 | 兩項都設 `0`，數據再舊 | 完全不清，無審計 |
+| 3 | 三項設定都為 `0`，數據再舊 | 完全不清（無資料列、無 log 檔、無 run 被刪），無審計 |
 | 4 | 第 1 步之後再跑一次 sweep | 行數 0、檔數 0，審計不新增 |
 | 5 | `python -m app.worker --sweep-retention` | 跑一次 sweep 後退出，效果同上 |
-| 6 | 完結 run 的 run 目錄清空後 sweep | 該 run 目錄被刪；dag 層目錄保留，root 保留 |
+| 6 | 完結 run 的 run 目錄清空後 sweep | 該 run 目錄被刪；dag 層目錄與 root 保留 |
 | 7 | `queued` / `running` run 手動建一個空 run 目錄，再 sweep | 目錄原樣保留 |
 | 8 | log root 下放非 run 目錄（run id 非整數、或 DB 無此 run），root 外也放一個 | DB 無記錄／無法解析的目錄保留，root 外不動，root 保留 |
-| 9 | 舊行清掉後開該 run 的 XCom 面板，或 Clear 只選下游 | 面板值空 `{}`；Clear 報 `xcom missing: <節點>.<鍵>`（預期取捨） |
+| 9 | 舊行清掉後開該 run 的 XCom 面板，或 Clear 只選下游 | 面板值空 `{}`；Clear 報 `xcom missing: <node>.<key>`（預期取捨） |
+| 10 | 設 `RUN_HISTORY_RETENTION_DAYS=30`。造一個 `finished_at` 為 40 天前的完結 run，連同其 attempts、connection slots、XCom 行、依賴行、輸入檔案、schedule fires 與 log 目錄；另外保留一個近期完結 run 與一個舊的 `queued`／`running` run | 舊完結 run、所有子資料列與其 log 目錄被刪；近期與 `queued`／`running` run 保留；結果與 `retention_sweep` 審計記下 `deleted_runs` 與 `run_history_cutoff` |
+| 11 | 在一個過期 debug／try-run run 之外，另備一個沒有剩餘 run 引用且沒有 active task 指向的孤立未發佈 snapshot，加上一個已發佈／active 版本與一個仍被近期 run 引用的 snapshot | 只有孤立的未發佈 snapshot 被刪（`deleted_dag_versions`）；已發佈／active 版本與仍被引用的 snapshot 保留 |
 
 ```bash
 cd backend
 ATTEMPT_XCOM_RETENTION_DAYS=30 ATTEMPT_LOG_RETENTION_DAYS=30 \
-  python -m app.worker --sweep-retention
+  RUN_HISTORY_RETENTION_DAYS=0 python -m app.worker --sweep-retention
 ```
 
 ---
