@@ -27,6 +27,8 @@ test("anonymous /api-docs renders the eight Integration operations in Scalar", a
   page,
 }) => {
   const external: string[] = [];
+  const consoleErrors: string[] = [];
+  const unauthorized: string[] = [];
   page.on("request", (request) => {
     const url = request.url();
     if (
@@ -37,6 +39,17 @@ test("anonymous /api-docs renders the eight Integration operations in Scalar", a
       external.push(url);
     }
   });
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  page.on("pageerror", (error) => consoleErrors.push(error.message));
+  page.on("response", (response) => {
+    if (response.status() === 401) unauthorized.push(`${response.status()} ${response.url()}`);
+  });
+
+  const sessionProbe = await page.request.get("/api/auth/session");
+  expect(sessionProbe.status()).toBe(200);
+  expect(await sessionProbe.json()).toEqual({ authenticated: false, user: null });
 
   await page.goto("/api-docs");
   await expect(page.getByRole("heading", { name: "API Reference" })).toBeVisible();
@@ -48,6 +61,9 @@ test("anonymous /api-docs renders the eight Integration operations in Scalar", a
 
   // The whole reference is bundled locally: no CDN, font host or proxy.
   expect(external).toEqual([]);
+  // Anonymous docs load with a non-401 session probe and a clean console.
+  expect(unauthorized).toEqual([]);
+  expect(consoleErrors).toEqual([]);
 });
 
 test("a global admin sees the full API and can switch to the Integration subset", async ({

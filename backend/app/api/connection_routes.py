@@ -47,7 +47,10 @@ from app.services.connection_probe import (
     probe_smtp,
 )
 from app.services.connection_refs import ConnectionKind, referencing_tasks
-from app.services.failure_alerts import alert_referencing_tasks
+from app.services.failure_alerts import (
+    alert_referencing_tasks,
+    clear_unbound_alert_references,
+)
 from app.services.rbac import Actor
 from app.services.secrets import encrypt_secret
 from app.services.serialization import (
@@ -150,7 +153,10 @@ def _alert_delete_detail(
     count = len(tasks)
     suffix = "" if count == 1 else "s"
     return {
-        "message": f"connection is referenced by {count} task failure alert{suffix}",
+        "message": (
+            f"connection is used by active failure alerts on {count} task{suffix}; "
+            "disable or change those alerts before deleting it"
+        ),
         "reference_count": count,
         "tasks": tasks,
     }
@@ -174,6 +180,8 @@ def _delete_connection(
             status_code=409,
             detail={"message": "connection is referenced by tasks", "tasks": tasks},
         )
+    # Only dormant alert bindings remain; clear them so they cannot block the delete.
+    clear_unbound_alert_references(session, kind=kind, row_id=row.id)
     row_id = row.id
     try:
         session.delete(row)

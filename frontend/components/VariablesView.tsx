@@ -365,6 +365,32 @@ export function VariablesView() {
     },
   ];
 
+  const emptyState = (
+    <Empty
+      image={Empty.PRESENTED_IMAGE_SIMPLE}
+      description={
+        <EmptyHint
+          title={
+            error
+              ? "Variables could not be loaded"
+              : rows.length === 0
+                ? "No variables yet"
+                : "No variables match this filter"
+          }
+          hint={
+            error
+              ? "Use Retry above to load them again."
+              : rows.length === 0
+                ? canCreate
+                  ? "Create a Global or team-scoped value, then reference it as {{ var.KEY }} or taskops.variable(\"KEY\")."
+                  : "A Global Admin or Team Admin can add variables for your teams."
+                : "Clear the search or choose All scopes to see every variable."
+          }
+        />
+      }
+    />
+  );
+
   if (!ready) return null;
   if (!allowed) return <Forbidden />;
 
@@ -429,41 +455,96 @@ export function VariablesView() {
             </Button>
           ) : null}
         </div>
-        <Table<VariableRow>
-          size="middle"
-          rowKey="id"
-          columns={columns}
-          dataSource={visible}
-          loading={loading}
-          pagination={false}
-          locale={{
-            emptyText: (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={
-                  <EmptyHint
-                    title={
-                      error
-                        ? "Variables could not be loaded"
-                        : rows.length === 0
-                          ? "No variables yet"
-                          : "No variables match this filter"
-                    }
-                    hint={
-                      error
-                        ? "Use Retry above to load them again."
-                        : rows.length === 0
-                          ? canCreate
-                            ? "Create a Global or team-scoped value, then reference it as {{ var.KEY }} or taskops.variable(\"KEY\")."
-                            : "A Global Admin or Team Admin can add variables for your teams."
-                          : "Clear the search or choose All scopes to see every variable."
-                    }
-                  />
-                }
-              />
-            ),
-          }}
-        />
+        <div className="hidden sm:block">
+          <Table<VariableRow>
+            size="middle"
+            rowKey="id"
+            columns={columns}
+            dataSource={visible}
+            loading={loading}
+            pagination={false}
+            locale={{ emptyText: emptyState }}
+          />
+        </div>
+        <div
+          data-testid="variables-mobile-list"
+          className="divide-y divide-border sm:hidden"
+        >
+          {loading && visible.length === 0 ? (
+            <p className="px-3 py-6 text-center text-xs text-fg-muted">Loading variables…</p>
+          ) : visible.length === 0 ? (
+            <div className="px-3 py-2">{emptyState}</div>
+          ) : (
+            visible.map((row) => {
+              const shown = variableDisplayValue(row);
+              return (
+                <article
+                  key={row.id}
+                  data-testid={`variable-card-${row.key}`}
+                  className="space-y-2 p-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="min-w-0 break-all font-mono text-sm font-medium text-foreground">
+                        {row.key}
+                      </span>
+                      <Tag color={row.team_id === null ? "default" : "blue"}>
+                        {variableScopeLabel(row)}
+                      </Tag>
+                      {row.is_secret ? <Tag color="gold">Secret</Tag> : <Tag>Plain</Tag>}
+                    </div>
+                    <p className="mt-0.5 break-words text-xs text-fg-muted">
+                      {row.description || "No description"}
+                    </p>
+                  </div>
+                  <div className="min-w-0">
+                    <span className="block text-[10px] font-medium uppercase tracking-wide text-fg-muted">
+                      Value
+                    </span>
+                    <span
+                      className={
+                        row.is_secret
+                          ? "break-all font-mono text-sm tracking-wider text-fg-secondary"
+                          : "break-all font-mono text-[13px] text-foreground"
+                      }
+                      title={row.is_secret ? "Secret value is hidden" : shown || undefined}
+                    >
+                      {shown || "—"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3 pt-0.5">
+                    {canWriteVariable(me, row) ? (
+                      <>
+                        <Button
+                          type="link"
+                          size="small"
+                          style={{ paddingInline: 0 }}
+                          onClick={() => openEdit(row)}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          type="link"
+                          danger
+                          size="small"
+                          style={{ paddingInline: 0 }}
+                          onClick={() => {
+                            setDeleteError(null);
+                            setDeleteTarget(row);
+                          }}
+                        >
+                          Delete
+                        </Button>
+                      </>
+                    ) : (
+                      <span className="text-xs text-fg-muted">Read only</span>
+                    )}
+                  </div>
+                </article>
+              );
+            })
+          )}
+        </div>
         <ListPager
           page={safePage}
           total={filtered.length}

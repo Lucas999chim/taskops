@@ -321,3 +321,72 @@ test("wait node with a secret target masks logs and reschedule summaries", async
     await deleteVariableByKey(page, key);
   }
 });
+
+test("variables list uses usable mobile cards at 390px without horizontal scrolling", async ({
+  page,
+}) => {
+  const suffix = `${Date.now()}`;
+  const key = `E2E_MOBILE_${suffix}`;
+  const value = `mobile-value-${suffix}`;
+  await signIn(page);
+  const created = await json(
+    await page.request.post("/api/variables", {
+      data: {
+        key,
+        value,
+        is_secret: false,
+        description: "Mobile card variable",
+        team_id: null,
+      },
+    }),
+  );
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/variables");
+    await expect(page.getByRole("heading", { name: "Variables", level: 1 })).toBeVisible();
+
+    const list = page.getByTestId("variables-mobile-list");
+    await expect(list).toBeVisible();
+    const card = page.getByTestId(`variable-card-${key}`);
+    await expect(card).toBeVisible();
+    await expect(card).toContainText(key);
+    await expect(card).toContainText(value);
+    await expect(card).toContainText("Global");
+    await expect(card).toContainText("Plain");
+    await expect(card).toContainText("Mobile card variable");
+
+    const edit = card.getByRole("button", { name: "Edit" });
+    const remove = card.getByRole("button", { name: "Delete" });
+    await expect(edit).toBeVisible();
+    await expect(remove).toBeVisible();
+    await expect(edit).toBeInViewport({ ratio: 1 });
+    await expect(remove).toBeInViewport({ ratio: 1 });
+
+    const sizes = await card.evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+    }));
+    expect(sizes.scrollWidth).toBeLessThanOrEqual(sizes.clientWidth + 1);
+    const pageOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(pageOverflow).toBeLessThanOrEqual(1);
+    // The desktop table is hidden on the compact layout; no horizontal table scroll.
+    await expect(page.getByRole("table")).toBeHidden();
+
+    await edit.click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("heading", { name: "Edit variable" })).toBeVisible();
+    await expect(dialog.getByLabel("Description")).toHaveValue("Mobile card variable");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+
+    await remove.click();
+    const deleteDialog = page.getByRole("dialog");
+    await expect(deleteDialog).toContainText(`Delete variable “${key}”?`);
+    await deleteDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(deleteDialog).toBeHidden();
+  } finally {
+    await page.request.delete(`/api/variables/${created.id as number}`).catch(() => undefined);
+  }
+});

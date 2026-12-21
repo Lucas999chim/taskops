@@ -394,6 +394,25 @@ export function referencedTaskMessage(detail: unknown): string | null {
   return `Still referenced by tasks, so it cannot be deleted: ${labels.join(", ")}`;
 }
 
+export function alertReferenceMessage(detail: unknown): string | null {
+  if (!detail || typeof detail !== "object" || !("reference_count" in detail)) return null;
+  const record = detail as { reference_count?: unknown; tasks?: unknown };
+  if (typeof record.reference_count !== "number" || !Array.isArray(record.tasks)) return null;
+  const labels: string[] = [];
+  for (const item of record.tasks) {
+    if (!item || typeof item !== "object") return null;
+    const row = item as { id?: unknown; name?: unknown };
+    if (typeof row.id !== "number" || typeof row.name !== "string" || row.name.length === 0) {
+      return null;
+    }
+    labels.push(`${row.name} (${row.id})`);
+  }
+  const count = record.reference_count;
+  return `Still used by active failure alerts on ${count} task${
+    count === 1 ? "" : "s"
+  }: ${labels.join(", ")}. Disable or change those alerts before deleting it.`;
+}
+
 export function probeError(error: string): string {
   if (error === "host has no password or private key") return "This host has no password or private key";
   if (error === "connection timed out") return "Connection timed out";
@@ -405,6 +424,8 @@ export function probeError(error: string): string {
 export function explain(body: unknown, status: number): string {
   if (body && typeof body === "object" && "detail" in body) {
     const detail = (body as { detail: unknown }).detail;
+    const alertBlocked = alertReferenceMessage(detail);
+    if (alertBlocked) return alertBlocked;
     const blocked = referencedTaskMessage(detail);
     if (blocked) return blocked;
     if (detail && typeof detail === "object" && "message" in detail) {

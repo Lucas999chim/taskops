@@ -26,6 +26,9 @@ const REDACTED = "[redacted]";
 const SENSITIVE_KEY =
   /(?:^|[_-])(?:api[_-]?key|apikey|auth|authorization|cookie|credential|credentials|passphrase|passwd|password|private[_-]?key|secret|secrets|token|tokens)(?:$|[_-])/i;
 
+const ENV_FIELD_KEYS = new Set(["env", "environment", "env_vars", "envvars"]);
+const ENV_LINE = /^(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_.-]*)(\s*=\s*)(.*)$/;
+
 const MAX_LCS_CELLS = 4_000_000;
 
 export type DiffLineType = "same" | "add" | "remove";
@@ -152,16 +155,49 @@ export function prettyJson(value: unknown): string {
   return JSON.stringify(normalizeValue(value), null, 2);
 }
 
+/** Split camelCase boundaries so accessToken/clientSecret match the same rules as snake_case. */
+function normalizeSensitiveKey(key: string): string {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2");
+}
+
 export function isSensitiveKey(key: string): boolean {
-  return SENSITIVE_KEY.test(key);
+  return SENSITIVE_KEY.test(key) || SENSITIVE_KEY.test(normalizeSensitiveKey(key));
+}
+
+function isEnvFieldKey(key: string | undefined): boolean {
+  return key !== undefined && ENV_FIELD_KEYS.has(key.toLowerCase());
 }
 
 type RedactionResult = { value: unknown; masked: boolean };
 
+/** Mask secret-looking values in string-typed env fields (`KEY=VALUE` lines). */
+function redactEnvText(text: string): RedactionResult {
+  let masked = false;
+  const lines = text.split(/(\r\n|\n|\r)/);
+  const out = lines.map((line) => {
+    const match = ENV_LINE.exec(line);
+    if (!match) return line;
+    const [, prefix, name, separator, rawValue] = match;
+    if (!isSensitiveKey(name) || rawValue === "") return line;
+    masked = true;
+    return `${prefix}${name}${separator}${REDACTED}`;
+  });
+  return { value: out.join(""), masked };
+}
+
+function redactSensitiveValue(value: unknown): RedactionResult {
+  const hide = value !== undefined && value !== null && value !== "";
+  return { value: hide ? REDACTED : value, masked: hide };
+}
+
 function redactValue(value: unknown, key?: string): RedactionResult {
   if (key !== undefined && isSensitiveKey(key)) {
-    const hide = value !== undefined && value !== null && value !== "";
-    return { value: hide ? REDACTED : value, masked: hide };
+    return redactSensitiveValue(value);
+  }
+  if (typeof value === "string" && isEnvFieldKey(key)) {
+    return redactEnvText(value);
   }
   if (Array.isArray(value)) {
     let masked = false;
@@ -308,10 +344,15 @@ export function buildFieldDiff(
   label: string,
   before: unknown,
   after: unknown,
+  options: { sensitive?: boolean } = {},
 ): FieldDiff | null {
   if (canonicalJson(before) === canonicalJson(after)) return null;
-  const beforeRedaction = redactValue(before, label);
-  const afterRedaction = redactValue(after, label);
+  const beforeRedaction = options.sensitive
+    ? redactSensitiveValue(before)
+    : redactValue(before, label);
+  const afterRedaction = options.sensitive
+    ? redactSensitiveValue(after)
+    : redactValue(after, label);
   const masked = beforeRedaction.masked || afterRedaction.masked;
   const kind: "lines" | "json" = isLineField(label, before, after) ? "lines" : "json";
   const beforeValue = beforeRedaction.value;
@@ -664,21 +705,41 @@ function diffInputs(beforeNodes: JsonRecord[], afterNodes: JsonRecord[]): InputD
     const status = schemaStatus(beforeRaw, afterRaw, beforeRaw !== undefined, afterRaw !== undefined);
     const before = beforeRaw ? sanitizeInputField(beforeRaw) : null;
     const after = afterRaw ? sanitizeInputField(afterRaw) : null;
+    let lines: DiffLine[] = [];
     const fields: FieldDiff[] = [];
     if (before && after && status === "modified") {
       const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
       keys.delete("name");
+      const defaultSensitive =
+        beforeRaw?.sensitive === true || afterRaw?.sensitive === true;
       for (const key of [...keys].sort()) {
-        const field = buildFieldDiff(
-          `inputs.${name}.${key}`,
-          key,
-          before[key],
-          after[key],
-        );
+        const field =
+          key === "default" && defaultSensitive
+            ? buildFieldDiff(
+                `inputs.${name}.default`,
+                "default",
+                beforeRaw?.default,
+                afterRaw?.default,
+                { sensitive: true },
+              )
+            : buildFieldDiff(
+                `inputs.${name}.${key}`,
+                key,
+                before[key],
+                after[key],
+              );
         if (field) fields.push(field);
       }
+      const maskedDefault = fields.find(
+        (field) => field.path === `inputs.${name}.default` && field.masked,
+      );
+      if (maskedDefault) {
+        lines = maskedDefault.lines.map((line) => ({
+          ...line,
+          text: `default: ${line.text}`,
+        }));
+      }
     }
-    let lines: DiffLine[] = [];
     if (status === "added" && after) {
       lines = diffLines(null, prettyJson(after));
     } else if (status === "removed" && before) {

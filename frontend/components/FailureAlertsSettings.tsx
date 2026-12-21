@@ -528,8 +528,8 @@ export function FailureAlertsSettings({
                     onChange={(event) => update("webhookPath", event.target.value)}
                   />
                   <p className="m-0 mt-1 text-xs text-fg-muted">
-                    Optional relative path appended to the HTTP connection base URL. Hosts are
-                    never overridden.
+                    Optional relative path appended to the HTTP connection base URL (a leading
+                    slash is ignored). Hosts are never overridden.
                   </p>
                   {errorText(validation.webhookPath)}
                 </div>

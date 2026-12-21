@@ -394,10 +394,35 @@ def update_failure_alerts(
     return payload
 
 
+def webhook_url(base_url: str, path: str) -> str:
+    """Resolve an alert webhook path against the connection base URL.
+
+    A leading slash is accepted but treated as relative to the base path so
+    ``base/api`` + ``/hooks/taskops`` and ``hooks/taskops`` both append under
+    ``/api`` consistently.
+    """
+    normalized_path = normalize_webhook_path(path)
+    if normalized_path == "":
+        return base_url
+    return join_base(base_url, normalized_path.lstrip("/"), auth=True)
+
+
+def _alert_channel_active(dag: Dag, *, kind: str) -> bool:
+    """True when this task can actually deliver through the given connection kind."""
+    if not (bool(dag.alert_on_failure) or dag.sla_seconds is not None):
+        return False
+    config = read_alert_config(dag.alert_config)
+    if kind == "smtp_connection":
+        return bool(config["email_enabled"])
+    if kind == "http_connection":
+        return bool(config["webhook_enabled"])
+    return False
+
+
 def alert_referencing_tasks(
     session: Session, *, kind: str, row_id: int
 ) -> list[dict[str, int | str]]:
-    """Tasks whose failure alerts still bind this SMTP or HTTP connection."""
+    """Tasks whose active failure alerts or SLA warnings use this connection."""
     if kind == "smtp_connection":
         column = Dag.alert_smtp_connection_id
     elif kind == "http_connection":
@@ -407,7 +432,41 @@ def alert_referencing_tasks(
     rows = session.scalars(
         select(Dag).where(column == row_id).order_by(Dag.id.asc())
     ).all()
-    return [{"id": dag.id, "name": dag.name} for dag in rows]
+    return [
+        {"id": dag.id, "name": dag.name}
+        for dag in rows
+        if _alert_channel_active(dag, kind=kind)
+    ]
+
+
+def clear_unbound_alert_references(
+    session: Session, *, kind: str, row_id: int
+) -> int:
+    """Drop retained connection IDs from tasks where the alert channel is inactive.
+
+    Tasks can keep ``alert_smtp_connection_id`` / ``alert_http_connection_id``
+    while failure alerts are off or the channel is disabled. Those references
+    are unbound, so deleting the connection clears them instead of blocking
+    the delete with a misleading 409.
+    """
+    if kind == "smtp_connection":
+        attr = "alert_smtp_connection_id"
+        column = Dag.alert_smtp_connection_id
+    elif kind == "http_connection":
+        attr = "alert_http_connection_id"
+        column = Dag.alert_http_connection_id
+    else:
+        return 0
+    rows = session.scalars(select(Dag).where(column == row_id)).all()
+    cleared = 0
+    for dag in rows:
+        if _alert_channel_active(dag, kind=kind):
+            continue
+        setattr(dag, attr, None)
+        cleared += 1
+    if cleared:
+        session.flush()
+    return cleared
 
 
 def run_url_for(run_id: int) -> str | None:
@@ -541,11 +600,8 @@ def send_alert_webhook(
     status_code: int | None = None
     call = None
     try:
-        normalized_path = normalize_webhook_path(path)
         call = credentials.open_http(session, connection_id)
-        url = call.base_url if normalized_path == "" else join_base(
-            call.base_url, normalized_path, auth=True
-        )
+        url = webhook_url(call.base_url, path)
         raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         exchange = call.perform(
             method="POST",

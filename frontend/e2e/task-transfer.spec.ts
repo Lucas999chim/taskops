@@ -69,6 +69,7 @@ test("export JSON, import with re-bound connection, missing-connection preview, 
 }, testInfo) => {
   test.setTimeout(120_000);
   const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1280, height: 720 });
   await signIn(page);
 
   const suffix = `${Date.now()}`;
@@ -180,6 +181,7 @@ test("export JSON, import with re-bound connection, missing-connection preview, 
   await importDialog.getByRole("button", { name: "Preview" }).click();
   const preview = importDialog.getByTestId("import-preview");
   await expect(preview).toBeVisible();
+  await expect(preview).toBeInViewport({ ratio: 1 });
   await expect(preview.getByTestId("import-preview-nodes")).toContainText("3 nodes");
   await expect(preview).toContainText("All referenced connections matched");
   await expect(importDialog.getByTestId("import-missing-connections")).toHaveCount(0);
@@ -240,9 +242,37 @@ test("export JSON, import with re-bound connection, missing-connection preview, 
   await missingDialog.getByRole("button", { name: "Preview" }).click();
   const missingWarning = missingDialog.getByTestId("import-missing-connections");
   await expect(missingWarning).toBeVisible();
+  await expect(missingWarning).toBeInViewport({ ratio: 1 });
   await expect(missingWarning).toContainText("Missing connections (1)");
   await expect(missingWarning).toContainText(missingName);
   await expect(missingWarning).toContainText("db.data_source");
+  const warningPlacement = await missingDialog.evaluate((dialog) => {
+    const warning = dialog.querySelector('[data-testid="import-missing-connections"]');
+    if (!warning) return null;
+    const rect = warning.getBoundingClientRect();
+    const dialogRect = dialog.getBoundingClientRect();
+    return {
+      top: rect.top,
+      bottom: rect.bottom,
+      left: rect.left,
+      right: rect.right,
+      inScrollableBody: Boolean(warning.closest('[data-slot="dialog-body"]')),
+      dialogTop: dialogRect.top,
+      dialogBottom: dialogRect.bottom,
+      dialogLeft: dialogRect.left,
+      dialogRight: dialogRect.right,
+    };
+  });
+  expect(warningPlacement).not.toBeNull();
+  expect(warningPlacement!.inScrollableBody).toBe(false);
+  expect(warningPlacement!.top).toBeGreaterThanOrEqual(0);
+  expect(warningPlacement!.bottom).toBeLessThanOrEqual(720);
+  expect(warningPlacement!.left).toBeGreaterThanOrEqual(0);
+  expect(warningPlacement!.right).toBeLessThanOrEqual(1280);
+  expect(warningPlacement!.top).toBeGreaterThanOrEqual(warningPlacement!.dialogTop - 1);
+  expect(warningPlacement!.bottom).toBeLessThanOrEqual(warningPlacement!.dialogBottom + 1);
+  expect(warningPlacement!.left).toBeGreaterThanOrEqual(warningPlacement!.dialogLeft - 1);
+  expect(warningPlacement!.right).toBeLessThanOrEqual(warningPlacement!.dialogRight + 1);
   await missingDialog.getByRole("button", { name: "Import task" }).click();
   await page.waitForURL(/\/tasks\/\d+\?tab=design$/);
   const missingId = Number.parseInt(

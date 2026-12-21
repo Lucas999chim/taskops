@@ -137,6 +137,23 @@ async function exerciseLogSearch(scope: Locator) {
     "bash exited with code 1",
   );
 
+  // Editing or clearing the keyword keeps the active error highlight; a query
+  // with zero matches clears it.
+  await input.fill("failed");
+  await expect(count).toHaveText("1 / 1");
+  await expect(scope.locator('[data-log-error-active="true"]')).toContainText(
+    "bash exited with code 1",
+  );
+  await input.fill("");
+  await expect(count).toHaveText("0 / 0");
+  await expect(scope.locator('[data-log-error-active="true"]')).toContainText(
+    "bash exited with code 1",
+  );
+  await input.fill("zz-no-such-token");
+  await expect(count).toHaveText("0 / 0");
+  await expect(scope.locator('[data-log-error-active="true"]')).toHaveCount(0);
+  await input.fill("");
+
   await scope.getByRole("button", { name: "Errors only", exact: true }).click();
   await expect(scope.getByRole("button", { name: "Errors only", exact: true })).toHaveAttribute(
     "aria-pressed",
@@ -159,6 +176,32 @@ test("run detail log console searches keywords and jumps to errors", async ({ pa
   await expect(consoleBody).toContainText("beta-needle one", { timeout: 20_000 });
 
   await exerciseLogSearch(page.locator(".run-console"));
+});
+
+test("run detail reload then re-clicking the same node keeps its log instead of Reading log", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const { runId } = await createFailedRun(page);
+
+  await page.goto(`/runs/${runId}`);
+  const workNode = page.locator(".react-flow__node").filter({ hasText: "work-step" });
+  await expect(workNode).toBeVisible({ timeout: 30_000 });
+  await workNode.click();
+  const consoleLog = page.locator(".run-console__log");
+  await expect(consoleLog).toContainText("beta-needle one", { timeout: 20_000 });
+  await expect(page).toHaveURL(new RegExp(`/runs/${runId}\\?.*node=work`));
+  await expect(page).toHaveURL(new RegExp(`attempt=\\d+`));
+
+  // Reload the deep link, wait for the log to stream again, then click the same node.
+  await page.reload();
+  await expect(consoleLog).toContainText("beta-needle one", { timeout: 20_000 });
+  await expect(workNode).toBeVisible({ timeout: 30_000 });
+  await workNode.click();
+  await expect(consoleLog).toContainText("beta-needle one", { timeout: 20_000 });
+  await expect(page.getByText("Reading log")).toHaveCount(0);
+  await expect(consoleLog).not.toHaveText(/^\s*Reading log\s*$/);
 });
 
 test("run detail log console keeps the last line visible when pinned to the bottom", async ({

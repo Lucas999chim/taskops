@@ -122,4 +122,21 @@ describe("connection team scope", () => {
       ),
     ).toBe("team is still scoped to connections: Team A DB");
   });
+
+  it("explains an active failure alert delete guard instead of calling it a task reference", () => {
+    expect(
+      explain(
+        {
+          detail: {
+            message: "connection is used by active failure alerts on 1 task",
+            reference_count: 1,
+            tasks: [{ id: 9, name: "Nightly ETL" }],
+          },
+        },
+        409,
+      ),
+    ).toBe(
+      "Still used by active failure alerts on 1 task: Nightly ETL (9). Disable or change those alerts before deleting it.",
+    );
+  });
 });

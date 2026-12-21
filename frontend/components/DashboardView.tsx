@@ -183,6 +183,7 @@ function readPayload(value: unknown): DashboardPayload | null {
 export function DashboardView() {
   const { me } = useSession();
   const admin = isGlobalAdmin(me);
+  const schedulerPaused = me?.scheduler_paused?.paused === true;
   const [kind, setKind] = useState<DashboardRangeKind>("24h");
   const [from, setFrom] = useState(() => macauDate());
   const [to, setTo] = useState(() => macauDate());
@@ -573,6 +574,7 @@ export function DashboardView() {
                         task={task}
                         now={now}
                         busy={triggeringId === task.id}
+                        schedulerPaused={schedulerPaused}
                         onRun={() => void openRun(task.id)}
                       />
                     ))}
@@ -697,11 +699,13 @@ function TaskRow({
   task,
   now,
   busy,
+  schedulerPaused,
   onRun,
 }: {
   task: DashboardTask;
   now: number;
   busy: boolean;
+  schedulerPaused: boolean;
   onRun: () => void;
 }) {
   const canTrigger = task.published && hasTaskPermission(task.permissions, "task.trigger");
@@ -741,7 +745,23 @@ function TaskRow({
               {percent(task.success_rate)}{" "}
               <span className="text-fg-muted/70">({task.runs_in_range} in range)</span>
             </span>
-            <span className={cn(task.schedule_enabled && "text-fg-secondary")}>{scheduleLabel(task)}</span>
+            <span
+              className={cn(
+                "inline-flex flex-wrap items-center gap-1.5",
+                task.schedule_enabled && (schedulerPaused ? "text-fg-muted" : "text-fg-secondary"),
+              )}
+            >
+              <span>{scheduleLabel(task)}</span>
+              {schedulerPaused && task.schedule_enabled && task.schedule_next_run_at ? (
+                <span
+                  data-testid="dashboard-task-paused"
+                  title="Scheduler paused for maintenance"
+                  className="inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-1.5 py-px text-[10px] font-medium text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+                >
+                  Paused
+                </span>
+              ) : null}
+            </span>
             {lastRun ? (
               <span className="inline-flex items-center gap-1.5">
                 <StatusTag status={lastRun.status} />

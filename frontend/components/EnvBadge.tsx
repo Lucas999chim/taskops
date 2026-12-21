@@ -25,12 +25,12 @@ export function EnvBadge({ className }: { className?: string }) {
       title={`Environment: ${env.environment_label}`}
       aria-label={`Environment: ${env.environment_label}`}
       className={cn(
-        "inline-flex h-5 shrink-0 select-none items-center justify-center whitespace-nowrap rounded-full border px-1.5 text-[10px] font-bold leading-none tracking-wider shadow-sm",
+        "inline-flex h-5 min-w-0 max-w-[7.5rem] shrink select-none items-center justify-center truncate overflow-hidden whitespace-nowrap rounded-full border px-1.5 text-[10px] font-bold leading-none tracking-wider shadow-sm sm:max-w-[14rem]",
         ENV_BADGE_TONE_CLASSES[env.environment_tone],
         className,
       )}
     >
-      {env.environment_label}
+      <span className="min-w-0 truncate">{env.environment_label}</span>
     </span>
   );
 }

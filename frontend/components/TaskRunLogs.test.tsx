@@ -225,6 +225,55 @@ describe("TaskRunLogs search", () => {
     expect(container.textContent).toContain("booting");
   });
 
+  it("keeps the active error highlight while editing or clearing the query in Errors only mode", async () => {
+    await render();
+    const input = searchInput();
+    const errorsOnly = container.querySelector<HTMLButtonElement>(
+      '[data-testid="log-errors-only"]',
+    )!;
+    const nextError = container.querySelector<HTMLButtonElement>(
+      '[data-testid="log-next-error"]',
+    )!;
+
+    act(() => errorsOnly.click());
+    await flush();
+    act(() => nextError.click());
+    act(() => nextError.click());
+    expect(
+      container.querySelector('[data-log-error-active="true"]')?.getAttribute("data-log-line"),
+    ).toBe("fail:5");
+
+    // Editing the query to a value with matches keeps the selected error highlighted.
+    act(() => setInputValue(input, "exit"));
+    await flush();
+    expect(countText()).toBe("1 / 2");
+    expect(
+      container.querySelector('[data-log-error-active="true"]')?.getAttribute("data-log-line"),
+    ).toBe("fail:5");
+
+    // Clearing the query also keeps the highlight.
+    act(() => setInputValue(input, ""));
+    await flush();
+    expect(countText()).toBe("0 / 0");
+    expect(
+      container.querySelector('[data-log-error-active="true"]')?.getAttribute("data-log-line"),
+    ).toBe("fail:5");
+
+    // A non-empty query with zero matches clears the error highlight.
+    act(() => setInputValue(input, "no-such-token"));
+    await flush();
+    expect(container.querySelector('[data-log-error-active="true"]')).toBeNull();
+
+    // Selecting an error again and turning Errors only off clears it.
+    act(() => nextError.click());
+    expect(
+      container.querySelector('[data-log-error-active="true"]')?.getAttribute("data-log-line"),
+    ).not.toBeNull();
+    act(() => errorsOnly.click());
+    await flush();
+    expect(container.querySelector('[data-log-error-active="true"]')).toBeNull();
+  });
+
   it("keeps the search state and counts accurate across live polling and node filtering", async () => {
     await render();
     const input = searchInput();

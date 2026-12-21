@@ -128,6 +128,7 @@ export function TasksView() {
   const { message, modal } = App.useApp();
   const router = useRouter();
   const { me } = useSession();
+  const schedulerPaused = me?.scheduler_paused?.paused === true;
   const [keyword, setKeyword] = useState("");
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
   const [folderFilter, setFolderFilter] = useState<string>("all");
@@ -513,25 +514,39 @@ export function TasksView() {
                     <TableCell>
                       {row.published ? (
                         row.schedule_enabled ? (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <span className="inline-flex">
-                                <Badge
-                                  variant="outline"
-                                  style={{
-                                    borderColor: "var(--tone-running-border)",
-                                    backgroundColor: "var(--tone-running-bg)",
-                                    color: "var(--tone-running-text)",
-                                  }}
-                                  className="gap-1"
-                                >
-                                  <CalendarClock className="size-3" aria-hidden="true" />
-                                  Scheduled
-                                </Badge>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className="inline-flex">
+                                  <Badge
+                                    variant="outline"
+                                    style={{
+                                      borderColor: "var(--tone-running-border)",
+                                      backgroundColor: "var(--tone-running-bg)",
+                                      color: "var(--tone-running-text)",
+                                    }}
+                                    className="gap-1"
+                                  >
+                                    <CalendarClock className="size-3" aria-hidden="true" />
+                                    Scheduled
+                                  </Badge>
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent>
+                                {nextRunTitle(row)}
+                                {schedulerPaused ? " · Scheduler paused for maintenance" : ""}
+                              </TooltipContent>
+                            </Tooltip>
+                            {schedulerPaused ? (
+                              <span
+                                data-testid="task-schedule-paused"
+                                title="Scheduler paused for maintenance"
+                                className="inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+                              >
+                                Paused
                               </span>
-                            </TooltipTrigger>
-                            <TooltipContent>{nextRunTitle(row)}</TooltipContent>
-                          </Tooltip>
+                            ) : null}
+                          </div>
                         ) : (
                           <Badge variant="secondary">Off</Badge>
                         )
