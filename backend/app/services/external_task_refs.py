@@ -157,6 +157,97 @@ def external_task_error(
     return None
 
 
+def trigger_task_access_error(
+    session: Session,
+    actor: "ActorType",
+    definition: object,
+    *,
+    dag_id: int | None = None,
+) -> str | None:
+    """Access-only check for ``trigger_task`` targets at execution admission.
+
+    Mirrors ``external_task_access_error``: a missing or invalid target id is
+    refused, and an existing target the editor cannot view or trigger is
+    refused without disclosing its name. A task may never trigger itself.
+    """
+    if not isinstance(definition, dict):
+        return None
+    nodes = definition.get("nodes")
+    if not isinstance(nodes, list):
+        return None
+    for node in nodes:
+        if not isinstance(node, dict) or node.get("operator") != "trigger_task":
+            continue
+        config = node.get("config")
+        if not isinstance(config, dict):
+            config = {}
+        node_id = node.get("id") if isinstance(node.get("id"), str) else "node"
+        raw = config.get("target_dag_id")
+        if raw is None or (isinstance(raw, str) and raw.strip() == ""):
+            continue
+        target_id = _task_id(raw)
+        if target_id is None:
+            return f"{node_id}: target_dag_id must be a task id"
+        if dag_id is not None and target_id == dag_id:
+            return f"{node_id}: a task cannot trigger itself"
+        target = session.get(Dag, target_id)
+        if target is None:
+            return f"{node_id}: target task {target_id} not found"
+        permissions = task_permissions(session, actor, target)
+        if "task.trigger" not in permissions and "task.view" not in permissions:
+            return (
+                f"{node_id}: task.trigger or task.view on target task "
+                f"{target_id} is required"
+            )
+    return None
+
+
+def trigger_task_error(
+    session: Session,
+    actor: "ActorType",
+    dag_id: int,
+    definition: object,
+    *,
+    require_complete: bool,
+) -> str | None:
+    """Full draft/publish/import validation for ``trigger_task`` nodes."""
+    from app.services.operators.trigger_task import (
+        TriggerTaskRejected,
+        parse_spec,
+    )
+
+    problem = trigger_task_access_error(session, actor, definition, dag_id=dag_id)
+    if problem is not None:
+        return problem
+    if not isinstance(definition, dict):
+        return None
+    nodes = definition.get("nodes")
+    if not isinstance(nodes, list):
+        return None
+    for node in nodes:
+        if not isinstance(node, dict) or node.get("operator") != "trigger_task":
+            continue
+        config = node.get("config")
+        if not isinstance(config, dict):
+            config = {}
+        node_id = node.get("id") if isinstance(node.get("id"), str) else "node"
+        raw = config.get("target_dag_id")
+        if raw is None or (isinstance(raw, str) and raw.strip() == ""):
+            if require_complete:
+                return f"{node_id}: target_dag_id is required"
+            continue
+        target_id = _task_id(raw)
+        if target_id is None:
+            return f"{node_id}: target_dag_id must be a task id"
+        if dag_id and target_id == dag_id:
+            return f"{node_id}: a task cannot trigger itself"
+        try:
+            parse_spec(config, allow_templates=True)
+        except TriggerTaskRejected as exc:
+            return f"{node_id}: {exc.reason}"
+    return None
+
+
 def run_target_access(
     session: Session,
     *,
@@ -171,6 +262,71 @@ def run_target_access(
     the live ACL; an identity that cannot be resolved is denied rather than
     allowed to leak the target's run id or status.
     """
+    return _run_actor_access(
+        session,
+        triggered_by=triggered_by,
+        scheduled=scheduled,
+        target_dag_id=target_dag_id,
+        permission="task.view",
+    )
+
+
+def root_run(session: Session, run: Run) -> Run | None:
+    """Follow ``parent_run_id`` to the original run, or ``None`` if broken.
+
+    A ``trigger_task`` child carries the synthetic
+    ``task:<dag>:run:<id>`` marker in ``triggered_by``, which is not a user
+    identity. Access checks, connection team scope, and variable scope resolve
+    the lineage to this root run and use its actor. A missing or cyclic chain
+    returns ``None`` so callers deny instead of falling back to an open rule.
+    """
+    current: Run | None = run
+    seen: set[int] = set()
+    while current is not None and current.parent_run_id is not None:
+        if current.id in seen:
+            return None
+        seen.add(current.id)
+        current = session.get(Run, current.parent_run_id)
+    return current
+
+
+def run_actor_identity(session: Session, run: Run) -> tuple[str | None, bool]:
+    """The root run's ``(triggered_by, scheduled)`` for execution checks."""
+    root = root_run(session, run)
+    if root is None:
+        return "task:unresolved", False
+    return root.triggered_by, bool(root.scheduled)
+
+
+def run_trigger_access(session: Session, parent_run: Run, target_dag_id: int) -> bool:
+    """Whether the root run's actor may still trigger ``target_dag_id``.
+
+    A triggered child run's ``triggered_by`` is the synthetic
+    ``task:<dag>:run:<id>`` marker, which is not a user identity. Authorization
+    therefore follows the ``parent_run_id`` chain back to the original root
+    run and checks that root's actor. Scheduled roots keep the authorization
+    recorded at publish time; manual roots need live ``task.trigger``.
+    """
+    root = root_run(session, parent_run)
+    if root is None:
+        return False
+    return _run_actor_access(
+        session,
+        triggered_by=root.triggered_by,
+        scheduled=bool(root.scheduled),
+        target_dag_id=target_dag_id,
+        permission="task.trigger",
+    )
+
+
+def _run_actor_access(
+    session: Session,
+    *,
+    triggered_by: str | None,
+    scheduled: bool,
+    target_dag_id: int,
+    permission: str,
+) -> bool:
     if scheduled or not triggered_by:
         return True
     username = triggered_by.strip()
@@ -226,7 +382,7 @@ def run_target_access(
     target = session.get(Dag, target_dag_id)
     if target is None:
         return False
-    return "task.view" in task_permissions(session, actor, target)
+    return permission in task_permissions(session, actor, target)
 
 
 def _task_id(raw: object) -> int | None:

@@ -16,6 +16,7 @@ import {
   SQL_CHECK_MODES,
   SQL_FETCH_MODES,
   SQL_SENSOR_CONDITIONS,
+  TRIGGER_ON_CONFLICTS,
   WAIT_MODES,
   defaultConfig,
   operatorLabel,
@@ -61,6 +62,7 @@ const ENUMS: Record<string, readonly unknown[]> = {
   sql_sensor_conditions: SQL_SENSOR_CONDITIONS,
   external_match_modes: EXTERNAL_MATCH_MODES,
   external_sensor_states: EXTERNAL_SENSOR_STATES,
+  trigger_on_conflicts: TRIGGER_ON_CONFLICTS,
 };
 
 describe("operator contract", () => {

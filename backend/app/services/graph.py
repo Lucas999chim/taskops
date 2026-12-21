@@ -39,7 +39,16 @@ INLINE_WAIT_OPERATORS = frozenset({WAIT_OPERATOR})
 # keeps its timeout and pass_output support, like Wait.
 EXTERNAL_TASK_SENSOR_OPERATOR = "external_task_sensor"
 INLINE_SENSOR_OPERATORS = frozenset({EXTERNAL_TASK_SENSOR_OPERATOR})
-INLINE_OPERATORS = CONTROL_OPERATORS | INLINE_WAIT_OPERATORS | INLINE_SENSOR_OPERATORS
+# trigger_task queues another task's run from the same control lane and can
+# park as rescheduled while waiting for the child; no child process or slot.
+TRIGGER_TASK_OPERATOR = "trigger_task"
+INLINE_TRIGGER_OPERATORS = frozenset({TRIGGER_TASK_OPERATOR})
+INLINE_OPERATORS = (
+    CONTROL_OPERATORS
+    | INLINE_WAIT_OPERATORS
+    | INLINE_SENSOR_OPERATORS
+    | INLINE_TRIGGER_OPERATORS
+)
 
 
 def display_name_error(definition: object) -> str | None:

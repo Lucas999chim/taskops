@@ -221,6 +221,74 @@ describe("custom and removed operators", () => {
     });
   });
 
+  it("validates and round-trips trigger_task", () => {
+    expect(defaultConfig("trigger_task")).toEqual({
+      target_dag_id: "",
+      wait_for_completion: true,
+      poke_interval_seconds: 15,
+      on_conflict: "fail",
+      propagate_failure: true,
+    });
+    for (const config of [
+      { target_dag_id: "" },
+      { target_dag_id: "abc" },
+      { target_dag_id: "1", inputs: "[1, 2]" },
+      { target_dag_id: "1", inputs: "not json" },
+      { target_dag_id: "1", inputs: 3 },
+      { target_dag_id: "1", wait_for_completion: "yes" },
+      { target_dag_id: "1", propagate_failure: 1 },
+      { target_dag_id: "1", on_conflict: "retry" },
+      { target_dag_id: "1", poke_interval_seconds: 4 },
+      { target_dag_id: "1", poke_interval_seconds: 3601 },
+    ]) {
+      const parsed = parseDefinition(definition("trigger_task", config));
+      expect(definitionError(parsed), JSON.stringify(config)).not.toBeNull();
+    }
+    const parsed = parseDefinition(
+      definition("trigger_task", {
+        target_dag_id: 42,
+        inputs: '{"region": "{{ input.region }}"}',
+        wait_for_completion: false,
+        poke_interval_seconds: 30,
+        on_conflict: "wait",
+        propagate_failure: false,
+      }),
+    );
+    expect(definitionError(parsed)).toBeNull();
+    const node = serializeDefinition(parsed).nodes.find((item) => item.id === "n2");
+    expect(node?.config).toMatchObject({
+      target_dag_id: "42",
+      inputs: '{"region": "{{ input.region }}"}',
+      wait_for_completion: false,
+      poke_interval_seconds: 30,
+      on_conflict: "wait",
+      propagate_failure: false,
+    });
+    // A template-produced whole JSON document is allowed by the static check.
+    const templated = parseDefinition(
+      definition("trigger_task", { target_dag_id: "7", inputs: "{{ var.payload }}" }),
+    );
+    expect(definitionError(templated)).toBeNull();
+    // Object inputs survive parsing and saving.
+    const objectInputs = parseDefinition(
+      definition("trigger_task", { target_dag_id: "7", inputs: { label: "{{ var.env }}", n: 2 } }),
+    );
+    expect(definitionError(objectInputs)).toBeNull();
+    expect(
+      serializeDefinition(objectInputs).nodes.find((item) => item.id === "n2")?.config,
+    ).toMatchObject({ inputs: { label: "{{ var.env }}", n: 2 } });
+    // Omitted optional fields normalize back to their defaults.
+    const defaults = parseDefinition(definition("trigger_task", { target_dag_id: "7" }));
+    expect(serializeDefinition(defaults).nodes.find((item) => item.id === "n2")?.config).toMatchObject({
+      target_dag_id: "7",
+      wait_for_completion: true,
+      poke_interval_seconds: 15,
+      on_conflict: "fail",
+      propagate_failure: true,
+    });
+    expect(operatorLabel("trigger_task")).toBe("Trigger Task");
+  });
+
   it("labels an unknown operator with its raw id and has no built-in defaults", () => {
     expect(operatorLabel("removed_plugin")).toBe("removed_plugin");
     expect(defaultConfig("removed_plugin")).toEqual({});

@@ -20,6 +20,7 @@ import {
   PythonSensorFields,
   SensorFields,
   SqlSensorFields,
+  TriggerTaskFields,
   WaitFields,
 } from "@/components/operators/SensorOperatorFields";
 import {
@@ -60,6 +61,7 @@ export function sourceField(operator: NodeOperator): SourceField | null {
     case "sftp":
     case "sftp_sensor":
     case "external_task_sensor":
+    case "trigger_task":
     case "send_email":
       return null;
     default: {
@@ -136,6 +138,8 @@ export function operatorFields(
       return <PythonSensorFields config={config} patch={patch} />;
     case "external_task_sensor":
       return <ExternalTaskSensorFields config={config} patch={patch} />;
+    case "trigger_task":
+      return <TriggerTaskFields config={config} patch={patch} />;
     case "send_email":
       return <EmailFields config={config} patch={patch} connections={connections} />;
     case "bash":

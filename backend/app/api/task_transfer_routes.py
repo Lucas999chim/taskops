@@ -27,6 +27,7 @@ from app.services.audit_log import (
     append_audit,
 )
 from app.services.access import visible_connection_team_ids
+from app.services.external_task_refs import trigger_task_error
 from app.services.failure_alerts import build_failure_alerts_payload
 from app.services.task_transfer import (
     TaskTransferError,
@@ -255,6 +256,11 @@ def clone_dag(
         )
     except TaskTransferError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
+    trigger_problem = trigger_task_error(
+        session, actor, 0, cloned_definition, require_complete=False
+    )
+    if trigger_problem:
+        raise HTTPException(status_code=422, detail=trigger_problem)
     cloned_alerts = clone_failure_alerts_for_actor(
         session, visible_connection_team_ids(session, actor), source_dag
     )

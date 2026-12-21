@@ -64,6 +64,11 @@ BUILTIN_META: dict[str, tuple[str, str, str]] = {
         "Wait for another task's run or node to reach a state.",
     ),
     "send_email": ("Send Email", "Messaging", "Send an email through SMTP."),
+    "trigger_task": (
+        "Trigger Task",
+        "Control",
+        "Trigger another task's active published version and optionally wait for it.",
+    ),
 }
 
 # ``branch`` selects downstream edges; ``sensor`` parks and wakes. Everything
@@ -104,6 +109,7 @@ CONTRACT_ENUMS: dict[str, tuple[object, ...]] = {
         "failed",
         "cancelled",
     ),
+    "trigger_on_conflicts": ("fail", "wait"),
 }
 
 
@@ -285,6 +291,13 @@ BUILTIN_PARAMS: dict[str, tuple[ParamSpec, ...]] = {
         _string("subject", "Subject"),
         _text("body_html", "Body HTML"),
         _string("attachments", "Attachments"),
+    ),
+    "trigger_task": (
+        _string("target_dag_id", "Target task"),
+        _boolean("wait_for_completion", "Wait for completion", True),
+        _number("poke_interval_seconds", "Poke interval seconds", 15),
+        _select("on_conflict", "On conflict", "trigger_on_conflicts", "fail"),
+        _boolean("propagate_failure", "Propagate failure", True),
     ),
 }
 

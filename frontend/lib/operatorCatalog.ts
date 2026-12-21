@@ -102,6 +102,7 @@ const BUILTIN_ICONS: Record<string, string> = {
   sftp_sensor: "Radar",
   sql_sensor: "ShieldCheck",
   external_task_sensor: "Workflow",
+  trigger_task: "Play",
   send_email: "Mail",
 };
 

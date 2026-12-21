@@ -16,6 +16,7 @@ import { useSession } from "@/components/SessionGate";
 import { StatusTag } from "@/components/StatusTag";
 import { apiFetch } from "@/lib/api";
 import {
+  triggerChildRunId,
   attemptForNode,
   connectionWaitTag,
   retryLabel,
@@ -104,7 +105,13 @@ type AttemptRow = {
   first_started_at?: string | null;
   reschedule_at?: string | null;
   reschedule_summary?: string | null;
-  sensor_state?: { kind?: unknown; summary?: unknown } | null;
+  sensor_state?: {
+    kind?: unknown;
+    summary?: unknown;
+    child_run_id?: unknown;
+    target_dag_id?: unknown;
+    child_status?: unknown;
+  } | null;
 };
 
 type RunBody = {
@@ -112,6 +119,8 @@ type RunBody = {
   dag_id: number;
   status: string;
   triggered_by: string | null;
+  parent_run_id?: number | null;
+  trigger_depth?: number;
   created_at: string | null;
   started_at: string | null;
   finished_at: string | null;
@@ -546,6 +555,9 @@ export function RunDetailView({
     : [];
   const openAttempt = logAttempts.find((row) => row.id === logAttemptId) ?? null;
   const waiting = attempts.filter((row) => row.node_id !== null && connectionWaitTag(row) !== null);
+  const triggerChildren = attempts
+    .map((row) => ({ row, childId: triggerChildRunId(row) }))
+    .filter((item): item is { row: AttemptRow; childId: number } => item.childId !== null);
   const logEmpty = !logLoading && !logError && logText === "";
   const retrySelection = retryPlan.filter((id) => retryChecked.includes(id));
   const runningNodes = run?.running_nodes ?? 0;
@@ -726,6 +738,11 @@ export function RunDetailView({
               {stopping ? (
                 <Tag color="orange">{`Stopping ${runningNodes} running nodes`}</Tag>
               ) : null}
+              {typeof run.parent_run_id === "number" ? (
+                <Link href={`/runs/${run.parent_run_id}`} data-testid="parent-run-link">
+                  <Tag color="blue">{`Parent Run #${run.parent_run_id}`}</Tag>
+                </Link>
+              ) : null}
               {run.scheduled ? <Tag>Scheduled</Tag> : null}
               {run.kind ? <KindBadge kind={run.kind} /> : null}
               {typeof run.version === "number" ? <Tag>{`v${run.version}`}</Tag> : null}
@@ -853,6 +870,35 @@ export function RunDetailView({
                           ? ` · scheduled wake ${formatInMacau(row.reschedule_at)}`
                           : ""
                       }`}
+                    </div>
+                  ))}
+                </div>
+              }
+            />
+          ) : null}
+          {triggerChildren.length > 0 ? (
+            <Alert
+              type="info"
+              showIcon
+              className="run-detail-waiting"
+              title={
+                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                  {triggerChildren.map(({ row, childId }) => (
+                    <div key={row.id} data-testid={`trigger-child-${row.node_id ?? row.id}`}>
+                      <Tag color="magenta">Trigger Task</Tag>
+                      {`${canvasLabel(run.definition, row.node_id ?? "")} · `}
+                      <Link
+                        href={`/runs/${childId}`}
+                        data-testid={`triggered-run-link-${row.id}`}
+                      >
+                        {`Triggered Run #${childId}`}
+                      </Link>
+                      {typeof row.sensor_state?.child_status === "string"
+                        ? ` · ${row.sensor_state.child_status}`
+                        : ""}
+                      {row.status === "rescheduled" && row.reschedule_summary
+                        ? ` · ${row.reschedule_summary}`
+                        : ""}
                     </div>
                   ))}
                 </div>

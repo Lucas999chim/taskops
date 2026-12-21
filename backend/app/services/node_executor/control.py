@@ -13,7 +13,12 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from app.database import get_session_factory, immediate_transaction
+from app.database import (
+    get_session_factory,
+    immediate_transaction,
+    lock_trigger_section,
+)
+from app.errors import ConcurrencyConflict
 from app.models.attempt import Attempt, AttemptStatus
 from app.models.attempt_xcom import AttemptXcom
 from app.models.dag import Dag
@@ -58,6 +63,13 @@ from app.services.operators.timedelta import (
     OPERATOR as WAIT_OPERATOR,
     WaitRejected,
     resolve_wait,
+)
+from app.services.operators.trigger_task import (
+    OPERATOR as TRIGGER_TASK_OPERATOR,
+    TriggerTaskRejected,
+    parse_spec as parse_trigger_spec,
+    trigger_child,
+    xcom_payload as trigger_xcom_payload,
 )
 from app.services.operators.types import OperatorOutcome
 from app.services.reschedule import (
@@ -192,6 +204,20 @@ def _evaluate_control(attempt_id: int) -> bool:
             selected_edge = None
         elif operator == EXTERNAL_TASK_SENSOR_OPERATOR:
             result = _evaluate_external_sensor(
+                session,
+                run,
+                definition,
+                node,
+                attempt,
+                log_path,
+            )
+            if result is None:
+                tx.commit()
+                return True
+            target, first_started_at, extra, terminal, failed = result
+            selected_edge = None
+        elif operator == TRIGGER_TASK_OPERATOR:
+            result = _evaluate_trigger_task(
                 session,
                 run,
                 definition,
@@ -449,6 +475,9 @@ def _evaluate_external_sensor(
                 ),
                 level="INFO",
             )
+        from app.services.external_task_refs import run_actor_identity
+
+        actor_triggered_by, actor_scheduled = run_actor_identity(session, run)
         decision = evaluate_external_sensor(
             session,
             spec,
@@ -457,8 +486,8 @@ def _evaluate_external_sensor(
             scheduled_for=run.scheduled_for,
             created_at=run.created_at,
             now=now,
-            triggered_by=run.triggered_by,
-            scheduled=bool(run.scheduled),
+            triggered_by=actor_triggered_by,
+            scheduled=actor_scheduled,
         )
         if hidden and decision.kind == "wait":
             detail = "waiting for external task"
@@ -519,6 +548,306 @@ def _evaluate_external_sensor(
             append_log(log_path, str(exc), level="ERROR")
             return AttemptStatus.FAILED, started, {"failure_cause": "sensor_state_limit"}, True, True
         return None
+
+
+def _evaluate_trigger_task(
+    session: Session,
+    run: Run,
+    definition: object,
+    node: dict,
+    attempt: Attempt,
+    log_path,
+) -> tuple[AttemptStatus, datetime, dict[str, object], bool, bool] | None:
+    """Resolve one trigger_task evaluation; ``None`` means it was parked.
+
+    The child run id is persisted in the parked attempt's ``sensor_state`` in
+    the same transaction that inserts the child run, so a later wake polls the
+    existing child and can never queue a duplicate.
+    """
+    now = datetime.now(timezone.utc)
+    raw = node.get("config") if isinstance(node.get("config"), dict) else {}
+    xcom, _typed = load_run_xcom(session, run.id)
+    try:
+        with open_scope(run.id, definition, dry_run=False) as scope:
+            sites = expand_sites(TRIGGER_TASK_OPERATOR)
+            parents = direct_parents(definition, attempt.node_id or "")
+            config = render_templates(
+                dict(raw),
+                sites=sites,
+                parents=parents,
+                xcom=xcom,
+                scope=scope,
+            )
+    except Exception as exc:
+        append_log(
+            log_path,
+            failed_message(TRIGGER_TASK_OPERATOR, str(exc)),
+            level="ERROR",
+        )
+        return AttemptStatus.FAILED, now, {}, True, True
+    started = aware(attempt.first_started_at)
+    first_log = started is None
+    if started is None:
+        started = now
+    with redacting(scope.secret_values()):
+        try:
+            spec = parse_trigger_spec(config)
+        except TriggerTaskRejected as exc:
+            append_log(
+                log_path,
+                failed_message(TRIGGER_TASK_OPERATOR, exc.reason),
+                level="ERROR",
+            )
+            return AttemptStatus.FAILED, started, {}, True, True
+        timeout_seconds = effective_timeout(config)
+        remaining = remaining_timeout(started, timeout_seconds, now=now)
+        if remaining is not None and remaining <= 0:
+            target_status = timeout_target(config, attempt.sensor_state)
+            if target_status is AttemptStatus.CANCELLED:
+                append_log(log_path, cancelled_message(TRIGGER_TASK_OPERATOR), level="WARN")
+            else:
+                append_log(
+                    log_path,
+                    failed_message(TRIGGER_TASK_OPERATOR, "timeout; deadline reached"),
+                    level="ERROR",
+                )
+            return (
+                target_status,
+                started,
+                {"failure_cause": "timeout"},
+                True,
+                target_status is AttemptStatus.FAILED,
+            )
+        if first_log:
+            append_log(log_path, started_message(TRIGGER_TASK_OPERATOR), level="INFO")
+            append_log(
+                log_path,
+                running_message(
+                    TRIGGER_TASK_OPERATOR,
+                    f"triggering task {spec.target_dag_id}",
+                ),
+                level="INFO",
+            )
+        state = attempt.sensor_state if isinstance(attempt.sensor_state, dict) else {}
+        child_id = _as_child_run_id(state.get("child_run_id"))
+        if child_id is None:
+            # Take the same transaction-scoped advisory lock as API triggers
+            # before checking the target's concurrency cap and inserting.
+            lock_trigger_section(session)
+            try:
+                child_id, problem = trigger_child(
+                    session,
+                    run,
+                    spec,
+                    audit_conflict=not bool(state.get("conflict_audited")),
+                )
+            except ConcurrencyConflict:
+                if spec.on_conflict == "wait":
+                    detail = (
+                        f"target task {spec.target_dag_id} is at its concurrency "
+                        "limit; waiting to trigger"
+                    )
+                    parked = _park_trigger_attempt(
+                        session,
+                        attempt,
+                        run,
+                        now=now,
+                        spec=spec,
+                        detail=detail,
+                        log_path=log_path,
+                        started=started,
+                        operator_state={"conflict_audited": True},
+                    )
+                    if parked:
+                        return None
+                    append_log(
+                        log_path,
+                        failed_message(TRIGGER_TASK_OPERATOR, "attempt changed while parking"),
+                        level="ERROR",
+                    )
+                    return AttemptStatus.FAILED, started, {}, True, True
+                detail = f"target task {spec.target_dag_id} concurrency limit reached"
+                append_log(log_path, failed_message(TRIGGER_TASK_OPERATOR, detail), level="ERROR")
+                return (
+                    AttemptStatus.FAILED,
+                    started,
+                    {"failure_cause": "concurrency_conflict"},
+                    True,
+                    True,
+                )
+            if problem is not None or child_id is None:
+                reason = problem or "target task cannot be triggered"
+                append_log(
+                    log_path,
+                    failed_message(TRIGGER_TASK_OPERATOR, reason),
+                    level="ERROR",
+                )
+                return AttemptStatus.FAILED, started, {}, True, True
+            append_log(
+                log_path,
+                f"{TRIGGER_TASK_OPERATOR}: triggered task {spec.target_dag_id} run {child_id}",
+                level="INFO",
+            )
+        child = session.get(Run, child_id)
+        if child is None:
+            detail = f"child run {child_id} not found"
+            append_log(log_path, failed_message(TRIGGER_TASK_OPERATOR, detail), level="ERROR")
+            return (
+                AttemptStatus.FAILED,
+                started,
+                {
+                    "sensor_state": {
+                        "child_run_id": child_id,
+                        "target_dag_id": spec.target_dag_id,
+                        "child_status": "missing",
+                    }
+                },
+                True,
+                True,
+            )
+        child_status = status_value(child.status)
+        payload = trigger_xcom_payload(child_id, spec.target_dag_id, child_status)
+        state_out: dict[str, object] = {
+            "child_run_id": child_id,
+            "target_dag_id": spec.target_dag_id,
+            "child_status": child_status,
+        }
+        if not spec.wait_for_completion:
+            return _trigger_task_success(
+                session,
+                run,
+                node,
+                attempt,
+                log_path,
+                payload,
+                state_out,
+                started,
+            )
+        if child_status not in {"success", "failed", "cancelled"}:
+            detail = (
+                f"waiting for task {spec.target_dag_id} run {child_id} "
+                f"to finish (status: {child_status})"
+            )
+            parked = _park_trigger_attempt(
+                session,
+                attempt,
+                run,
+                now=now,
+                spec=spec,
+                detail=detail,
+                log_path=log_path,
+                started=started,
+                operator_state={
+                    "child_run_id": child_id,
+                    "target_dag_id": spec.target_dag_id,
+                },
+            )
+            if parked:
+                return None
+            append_log(
+                log_path,
+                failed_message(TRIGGER_TASK_OPERATOR, "attempt changed while parking"),
+                level="ERROR",
+            )
+            return AttemptStatus.FAILED, started, {}, True, True
+        if child_status == "success" or not spec.propagate_failure:
+            return _trigger_task_success(
+                session,
+                run,
+                node,
+                attempt,
+                log_path,
+                payload,
+                state_out,
+                started,
+            )
+        detail = f"target task {spec.target_dag_id} run {child_id} ended {child_status}"
+        append_log(log_path, failed_message(TRIGGER_TASK_OPERATOR, detail), level="ERROR")
+        return AttemptStatus.FAILED, started, {"sensor_state": state_out}, True, True
+
+
+def _park_trigger_attempt(
+    session: Session,
+    attempt: Attempt,
+    run: Run,
+    *,
+    now: datetime,
+    spec,
+    detail: str,
+    log_path,
+    started: datetime,
+    operator_state: dict[str, object],
+) -> bool:
+    try:
+        return park_control_attempt(
+            session,
+            attempt,
+            run,
+            wake_at=now + timedelta(seconds=spec.poke_interval_seconds),
+            operator_state=operator_state,
+            summary=detail,
+            log_path=log_path,
+            first_started_at=started,
+            soft_fail=False,
+            hide_wake=False,
+        )
+    except SensorStateTooLarge as exc:
+        append_log(log_path, str(exc), level="ERROR")
+        return False
+
+
+def _trigger_task_success(
+    session: Session,
+    run: Run,
+    node: dict,
+    attempt: Attempt,
+    log_path,
+    payload: dict[str, str],
+    state_out: dict[str, object],
+    started: datetime,
+) -> tuple[AttemptStatus, datetime, dict[str, object], bool, bool]:
+    try:
+        append_log(log_path, xcom_line(payload), level="INFO")
+    except XcomError as exc:
+        append_log(
+            log_path,
+            f"{TRIGGER_TASK_OPERATOR} xcom skipped: {exc.reason}",
+            level="WARN",
+        )
+    dag = session.get(Dag, run.dag_id)
+    requested = bool(dag and dag.pass_output_to_downstream) or bool(
+        node.get("pass_output_to_downstream", False)
+    )
+    if requested:
+        _store_control_xcom(
+            session,
+            run_id=run.id,
+            node_id=attempt.node_id or "",
+            attempt_id=attempt.id,
+            payload=payload,
+        )
+    append_log(
+        log_path,
+        exited_message(
+            TRIGGER_TASK_OPERATOR,
+            0,
+            f"triggered task {payload['target_dag_id']} run "
+            f"{payload['child_run_id']} ({payload['child_status']})",
+        ),
+        level="INFO",
+    )
+    return AttemptStatus.SUCCESS, started, {"sensor_state": state_out}, True, False
+
+
+def _as_child_run_id(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and value > 0:
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        parsed = int(value.strip())
+        return parsed if parsed > 0 else None
+    return None
 
 
 def _store_control_xcom(

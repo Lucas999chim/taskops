@@ -41,6 +41,7 @@ def check_node(
     scope: TemplateScope,
     outgoing: list[object] | None = None,
     allowed_connection_team_ids: frozenset[int] | None = None,
+    run_id: int | None = None,
 ) -> OperatorOutcome:
     """Check one node. Success means it could run; nothing was executed."""
     operator = node.get("operator")
@@ -70,6 +71,13 @@ def check_node(
     )
     if reason:
         return _fail(log_path, reason)
+    if operator == "trigger_task":
+        from app.services.operators.trigger_task import dry_run_preview
+
+        problem = dry_run_preview(config, run_id=run_id, log_path=log_path)
+        if problem:
+            return _fail(log_path, problem)
+        return OperatorOutcome("success", "")
     append_log(log_path, f"dry-run: {operator} checked; not executed", level="INFO")
     return OperatorOutcome("success", "")
 

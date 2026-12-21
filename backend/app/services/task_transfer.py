@@ -38,7 +38,7 @@ from app.services.credentials import (
     find_http_connection,
     find_smtp_connection,
 )
-from app.services.external_task_refs import external_task_error
+from app.services.external_task_refs import external_task_error, trigger_task_error
 from app.services.failure_alerts import (
     FailureAlertError,
     default_alert_config,
@@ -1003,6 +1003,15 @@ def prepare_import(
     )
     if sensor_problem:
         raise TaskTransferError(422, sensor_problem)
+    trigger_problem = trigger_task_error(
+        session,
+        actor,
+        0,
+        rebound.definition,
+        require_complete=False,
+    )
+    if trigger_problem:
+        raise TaskTransferError(422, trigger_problem)
     raw_alerts = document.get("failure_alerts")
     if raw_alerts is None:
         raw_alerts = task.get("failure_alerts")

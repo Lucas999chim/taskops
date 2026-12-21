@@ -231,6 +231,13 @@ export function nodeSummary(
       const nodeId = text(config.external_node_id);
       return nodeId ? `Task ${target}.${nodeId}` : `Task ${target}`;
     }
+    case "trigger_task": {
+      const target = text(config.target_dag_id);
+      if (!target) return "";
+      return config.wait_for_completion === false
+        ? `Task ${target} · fire and forget`
+        : `Task ${target} · wait`;
+    }
     default:
       // Unknown/custom operators: missing plugins are labeled by OperatorNode
       // before asking for a summary; configured plugins may show their first

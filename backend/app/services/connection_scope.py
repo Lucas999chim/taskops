@@ -348,6 +348,7 @@ def run_connection_team_ids(
     *,
     triggered_by: str | None,
     scheduled: bool,
+    run: object | None = None,
 ) -> frozenset[int] | None:
     """Team scope for a run's triggering identity, resolved live.
 
@@ -355,7 +356,18 @@ def run_connection_team_ids(
     recorded when the version was published), the local admin, and global
     admins. Any other identity, including service accounts and unresolved
     usernames, gets Global connections plus the teams it belongs to now.
+    When ``run`` is supplied, a ``trigger_task`` child resolves the lineage to
+    its root run so its synthetic ``task:<dag>:run:<id>`` marker never
+    downgrades the root actor's team scope.
     """
+    if run is not None:
+        from app.services.external_task_refs import root_run
+
+        root = root_run(session, run)
+        if root is None:
+            return frozenset()
+        triggered_by = root.triggered_by
+        scheduled = bool(root.scheduled)
     if scheduled or not triggered_by or not triggered_by.strip():
         return None
     username = triggered_by.strip()

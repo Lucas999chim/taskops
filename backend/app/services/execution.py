@@ -151,12 +151,14 @@ def _execute(run_id: int, *, worker_process: bool = False) -> str:
         preview = bool(run.debug or run.try_node_id)
         scheduled_for = run.scheduled_for
         run_created_at = run.created_at
-        run_triggered_by = run.triggered_by
-        run_scheduled_flag = bool(run.scheduled)
+        from app.services.external_task_refs import run_actor_identity
+
+        run_triggered_by, run_scheduled_flag = run_actor_identity(session, run)
         connection_team_ids = run_connection_team_ids(
             session,
-            triggered_by=run.triggered_by,
+            triggered_by=run_triggered_by,
             scheduled=run_scheduled_flag,
+            run=run,
         )
         owner = run.worker_id
         writable = [
@@ -646,6 +648,7 @@ def _run_node(
             outgoing=outgoing,
             scope=scope,
             allowed_connection_team_ids=connection_team_ids,
+            run_id=run_id,
         )
     operator = node.get("operator")
     if operator == START_OPERATOR:

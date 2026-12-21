@@ -241,7 +241,7 @@ def test_old_postgres_schema_migrates_twice(legacy_postgres, monkeypatch):
                 assert (foreign_key.get("options") or {}).get("ondelete", "").upper() == "RESTRICT"
             assert connection.execute(
                 text("SELECT version_num FROM alembic_version")
-            ).scalar_one() == "0006_dag_sla_alerts"
+            ).scalar_one() == "0007_trigger_task_parent"
     finally:
         engine.dispose()
 

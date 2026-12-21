@@ -55,6 +55,8 @@ from app.services.operators.ssh import check as check_ssh
 from app.services.operators.ssh import execute as execute_ssh
 from app.services.operators.timedelta import check as check_timedelta
 from app.services.operators.timedelta import execute as execute_timedelta
+from app.services.operators.trigger_task import check as check_trigger_task
+from app.services.operators.trigger_task import execute as execute_trigger_task
 from app.services.operators.types import OperatorOutcome
 
 _COMMAND = (ExpandSite(("command",), "command"),)
@@ -86,6 +88,10 @@ _SENSOR = (
     ExpandSite(("match_pattern",), "plain"),
 )
 _EXTERNAL_SENSOR = (ExpandSite(("external_run_id",), "plain"),)
+_TRIGGER_TASK = (
+    ExpandSite(("inputs",), "plain"),
+    ExpandSite(("inputs", "**"), "plain"),
+)
 _WAIT = (
     ExpandSite(("target_time",), "plain"),
     ExpandSite(("timezone",), "plain"),
@@ -225,6 +231,13 @@ BINDINGS: dict[str, Operator] = {
         seat=SmtpSeat(),
         check=check_send_email,
         run=execute_send_email,
+    ),
+    "trigger_task": Operator(
+        id="trigger_task",
+        expand=_TRIGGER_TASK,
+        seat=None,
+        check=check_trigger_task,
+        run=execute_trigger_task,
     ),
 }
 

@@ -2,7 +2,9 @@ import {
   MAX_RETRY_DELAY_SECONDS,
   MAX_SENSOR_POKE_SECONDS,
   MAX_TIMEOUT_SECONDS,
+  MAX_TRIGGER_POKE_SECONDS,
   MAX_WAIT_SECONDS,
+  MIN_TRIGGER_POKE_SECONDS,
   isBranchOp,
   isOperator,
   parseAddressList,
@@ -674,6 +676,105 @@ function configRules(node: DagNode): ValidationRule[] {
           "soft_fail",
           "Soft fail must be true or false.",
           "external_task_sensor soft_fail must be true or false",
+        ),
+      );
+    }
+  }
+  if (node.operator === "trigger_task") {
+    const target = config.target_dag_id?.trim() ?? "";
+    if (!target) {
+      rules.push(
+        rule(
+          node,
+          "target_dag_id",
+          "Target task is required.",
+          "trigger_task requires target_dag_id",
+        ),
+      );
+    } else if (!/^[1-9][0-9]*$/.test(target)) {
+      rules.push(
+        rule(
+          node,
+          "target_dag_id",
+          "Task id must be a positive whole number.",
+          "trigger_task target_dag_id must be a task id",
+        ),
+      );
+    }
+    const rawInputs = config.inputs;
+    if (rawInputs !== undefined) {
+      let invalid = false;
+      if (typeof rawInputs === "string") {
+        const trimmed = rawInputs.trim();
+        if (trimmed !== "" && !trimmed.includes("{{")) {
+          try {
+            const parsed: unknown = JSON.parse(trimmed);
+            invalid =
+              parsed === null || typeof parsed !== "object" || Array.isArray(parsed);
+          } catch {
+            invalid = true;
+          }
+        }
+      } else {
+        invalid = rawInputs === null || typeof rawInputs !== "object" || Array.isArray(rawInputs);
+      }
+      if (invalid) {
+        rules.push(
+          rule(
+            node,
+            "inputs",
+            "Inputs must be a JSON object.",
+            "trigger_task inputs must be a JSON object",
+          ),
+        );
+      }
+    }
+    if (config.wait_for_completion !== undefined && typeof config.wait_for_completion !== "boolean") {
+      rules.push(
+        rule(
+          node,
+          "wait_for_completion",
+          "Wait for completion must be true or false.",
+          "trigger_task wait_for_completion must be true or false",
+        ),
+      );
+    }
+    if (config.propagate_failure !== undefined && typeof config.propagate_failure !== "boolean") {
+      rules.push(
+        rule(
+          node,
+          "propagate_failure",
+          "Propagate failure must be true or false.",
+          "trigger_task propagate_failure must be true or false",
+        ),
+      );
+    }
+    if (
+      config.on_conflict !== undefined &&
+      config.on_conflict !== "fail" &&
+      config.on_conflict !== "wait"
+    ) {
+      rules.push(
+        rule(
+          node,
+          "on_conflict",
+          "Conflict handling must be fail or wait.",
+          "trigger_task on_conflict must be fail or wait",
+        ),
+      );
+    }
+    if (
+      config.poke_interval_seconds !== undefined &&
+      (!isFiniteNumber(config.poke_interval_seconds) ||
+        config.poke_interval_seconds < MIN_TRIGGER_POKE_SECONDS ||
+        config.poke_interval_seconds > MAX_TRIGGER_POKE_SECONDS)
+    ) {
+      rules.push(
+        rule(
+          node,
+          "poke_interval_seconds",
+          `Check interval must be between ${MIN_TRIGGER_POKE_SECONDS} and ${MAX_TRIGGER_POKE_SECONDS} seconds.`,
+          `trigger_task poke_interval_seconds must be between ${MIN_TRIGGER_POKE_SECONDS} and ${MAX_TRIGGER_POKE_SECONDS}`,
         ),
       );
     }
