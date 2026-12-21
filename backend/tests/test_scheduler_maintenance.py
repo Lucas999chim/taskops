@@ -280,6 +280,126 @@ def test_resume_skip_missed_advances_enabled_cursors_and_skips_backfill(client, 
     assert _fire_rows(daily) == []
 
 
+def test_resume_skip_missed_clears_stale_pending_fires_and_queues_nothing(
+    client, monkeypatch
+):
+    from app.models.schedule_fire import ScheduleFire
+
+    clock = _clock(monkeypatch, datetime(2026, 10, 15, 8, 0, 0))
+    hourly = _publish(client, "hourly-stale-fire", concurrency=1)
+    disabled = _publish(client, "disabled-stale-fire")
+    assert _save(
+        client,
+        hourly,
+        {"enabled": True, "cron": "0 * * * *", "timezone": "UTC", "catch_up": True},
+    ).status_code == 200
+    assert _save(
+        client,
+        disabled,
+        {"enabled": False, "daily_time": "09:00", "timezone": "UTC", "catch_up": True},
+    ).status_code == 200
+
+    # A queued run fills the single slot, so the 09:00 tick records a blocked
+    # pending fire (run_id IS NULL) instead of creating a run.
+    clock["now"] = datetime(2026, 10, 15, 8, 10, 0)
+    queued = client.post(f"/dags/{hourly}/trigger", json={})
+    assert queued.status_code == 201, queued.text
+    manual_id = int(queued.json()["id"])
+    clock["now"] = datetime(2026, 10, 15, 9, 0, 5)
+    blocked_tick = client.post("/scheduler/tick")
+    assert blocked_tick.status_code == 200, blocked_tick.text
+    assert blocked_tick.json()["created_run_ids"] == []
+    assert [row["run_id"] for row in _fire_rows(hourly)] == [None]
+    assert [row["scheduled_for"] for row in _fire_rows(hourly)] == [
+        datetime(2026, 10, 15, 9, 0, 0)
+    ]
+
+    # Boundary rows: a claimed fire keeps its run link; stale and future
+    # pending rows on a disabled schedule are outside the cleanup scope.
+    session = get_session_factory()()
+    try:
+        session.add_all(
+            [
+                ScheduleFire(
+                    dag_id=hourly,
+                    fire_key="resume-claimed-fire",
+                    kind="cron",
+                    scheduled_for=datetime(2026, 10, 15, 9, 15, 0),
+                    run_id=manual_id,
+                    created_at=datetime(2026, 10, 15, 9, 15, 0),
+                ),
+                ScheduleFire(
+                    dag_id=disabled,
+                    fire_key="resume-disabled-stale",
+                    kind="daily",
+                    scheduled_for=datetime(2026, 10, 15, 9, 30, 0),
+                    run_id=None,
+                    created_at=datetime(2026, 10, 15, 9, 30, 0),
+                ),
+                ScheduleFire(
+                    dag_id=disabled,
+                    fire_key="resume-disabled-future",
+                    kind="daily",
+                    scheduled_for=datetime(2026, 10, 15, 13, 0, 0),
+                    run_id=None,
+                    created_at=datetime(2026, 10, 15, 9, 30, 0),
+                ),
+            ]
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    clock["now"] = datetime(2026, 10, 15, 9, 20, 0)
+    paused = client.put(
+        "/admin/settings/scheduler", json={"paused": True, "reason": "Failover"}
+    )
+    assert paused.status_code == 200, paused.text
+
+    clock["now"] = datetime(2026, 10, 15, 12, 30, 0)
+    resumed = client.put(
+        "/admin/settings/scheduler",
+        json={"paused": False, "skip_missed_on_resume": True},
+    )
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["paused"] is False
+    assert _cursor_at(hourly) == datetime(2026, 10, 15, 12, 30, 0)
+    assert _cursor_at(disabled) == datetime(2026, 10, 15, 8, 0, 0)
+    resumed_row = next(row for row in _audits(client) if row["action"] == "scheduler_resumed")
+    assert resumed_row["detail"] == {
+        "skip_missed_on_resume": True,
+        "updated_dag_count": 1,
+    }
+
+    hourly_keys = [row["fire_key"] for row in _fire_rows(hourly)]
+    assert hourly_keys == ["resume-claimed-fire"]
+    disabled_keys = {row["fire_key"] for row in _fire_rows(disabled)}
+    assert disabled_keys == {"resume-disabled-stale", "resume-disabled-future"}
+
+    # No pre-pause blocked window fires after resume, and the next real window
+    # still queues normally once the slot is free.
+    clock["now"] = datetime(2026, 10, 15, 12, 30, 10)
+    quiet = client.post("/scheduler/tick")
+    assert quiet.status_code == 200, quiet.text
+    assert quiet.json()["created_run_ids"] == []
+    assert client.get(f"/dags/{hourly}/runs").json()["total"] == 1
+
+    cancelled = client.post(f"/runs/{manual_id}/cancel")
+    assert cancelled.status_code == 200, cancelled.text
+    clock["now"] = datetime(2026, 10, 15, 13, 0, 5)
+    fired = client.post("/scheduler/tick")
+    assert fired.status_code == 200, fired.text
+    assert len(fired.json()["created_run_ids"]) == 1
+    next_run_id = fired.json()["created_run_ids"][0]
+    rows = _fire_rows(hourly)
+    assert [row["scheduled_for"] for row in rows] == [
+        datetime(2026, 10, 15, 9, 15, 0),
+        datetime(2026, 10, 15, 13, 0, 0),
+    ]
+    assert rows[0]["run_id"] == manual_id
+    assert rows[1]["run_id"] == next_run_id
+
+
 def test_resume_without_skip_lets_catch_up_tasks_catch_up(client, monkeypatch):
     clock = _clock(monkeypatch, datetime(2026, 10, 15, 8, 0, 0))
     hourly = _publish(client, "hourly-catch-up", concurrency=64)

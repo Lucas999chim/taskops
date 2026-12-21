@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy import func, select, update
 
 from app.config import get_settings
-from app.database import get_session_factory, init_db
+from app.database import get_engine, get_session_factory, init_db
 from app.models.attempt import Attempt
 from app.models.attempt_xcom import AttemptXcom
 from app.models.connection_slot import SLOT_HELD, ConnectionSlot
@@ -253,6 +253,157 @@ def test_tick_does_not_abandon_a_run_activated_on_the_final_fill(
     body = client.get(f"/runs/{run_id}").json()
     assert body["status"] == "success", body
     assert _attempt_status(client, run_id, "only") == "success"
+
+
+def test_node_tick_retries_after_two_consecutive_skip_locked_misses(
+    client, node_env, monkeypatch
+):
+    """Two empty fill rounds from transient SKIP LOCKED misses never abandon ready work."""
+    node_env(
+        NODE_MAX_PARALLEL_PER_RUN="2",
+        WORKER_NODE_SLOTS="2",
+        NODE_MAX_PARALLEL_GLOBAL="4",
+    )
+    dag_id = _version(
+        client, "phase4-skip-locked-retry", _fan_out("skip-locked", {"only": "true"})
+    )
+    run_id = _trigger(client, dag_id)
+    init_db()
+    assert activate_queued_node_run("worker-skip") == run_id
+    evaluate_ready_control_nodes()
+
+    original = node_executor.claim_next_ready_executable_node
+    calls = 0
+
+    def transient_skip_locked(worker_id=None):
+        nonlocal calls
+        calls += 1
+        if calls <= 2:
+            return None
+        return original(worker_id)
+
+    monkeypatch.setattr(
+        node_executor, "claim_next_ready_executable_node", transient_skip_locked
+    )
+    node_tick("worker-skip")
+    assert calls >= 3
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success", body
+    assert _attempt_status(client, run_id, "only") == "success"
+    assert reconcile_runtime_counter() == 0
+
+
+def test_node_tick_waits_out_row_lock_contention(client, node_env):
+    """A held run row makes claims return None; the drain must wait, not exit."""
+    node_env(
+        NODE_MAX_PARALLEL_PER_RUN="2",
+        WORKER_NODE_SLOTS="2",
+        NODE_MAX_PARALLEL_GLOBAL="4",
+    )
+    dag_id = _version(
+        client, "phase4-row-lock-contention", _fan_out("row-lock", {"only": "true"})
+    )
+    run_id = _trigger(client, dag_id)
+    init_db()
+    assert activate_queued_node_run("worker-lock") == run_id
+    evaluate_ready_control_nodes()
+
+    locked = threading.Event()
+    release = threading.Event()
+    holder_errors: list[BaseException] = []
+
+    def hold_run_row() -> None:
+        try:
+            with get_engine().connect() as connection:
+                transaction = connection.begin()
+                connection.execute(
+                    select(Run.id).where(Run.id == run_id).with_for_update()
+                ).scalar_one()
+                locked.set()
+                release.wait(timeout=10)
+                transaction.commit()
+        except BaseException as exc:  # noqa: BLE001 - surfaced by the test
+            holder_errors.append(exc)
+            locked.set()
+
+    holder = threading.Thread(target=hold_run_row, daemon=True)
+    holder.start()
+    assert locked.wait(timeout=5), "lock holder did not start"
+    timer = threading.Timer(0.4, release.set)
+    timer.start()
+    started = time.monotonic()
+    try:
+        node_tick("worker-lock")
+    finally:
+        timer.cancel()
+        release.set()
+        holder.join(timeout=5)
+    elapsed = time.monotonic() - started
+    assert not holder.is_alive()
+    assert not holder_errors, holder_errors[0]
+    assert elapsed >= 0.3, "node_tick returned while the run row was still locked"
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "success", body
+    assert _attempt_status(client, run_id, "only") == "success"
+    assert reconcile_runtime_counter() == 0
+
+
+def test_multi_worker_node_tick_stress_drains_parallel_runs(client, node_env):
+    """Four concurrent workers drain queued runs without stranding attempts."""
+    node_env(
+        NODE_MAX_PARALLEL_PER_RUN="2",
+        WORKER_NODE_SLOTS="3",
+        NODE_MAX_PARALLEL_GLOBAL="4",
+    )
+    run_ids: list[int] = []
+    for dag_index in range(2):
+        dag_id = _version(
+            client,
+            f"phase4-stress-{dag_index}",
+            _fan_out(
+                f"stress{dag_index}",
+                {f"n{index}": "sleep 0.2" for index in range(4)},
+            ),
+            concurrency=10,
+        )
+        run_ids.extend(_trigger(client, dag_id) for _ in range(4))
+    init_db()
+
+    workers = 4
+    barrier = threading.Barrier(workers)
+
+    def stress_worker(worker_id: str) -> None:
+        barrier.wait(timeout=10)
+        node_tick(worker_id)
+
+    started = [
+        _run_in_thread(stress_worker, f"worker-stress-{index}")
+        for index in range(workers)
+    ]
+    raw_threads = [thread for thread, _errors in started]
+    seen = _observe_running(run_ids, raw_threads, timeout=90.0)
+    for thread, errors in started:
+        thread.join(timeout=60)
+        assert not thread.is_alive(), "stress worker did not converge"
+        assert not errors, errors[0]
+    assert seen and max(seen) <= 4, f"global cap exceeded: {max(seen)}"
+    assert max(seen) >= 2, "parallel workers never overlapped"
+    for run_id in run_ids:
+        body = client.get(f"/runs/{run_id}").json()
+        assert body["status"] == "success", body
+        assert all(row["status"] == "success" for row in body["attempts"]), body
+    assert _running_executable_count() == 0
+    with get_session_factory()() as session:
+        leftover = session.scalar(
+            select(func.count())
+            .select_from(Attempt)
+            .where(
+                Attempt.run_id.in_(run_ids),
+                Attempt.status.in_((RunStatus.QUEUED, RunStatus.RUNNING)),
+            )
+        )
+    assert int(leftover or 0) == 0
+    assert reconcile_runtime_counter() == 0
 
 
 def test_a_node_failure_leaves_an_independent_branch_running(client, node_env, tmp_path):

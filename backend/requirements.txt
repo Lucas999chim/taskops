@@ -4,3 +4,4 @@
 # runtime image installs requirements-runtime.txt only.
 pytest>=8
 pytest-timeout>=2.3,<3
+PyYAML>=6

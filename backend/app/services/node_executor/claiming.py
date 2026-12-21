@@ -253,6 +253,29 @@ def _running_executable_count(session: Session, run_id: int) -> int:
     )
 
 
+def runnable_node_work_pending() -> bool:
+    """Whether a queued node run or ready executable attempt still waits.
+
+    The blocking ``node_tick`` drain uses this before declaring the lane empty,
+    so transient ``SKIP LOCKED`` misses on two consecutive fills cannot abandon
+    runnable attempts. Unlike :func:`node_mode_work_pending`, it ignores runs
+    whose nodes are merely parked on a reschedule timer, so a long Wait does
+    not keep the blocking drain spinning.
+    """
+    with get_session_factory()() as session:
+        queued_run = session.scalar(
+            select(Run.id)
+            .where(
+                Run.node_mode.is_(True),
+                Run.status == RunStatus.QUEUED,
+            )
+            .limit(1)
+        )
+    if queued_run is not None:
+        return True
+    return facade("_next_ready_executable")() is not None
+
+
 def node_mode_work_pending() -> bool:
     """Whether the database still holds node-mode work to drain.
 

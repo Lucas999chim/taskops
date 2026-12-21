@@ -608,6 +608,131 @@ def test_run_history_retention_deletes_expired_finished_runs_and_children(
     assert len(_all_audits()) == len(audits_after)
 
 
+def test_run_history_retention_purges_orphan_unpublished_debug_versions(
+    client, monkeypatch
+):
+    from sqlalchemy import update
+
+    from app.models.dag import Dag
+    from app.models.dag_version import DagVersion
+    from app.models.run import Run, RunStatus
+
+    _env(monkeypatch, xcom="0", logs="0", runs="30")
+    created = client.post("/dags", json={"name": "ret-debug-snapshots", "concurrency": 1})
+    assert created.status_code == 201, created.text
+    dag_id = int(created.json()["id"])
+    published = client.post(f"/dags/{dag_id}/versions", json={"definition": _OK})
+    assert published.status_code == 201, published.text
+    published_version_id = int(published.json()["id"])
+
+    old = utcnow() - timedelta(days=40)
+    recent = utcnow() - timedelta(days=1)
+    session = get_session_factory()()
+    try:
+        orphan = DagVersion(
+            dag_id=dag_id, version=2, definition=_OK, published=False
+        )
+        shared = DagVersion(
+            dag_id=dag_id, version=3, definition=_OK, published=False
+        )
+        active = DagVersion(
+            dag_id=dag_id, version=4, definition=_OK, published=False
+        )
+        session.add_all([orphan, shared, active])
+        session.flush()
+        orphan_id, shared_id, active_id = orphan.id, shared.id, active.id
+        session.add_all(
+            [
+                # Expired try/debug runs whose snapshots become orphaned.
+                Run(
+                    dag_id=dag_id,
+                    dag_version_id=orphan_id,
+                    status=RunStatus.SUCCESS,
+                    debug=True,
+                    dry_run=False,
+                    try_node_id="n",
+                    started_at=old,
+                    finished_at=old,
+                ),
+                # One expired run plus one live run share a snapshot: keep it.
+                Run(
+                    dag_id=dag_id,
+                    dag_version_id=shared_id,
+                    status=RunStatus.SUCCESS,
+                    debug=True,
+                    dry_run=False,
+                    started_at=old,
+                    finished_at=old,
+                ),
+                Run(
+                    dag_id=dag_id,
+                    dag_version_id=shared_id,
+                    status=RunStatus.SUCCESS,
+                    debug=True,
+                    dry_run=False,
+                    started_at=recent,
+                    finished_at=recent,
+                ),
+                # An unpublished snapshot pinned as the active version stays.
+                Run(
+                    dag_id=dag_id,
+                    dag_version_id=active_id,
+                    status=RunStatus.SUCCESS,
+                    debug=True,
+                    dry_run=False,
+                    started_at=old,
+                    finished_at=old,
+                ),
+                # A published formal snapshot is never removed by retention.
+                Run(
+                    dag_id=dag_id,
+                    dag_version_id=published_version_id,
+                    status=RunStatus.SUCCESS,
+                    debug=False,
+                    dry_run=False,
+                    started_at=old,
+                    finished_at=old,
+                ),
+            ]
+        )
+        session.execute(
+            update(Dag).where(Dag.id == dag_id).values(active_version_id=active_id)
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    swept = sweep_retention()
+
+    assert swept["deleted_runs"] == 4
+    assert swept["deleted_dag_versions"] == 1
+    session = get_session_factory()()
+    try:
+        remaining_versions = set(
+            session.scalars(
+                select(DagVersion.id).where(DagVersion.dag_id == dag_id)
+            ).all()
+        )
+        remaining_runs = set(
+            session.scalars(select(Run.id).where(Run.dag_id == dag_id)).all()
+        )
+    finally:
+        session.close()
+    assert orphan_id not in remaining_versions
+    assert remaining_versions == {published_version_id, shared_id, active_id}
+    assert len(remaining_runs) == 1
+    assert swept["deleted_runs"] + len(remaining_runs) == 5
+    sweep = _sweep_audits()
+    assert len(sweep) == 1
+    assert sweep[0].detail["dag_versions_deleted"] == 1
+
+    # Idempotent: nothing left to delete and no second audit row.
+    second = sweep_retention()
+    assert second["deleted_runs"] == 0
+    assert second["deleted_dag_versions"] == 0
+    assert len(_sweep_audits()) == 1
+
+
 def test_run_history_retention_cutoff_is_strictly_older(client, monkeypatch):
     _env(monkeypatch, xcom="0", logs="0", runs="30")
     moment = utcnow().replace(microsecond=0)

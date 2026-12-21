@@ -29,6 +29,7 @@ from app.models.host import Host
 from app.models.http_connection import HttpConnection
 from app.models.smtp_connection import SmtpConnection
 from app.services.access import visible_connection_team_ids
+from app.services.cascade import TraversalError, plan_clear_nodes
 from app.services.connection_kinds import canonical_kind
 from app.services.connection_refs import CONNECTION_KINDS, ConnectionKind, reference_keys_for
 from app.services.credentials import (
@@ -37,6 +38,7 @@ from app.services.credentials import (
     find_http_connection,
     find_smtp_connection,
 )
+from app.services.external_task_refs import external_task_error
 from app.services.failure_alerts import (
     FailureAlertError,
     default_alert_config,
@@ -982,8 +984,25 @@ def prepare_import(
     problem = validate_definition(sanitized)
     if problem:
         raise TaskTransferError(422, problem)
+    try:
+        plan_clear_nodes(sanitized, cascade=False, node_id=None)
+    except TraversalError as exc:
+        if exc.cause == "edge_endpoint_missing":
+            raise TaskTransferError(
+                422, "edge_endpoint_missing: an edge points at a missing node"
+            ) from None
+        raise TaskTransferError(422, exc.cause) from None
 
     rebound = rebind_definition(session, actor, sanitized, raw_refs)
+    sensor_problem = external_task_error(
+        session,
+        actor,
+        0,
+        rebound.definition,
+        require_complete=False,
+    )
+    if sensor_problem:
+        raise TaskTransferError(422, sensor_problem)
     raw_alerts = document.get("failure_alerts")
     if raw_alerts is None:
         raw_alerts = task.get("failure_alerts")

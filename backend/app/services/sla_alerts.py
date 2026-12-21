@@ -5,13 +5,16 @@ Every worker poll runs one bounded sweep. A formal run that is still
 task's ``sla_seconds`` threshold is claimed exactly once with an atomic
 ``UPDATE`` on ``runs.sla_alerted_at``, then an alert is delivered through the
 task's configured Email/Webhook channels (the same channels failure alerts
-use). Delivery is best-effort, capped by the shared alert timeout, never raises
+use). Claimed alerts are dispatched concurrently within a fixed wall-clock
+budget, so several timing-out targets cannot multiply into a poll stall.
+Delivery is best-effort, capped by the shared alert timeout, never raises
 into the worker loop, and never changes the run status.
 """
 
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, literal, select, update
@@ -39,6 +42,13 @@ logger = logging.getLogger("task_orchestrator.sla_alerts")
 # worker poll unbounded. The breach condition is filtered in SQL, so earlier
 # runs with a longer (not yet elapsed) threshold cannot starve breached runs.
 SLA_SWEEP_DISPATCH_LIMIT = 10
+# Claimed alerts run concurrently, one worker per dispatch slot. With the
+# shared 10-second channel timeout every claimed alert finishes in one wave
+# even when all targets time out. A sweep never waits past this wall-clock
+# budget; an alert that outlives it keeps its at-most-once claim and writes
+# its audit when delivery finally returns.
+SLA_SWEEP_MAX_WORKERS = SLA_SWEEP_DISPATCH_LIMIT
+SLA_SWEEP_TIME_BUDGET_SECONDS = 14.0
 
 
 def format_sla_duration(seconds: int) -> str:
@@ -272,19 +282,46 @@ def _dispatch(run_id: int, now: datetime) -> None:
     )
 
 
+def _dispatch_logged(run_id: int, now: datetime) -> None:
+    try:
+        _dispatch(run_id, now)
+    except Exception:
+        logger.exception("SLA alert failed for run %s", run_id)
+
+
 def _sweep_sla_alerts(now: datetime | None = None) -> list[int]:
     moment = _naive_utc(now) if now is not None else utcnow()
     with get_session_factory()() as session:
         breached = _candidates(session, moment)
+    # Claim in candidate order before dispatching, so the returned list stays
+    # deterministic and at-most-once is decided by the atomic UPDATEs first.
     dispatched: list[int] = []
     for run_id in breached:
         try:
-            if not _claim_run(run_id, moment):
-                continue
-            _dispatch(run_id, moment)
-            dispatched.append(run_id)
+            if _claim_run(run_id, moment):
+                dispatched.append(run_id)
         except Exception:
-            logger.exception("SLA alert failed for run %s", run_id)
+            logger.exception("SLA alert claim failed for run %s", run_id)
+    if not dispatched:
+        return []
+    executor = ThreadPoolExecutor(
+        max_workers=min(SLA_SWEEP_MAX_WORKERS, len(dispatched)),
+        thread_name_prefix="sla-alert",
+    )
+    try:
+        futures = [
+            executor.submit(_dispatch_logged, run_id, moment)
+            for run_id in dispatched
+        ]
+        _done, pending = wait(futures, timeout=SLA_SWEEP_TIME_BUDGET_SECONDS)
+        if pending:
+            logger.warning(
+                "SLA alert sweep left %s dispatch(es) running past the %.1fs budget",
+                len(pending),
+                SLA_SWEEP_TIME_BUDGET_SECONDS,
+            )
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
     return dispatched
 
 
