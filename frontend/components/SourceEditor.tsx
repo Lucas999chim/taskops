@@ -39,7 +39,7 @@ import { apiFetch } from "@/lib/api";
 import type { PlaceholderCatalog, PlaceholderEntry, SourceField } from "@/lib/placeholderCatalog";
 
 const PLACEHOLDER_SOURCE =
-  String.raw`\{\{\s*(?:xcom\.(?<node>[A-Za-z0-9_-]+)\.(?<key>[A-Za-z_][A-Za-z0-9_]*)|var\.(?<var>[A-Za-z_][A-Za-z0-9_]*)|input\.(?<input>[A-Za-z_][A-Za-z0-9_]*))\s*\}\}`;
+  String.raw`\{\{\s*(?:xcom\.(?<node>[A-Za-z0-9_-]+)\.(?<key>[A-Za-z_][A-Za-z0-9_]*)|var\.(?<var>[A-Za-z_][A-Za-z0-9_]*)|input\.(?<input>[A-Za-z_][A-Za-z0-9_]*)|run\.(?<run>[A-Za-z_][A-Za-z0-9_]*)|(?<macro>yesterday_ds_nodash|tomorrow_ds_nodash|yesterday_ds|tomorrow_ds|ds_nodash|ts_nodash|ds|ts))\s*\}\}`;
 
 const HINT_DELAY_MS = 400;
 const KNOWN_PLACEHOLDER = "cm-known-placeholder";

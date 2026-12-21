@@ -67,6 +67,22 @@ def taskops_sdk_root() -> str:
     return str(root)
 
 
+CONTEXT_MACRO_KEYS = (
+    ("ds", "ds"),
+    ("ds_nodash", "ds_nodash"),
+    ("yesterday_ds", "yesterday_ds"),
+    ("yesterday_ds_nodash", "yesterday_ds_nodash"),
+    ("tomorrow_ds", "tomorrow_ds"),
+    ("tomorrow_ds_nodash", "tomorrow_ds_nodash"),
+    ("ts", "ts"),
+    ("ts_nodash", "ts_nodash"),
+    ("logical_date", "run.logical_date"),
+    ("timezone", "run.timezone"),
+    ("trigger_type", "run.trigger_type"),
+    ("dag_name", "run.dag_name"),
+)
+
+
 def taskops_context(
     *,
     run_id: int,
@@ -77,8 +93,9 @@ def taskops_context(
     workdir: str,
     attempt: int = 1,
     retry_index: int = 0,
+    macros: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         "run_id": run_id,
         "dag_id": dag_id,
         "attempt_id": attempt_id,
@@ -88,6 +105,12 @@ def taskops_context(
         "attempt": attempt,
         "retry_index": retry_index,
     }
+    if macros:
+        for key, macro in CONTEXT_MACRO_KEYS:
+            value = macros.get(macro)
+            if value is not None:
+                payload[key] = value
+    return payload
 
 
 class BrokerError(Exception):

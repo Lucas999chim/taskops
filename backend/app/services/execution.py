@@ -651,6 +651,7 @@ def _run_node(
             run_scheduled=run_scheduled,
             allowed_connection_team_ids=connection_team_ids,
             local_variables=task_local_variables(definition),
+            macros=scope.macros,
         )
     )
     if outcome.status == "reschedule":

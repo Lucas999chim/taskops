@@ -6,12 +6,33 @@ import json
 import os
 
 
-def get_context() -> dict[str, object]:
-    """Return ``run_id``, ``dag_id``, ``attempt_id``, ``node_id``, ``mode``,
-    ``workdir``, ``attempt``, and ``retry_index``.
+_MACRO_KEYS = (
+    "ds",
+    "ds_nodash",
+    "yesterday_ds",
+    "yesterday_ds_nodash",
+    "tomorrow_ds",
+    "tomorrow_ds_nodash",
+    "ts",
+    "ts_nodash",
+    "logical_date",
+    "timezone",
+    "trigger_type",
+    "dag_name",
+)
 
-    Outside a TaskOps node the identity fields are ``None`` and ``workdir`` is
-    the current directory, which keeps local unit tests simple.
+
+def get_context() -> dict[str, object]:
+    """Return attempt identity plus built-in date and run context macros.
+
+    Identity fields are ``run_id``, ``dag_id``, ``attempt_id``, ``node_id``,
+    ``mode``, ``workdir``, ``attempt``, and ``retry_index``. Macro fields are
+    ``ds``, ``ds_nodash``, ``yesterday_ds``, ``yesterday_ds_nodash``,
+    ``tomorrow_ds``, ``tomorrow_ds_nodash``, ``ts``, ``ts_nodash``,
+    ``logical_date``, ``timezone``, ``trigger_type``, and ``dag_name``.
+
+    Outside a TaskOps node the fields are ``None`` and ``workdir`` is the
+    current directory, which keeps local unit tests simple.
     """
     raw = os.environ.get("TASKOPS_CONTEXT_JSON", "").strip()
     parsed: dict[str, object] = {}
@@ -22,7 +43,7 @@ def get_context() -> dict[str, object]:
             body = {}
         if isinstance(body, dict):
             parsed = body
-    return {
+    context: dict[str, object] = {
         "run_id": parsed.get("run_id"),
         "dag_id": parsed.get("dag_id"),
         "attempt_id": parsed.get("attempt_id"),
@@ -34,3 +55,6 @@ def get_context() -> dict[str, object]:
         "attempt": parsed.get("attempt"),
         "retry_index": parsed.get("retry_index"),
     }
+    for key in _MACRO_KEYS:
+        context[key] = parsed.get(key)
+    return context
