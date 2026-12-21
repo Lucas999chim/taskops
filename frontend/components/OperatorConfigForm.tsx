@@ -157,6 +157,8 @@ export function OperatorConfigForm({
     !builtin && pluginEntry === null && operatorCatalogStatus === "loading";
   const triggerRule: TriggerRule = node.data.triggerRule ?? "all_success";
   const isControl = CONTROL_OPERATORS.has(operator);
+  const maxRetries = config.max_retries ?? 0;
+  const retryDelaySeconds = config.retry_delay_seconds ?? 0;
   const showEnv =
     operator === "bash" ||
     operator === "python" ||
@@ -354,6 +356,47 @@ export function OperatorConfigForm({
                       }
                     />
                   </Field>
+                  <Field
+                    label="Retry delay (seconds)"
+                    fieldName="retry_delay_seconds"
+                    hint={
+                      maxRetries === 0
+                        ? "Set the retry count above 0 to enable a retry delay."
+                        : "Seconds to wait before each retry. 0 means no wait."
+                    }
+                  >
+                    <InputNumber
+                      min={0}
+                      max={86400}
+                      precision={0}
+                      style={{ width: "100%" }}
+                      disabled={readOnly || maxRetries === 0}
+                      value={config.retry_delay_seconds ?? 0}
+                      onChange={(value) =>
+                        patch({
+                          retry_delay_seconds:
+                            typeof value === "number" ? Math.max(0, Math.trunc(value)) : 0,
+                        })
+                      }
+                    />
+                  </Field>
+                  <div className="inspector-checkbox" data-field="retry_exponential_backoff">
+                    <Checkbox
+                      checked={config.retry_exponential_backoff === true}
+                      disabled={readOnly || maxRetries === 0 || retryDelaySeconds === 0}
+                      onChange={(event) =>
+                        patch({
+                          retry_exponential_backoff: event.target.checked ? true : undefined,
+                        })
+                      }
+                    >
+                      Exponential backoff
+                    </Checkbox>
+                    <span className="inspector-hint">
+                      Double the wait after each failed attempt, capped by
+                      NODE_RETRY_MAX_DELAY_SECONDS (default 3600s).
+                    </span>
+                  </div>
                 </Fields>
               </Block>
 

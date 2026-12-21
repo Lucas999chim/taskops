@@ -193,6 +193,54 @@ def limits_error(definition: object) -> str | None:
     return None
 
 
+def retry_settings_error(definition: object) -> str | None:
+    """Refuse invalid retry delay/backoff settings at admission.
+
+    Executable nodes accept ``retry_delay_seconds`` (integer 0..86400) and
+    ``retry_exponential_backoff`` (boolean). Control nodes are evaluated inline
+    and have no retry budget, so those keys are refused there just like
+    ``timeout_seconds``.
+    """
+    if not isinstance(definition, dict):
+        return None
+    raw_nodes = definition.get("nodes")
+    if not isinstance(raw_nodes, list):
+        return None
+    for node in raw_nodes:
+        if not isinstance(node, dict):
+            continue
+        config = node.get("config")
+        if not isinstance(config, dict):
+            continue
+        has_delay = "retry_delay_seconds" in config
+        has_backoff = "retry_exponential_backoff" in config
+        if not has_delay and not has_backoff:
+            continue
+        node_id = node.get("id")
+        label = node_id if isinstance(node_id, str) and node_id else "node"
+        operator = node.get("operator")
+        if operator in CONTROL_OPERATORS:
+            if has_delay:
+                return f"{label}: control nodes do not support retry_delay_seconds"
+            return f"{label}: control nodes do not support retry_exponential_backoff"
+        if has_delay:
+            delay = config.get("retry_delay_seconds")
+            if (
+                isinstance(delay, bool)
+                or not isinstance(delay, int)
+                or delay < 0
+                or delay > 86_400
+            ):
+                return (
+                    f"{label}: retry_delay_seconds must be an integer between 0 and 86400"
+                )
+        if has_backoff:
+            backoff = config.get("retry_exponential_backoff")
+            if not isinstance(backoff, bool):
+                return f"{label}: retry_exponential_backoff must be true or false"
+    return None
+
+
 def _labels_true_false(labels: list[object]) -> bool:
     return (
         len(labels) == 2
@@ -578,6 +626,7 @@ def validate_definition(definition: object) -> str | None:
         branch_edge_error,
         control_timeout_error,
         limits_error,
+        retry_settings_error,
         trigger_rule_error,
         duplicate_node_id_error,
         cycle_error,

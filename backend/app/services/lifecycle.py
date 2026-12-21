@@ -121,6 +121,7 @@ def attempt_transition_values(
         values["started_at"] = func.coalesce(Attempt.started_at, moment)
     elif wanted in _TERMINAL_ATTEMPT_STATUSES:
         values["finished_at"] = moment
+        values["reschedule_at"] = None
     return values
 
 

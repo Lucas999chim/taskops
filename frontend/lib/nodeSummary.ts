@@ -124,7 +124,15 @@ function pluginSummary(
     return `Plugin · ${entry.category || "Custom"}`;
   }
   for (const [key, raw] of Object.entries(config)) {
-    if (key === "timeout_seconds" || key === "max_retries" || key === "env") continue;
+    if (
+      key === "timeout_seconds" ||
+      key === "max_retries" ||
+      key === "retry_delay_seconds" ||
+      key === "retry_exponential_backoff" ||
+      key === "env"
+    ) {
+      continue;
+    }
     if (typeof raw === "string") {
       const value = firstLine(raw);
       if (value) return value;

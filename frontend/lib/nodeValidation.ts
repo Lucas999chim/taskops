@@ -1,4 +1,5 @@
 import {
+  MAX_RETRY_DELAY_SECONDS,
   MAX_SENSOR_POKE_SECONDS,
   MAX_TIMEOUT_SECONDS,
   MAX_WAIT_SECONDS,
@@ -721,6 +722,72 @@ function configRules(node: DagNode): ValidationRule[] {
         "advanced",
       ),
     );
+  }
+  const control =
+    node.operator === "start" || node.operator === "branch" || node.operator === "empty";
+  const hasRetryDelay = Object.prototype.hasOwnProperty.call(config, "retry_delay_seconds");
+  const hasRetryBackoff = Object.prototype.hasOwnProperty.call(
+    config,
+    "retry_exponential_backoff",
+  );
+  if (control) {
+    if (hasRetryDelay) {
+      rules.push(
+        rule(
+          node,
+          "retry_delay_seconds",
+          "Retry settings are not available on control nodes.",
+          "control nodes do not support retry_delay_seconds",
+          "config",
+          "advanced",
+        ),
+      );
+    }
+    if (hasRetryBackoff) {
+      rules.push(
+        rule(
+          node,
+          "retry_exponential_backoff",
+          "Retry settings are not available on control nodes.",
+          "control nodes do not support retry_exponential_backoff",
+          "config",
+          "advanced",
+        ),
+      );
+    }
+  } else {
+    if (hasRetryDelay) {
+      const delay = config.retry_delay_seconds;
+      if (
+        typeof delay !== "number" ||
+        !Number.isInteger(delay) ||
+        delay < 0 ||
+        delay > MAX_RETRY_DELAY_SECONDS
+      ) {
+        rules.push(
+          rule(
+            node,
+            "retry_delay_seconds",
+            `Retry delay must be a whole number between 0 and ${MAX_RETRY_DELAY_SECONDS} seconds.`,
+            `retry_delay_seconds must be an integer between 0 and ${MAX_RETRY_DELAY_SECONDS}`,
+            "config",
+            "advanced",
+          ),
+        );
+      }
+    }
+    if (hasRetryBackoff && typeof config.retry_exponential_backoff !== "boolean") {
+      rules.push(
+        rule(
+          node,
+          "retry_exponential_backoff",
+          "Exponential backoff must be true or false.",
+          "retry_exponential_backoff must be true or false",
+          "config",
+          "advanced",
+        ),
+      );
+    }
   }
   return rules;
 }

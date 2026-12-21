@@ -104,6 +104,7 @@ type AttemptRow = {
   first_started_at?: string | null;
   reschedule_at?: string | null;
   reschedule_summary?: string | null;
+  sensor_state?: { kind?: unknown; summary?: unknown } | null;
 };
 
 type RunBody = {
@@ -513,6 +514,12 @@ export function RunDetailView({
   const taskHref = run ? `/tasks/${run.dag_id}?tab=runs` : "/tasks";
   const attempts = run?.attempts ?? [];
   const rescheduled = attempts.filter((row) => row.status === "rescheduled");
+  const retryWaiting = rescheduled.filter(
+    (row) =>
+      row.sensor_state?.kind === "retry_backoff" ||
+      (typeof row.reschedule_summary === "string" &&
+        row.reschedule_summary.includes("before retry")),
+  );
   const nextReschedule = rescheduled
     .map((row) => row.reschedule_at)
     .filter((value): value is string => typeof value === "string" && value !== "")
@@ -823,6 +830,29 @@ export function RunDetailView({
                     <div key={row.id}>
                       <Tag color="gold">{connectionWaitTag(row)}</Tag>
                       {`${canvasLabel(run.definition, row.node_id ?? "")} · ${row.connection_wait?.message ?? ""}`}
+                    </div>
+                  ))}
+                </div>
+              }
+            />
+          ) : null}
+          {retryWaiting.length > 0 ? (
+            <Alert
+              type="info"
+              showIcon
+              className="run-detail-waiting"
+              title={
+                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                  {retryWaiting.map((row) => (
+                    <div key={row.id} data-testid="retry-backoff-wait">
+                      <Tag color="purple">Retry backoff</Tag>
+                      {`${canvasLabel(run.definition, row.node_id ?? "")} · ${
+                        row.reschedule_summary ?? "Waiting before retry"
+                      }${
+                        row.reschedule_at
+                          ? ` · scheduled wake ${formatInMacau(row.reschedule_at)}`
+                          : ""
+                      }`}
                     </div>
                   ))}
                 </div>

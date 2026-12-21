@@ -138,6 +138,13 @@ describe("operator guide accuracy notes", () => {
     expect(advancedExamples).toContain('XCOM {"rows": 42, "file": "report.csv"}');
     expect(advanced).toContain("max_retries");
     expect(advanced).toContain("0..5");
+    expect(advanced).toContain("retry_delay_seconds");
+    expect(advanced).toContain("retry_exponential_backoff");
+    expect(advanced).toContain("NODE_DEFAULT_RETRY_DELAY_SECONDS");
+    expect(advanced).toContain("NODE_RETRY_MAX_DELAY_SECONDS");
+    expect(advanced).toContain("retry_backoff");
+    expect(advanced).toContain("rescheduled");
+    expect(advanced).toContain("debug and try-run");
     expect(advanced).toContain("OPERATOR_TIMEOUT_MAX_SECONDS");
     expect(advanced).toContain("86400");
     expect(advanced).toContain("keep_working_directory");

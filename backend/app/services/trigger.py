@@ -59,6 +59,7 @@ from app.services.graph import (
     is_empty_graph,
     isolate_operator_node,
     limits_error,
+    retry_settings_error,
 )
 from app.services.html_sanitize import sanitize_definition_html
 from app.services.job_claim import claim_queued_run
@@ -161,6 +162,7 @@ def debug_dag(
         _require_input_schema(definition)
         _require_trigger_rules(definition)
         _require_limits(definition)
+        _require_retry_settings(definition)
     with immediate_transaction() as tx:
         dag = tx.session.get(Dag, dag_id)
         if dag is None:
@@ -256,6 +258,7 @@ def try_run_node(
         isolated = isolate_operator_node(graph, node_id)
         if definition is not None and dag_version_id is None:
             _require_limits(isolated)
+            _require_retry_settings(isolated)
         _require_external_targets(tx.session, actor, isolated)
         _require_connection_scope(tx.session, actor, isolated)
         _require_trigger_rules(isolated)
@@ -297,6 +300,13 @@ def _require_control_timeouts(definition: object) -> None:
 def _require_limits(definition: object) -> None:
     """A new definition is refused before it can carry an unusable timeout."""
     problem = limits_error(definition)
+    if problem:
+        raise BranchGraphError(problem)
+
+
+def _require_retry_settings(definition: object) -> None:
+    """Refuse invalid retry delay/backoff settings before a definition runs."""
+    problem = retry_settings_error(definition)
     if problem:
         raise BranchGraphError(problem)
 
