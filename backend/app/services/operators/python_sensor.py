@@ -205,6 +205,7 @@ def _poke_once(
                         workdir=cwd,
                         attempt=ctx.attempt,
                         retry_index=ctx.retry_index,
+                        macros=ctx.macros,
                     ),
                     operator=OPERATOR,
                     run_dir=ctx.run_dir,

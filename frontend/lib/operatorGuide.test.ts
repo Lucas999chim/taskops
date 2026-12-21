@@ -217,6 +217,74 @@ describe("operator guide accuracy notes", () => {
     expect(python).toContain("centralized Variable");
   });
 
+  it("documents built-in date and run macros and their determinism rules", () => {
+    const placeholders = JSON.stringify(PLACEHOLDERS_GUIDE);
+    for (const macro of [
+      "{{ ds }}",
+      "{{ ds_nodash }}",
+      "{{ yesterday_ds }}",
+      "{{ yesterday_ds_nodash }}",
+      "{{ tomorrow_ds }}",
+      "{{ tomorrow_ds_nodash }}",
+      "{{ ts }}",
+      "{{ ts_nodash }}",
+      "{{ run.id }}",
+      "{{ run.dag_id }}",
+      "{{ run.dag_name }}",
+      "{{ run.trigger_type }}",
+      "{{ run.logical_date }}",
+      "{{ run.timezone }}",
+    ]) {
+      expect(placeholders, macro).toContain(macro);
+    }
+    const syntax = PLACEHOLDERS_GUIDE.syntaxRows.map((row) => row.syntax);
+    for (const macro of [
+      "{{ ds }}",
+      "{{ ds_nodash }}",
+      "{{ yesterday_ds }}",
+      "{{ yesterday_ds_nodash }}",
+      "{{ tomorrow_ds }}",
+      "{{ tomorrow_ds_nodash }}",
+      "{{ ts }}",
+      "{{ ts_nodash }}",
+      "{{ run.id }}",
+      "{{ run.dag_id }}",
+      "{{ run.dag_name }}",
+      "{{ run.trigger_type }}",
+      "{{ run.logical_date }}",
+      "{{ run.timezone }}",
+    ]) {
+      expect(syntax, macro).toContain(macro);
+    }
+    expect(placeholders).toContain("run.scheduled_for");
+    expect(placeholders).toContain("run.created_at");
+    expect(placeholders).toContain("Asia/Macau");
+    expect(placeholders).toContain("Clear re-runs");
+    expect(placeholders).toContain("YYYYMMDDTHHMMSS");
+    expect(placeholders).toContain("Timezone-aware ISO-8601");
+    expect(placeholders).toContain("unknown run macro: run.unknown");
+    expect(placeholders).toContain("macro cannot be used in sql: run.dag_name");
+    expect(placeholders).toContain("no arbitrary Jinja2");
+    const python = entryText(OPERATOR_GUIDE.python);
+    for (const key of [
+      "ds",
+      "ds_nodash",
+      "yesterday_ds",
+      "tomorrow_ds",
+      "ts",
+      "logical_date",
+      "timezone",
+    ]) {
+      expect(python, key).toContain(key);
+    }
+    expect(searchOperatorGuide("yesterday_ds").sections.map((hit) => hit.section)).toContain(
+      "placeholders",
+    );
+    expect(searchOperatorGuide("run.timezone").sections.map((hit) => hit.section)).toContain(
+      "placeholders",
+    );
+  });
+
   it("uses the singular input placeholder syntax and real Wait timezone default", () => {
     const placeholders = JSON.stringify(PLACEHOLDERS_GUIDE);
     expect(placeholders).toContain("{{ input.<name> }}");

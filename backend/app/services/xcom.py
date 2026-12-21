@@ -15,7 +15,7 @@ import math
 import re
 import shlex
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from typing import Literal, NamedTuple, Never
 
@@ -23,11 +23,35 @@ from app.services.logs import log_message
 
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+_DATE_MACRO_NAMES = (
+    "ds",
+    "ds_nodash",
+    "yesterday_ds",
+    "yesterday_ds_nodash",
+    "tomorrow_ds",
+    "tomorrow_ds_nodash",
+    "ts",
+    "ts_nodash",
+)
+_RUN_MACRO_FIELDS = (
+    "id",
+    "dag_id",
+    "dag_name",
+    "trigger_type",
+    "logical_date",
+    "timezone",
+)
+_MACRO_NAMES = frozenset(
+    (*_DATE_MACRO_NAMES, *(f"run.{name}" for name in _RUN_MACRO_FIELDS))
+)
+_DATE_MACRO_PATTERN = "|".join(sorted(_DATE_MACRO_NAMES, key=len, reverse=True))
 _PLACEHOLDER = re.compile(
     r"\{\{\s*(?:"
     rf"xcom\.(?P<node>[A-Za-z0-9_-]+)\.(?P<key>{_NAME})"
     rf"|var\.(?P<var>{_NAME})"
     rf"|input\.(?P<input>{_NAME})"
+    rf"|run\.(?P<run>{_NAME})"
+    rf"|(?P<macro>{_DATE_MACRO_PATTERN})"
     r")\s*\}\}"
 )
 _SQL_UNSAFE = re.compile(r"[\\;\x00]")
@@ -75,6 +99,9 @@ class TemplateScope:
     # stays available to the operator, while log previews, error messages and
     # public summaries use for_log()/mask_text() and see "***" instead.
     secret_variables: frozenset[str] = frozenset()
+    # Read-only built-in date and run context macros (ds, ts, run.id, ...).
+    # Values are deterministic from the run row and never contain secrets.
+    macros: Mapping[str, str] = field(default_factory=dict)
 
     def for_log(self) -> TemplateScope:
         hidden: dict[str, BoundInput] = {}
@@ -86,7 +113,7 @@ class TemplateScope:
         masked_vars: dict[str, str] = {}
         for name, value in self.variables.items():
             masked_vars[name] = _MASK if name in self.secret_variables else value
-        return TemplateScope(masked_vars, hidden, self.secret_variables)
+        return TemplateScope(masked_vars, hidden, self.secret_variables, self.macros)
 
     def secret_values(self) -> tuple[str, ...]:
         """Every concrete secret string this scope resolved, longest first.
@@ -202,7 +229,13 @@ def check_templates(
     scope: TemplateScope,
 ) -> None:
     for site in sites:
-        _walk(config, site.path, lambda value: _check_value(value, parents=parents, scope=scope))
+        _walk(
+            config,
+            site.path,
+            lambda value, quote=site.quote: _check_value(
+                value, parents=parents, scope=scope, quote=quote
+            ),
+        )
 
 
 def render_templates(
@@ -271,9 +304,9 @@ def _render_site_value(
     return _render_field(quote, value, parents=parents, xcom=xcom, scope=scope)
 
 
-def _check_value(value: str, *, parents: set[str], scope: TemplateScope) -> None:
+def _check_value(value: str, *, parents: set[str], scope: TemplateScope, quote: Quote) -> None:
     for match in _PLACEHOLDER.finditer(value):
-        _check_match(match, parents=parents, scope=scope)
+        _check_match(match, parents=parents, scope=scope, quote=quote)
 
 
 def _render_field(
@@ -299,16 +332,43 @@ def _render_field(
             if var_name not in scope.variables:
                 raise TemplateError(f"variable missing: {var_name}")
             return scope.variables[var_name]
-        input_name = match.group("input") or ""
-        bound = scope.inputs.get(input_name)
-        if bound is None:
-            raise TemplateError(f"input missing: {input_name}")
-        return _quote_input(field, input_name, bound)
+        input_name = match.group("input")
+        if input_name is not None:
+            bound = scope.inputs.get(input_name)
+            if bound is None:
+                raise TemplateError(f"input missing: {input_name}")
+            return _quote_input(field, input_name, bound)
+        run_name = match.group("run")
+        if run_name is not None:
+            return _render_macro(field, f"run.{run_name}", scope)
+        macro_name = match.group("macro") or ""
+        return _render_macro(field, macro_name, scope)
 
     return _PLACEHOLDER.sub(replace, value)
 
 
-def _check_match(match: re.Match[str], *, parents: set[str], scope: TemplateScope) -> None:
+def _macro_text(name: str, scope: TemplateScope) -> str:
+    if name.startswith("run.") and name not in _MACRO_NAMES:
+        raise TemplateError(f"unknown run macro: {name}")
+    if name not in scope.macros:
+        raise TemplateError(f"macro missing: {name}")
+    return scope.macros[name]
+
+
+def _render_macro(field: Quote, name: str, scope: TemplateScope) -> str:
+    text = _macro_text(name, scope)
+    if field == "sql" and _SQL_UNSAFE.search(text):
+        raise TemplateError(f"macro cannot be used in sql: {name}")
+    return text
+
+
+def _check_match(
+    match: re.Match[str],
+    *,
+    parents: set[str],
+    scope: TemplateScope,
+    quote: Quote,
+) -> None:
     node_id = match.group("node")
     if node_id is not None:
         if node_id not in parents:
@@ -320,8 +380,17 @@ def _check_match(match: re.Match[str], *, parents: set[str], scope: TemplateScop
             raise TemplateError(f"variable missing: {var_name}")
         return
     input_name = match.group("input")
-    if input_name is not None and input_name not in scope.inputs:
-        raise TemplateError(f"input missing: {input_name}")
+    if input_name is not None:
+        if input_name not in scope.inputs:
+            raise TemplateError(f"input missing: {input_name}")
+        return
+    run_name = match.group("run")
+    if run_name is not None:
+        _render_macro(quote, f"run.{run_name}", scope)
+        return
+    macro_name = match.group("macro")
+    if macro_name is not None:
+        _render_macro(quote, macro_name, scope)
 
 
 def _quote_input(field: Quote, name: str, bound: BoundInput) -> str:

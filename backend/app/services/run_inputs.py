@@ -10,9 +10,11 @@ import shutil
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from secrets import token_hex
 from typing import Literal, Never
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -20,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import get_session_factory
 from app.errors import ErrorCode, FieldError, InputSchemaInvalid, InputsRejected, StartNodeTryRun
+from app.models.dag import Dag
 from app.models.run import Run
 from app.models.run_input_file import RunInputFile
 from app.services.graph import start_node_id
@@ -54,6 +57,7 @@ MAX_ITEMS = 100
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_TOTAL_FILE_BYTES = 10 * 1024 * 1024
 _FILE_NAME_LIMIT = 255
+MACRO_DEFAULT_TIMEZONE = "Asia/Macau"
 
 
 @dataclass(frozen=True)
@@ -696,10 +700,16 @@ def open_scope(run_id: int, definition: object, *, dry_run: bool) -> Iterator[Te
         dry_run=dry_run,
     )
     variables.update(centralized)
+    macros = _run_macros(run_id)
     root: Path | None = None
     try:
         inputs, secrets, root = _bind_inputs(run_id, dry_run=dry_run, root=root)
-        scope = TemplateScope(variables, inputs, frozenset(secret_variables))
+        scope = TemplateScope(
+            variables,
+            inputs,
+            frozenset(secret_variables),
+            macros=macros,
+        )
         if dry_run:
             yield scope
             return
@@ -708,6 +718,94 @@ def open_scope(run_id: int, definition: object, *, dry_run: bool) -> Iterator[Te
     finally:
         if root is not None:
             shutil.rmtree(root, ignore_errors=True)
+
+
+def _utc(value: datetime | None) -> datetime | None:
+    """Naive run timestamps are stored in UTC; keep aware values in UTC too."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def macro_timezone(dag: Dag | None) -> tuple[ZoneInfo, str]:
+    """Resolve the task's schedule timezone, defaulting to Asia/Macau."""
+    raw = dag.schedule_timezone if dag is not None else None
+    if isinstance(raw, str) and raw.strip():
+        name = raw.strip()
+        try:
+            zone = ZoneInfo(name)
+        except (ZoneInfoNotFoundError, ValueError):
+            pass
+        else:
+            return zone, zone.key
+    zone = ZoneInfo(MACRO_DEFAULT_TIMEZONE)
+    return zone, zone.key
+
+
+def run_trigger_type(run: Run) -> str:
+    if bool(run.dry_run):
+        return "dry_run"
+    if bool(run.debug):
+        return "debug"
+    if bool(run.scheduled):
+        return "scheduled"
+    return "manual"
+
+
+def run_macro_values(
+    run: Run | None,
+    dag: Dag | None,
+    *,
+    now: datetime | None = None,
+) -> dict[str, str]:
+    """Built-in date and run context macros anchored to the run timestamp.
+
+    ``run.scheduled_for`` wins when present so Clear re-runs keep the original
+    business date even on a later day; manual, debug, and dry runs fall back to
+    ``run.created_at``. Stored naive timestamps are UTC. The resolved zone is
+    the task's ``schedule_timezone`` when it is a valid IANA zone, otherwise
+    ``Asia/Macau``.
+    """
+    zone, zone_name = macro_timezone(dag)
+    anchor = (
+        _utc(run.scheduled_for if run is not None else None)
+        or _utc(run.created_at if run is not None else None)
+        or _utc(now)
+        or datetime.now(timezone.utc)
+    )
+    logical_dt = anchor.astimezone(zone)
+    logical_day = logical_dt.date()
+    yesterday = logical_day - timedelta(days=1)
+    tomorrow = logical_day + timedelta(days=1)
+    ts = logical_dt.isoformat()
+    run_id = run.id if run is not None else None
+    dag_id = run.dag_id if run is not None else (dag.id if dag is not None else None)
+    dag_name = dag.name if dag is not None and dag.name is not None else ""
+    return {
+        "ds": logical_day.isoformat(),
+        "ds_nodash": logical_day.strftime("%Y%m%d"),
+        "yesterday_ds": yesterday.isoformat(),
+        "yesterday_ds_nodash": yesterday.strftime("%Y%m%d"),
+        "tomorrow_ds": tomorrow.isoformat(),
+        "tomorrow_ds_nodash": tomorrow.strftime("%Y%m%d"),
+        "ts": ts,
+        "ts_nodash": logical_dt.strftime("%Y%m%dT%H%M%S"),
+        "run.id": "" if run_id is None else str(run_id),
+        "run.dag_id": "" if dag_id is None else str(dag_id),
+        "run.dag_name": dag_name,
+        "run.trigger_type": run_trigger_type(run) if run is not None else "manual",
+        "run.logical_date": ts,
+        "run.timezone": zone_name,
+    }
+
+
+def _run_macros(run_id: int) -> dict[str, str]:
+    with get_session_factory()() as session:
+        run = session.get(Run, run_id)
+        dag = session.get(Dag, run.dag_id) if run is not None else None
+    return run_macro_values(run, dag)
 
 
 def _centralized_variables(

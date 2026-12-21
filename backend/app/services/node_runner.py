@@ -85,6 +85,9 @@ _NON_RETRYABLE_PREFIXES = (
     "variable missing:",
     "input missing:",
     "input cannot be used in sql:",
+    "macro missing:",
+    "macro cannot be used in sql:",
+    "unknown run macro:",
     "xcom missing:",
     "xcom upstream is not a direct parent:",
     "attempt is not ",
@@ -343,6 +346,7 @@ def _run_operator(
             run_scheduled=run_scheduled,
             allowed_connection_team_ids=connection_team_ids,
             local_variables=local_variables or {},
+            macros=scope.macros,
         )
     )
     if outcome.status == "failed" and not _is_retryable_failure(outcome.message):

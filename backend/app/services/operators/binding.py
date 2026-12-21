@@ -106,6 +106,9 @@ class AttemptCtx:
     # Task-local variables from definition.variables. The Python SDK broker
     # checks these first, before Team and Global centralized Variables.
     local_variables: Mapping[str, str] = field(default_factory=dict)
+    # Built-in date and run context macros, injected into TASKOPS_CONTEXT_JSON
+    # for Python-flavored operators and plugins.
+    macros: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

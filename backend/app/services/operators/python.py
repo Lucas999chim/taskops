@@ -278,7 +278,7 @@ def syntax_failure_text(source: str, found: PythonSyntax) -> str:
     return f"{detail} (line {found.line})"
 
 
-def _context(cwd: str, ctx: AttemptCtx, mode: str) -> dict[str, str]:
+def _context(cwd: str, ctx: AttemptCtx, mode: str) -> dict[str, object]:
     return {
         "run_id": ctx.run_id,
         "dag_id": ctx.dag_id,
@@ -288,6 +288,7 @@ def _context(cwd: str, ctx: AttemptCtx, mode: str) -> dict[str, str]:
         "workdir": cwd,
         "attempt": ctx.attempt,
         "retry_index": ctx.retry_index,
+        "macros": ctx.macros,
     }
 
 

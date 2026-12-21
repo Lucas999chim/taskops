@@ -273,7 +273,7 @@ export const PLACEHOLDERS_GUIDE: PlaceholderGuideSection = {
   anchor: "placeholders",
   title: "Placeholders",
   summary:
-    "Template syntax for task inputs, task and centralized variables, and upstream XCom values — and which fields expand them.",
+    "Template syntax for task inputs, task and centralized variables, upstream XCom values, and built-in date and run context macros — and which fields expand them.",
   syntaxRows: [
     {
       syntax: "{{ input.<name> }}",
@@ -294,6 +294,78 @@ export const PLACEHOLDERS_GUIDE: PlaceholderGuideSection = {
         "One key published by a direct upstream node with Share output (XCom) enabled. Node id may contain letters, digits, underscores, and hyphens.",
       valueType:
         "String form of the published value in templates; the Branch operator reads the original JSON type.",
+    },
+    {
+      syntax: "{{ ds }}",
+      scope:
+        "Built-in logical date of the run: run.scheduled_for when present, otherwise run.created_at, converted to the task's schedule timezone (defaults to Asia/Macau). Clear re-runs keep the original date.",
+      valueType: "YYYY-MM-DD",
+    },
+    {
+      syntax: "{{ ds_nodash }}",
+      scope: "The same logical date as {{ ds }} without separators.",
+      valueType: "YYYYMMDD",
+    },
+    {
+      syntax: "{{ yesterday_ds }}",
+      scope: "The logical date minus one calendar day in the resolved timezone.",
+      valueType: "YYYY-MM-DD",
+    },
+    {
+      syntax: "{{ yesterday_ds_nodash }}",
+      scope: "Yesterday's logical date without separators.",
+      valueType: "YYYYMMDD",
+    },
+    {
+      syntax: "{{ tomorrow_ds }}",
+      scope: "The logical date plus one calendar day in the resolved timezone.",
+      valueType: "YYYY-MM-DD",
+    },
+    {
+      syntax: "{{ tomorrow_ds_nodash }}",
+      scope: "Tomorrow's logical date without separators.",
+      valueType: "YYYYMMDD",
+    },
+    {
+      syntax: "{{ ts }}",
+      scope: "The anchored logical timestamp of the run in the resolved timezone.",
+      valueType: "Timezone-aware ISO-8601, e.g. 2026-12-22T09:00:00+08:00",
+    },
+    {
+      syntax: "{{ ts_nodash }}",
+      scope: "Compact form of {{ ts }} in the resolved timezone.",
+      valueType: "YYYYMMDDTHHMMSS",
+    },
+    {
+      syntax: "{{ run.id }}",
+      scope: "This run's id. The same run id is kept across Clear re-runs.",
+      valueType: "Stringified run id",
+    },
+    {
+      syntax: "{{ run.dag_id }}",
+      scope: "The task's id.",
+      valueType: "Stringified task id",
+    },
+    {
+      syntax: "{{ run.dag_name }}",
+      scope:
+        "The task's name. In SQL fields, values containing a backslash, semicolon, or NUL are refused.",
+      valueType: "Task name text",
+    },
+    {
+      syntax: "{{ run.trigger_type }}",
+      scope: "How the run was started.",
+      valueType: '"scheduled", "manual", "debug", or "dry_run"',
+    },
+    {
+      syntax: "{{ run.logical_date }}",
+      scope: "Alias of {{ ts }}.",
+      valueType: "Same as {{ ts }}",
+    },
+    {
+      syntax: "{{ run.timezone }}",
+      scope: "The resolved IANA timezone used by every date macro.",
+      valueType: 'IANA zone name, e.g. "Asia/Macau"',
     },
   ],
   availability: [
@@ -398,6 +470,25 @@ export const PLACEHOLDERS_GUIDE: PlaceholderGuideSection = {
         title: "Read a centralized Variable in Python",
         language: "python",
         code: 'import taskops\nroot = taskops.variable("REPORT_ROOT")\nbucket = taskops.variable("MISSING_BUCKET", default="sandbox")\nprint("root", root, bucket)',
+      },
+    },
+    {
+      title: "Built-in date and run macros are read-only and deterministic",
+      body:
+        "Every templateable field can use built-in date macros ({{ ds }}, {{ ds_nodash }}, {{ yesterday_ds }}, {{ yesterday_ds_nodash }}, {{ tomorrow_ds }}, {{ tomorrow_ds_nodash }}, {{ ts }}, {{ ts_nodash }}) and run metadata ({{ run.id }}, {{ run.dag_id }}, {{ run.dag_name }}, {{ run.trigger_type }}, {{ run.logical_date }}, {{ run.timezone }}) without defining a variable. The anchor is run.scheduled_for when present (scheduled runs), otherwise run.created_at (manual, debug, and dry-run runs), converted to the task's schedule timezone when it is a valid IANA zone and Asia/Macau otherwise. Clear re-runs on a later day still expand to the original scheduled date.",
+      bullets: [
+        "Macros are read-only: there is no arbitrary Jinja2 syntax, expressions, or arithmetic filters such as {{ ds | add_days(1) }}.",
+        "An unknown field such as {{ run.unknown }} fails the node cleanly with unknown run macro: run.unknown.",
+        "Macro values are inserted literally in every field. In SQL fields a value containing a backslash, semicolon, or NUL is refused, for example macro cannot be used in sql: run.dag_name.",
+        "Python, Python Branch, Python Sensor, and plugins also receive ds, ds_nodash, yesterday_ds, yesterday_ds_nodash, tomorrow_ds, tomorrow_ds_nodash, ts, ts_nodash, logical_date, timezone, trigger_type, and dag_name in TASKOPS_CONTEXT_JSON and taskops.get_context().",
+      ],
+      example: {
+        title: "Use the logical date and run id in Bash, SQL, and Python",
+        language: "bash",
+        code:
+          "echo \"run={{ run.id }} date={{ ds }} tz={{ run.timezone }}\"\n" +
+          "psql -c \"SELECT * FROM events WHERE day = '{{ ds }}'\"\n" +
+          "python -c \"import taskops; print(taskops.get_context()['ds'])\"",
       },
     },
     {
@@ -813,7 +904,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       {
         title: "Environment injected for Python nodes",
         body:
-          "Python, Python Branch, Python Sensor, and plugins receive TASKOPS_XCOM_JSON (direct parents' typed XCom values as JSON), TASKOPS_DOWNSTREAM_IDS (direct child node ids as JSON), and TASKOPS_CONTEXT_JSON (run_id, dag_id, attempt_id, node_id, mode, workdir, attempt, retry_index). Node env can override TASKOPS_XCOM_JSON and TASKOPS_DOWNSTREAM_IDS, but TASKOPS_CONTEXT_JSON is always injected after node env and cannot be overridden. The taskops SDK is importable for get_connection, get_context, get_xcom, push_xcom, and variable.",
+          "Python, Python Branch, Python Sensor, and plugins receive TASKOPS_XCOM_JSON (direct parents' typed XCom values as JSON), TASKOPS_DOWNSTREAM_IDS (direct child node ids as JSON), and TASKOPS_CONTEXT_JSON (run_id, dag_id, attempt_id, node_id, mode, workdir, attempt, retry_index, ds, ds_nodash, yesterday_ds, yesterday_ds_nodash, tomorrow_ds, tomorrow_ds_nodash, ts, ts_nodash, logical_date, timezone, trigger_type, dag_name). Node env can override TASKOPS_XCOM_JSON and TASKOPS_DOWNSTREAM_IDS, but TASKOPS_CONTEXT_JSON is always injected after node env and cannot be overridden. The taskops SDK is importable for get_connection, get_context, get_xcom, push_xcom, and variable.",
         bullets: [
           "A Python exception or non-zero exit fails the attempt; syntax errors are refused before the interpreter starts with only a line number (no source text) in the log.",
           "Cancel and timeout kill the process group. Memory, file size, open-file, and CPU limits apply; a limit failure reports resource limit exceeded.",
