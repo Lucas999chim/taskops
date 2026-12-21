@@ -411,13 +411,24 @@ def advance_schedule_cursors(session: Session, moment: datetime | None = None) -
 
     Maintenance resume calls this with skip-missed enabled so windows that
     passed during the pause cannot be backfilled as catch-up runs. Disabled
-    schedules keep their cursor untouched.
+    schedules keep their cursor untouched. Pending unclaimed fire rows
+    (``run_id IS NULL``) already due before ``moment`` on enabled schedules are
+    deleted in the same transaction, so a pre-pause concurrency-blocked window
+    cannot fire once on resume.
     """
     at = _naive_utc(moment) if moment is not None else utcnow()
     result = session.execute(
         update(Dag)
         .where(Dag.schedule_enabled.is_(True))
         .values(schedule_cursor=at)
+    )
+    enabled_dags = select(Dag.id).where(Dag.schedule_enabled.is_(True))
+    session.execute(
+        delete(ScheduleFire).where(
+            ScheduleFire.dag_id.in_(enabled_dags),
+            ScheduleFire.run_id.is_(None),
+            ScheduleFire.scheduled_for < at,
+        )
     )
     session.flush()
     return int(result.rowcount or 0)

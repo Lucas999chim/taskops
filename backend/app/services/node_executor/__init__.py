@@ -20,6 +20,7 @@ Every helper is re-exported here so existing imports and monkeypatches on
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 
 from app.config import get_settings
@@ -40,6 +41,7 @@ from .claiming import (
     claim_next_ready_executable_node,
     node_mode_work_pending,
     reconcile_runtime_counter,
+    runnable_node_work_pending,
 )
 from .common import (
     _ACTIVE_ATTEMPTS,
@@ -118,6 +120,7 @@ __all__ = [
     "reconcile_runtime_counter",
     "_running_executable_count",
     "node_mode_work_pending",
+    "runnable_node_work_pending",
     "_next_owned_running",
     # execution
     "execute_claimed_node",
@@ -217,6 +220,11 @@ def node_pool_tick(pool: NodeSlotPool, *, claim: bool = True) -> int | None:
     return claimed
 
 
+# Backoff before re-checking runnable work that two empty fills could not
+# claim because a competing worker or transaction briefly held the row lock.
+_PENDING_WORK_RETRY_SECONDS = 0.05
+
+
 def node_tick(
     worker_id: str | None = None,
     should_stop: Callable[[], bool] | None = None,
@@ -280,7 +288,18 @@ def node_tick(
                     and again is None
                     and not activated
                 ):
-                    break
+                    if should_stop is not None and should_stop():
+                        break
+                    try:
+                        pending_work = facade("runnable_node_work_pending")()
+                    except Exception:
+                        logger.exception("pending node work check failed")
+                        break
+                    if not pending_work:
+                        break
+                    # Two empty fills can be transient SKIP LOCKED misses while
+                    # a queued run or ready executable attempt still waits.
+                    time.sleep(_PENDING_WORK_RETRY_SECONDS)
                 continue
             # A short wait lets a due Wait wake while long nodes still hold
             # every slot; the normal case has no extra database work.

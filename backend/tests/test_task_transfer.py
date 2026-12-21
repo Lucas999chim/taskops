@@ -847,6 +847,100 @@ def test_import_rejects_invalid_schema_and_graph(client, mutate, expected):
     assert expected in str(response.json()["detail"]).lower()
 
 
+def test_import_preflight_rejects_dangling_edge_for_preview_and_commit(client):
+    source_id = _create_task(client, "Dangling Edge Source")
+    _publish(client, source_id, _definition(_bash("echo ok")))
+    document = _export(client, source_id)
+    document["definition"]["edges"] = [{"source": "write", "target": "missing-node"}]
+
+    for dry_run in (True, False):
+        response = client.post(
+            "/dags/import",
+            json={
+                "document": document,
+                "name": "Dangling Edge Import",
+                "dry_run": dry_run,
+            },
+        )
+        assert response.status_code == 422, response.text
+        assert "edge_endpoint_missing" in response.json()["detail"]
+
+    names = {row["name"] for row in client.get("/dags").json()}
+    assert "Dangling Edge Import" not in names
+
+
+def _sensor_definition(external_dag_id: object) -> dict:
+    return _definition(
+        {
+            "id": "watch",
+            "display_name": "Watch",
+            "operator": "external_task_sensor",
+            "config": {
+                "external_dag_id": external_dag_id,
+                "match_mode": "aligned_schedule",
+                "poke_interval_seconds": 30,
+            },
+        }
+    )
+
+
+def test_import_preflight_checks_external_task_sensor_target_for_both_modes(client):
+    target_id = _create_task(client, "Sensor Import Target")
+    _publish(client, target_id, _definition(_bash("echo target")))
+    source_id = _create_task(client, "Sensor Import Source")
+    _publish(client, source_id, _sensor_definition(target_id))
+    exported = _export(client, source_id)
+
+    # A readable existing target still imports cleanly in preview and commit.
+    preview = client.post(
+        "/dags/import",
+        json={"document": exported, "name": "Sensor Import OK", "dry_run": True},
+    )
+    assert preview.status_code == 200, preview.text
+    committed = client.post(
+        "/dags/import",
+        json={"document": exported, "name": "Sensor Import OK", "dry_run": False},
+    )
+    assert committed.status_code == 201, committed.text
+
+    # A nonexistent target fails fast before any task is written.
+    missing = json.loads(json.dumps(exported))
+    missing["definition"]["nodes"][0]["config"]["external_dag_id"] = 999999
+    for dry_run in (True, False):
+        response = client.post(
+            "/dags/import",
+            json={
+                "document": missing,
+                "name": "Sensor Import Missing",
+                "dry_run": dry_run,
+            },
+        )
+        assert response.status_code == 422, response.text
+        assert "target task 999999 not found" in response.json()["detail"]
+
+    # A restricted editor cannot import a sensor pointing at a task they cannot read.
+    create_local_user(client, "import-sensor-editor")
+    folder_id = create_folder(client, "Sensor Import Folder")
+    grant_folder_acl(client, folder_id, "import-sensor-editor", "Editor")
+    headers = login(client, "import-sensor-editor", "secret")
+    for dry_run in (True, False):
+        denied = client.post(
+            "/dags/import",
+            headers=headers,
+            json={
+                "document": exported,
+                "name": "Sensor Import Denied",
+                "folder_id": folder_id,
+                "dry_run": dry_run,
+            },
+        )
+        assert denied.status_code in (403, 422), denied.text
+        assert "task.view on target task" in denied.json()["detail"]
+    names = {row["name"] for row in client.get("/dags", headers=headers).json()}
+    assert "Sensor Import Missing" not in names
+    assert "Sensor Import Denied" not in names
+
+
 def test_import_requires_a_name(client):
     source_id = _create_task(client, "Nameless Source")
     _publish(client, source_id, _definition(_bash("echo ok")))

@@ -717,7 +717,9 @@ def test_sla_sweep_dispatch_limit_skips_unbreached_and_progresses(
         assert sweep_sla_alerts() == breached[10:]
         assert sweep_sla_alerts() == []
         delivered = [json.loads(request["body"])["run_id"] for request in capture.requests]
-        assert delivered == breached
+        # Claim order is deterministic; concurrent delivery may arrive in any order.
+        assert sorted(delivered) == sorted(breached)
+        assert len(delivered) == len(breached)
         assert all(request["path"].endswith("/breached") for request in capture.requests)
         assert all(_run_row(filler).sla_alerted_at is None for filler in fillers)
         sent_ids = {row["resource_id"] for row in _audits(client, "sla_alert_sent")}
@@ -865,6 +867,68 @@ def test_sla_delivery_timeout_is_bounded_and_audited(client, monkeypatch):
     assert detail["error_summary"] == "alert delivery timed out"
     assert _run_row(run_id).status is RunStatus.RUNNING
     assert _run_row(run_id).sla_alerted_at is not None
+
+
+def test_sla_sweep_dispatches_ten_timing_out_alerts_concurrently_within_budget(
+    client, monkeypatch
+):
+    import app.services.sla_alerts as sla_service
+
+    smtp = _smtp_connection(client, "Bounded Sweep SMTP", 2525)
+    dag_id = _task(client, "Bounded Sweep Task")
+    _publish(client, dag_id, _simple_definition())
+    version_id = _version_id(client, dag_id)
+    assert _put_alerts(
+        client,
+        dag_id,
+        alert_on_failure=False,
+        email_enabled=True,
+        email_to=["ops@example.com"],
+        smtp_connection_id=smtp["id"],
+        sla_seconds=60,
+    ).status_code == 200
+
+    runs = [
+        _insert_run(dag_id, version_id, started_ago=200 - offset * 5)
+        for offset in range(10)
+    ]
+    lock = threading.Lock()
+    in_flight = 0
+    max_in_flight = 0
+
+    def delivery_that_times_out(**_kwargs):
+        nonlocal in_flight, max_in_flight
+        with lock:
+            in_flight += 1
+            max_in_flight = max(max_in_flight, in_flight)
+        time.sleep(10.0)
+        with lock:
+            in_flight -= 1
+        return {
+            "email": {"ok": False, "error": "alert delivery timed out", "enabled": True},
+            "webhook": {
+                "ok": False,
+                "error": "webhook alerts are not enabled",
+                "enabled": False,
+            },
+        }
+
+    monkeypatch.setattr(sla_service, "run_alert_channels", delivery_that_times_out)
+    started = time.monotonic()
+    dispatched = sweep_sla_alerts()
+    elapsed = time.monotonic() - started
+
+    assert dispatched == runs
+    assert elapsed < 15.0, f"sweep stalled for {elapsed:.1f}s"
+    assert max_in_flight == len(runs), "alerts were not dispatched concurrently"
+    failed = _audits(client, "sla_alert_failed")
+    assert {row["resource_id"] for row in failed} == {str(run_id) for run_id in runs}
+    assert len(failed) == len(runs)
+    for run_id in runs:
+        row = _run_row(run_id)
+        assert row.status is RunStatus.RUNNING
+        assert row.sla_alerted_at is not None
+    assert _audits(client, "sla_alert_sent") == []
 
 
 def test_sla_alert_at_most_once_across_concurrent_workers(

@@ -11,6 +11,9 @@ The worker sweeps once at startup and at most once an hour after that;
 ``python -m app.worker --sweep-retention`` runs one sweep and exits. Row
 deletes go in short batches so one sweep cannot hold the write lock for a
 full table: about 500 XCom rows, and 200 runs with all of their child rows.
+Deleting expired debug/try-run runs also removes the unpublished snapshot
+``dag_versions`` rows they leave orphaned once no remaining run references
+them and no task points at them as its active version.
 A sweep that removes only empty directories writes no audit row; one that
 removes rows, log files, or runs writes a single ``retention_sweep`` audit
 with every cutoff and count.
@@ -47,6 +50,8 @@ from app.database import (
 from app.models.attempt import Attempt
 from app.models.attempt_xcom import AttemptXcom
 from app.models.connection_slot import ConnectionSlot
+from app.models.dag import Dag
+from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.models.run_input_file import RunInputFile
 from app.models.run_node_dep import RunNodeDep
@@ -86,8 +91,8 @@ def sweep_retention(*, actor: str = "worker", now: datetime | None = None) -> di
         log_files, log_dirs = _delete_expired_log_files(log_cutoff, session)
     finally:
         session.close()
-    deleted_runs = _delete_expired_runs(run_cutoff)
-    if xcom_rows or log_files or deleted_runs:
+    deleted_runs, deleted_versions = _delete_expired_runs(run_cutoff)
+    if xcom_rows or log_files or deleted_runs or deleted_versions:
         _append_sweep_audit(
             actor=actor,
             xcom_cutoff=xcom_cutoff,
@@ -97,12 +102,14 @@ def sweep_retention(*, actor: str = "worker", now: datetime | None = None) -> di
             log_files=log_files,
             log_dirs=log_dirs,
             deleted_runs=deleted_runs,
+            deleted_dag_versions=deleted_versions,
         )
     return {
         "xcom_rows": xcom_rows,
         "log_files": log_files,
         "log_dirs_removed": log_dirs,
         "deleted_runs": deleted_runs,
+        "deleted_dag_versions": deleted_versions,
         "xcom_cutoff": xcom_cutoff,
         "log_cutoff": log_cutoff,
         "run_history_cutoff": run_cutoff,
@@ -132,22 +139,25 @@ def _delete_expired_xcom_rows(cutoff: datetime | None) -> int:
             deleted += len(ids)
 
 
-def _delete_expired_runs(cutoff: datetime | None) -> int:
+def _delete_expired_runs(cutoff: datetime | None) -> tuple[int, int]:
     """Delete finished runs older than ``cutoff`` in bounded batches.
 
     Only success, failed, or cancelled runs that have a finished_at older
     than the cutoff are selected. Child rows are removed before the run row
     so every foreign key stays satisfied: connection slots, XCom rows,
     dependency rows, input files, and schedule fires, then attempts and the
-    run itself. Each batch commits before its log directories are removed.
+    run itself. Unpublished snapshot versions orphaned by the deleted runs
+    are removed in the same transaction. Each batch commits before its log
+    directories are removed. Returns ``(deleted_runs, deleted_dag_versions)``.
     """
     if cutoff is None:
-        return 0
+        return 0, 0
     deleted = 0
+    deleted_versions = 0
     while True:
         with immediate_transaction() as tx:
             rows = tx.session.execute(
-                select(Run.id, Run.dag_id)
+                select(Run.id, Run.dag_id, Run.dag_version_id)
                 .where(Run.status.in_(FINISHED_STATUSES))
                 .where(Run.finished_at.is_not(None))
                 .where(Run.finished_at < cutoff)
@@ -156,15 +166,38 @@ def _delete_expired_runs(cutoff: datetime | None) -> int:
             ).all()
             if not rows:
                 tx.commit()
-                return deleted
+                return deleted, deleted_versions
             run_ids = [int(row.id) for row in rows]
+            version_ids = sorted({int(row.dag_version_id) for row in rows})
             pairs = [(int(row.dag_id), int(row.id)) for row in rows]
             _delete_run_children(tx.session, run_ids)
             result = tx.session.execute(delete(Run).where(Run.id.in_(run_ids)))
             deleted += int(result.rowcount or 0)
+            deleted_versions += _delete_orphan_debug_versions(
+                tx.session, version_ids
+            )
             tx.commit()
         for dag_id, run_id in pairs:
             _remove_run_log_directory(dag_id, run_id)
+
+
+def _delete_orphan_debug_versions(session: Session, version_ids: list[int]) -> int:
+    """Remove unpublished snapshot versions left with no run and no active pointer."""
+    if not version_ids:
+        return 0
+    active_ids = select(Dag.active_version_id).where(Dag.active_version_id.is_not(None))
+    referenced_ids = select(Run.dag_version_id).where(
+        Run.dag_version_id.in_(version_ids)
+    )
+    result = session.execute(
+        delete(DagVersion).where(
+            DagVersion.id.in_(version_ids),
+            DagVersion.published.is_(False),
+            DagVersion.id.not_in(active_ids),
+            DagVersion.id.not_in(referenced_ids),
+        )
+    )
+    return int(result.rowcount or 0)
 
 
 def _delete_run_children(session: Session, run_ids: list[int]) -> None:
@@ -324,6 +357,7 @@ def _append_sweep_audit(
     log_files: int,
     log_dirs: int,
     deleted_runs: int,
+    deleted_dag_versions: int,
 ) -> None:
     with immediate_transaction() as tx:
         append_audit(
@@ -340,6 +374,7 @@ def _append_sweep_audit(
                 "log_files_deleted": log_files,
                 "log_dirs_removed": log_dirs,
                 "deleted_runs": deleted_runs,
+                "dag_versions_deleted": deleted_dag_versions,
             },
         )
         tx.commit()
