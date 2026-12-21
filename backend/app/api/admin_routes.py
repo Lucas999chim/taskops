@@ -62,6 +62,7 @@ from app.services.system_settings import (
     SHOW_BUILTIN_EXAMPLES,
     bounded_scheduler_reason,
     default_scheduler_maintenance,
+    iso_utc_timestamp,
     scheduler_maintenance,
     set_setting,
     show_builtin_examples,
@@ -562,7 +563,7 @@ def update_scheduler_maintenance(
                 "paused": True,
                 "reason": reason,
                 "paused_by": actor.username,
-                "paused_at": moment.isoformat(),
+                "paused_at": iso_utc_timestamp(moment),
             }
             set_setting(session, SCHEDULER_MAINTENANCE, current)
             append_audit(

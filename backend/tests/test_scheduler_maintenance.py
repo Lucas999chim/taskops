@@ -112,14 +112,14 @@ def test_pause_and_resume_round_trip_with_audit_and_me_banner(client, monkeypatc
         "paused": True,
         "reason": "DB upgrade",
         "paused_by": "local-admin",
-        "paused_at": "2026-10-15T08:00:00",
+        "paused_at": "2026-10-15T08:00:00+00:00",
     }
     assert pause.json() == expected_paused
     assert client.get("/admin/settings/scheduler").json() == expected_paused
     assert client.get("/auth/me").json()["scheduler_paused"] == {
         "paused": True,
         "reason": "DB upgrade",
-        "paused_at": "2026-10-15T08:00:00",
+        "paused_at": "2026-10-15T08:00:00+00:00",
     }
 
     paused_row = next(row for row in _audits(client) if row["action"] == "scheduler_paused")
@@ -359,7 +359,7 @@ def test_non_admin_cannot_read_or_write_and_sees_the_banner_on_me(client, monkey
     assert body["scheduler_paused"] == {
         "paused": True,
         "reason": "DR cutover",
-        "paused_at": "2026-10-15T08:00:00",
+        "paused_at": "2026-10-15T08:00:00+00:00",
     }
     assert set(body["scheduler_paused"]) == {"paused", "reason", "paused_at"}
 
@@ -381,18 +381,31 @@ def test_scheduler_setting_routes_require_a_session(client):
     assert write.json()["detail"] == "not authenticated"
 
 
-def test_reason_is_bounded_to_240_characters(client):
+def test_reason_is_bounded_to_240_characters(client, monkeypatch):
+    _clock(monkeypatch, datetime(2026, 10, 15, 8, 0, 0))
     too_long = client.put(
         "/admin/settings/scheduler", json={"paused": True, "reason": "x" * 241}
     )
     assert too_long.status_code == 422, too_long.text
+    padded_too_long = client.put(
+        "/admin/settings/scheduler",
+        json={"paused": True, "reason": "  " + "x" * 241 + "  "},
+    )
+    assert padded_too_long.status_code == 422, padded_too_long.text
     assert client.get("/admin/settings/scheduler").json()["paused"] is False
 
+    # Whitespace is trimmed before max_length is enforced: 240 characters plus
+    # surrounding padding is accepted and stored without the padding.
     exact = "y" * 240
-    ok = client.put("/admin/settings/scheduler", json={"paused": True, "reason": exact})
+    ok = client.put(
+        "/admin/settings/scheduler",
+        json={"paused": True, "reason": f"  {exact}  "},
+    )
     assert ok.status_code == 200, ok.text
     assert ok.json()["reason"] == exact
     assert len(ok.json()["reason"]) == 240
+    assert ok.json()["paused_at"] == "2026-10-15T08:00:00+00:00"
+    assert datetime.fromisoformat(ok.json()["paused_at"]).utcoffset().total_seconds() == 0
 
 
 def test_repeated_pause_and_resume_only_transition_once(client, monkeypatch):
@@ -414,7 +427,7 @@ def test_repeated_pause_and_resume_only_transition_once(client, monkeypatch):
     assert second.status_code == 200, second.text
     assert second.json()["reason"] == "second"
     assert second.json()["paused_by"] == "local-admin"
-    assert second.json()["paused_at"] == "2026-10-15T08:00:00"
+    assert second.json()["paused_at"] == "2026-10-15T08:00:00+00:00"
 
     # An omitted reason does not wipe the current one while still paused.
     third = client.put("/admin/settings/scheduler", json={"paused": True})
@@ -446,6 +459,28 @@ def test_repeated_pause_and_resume_only_transition_once(client, monkeypatch):
     assert noop.status_code == 200, noop.text
     assert _cursor_at(dag_id) == datetime(2026, 10, 15, 8, 0, 0)
     assert sum(row["action"] == "scheduler_resumed" for row in _audits(client)) == 1
+
+
+def test_legacy_naive_paused_at_is_serialized_as_aware_utc(client):
+    with get_session_factory()() as session:
+        set_setting(
+            session,
+            SCHEDULER_MAINTENANCE,
+            {
+                "paused": True,
+                "reason": "Legacy pause",
+                "paused_by": "local-admin",
+                "paused_at": "2026-10-15T08:00:00",
+            },
+        )
+        session.commit()
+
+    state = client.get("/admin/settings/scheduler")
+    assert state.status_code == 200, state.text
+    assert state.json()["paused_at"] == "2026-10-15T08:00:00+00:00"
+    me = client.get("/auth/me")
+    assert me.status_code == 200, me.text
+    assert me.json()["scheduler_paused"]["paused_at"] == "2026-10-15T08:00:00+00:00"
 
 
 def test_malformed_stored_setting_never_pauses_schedules(client, monkeypatch):

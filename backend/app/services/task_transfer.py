@@ -147,11 +147,14 @@ def _find_connection(session: Session, kind: ConnectionKind, ref: object) -> obj
     return None
 
 
-def _row_visible(row: object, allowed: set[int] | None) -> bool:
+def _team_visible(team_id: int | None, allowed: set[int] | None) -> bool:
     if allowed is None:
         return True
-    team_id = getattr(row, "team_id", None)
     return team_id is None or team_id in allowed
+
+
+def _row_visible(row: object, allowed: set[int] | None) -> bool:
+    return _team_visible(getattr(row, "team_id", None), allowed)
 
 
 def _visible_connection_by_name(
@@ -235,16 +238,24 @@ def _walk_config(
             )
 
 
-def export_connection_refs(session: Session, definition: object) -> dict[str, dict[str, str]]:
+def export_connection_refs(
+    session: Session,
+    definition: object,
+    *,
+    allowed: set[int] | None = None,
+) -> dict[str, dict[str, str]]:
     """Map each referenced connection id to portable ``{kind, name}`` only.
 
     Ids overlap across connection tables, so a second kind sharing the same
     numeric id is stored under a ``<kind>:<id>`` key while the first one keeps
-    the plain ``<id>`` key. Import understands both forms.
+    the plain ``<id>`` key. Import understands both forms. Connections outside
+    ``allowed`` are omitted so their names never reach the export.
     """
     refs: dict[str, dict[str, str]] = {}
 
     def add(ref: ConnectionRef) -> None:
+        if not _team_visible(ref.team_id, allowed):
+            return
         entry = {"kind": ref.kind, "name": ref.name}
         base = str(ref.connection_id)
         if base not in refs:
@@ -254,6 +265,66 @@ def export_connection_refs(session: Session, definition: object) -> dict[str, di
 
     _walk_connection_refs(session, definition, add)
     return refs
+
+
+def _redact_out_of_scope_connection_names(
+    session: Session,
+    definition: object,
+    allowed: set[int] | None,
+) -> None:
+    """Clear legacy name-based connection references that are out of scope.
+
+    Numeric ids stay in the graph (the export contract keys those through
+    ``connection_refs``), but a definition that names a connection directly
+    must not leak a connection name from another Team.
+    """
+    if allowed is None or not isinstance(definition, dict):
+        return
+    nodes = definition.get("nodes")
+    if not isinstance(nodes, list):
+        return
+    nodes_by_id: dict[str, list[dict]] = {}
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        raw_id = node.get("id")
+        if isinstance(raw_id, str):
+            nodes_by_id.setdefault(raw_id, []).append(node)
+    refs: list[ConnectionRef] = []
+    _walk_connection_refs(session, definition, refs.append)
+    for ref in refs:
+        if _team_visible(ref.team_id, allowed):
+            continue
+        if isinstance(ref.raw, int) or (isinstance(ref.raw, str) and ref.raw.isdigit()):
+            continue
+        for node in nodes_by_id.get(ref.node_id, []):
+            container: object = node.get("config")
+            for key in ref.path[:-1]:
+                if isinstance(container, dict) and isinstance(key, str):
+                    container = container.get(key)
+                elif (
+                    isinstance(container, list)
+                    and isinstance(key, int)
+                    and 0 <= key < len(container)
+                ):
+                    container = container[key]
+                else:
+                    container = None
+                    break
+            last = ref.path[-1]
+            if (
+                isinstance(container, dict)
+                and isinstance(last, str)
+                and container.get(last) == ref.raw
+            ):
+                container[last] = None
+            elif (
+                isinstance(container, list)
+                and isinstance(last, int)
+                and 0 <= last < len(container)
+                and container[last] == ref.raw
+            ):
+                container[last] = None
 
 
 def export_task_metadata(dag: Dag) -> dict:
@@ -302,8 +373,17 @@ def select_export_definition(
     return version.definition
 
 
-def export_failure_alerts(session: Session, dag: Dag) -> dict:
-    """Portable alert settings: switches/recipients plus ``{kind,name}`` refs."""
+def export_failure_alerts(
+    session: Session,
+    dag: Dag,
+    *,
+    allowed: set[int] | None = None,
+) -> dict:
+    """Portable alert settings: switches/recipients plus ``{kind,name}`` refs.
+
+    Alert connections outside ``allowed`` are omitted like a missing binding so
+    their names are not disclosed to the exporting actor.
+    """
     config = read_alert_config(dag.alert_config)
 
     def connection_ref(kind: ConnectionKind, connection_id: int | None) -> dict[str, str] | None:
@@ -311,7 +391,7 @@ def export_failure_alerts(session: Session, dag: Dag) -> dict:
             return None
         model = _CONNECTION_MODELS[kind]
         row = session.get(model, connection_id)
-        if row is None:
+        if row is None or not _row_visible(row, allowed):
             return None
         return {"kind": kind, "name": str(getattr(row, "name"))}
 
@@ -333,9 +413,17 @@ def export_failure_alerts(session: Session, dag: Dag) -> dict:
     }
 
 
-def build_export_document(session: Session, dag: Dag, definition: dict) -> dict:
+def build_export_document(
+    session: Session,
+    dag: Dag,
+    definition: dict,
+    *,
+    actor: Actor | None = None,
+) -> dict:
     sanitized = sanitize_definition_html(copy.deepcopy(definition))
     clean = sanitized if isinstance(sanitized, dict) else {"nodes": [], "edges": []}
+    allowed = visible_connection_team_ids(session, actor) if actor is not None else None
+    _redact_out_of_scope_connection_names(session, clean, allowed)
     return {
         "schema_version": EXPORT_SCHEMA_VERSION,
         "exported_at": datetime.now(timezone.utc)
@@ -344,8 +432,8 @@ def build_export_document(session: Session, dag: Dag, definition: dict) -> dict:
         .replace("+00:00", "Z"),
         "task": export_task_metadata(dag),
         "definition": clean,
-        "connection_refs": export_connection_refs(session, clean),
-        "failure_alerts": export_failure_alerts(session, dag),
+        "connection_refs": export_connection_refs(session, clean, allowed=allowed),
+        "failure_alerts": export_failure_alerts(session, dag, allowed=allowed),
     }
 
 

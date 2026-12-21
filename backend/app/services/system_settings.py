@@ -6,6 +6,8 @@ on its next request with no restart. Missing rows mean the documented default.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from sqlalchemy.orm import Session
 
 from app.models.system_setting import SystemSetting
@@ -55,6 +57,30 @@ def default_scheduler_maintenance() -> dict:
     return {"paused": False, "reason": "", "paused_by": None, "paused_at": None}
 
 
+def iso_utc_timestamp(value: datetime) -> str:
+    """Serialize an instant as timezone-aware UTC ISO-8601."""
+    aware = (
+        value.replace(tzinfo=timezone.utc)
+        if value.tzinfo is None
+        else value.astimezone(timezone.utc)
+    )
+    return aware.isoformat()
+
+
+def _aware_utc_timestamp(value: object) -> str | None:
+    """Normalize a stored ISO timestamp, treating legacy naive values as UTC."""
+    if not isinstance(value, str):
+        return None
+    raw = value.strip()
+    if raw == "":
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return iso_utc_timestamp(parsed)
+
+
 def bounded_scheduler_reason(value: object) -> str:
     """Strip and bound a maintenance reason so the banner and audit stay small."""
     if not isinstance(value, str):
@@ -72,12 +98,11 @@ def scheduler_maintenance(session: Session) -> dict:
     if not isinstance(value, dict) or value.get("paused") is not True:
         return default_scheduler_maintenance()
     paused_by = value.get("paused_by")
-    paused_at = value.get("paused_at")
     return {
         "paused": True,
         "reason": bounded_scheduler_reason(value.get("reason")),
         "paused_by": paused_by if isinstance(paused_by, str) else None,
-        "paused_at": paused_at if isinstance(paused_at, str) else None,
+        "paused_at": _aware_utc_timestamp(value.get("paused_at")),
     }
 
 

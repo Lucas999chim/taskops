@@ -314,6 +314,40 @@ def _parsed(raw: bytes) -> Message:
     return email.message_from_bytes(raw, policy=policy.default)
 
 
+@pytest.mark.parametrize(
+    "bad_recipient",
+    [
+        "ops@example.com\r\nBcc:evil@example.com",
+        "ops@example.com\nsecond@example.com",
+        "ops@example.com\x00evil@example.com",
+        "ops@example.com\x7f",
+        "ops@example.com\tsecond@example.com",
+    ],
+)
+def test_alert_recipients_reject_ascii_control_characters(client, bad_recipient):
+    smtp = _smtp_connection(client, "Control SMTP", 2525)
+    dag_id = _task(client, "Control Email Task")
+    for field in ("email_to", "email_cc", "email_bcc"):
+        overrides: dict[str, object] = {
+            "alert_on_failure": False,
+            "email_enabled": True,
+            "email_to": ["ops@example.com"],
+            "smtp_connection_id": smtp["id"],
+            field: [bad_recipient],
+        }
+        response = client.put(
+            f"/dags/{dag_id}/failure-alerts", json=_alert_body(**overrides)
+        )
+        assert response.status_code == 422, (field, response.status_code, response.text)
+        assert "control characters" in response.json()["detail"]
+
+    saved = client.get(f"/dags/{dag_id}/failure-alerts").json()
+    assert saved["email_enabled"] is False
+    assert saved["email_to"] == []
+    assert saved["email_cc"] == []
+    assert saved["email_bcc"] == []
+
+
 def test_failure_alert_settings_defaults_validation_and_audit(client):
     smtp = _smtp_connection(client, "Alerts SMTP", 2525)
     http = _http_connection(client, "Alerts Webhook", "https://hooks.example/base", with_auth=True)

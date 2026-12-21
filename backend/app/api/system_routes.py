@@ -32,3 +32,12 @@ class SystemEnvResponse(BaseModel):
 def system_env(response: Response) -> SystemEnvResponse:
     response.headers["Cache-Control"] = "no-store"
     return SystemEnvResponse.model_validate(get_settings().env_banner())
+
+
+@router.head(
+    "/system/env",
+    include_in_schema=False,
+)
+def system_env_head() -> Response:
+    """Public HEAD probe used by the BFF without transferring the badge body."""
+    return Response(status_code=200, headers={"Cache-Control": "no-store"})

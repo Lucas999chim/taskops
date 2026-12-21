@@ -141,7 +141,7 @@ def test_local_user_changes_password_and_me_reports_local(client):
     assert _login(client, "dev-user", "secret1", ip="10.9.1.4").status_code == 401
     fresh = _login(client, "dev-user", "new-secret-2", ip="10.9.1.5")
     assert fresh.status_code == 200, fresh.text
-    assert fresh.json()["auth_source"] == "local_user"
+    assert fresh.json()["auth_source"] == "local"
     with get_session_factory()() as session:
         row = session.scalar(select(LocalUser).where(LocalUser.username == "dev-user"))
         assert row is not None

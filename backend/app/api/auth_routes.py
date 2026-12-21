@@ -136,7 +136,7 @@ def login(
         "token": issued.token,
         "username": actor.username,
         "role": actor.role,
-        "auth_source": actor.auth_source,
+        "auth_source": public_auth_source(actor.auth_source),
         "is_global_admin": is_global_admin(actor),
     }
 

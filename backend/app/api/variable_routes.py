@@ -114,8 +114,14 @@ def create_variable(
     session: Session = Depends(get_db),
 ) -> dict:
     actor = current_actor(request)
-    team = _validated_team(session, body.team_id)
+    # Authorize the requested scope before checking whether the Team row exists
+    # so callers cannot probe Team ids through 403 vs 422 responses.
     _require_team_write(session, actor, body.team_id)
+    if body.is_secret and body.value == "":
+        raise HTTPException(
+            status_code=422, detail="secret variables require a non-empty value"
+        )
+    team = _validated_team(session, body.team_id)
     row = Variable(
         key=body.key,
         value=stored_value(body.value, is_secret=bool(body.is_secret)),
@@ -149,8 +155,10 @@ def update_variable(
     _require_row_write(session, actor, row)
     fields = body.model_fields_set
     if "team_id" in fields:
-        team = _validated_team(session, body.team_id)
+        # Authorization must run before existence validation for the same
+        # reason as create: no Team existence probing through status codes.
         _require_team_write(session, actor, body.team_id)
+        team = _validated_team(session, body.team_id)
         row.team = team
     if "description" in fields:
         if body.description is None:
@@ -163,6 +171,10 @@ def update_variable(
     if "value" in fields:
         if body.value is None:
             raise HTTPException(status_code=422, detail="value is required")
+        if new_secret and body.value == "":
+            raise HTTPException(
+                status_code=422, detail="secret variables require a non-empty value"
+            )
         row.value = stored_value(body.value, is_secret=new_secret)
     elif new_secret != current_secret:
         try:
@@ -171,6 +183,10 @@ def update_variable(
             raise HTTPException(
                 status_code=500, detail="variable value cannot be decrypted"
             ) from None
+        if new_secret and plaintext == "":
+            raise HTTPException(
+                status_code=422, detail="secret variables require a non-empty value"
+            )
         row.value = stored_value(plaintext, is_secret=new_secret)
     row.is_secret = new_secret
     try:
