@@ -167,6 +167,7 @@ export function RunDetailView({
   const [logLoading, setLogLoading] = useState(initialAttempt !== null);
   const [logError, setLogError] = useState<string | null>(null);
   const [logNodeId, setLogNodeId] = useState<string | null>(initialNode);
+  const [logRequestToken, setLogRequestToken] = useState(0);
   const [copiedLog, setCopiedLog] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
@@ -368,7 +369,7 @@ export function RunDetailView({
       stopVisibilityWatch();
       controller.abort();
     };
-  }, [logAttemptId, runId]);
+  }, [logAttemptId, runId, logRequestToken]);
 
   useEffect(() => {
     if (logScrollTarget === null) return;
@@ -400,18 +401,27 @@ export function RunDetailView({
 
   function openLog(context: AttemptContext) {
     switchConsoleTab("logs");
-    if (context.nodeId !== logNodeId || context.attemptId !== logAttemptId) {
+    const sameTarget =
+      context.nodeId === logNodeId && context.attemptId === logAttemptId;
+    if (!sameTarget) {
       resetLogSearch();
       setLogScrollTarget(null);
+      setLogNodeId(context.nodeId);
+      setLogAttemptId(context.attemptId);
+      setLogText("");
+      setLogOffset(0);
+      setLogEof(false);
+      setLogError(null);
+      setCopiedLog(false);
+      setLogLoading(context.attemptId !== null);
+    } else if (context.attemptId !== null) {
+      // Re-selecting the same node (for example after reloading a deep link)
+      // must not clear the visible log while the polling effect is not
+      // re-triggered by a state change; keep the text and restart the pull.
+      setLogError(null);
+      setLogLoading(true);
+      setLogRequestToken((value) => value + 1);
     }
-    setLogNodeId(context.nodeId);
-    setLogAttemptId(context.attemptId);
-    setLogText("");
-    setLogOffset(0);
-    setLogEof(false);
-    setLogError(null);
-    setCopiedLog(false);
-    setLogLoading(context.attemptId !== null);
     writeLogQuery(context);
   }
 

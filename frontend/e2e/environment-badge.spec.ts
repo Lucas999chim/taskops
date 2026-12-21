@@ -128,3 +128,88 @@ test("environment badge and title prefix appear on login and in the header witho
     expect(layout.nav.right).toBeLessThanOrEqual(layout.right.left + 0.5);
   }
 });
+
+test("a long environment label truncates on 390px without clipping the mobile menu", async ({
+  page,
+}) => {
+  const longLabel = "CANARY-PRIMARY-EU-WEST-1";
+  await page.route("**/api/system/env", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ environment_label: longLabel, environment_tone: "blue" }),
+    }),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/login");
+  const loginBadge = page.getByTestId("environment-badge");
+  await expect(loginBadge).toBeVisible();
+  await expect(loginBadge).toHaveText(longLabel);
+  await expect(loginBadge).toHaveAttribute("title", `Environment: ${longLabel}`);
+  const loginOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(loginOverflow).toBeLessThanOrEqual(1);
+
+  await page.getByPlaceholder("Username").fill(USERNAME);
+  await page.locator('input[type="password"]').fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/$/);
+
+  const header = page.locator("header");
+  const badge = header.getByTestId("environment-badge");
+  await expect(badge).toBeVisible();
+  await expect(badge).toHaveText(longLabel);
+  await expect(badge).toHaveAttribute("title", `Environment: ${longLabel}`);
+
+  const styles = await badge.evaluate((element) => {
+    const label = element.querySelector("span");
+    const computed = label ? getComputedStyle(label) : null;
+    const box = element.getBoundingClientRect();
+    return {
+      outerOverflow: getComputedStyle(element).overflow,
+      innerTextOverflow: computed?.textOverflow,
+      innerOverflow: computed?.overflow,
+      innerWhiteSpace: computed?.whiteSpace,
+      width: box.width,
+    };
+  });
+  expect(styles.outerOverflow).toBe("hidden");
+  expect(styles.innerTextOverflow).toBe("ellipsis");
+  expect(styles.innerOverflow).toBe("hidden");
+  expect(styles.innerWhiteSpace).toBe("nowrap");
+  expect(styles.width).toBeLessThanOrEqual(120.5);
+
+  const metrics = await page.evaluate(() => {
+    const headerElement = document.querySelector("header");
+    const menuButton = document.querySelector('button[aria-label="Open navigation menu"]');
+    const badgeElement = document.querySelector('[data-testid="environment-badge"]');
+    if (!headerElement || !menuButton || !badgeElement) return null;
+    const menu = menuButton.getBoundingClientRect();
+    const badgeBox = badgeElement.getBoundingClientRect();
+    return {
+      documentScrollWidth: document.documentElement.scrollWidth,
+      viewportWidth: window.innerWidth,
+      headerScrollWidth: headerElement.scrollWidth,
+      headerClientWidth: headerElement.clientWidth,
+      menuLeft: menu.left,
+      menuRight: menu.right,
+      menuTop: menu.top,
+      menuBottom: menu.bottom,
+      badgeRight: badgeBox.right,
+    };
+  });
+  expect(metrics).not.toBeNull();
+  if (!metrics) return;
+  expect(metrics.documentScrollWidth).toBeLessThanOrEqual(390);
+  expect(metrics.documentScrollWidth).toBeLessThanOrEqual(metrics.viewportWidth + 1);
+  expect(metrics.headerScrollWidth).toBeLessThanOrEqual(metrics.headerClientWidth + 1);
+  expect(metrics.menuLeft).toBeGreaterThanOrEqual(0);
+  expect(metrics.menuRight).toBeLessThanOrEqual(390);
+  expect(metrics.menuTop).toBeGreaterThanOrEqual(0);
+  expect(metrics.menuBottom).toBeLessThanOrEqual(52.5);
+  expect(metrics.badgeRight).toBeLessThanOrEqual(metrics.menuLeft);
+
+  await page.getByRole("button", { name: "Open navigation menu" }).click();
+  await expect(page.locator("#mobile-navigation")).toBeVisible();
+});

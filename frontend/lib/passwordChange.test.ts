@@ -65,4 +65,13 @@ describe("explainPasswordChangeError", () => {
     expect(explainPasswordChangeError(null, 429)).toMatch(/too many failed attempts/i);
     expect(explainPasswordChangeError(null, 500)).toBe("Password change failed (500).");
   });
+
+  it("maps 429 to friendly copy even when the backend detail mentions login attempts", () => {
+    expect(
+      explainPasswordChangeError(
+        { detail: "too many failed login attempts, try again later" },
+        429,
+      ),
+    ).toBe("Too many failed attempts. Try again later.");
+  });
 });

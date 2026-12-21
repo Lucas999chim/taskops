@@ -285,6 +285,153 @@ test("compares v1 with v2, toggles changed-only, and shows No differences for id
   ).toBeVisible();
 });
 
+test("version diff redacts camelCase secrets, string env values, and sensitive input defaults", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  const suffix = `${Date.now()}-secrets`;
+  const created = await json(
+    await page.request.post("/api/dags", {
+      data: { name: `E2E secret diff ${suffix}`, concurrency: 2 },
+    }),
+  );
+  const dagId = created.id as number;
+  const secretDefinition = (level: "old" | "new") => ({
+    nodes: [
+      {
+        id: "start",
+        display_name: "Start",
+        operator: "start",
+        config: {},
+        inputs: [
+          { name: "greeting", type: "string", required: true, sensitive: false },
+          {
+            name: "token",
+            type: "string",
+            required: false,
+            sensitive: true,
+            default: `${level}-default-secret-value`,
+          },
+        ],
+        position: { x: 40, y: 120 },
+      },
+      {
+        id: "call",
+        display_name: "Call API",
+        operator: "bash",
+        pass_output_to_downstream: false,
+        config: {
+          command: `echo ${level}`,
+          accessToken: `${level}-access-token-value`,
+          clientSecret: `${level}-client-secret-value`,
+          apiKey: `${level}-api-key-value`,
+          privateKey: `${level}-private-key-value`,
+          env: `API_KEY=${level}-env-secret-value\nLOG_LEVEL=${level === "old" ? "info" : "debug"}`,
+        },
+        position: { x: 320, y: 120 },
+      },
+    ],
+    edges: [{ source: "start", target: "call" }],
+    variables: [],
+  });
+  const publishableDefinition = (level: "old" | "new") => {
+    const definition = secretDefinition(level);
+    definition.nodes[0].inputs = [
+      { name: "greeting", type: "string", required: true, sensitive: false },
+    ];
+    return definition;
+  };
+  const v1 = await json(
+    await page.request.post(`/api/dags/${dagId}/versions`, {
+      data: { definition: publishableDefinition("old") },
+    }),
+  );
+  const v2 = await json(
+    await page.request.post(`/api/dags/${dagId}/versions`, {
+      data: { definition: publishableDefinition("new"), set_active: true },
+    }),
+  );
+  const v1Id = v1.id as number;
+  const v2Id = v2.id as number;
+
+  const detailFor = (id: number, version: number, level: "old" | "new", active: boolean) => ({
+    id,
+    version,
+    is_active: active,
+    archived: false,
+    created_at: "2026-12-20T08:00:00Z",
+    created_by: null,
+    definition: secretDefinition(level),
+  });
+  await page.route(`**/api/dags/${dagId}/versions/${v1Id}`, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(detailFor(v1Id, 1, "old", false)),
+    }),
+  );
+  await page.route(`**/api/dags/${dagId}/versions/${v2Id}`, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(detailFor(v2Id, 2, "new", true)),
+    }),
+  );
+
+  await page.goto(`/tasks/${dagId}?tab=history`);
+  await expect(page.getByRole("heading", { name: "History", exact: true })).toBeVisible();
+  await page.getByTestId("compare-versions-button").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByTestId("version-diff-summary")).toContainText("~1 modified nodes");
+  await expect(dialog.getByTestId("version-diff-task-summary")).toContainText("1 task setting");
+
+  const tokenRow = dialog.getByTestId("diff-input-token");
+  await expect(tokenRow).toBeVisible();
+  await expect(tokenRow).toHaveAttribute("data-status", "modified");
+  await expect(tokenRow).toContainText("default");
+  await expect(tokenRow).toContainText("[redacted] (changed)");
+  await expect(tokenRow).not.toContainText("old-default-secret-value");
+  await expect(tokenRow).not.toContainText("new-default-secret-value");
+
+  const callNode = dialog.getByTestId("diff-node-call");
+  await expect(callNode).toHaveAttribute("data-status", "modified");
+  const envField = callNode.locator('[data-field-path="config.env"]');
+  await expect(envField).toContainText("API_KEY=[redacted]");
+  await expect(envField).toContainText("LOG_LEVEL=debug");
+  await expect(callNode.locator('[data-field-path="config.accessToken"]')).toContainText(
+    "[redacted] (changed)",
+  );
+  await expect(callNode.locator('[data-field-path="config.clientSecret"]')).toContainText(
+    "[redacted] (changed)",
+  );
+  await expect(callNode.locator('[data-field-path="config.apiKey"]')).toContainText(
+    "[redacted] (changed)",
+  );
+  await expect(callNode.locator('[data-field-path="config.privateKey"]')).toContainText(
+    "[redacted] (changed)",
+  );
+
+  const dialogText = await dialog.innerText();
+  for (const secret of [
+    "old-default-secret-value",
+    "new-default-secret-value",
+    "old-access-token-value",
+    "new-access-token-value",
+    "old-client-secret-value",
+    "new-client-secret-value",
+    "old-api-key-value",
+    "new-api-key-value",
+    "old-private-key-value",
+    "new-private-key-value",
+    "old-env-secret-value",
+    "new-env-secret-value",
+  ]) {
+    expect(dialogText, `leaked ${secret}`).not.toContain(secret);
+  }
+});
+
 test("a task.view viewer can compare published versions and Active vs Current Draft", async ({
   page,
   browser,

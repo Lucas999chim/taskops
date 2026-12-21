@@ -87,12 +87,15 @@ describe("ApiDocsView schema scope", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
-        if (url === "/api/auth/me") {
+        if (url === "/api/auth/session") {
           return jsonResponse({
-            username: "admin",
-            role: "admin",
-            auth_source: "local",
-            is_global_admin: true,
+            authenticated: true,
+            user: {
+              username: "admin",
+              role: "admin",
+              auth_source: "local",
+              is_global_admin: true,
+            },
           });
         }
         if (url === "/api/openapi.json?scope=full") {
@@ -141,5 +144,31 @@ describe("ApiDocsView schema scope", () => {
     expect(document.body.textContent).toContain(
       "Integration API (Public · 2 endpoints)",
     );
+  });
+
+  it("loads the public schema for anonymous readers without calling the 401 auth/me route", async () => {
+    const requests: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        requests.push(url);
+        if (url === "/api/auth/session") {
+          return jsonResponse({ authenticated: false, user: null });
+        }
+        if (url === "/api/openapi.json?scope=integration") {
+          return jsonResponse(INTEGRATION_SCHEMA);
+        }
+        throw new Error(`unexpected fetch ${url}`);
+      }),
+    );
+
+    act(() => root.render(<ApiDocsView />));
+    await flush();
+
+    expect(requests).not.toContain("/api/auth/me");
+    expect(document.body.textContent).toContain("Integration API (Public · 2 endpoints)");
+    expect(document.body.textContent).toContain("Sign in as a global admin");
+    expect(document.querySelector('[data-testid="scalar-spec"]')?.textContent).toBe("2 paths");
   });
 });

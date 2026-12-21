@@ -208,6 +208,7 @@ function parseTab(value: string | undefined): WorkspaceTab {
 
 export function TaskWorkspace() {
   const { me } = useSession();
+  const schedulerPaused = me?.scheduler_paused?.paused === true;
   const router = useRouter();
   const pathname = usePathname();
   const params = useParams<{ id?: string | string[] }>();
@@ -1155,10 +1156,21 @@ export function TaskWorkspace() {
                                 />
                                 <span className="truncate">{task.name}</span>
                                 {task.published && task.schedule_enabled ? (
-                                  <CalendarClock
-                                    className="ml-auto size-3 shrink-0 text-fg-muted"
-                                    aria-label="Scheduled"
-                                  />
+                                  <span className="ml-auto flex shrink-0 items-center gap-1">
+                                    <CalendarClock
+                                      className="size-3 shrink-0 text-fg-muted"
+                                      aria-label="Scheduled"
+                                    />
+                                    {schedulerPaused ? (
+                                      <span
+                                        data-testid="task-explorer-paused"
+                                        title="Scheduler paused for maintenance"
+                                        className="rounded-full border border-amber-300 bg-amber-50 px-1 text-[9px] font-medium leading-4 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+                                      >
+                                        Paused
+                                      </span>
+                                    ) : null}
+                                  </span>
                                 ) : null}
                               </Link>
                             </li>
@@ -1233,6 +1245,7 @@ export function TaskWorkspace() {
               key={selectedFolderId ?? "none"}
               folder={folders.find((folder) => folder.id === selectedFolderId) ?? null}
               tasks={tasks.filter((task) => task.folder_id === selectedFolderId)}
+              schedulerPaused={schedulerPaused}
               canCreateTask={
                 admin ||
                 folders.find((folder) => folder.id === selectedFolderId)?.can_create_task === true
@@ -1370,6 +1383,15 @@ export function TaskWorkspace() {
                   <span className="inline-flex items-center gap-1">
                     <CalendarClock className="size-3.5" aria-hidden="true" />
                     Next {formatInZone(detail.schedule_next_run_at, detail.schedule_timezone ?? "")}
+                    {me?.scheduler_paused?.paused === true ? (
+                      <span
+                        data-testid="task-header-paused"
+                        title="Scheduler paused for maintenance"
+                        className="ml-1 inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+                      >
+                        Paused
+                      </span>
+                    ) : null}
                   </span>
                 ) : null}
               </div>
@@ -1827,12 +1849,14 @@ function FolderPane({
   folder,
   tasks,
   canCreateTask,
+  schedulerPaused,
   onCreate,
   onImport,
 }: {
   folder: FolderRow | null;
   tasks: TaskRow[];
   canCreateTask: boolean;
+  schedulerPaused: boolean;
   onCreate: () => void;
   onImport: () => void;
 }) {
@@ -1894,6 +1918,15 @@ function FolderPane({
                           <span className="inline-flex items-center gap-1">
                             <CalendarClock className="size-3" aria-hidden="true" />
                             Scheduled
+                            {schedulerPaused ? (
+                              <span
+                                data-testid="task-list-paused"
+                                title="Scheduler paused for maintenance"
+                                className="rounded-full border border-amber-300 bg-amber-50 px-1.5 py-px text-[10px] font-medium text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+                              >
+                                Paused
+                              </span>
+                            ) : null}
                           </span>
                         ) : null}
                       </span>

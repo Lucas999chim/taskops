@@ -32,11 +32,17 @@ export function ApiDocsView() {
     async function bootstrap() {
       let me: SessionUser | null = null;
       try {
-        const response = await fetch("/api/auth/me", {
+        const response = await fetch("/api/auth/session", {
           credentials: "same-origin",
           cache: "no-store",
         });
-        if (response.ok) me = (await response.json()) as SessionUser;
+        if (response.ok) {
+          const body: unknown = await response.json().catch(() => null);
+          if (body && typeof body === "object" && "user" in body) {
+            const candidate = (body as { user?: unknown }).user;
+            if (candidate && typeof candidate === "object") me = candidate as SessionUser;
+          }
+        }
       } catch {
         // Anonymous readers still get the public Integration schema.
       }

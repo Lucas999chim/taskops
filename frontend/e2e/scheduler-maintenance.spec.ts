@@ -109,6 +109,68 @@ test("admin pauses and resumes schedules while signed-in users see the maintenan
     }
     expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth + 1);
 
+    // Scheduled task lists show a Paused indicator while maintenance is on.
+    const scheduledTask = (await (
+      await ok(
+        await api.post("/api/dags", {
+          headers: adminHeaders,
+          data: { name: `E2E Maint Paused ${Date.now()}`, concurrency: 1 },
+        }),
+      )
+    ).json()) as { id: number; name: string };
+    await ok(
+      await api.post(`/api/dags/${scheduledTask.id}/versions`, {
+        headers: adminHeaders,
+        data: {
+          definition: {
+            nodes: [
+              {
+                id: "start",
+                display_name: "Start",
+                operator: "start",
+                config: {},
+                position: { x: 40, y: 120 },
+              },
+              {
+                id: "work",
+                display_name: "Work",
+                operator: "bash",
+                config: { command: "echo maintenance" },
+                position: { x: 320, y: 120 },
+              },
+            ],
+            edges: [{ source: "start", target: "work" }],
+            variables: [],
+          },
+        },
+      }),
+    );
+    await ok(
+      await api.put(`/api/dags/${scheduledTask.id}/schedule`, {
+        headers: adminHeaders,
+        data: { enabled: true, cron: "0 0 1 1 *", timezone: "UTC", catch_up: false },
+      }),
+    );
+
+    await page.goto(`/tasks/${scheduledTask.id}`);
+    const taskLink = page.getByRole("link", { name: scheduledTask.name }).first();
+    await expect(taskLink).toBeVisible({ timeout: 20_000 });
+    await expect(taskLink.getByTestId("task-explorer-paused")).toHaveText("Paused");
+    await expect(page.getByTestId("task-header-paused")).toHaveText("Paused", {
+      timeout: 20_000,
+    });
+
+    await page.goto("/");
+    await page.getByLabel("Search tasks").fill(scheduledTask.name);
+    const dashboardTask = page
+      .getByTestId("dashboard-task")
+      .filter({ hasText: scheduledTask.name });
+    await expect(dashboardTask).toBeVisible({ timeout: 15_000 });
+    await expect(dashboardTask.getByTestId("dashboard-task-paused")).toHaveText("Paused");
+
+    await page.goto("/admin?tab=health");
+    await expect(page.getByTestId("scheduler-maintenance-card")).toBeVisible();
+
     const state = await (
       await ok(await api.get("/api/admin/settings/scheduler", { headers: adminHeaders }))
     ).json();

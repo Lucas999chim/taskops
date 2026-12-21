@@ -685,7 +685,8 @@ def test_send_test_alert_email_webhook_feedback_and_timeout(client, allow_loopba
 
         assert len(capture.requests) == 1
         posted = capture.requests[0]
-        assert posted["path"] == "/alerts/hook"
+        # A leading slash is appended under the connection base path.
+        assert posted["path"] == "/api/alerts/hook"
         assert posted["headers"]["content-type"].startswith("application/json")
         payload = json.loads(posted["body"])
         assert payload["event"] == "test_alert"
@@ -693,6 +694,22 @@ def test_send_test_alert_email_webhook_feedback_and_timeout(client, allow_loopba
         assert payload["task_name"] == "Test Alert Task"
         assert SMTP_PASSWORD not in posted["body"].decode()
         assert HTTP_PASSWORD not in posted["body"].decode()
+
+        # Without a leading slash the path resolves to the same base-relative URL.
+        relative = _put_alerts(
+            client,
+            dag_id,
+            alert_on_failure=True,
+            webhook_enabled=True,
+            http_connection_id=http["id"],
+            webhook_path="alerts/hook",
+        )
+        assert relative.status_code == 200, relative.text
+        capture.requests.clear()
+        relative_test = client.post(f"/dags/{dag_id}/failure-alerts/test")
+        assert relative_test.status_code == 200, relative_test.text
+        assert relative_test.json()["webhook"]["ok"] is True
+        assert [item["path"] for item in capture.requests] == ["/api/alerts/hook"]
 
         # Submitted (unsaved) valid settings are tested without being persisted.
         submitted = _put_alerts(
@@ -718,7 +735,7 @@ def test_send_test_alert_email_webhook_feedback_and_timeout(client, allow_loopba
         assert override.json()["email"]["ok"] is False
         assert override.json()["email"]["error"] == "email alerts are not enabled"
         assert override.json()["webhook"]["ok"] is True
-        assert [item["path"] for item in capture.requests] == ["/override/hook"]
+        assert [item["path"] for item in capture.requests] == ["/api/override/hook"]
         # The saved path was not changed by the submitted test.
         assert client.get(f"/dags/{dag_id}/failure-alerts").json()["webhook_path"] == "/submitted/hook"
 
@@ -1140,11 +1157,27 @@ def test_connection_delete_guard_reports_alert_reference_count(client):
     assert still_blocked.status_code == 409, still_blocked.text
     assert still_blocked.json()["detail"]["reference_count"] == 1
     assert "1" in still_blocked.json()["detail"]["message"]
+    assert "active failure alerts" in still_blocked.json()["detail"]["message"]
     assert [row["id"] for row in still_blocked.json()["detail"]["tasks"]] == [second]
 
-    assert _put_alerts(client, second).status_code == 200
+    # A task that keeps connection IDs while alerts are disabled is unbound:
+    # deleting the connection clears those retained references instead of 409.
+    dormant = _put_alerts(
+        client,
+        second,
+        alert_on_failure=False,
+        smtp_connection_id=smtp["id"],
+        http_connection_id=http["id"],
+    )
+    assert dormant.status_code == 200, dormant.text
+    assert dormant.json()["smtp_connection_id"] == smtp["id"]
+    assert dormant.json()["http_connection_id"] == http["id"]
     assert client.delete(f"/smtp-connections/{smtp['id']}").status_code == 204
     assert client.delete(f"/http-connections/{http['id']}").status_code == 204
+    cleared = client.get(f"/dags/{second}/failure-alerts").json()
+    assert cleared["smtp_connection_id"] is None
+    assert cleared["http_connection_id"] is None
+    assert cleared["alert_on_failure"] is False
 
 
 def test_export_import_clone_failure_alert_portability(client):

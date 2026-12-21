@@ -37,6 +37,9 @@ export function validatePasswordChange(
 
 /** Turn an API error body into a sentence the dialog can show inline. */
 export function explainPasswordChangeError(body: unknown, status: number): string {
+  // The password-change rate limiter keeps its own friendly copy even when the
+  // backend detail mentions failed login attempts.
+  if (status === 429) return "Too many failed attempts. Try again later.";
   if (body && typeof body === "object" && "detail" in body) {
     const detail = (body as { detail: unknown }).detail;
     if (typeof detail === "string" && detail.trim() !== "") return detail;
@@ -48,6 +51,5 @@ export function explainPasswordChangeError(body: unknown, status: number): strin
       }
     }
   }
-  if (status === 429) return "Too many failed attempts. Try again later.";
   return `Password change failed (${status}).`;
 }

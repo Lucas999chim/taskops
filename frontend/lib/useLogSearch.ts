@@ -59,6 +59,16 @@ export function useLogSearch({
   );
   const currentIndex =
     matches.length > 0 ? Math.min(activeIndex, matches.length - 1) : -1;
+  const activeErrorLine =
+    activeError !== null &&
+    lines.some(
+      (line) =>
+        line.isError &&
+        line.nodeId === activeError.nodeId &&
+        line.lineIndex === activeError.lineIndex,
+    )
+      ? activeError
+      : null;
 
   const emit = useCallback((target: LogSearchTarget) => {
     onNavigateRef.current?.(target);
@@ -68,8 +78,21 @@ export function useLogSearch({
     (value: string) => {
       setQueryValue(value);
       setActiveIndex(0);
+      const trimmed = value.trim();
+      if (errorsOnly) {
+        // Editing or clearing the keyword keeps the current error highlight.
+        // Only a non-empty query with zero matching error lines clears it.
+        if (trimmed === "") return;
+        const nextMatches = findMatches(lines, trimmed, { errorsOnly: true });
+        if (nextMatches.length > 0) {
+          emit({ kind: "match", match: nextMatches[0] });
+        } else {
+          setActiveError(null);
+        }
+        return;
+      }
       setActiveError(null);
-      const nextMatches = findMatches(lines, value.trim(), { errorsOnly });
+      const nextMatches = findMatches(lines, trimmed, { errorsOnly: false });
       if (nextMatches.length > 0) {
         emit({ kind: "match", match: nextMatches[0] });
       }
@@ -139,7 +162,7 @@ export function useLogSearch({
     matches,
     activeIndex: currentIndex,
     errorCount: errorLines.length,
-    activeErrorLine: activeError,
+    activeErrorLine,
     navigate,
     nextError,
     reset,

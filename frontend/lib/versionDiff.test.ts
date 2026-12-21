@@ -534,6 +534,121 @@ describe("buildFieldDiff", () => {
     expect(diff.variables[0].status).toBe("modified");
   });
 
+  it("masks camelCase secret keys and string-typed env values", () => {
+    for (const key of [
+      "accessToken",
+      "refreshToken",
+      "clientSecret",
+      "apiKey",
+      "privateKey",
+      "webhookSecret",
+      "APIKey",
+    ]) {
+      expect(isSensitiveKey(key), key).toBe(true);
+    }
+    for (const key of ["maxRetries", "displayName", "publicUrl", "tokenizer"]) {
+      expect(isSensitiveKey(key), key).toBe(false);
+    }
+
+    const camelToken = buildFieldDiff(
+      "config.accessToken",
+      "accessToken",
+      "camel-old-secret",
+      "camel-new-secret",
+    )!;
+    expect(camelToken.masked).toBe(true);
+    expect(JSON.stringify(camelToken)).not.toContain("camel-old-secret");
+    expect(JSON.stringify(camelToken)).not.toContain("camel-new-secret");
+    expect(camelToken.lines).toEqual([
+      { type: "remove", leftLine: null, rightLine: null, text: "[redacted]" },
+      { type: "add", leftLine: null, rightLine: null, text: "[redacted] (changed)" },
+    ]);
+
+    const beforeEnv = [
+      "API_KEY=old-env-secret",
+      "LOG_LEVEL=info",
+      "export CLIENT_SECRET='old-client-secret'",
+      "  accessToken=tok-old",
+    ].join("\n");
+    const afterEnv = [
+      "API_KEY=new-env-secret",
+      "LOG_LEVEL=debug",
+      "export CLIENT_SECRET='new-client-secret'",
+      "  accessToken=tok-new",
+    ].join("\n");
+    const env = buildFieldDiff("config.env", "env", beforeEnv, afterEnv)!;
+    expect(env.masked).toBe(true);
+    expect(env.kind).toBe("lines");
+    const envText = JSON.stringify(env);
+    for (const secret of [
+      "old-env-secret",
+      "new-env-secret",
+      "old-client-secret",
+      "new-client-secret",
+      "tok-old",
+      "tok-new",
+    ]) {
+      expect(envText).not.toContain(secret);
+    }
+    expect(env.after).toBe(
+      [
+        "API_KEY=[redacted]",
+        "LOG_LEVEL=debug",
+        "export CLIENT_SECRET=[redacted]",
+        "  accessToken=[redacted]",
+      ].join("\n"),
+    );
+    expect(env.lines).toContainEqual({
+      type: "same",
+      leftLine: 1,
+      rightLine: 1,
+      text: "API_KEY=[redacted]",
+    });
+    expect(env.lines).toContainEqual({
+      type: "remove",
+      leftLine: 2,
+      rightLine: null,
+      text: "LOG_LEVEL=info",
+    });
+    expect(env.lines).toContainEqual({
+      type: "add",
+      leftLine: null,
+      rightLine: 2,
+      text: "LOG_LEVEL=debug",
+    });
+
+    const onlySecretChanged = buildFieldDiff(
+      "config.env",
+      "env",
+      "API_KEY=first-secret\nLOG_LEVEL=info",
+      "API_KEY=second-secret\nLOG_LEVEL=info",
+    )!;
+    expect(onlySecretChanged.masked).toBe(true);
+    expect(JSON.stringify(onlySecretChanged)).not.toContain("first-secret");
+    expect(JSON.stringify(onlySecretChanged)).not.toContain("second-secret");
+    expect(onlySecretChanged.lines).toContainEqual({
+      type: "add",
+      leftLine: null,
+      rightLine: null,
+      text: "[redacted] (changed)",
+    });
+
+    const snapshotDiff = diffDefinitions(
+      {
+        nodes: [{ ...START_V1, config: { env: "API_KEY=snapshot-old-secret\nMODE=dev" } }],
+        edges: [],
+      },
+      {
+        nodes: [{ ...START_V1, config: { env: "API_KEY=snapshot-new-secret\nMODE=prod" } }],
+        edges: [],
+      },
+    );
+    const snapshotText = JSON.stringify(snapshotDiff);
+    expect(snapshotText).not.toContain("snapshot-old-secret");
+    expect(snapshotText).not.toContain("snapshot-new-secret");
+    expect(snapshotText).toContain("API_KEY=[redacted]");
+  });
+
   it("redacts a sensitive input field default even when the snapshot is malformed", () => {
     const diff = diffDefinitions(
       {
@@ -564,6 +679,22 @@ describe("buildFieldDiff", () => {
     expect(serialized).not.toContain("leak-two");
     expect(diff.inputs[0].status).toBe("modified");
     expect(diff.inputs[0].before?.default).toBe("[redacted]");
+    const defaultField = diff.inputs[0].fields.find(
+      (field) => field.path === "inputs.token.default",
+    );
+    expect(defaultField).toMatchObject({
+      label: "default",
+      masked: true,
+      before: "[redacted]",
+      after: "[redacted]",
+    });
+    expect(defaultField?.lines).toEqual([
+      { type: "remove", leftLine: null, rightLine: null, text: "[redacted]" },
+      { type: "add", leftLine: null, rightLine: null, text: "[redacted] (changed)" },
+    ]);
+    expect(diff.inputs[0].lines.map((line) => line.text)).toContain(
+      "default: [redacted] (changed)",
+    );
   });
 });
 

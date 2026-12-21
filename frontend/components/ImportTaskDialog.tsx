@@ -164,6 +164,58 @@ export function ImportTaskDialog({
             Draft with its schedule disabled; connections are re-bound by kind and name.
           </DialogDescription>
         </DialogHeader>
+        {preview ? (
+          <div
+            data-testid="import-preview"
+            className="max-h-[30vh] shrink-0 space-y-2 overflow-y-auto rounded-lg border border-border bg-surface-2/60 p-3 text-xs"
+          >
+            {missing.length > 0 ? (
+              <div
+                role="alert"
+                data-testid="import-missing-connections"
+                className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 p-2"
+              >
+                <p className="font-medium text-foreground">
+                  Missing connections ({missing.length})
+                </p>
+                <ul className="list-disc space-y-0.5 pl-4 text-fg-secondary">
+                  {missing.map((item, index) => (
+                    <li key={`${item.node_id}-${item.field}-${item.kind}-${item.name}-${index}`}>
+                      <span className="font-mono">
+                        {item.node_id}.{item.field}
+                      </span>{" "}
+                      · {item.kind} &quot;{item.name}&quot; will be left unbound.
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-fg-muted">
+                  Bind the missing connections on the Design canvas before publishing.
+                </p>
+              </div>
+            ) : (
+              <p className="font-medium text-emerald-700 dark:text-emerald-300">
+                All referenced connections matched and will be re-bound by name.
+              </p>
+            )}
+            <div className="space-y-0.5">
+              <p className="text-sm font-medium text-foreground">
+                Preview: {preview.name}
+              </p>
+              <p data-testid="import-preview-nodes" className="text-fg-secondary">
+                {preview.nodes_count} node{preview.nodes_count === 1 ? "" : "s"} ·{" "}
+                {preview.edges_count} edge{preview.edges_count === 1 ? "" : "s"}
+                {preview.matched_connections > 0
+                  ? ` · ${preview.matched_connections} connection${
+                      preview.matched_connections === 1 ? "" : "s"
+                    } matched`
+                  : ""}
+              </p>
+            </div>
+            <p className="text-fg-muted">
+              Creates an unpublished Draft with schedule disabled.
+            </p>
+          </div>
+        ) : null}
         <form
           className="flex min-h-0 flex-1 flex-col gap-4"
           onSubmit={(event) => {
@@ -245,56 +297,12 @@ export function ImportTaskDialog({
               )}
             </div>
 
-            {preview ? (
-              <div
-                data-testid="import-preview"
-                className="space-y-2 rounded-lg border border-border bg-surface-2/60 p-3 text-xs"
-              >
-                <p className="text-sm font-medium text-foreground">
-                  Preview: {preview.name}
-                </p>
-                <p data-testid="import-preview-nodes" className="text-fg-secondary">
-                  {preview.nodes_count} node{preview.nodes_count === 1 ? "" : "s"} ·{" "}
-                  {preview.edges_count} edge{preview.edges_count === 1 ? "" : "s"}
-                  {preview.matched_connections > 0
-                    ? ` · ${preview.matched_connections} connection${
-                        preview.matched_connections === 1 ? "" : "s"
-                      } matched`
-                    : ""}
-                </p>
-                {missing.length > 0 ? (
-                  <div
-                    role="alert"
-                    data-testid="import-missing-connections"
-                    className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 p-2"
-                  >
-                    <p className="font-medium text-foreground">
-                      Missing connections ({missing.length})
-                    </p>
-                    <ul className="list-disc space-y-0.5 pl-4 text-fg-secondary">
-                      {missing.map((item, index) => (
-                        <li key={`${item.node_id}-${item.field}-${item.kind}-${item.name}-${index}`}>
-                          <span className="font-mono">
-                            {item.node_id}.{item.field}
-                          </span>{" "}
-                          · {item.kind} &quot;{item.name}&quot; will be left unbound.
-                        </li>
-                      ))}
-                    </ul>
-                    <p className="text-fg-muted">
-                      Bind the missing connections on the Design canvas before publishing.
-                    </p>
-                  </div>
-                ) : (
-                  <p className="text-fg-muted">
-                    All referenced connections matched and will be re-bound by name.
-                  </p>
-                )}
-                <p className="text-fg-muted">
-                  Creates an unpublished Draft with schedule disabled.
-                </p>
-              </div>
-            ) : null}
+            {preview ? null : (
+              <p className="text-xs text-fg-muted">
+                Preview checks connections before importing; missing connections are listed at
+                the top of this dialog.
+              </p>
+            )}
             {error ? (
               <p role="alert" className="text-xs text-destructive">
                 {error}
