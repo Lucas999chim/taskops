@@ -965,7 +965,10 @@ def test_timeout_expires_cleanly(client, node_mode, servers):
                     "path": "/status",
                     "expected_status": "200",
                     "poke_interval_seconds": 5,
-                    "timeout_seconds": 1,
+                    # Node mode spawns a cold Python child per poke; keep the
+                    # deadline well above child startup so the first poke is
+                    # not failed by its own timeout on a loaded CI runner.
+                    "timeout_seconds": 30,
                 }
             )
         ],
@@ -979,7 +982,9 @@ def test_timeout_expires_cleanly(client, node_mode, servers):
         session.execute(
             update(Attempt)
             .where(Attempt.id == watch["id"])
-            .values(first_started_at=datetime.now(timezone.utc) - timedelta(seconds=5))
+            # Move the original deadline into the past: the parked attempt is
+            # now expired even though it started with a generous timeout.
+            .values(first_started_at=datetime.now(timezone.utc) - timedelta(seconds=60))
         )
         session.commit()
     body = _wait_for_status(client, run_id, {"failed", "cancelled", "success"})
