@@ -1023,6 +1023,7 @@ test("operator palette search filters groups, shows descriptions, and adds match
   ).toContainText("*");
 
   await search.fill("sensor");
+  await expect(palette.getByTestId("operator-palette-item-http_sensor")).toBeVisible();
   await expect(palette.getByTestId("operator-palette-item-sftp_sensor")).toBeVisible();
   await expect(palette.getByTestId("operator-palette-item-sql_sensor")).toBeVisible();
   await expect(palette.getByTestId("operator-palette-item-python_sensor")).toBeVisible();

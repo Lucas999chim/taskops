@@ -28,9 +28,9 @@ function entryText(entry: (typeof OPERATOR_GUIDE)[NodeOperator]): string {
 }
 
 describe("operator guide coverage", () => {
-  it("covers all 19 built-in operators plus start with no extra keys", () => {
+  it("covers all 20 built-in operators plus start with no extra keys", () => {
     expect(Object.keys(OPERATOR_GUIDE).sort()).toEqual([...ALL_OPERATORS].sort());
-    expect(ALL_OPERATORS).toHaveLength(20);
+    expect(ALL_OPERATORS).toHaveLength(21);
   });
 
   it("gives every operator a complete guide with summary, parameter help, examples and rules", () => {
@@ -85,6 +85,8 @@ describe("operator guide coverage", () => {
     expect(names("trigger_task").has("on_conflict")).toBe(true);
     expect(names("trigger_task").has("propagate_failure")).toBe(true);
     expect(names("http").has("headers")).toBe(true);
+    expect(names("http_sensor").has("headers")).toBe(true);
+    expect(names("http_sensor").has("request_timeout_seconds")).toBe(true);
     expect(names("python").has("args")).toBe(true);
     expect(names("sql_export").has("sheets")).toBe(true);
     expect(names("timedelta").has("soft_fail")).toBe(true);
@@ -115,7 +117,7 @@ describe("operator guide coverage", () => {
       script: 3,
       sql: 4,
       network: 3,
-      sensors: 5,
+      sensors: 6,
       notification: 1,
     });
     expect(operatorsByCategory().map((entry) => entry.id)).toContain("start");
@@ -166,6 +168,7 @@ describe("operator guide accuracy notes", () => {
     expect(advanced).toContain("not retried");
     for (const id of [
       "timedelta",
+      "http_sensor",
       "sftp_sensor",
       "sql_sensor",
       "external_task_sensor",
@@ -176,6 +179,51 @@ describe("operator guide accuracy notes", () => {
       expect(text, id.toLowerCase()).toContain("soft_fail");
       expect(text, id).toContain("Test this node");
     }
+  });
+
+  it("documents http_sensor matching modes, guards, bounds, and timeout", () => {
+    const text = entryText(OPERATOR_GUIDE.http_sensor);
+    for (const expected of [
+      "status_only",
+      "json_path_equals",
+      "json_path",
+      "expected_value",
+      "regex",
+      "pattern",
+      "expected_status",
+      "request_timeout_seconds",
+      "poke_interval_seconds",
+      "5 to 3600",
+      "64 KiB",
+      "4096",
+      "512",
+      "RE2",
+      "linear time",
+      "catastrophic backtracking",
+      "Lookahead, lookbehind, and backreferences",
+      "linear-time regex syntax",
+      "base origin",
+      "Private, loopback, link-local, and reserved addresses are refused",
+      "Redirects are never followed",
+      "rescheduled",
+      "matched",
+      "status_code",
+      "body",
+      "No soft_fail",
+      "first_started_at",
+      "Test this node",
+    ]) {
+      expect(text, expected).toContain(expected);
+    }
+    expect(OPERATOR_GUIDE.http_sensor.category).toBe("sensors");
+    expect(OPERATOR_GUIDE.http_sensor.kind).toBe("sensor");
+    expect(OPERATOR_GUIDE.http_sensor.xcom).toMatchObject({
+      supported: true,
+      keys: ["status_code", "body (bounded text)", "matched"],
+    });
+    expect(searchOperatorGuide("HTTP Sensor").operators.map((hit) => hit.id)).toContain(
+      "http_sensor",
+    );
   });
 
   it("documents trigger_task orchestration, guards, preview, and independent child lifecycle", () => {
@@ -435,6 +483,7 @@ describe("operator XCom usage hints", () => {
       for (const key of keys) expect(text, `${id}.${key}`).toContain(key);
     };
     expectKeys("http", ["output_path", "status_code", "headers"]);
+    expectKeys("http_sensor", ["status_code", "body", "matched"]);
     expectKeys("sql_export", ["row_count", "format", "output_path", "byte_size", "sheets"]);
     expectKeys("sftp", ["local_path", "remote_path", "byte_size", "direction"]);
     expectKeys("trigger_task", ["child_run_id", "target_dag_id", "child_status"]);

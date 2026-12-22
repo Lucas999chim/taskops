@@ -287,6 +287,7 @@ test("operator guide page supports search, category navigation, deep links, copy
   await search.fill("soft_fail");
   for (const id of [
     "timedelta",
+    "http_sensor",
     "sftp_sensor",
     "sql_sensor",
     "external_task_sensor",
@@ -295,6 +296,13 @@ test("operator guide page supports search, category navigation, deep links, copy
     await expect(page.getByTestId(`guide-search-operator-${id}`)).toBeVisible();
   }
   await expect(page.getByTestId("guide-search-section-trigger-rules")).toBeVisible();
+
+  await page.goto("/operator-guide?operator=http_sensor");
+  const httpSensorDetail = page.getByTestId("guide-operator-detail");
+  await expect(httpSensorDetail).toContainText("HTTP Sensor");
+  await expect(httpSensorDetail).toContainText("request_timeout_seconds");
+  await expect(httpSensorDetail).toContainText("json_path_equals");
+  await page.goto("/operator-guide");
 
   await search.fill("autocommit");
   await expect(page.getByTestId("guide-search-operator-sql_execute")).toBeVisible();

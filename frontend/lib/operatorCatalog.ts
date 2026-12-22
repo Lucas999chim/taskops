@@ -98,6 +98,7 @@ const BUILTIN_ICONS: Record<string, string> = {
   branch: "GitBranch",
   empty: "Circle",
   http: "Globe",
+  http_sensor: "Rss",
   sftp: "Upload",
   sftp_sensor: "Radar",
   sql_sensor: "ShieldCheck",

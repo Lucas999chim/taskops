@@ -1,9 +1,13 @@
 import {
+  MAX_HTTP_SENSOR_PATTERN_LENGTH,
+  MAX_HTTP_SENSOR_POKE_SECONDS,
+  MAX_HTTP_SENSOR_REQUEST_TIMEOUT_SECONDS,
   MAX_RETRY_DELAY_SECONDS,
   MAX_SENSOR_POKE_SECONDS,
   MAX_TIMEOUT_SECONDS,
   MAX_TRIGGER_POKE_SECONDS,
   MAX_WAIT_SECONDS,
+  MIN_HTTP_SENSOR_POKE_SECONDS,
   MIN_TRIGGER_POKE_SECONDS,
   isBranchOp,
   isOperator,
@@ -89,6 +93,46 @@ function branchEdgeIssue(node: DagNode, edges: readonly DagEdge[]): ValidationRu
     message = "Connect both true and false branches (missing false).";
   }
   return rule(node, "branches", message, legacy, "branch");
+}
+
+/**
+ * RE2 matches in linear time and rejects backtracking-only constructs.
+ * Return the first unsupported construct so the canvas can explain it before
+ * a run reaches the backend regex compiler.
+ */
+export function unsupportedRe2Syntax(
+  pattern: string,
+): "lookahead" | "lookbehind" | "backreference" | null {
+  let inClass = false;
+  for (let index = 0; index < pattern.length; index += 1) {
+    const char = pattern[index];
+    if (char === "\\") {
+      const next = pattern[index + 1];
+      if (!inClass && next !== undefined && next >= "1" && next <= "9") {
+        return "backreference";
+      }
+      if (!inClass && next === "k" && pattern[index + 2] === "<") {
+        return "backreference";
+      }
+      index += 1;
+      continue;
+    }
+    if (inClass) {
+      if (char === "]") inClass = false;
+      continue;
+    }
+    if (char === "[") {
+      inClass = true;
+      continue;
+    }
+    if (char === "(" && pattern[index + 1] === "?") {
+      const rest = pattern.slice(index + 2);
+      if (rest.startsWith("=") || rest.startsWith("!")) return "lookahead";
+      if (rest.startsWith("<=") || rest.startsWith("<!")) return "lookbehind";
+      if (rest.startsWith("P=")) return "backreference";
+    }
+  }
+  return null;
 }
 
 function configRules(node: DagNode): ValidationRule[] {
@@ -331,6 +375,222 @@ function configRules(node: DagNode): ValidationRule[] {
     }
     if (config.body_source === "file" && !config.body_file?.trim()) {
       rules.push(rule(node, "body_file", "Body file is required.", "http requires body_file"));
+    }
+  }
+  if (node.operator === "http_sensor") {
+    if (!config.http_connection?.trim()) {
+      rules.push(
+        rule(
+          node,
+          "http_connection",
+          "HTTP connection is required.",
+          "http_sensor requires http_connection",
+        ),
+      );
+    }
+    if (!config.path?.trim()) {
+      rules.push(rule(node, "path", "Path is required.", "http_sensor requires path"));
+    }
+    if (
+      config.method !== undefined &&
+      config.method !== "GET" &&
+      config.method !== "HEAD" &&
+      config.method !== "POST"
+    ) {
+      rules.push(
+        rule(
+          node,
+          "method",
+          "Method must be GET, HEAD, or POST.",
+          "http_sensor method must be GET, HEAD, or POST",
+        ),
+      );
+    }
+    if (config.expected_status !== undefined) {
+      if (typeof config.expected_status !== "string") {
+        rules.push(
+          rule(
+            node,
+            "expected_status",
+            "Expected status must list codes such as 200 or 200,202.",
+            "http_sensor expected_status is invalid",
+          ),
+        );
+      } else {
+        const expected = config.expected_status.trim();
+        if (
+          expected !== "" &&
+          !expected.split(",").every((part) => /^[1-5](?:\d{2}|xx)$/.test(part.trim()))
+        ) {
+          rules.push(
+            rule(
+              node,
+              "expected_status",
+              "Expected status must list codes such as 200 or 200,202.",
+              "http_sensor expected_status is invalid",
+            ),
+          );
+        }
+      }
+    }
+    if (config.headers !== undefined) {
+      let parsed: unknown = config.headers;
+      if (typeof config.headers === "string") {
+        if (config.headers.trim() === "") {
+          parsed = {};
+        } else {
+          try {
+            parsed = JSON.parse(config.headers);
+          } catch {
+            parsed = null;
+          }
+        }
+      }
+      const headerPairOk = (item: unknown): boolean => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+        const row = item as Record<string, unknown>;
+        return (
+          typeof row.name === "string" &&
+          row.name.trim() !== "" &&
+          typeof row.value === "string" &&
+          !/[\r\n\0]/.test(row.name) &&
+          !/[\r\n\0]/.test(row.value)
+        );
+      };
+      const headerEntryOk = ([name, value]: [string, unknown]): boolean =>
+        name.trim() !== "" &&
+        typeof value === "string" &&
+        !/[\r\n\0]/.test(name) &&
+        !/[\r\n\0]/.test(value);
+      const headersOk =
+        parsed !== null &&
+        typeof parsed === "object" &&
+        (Array.isArray(parsed)
+          ? parsed.every(headerPairOk)
+          : Object.entries(parsed as Record<string, unknown>).every(headerEntryOk));
+      if (!headersOk) {
+        rules.push(
+          rule(
+            node,
+            "headers",
+            "Headers must be a JSON object with string values.",
+            "http_sensor headers is invalid",
+          ),
+        );
+      }
+    }
+    const mode = config.response_check_mode ?? "status_only";
+    if (mode !== "status_only" && mode !== "json_path_equals" && mode !== "regex") {
+      rules.push(
+        rule(
+          node,
+          "response_check_mode",
+          "Response check mode is invalid.",
+          "http_sensor response_check_mode is invalid",
+        ),
+      );
+    }
+    if (mode === "json_path_equals") {
+      const jsonPath = config.json_path?.trim() ?? "";
+      if (!jsonPath) {
+        rules.push(
+          rule(
+            node,
+            "json_path",
+            "JSON path is required.",
+            "http_sensor json_path is required",
+          ),
+        );
+      } else if (jsonPath.split(".").some((segment) => segment.trim() === "")) {
+        rules.push(
+          rule(
+            node,
+            "json_path",
+            "JSON path must be a dotted path such as data.status.",
+            "http_sensor json_path must be a dotted path",
+          ),
+        );
+      }
+      const expected = config.expected_value;
+      if (
+        expected === undefined ||
+        expected === null ||
+        (typeof expected === "string" && expected.trim() === "")
+      ) {
+        rules.push(
+          rule(
+            node,
+            "expected_value",
+            "Expected value is required.",
+            "http_sensor expected_value is required",
+          ),
+        );
+      }
+    }
+    if (mode === "regex") {
+      const pattern = config.pattern ?? "";
+      if (!pattern) {
+        rules.push(
+          rule(
+            node,
+            "pattern",
+            "Pattern is required.",
+            "http_sensor pattern is required",
+          ),
+        );
+      } else if (pattern.length > MAX_HTTP_SENSOR_PATTERN_LENGTH) {
+        rules.push(
+          rule(
+            node,
+            "pattern",
+            `Pattern must be at most ${MAX_HTTP_SENSOR_PATTERN_LENGTH} characters.`,
+            `http_sensor pattern must be at most ${MAX_HTTP_SENSOR_PATTERN_LENGTH} characters`,
+          ),
+        );
+      } else {
+        const unsupported = unsupportedRe2Syntax(pattern);
+        if (unsupported) {
+          rules.push(
+            rule(
+              node,
+              "pattern",
+              `RE2 does not support ${unsupported} syntax; use linear-time regex syntax instead.`,
+              "http_sensor pattern must use linear-time RE2 syntax (no lookahead, lookbehind, or backreferences)",
+            ),
+          );
+        }
+      }
+    }
+    if (
+      config.poke_interval_seconds !== undefined &&
+      (!isFiniteNumber(config.poke_interval_seconds) ||
+        !Number.isInteger(config.poke_interval_seconds) ||
+        config.poke_interval_seconds < MIN_HTTP_SENSOR_POKE_SECONDS ||
+        config.poke_interval_seconds > MAX_HTTP_SENSOR_POKE_SECONDS)
+    ) {
+      rules.push(
+        rule(
+          node,
+          "poke_interval_seconds",
+          `Check interval must be an integer between ${MIN_HTTP_SENSOR_POKE_SECONDS} and ${MAX_HTTP_SENSOR_POKE_SECONDS} seconds.`,
+          `http_sensor poke_interval_seconds must be an integer between ${MIN_HTTP_SENSOR_POKE_SECONDS} and ${MAX_HTTP_SENSOR_POKE_SECONDS}`,
+        ),
+      );
+    }
+    if (
+      config.request_timeout_seconds !== undefined &&
+      (!isFiniteNumber(config.request_timeout_seconds) ||
+        config.request_timeout_seconds <= 0 ||
+        config.request_timeout_seconds > MAX_HTTP_SENSOR_REQUEST_TIMEOUT_SECONDS)
+    ) {
+      rules.push(
+        rule(
+          node,
+          "request_timeout_seconds",
+          `Request timeout must be greater than 0 and at most ${MAX_HTTP_SENSOR_REQUEST_TIMEOUT_SECONDS} seconds.`,
+          `http_sensor request_timeout_seconds must be greater than 0 and at most ${MAX_HTTP_SENSOR_REQUEST_TIMEOUT_SECONDS}`,
+        ),
+      );
     }
   }
   if (node.operator === "sftp") {

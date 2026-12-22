@@ -59,6 +59,15 @@ describe("nodeSummary", () => {
       .toBe("Orders API");
     expect(nodeSummary(node("http", { http_connection: "3" }), connections)).toBe("Orders API");
     expect(nodeSummary(node("http", {}), connections)).toBe("");
+    expect(
+      nodeSummary(node("http_sensor", { method: "head", path: "/jobs/42" }), connections),
+    ).toBe("HEAD /jobs/42");
+    expect(
+      nodeSummary(node("http_sensor", { http_connection: "3", path: "" }), connections),
+    ).toBe("Orders API");
+    expect(
+      nodeSummary(node("http_sensor", { http_connection: "", poke_interval_seconds: 45 })),
+    ).toBe("Every 45s");
     expect(nodeSummary(node("send_email", { smtp_connection: "4" }), connections)).toBe(
       "Mail Relay",
     );

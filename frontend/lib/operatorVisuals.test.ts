@@ -5,9 +5,9 @@ import { formatShortDuration, operatorAccent } from "@/lib/operatorVisuals";
 const ALL_OPERATORS = ["start", ...OPERATORS] as const;
 
 describe("operatorAccent", () => {
-  it("gives all 20 built-in operators a distinct semantic colour", () => {
-    expect(ALL_OPERATORS).toHaveLength(20);
-    expect(new Set(ALL_OPERATORS).size).toBe(20);
+  it("gives all 21 built-in operators a distinct semantic colour", () => {
+    expect(ALL_OPERATORS).toHaveLength(21);
+    expect(new Set(ALL_OPERATORS).size).toBe(21);
     const accents = ALL_OPERATORS.map((operator) => operatorAccent(operator));
     expect(new Set(accents).size).toBe(ALL_OPERATORS.length);
     for (const accent of accents) expect(accent).toMatch(/^#[0-9a-f]{6}$/i);

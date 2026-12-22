@@ -30,6 +30,8 @@ from app.services.operators.external_task_sensor import (
 )
 from app.services.operators.http_request import check as check_http
 from app.services.operators.http_request import execute as execute_http
+from app.services.operators.http_sensor import check as check_http_sensor
+from app.services.operators.http_sensor import execute as execute_http_sensor
 from app.services.operators.limits import timeout_error
 from app.services.operators.log_text import refused
 from app.services.operators.python import check as check_python
@@ -82,6 +84,15 @@ _HTTP = (
     ExpandSite(("headers", "*", "value"), "plain"),
     ExpandSite(("body",), "plain"),
     ExpandSite(("body_file",), "plain"),
+)
+_HTTP_SENSOR = (
+    ExpandSite(("path",), "plain"),
+    ExpandSite(("headers",), "plain"),
+    ExpandSite(("headers", "**"), "plain"),
+    ExpandSite(("body",), "plain"),
+    ExpandSite(("body", "**"), "plain"),
+    ExpandSite(("expected_value",), "plain"),
+    ExpandSite(("expected_value", "**"), "plain"),
 )
 _SFTP = (
     ExpandSite(("local_path",), "plain"),
@@ -179,6 +190,13 @@ BINDINGS: dict[str, Operator] = {
         seat=HttpSeat(),
         check=check_http,
         run=execute_http,
+    ),
+    "http_sensor": Operator(
+        id="http_sensor",
+        expand=_HTTP_SENSOR,
+        seat=HttpSeat(),
+        check=check_http_sensor,
+        run=execute_http_sensor,
     ),
     "sftp": Operator(
         id="sftp",

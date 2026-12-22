@@ -26,6 +26,7 @@ import {
 import {
   EmailFields,
   HttpFields,
+  HttpSensorFields,
   SftpFields,
 } from "@/components/operators/ServiceOperatorFields";
 
@@ -58,6 +59,7 @@ export function sourceField(operator: NodeOperator): SourceField | null {
     case "empty":
     case "timedelta":
     case "http":
+    case "http_sensor":
     case "sftp":
     case "sftp_sensor":
     case "external_task_sensor":
@@ -128,6 +130,10 @@ export function operatorFields(
       return <ExportFields config={config} patch={patch} connections={connections} />;
     case "http":
       return <HttpFields config={config} patch={patch} connections={connections} />;
+    case "http_sensor":
+      return (
+        <HttpSensorFields config={config} patch={patch} connections={connections} />
+      );
     case "sftp":
       return <SftpFields config={config} patch={patch} connections={connections} />;
     case "sftp_sensor":

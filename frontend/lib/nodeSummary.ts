@@ -191,6 +191,15 @@ export function nodeSummary(
       if (path) return `${method} ${path}`;
       return connectionName(config.http_connection, connections.http);
     }
+    case "http_sensor": {
+      const method = (text(config.method) || "GET").toUpperCase();
+      const path = text(config.path);
+      if (path) return `${method} ${path}`;
+      return (
+        connectionName(config.http_connection, connections.http) ||
+        intervalLabel(config.poke_interval_seconds)
+      );
+    }
     case "send_email": {
       const smtp = connectionName(config.smtp_connection, connections.smtp);
       if (smtp) return smtp;

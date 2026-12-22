@@ -111,13 +111,15 @@ test("inspector defaults, copy/paste and the searchable timezone", async ({ page
   await page.getByRole("tab", { name: "Schedule" }).click();
   const scheduleSwitch = page.getByRole("switch", { name: "Schedule enabled" });
   const timezone = page.getByRole("combobox", { name: "Timezone" });
-  // The settings dialog loads asynchronously and can reset a toggle clicked
-  // before the fetch lands, so keep toggling until both stick together.
-  await expect(async () => {
-    if (!(await scheduleSwitch.isChecked())) await scheduleSwitch.click();
-    await expect(scheduleSwitch).toBeChecked({ timeout: 1_000 });
-    await expect(timezone).toBeEditable({ timeout: 1_000 });
-  }).toPass({ timeout: 30_000 });
+  // The settings dialog loads the schedule asynchronously after the tab
+  // mounts. Wait for the load to land before toggling: a response arriving
+  // after the click resets the switch to off and disables the timezone input.
+  await expect(
+    page.getByText("This schedule is off. Turn it on to run the task automatically."),
+  ).toBeVisible();
+  await scheduleSwitch.click();
+  await expect(scheduleSwitch).toBeChecked();
+  await expect(timezone).toBeEditable();
   await timezone.focus();
   await timezone.fill("Kuala");
   await timezone.press("Enter");

@@ -154,6 +154,9 @@ describe("readOperatorCatalog", () => {
     });
     expect(parsed?.operators[0].kind).toBe("sensor");
     const fallback = fallbackOperatorEntries();
+    expect(fallback.find((entry) => entry.id === "http_sensor")?.kind).toBe("sensor");
+    expect(fallback.find((entry) => entry.id === "http_sensor")?.icon).toBe("Rss");
+    expect(fallback.find((entry) => entry.id === "http_sensor")?.category).toBe("Sensor");
     expect(fallback.find((entry) => entry.id === "python_sensor")?.kind).toBe("sensor");
     expect(fallback.find((entry) => entry.id === "sql_sensor")?.kind).toBe("sensor");
     expect(fallback.find((entry) => entry.id === "python_branch")?.kind).toBe("branch");
@@ -252,6 +255,7 @@ describe("filterOperatorEntries", () => {
     expect(sql).toContain("sql_sensor");
     expect(sql).not.toContain("bash");
     const sensor = filterOperatorEntries(entries, "Sensor").map((entry) => entry.id);
+    expect(sensor).toContain("http_sensor");
     expect(sensor).toContain("sftp_sensor");
     expect(sensor).toContain("python_sensor");
     expect(sensor).not.toContain("timedelta");

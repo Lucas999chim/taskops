@@ -144,6 +144,7 @@ const OPERATOR_ICONS: Record<string, ReactNode> = {
   branch: <GitBranch aria-hidden="true" />,
   empty: <Circle aria-hidden="true" />,
   http: <Globe aria-hidden="true" />,
+  http_sensor: <Rss aria-hidden="true" />,
   sftp: <Upload aria-hidden="true" />,
   sftp_sensor: <Radar aria-hidden="true" />,
   sql_sensor: <Radar aria-hidden="true" />,

@@ -7,7 +7,7 @@ import { TRIGGER_RULES, triggerRuleDescription, type TriggerRule } from "@/lib/t
 /**
  * Single source of truth for the in-app operator guide.
  *
- * Every built-in operator (19 operators plus `start`) must have an entry in
+ * Every built-in operator (20 operators plus `start`) must have an entry in
  * `OPERATOR_GUIDE`. The Record<NodeOperator, ...> type makes a missing entry
  * a compile-time error when a built-in operator is added.
  *
@@ -1722,6 +1722,164 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     },
   },
 
+  http_sensor: {
+    id: "http_sensor",
+    label: operatorLabel("http_sensor"),
+    category: "sensors",
+    builtin: true,
+    kind: "sensor",
+    summary:
+      "Poll an HTTP endpoint over a saved HTTP connection on a wake interval until the response status, a JSON field, or a regex matches. Each poke releases the worker slot between checks.",
+    params: [
+      {
+        name: "http_connection",
+        label: "HTTP connection",
+        type: "connection",
+        required: true,
+        summary: "Saved HTTP connection with Base URL and optional credentials.",
+        details: [
+          "Uses the same HTTP call path as HTTP Request: with credentials, the final URL must stay on the connection's base origin (scheme, host, port); without auth, an absolute URL may target another host.",
+          "Private, loopback, link-local, and reserved addresses are refused by default; HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS and HTTP_OPERATOR_ALLOWED_HOSTS work as for HTTP Request. Redirects are never followed.",
+        ],
+      },
+      {
+        name: "method",
+        label: "Method",
+        type: "select",
+        summary: "GET (default), HEAD, or POST.",
+      },
+      {
+        name: "path",
+        label: "Path",
+        type: "string",
+        required: true,
+        summary: "Path appended to the connection's Base URL, for example /jobs/42, or an absolute http(s) URL under the same origin rules as HTTP Request.",
+        details: ["Supports templates. Query strings are omitted from log lines after ?…"],
+      },
+      {
+        name: "headers",
+        label: "Headers (JSON)",
+        type: "object | string",
+        summary: "Optional JSON object of header names to string values, for example {\"Accept\": \"application/json\"}.",
+        details: [
+          "Values support templates. Names and values cannot contain CR, LF, or NUL; header name is required.",
+          "An array of { name, value } pairs is also accepted for parity with HTTP Request.",
+        ],
+      },
+      {
+        name: "body",
+        label: "Body",
+        type: "text",
+        summary: "Optional request body for POST: plain text or JSON. Supports templates.",
+      },
+      {
+        name: "expected_status",
+        label: "Expected status codes",
+        type: "string",
+        summary: "Status code or comma-separated list that counts as matched; default 200.",
+        details: ["Examples: 200 or 200,202. Status families such as 2xx are also accepted; any other token is refused."],
+      },
+      {
+        name: "response_check_mode",
+        label: "Response check",
+        type: "select",
+        summary: "status_only (default), json_path_equals, or regex.",
+        details: [
+          "status_only succeeds when the response status is in expected_status.",
+          "json_path_equals and regex require the status to match and the body check to pass; a miss parks the attempt for the next poke.",
+        ],
+      },
+      {
+        name: "json_path",
+        label: "JSON path",
+        type: "string",
+        summary: "json_path_equals mode: dotted path to the field, for example data.status.",
+        details: ["Numeric segments index arrays (data.items.0.status). Missing paths or invalid JSON keep the sensor waiting."],
+      },
+      {
+        name: "expected_value",
+        label: "Expected value",
+        type: "text",
+        summary: "json_path_equals mode: value compared with the JSON value at json_path. Supports templates.",
+        details: [
+          "JSON literals compare as JSON: true, false, null, numbers, arrays, and objects; plain text compares as a JSON string.",
+          "Comparison is type-strict: JSON true does not equal 1.",
+        ],
+      },
+      {
+        name: "pattern",
+        label: "Pattern",
+        type: "string",
+        summary: "regex mode: linear-time RE2 regular expression searched in the first 64 KiB of the response body; up to 512 characters.",
+        details: [
+          "Patterns use the RE2 engine, which matches in linear time, so catastrophic backtracking (ReDoS) cannot stall a worker and no subprocess is started.",
+          "Lookahead, lookbehind, and backreferences are rejected with a syntax hint; rewrite them with linear-time regex syntax. Invalid or unsupported patterns are refused before any request is sent.",
+        ],
+      },
+      {
+        name: "poke_interval_seconds",
+        label: "Check every (seconds)",
+        type: "number",
+        summary: "Seconds between wakes: integer 5 to 3600, default 30.",
+        details: ["Each wake sends one HTTP request and then releases the worker slot until the next wake."],
+      },
+      {
+        name: "request_timeout_seconds",
+        label: "Request timeout (seconds)",
+        type: "number",
+        summary: "Per-poke HTTP request timeout greater than 0 and at most 60; default 15.",
+        details: ["A request that times out counts as not matched yet, so the sensor wakes again until timeout_seconds expires."],
+      },
+    ],
+    templateFields: ["path", "headers", "body", "expected_value"],
+    examples: [
+      {
+        title: "Wait until a job endpoint returns 200",
+        description:
+          "Each poke sends one GET; a different status (for example 202) parks the attempt as rescheduled until the next wake.",
+        language: "json",
+        code: '{\n  "http_connection": "orders-api",\n  "method": "GET",\n  "path": "/jobs/{{ input.job_id }}",\n  "expected_status": "200,204",\n  "poke_interval_seconds": 30,\n  "request_timeout_seconds": 15,\n  "timeout_seconds": 3600\n}',
+      },
+      {
+        title: "Wait until a JSON field reaches a value",
+        description:
+          "The status must be 200 and data.status must equal the JSON string completed.",
+        language: "json",
+        code: '{\n  "http_connection": "orders-api",\n  "path": "/jobs/42",\n  "expected_status": "200",\n  "response_check_mode": "json_path_equals",\n  "json_path": "data.status",\n  "expected_value": "completed",\n  "poke_interval_seconds": 30,\n  "timeout_seconds": 3600\n}',
+      },
+      {
+        title: "POST a JSON body and wait for a regex match",
+        language: "json",
+        code: '{\n  "http_connection": "search-api",\n  "method": "POST",\n  "path": "/search",\n  "headers": { "Content-Type": "application/json" },\n  "body": "{\\"query\\": \\"{{ input.query }}\\"}",\n  "response_check_mode": "regex",\n  "pattern": "READY-\\\\d+"\n}',
+      },
+    ],
+    rules: [
+      {
+        title: "Poke matching, reschedule parking, and XCom",
+        body:
+          "Each poke sends one HTTP request through the saved HTTP connection. A status outside expected_status, a JSON path that is missing or does not equal expected_value, invalid or truncated JSON, a regex that does not match, and a per-request timeout or connection failure park the attempt as rescheduled for poke_interval_seconds and release the lease and worker slot. Regex mode compiles and matches with the linear-time RE2 engine (no backtracking and no subprocess), so a pattern like (a+)+$ completes in linear time; invalid or unsupported patterns such as lookahead, lookbehind, and backreferences are refused before any request is sent. On a match the sensor succeeds and logs XCom keys status_code (integer), body (bounded to 4096 characters), and matched (true).",
+        bullets: [
+          "The base-origin credential guard, SSRF private-network guard, pinned target resolution, and no-redirect rule are inherited from the HTTP call path. A guard refusal fails the attempt without retry and sends no request.",
+          "Responses are read up to 64 KiB; the regex and JSON checks only see that prefix, and the published XCom body is truncated to 4096 characters.",
+          "Timeout: timeout_seconds bounds the total wait from first_started_at across reschedules, not one request; each poke also gets at most request_timeout_seconds (and never more than the remaining deadline).",
+          "Test this node pokes once; if not matched it logs the would-be wake and finishes as a preview instead of waiting.",
+        ],
+      },
+    ],
+    advancedNotes: [
+      "Sensor timeout rule: timeout_seconds is the total wait deadline from first_started_at across all reschedules, not a per-request timeout; each poke gets only the remaining time.",
+      "No soft_fail switch: when timeout_seconds expires the attempt ends failed (failure_cause timeout) and is not retried. A per-poke request timeout is treated as not matched yet and parks again.",
+      "Test this node performs one poke; if not matched it logs the would-be wake and finishes as a preview instead of waiting.",
+      "Share output (XCom): supported. On match publishes status_code, body (bounded text), and matched (true).",
+      "No Environment block: only the HTTP sensor fields plus Advanced timeout/retries/XCom are available.",
+    ],
+    xcom: {
+      supported: true,
+      note: "On match publishes status_code, body (bounded to 4096 characters), and matched when Share output is on.",
+      keys: ["status_code", "body (bounded text)", "matched"],
+    },
+  },
+
   sftp_sensor: {
     id: "sftp_sensor",
     label: operatorLabel("sftp_sensor"),
@@ -2382,6 +2540,10 @@ export function xcomUsageHint(operator: string): OperatorXComHint | null {
     case "http":
       return {
         lines: ["When the response matches expected_status, auto-publishes output_path, status_code, and headers (JSON text)."],
+      };
+    case "http_sensor":
+      return {
+        lines: ["On match auto-publishes status_code, body (bounded text), and matched (true)."],
       };
     case "sftp":
       return {

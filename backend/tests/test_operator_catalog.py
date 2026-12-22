@@ -58,6 +58,15 @@ _EXPAND = {
         (("body",), "plain"),
         (("body_file",), "plain"),
     ),
+    "http_sensor": (
+        (("path",), "plain"),
+        (("headers",), "plain"),
+        (("headers", "**"), "plain"),
+        (("body",), "plain"),
+        (("body", "**"), "plain"),
+        (("expected_value",), "plain"),
+        (("expected_value", "**"), "plain"),
+    ),
     "sftp": (
         (("local_path",), "plain"),
         (("remote_path",), "plain"),
