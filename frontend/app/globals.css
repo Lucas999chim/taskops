@@ -782,26 +782,33 @@
   min-height: 0;
 }
 
-/* Embedded Design tab below desktop width: use the remaining viewport height
-   instead of a fixed viewport offset so the canvas toolbar stays in the first
-   screen on phones, and trim horizontal padding so the 768px canvas keeps its
-   toolbar inside the border. Standalone design and >=1024px are unchanged. */
+/* Embedded Design tab: use the remaining viewport height instead of a fixed
+   viewport offset so the canvas toolbar stays in the first screen even when
+   the task header wraps or gains controls. Mobile still trims horizontal
+   padding so the 768px canvas keeps its toolbar inside the border. */
+.task-workspace-pane[data-design-active="true"] {
+  display: flex;
+  flex-direction: column;
+}
+
+.task-workspace-pane[data-design-active="true"] > header,
+.task-workspace-pane[data-design-active="true"] > [role="tablist"] {
+  flex: 0 0 auto;
+}
+
+.task-workspace-pane[data-design-active="true"] > .design-embedded-pane {
+  flex: 1 1 0%;
+  height: auto;
+  min-height: 420px;
+}
+
 @media (max-width: 1023px) {
   .task-workspace-pane[data-design-active="true"] {
-    display: flex;
-    flex-direction: column;
     padding-inline: 8px;
     padding-bottom: 8px;
   }
 
-  .task-workspace-pane[data-design-active="true"] > header,
-  .task-workspace-pane[data-design-active="true"] > [role="tablist"] {
-    flex: 0 0 auto;
-  }
-
   .task-workspace-pane[data-design-active="true"] > .design-embedded-pane {
-    flex: 1 1 0%;
-    height: auto;
     min-height: 220px;
   }
 }

@@ -173,6 +173,7 @@ test("task master switch hides a disabled task from Runners while Editors keep i
   await expect(adminExplorerLink).toBeVisible();
   await expect(adminExplorerLink.getByTestId("explorer-task-disabled")).toBeVisible();
   await page.goto("/");
+  await page.getByLabel("Search tasks").fill(taskName);
   const dashboardTask = page
     .getByTestId("dashboard-task")
     .filter({ hasText: taskName });
@@ -184,6 +185,7 @@ test("task master switch hides a disabled task from Runners while Editors keep i
   const runnerContext = await browser.newContext({ baseURL: BASE_URL });
   const runnerPage = await runnerContext.newPage();
   await signIn(runnerPage, runner, "secret123");
+  await expect(runnerPage.getByText("No tasks are shared with you")).toBeVisible();
   await expect(
     runnerPage.getByTestId("dashboard-task").filter({ hasText: taskName }),
   ).toHaveCount(0);
