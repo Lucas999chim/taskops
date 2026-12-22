@@ -335,6 +335,7 @@ def export_task_metadata(dag: Dag) -> dict:
         "description": dag.description,
         "concurrency": int(dag.concurrency),
         "pass_output_to_downstream": bool(dag.pass_output_to_downstream),
+        "is_enabled": bool(dag.is_enabled),
         "schedule_enabled": bool(dag.schedule_enabled),
         "schedule_cron": dag.schedule_cron,
         "schedule_daily_time": dag.schedule_daily_time,
@@ -953,6 +954,11 @@ def prepare_import(
     raw_pass_output = task.get("pass_output_to_downstream", False)
     if not isinstance(raw_pass_output, bool):
         raise TaskTransferError(422, "task.pass_output_to_downstream must be a boolean")
+    # ``is_enabled`` is exported for round-tripping metadata, but import always
+    # creates an enabled Draft so a disabled export never reappears hidden.
+    raw_enabled = task.get("is_enabled", True)
+    if not isinstance(raw_enabled, bool):
+        raise TaskTransferError(422, "task.is_enabled must be a boolean")
     raw_catch_up = task.get("schedule_catch_up", True)
     if not isinstance(raw_catch_up, bool):
         raise TaskTransferError(422, "task.schedule_catch_up must be a boolean")

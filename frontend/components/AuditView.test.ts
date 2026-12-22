@@ -53,6 +53,8 @@ const BACKEND_ACTIONS = [
   "sla_alert_failed",
   "scheduler_paused",
   "scheduler_resumed",
+  "task_disabled",
+  "task_enabled",
 ];
 
 describe("audit action labels", () => {
@@ -84,6 +86,13 @@ describe("audit action labels", () => {
     expect(ACTION_LABEL.sla_alert_failed).toBe("SLA alert failed");
     expect(actionLabel("sla_alert_sent")).toBe("SLA alert sent");
     expect(actionLabel("sla_alert_failed")).toBe("SLA alert failed");
+  });
+
+  it("labels task enabled switch audit actions", () => {
+    expect(ACTION_LABEL.task_disabled).toBe("Task disabled");
+    expect(ACTION_LABEL.task_enabled).toBe("Task enabled");
+    expect(actionLabel("task_disabled")).toBe("Task disabled");
+    expect(actionLabel("task_enabled")).toBe("Task enabled");
   });
 
   it("labels scheduler maintenance audit actions", () => {

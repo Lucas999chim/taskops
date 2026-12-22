@@ -75,6 +75,7 @@ type DashboardTask = {
   name: string;
   folder_id: number | null;
   folder_name: string | null;
+  is_enabled?: boolean;
   published: boolean;
   permissions: TaskPermission[];
   last_run: RunMini | null;
@@ -157,6 +158,7 @@ function delayText(seconds: number | null): string {
 }
 
 function scheduleLabel(task: DashboardTask): string {
+  if (task.is_enabled === false) return "Disabled";
   if (!task.schedule_enabled) return "Manual";
   if (!task.schedule_next_run_at) return "Scheduled";
   const when = formatInMacau(task.schedule_next_run_at);
@@ -708,7 +710,10 @@ function TaskRow({
   schedulerPaused: boolean;
   onRun: () => void;
 }) {
-  const canTrigger = task.published && hasTaskPermission(task.permissions, "task.trigger");
+  const canTrigger =
+    task.published &&
+    task.is_enabled !== false &&
+    hasTaskPermission(task.permissions, "task.trigger");
   const canDesign = hasTaskPermission(task.permissions, "task.edit");
   const lastRun = task.last_run;
 
@@ -726,6 +731,14 @@ function TaskRow({
             {task.folder_name ? (
               <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-2 px-2 py-px text-[10px] text-fg-secondary">
                 {task.folder_name}
+              </span>
+            ) : null}
+            {task.is_enabled === false ? (
+              <span
+                data-testid="dashboard-task-disabled"
+                className="rounded-full border border-border bg-surface-2 px-2 py-px text-[10px] font-medium text-fg-muted"
+              >
+                Disabled
               </span>
             ) : null}
             {!task.published ? (

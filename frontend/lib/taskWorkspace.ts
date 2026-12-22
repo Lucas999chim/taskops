@@ -13,6 +13,7 @@ export type ExplorerTask = {
   name: string;
   folder_id: number | null;
   folder_name?: string | null;
+  is_enabled?: boolean;
   published?: boolean;
   schedule_enabled?: boolean;
   latest_run?: ExplorerRun | null;

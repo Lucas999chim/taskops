@@ -172,16 +172,24 @@ def permission_tasks(session: Session, service_account_id: int) -> list[dict]:
         if not is_formally_published(session, grant.dag_id):
             continue
         dag = session.get(Dag, grant.dag_id)
-        if dag is None:
+        if dag is None or not dag.is_enabled:
             continue
         tasks.append({"id": dag.id, "name": dag.name, "description": dag.description})
     tasks.sort(key=lambda item: int(item["id"]))
     return tasks
 
 
+def has_service_task_grant(
+    session: Session, service_account_id: int, dag_id: int
+) -> bool:
+    return (
+        session.get(ServiceAccountGrant, (service_account_id, dag_id)) is not None
+    )
+
+
 def granted_published_task(session: Session, service_account_id: int, dag_id: int) -> bool:
     dag = session.get(Dag, dag_id)
-    if dag is None or not is_formally_published(session, dag_id):
+    if dag is None or not dag.is_enabled or not is_formally_published(session, dag_id):
         return False
     grant = session.get(ServiceAccountGrant, (service_account_id, dag_id))
     return grant is not None

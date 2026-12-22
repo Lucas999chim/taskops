@@ -155,6 +155,7 @@ def test_old_postgres_schema_migrates_twice(legacy_postgres, monkeypatch):
     assert {"expires_at", "last_used_at"} <= _columns(legacy_postgres, "auth_sessions")
     assert {
         "concurrency",
+        "is_enabled",
         "schedule_enabled",
         "schedule_cron",
         "draft_definition",
@@ -241,7 +242,7 @@ def test_old_postgres_schema_migrates_twice(legacy_postgres, monkeypatch):
                 assert (foreign_key.get("options") or {}).get("ondelete", "").upper() == "RESTRICT"
             assert connection.execute(
                 text("SELECT version_num FROM alembic_version")
-            ).scalar_one() == "0007_trigger_task_parent"
+            ).scalar_one() == "0008_dag_enabled_switch"
     finally:
         engine.dispose()
 

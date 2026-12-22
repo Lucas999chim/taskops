@@ -283,6 +283,7 @@ def dag_payload(
         "description": dag.description,
         "concurrency": dag.concurrency,
         "pass_output_to_downstream": dag.pass_output_to_downstream,
+        "is_enabled": bool(dag.is_enabled),
         "published": published,
         "schedule_enabled": bool(dag.schedule_enabled) and published,
         "created_at": _iso(dag.created_at),

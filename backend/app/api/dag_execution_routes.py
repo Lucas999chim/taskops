@@ -24,6 +24,7 @@ from app.errors import (
     InputSchemaInvalid,
     StartNodeTryRun,
 )
+from app.models.dag import Dag
 from app.schemas import (
     DebugCreate,
     DryRunCreate,
@@ -32,7 +33,9 @@ from app.schemas import (
 )
 from app.services.access import (
     require_task_perm,
+    require_visible_task_perm,
 )
+from app.services.service_accounts import has_service_task_grant
 from app.services.run_inputs import schema_payload
 from app.services.serialization import (
     strip_run_definition,
@@ -71,7 +74,7 @@ def get_input_schema(
             raise HTTPException(status_code=400, detail="dag_version_id is required")
         _require_service_task(session, actor, dag_id)
     else:
-        require_task_perm(session, actor, dag_id, "task.view")
+        require_visible_task_perm(session, actor, dag_id, "task.view")
     try:
         version = resolve_run_version(
             session,
@@ -181,7 +184,17 @@ def trigger_dag_route(
     if actor.service_account_id is not None:
         if payload.dag_version_id is None:
             raise HTTPException(status_code=400, detail="dag_version_id is required")
-        _require_service_task(session, actor, dag_id)
+        target = session.get(Dag, dag_id)
+        if (
+            target is not None
+            and not target.is_enabled
+            and has_service_task_grant(session, actor.service_account_id, dag_id)
+        ):
+            # A granted task that is merely disabled is a formal-trigger 409
+            # ("Task is disabled.") with a trigger_rejected audit, not a 403.
+            pass
+        else:
+            _require_service_task(session, actor, dag_id)
         # The request session must not hold a read lock across the trigger write.
         session.rollback()
     else:

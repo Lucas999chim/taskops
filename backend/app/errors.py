@@ -54,6 +54,14 @@ class InvalidLeaseKey(Exception):
     pass
 
 
+class TaskDisabled(Exception):
+    """A formal trigger targeted a task whose master switch is off."""
+
+    def __init__(self, dag_id: int) -> None:
+        self.dag_id = dag_id
+        super().__init__("Task is disabled.")
+
+
 class DagNotFound(Exception):
     def __init__(self, dag_id: int) -> None:
         self.dag_id = dag_id

@@ -39,10 +39,12 @@ from app.errors import (
     EmptyGraph,
     InputsRejected,
     InputSchemaInvalid,
+    TaskDisabled,
 )
 from app.models.dag import Dag
 from app.models.dag_version import DagVersion
 from app.models.run import Run
+from app.services.audit_log import TRIGGER_REJECTED, append_audit
 from app.services.lifecycle import status_value
 from app.services.logs import append_log
 from app.services.operators.binding import AttemptCtx, CheckEnv
@@ -131,6 +133,8 @@ def check(config: dict, _env: CheckEnv) -> str | None:
         target = session.get(Dag, spec.target_dag_id)
         if target is None:
             return f"{OPERATOR}: target task not found"
+        if not target.is_enabled:
+            return f"{OPERATOR}: Target task is disabled"
         if resolve_active_version(session, target) is None:
             return (
                 f"{OPERATOR}: target task {spec.target_dag_id} has no active "
@@ -166,6 +170,8 @@ def validate_target(
 
         if not run_trigger_access(session, parent_run, spec.target_dag_id):
             return "target task is not triggerable by this run's actor", target, None
+    if not target.is_enabled:
+        return "Target task is disabled", target, None
     active = resolve_active_version(session, target)
     if active is None:
         return (
@@ -206,6 +212,18 @@ def trigger_child(
 
     problem, target, active = validate_target(session, spec, parent_run)
     if problem is not None or target is None or active is None:
+        if problem == "Target task is disabled":
+            append_audit(
+                session,
+                actor=f"task:{parent_run.dag_id}:run:{parent_run.id}",
+                action=TRIGGER_REJECTED,
+                resource_type="dag",
+                resource_id=str(target.id if target is not None else spec.target_dag_id),
+                detail={
+                    "reason": "task_disabled",
+                    "parent_run_id": parent_run.id,
+                },
+            )
         return None, problem or "target task cannot be triggered"
     triggered_by = f"task:{parent_run.dag_id}:run:{parent_run.id}"
     try:
@@ -221,6 +239,10 @@ def trigger_child(
         )
     except ConcurrencyConflict:
         raise
+    except TaskDisabled:
+        # The target was disabled between validation and the trigger lock.
+        # ``trigger_locked_run`` already appended ``trigger_rejected``.
+        return None, "Target task is disabled"
     except InputsRejected as exc:
         first = exc.errors[0]
         field = first.field or "inputs"

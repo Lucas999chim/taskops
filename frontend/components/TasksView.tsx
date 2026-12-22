@@ -83,6 +83,7 @@ type TaskRow = {
   id: number;
   name: string;
   concurrency: number;
+  is_enabled?: boolean;
   published: boolean;
   schedule_enabled?: boolean;
   schedule_timezone?: string | null;
@@ -490,6 +491,15 @@ export function TasksView() {
                         >
                           {row.name}
                         </Link>
+                        {row.is_enabled === false ? (
+                          <Badge
+                            variant="outline"
+                            data-testid="task-row-disabled"
+                            className="border-border bg-surface-2 text-[11px] font-medium text-fg-muted"
+                          >
+                            Disabled
+                          </Badge>
+                        ) : null}
                         {row.published ? null : (
                           <Badge variant="outline" className="text-[11px]">Unpublished</Badge>
                         )}
@@ -513,7 +523,9 @@ export function TasksView() {
                     </TableCell>
                     <TableCell>
                       {row.published ? (
-                        row.schedule_enabled ? (
+                        row.is_enabled === false ? (
+                          <Badge variant="secondary">Disabled</Badge>
+                        ) : row.schedule_enabled ? (
                           <div className="flex flex-wrap items-center gap-1.5">
                             <Tooltip>
                               <TooltipTrigger asChild>
@@ -597,7 +609,11 @@ export function TasksView() {
                               <span>
                                 <Button
                                   size="sm"
-                                  disabled={!row.published || triggeringId === row.id}
+                                  disabled={
+                                    !row.published ||
+                                    row.is_enabled === false ||
+                                    triggeringId === row.id
+                                  }
                                   onClick={() => void openRun(row.id)}
                                 >
                                   {triggeringId === row.id ? (
@@ -609,7 +625,9 @@ export function TasksView() {
                                 </Button>
                               </span>
                             </TooltipTrigger>
-                            {row.published ? null : (
+                            {row.is_enabled === false ? (
+                              <TooltipContent>Task is disabled.</TooltipContent>
+                            ) : row.published ? null : (
                               <TooltipContent>
                                 Not published yet. You can only edit, debug, and dry-run it.
                               </TooltipContent>

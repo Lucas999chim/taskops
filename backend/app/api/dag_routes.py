@@ -68,8 +68,14 @@ from app.services.access import (
     is_global_admin,
     is_service_account,
     require_task_perm,
+    require_visible_task_perm,
     task_permissions_many,
-    visible_dag_ids,
+    visible_task_ids,
+)
+from app.services.audit_log import (
+    TASK_DISABLED,
+    TASK_ENABLED,
+    append_audit,
 )
 from app.services.connection_scope import connection_scope_error
 from app.services.dashboard import RangeRejected, dashboard_summary
@@ -98,6 +104,8 @@ from app.services.html_sanitize import sanitize_definition_html
 from app.services.operators.python import check_python_syntax
 from app.services.run_inputs import input_schema_error
 from app.services.schedule import (
+    advance_cursor_for_reenable,
+    clear_pending_schedule_fires,
     preview_schedule,
     read_schedule,
     save_schedule,
@@ -204,6 +212,7 @@ def create_dag(body: DagCreate, request: Request, session: Session = Depends(get
             "name": dag.name,
             "concurrency": dag.concurrency,
             "pass_output_to_downstream": dag.pass_output_to_downstream,
+            "is_enabled": True,
             "folder_id": dag.folder_id,
             "permissions": sorted(permissions),
         }
@@ -224,7 +233,7 @@ def list_dags(request: Request, session: Session = Depends(get_db)) -> list[dict
     actor = current_actor(request)
     if is_service_account(actor):
         raise HTTPException(status_code=403, detail="forbidden")
-    visible = visible_dag_ids(session, actor)
+    visible = visible_task_ids(session, actor)
     if not visible:
         return []
     dags = session.scalars(
@@ -299,7 +308,7 @@ def dashboard_summary_route(
 @router.get("/dags/{dag_id}")
 def get_dag(dag_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
     actor = current_actor(request)
-    dag, permissions = require_task_perm(session, actor, dag_id, "task.view")
+    dag, permissions = require_visible_task_perm(session, actor, dag_id, "task.view")
     folder_name = None
     if dag.folder_id is not None:
         folder = session.get(TaskFolder, dag.folder_id)
@@ -320,7 +329,7 @@ def get_dag_failure_alerts(
     dag_id: int, request: Request, session: Session = Depends(get_db)
 ) -> dict:
     actor = current_actor(request)
-    dag, _permissions = require_task_perm(session, actor, dag_id, "task.view")
+    dag, _permissions = require_visible_task_perm(session, actor, dag_id, "task.view")
     return failure_alerts_payload(dag)
 
 
@@ -400,7 +409,7 @@ def test_dag_failure_alerts(
 @router.get("/dags/{dag_id}/schedule")
 def get_dag_schedule(dag_id: int, request: Request, session: Session = Depends(get_db)) -> dict:
     actor = current_actor(request)
-    dag, _permissions = require_task_perm(session, actor, dag_id, "task.view")
+    dag, _permissions = require_visible_task_perm(session, actor, dag_id, "task.view")
     published = _is_published(session, dag_id)
     return read_schedule(session, dag, published=published)
 
@@ -441,7 +450,7 @@ def validate_dag_schedule(
 ) -> dict:
     """Check cron, daily time, and timezone without saving."""
     actor = current_actor(request)
-    require_task_perm(session, actor, dag_id, "task.view")
+    require_visible_task_perm(session, actor, dag_id, "task.view")
     try:
         return preview_schedule(
             enabled=body.enabled,
@@ -487,7 +496,8 @@ def update_dag(
         dag.name = body.name
     if "description" in body.model_fields_set:
         dag.description = body.description
-    dag.concurrency = body.concurrency
+    if body.concurrency is not None:
+        dag.concurrency = body.concurrency
     if "folder_id" in body.model_fields_set and body.folder_id != dag.folder_id:
         # Moving a task rewrites which folder ACL it inherits. Use the same
         # Option 1 rule as POST /dags: only a global admin may leave a task
@@ -508,6 +518,35 @@ def update_dag(
                     detail="task.edit on the target folder is required",
                 )
         dag.folder_id = body.folder_id
+    if "is_enabled" in body.model_fields_set:
+        if body.is_enabled is None:
+            raise HTTPException(status_code=422, detail="is_enabled must be a boolean")
+        wanted = bool(body.is_enabled)
+        if wanted != bool(dag.is_enabled):
+            detail: dict[str, object] = {"dag_id": dag.id, "name": dag.name}
+            if wanted:
+                dag.is_enabled = True
+                # Skip every window missed while disabled: re-enabling starts
+                # scheduling from now instead of catching up.
+                detail["schedule_cursor_advanced"] = advance_cursor_for_reenable(
+                    session, dag
+                )
+                action = TASK_ENABLED
+            else:
+                # Existing queued/running runs finish; saved schedule fields
+                # stay intact so re-enabling needs no re-entry. Pending
+                # unclaimed fires must not replay after re-enabling.
+                dag.is_enabled = False
+                clear_pending_schedule_fires(session, dag.id)
+                action = TASK_DISABLED
+            append_audit(
+                session,
+                actor=actor.username,
+                action=action,
+                resource_type="dag",
+                resource_id=str(dag.id),
+                detail=detail,
+            )
     try:
         session.flush()
     except IntegrityError:
@@ -579,7 +618,7 @@ def list_dag_versions(dag_id: int, request: Request, session: Session = Depends(
     if actor.service_account_id is not None:
         _require_service_task(session, actor, dag_id)
     else:
-        require_task_perm(session, actor, dag_id, "task.view")
+        require_visible_task_perm(session, actor, dag_id, "task.view")
     dag = session.get(Dag, dag_id)
     active = resolve_active_version(session, dag) if dag is not None else None
     rows = session.scalars(
@@ -621,7 +660,7 @@ def get_dag_version(
     """
     if is_service_account(actor):
         raise HTTPException(status_code=403, detail="forbidden")
-    require_task_perm(session, actor, dag_id, "task.view")
+    require_visible_task_perm(session, actor, dag_id, "task.view")
     version = session.get(DagVersion, version_id)
     if version is None or version.dag_id != dag_id or not version.published:
         raise HTTPException(status_code=404, detail="version not found")
@@ -651,7 +690,7 @@ def get_dag_draft(dag_id: int, request: Request, session: Session = Depends(get_
     actor = current_actor(request)
     if is_service_account(actor):
         raise HTTPException(status_code=403, detail="forbidden")
-    dag, permissions = require_task_perm(session, actor, dag_id, "task.view")
+    dag, permissions = require_visible_task_perm(session, actor, dag_id, "task.view")
     payload = {"definition": sanitize_definition_html(dag.draft_definition)}
     if "task.edit" in permissions:
         # Viewers may diff the draft, but the server workdir path is only

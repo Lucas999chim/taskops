@@ -268,6 +268,7 @@ def test_export_defaults_to_active_and_contains_no_secrets(client):
         "description": "Daily warehouse sync",
         "concurrency": 3,
         "pass_output_to_downstream": True,
+        "is_enabled": True,
         "schedule_enabled": True,
         "schedule_cron": "0 9 * * *",
         "schedule_daily_time": None,

@@ -27,6 +27,7 @@ from app.errors import (
     InvalidTransition,
     RunNotFound,
     StartNodeTryRun,
+    TaskDisabled,
     TriggerRuleInvalid,
     TryNodeMissing,
     TryNodeNotOperator,
@@ -77,6 +78,8 @@ def _raise_queue_error(exc: Exception) -> None:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
     if isinstance(exc, DagNotFound):
         raise HTTPException(status_code=404, detail="dag not found") from None
+    if isinstance(exc, TaskDisabled):
+        raise HTTPException(status_code=409, detail="Task is disabled.") from None
     if isinstance(exc, DagVersionNotFound):
         raise HTTPException(status_code=404, detail="version not found") from None
     if isinstance(exc, DagVersionArchived):

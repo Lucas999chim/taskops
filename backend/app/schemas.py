@@ -11,6 +11,7 @@ from pydantic import (
     ConfigDict,
     Field,
     Strict,
+    StrictBool,
     StrictInt,
     field_validator,
 )
@@ -53,13 +54,13 @@ class DagCreate(BaseModel):
 
 
 class DagUpdate(BaseModel):
-    """Patch a task. ``concurrency`` is required. ``name``, ``description``, and
-    ``folder_id`` apply only when sent."""
+    """Patch a task. Every field is optional; only sent fields apply."""
 
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = None
-    concurrency: int = Field(ge=1)
+    concurrency: int | None = Field(default=None, ge=1)
     folder_id: int | None = Field(default=None, ge=1)
+    is_enabled: StrictBool | None = None
 
     @field_validator("description")
     @classmethod

@@ -34,6 +34,7 @@ from app.errors import (
     InputSchemaInvalid,
     Occupancy,
     RunNotFound,
+    TaskDisabled,
     TriggerRuleInvalid,
 )
 from app.models.attempt import LOG_PATH_TEMPLATE, Attempt
@@ -141,6 +142,9 @@ def trigger_dag(
                 actor=actor,
             )
         except ConcurrencyConflict:
+            tx.commit()
+            raise
+        except TaskDisabled:
             tx.commit()
             raise
         tx.commit()
@@ -545,6 +549,21 @@ def _trigger_locked(
     dag = session.get(Dag, dag_id)
     if dag is None:
         raise DagNotFound(dag_id)
+    if not dag.is_enabled:
+        detail: dict[str, object] = {"reason": "task_disabled"}
+        if scheduled:
+            detail["scheduled"] = True
+        if schedule_fire_key is not None:
+            detail["fire_key"] = schedule_fire_key
+        append_audit(
+            session,
+            actor=triggered_by,
+            action=TRIGGER_REJECTED,
+            resource_type="dag",
+            resource_id=str(dag.id),
+            detail=detail,
+        )
+        raise TaskDisabled(dag.id)
     version = resolve_run_version(session, dag.id, dag_version_id, published_only=True)
     if (
         dag_version_id is not None

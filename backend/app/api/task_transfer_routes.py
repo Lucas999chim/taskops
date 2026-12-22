@@ -52,6 +52,8 @@ def _visible_dag_or_deny(session: Session, actor, dag_id: int) -> Dag:
     permissions = task_permissions(session, actor, dag)
     if not permissions & {"task.view", "task.edit"}:
         raise HTTPException(status_code=403, detail="forbidden")
+    if not dag.is_enabled and "task.edit" not in permissions:
+        raise HTTPException(status_code=404, detail="dag not found")
     return dag
 
 
@@ -137,6 +139,7 @@ def import_dag(
         "description": prepared.description,
         "concurrency": prepared.concurrency,
         "pass_output_to_downstream": prepared.pass_output_to_downstream,
+        "is_enabled": True,
         "folder_id": body.folder_id,
         "published": False,
         "schedule_enabled": False,
@@ -163,6 +166,7 @@ def import_dag(
         folder_id=body.folder_id,
         concurrency=prepared.concurrency,
         pass_output_to_downstream=prepared.pass_output_to_downstream,
+        is_enabled=True,
         alert_on_failure=prepared.alert_on_failure,
         alert_smtp_connection_id=prepared.alert_smtp_connection_id,
         alert_http_connection_id=prepared.alert_http_connection_id,
@@ -272,6 +276,7 @@ def clone_dag(
         folder_id=body.folder_id,
         concurrency=source_dag.concurrency,
         pass_output_to_downstream=source_dag.pass_output_to_downstream,
+        is_enabled=True,
         alert_on_failure=cloned_alerts.alert_on_failure,
         alert_smtp_connection_id=cloned_alerts.smtp_connection_id,
         alert_http_connection_id=cloned_alerts.http_connection_id,
@@ -306,6 +311,7 @@ def clone_dag(
         "description": dag.description,
         "concurrency": dag.concurrency,
         "pass_output_to_downstream": dag.pass_output_to_downstream,
+        "is_enabled": True,
         "folder_id": dag.folder_id,
         "published": False,
         "schedule_enabled": False,

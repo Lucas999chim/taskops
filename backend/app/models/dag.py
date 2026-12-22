@@ -79,6 +79,16 @@ class Dag(Base, TimestampMixin):
         default=DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM,
         server_default="0",
     )
+    # Master switch: disabled tasks keep their versions, runs, alerts and
+    # saved schedule configuration, but are hidden from non-editors, skipped
+    # by the scheduler, and rejected by formal triggers.
+    is_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default="true",
+        index=True,
+    )
     # Per-task failure alerts. Channel recipients and switches live in
     # ``alert_config``; the two nullable FKs bind Team-scoped connections and
     # use RESTRICT so deleting a referenced connection cannot silently break

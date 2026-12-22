@@ -16,6 +16,7 @@ import {
   PanelLeftOpen,
   Pencil,
   Plus,
+  Power,
   RefreshCw,
   Search,
   Settings,
@@ -98,11 +99,15 @@ import { useDelayedFlag } from "@/lib/useDelayedFlag";
 
 type TaskRow = ExplorerTask & {
   concurrency: number;
+  is_enabled?: boolean;
   published?: boolean;
   schedule_timezone?: string | null;
   schedule_next_run_at?: string | null;
   permissions?: TaskPermission[];
 };
+
+const DISABLE_TASK_CONFIRM =
+  "Disable this task? Runners won't see it, external API/triggers will be rejected, and schedules will pause.";
 
 type FolderRow = ExplorerFolder & { task_count?: number };
 
@@ -137,6 +142,7 @@ type TaskDetail = {
   name: string;
   description: string | null;
   concurrency: number;
+  is_enabled: boolean;
   published: boolean;
   folder_id: number | null;
   folder_name: string | null;
@@ -275,6 +281,8 @@ export function TaskWorkspace() {
   const [viewRunId, setViewRunId] = useState<number | null>(null);
   const [accessOpen, setAccessOpen] = useState(false);
   const [taskSettingsOpen, setTaskSettingsOpen] = useState(false);
+  const [togglingEnabled, setTogglingEnabled] = useState(false);
+  const [disableConfirmOpen, setDisableConfirmOpen] = useState(false);
   const [detailToken, setDetailToken] = useState(0);
   const loadedTaskId = useRef<number | null>(null);
   const detailSeq = useRef(0);
@@ -410,6 +418,7 @@ export function TaskWorkspace() {
           setViewRunId(null);
           setDesignDirty(false);
           setTaskSettingsOpen(false);
+          setDisableConfirmOpen(false);
           const nextTab = requestedTab;
           const nextCanDesign =
             admin || hasTaskPermission(next.permissions, "task.edit");
@@ -654,6 +663,50 @@ export function TaskWorkspace() {
     } catch (cause: unknown) {
       rollback();
       message.error(cause instanceof Error ? cause.message : "Request failed");
+    }
+  }
+
+  async function setTaskEnabled(next: boolean) {
+    if (!detail || togglingEnabled) return;
+    setTogglingEnabled(true);
+    try {
+      const response = await apiFetch(`/dags/${detail.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ concurrency: detail.concurrency, is_enabled: next }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        message.error(explain(body, response.status));
+        return;
+      }
+      const saved = readDetail(body);
+      if (saved) {
+        setDetail(saved);
+      } else {
+        setDetail((current) =>
+          current && current.id === detail.id ? { ...current, is_enabled: next } : current,
+        );
+      }
+      setTasks((rows) =>
+        rows.map((row) =>
+          row.id === detail.id
+            ? {
+                ...row,
+                is_enabled: next,
+                schedule_enabled: saved?.schedule_enabled ?? (next ? row.schedule_enabled : false),
+                schedule_next_run_at: saved?.schedule_next_run_at ?? null,
+              }
+            : row,
+        ),
+      );
+      setDisableConfirmOpen(false);
+      message.success(next ? "Task enabled" : "Task disabled");
+      void load();
+    } catch (cause: unknown) {
+      message.error(cause instanceof Error ? cause.message : "Request failed");
+    } finally {
+      setTogglingEnabled(false);
     }
   }
 
@@ -1138,7 +1191,15 @@ export function TaskWorkspace() {
                                   )}
                                 />
                                 <span className="truncate">{task.name}</span>
-                                {task.published && task.schedule_enabled ? (
+                                {task.is_enabled === false ? (
+                                  <Badge
+                                    variant="outline"
+                                    data-testid="explorer-task-disabled"
+                                    className="ml-auto shrink-0 border-border bg-surface-2 px-1.5 py-0 text-[10px] font-medium text-fg-muted"
+                                  >
+                                    Disabled
+                                  </Badge>
+                                ) : task.published && task.schedule_enabled ? (
                                   <span className="ml-auto flex shrink-0 items-center gap-1">
                                     <CalendarClock
                                       className="size-3 shrink-0 text-fg-muted"
@@ -1258,6 +1319,15 @@ export function TaskWorkspace() {
               description={detail.description ?? undefined}
               tags={
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {detail.is_enabled === false ? (
+                    <Badge
+                      variant="outline"
+                      data-testid="task-disabled-badge"
+                      className="border-border bg-surface-2 text-[11px] font-medium text-fg-muted"
+                    >
+                      Disabled
+                    </Badge>
+                  ) : null}
                   {detail.published ? null : <Badge variant="outline">Unpublished</Badge>}
                   {detail.folder_name ? (
                     <span
@@ -1282,6 +1352,57 @@ export function TaskWorkspace() {
               }
               extra={
                 <div className="flex flex-wrap items-center gap-2">
+                  {canDesign ? (
+                    <div
+                      data-testid="task-enabled-control"
+                      className="inline-flex h-8 items-center gap-2 rounded-md border border-border bg-surface px-2.5"
+                    >
+                      <Power
+                        className={cn(
+                          "size-3.5",
+                          detail.is_enabled ? "text-fg-secondary" : "text-fg-muted",
+                        )}
+                        aria-hidden="true"
+                      />
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={detail.is_enabled}
+                        aria-label="Task enabled"
+                        data-testid="task-enabled-switch"
+                        disabled={togglingEnabled}
+                        onClick={() => {
+                          if (togglingEnabled) return;
+                          if (detail.is_enabled) {
+                            setDisableConfirmOpen(true);
+                          } else {
+                            void setTaskEnabled(true);
+                          }
+                        }}
+                        className={cn(
+                          "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 disabled:cursor-not-allowed disabled:opacity-60",
+                          detail.is_enabled ? "bg-primary" : "bg-zinc-300 dark:bg-zinc-600",
+                        )}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "inline-block size-4 rounded-full bg-white shadow-sm transition-transform",
+                            detail.is_enabled ? "translate-x-4" : "translate-x-0.5",
+                          )}
+                        />
+                      </button>
+                      <span
+                        data-testid="task-enabled-state"
+                        className={cn(
+                          "text-xs font-medium",
+                          detail.is_enabled ? "text-fg-secondary" : "text-fg-muted",
+                        )}
+                      >
+                        {detail.is_enabled ? "Enabled" : "Disabled"}
+                      </span>
+                    </div>
+                  ) : null}
                   {canAccess ? (
                     <Button size="sm" variant="outline" onClick={() => setAccessOpen(true)}>
                       Access
@@ -1367,7 +1488,7 @@ export function TaskWorkspace() {
                 </WorkspaceTabButton>
               ) : null}
               <div className="ml-auto flex items-center gap-2 pb-1 text-[11px] text-fg-muted">
-                {detail.schedule_enabled && detail.schedule_next_run_at ? (
+                {detail.is_enabled !== false && detail.schedule_enabled && detail.schedule_next_run_at ? (
                   <span className="inline-flex items-center gap-1">
                     <CalendarClock className="size-3.5" aria-hidden="true" />
                     Next {formatInZone(detail.schedule_next_run_at, detail.schedule_timezone ?? "")}
@@ -1395,6 +1516,7 @@ export function TaskWorkspace() {
                   key={detail.id}
                   taskId={detail.id}
                   published={detail.published}
+                  taskEnabled={detail.is_enabled}
                   canTrigger={canTrigger}
                   canCancel={canCancel}
                   viewRunId={viewRunId}
@@ -1448,6 +1570,45 @@ export function TaskWorkspace() {
                 onSaved={() => setDetailToken((value) => value + 1)}
               />
             ) : null}
+
+            <Dialog
+              open={disableConfirmOpen}
+              onOpenChange={(open) => {
+                if (!open && !togglingEnabled) setDisableConfirmOpen(false);
+              }}
+            >
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Disable task?</DialogTitle>
+                  <DialogDescription>{DISABLE_TASK_CONFIRM}</DialogDescription>
+                </DialogHeader>
+                <DialogBody>
+                  <p className="text-sm text-fg-secondary">
+                    Existing runs finish normally. Historical runs, logs, versions, and saved
+                    schedule rules stay available to editors, so re-enabling needs no re-entry.
+                  </p>
+                </DialogBody>
+                <DialogFooter>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={togglingEnabled}
+                    onClick={() => setDisableConfirmOpen(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    data-testid="confirm-disable-task"
+                    disabled={togglingEnabled}
+                    onClick={() => void setTaskEnabled(false)}
+                  >
+                    {togglingEnabled ? "Disabling…" : "Disable task"}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
 
             <Dialog
               open={taskSettingsOpen && !canDesign}
@@ -1901,11 +2062,19 @@ function FolderPane({
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-2">
                         <span className="truncate text-sm font-medium text-foreground">{task.name}</span>
+                        {task.is_enabled === false ? (
+                          <Badge
+                            variant="outline"
+                            className="border-border bg-surface-2 text-[11px] font-medium text-fg-muted"
+                          >
+                            Disabled
+                          </Badge>
+                        ) : null}
                         {task.published ? null : <Badge variant="outline">Unpublished</Badge>}
                       </span>
                       <span className="mt-0.5 flex items-center gap-2 text-[11px] text-fg-muted">
                         <span className="font-mono tabular-nums">task {task.id}</span>
-                        {task.published && task.schedule_enabled ? (
+                        {task.is_enabled !== false && task.published && task.schedule_enabled ? (
                           <span className="inline-flex items-center gap-1">
                             <CalendarClock className="size-3" aria-hidden="true" />
                             Scheduled
@@ -1961,6 +2130,7 @@ function readDetail(raw: unknown): TaskDetail | null {
     name: row.name,
     description: typeof row.description === "string" ? row.description : null,
     concurrency: typeof row.concurrency === "number" ? row.concurrency : 1,
+    is_enabled: row.is_enabled !== false,
     published: row.published === true,
     folder_id: typeof row.folder_id === "number" ? row.folder_id : null,
     folder_name: typeof row.folder_name === "string" ? row.folder_name : null,
