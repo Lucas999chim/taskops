@@ -374,33 +374,42 @@ def _transition(session: Session, run_id: int, target: RunStatus) -> dict:
     session.rollback()
     try:
         with immediate_transaction(timeout_ms=_TRANSITION_LOCK_TIMEOUT_MS) as tx:
-            run = tx.session.get(Run, run_id)
-            if run is None:
-                raise HTTPException(status_code=404, detail="run not found")
-            try:
-                if (
-                    target is RunStatus.CANCELLED
-                    and bool(run.node_mode)
-                    and as_status(run.status) is RunStatus.RUNNING
-                ):
-                    # Node mode: the API never owns the child process. It marks
-                    # the run cancelled and requests cancel on running nodes;
-                    # each slot kills its own process group and writes the
-                    # attempt's terminal status.
-                    updated = cancel_node_mode_run(tx.session, run)
-                else:
-                    updated = transition_run(tx.session, run, target)
-            except InvalidTransition as exc:
-                raise HTTPException(
-                    status_code=400,
-                    detail={
-                        "message": "invalid transition",
-                        "current": exc.current.value,
-                        "target": exc.target.value,
-                    },
-                ) from None
-            except RunNotFound:
-                raise HTTPException(status_code=404, detail="run not found") from None
+            for attempt in range(3):
+                run = tx.session.get(Run, run_id)
+                if run is None:
+                    raise HTTPException(status_code=404, detail="run not found")
+                try:
+                    if (
+                        target is RunStatus.CANCELLED
+                        and bool(run.node_mode)
+                        and as_status(run.status) is RunStatus.RUNNING
+                    ):
+                        # Node mode: the API never owns the child process. It marks
+                        # the run cancelled and requests cancel on running nodes;
+                        # each slot kills its own process group and writes the
+                        # attempt's terminal status.
+                        updated = cancel_node_mode_run(tx.session, run)
+                    else:
+                        updated = transition_run(tx.session, run, target)
+                    break
+                except InvalidTransition as exc:
+                    # Node-mode activation claims a queued run without the shared
+                    # advisory lock. If that queued -> running commit lands between
+                    # our read and conditional UPDATE, re-read the committed run and
+                    # re-evaluate the transition; cancel is valid from both states.
+                    if exc.lost_update and attempt < 2:
+                        tx.session.expire_all()
+                        continue
+                    raise HTTPException(
+                        status_code=400,
+                        detail={
+                            "message": "invalid transition",
+                            "current": exc.current.value,
+                            "target": exc.target.value,
+                        },
+                    ) from None
+                except RunNotFound:
+                    raise HTTPException(status_code=404, detail="run not found") from None
             version = tx.session.get(DagVersion, updated.dag_version_id)
             payload = run_payload(
                 updated,

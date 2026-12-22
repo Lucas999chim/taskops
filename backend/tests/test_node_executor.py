@@ -231,6 +231,72 @@ def test_branch_control_node_persists_edge_and_prunes_the_other_side(client, nod
     assert as_status(yes.status) is RunStatus.SUCCESS
 
 
+def test_cancel_racing_node_activation_cancels_the_run(client, node_mode, monkeypatch):
+    """A cancel that read ``queued`` must still win after activation commits.
+
+    Node-mode activation claims without the shared advisory lock, so its
+    queued -> running update can land between cancel's read and conditional
+    update. Cancel must re-read the committed status and cancel the now-running
+    run instead of returning 400 (the run-console e2e race from run 51015282943).
+    """
+    from app.api import route_helpers
+
+    dag_id = _version(
+        client,
+        "phase3-cancel-activation-race",
+        {
+            "nodes": [
+                {
+                    "id": "start",
+                    "display_name": "start",
+                    "operator": "start",
+                    "config": {},
+                },
+                {
+                    "id": "work",
+                    "display_name": "work",
+                    "operator": "bash",
+                    "config": {"command": "sleep 30"},
+                },
+            ],
+            "edges": [{"source": "start", "target": "work"}],
+        },
+    )
+    run_id = _trigger(client, dag_id)
+
+    cancel_read_queued = threading.Event()
+    activation_committed = threading.Event()
+    original_transition = route_helpers.transition_run
+
+    def delayed_transition(session, run, target, **kwargs):
+        if target is RunStatus.CANCELLED and not cancel_read_queued.is_set():
+            cancel_read_queued.set()
+            assert activation_committed.wait(timeout=10)
+        return original_transition(session, run, target, **kwargs)
+
+    monkeypatch.setattr(route_helpers, "transition_run", delayed_transition)
+
+    result: dict[str, object] = {}
+
+    def cancel() -> None:
+        result["response"] = client.post(f"/runs/{run_id}/cancel")
+
+    thread = threading.Thread(target=cancel)
+    thread.start()
+    try:
+        assert cancel_read_queued.wait(timeout=10)
+        assert activate_queued_node_run("worker-a") == run_id
+    finally:
+        activation_committed.set()
+    thread.join(timeout=15)
+    assert not thread.is_alive()
+
+    response = result["response"]
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "cancelled"
+    assert _db_run(run_id).status == RunStatus.CANCELLED
+
+
 def test_control_node_cancel_marks_it_cancelled_without_a_process(client, node_mode):
     dag_id = _version(
         client,
