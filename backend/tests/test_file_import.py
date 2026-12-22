@@ -1301,6 +1301,40 @@ def test_live_mysql_file_import_round_trip_mapping_and_rollback(client):
             body = _run(client, rb_dag)
             assert body["status"] == "failed", body
             assert fetch(rollback_table) == [(99, "keep")]
+
+            for preview_mode in ("append", "truncate_insert"):
+                preview_definition = {
+                    "nodes": [
+                        _start(),
+                        _write_file_node("orders.csv", b"id,name\n1,preview\n2,preview2\n"),
+                        _node(
+                            "import",
+                            "file_import",
+                            {
+                                "data_source": source_name,
+                                "source_path": "orders.csv",
+                                "target_table": rollback_table,
+                                "write_mode": preview_mode,
+                                "batch_size": 1,
+                            },
+                        ),
+                    ],
+                    "edges": [
+                        {"source": "start", "target": "produce"},
+                        {"source": "produce", "target": "import"},
+                    ],
+                }
+                debugged = client.post(
+                    f"/dags/{rb_dag}/debug", json={"definition": preview_definition}
+                )
+                assert debugged.status_code == 201, debugged.text
+                preview_body = debugged.json()
+                assert preview_body["status"] == "success", preview_body
+                assert fetch(rollback_table) == [(99, "keep")]
+                messages = _messages(
+                    client, int(preview_body["id"]), _attempt(preview_body, "import")["id"]
+                )
+                assert any("preview only" in message for message in messages), messages
     finally:
         try:
             with connection.cursor() as cursor:
@@ -1308,3 +1342,168 @@ def test_live_mysql_file_import_round_trip_mapping_and_rollback(client):
                     cursor.execute(f"DROP TABLE IF EXISTS `{table}`")
         finally:
             connection.close()
+
+
+@pytest.mark.parametrize("scope", ["debug", "try-run"])
+@pytest.mark.parametrize("write_mode", ["append", "truncate_insert"])
+def test_preview_debug_and_try_run_never_persist_clear_or_inserts(
+    client, pg_target, scope, write_mode
+):
+    suffix = _suffix()
+    target_table = f"fi_preview_{write_mode}_{suffix}"
+    pg_target.execute(f"CREATE TABLE {target_table}(id INTEGER, name TEXT)")
+    pg_target.execute(f"INSERT INTO {target_table}(id, name) VALUES (99, 'keep')")
+    _source(client, pg_target)
+    created = client.post(
+        "/dags", json={"name": f"fi-preview-{scope}-{write_mode}-{suffix}", "concurrency": 1}
+    )
+    assert created.status_code == 201, created.text
+    dag_id = int(created.json()["id"])
+    csv_bytes = b"id,name\n1,new\n2,newer\n"
+
+    if scope == "debug":
+        definition = {
+            "nodes": [
+                _start(),
+                _write_file_node("orders.csv", csv_bytes),
+                _node(
+                    "import",
+                    "file_import",
+                    _import_config(
+                        "warehouse",
+                        f"public.{target_table}",
+                        write_mode=write_mode,
+                        batch_size=1,
+                    ),
+                    pass_output=True,
+                ),
+            ],
+            "edges": [
+                {"source": "start", "target": "produce"},
+                {"source": "produce", "target": "import"},
+            ],
+        }
+        response = client.post(f"/dags/{dag_id}/debug", json={"definition": definition})
+        assert response.status_code == 201, response.text
+        body = response.json()
+        assert body["debug"] is True
+        assert body["status"] == "success", body
+        run_id = int(body["id"])
+    else:
+        node = _node(
+            "import",
+            "file_import",
+            _import_config(
+                "warehouse",
+                f"public.{target_table}",
+                source_path="{{ input.feed }}",
+                write_mode=write_mode,
+                batch_size=1,
+            ),
+            pass_output=True,
+            inputs=[{"name": "feed", "type": "file", "required": True}],
+        )
+        definition = {"nodes": [node], "edges": []}
+        response = client.post(
+            f"/dags/{dag_id}/try-run",
+            json={
+                "node_id": "import",
+                "definition": definition,
+                "inputs": {"feed": _upload("orders.csv", csv_bytes)},
+            },
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["try_node_id"] == "import"
+        run_id = int(response.json()["id"])
+        assert poll_once() == run_id
+        body = client.get(f"/runs/{run_id}").json()
+        assert body["status"] == "success", body
+
+    # qa P1: preview must never clear or append to the target table, and must
+    # not leave rows behind from the rolled-back validation transaction.
+    assert _rows(pg_target, target_table) == [(99, "keep")]
+    imported = _attempt(body, "import")
+    messages = _messages(client, run_id, imported["id"])
+    joined = " ".join(messages)
+    assert "preview only" in joined
+    assert "validated 2 rows" in joined
+    assert "rolled back, no rows persisted" in joined
+    assert any(message.startswith("file_import exited with code 0:") for message in messages)
+    values = _xcom(client, run_id, imported["id"])
+    assert values["rows_imported"] == 2
+    assert values["target_table"] == f"public.{target_table}"
+
+
+@pytest.mark.parametrize("scope", ["debug", "try-run"])
+def test_preview_type_error_fails_without_persisting_clear_or_rows(
+    client, pg_target, scope
+):
+    suffix = _suffix()
+    target_table = f"fi_preview_err_{suffix}"
+    pg_target.execute(f"CREATE TABLE {target_table}(id INTEGER, name TEXT)")
+    pg_target.execute(f"INSERT INTO {target_table}(id, name) VALUES (99, 'keep')")
+    _source(client, pg_target)
+    created = client.post(
+        "/dags", json={"name": f"fi-preview-err-{scope}-{suffix}", "concurrency": 1}
+    )
+    assert created.status_code == 201, created.text
+    dag_id = int(created.json()["id"])
+    bad_csv = b"id,name\n1,ok\nnot-an-int,bad\n"
+
+    if scope == "debug":
+        definition = {
+            "nodes": [
+                _start(),
+                _write_file_node("orders.csv", bad_csv),
+                _node(
+                    "import",
+                    "file_import",
+                    _import_config(
+                        "warehouse",
+                        f"public.{target_table}",
+                        write_mode="truncate_insert",
+                        batch_size=1,
+                    ),
+                ),
+            ],
+            "edges": [
+                {"source": "start", "target": "produce"},
+                {"source": "produce", "target": "import"},
+            ],
+        }
+        response = client.post(f"/dags/{dag_id}/debug", json={"definition": definition})
+        assert response.status_code == 201, response.text
+        body = response.json()
+        run_id = int(body["id"])
+    else:
+        node = _node(
+            "import",
+            "file_import",
+            _import_config(
+                "warehouse",
+                f"public.{target_table}",
+                source_path="{{ input.feed }}",
+                write_mode="truncate_insert",
+                batch_size=1,
+            ),
+            inputs=[{"name": "feed", "type": "file", "required": True}],
+        )
+        response = client.post(
+            f"/dags/{dag_id}/try-run",
+            json={
+                "node_id": "import",
+                "definition": {"nodes": [node], "edges": []},
+                "inputs": {"feed": _upload("orders.csv", bad_csv)},
+            },
+        )
+        assert response.status_code == 201, response.text
+        run_id = int(response.json()["id"])
+        assert poll_once() == run_id
+        body = client.get(f"/runs/{run_id}").json()
+
+    assert body["status"] == "failed", body
+    assert _rows(pg_target, target_table) == [(99, "keep")]
+    messages = _messages(client, run_id, _attempt(body, "import")["id"])
+    joined = " ".join(messages)
+    assert "preview only" in joined
+    assert any(message.startswith("file_import exited with code 1:") for message in messages)

@@ -1642,7 +1642,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       {
         title: "Run-folder paths and pinned Run Input files",
         body:
-          "Relative source_path resolves inside {OPERATOR_WORKDIR_ROOT}/files/{task_id}/{run_id}, matching SFTP and HTTP run-file rules; a missing file or a symlink pointing outside is refused. After template rendering, an absolute path is accepted only when it resolves inside this run's shared folder or this run's pinned to-input-<run_id>-<token> folder created for {{ input.<file_field> }}. Any other absolute path, '..', backslash, drive prefix, or pinned-folder symlink is rejected. Dry-run validates a static path and file existence, identifiers, mapping, and data source resolution/credentials, but never opens the database or writes rows; a dynamic path is checked at run time.",
+          "Relative source_path resolves inside {OPERATOR_WORKDIR_ROOT}/files/{task_id}/{run_id}, matching SFTP and HTTP run-file rules; a missing file or a symlink pointing outside is refused. After template rendering, an absolute path is accepted only when it resolves inside this run's shared folder or this run's pinned to-input-<run_id>-<token> folder created for {{ input.<file_field> }}. Any other absolute path, '..', backslash, drive prefix, or pinned-folder symlink is rejected. Dry-run validates a static path and file existence, identifiers, mapping, and data source resolution/credentials, but never opens the database or writes rows; a dynamic path is checked at run time. Debug and try-run previews (ctx.preview) read the file, validate mapping and database types/constraints by executing the load inside a transaction that is always rolled back before returning — no DELETE, INSERT, or commit is persisted. The log clearly marks 'preview only' and validates the row count, and target table rows remain untouched (in a preview, XCom rows_imported is the validated row count, not persisted rows).",
         bullets: [
           "CSV supports delimiter (one character, default comma) and encoding (default utf-8); SQL Export's UTF-8 BOM round-trips cleanly. XLSX reads the first worksheet or the named sheet, handles shared and inline strings, numbers, booleans, and sparse cells.",
           "Uploaded Run Input files are temporary for the node attempt and removed when the attempt ends; the XCom source_path records the rendered path.",
@@ -1650,13 +1650,13 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       },
     ],
     advancedNotes: [
-      "timeout_seconds and max_retries apply. Debug and dry-run previews validate only; cancel, timeout, file/identifier validation errors, sheet errors, and max_rows overflow are deterministic and not retried; transient database errors may be retried.",
+      "timeout_seconds and max_retries apply. Debug and try-run previews validate the file, mapping, and database types/constraints in a transaction that is always rolled back and never committed, logging 'preview only' / validated rows without changing target data; dry-run validates static existence, identifiers, and connection resolution without opening the database. Cancel, timeout, file/identifier validation errors, sheet errors, and max_rows overflow are deterministic and not retried; transient database errors may be retried.",
       "Share output (XCom): supported. On success auto-publishes rows_imported, target_table, and source_path when Share output is on.",
       "No Environment block: File Import reads only the run file folder or pinned Run Input files and uses the saved Data Source Team Scope and delete 409 guard.",
     ],
     xcom: {
       supported: true,
-      note: "On success publishes rows_imported (integer), target_table, and source_path when Share output is on.",
+      note: "On success publishes rows_imported (integer), target_table, and source_path when Share output is on. In debug/try-run previews the log marks preview only and rows_imported is the validated row count; no rows are persisted.",
       keys: ["rows_imported", "target_table", "source_path"],
     },
   },

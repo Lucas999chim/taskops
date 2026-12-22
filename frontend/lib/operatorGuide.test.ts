@@ -403,6 +403,11 @@ describe("operator guide accuracy notes", () => {
       "UPSERT",
       "No Environment block",
       "dry-run",
+      "ctx.preview",
+      "rolled back",
+      "preview only",
+      "never committed",
+      "validated row count",
     ]) {
       expect(text, expected).toContain(expected);
     }

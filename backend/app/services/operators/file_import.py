@@ -189,13 +189,23 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
     append_log(ctx.log_path, started_message(_OPERATOR), level="INFO")
     ctx.cancel.bind_sql(connection)
     shown_source = _shown_source(ctx.visible, request.source_path)
-    committed = False
+    preview = bool(ctx.preview)
+    settled = False
     try:
+        if preview:
+            _prepare_preview_transaction(connection)
         with _open_source(source_path, request, kind) as opened:
             imported = _import_rows(connection, request, opened, ctx)
         _check_cancel(ctx)
-        connection.commit()
-        committed = True
+        if preview:
+            # A debug / try-run preview validates the full load (types,
+            # constraints, batch SQL) in this transaction, then rolls every
+            # clear and insert back before returning. Never commit here.
+            connection.rollback()
+            settled = True
+        else:
+            connection.commit()
+            settled = True
     except _Cancelled:
         append_log(ctx.log_path, cancelled_message(_OPERATOR), level="WARN")
         return OperatorOutcome("cancelled", "cancelled")
@@ -213,19 +223,37 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
         append_log(ctx.log_path, exited_message(_OPERATOR, 1, reason), level="ERROR")
         return OperatorOutcome("failed", reason, retryable=not is_timeout)
     finally:
-        if not committed:
+        if not settled:
             _rollback(connection)
         _close(connection)
 
+    if preview:
+        append_log(
+            ctx.log_path,
+            f"preview only: validated {imported} {_rows_noun(imported)}; "
+            "rolled back, no rows persisted",
+            level="INFO",
+        )
     try:
         line = xcom_line(_xcom_payload(request, imported))
     except XcomError as exc:
         append_log(ctx.log_path, exited_message(_OPERATOR, 1, exc.reason), level="ERROR")
         return OperatorOutcome("failed", exc.reason, retryable=False)
     append_log(ctx.log_path, line, level="INFO")
-    detail = f"{shown_source} -> {request.target_table}: imported {imported} {_rows_noun(imported)}"
+    if preview:
+        detail = (
+            f"preview only; validated {imported} {_rows_noun(imported)} -> "
+            f"{request.target_table}"
+        )
+        outcome_message = f"preview only: validated {imported} {_rows_noun(imported)}"
+    else:
+        detail = (
+            f"{shown_source} -> {request.target_table}: "
+            f"imported {imported} {_rows_noun(imported)}"
+        )
+        outcome_message = "completed"
     append_log(ctx.log_path, exited_message(_OPERATOR, 0, detail), level="INFO")
-    return OperatorOutcome("success", "completed")
+    return OperatorOutcome("success", outcome_message)
 
 
 def check(config: dict, env: CheckEnv) -> str | None:
@@ -896,11 +924,12 @@ def _import_rows(
     ctx: AttemptCtx,
 ) -> int:
     shown_source = _shown_source(ctx.visible, request.source_path)
+    prefix = "preview only: " if ctx.preview else ""
     append_log(
         ctx.log_path,
         running_message(
             _OPERATOR,
-            f"{shown_source} -> {request.target_table} ({request.write_mode})",
+            f"{prefix}{shown_source} -> {request.target_table} ({request.write_mode})",
         ),
         level="INFO",
     )
@@ -951,6 +980,35 @@ def _import_rows(
 def _check_cancel(ctx: AttemptCtx) -> None:
     if ctx.cancel.cancelled:
         raise _Cancelled()
+
+
+def _prepare_preview_transaction(connection: object) -> None:
+    """Make sure preview validation cannot auto-commit a clear or insert."""
+    attr = getattr(connection, "autocommit", None)
+    getter = getattr(connection, "get_autocommit", None)
+
+    def state() -> bool | None:
+        if callable(getter):
+            try:
+                return bool(getter())
+            except Exception:
+                return None
+        if isinstance(attr, bool):
+            return attr
+        return None
+
+    current = state()
+    if current is not True:
+        return
+    try:
+        if callable(attr):
+            attr(False)
+        else:
+            setattr(connection, "autocommit", False)
+    except Exception:
+        raise FileImportRejected("preview requires a transactional connection") from None
+    if state() is not False:
+        raise FileImportRejected("preview requires a transactional connection")
 
 
 def _rollback(connection: object) -> None:
