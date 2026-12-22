@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 import json
 import math
+import os
+import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -25,6 +27,8 @@ from app.services.operators.binding import HttpSeat
 from app.services.operators.http_sensor import (
     MAX_PATTERN_LENGTH,
     HttpSensorRejected,
+    _PatternTimeout,
+    _regex_search,
     parse_spec,
 )
 from app.worker import poll_once
@@ -346,9 +350,40 @@ def test_parse_spec_defaults_and_normalization():
         {"request_timeout_seconds": True},
         {"request_timeout_seconds": math.inf},
         {"headers": "not json"},
+        {"headers": "[" * 2000 + "]" * 2000},
         {"headers": '{"X": 1}'},
         {"headers": {"X": "bad\nvalue"}},
         {"body": object()},
+        {
+            "response_check_mode": "json_path_equals",
+            "json_path": "data.value",
+            "expected_value": "NaN",
+        },
+        {
+            "response_check_mode": "json_path_equals",
+            "json_path": "data.value",
+            "expected_value": "Infinity",
+        },
+        {
+            "response_check_mode": "json_path_equals",
+            "json_path": "data.value",
+            "expected_value": "-Infinity",
+        },
+        {
+            "response_check_mode": "json_path_equals",
+            "json_path": "data.value",
+            "expected_value": "1e999",
+        },
+        {
+            "response_check_mode": "json_path_equals",
+            "json_path": "data.value",
+            "expected_value": "[NaN]",
+        },
+        {
+            "response_check_mode": "json_path_equals",
+            "json_path": "data.value",
+            "expected_value": '{"v": Infinity}',
+        },
     ],
 )
 def test_parse_spec_rejects_invalid_config(patch):
@@ -356,6 +391,131 @@ def test_parse_spec_rejects_invalid_config(patch):
     base.update(patch)
     with pytest.raises(HttpSensorRejected):
         parse_spec(base)
+
+
+def test_parse_spec_keeps_deeply_nested_expected_value():
+    deep = "[" * 2000 + "]" * 2000
+    spec = parse_spec(
+        {
+            "http_connection": "api",
+            "path": "/status",
+            "response_check_mode": "json_path_equals",
+            "json_path": "data.value",
+            "expected_value": deep,
+        }
+    )
+    assert spec.expected_value is not None
+
+
+def test_expected_value_treats_recursion_error_as_json_text(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.services.operators import http_sensor
+
+    def broken_loads(*_args: object, **_kwargs: object) -> object:
+        raise RecursionError("nested too deeply")
+
+    monkeypatch.setattr(
+        http_sensor,
+        "json",
+        SimpleNamespace(
+            JSONDecodeError=json.JSONDecodeError,
+            loads=broken_loads,
+            dumps=json.dumps,
+        ),
+    )
+    spec = parse_spec(
+        {
+            "http_connection": "api",
+            "path": "/status",
+            "response_check_mode": "json_path_equals",
+            "json_path": "data.value",
+            "expected_value": "completed",
+        }
+    )
+    assert spec.expected_value == "completed"
+    assert http_sensor._xcom_body("plain body", truncated=False) == "plain body"
+
+
+def test_classify_treats_recursion_error_as_pending(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.services.operators import http_sensor
+
+    def broken_loads(*_args: object, **_kwargs: object) -> object:
+        raise RecursionError("nested too deeply")
+
+    monkeypatch.setattr(
+        http_sensor,
+        "json",
+        SimpleNamespace(
+            JSONDecodeError=json.JSONDecodeError,
+            loads=broken_loads,
+            dumps=json.dumps,
+        ),
+    )
+    spec = parse_spec(
+        {
+            "http_connection": "api",
+            "path": "/status",
+            "response_check_mode": "json_path_equals",
+            "json_path": "data.value",
+            "expected_value": "completed",
+        }
+    )
+    result = http_sensor._classify(
+        spec,
+        SimpleNamespace(status_code=200, truncated=False),
+        b'{"data":{"value":"completed"}}',
+    )
+    assert result.kind == "pending"
+    assert result.summary == "response is not valid JSON"
+
+
+def _child_pids() -> set[int]:
+    own = os.getpid()
+    children: set[int] = set()
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry}/stat", encoding="utf-8") as handle:
+                stat = handle.read()
+            ppid = int(stat.rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+        if ppid == own:
+            children.add(int(entry))
+    return children
+
+
+def test_regex_timeout_guard_kills_isolated_worker_from_non_main_thread():
+    pattern = re.compile("(a+)+$")
+    text = "a" * 40 + "!"
+    outcome: dict[str, object] = {}
+
+    def run() -> None:
+        started = time.monotonic()
+        try:
+            _regex_search(pattern, text, 0.25)
+            outcome["result"] = "returned"
+        except _PatternTimeout:
+            outcome["result"] = "timed out"
+        outcome["elapsed"] = time.monotonic() - started
+
+    before = _child_pids()
+    worker = threading.Thread(target=run, name="regex-guard-test")
+    worker.start()
+    worker.join(5.0)
+    assert not worker.is_alive(), "regex guard blocked its caller thread"
+    assert outcome["result"] == "timed out", outcome
+    assert float(outcome["elapsed"]) < 3.0
+    assert _child_pids() - before == set()
+
+
+def test_regex_search_matches_and_rejects_non_matches_in_isolated_worker():
+    assert _regex_search(re.compile(r"ready-\d+"), "status: ready-42", 1.0)
+    assert not _regex_search(re.compile(r"ready-\d+"), "status: pending", 1.0)
 
 
 def test_status_only_parks_without_slot_then_succeeds_and_publishes_xcom(
@@ -604,6 +764,115 @@ def test_regex_catastrophic_pattern_times_out_cleanly(client, node_mode, servers
     assert watch["status"] == "failed"
     _content, messages = _log(client, run_id, watch["id"])
     assert "http_sensor failed: pattern timed out" in messages
+
+
+def test_debug_preview_catastrophic_regex_times_out_cleanly(client, node_mode, servers):
+    server = servers(default={"code": 200, "body": b"a" * 40 + b"!"})
+    _connection(client, "redos-preview-api", server.origin)
+    dag_id = _publish(
+        client,
+        "http-sensor-redos-preview",
+        [
+            _sensor_node(
+                {
+                    "http_connection": "redos-preview-api",
+                    "path": "/status",
+                    "response_check_mode": "regex",
+                    "pattern": "(a+)+$",
+                    "poke_interval_seconds": 5,
+                    "timeout_seconds": 30,
+                }
+            )
+        ],
+    )
+    before = _child_pids()
+    started = time.monotonic()
+    response = client.post(f"/dags/{dag_id}/debug", json={})
+    elapsed = time.monotonic() - started
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["status"] == "failed", body
+    watch = _attempt(body)
+    assert watch["status"] == "failed"
+    _content, messages = _log(client, body["id"], watch["id"])
+    assert "http_sensor failed: pattern timed out" in messages
+    assert elapsed < 4.0
+    assert _child_pids() - before == set()
+
+
+def test_xcom_body_strips_nul_bytes_for_postgres(client, node_mode, servers):
+    server = servers(default={"code": 200, "body": b"ok\x00done\x00"})
+    _connection(client, "nul-api", server.origin)
+    dag_id = _publish(
+        client,
+        "http-sensor-nul",
+        [
+            _sensor_node(
+                {
+                    "http_connection": "nul-api",
+                    "path": "/status",
+                    "poke_interval_seconds": 5,
+                    "timeout_seconds": 30,
+                }
+            )
+        ],
+    )
+    run_id = _trigger(client, dag_id)
+    body = _wait_for_status(client, run_id, {"success", "failed"})
+    assert body["status"] == "success", body
+    watch = _attempt(body)
+    values = _xcom(client, run_id, watch["id"])
+    assert values["body"] == "okdone"
+
+
+def test_deeply_nested_json_body_does_not_crash(client, node_mode, servers):
+    deep = b"[" * 2500 + b"]" * 2500
+    server = servers(default={"code": 200, "body": deep})
+    _connection(client, "deep-json-api", server.origin)
+    dag_id = _publish(
+        client,
+        "http-sensor-deep-json-body",
+        [
+            _sensor_node(
+                {
+                    "http_connection": "deep-json-api",
+                    "path": "/status",
+                    "poke_interval_seconds": 5,
+                    "timeout_seconds": 30,
+                }
+            )
+        ],
+    )
+    run_id = _trigger(client, dag_id)
+    body = _wait_for_status(client, run_id, {"success", "failed"})
+    assert body["status"] == "success", body
+    watch = _attempt(body)
+    values = _xcom(client, run_id, watch["id"])
+    assert values["body"].startswith("[[[[")
+    assert len(values["body"]) == 4096
+
+    json_dag = _publish(
+        client,
+        "http-sensor-deep-json-check",
+        [
+            _sensor_node(
+                {
+                    "http_connection": "deep-json-api",
+                    "path": "/status",
+                    "response_check_mode": "json_path_equals",
+                    "json_path": "data.status",
+                    "expected_value": "completed",
+                    "poke_interval_seconds": 5,
+                    "timeout_seconds": 30,
+                }
+            )
+        ],
+    )
+    json_run = _trigger(client, json_dag)
+    assert poll_once() is not None
+    json_watch = _attempt(client.get(f"/runs/{json_run}").json())
+    assert json_watch["status"] == "rescheduled"
+    assert json_watch["reschedule_summary"]
 
 
 def test_post_sends_headers_and_templated_body(client, node_mode, servers):

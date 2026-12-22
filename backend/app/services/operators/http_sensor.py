@@ -27,13 +27,15 @@ from __future__ import annotations
 import io
 import json
 import math
+import os
 import re
 import signal
-import threading
-import time
+import subprocess
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Literal
 
 from app.database import get_session_factory
@@ -74,6 +76,8 @@ MAX_RESPONSE_BYTES = 64 * 1024
 MAX_XCOM_BODY_CHARS = 4096
 MAX_PATTERN_LENGTH = 512
 REGEX_TIMEOUT_SECONDS = 1.0
+_REGEX_WORKER = Path(__file__).with_name("_regex_worker.py")
+_REGEX_WORKER_REAP_SECONDS = 1.0
 
 
 class HttpSensorRejected(Exception):
@@ -364,7 +368,7 @@ def _classify(spec: Spec, exchange: object, raw: bytes) -> PokeResult:
             )
         try:
             data = json.loads(text)
-        except (json.JSONDecodeError, ValueError):
+        except (json.JSONDecodeError, ValueError, RecursionError):
             return PokeResult(
                 kind="pending",
                 status_code=status,
@@ -486,15 +490,16 @@ def _xcom_body(text: str, *, truncated: bool) -> str:
     if not truncated:
         try:
             parsed = json.loads(text)
-        except (json.JSONDecodeError, ValueError):
+        except (json.JSONDecodeError, ValueError, RecursionError):
             parsed = None
         else:
             try:
                 rendered = json.dumps(
                     parsed, ensure_ascii=False, separators=(",", ":")
                 )
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, RecursionError):
                 rendered = text
+    rendered = rendered.replace("\x00", "")
     return rendered[:MAX_XCOM_BODY_CHARS]
 
 
@@ -534,39 +539,59 @@ def _json_equal(left: object, right: object) -> bool:
 
 
 def _regex_search(pattern: re.Pattern[str], text: str, timeout: float) -> bool:
-    if threading.current_thread() is threading.main_thread() and hasattr(
-        signal, "setitimer"
-    ):
-        def expired(_signum: int, _frame: object) -> None:
-            raise _PatternTimeout
+    """Search in an isolated worker so a hard timeout can always kill it.
 
-        previous_handler = signal.getsignal(signal.SIGALRM)
-        previous_remaining, previous_interval = signal.getitimer(signal.ITIMER_REAL)
-        started = time.monotonic()
-        signal.signal(signal.SIGALRM, expired)
-        signal.setitimer(signal.ITIMER_REAL, timeout)
+    ``re`` runs in C and can hold the GIL while backtracking, so neither a
+    signal (main thread only) nor a daemon thread (cannot be stopped) guarantees
+    a timeout. A child process is killed and reaped when the deadline expires.
+    """
+    request = json.dumps(
+        {"pattern": pattern.pattern, "flags": pattern.flags, "text": text},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    try:
+        worker = subprocess.Popen(
+            [sys.executable, "-I", "-S", str(_REGEX_WORKER)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        return False
+    try:
+        stdout, _ = worker.communicate(request, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_regex_worker(worker)
+        raise _PatternTimeout from None
+    except BaseException:
+        _kill_regex_worker(worker)
+        raise
+    if worker.returncode != 0:
+        return False
+    return stdout == b"1"
+
+
+def _kill_regex_worker(worker: subprocess.Popen[bytes]) -> None:
+    if worker.poll() is None:
         try:
-            return pattern.search(text) is not None
-        finally:
-            signal.setitimer(signal.ITIMER_REAL, 0)
-            signal.signal(signal.SIGALRM, previous_handler)
-            if previous_remaining > 0:
-                left = previous_remaining - (time.monotonic() - started)
-                signal.setitimer(signal.ITIMER_REAL, max(0.001, left), previous_interval)
-    hit: list[bool] = []
-
-    def run() -> None:
+            if os.name == "posix":
+                os.killpg(worker.pid, signal.SIGKILL)
+            else:
+                worker.kill()
+        except OSError:
+            pass
+    try:
+        worker.communicate(timeout=_REGEX_WORKER_REAP_SECONDS)
+    except (subprocess.TimeoutExpired, OSError, ValueError):
         try:
-            hit.append(pattern.search(text) is not None)
-        except Exception:  # noqa: BLE001 - a broken worker reports no match
-            return
-
-    worker = threading.Thread(target=run, daemon=True)
-    worker.start()
-    worker.join(timeout)
-    if worker.is_alive():
-        raise _PatternTimeout
-    return bool(hit and hit[0])
+            worker.kill()
+        except OSError:
+            pass
+        try:
+            worker.wait(timeout=_REGEX_WORKER_REAP_SECONDS)
+        except (subprocess.TimeoutExpired, OSError):
+            pass
 
 
 def check(config: dict, _env: CheckEnv) -> str | None:
@@ -614,7 +639,7 @@ def _headers(raw: object) -> tuple[tuple[str, str], ...]:
             return ()
         try:
             raw = json.loads(text)
-        except (json.JSONDecodeError, ValueError):
+        except (json.JSONDecodeError, ValueError, RecursionError):
             raise HttpSensorRejected(
                 "headers must be a JSON object of header names to values"
             ) from None
@@ -711,12 +736,25 @@ def _expected_value(raw: object) -> object:
     if isinstance(raw, str):
         try:
             value = json.loads(raw)
-        except (json.JSONDecodeError, ValueError):
+        except (json.JSONDecodeError, ValueError, RecursionError):
             return raw
+        _require_finite_json(value)
         return value
-    if isinstance(raw, float) and not math.isfinite(raw):
-        raise HttpSensorRejected("expected_value must be finite")
+    _require_finite_json(raw)
     return raw
+
+
+def _require_finite_json(value: object) -> None:
+    pending: list[object] = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, float):
+            if not math.isfinite(item):
+                raise HttpSensorRejected("expected_value must be finite")
+        elif isinstance(item, dict):
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
 
 
 def _pattern(raw: object) -> tuple[str, re.Pattern[str]]:

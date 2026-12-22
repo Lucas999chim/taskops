@@ -7,7 +7,7 @@ import { TRIGGER_RULES, triggerRuleDescription, type TriggerRule } from "@/lib/t
 /**
  * Single source of truth for the in-app operator guide.
  *
- * Every built-in operator (19 operators plus `start`) must have an entry in
+ * Every built-in operator (20 operators plus `start`) must have an entry in
  * `OPERATOR_GUIDE`. The Record<NodeOperator, ...> type makes a missing entry
  * a compile-time error when a built-in operator is added.
  *
