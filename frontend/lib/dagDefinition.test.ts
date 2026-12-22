@@ -730,3 +730,104 @@ describe("retryDefinitionError", () => {
     expect(retryDefinitionError(control)).toContain("control nodes do not support");
   });
 });
+
+
+describe("short_circuit config", () => {
+  it("uses the contract defaults and parses each condition mode", () => {
+    expect(defaultConfig("short_circuit")).toEqual({
+      mode: "xcom",
+      upstream_node_id: "",
+      key: "",
+      comparator: "truthy",
+      template: "",
+      value: "",
+      data_source: "",
+      sql: "",
+      check_mode: "truthy",
+    });
+    const xcom = parseDefinition(
+      definition("short_circuit", {
+        mode: "xcom",
+        upstream_node_id: "n1",
+        key: "rows",
+        comparator: "gt",
+        value: "0",
+      }),
+    );
+    expect(xcom.nodes[1].config).toMatchObject({
+      mode: "xcom",
+      upstream_node_id: "n1",
+      key: "rows",
+      comparator: "gt",
+      value: "0",
+    });
+    expect(serializeDefinition(xcom).nodes[1]).toMatchObject({
+      operator: "short_circuit",
+      config: {
+        mode: "xcom",
+        upstream_node_id: "n1",
+        key: "rows",
+        comparator: "gt",
+        value: "0",
+      },
+    });
+    const template = parseDefinition(
+      definition("short_circuit", {
+        mode: "template",
+        template: "{{ var.enabled }}",
+        comparator: "equals",
+        value: "true",
+      }),
+    );
+    expect(serializeDefinition(template).nodes[1].config).toEqual({
+      mode: "template",
+      template: "{{ var.enabled }}",
+      comparator: "equals",
+      value: "true",
+    });
+    const sql = parseDefinition(
+      definition("short_circuit", {
+        mode: "sql",
+        data_source: "warehouse",
+        sql: "SELECT 1",
+        check_mode: "row_exists",
+        timeout_seconds: 30,
+        max_retries: 2,
+        retry_delay_seconds: 5,
+        retry_exponential_backoff: true,
+      }),
+    );
+    expect(serializeDefinition(sql).nodes[1].config).toMatchObject({
+      mode: "sql",
+      data_source: "warehouse",
+      sql: "SELECT 1",
+      check_mode: "row_exists",
+      timeout_seconds: 30,
+      max_retries: 2,
+      retry_delay_seconds: 5,
+      retry_exponential_backoff: true,
+    });
+  });
+
+  it("refuses retry delay keys on inline modes and allows them on sql mode", () => {
+    const inline = parseDefinition(
+      definition("short_circuit", {
+        mode: "template",
+        template: "true",
+        comparator: "truthy",
+        retry_delay_seconds: 5,
+      }),
+    );
+    expect(retryDefinitionError(inline)).toContain("control nodes do not support");
+    const sql = parseDefinition(
+      definition("short_circuit", {
+        mode: "sql",
+        data_source: "warehouse",
+        sql: "SELECT 1",
+        retry_delay_seconds: 5,
+        retry_exponential_backoff: true,
+      }),
+    );
+    expect(retryDefinitionError(sql)).toBeNull();
+  });
+});

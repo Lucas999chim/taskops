@@ -7,6 +7,7 @@ attempt with its wake time. The attempt keeps no lease and no executable slot.
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 
@@ -27,12 +28,15 @@ from app.models.run import Run, RunStatus
 from app.services.graph import (
     BRANCH_OPERATOR,
     EMPTY_OPERATOR,
+    SHORT_CIRCUIT_OPERATOR,
     START_OPERATOR,
+    direct_downstream,
     direct_parents,
     node_map,
     operator_map,
     outgoing_labels,
     reachable_node_ids,
+    short_circuit_mode,
 )
 from app.services.lifecycle import as_attempt_status, as_status, status_value
 from app.services.logs import (
@@ -71,6 +75,7 @@ from app.services.operators.trigger_task import (
     trigger_child,
     xcom_payload as trigger_xcom_payload,
 )
+from app.services.operators.short_circuit import evaluate_inline as evaluate_short_circuit
 from app.services.operators.types import OperatorOutcome
 from app.services.reschedule import (
     SensorStateTooLarge,
@@ -109,8 +114,8 @@ def evaluate_ready_control_nodes(limit: int = 100) -> int:
 
 def _next_ready_of_class(wanted: frozenset[str]) -> int | None:
     with get_session_factory()() as session:
-        for attempt_id, operator in facade("_ready_with_operator")(session):
-            if operator in wanted:
+        for attempt_id, operator, inline in facade("_ready_with_operator")(session):
+            if inline and operator in wanted:
                 return attempt_id
     return None
 
@@ -188,6 +193,23 @@ def _evaluate_control(attempt_id: int) -> bool:
             )
             terminal = True
             failed = target is AttemptStatus.FAILED
+        elif operator == SHORT_CIRCUIT_OPERATOR:
+            raw_config = node.get("config")
+            if short_circuit_mode(raw_config) == "sql":
+                # SQL mode is an executable node with a child process, slot,
+                # timeout, retries, and a connection seat.
+                tx.commit()
+                return False
+            result = _evaluate_short_circuit(
+                session,
+                run,
+                definition,
+                node,
+                attempt,
+                log_path,
+            )
+            target, first_started_at, extra, terminal, failed = result
+            selected_edge = None
         elif operator == WAIT_OPERATOR:
             result = _evaluate_wait(
                 session,
@@ -271,7 +293,10 @@ def _evaluate_control(attempt_id: int) -> bool:
                 tx.rollback()
                 return False
             session.expire_all()
-            if target is AttemptStatus.SUCCESS and selected_edge in {"true", "false"}:
+            if target is AttemptStatus.SUCCESS and (
+                selected_edge in {"true", "false"}
+                or extra.get("selected_nodes") is not None
+            ):
                 facade("_prune_unreachable")(session, run, definition)
         tx.commit()
     # Progress is touched after the attempt transaction commits so the control
@@ -285,6 +310,67 @@ def _evaluate_control(attempt_id: int) -> bool:
             # cancel_requested_at and fails the run immediately.
             facade("_finalize_quietly")(run_id)
     return True
+
+
+def _evaluate_short_circuit(
+    session: Session,
+    run: Run,
+    definition: object,
+    node: dict,
+    attempt: Attempt,
+    log_path,
+) -> tuple[AttemptStatus, datetime, dict[str, object], bool, bool]:
+    """Evaluate one inline short_circuit condition and settle its attempt."""
+    now = datetime.now(timezone.utc)
+    raw = node.get("config") if isinstance(node.get("config"), dict) else {}
+    parents = direct_parents(definition, attempt.node_id or "")
+    downstream = direct_downstream(definition, attempt.node_id or "")
+    xcom, typed = load_run_xcom(session, run.id)
+    started = aware(attempt.first_started_at) or now
+    try:
+        with open_scope(run.id, definition, dry_run=False) as scope:
+            sites = expand_sites(SHORT_CIRCUIT_OPERATOR)
+            config = render_templates(
+                dict(raw),
+                sites=sites,
+                parents=parents,
+                xcom=xcom,
+                scope=scope,
+            )
+            with redacting(scope.secret_values()):
+                outcome, proceed = evaluate_short_circuit(
+                    config=config,
+                    parents=parents,
+                    typed=typed,
+                    log_path=log_path,
+                    downstream=downstream,
+                )
+    except Exception as exc:
+        append_log(log_path, started_message(SHORT_CIRCUIT_OPERATOR), level="INFO")
+        append_log(
+            log_path,
+            failed_message(SHORT_CIRCUIT_OPERATOR, str(exc)),
+            level="ERROR",
+        )
+        return AttemptStatus.FAILED, started, {}, True, True
+    if proceed is None or outcome.status != "success":
+        return AttemptStatus.FAILED, started, {}, True, True
+    extra: dict[str, object] = {
+        "selected_nodes": list(outcome.selected_downstream or ()),
+    }
+    dag = session.get(Dag, run.dag_id)
+    requested = bool(dag and dag.pass_output_to_downstream) or bool(
+        node.get("pass_output_to_downstream", False)
+    )
+    if requested:
+        _store_control_xcom(
+            session,
+            run_id=run.id,
+            node_id=attempt.node_id or "",
+            attempt_id=attempt.id,
+            payload={"proceed": proceed},
+        )
+    return AttemptStatus.SUCCESS, started, extra, True, False
 
 
 def _evaluate_wait(
@@ -856,7 +942,7 @@ def _store_control_xcom(
     run_id: int,
     node_id: str,
     attempt_id: int,
-    payload: dict[str, str],
+    payload: dict[str, object],
 ) -> None:
     session.execute(
         delete(AttemptXcom).where(
@@ -865,13 +951,21 @@ def _store_control_xcom(
         )
     )
     for key, value in payload.items():
+        if isinstance(value, bool):
+            text, typed_json = ("true" if value else "false"), json.dumps(value)
+        elif isinstance(value, (int, float)):
+            text, typed_json = str(value), json.dumps(value)
+        elif isinstance(value, str):
+            text, typed_json = value, None
+        else:
+            continue
         session.add(
             AttemptXcom(
                 run_id=run_id,
                 node_id=node_id,
                 key=key,
-                value=value,
-                typed_json=None,
+                value=text,
+                typed_json=typed_json,
                 attempt_id=attempt_id,
             )
         )

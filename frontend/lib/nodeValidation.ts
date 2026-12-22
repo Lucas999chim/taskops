@@ -9,8 +9,12 @@ import {
   MAX_WAIT_SECONDS,
   MIN_HTTP_SENSOR_POKE_SECONDS,
   MIN_TRIGGER_POKE_SECONDS,
+  SHORT_CIRCUIT_MODES,
+  SHORT_CIRCUIT_TEMPLATE_COMPARATORS,
+  SHORT_CIRCUIT_XCOM_COMPARATORS,
   isBranchOp,
   isOperator,
+  isShortCircuitComparator,
   parseAddressList,
   rightKind,
   timeoutSecondsError,
@@ -261,6 +265,122 @@ function configRules(node: DagNode): ValidationRule[] {
       rules.push(
         rule(node, "mode", "Branch mode is invalid.", "sql_branch mode must be boolean or node_id"),
       );
+    }
+  }
+  if (node.operator === "short_circuit") {
+    const mode = config.mode ?? "xcom";
+    if (!(SHORT_CIRCUIT_MODES as readonly string[]).includes(String(mode))) {
+      rules.push(
+        rule(
+          node,
+          "mode",
+          "Condition mode must be xcom, template, or sql.",
+          "short_circuit mode must be xcom, template, or sql",
+        ),
+      );
+    } else if (mode === "xcom") {
+      if (!config.upstream_node_id?.trim()) {
+        rules.push(
+          rule(
+            node,
+            "upstream_node_id",
+            "Upstream node is required.",
+            "short_circuit requires upstream_node_id",
+          ),
+        );
+      }
+      if (!config.key?.trim()) {
+        rules.push(rule(node, "key", "XCom key is required.", "short_circuit requires key"));
+      } else if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(config.key.trim())) {
+        rules.push(rule(node, "key", "XCom key is invalid.", "short_circuit key is invalid"));
+      }
+      const comparator = config.comparator ?? "truthy";
+      if (
+        !isShortCircuitComparator(comparator) ||
+        !(SHORT_CIRCUIT_XCOM_COMPARATORS as readonly string[]).includes(comparator)
+      ) {
+        rules.push(
+          rule(
+            node,
+            "comparator",
+            "Comparator must be truthy, equals, not_equals, gt, gte, lt, lte, or contains.",
+            "short_circuit comparator is invalid for xcom mode",
+          ),
+        );
+      }
+      if (config.value !== undefined && typeof config.value !== "string") {
+        rules.push(
+          rule(
+            node,
+            "value",
+            "Compare value must be text.",
+            "short_circuit value must be a string",
+          ),
+        );
+      }
+    } else if (mode === "template") {
+      if (!config.template?.trim()) {
+        rules.push(
+          rule(
+            node,
+            "template",
+            "Value template is required.",
+            "short_circuit requires template",
+          ),
+        );
+      }
+      const comparator = config.comparator ?? "truthy";
+      if (
+        !isShortCircuitComparator(comparator) ||
+        !(SHORT_CIRCUIT_TEMPLATE_COMPARATORS as readonly string[]).includes(comparator)
+      ) {
+        rules.push(
+          rule(
+            node,
+            "comparator",
+            "Comparator must be truthy, equals, not_equals, or non_empty.",
+            "short_circuit comparator is invalid for template mode",
+          ),
+        );
+      }
+      if (config.value !== undefined && typeof config.value !== "string") {
+        rules.push(
+          rule(
+            node,
+            "value",
+            "Compare value must be text.",
+            "short_circuit value must be a string",
+          ),
+        );
+      }
+    } else {
+      if (!config.data_source?.trim()) {
+        rules.push(
+          rule(
+            node,
+            "data_source",
+            "Data source is required.",
+            "short_circuit requires data_source",
+          ),
+        );
+      }
+      if (!config.sql?.trim()) {
+        rules.push(rule(node, "sql", "SQL is required.", "short_circuit requires sql"));
+      }
+      if (
+        config.check_mode !== undefined &&
+        config.check_mode !== "truthy" &&
+        config.check_mode !== "row_exists"
+      ) {
+        rules.push(
+          rule(
+            node,
+            "check_mode",
+            "Check mode is invalid.",
+            "short_circuit check_mode must be truthy or row_exists",
+          ),
+        );
+      }
     }
   }
   if (node.operator === "timedelta") {
@@ -1085,7 +1205,10 @@ function configRules(node: DagNode): ValidationRule[] {
     );
   }
   const control =
-    node.operator === "start" || node.operator === "branch" || node.operator === "empty";
+    node.operator === "start" ||
+    node.operator === "branch" ||
+    node.operator === "empty" ||
+    (node.operator === "short_circuit" && config.mode !== "sql");
   const hasRetryDelay = Object.prototype.hasOwnProperty.call(config, "retry_delay_seconds");
   const hasRetryBackoff = Object.prototype.hasOwnProperty.call(
     config,
@@ -1187,6 +1310,23 @@ function nodeRules(
           "left_node",
           "Value from must be a direct upstream node.",
           `${node.id}: branch left node must be a direct upstream node`,
+          "branch",
+        ),
+      );
+    }
+  }
+  if (node.operator === "short_circuit" && (node.config.mode ?? "xcom") === "xcom") {
+    const parents = edges.filter((edge) => edge.target === node.id).map((edge) => edge.source);
+    if (
+      node.config.upstream_node_id?.trim() &&
+      !parents.includes(node.config.upstream_node_id.trim())
+    ) {
+      rules.push(
+        rule(
+          node,
+          "upstream_node_id",
+          "Upstream node must be a direct upstream node.",
+          `${node.id}: short_circuit upstream node must be a direct upstream node`,
           "branch",
         ),
       );

@@ -135,7 +135,13 @@ class Seat:
 
 @dataclass(frozen=True)
 class DataSourceSeat(Seat):
+    # Optional config-mode guard: the short_circuit operator only holds a data
+    # source seat (and only resolves Team Scope) when its mode is SQL.
+    only_mode: str | None = None
+
     def resolve(self, config: Mapping[str, object]) -> GateTarget | None:
+        if self.only_mode is not None and config.get("mode") != self.only_mode:
+            return None
         ref = _connection_ref(config, "data_source")
         if ref is None:
             return None

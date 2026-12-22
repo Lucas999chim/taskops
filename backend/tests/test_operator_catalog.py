@@ -44,6 +44,11 @@ _EXPAND = {
         (("timezone",), "plain"),
     ),
     "branch": (),
+    "short_circuit": (
+        (("template",), "plain"),
+        (("value",), "plain"),
+        (("sql",), "sql"),
+    ),
     "empty": (),
     "sql_export": (
         (("sql",), "sql"),

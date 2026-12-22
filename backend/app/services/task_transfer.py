@@ -188,10 +188,11 @@ def _walk_connection_refs(
         raw_id = node.get("id")
         node_id = raw_id if isinstance(raw_id, str) else ""
         operator = node.get("operator")
-        keys_by_kind = {
-            kind: reference_keys_for(operator, kind) for kind in CONNECTION_KINDS
-        }
         config = node.get("config")
+        keys_by_kind = {
+            kind: reference_keys_for(operator, kind, config)
+            for kind in CONNECTION_KINDS
+        }
         if isinstance(config, (dict, list)):
             _walk_config(session, config, (), node_id, keys_by_kind, visit)
 
@@ -600,10 +601,11 @@ def rebind_definition(
             raw_id = node.get("id")
             node_id = raw_id if isinstance(raw_id, str) else ""
             operator = node.get("operator")
-            keys_by_kind = {
-                kind: reference_keys_for(operator, kind) for kind in CONNECTION_KINDS
-            }
             config = node.get("config")
+            keys_by_kind = {
+                kind: reference_keys_for(operator, kind, config)
+                for kind in CONNECTION_KINDS
+            }
             if isinstance(config, (dict, list)):
                 _rewrite_config(
                     session,
@@ -691,10 +693,11 @@ def clone_definition_for_actor(
             raw_id = node.get("id")
             node_id = raw_id if isinstance(raw_id, str) else ""
             operator = node.get("operator")
-            keys_by_kind = {
-                kind: reference_keys_for(operator, kind) for kind in CONNECTION_KINDS
-            }
             config = node.get("config")
+            keys_by_kind = {
+                kind: reference_keys_for(operator, kind, config)
+                for kind in CONNECTION_KINDS
+            }
             if isinstance(config, (dict, list)):
                 _keeps_visible_config(
                     session, allowed, config, node_id, keys_by_kind, missing

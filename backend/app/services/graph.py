@@ -20,11 +20,13 @@ from collections.abc import Mapping
 from app.errors import StartNodeTryRun, TryNodeMissing, TryNodeNotOperator
 from app.models.dag_version import OPERATORS
 from app.services.operators.limits import timeout_error as config_timeout_error
+from app.services.trigger_rules import trigger_rule_of
 
 START_OPERATOR = "start"
 BRANCH_OPERATOR = "branch"
 PYTHON_BRANCH_OPERATOR = "python_branch"
 SQL_BRANCH_OPERATOR = "sql_branch"
+SHORT_CIRCUIT_OPERATOR = "short_circuit"
 EMPTY_OPERATOR = "empty"
 # Control nodes are evaluated inline without a lease, slot, child process, or
 # timeout. Every other operator is an executable node. python_branch and
@@ -49,6 +51,41 @@ INLINE_OPERATORS = (
     | INLINE_SENSOR_OPERATORS
     | INLINE_TRIGGER_OPERATORS
 )
+
+
+def short_circuit_mode(config: object) -> str:
+    """The configured short_circuit mode, defaulting to ``xcom``."""
+    if isinstance(config, dict):
+        mode = config.get("mode")
+        if isinstance(mode, str) and mode.strip():
+            return mode.strip()
+    return "xcom"
+
+
+def is_inline_operator(operator: object, config: object = None) -> bool:
+    """True when a node runs on the inline lane with no child process or lease.
+
+    ``short_circuit`` evaluates xcom and template conditions inline like
+    ``branch``; its SQL mode runs as an executable node.
+    """
+    if operator in INLINE_OPERATORS:
+        return True
+    if operator == SHORT_CIRCUIT_OPERATOR:
+        return short_circuit_mode(config) != "sql"
+    return False
+
+
+def is_control_operator(operator: object, config: object = None) -> bool:
+    """True for control nodes: inline, with no timeout, retries, or env.
+
+    Inline short_circuit modes (xcom/template) are control nodes; SQL mode is
+    executable and keeps the executable node limit/retry rules.
+    """
+    if operator in CONTROL_OPERATORS:
+        return True
+    if operator == SHORT_CIRCUIT_OPERATOR:
+        return short_circuit_mode(config) != "sql"
+    return False
 
 
 def display_name_error(definition: object) -> str | None:
@@ -120,7 +157,7 @@ def is_branch_operator(operator: object) -> bool:
     ``kind: branch`` uses the same selection contract, so the graph walk must
     honour it too.
     """
-    if operator in (PYTHON_BRANCH_OPERATOR, SQL_BRANCH_OPERATOR):
+    if operator in (PYTHON_BRANCH_OPERATOR, SQL_BRANCH_OPERATOR, SHORT_CIRCUIT_OPERATOR):
         return True
     if not isinstance(operator, str):
         return False
@@ -158,7 +195,7 @@ def control_timeout_error(definition: object) -> str | None:
     for node in raw_nodes:
         if not isinstance(node, dict):
             continue
-        if node.get("operator") not in CONTROL_OPERATORS:
+        if not is_control_operator(node.get("operator"), node.get("config")):
             continue
         config = node.get("config")
         if not isinstance(config, dict) or "timeout_seconds" not in config:
@@ -188,7 +225,7 @@ def limits_error(definition: object) -> str | None:
     for node in raw_nodes:
         if not isinstance(node, dict):
             continue
-        if node.get("operator") in CONTROL_OPERATORS:
+        if is_control_operator(node.get("operator"), node.get("config")):
             continue
         config = node.get("config")
         if not isinstance(config, dict):
@@ -228,7 +265,7 @@ def retry_settings_error(definition: object) -> str | None:
         node_id = node.get("id")
         label = node_id if isinstance(node_id, str) and node_id else "node"
         operator = node.get("operator")
-        if operator in CONTROL_OPERATORS:
+        if is_control_operator(operator, config):
             if has_delay:
                 return f"{label}: control nodes do not support retry_delay_seconds"
             return f"{label}: control nodes do not support retry_exponential_backoff"
@@ -316,8 +353,13 @@ def reachable_node_ids(
     ``python_branch`` or ``node_id``-mode ``sql_branch`` decision is a list of
     direct downstream node ids and keeps only edges to those ids. A node that
     has not been decided yet exposes every outgoing edge. Other operators
-    always expose every outgoing edge. Returns None when the graph cannot be
-    read.
+    always expose every outgoing edge.
+
+    A ``short_circuit`` decision keeps its selected direct children. Edges it
+    excludes are soft-skipped: the excluded child is cancelled, and while the
+    skip propagates downstream, a node whose ``trigger_rule`` is ``all_done``
+    stays reachable so it still runs after the skip, matching Airflow trigger
+    rule semantics. Returns None when the graph cannot be read.
     """
     if not isinstance(definition, dict):
         return None
@@ -326,6 +368,7 @@ def reachable_node_ids(
     if not isinstance(raw_nodes, list) or not isinstance(raw_edges, list):
         return None
     operators: dict[str, str] = {}
+    node_by_id: dict[str, dict] = {}
     order: list[str] = []
     for node in raw_nodes:
         if not isinstance(node, dict):
@@ -335,6 +378,7 @@ def reachable_node_ids(
             return None
         operator = node.get("operator")
         operators[node_id] = operator if isinstance(operator, str) else ""
+        node_by_id[node_id] = node
         order.append(node_id)
     outgoing: dict[str, list[tuple[str, str | None]]] = {node_id: [] for node_id in order}
     indegree = {node_id: 0 for node_id in order}
@@ -350,13 +394,32 @@ def reachable_node_ids(
         label = edge.get("label")
         outgoing[source].append((target, label if isinstance(label, str) else None))
         indegree[target] += 1
-    seen: set[str] = set()
-    stack = [node_id for node_id in order if indegree[node_id] == 0]
+    # "live" wins over "skipped"; a node reached live from any selected path
+    # runs normally, while skipped nodes only propagate the soft skip.
+    states: dict[str, str] = {}
+    stack: list[tuple[str, str]] = [
+        (node_id, "live") for node_id in order if indegree[node_id] == 0
+    ]
     while stack:
-        name = stack.pop()
-        if name in seen:
+        name, state = stack.pop()
+        prior = states.get(name)
+        if state == "live":
+            if prior == "live":
+                continue
+            states[name] = "live"
+        else:
+            if prior is not None:
+                continue
+            states[name] = "skipped"
+        if state == "skipped":
+            for target, _label in outgoing[name]:
+                next_state = (
+                    "live"
+                    if trigger_rule_of(node_by_id[target]) == "all_done"
+                    else "skipped"
+                )
+                stack.append((target, next_state))
             continue
-        seen.add(name)
         operator = operators.get(name)
         decision = decisions.get(name)
         chosen_nodes: set[str] | None = None
@@ -369,14 +432,25 @@ def reachable_node_ids(
             decision, (list, tuple)
         ):
             chosen_nodes = {item for item in decision if isinstance(item, str)}
+        soft_skip = operator == SHORT_CIRCUIT_OPERATOR and chosen_nodes is not None
         for target, label in outgoing[name]:
+            chosen = True
             if chosen_label is not None and label != chosen_label:
-                continue
+                chosen = False
             if chosen_nodes is not None and target not in chosen_nodes:
-                continue
-            if target not in seen:
-                stack.append(target)
-    return seen
+                chosen = False
+            if chosen:
+                if states.get(target) != "live":
+                    stack.append((target, "live"))
+            elif soft_skip:
+                next_state = (
+                    "live"
+                    if trigger_rule_of(node_by_id[target]) == "all_done"
+                    else "skipped"
+                )
+                if states.get(target) != "live":
+                    stack.append((target, next_state))
+    return {name for name, state in states.items() if state == "live"}
 
 
 def duplicate_node_id_error(definition: object) -> str | None:

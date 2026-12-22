@@ -1,5 +1,7 @@
 import { expect, test, type APIResponse, type Page } from "@playwright/test";
 
+import { chooseSelect } from "./select";
+
 const USERNAME = process.env.E2E_USERNAME ?? "admin";
 const PASSWORD = process.env.E2E_PASSWORD ?? "change-me";
 
@@ -16,6 +18,7 @@ const BUILDIN_OPERATORS = [
   "sql_export",
   "timedelta",
   "branch",
+  "short_circuit",
   "empty",
   "http",
   "http_sensor",
@@ -39,6 +42,11 @@ const OPERATOR_CONFIGS: Record<string, Record<string, unknown>> = {
   sql_export: { data_source: "", format: "csv", sql: "SELECT 1", encoding: "utf-8-sig" },
   timedelta: { seconds: 1 },
   branch: { left_node: "", left_field: "", op: "==", right: "", right_kind: "string" },
+  short_circuit: {
+    mode: "template",
+    template: "{{ var.enabled }}",
+    comparator: "truthy",
+  },
   http: {
     http_connection: "",
     method: "GET",
@@ -312,7 +320,7 @@ test("inspector header truncates long operator names and colors every built-in o
     variables: [],
   });
   await page.goto(`/tasks/${dagId}/design`);
-  await expect(page.locator(".react-flow__node")).toHaveCount(22);
+  await expect(page.locator(".react-flow__node")).toHaveCount(23);
 
   async function readColors(nodeId: string) {
     return page.evaluate((id) => {
@@ -346,7 +354,7 @@ test("inspector header truncates long operator names and colors every built-in o
     expect(colors.height, operator).toBeGreaterThanOrEqual(20);
     accents.push(colors.stripe!);
   }
-  expect(new Set(accents).size).toBe(21);
+  expect(new Set(accents).size).toBe(22);
 
   // AC-2: a 54-character custom operator name truncates on one line and never
   // overlaps the ? Guide action; the fallback accent matches the canvas node.
@@ -473,4 +481,106 @@ test("http_sensor inspector shows its config fields and XCom hint", async ({ pag
   await expect(hint).toBeVisible();
   await expect(hint).toContainText("status_code");
   await expect(hint).toContainText("matched");
+});
+
+
+test("short_circuit palette, inspector modes, XCom hint, and guide are synced", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  const dagId = await createDraftTask(page, `E2E short_circuit inspector ${Date.now()}`, {
+    nodes: [
+      {
+        id: "start",
+        operator: "start",
+        config: {},
+        pass_output_to_downstream: false,
+        inputs: [],
+        position: { x: 20, y: 20 },
+      },
+      {
+        id: "produce",
+        display_name: "Produce",
+        operator: "bash",
+        config: { command: "echo 'XCOM {\"ok\": true}'" },
+        pass_output_to_downstream: true,
+        inputs: [],
+        position: { x: 220, y: 20 },
+      },
+      {
+        id: "gate",
+        display_name: "Gate downstream",
+        operator: "short_circuit",
+        config: {
+          mode: "xcom",
+          upstream_node_id: "produce",
+          key: "ok",
+          comparator: "equals",
+          value: "true",
+        },
+        pass_output_to_downstream: true,
+        inputs: [],
+        position: { x: 420, y: 20 },
+      },
+    ],
+    edges: [
+      { source: "start", target: "produce" },
+      { source: "produce", target: "gate" },
+    ],
+    variables: [],
+  });
+  await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(3);
+
+  // Palette: Control group lists the new built-in.
+  const palette = page.getByTestId("operator-palette");
+  await palette.getByTestId("operator-palette-search").fill("short");
+  const item = palette.getByTestId("operator-palette-item-short_circuit");
+  await expect(item).toBeVisible();
+  await expect(item).toContainText("Short Circuit");
+  await expect(palette.getByText("Control", { exact: true })).toBeVisible();
+  await palette.getByTestId("operator-palette-search").fill("");
+
+  await page.getByTestId("operator-node-gate").click();
+  const inspector = page.locator("#design-inspector");
+  await expect(inspector).toContainText("Short Circuit");
+  for (const field of ["mode", "upstream_node_id", "key", "comparator", "value"]) {
+    await expect(inspector.locator(`[data-field="${field}"]`), field).toBeVisible();
+  }
+  await expect(page.getByTestId("short-circuit-condition-hint")).toContainText("all_done");
+
+  // Advanced tab: inline xcom mode keeps the XCom hand-off but hides run limits.
+  await inspector.getByRole("tab", { name: "Advanced" }).click();
+  const hint = page.getByTestId("inspector-xcom-hint");
+  await expect(hint).toBeVisible();
+  await expect(hint).toContainText("proceed");
+  await expect(inspector.locator('[data-field="timeout_seconds"]')).toHaveCount(0);
+
+  // Config tab: mode switch swaps the clean conditional fields.
+  await inspector.getByRole("tab", { name: "Config" }).click();
+  await chooseSelect(
+    inspector.locator('[data-field="mode"]').getByRole("combobox"),
+    "Template value (inline)",
+  );
+  await expect(inspector.locator('[data-field="template"]')).toBeVisible();
+  await expect(inspector.locator('[data-field="comparator"]')).toBeVisible();
+  await expect(inspector.locator('[data-field="upstream_node_id"]')).toHaveCount(0);
+
+  await chooseSelect(
+    inspector.locator('[data-field="mode"]').getByRole("combobox"),
+    "SQL query (read-only)",
+  );
+  await expect(inspector.locator('[data-field="data_source"]')).toBeVisible();
+  await expect(inspector.locator('[data-field="check_mode"]')).toBeVisible();
+  await expect(inspector.locator('[data-field="sql"]')).toBeVisible();
+  await inspector.getByRole("tab", { name: "Advanced" }).click();
+  await expect(inspector.locator('[data-field="timeout_seconds"]')).toBeVisible();
+
+  // Operator guide carries the short_circuit documentation.
+  await page.goto("/operator-guide?operator=short_circuit");
+  const detail = page.getByTestId("guide-operator-detail");
+  await expect(detail.getByRole("heading", { name: "Short Circuit", level: 2 })).toBeVisible();
+  await expect(detail).toContainText("proceed");
+  await expect(detail).toContainText("all_done");
 });

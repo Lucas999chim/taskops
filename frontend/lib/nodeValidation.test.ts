@@ -595,3 +595,72 @@ describe("trigger_task validation", () => {
     });
   });
 });
+
+
+describe("short_circuit validation", () => {
+  it("requires the fields of the selected mode only", () => {
+    expect(issueFields("short_circuit")).toEqual([
+      { field: "upstream_node_id", tab: "config", message: "Upstream node is required." },
+      { field: "key", tab: "config", message: "XCom key is required." },
+    ]);
+    expect(issueFields("short_circuit", { mode: "template" })).toEqual([
+      { field: "template", tab: "config", message: "Value template is required." },
+    ]);
+    expect(
+      issueFields("short_circuit", {
+        mode: "template",
+        template: "{{ var.flag }}",
+        comparator: "gt",
+      }),
+    ).toEqual([
+      {
+        field: "comparator",
+        tab: "config",
+        message: "Comparator must be truthy, equals, not_equals, or non_empty.",
+      },
+    ]);
+    expect(issueFields("short_circuit", { mode: "sql" })).toEqual([
+      { field: "data_source", tab: "config", message: "Data source is required." },
+      { field: "sql", tab: "config", message: "SQL is required." },
+    ]);
+    expect(
+      issueFields("short_circuit", {
+        mode: "sql",
+        data_source: "warehouse",
+        sql: "SELECT 1",
+        check_mode: "maybe",
+      }),
+    ).toEqual([
+      { field: "check_mode", tab: "config", message: "Check mode is invalid." },
+    ]);
+  });
+
+  it("validates xcom keys and requires a direct upstream node", () => {
+    expect(
+      issueFields("short_circuit", {
+        mode: "xcom",
+        upstream_node_id: "up",
+        key: "bad key",
+        comparator: "equals",
+        value: "1",
+      }).map((issue) => issue.message),
+    ).toEqual([
+      "XCom key is invalid.",
+      "Upstream node must be a direct upstream node.",
+    ]);
+    const gunit = node("short_circuit", {
+      mode: "xcom",
+      upstream_node_id: "up",
+      key: "rows",
+      comparator: "gte",
+      value: "1",
+    });
+    const edges: DagEdge[] = [{ source: "up", target: "n2" }];
+    expect(
+      nodeValidationIssues(gunit, edges).map((issue) => issue.field),
+    ).toEqual([]);
+    expect(
+      nodeValidationIssues(gunit, []).map((issue) => issue.field),
+    ).toEqual(["upstream_node_id"]);
+  });
+});

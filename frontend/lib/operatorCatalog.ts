@@ -96,6 +96,7 @@ const BUILTIN_ICONS: Record<string, string> = {
   sql_export: "FileText",
   timedelta: "Clock",
   branch: "GitBranch",
+  short_circuit: "Scissors",
   empty: "Circle",
   http: "Globe",
   http_sensor: "Rss",

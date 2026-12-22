@@ -28,9 +28,9 @@ function entryText(entry: (typeof OPERATOR_GUIDE)[NodeOperator]): string {
 }
 
 describe("operator guide coverage", () => {
-  it("covers all 20 built-in operators plus start with no extra keys", () => {
+  it("covers all 21 built-in operators plus start with no extra keys", () => {
     expect(Object.keys(OPERATOR_GUIDE).sort()).toEqual([...ALL_OPERATORS].sort());
-    expect(ALL_OPERATORS).toHaveLength(21);
+    expect(ALL_OPERATORS).toHaveLength(22);
   });
 
   it("gives every operator a complete guide with summary, parameter help, examples and rules", () => {
@@ -113,7 +113,7 @@ describe("operator guide coverage", () => {
       GUIDE_CATEGORIES.map((category) => [category.id, operatorsByCategory(category.id).length]),
     );
     expect(counts).toEqual({
-      control: 4,
+      control: 5,
       script: 3,
       sql: 4,
       network: 3,
@@ -179,6 +179,53 @@ describe("operator guide accuracy notes", () => {
       expect(text, id.toLowerCase()).toContain("soft_fail");
       expect(text, id).toContain("Test this node");
     }
+  });
+
+  it("documents short_circuit modes, comparators, graceful skip, and XCom", () => {
+    const text = entryText(OPERATOR_GUIDE.short_circuit);
+    for (const expected of [
+      "xcom",
+      "template",
+      "sql",
+      "upstream_node_id",
+      "comparator",
+      "truthy",
+      "equals",
+      "not_equals",
+      "gt",
+      "gte",
+      "lt",
+      "lte",
+      "contains",
+      "non_empty",
+      "selected_nodes = []",
+      "all_done",
+      "none_failed_min_one_success",
+      "failure alert",
+      "proceed",
+      "Team Scope",
+      "409",
+      "SELECT INTO",
+      "timeout_seconds",
+      "No arbitrary Python",
+      "inline control lane",
+    ]) {
+      expect(text, expected).toContain(expected);
+    }
+    expect(OPERATOR_GUIDE.short_circuit.category).toBe("control");
+    expect(OPERATOR_GUIDE.short_circuit.kind).toBe("branch");
+    expect(OPERATOR_GUIDE.short_circuit.xcom).toMatchObject({
+      supported: true,
+      keys: ["proceed"],
+    });
+    expect(supportsPassOutput("short_circuit")).toBe(true);
+    expect(xcomUsageHint("short_circuit")?.lines.join(" ")).toContain("proceed");
+    expect(searchOperatorGuide("Short Circuit").operators.map((hit) => hit.id)).toContain(
+      "short_circuit",
+    );
+    expect(searchOperatorGuide("short_circuit").operators.map((hit) => hit.id)).toContain(
+      "short_circuit",
+    );
   });
 
   it("documents http_sensor matching modes, guards, bounds, and timeout", () => {

@@ -24,9 +24,9 @@ from app.models.run_node_dep import RunNodeDep
 from app.services.cascade import TraversalError, plan_clear_nodes
 from app.services.graph import (
     BRANCH_OPERATOR,
-    CONTROL_OPERATORS,
     SQL_BRANCH_OPERATOR,
-    operator_map,
+    is_control_operator,
+    node_map,
 )
 from app.services.lifecycle import utcnow
 from app.services.trigger_rules import trigger_rule_of
@@ -335,13 +335,18 @@ def run_node_counts(
     Control nodes are counted separately and never contribute to
     ``running_nodes`` or ``ready_nodes``.
     """
-    operators = operator_map(definition)
+    nodes = node_map(definition)
+
+    def is_control(node_id: str) -> bool:
+        node = nodes.get(node_id) or {}
+        return is_control_operator(node.get("operator"), node.get("config"))
+
     current = current_attempts_for_run(session, run.id)
     running = 0
     rescheduled = 0
     control = 0
     for node_id, attempt in current.items():
-        if operators.get(node_id) in CONTROL_OPERATORS:
+        if is_control(node_id):
             control += 1
         elif attempt.status == AttemptStatus.RUNNING:
             running += 1
@@ -351,7 +356,7 @@ def run_node_counts(
     ready = sum(
         1
         for attempt_id in ready_attempt_ids(session, run_id=run.id)
-        if operators.get(node_by_attempt_id.get(attempt_id, "")) not in CONTROL_OPERATORS
+        if not is_control(node_by_attempt_id.get(attempt_id, ""))
     )
     return {
         "running_nodes": running,

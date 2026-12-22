@@ -88,17 +88,23 @@ def _definition_references(
     nodes = definition.get("nodes")
     if not isinstance(nodes, list):
         return False
-    keys_by_operator: dict[str, frozenset[str]] = {}
+    keys_by_operator: dict[tuple[str, str], frozenset[str]] = {}
     for node in nodes:
         if not isinstance(node, dict):
             continue
         operator = node.get("operator")
-        operator_key = operator if isinstance(operator, str) else ""
+        config = node.get("config")
+        mode = ""
+        if isinstance(config, dict):
+            raw_mode = config.get("mode")
+            if isinstance(raw_mode, str):
+                mode = raw_mode
+        operator_key = (operator if isinstance(operator, str) else "", mode)
         keys = keys_by_operator.get(operator_key)
         if keys is None:
-            keys = reference_keys_for(operator, kind)
+            keys = reference_keys_for(operator, kind, config)
             keys_by_operator[operator_key] = keys
-        if _config_references(session, node.get("config"), kind, row_id, keys):
+        if _config_references(session, config, kind, row_id, keys):
             return True
     return False
 
@@ -139,13 +145,24 @@ def _plugin_reference_keys(operator: object, kind: ConnectionKind) -> frozenset[
     )
 
 
-def reference_keys_for(operator: object, kind: ConnectionKind) -> frozenset[str]:
+def reference_keys_for(
+    operator: object,
+    kind: ConnectionKind,
+    config: object = None,
+) -> frozenset[str]:
     """Config keys that reference ``kind`` for one operator.
 
     Built-in key names apply to every node, plus every connection parameter a
-    custom operator declares for this connection kind.
+    custom operator declares for this connection kind. ``short_circuit`` only
+    references a data source in ``mode == "sql"``; its inline xcom/template
+    modes do not resolve a connection.
     """
-    return _reference_keys(kind) | _plugin_reference_keys(operator, kind)
+    keys = _reference_keys(kind) | _plugin_reference_keys(operator, kind)
+    if operator == "short_circuit" and kind == "data_source":
+        mode = config.get("mode") if isinstance(config, dict) else None
+        if mode != "sql":
+            keys = keys - {"data_source"}
+    return keys
 
 
 def _reference_keys(kind: ConnectionKind) -> frozenset[str]:
