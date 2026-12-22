@@ -1,32 +1,27 @@
 import { describe, expect, it } from "vitest";
+import { OPERATORS } from "@/lib/dagDefinition";
 import { formatShortDuration, operatorAccent } from "@/lib/operatorVisuals";
 
+const ALL_OPERATORS = ["start", ...OPERATORS] as const;
+
 describe("operatorAccent", () => {
-  it("gives every operator a distinct semantic colour", () => {
-    const operators = [
-      "start",
-      "bash",
-      "python",
-      "python_branch",
-      "ssh",
-      "sql_execute",
-      "sql_check",
-      "sql_branch",
-      "sql_export",
-      "timedelta",
-      "branch",
-      "empty",
-      "http",
-      "sftp",
-      "sftp_sensor",
-      "sql_sensor",
-      "external_task_sensor",
-      "send_email",
-      "trigger_task",
-    ] as const;
-    const accents = operators.map((operator) => operatorAccent(operator));
-    expect(new Set(accents).size).toBe(operators.length);
+  it("gives all 20 built-in operators a distinct semantic colour", () => {
+    expect(ALL_OPERATORS).toHaveLength(20);
+    expect(new Set(ALL_OPERATORS).size).toBe(20);
+    const accents = ALL_OPERATORS.map((operator) => operatorAccent(operator));
+    expect(new Set(accents).size).toBe(ALL_OPERATORS.length);
     for (const accent of accents) expect(accent).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+
+  it("gives custom plugins a deterministic fallback colour distinct from built-ins", () => {
+    const builtinAccents = new Set(ALL_OPERATORS.map((operator) => operatorAccent(operator)));
+    const customIds = ["my_plugin", "example_echo", "removed_plugin_x", "custom_operator"];
+    for (const id of customIds) {
+      const accent = operatorAccent(id);
+      expect(accent).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(operatorAccent(id)).toBe(accent);
+      expect(builtinAccents.has(accent), id).toBe(false);
+    }
   });
 });
 

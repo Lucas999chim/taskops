@@ -256,6 +256,7 @@ export const ADVANCED_SETTINGS_GUIDE: AdvanceGuideSection = {
         'When Share output is on and the node succeeds, TaskOps reads every stdout log line that starts with "XCOM " followed by one JSON object, and stores the keys for this run. The prefix is XCOM followed by a space — not a colon: XCOM {"rows": 42} is parsed; XCOM: {"rows": 42} is ignored. Values must be strings, booleans, or numbers (no objects or arrays). Use strict JSON: NaN and Infinity are not finite values and must not be emitted (generated XCom payloads reject non-finite numbers, and NaN is rejected by the parser). At most 32 keys per attempt and at most 4096 characters per value after conversion to text; later lines override the same key.',
       bullets: [
         "If Share output is off, XCOM lines remain in the log but nothing is published or stored; downstream references then fail with xcom missing.",
+        "Bash and SSH accept any stdout line starting with XCOM followed by a space and one JSON object; print it with echo or printf — printf is not required.",
         "Turning Share output on makes an invalid XCOM payload a publishing error: invalid JSON, a non-object, a bad key (keys must match [A-Za-z_][A-Za-z0-9_]*), an object/array value, or an oversized value fails the node.",
         "A direct downstream node reads one key with {{ xcom.<node_id>.<key> }} in a templated field. The upstream must be a direct parent (an edge from that node); otherwise the attempt fails with xcom upstream is not a direct parent.",
         "Template substitution uses the string form of the value. The Branch operator reads the original JSON type (bool, number, string), so JSON true is not the string \"true\".",
@@ -808,9 +809,9 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       {
         title: "Publish rows and a file name via XCom",
         description:
-          "Print a valid XCOM line, then turn on Share output (XCom) in the Advanced tab so children can read {{ xcom.count.rows }}.",
+          "Print a valid XCOM line with echo or printf, then turn on Share output (XCom) in the Advanced tab so children can read {{ xcom.count.rows }}.",
         language: "bash",
-        code: "printf '%s\\n' 'XCOM {\"rows\": 42, \"file\": \"report.csv\"}'\necho \"Wrote report.csv\"",
+        code: "echo 'XCOM {\"rows\": 42, \"file\": \"report.csv\"}'\n# or: printf '%s\\n' 'XCOM {\"rows\": 42, \"file\": \"report.csv\"}'\necho \"Wrote report.csv\"",
       },
       {
         title: "Use node environment variables",
@@ -827,18 +828,18 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
           "Without keep_working_directory, the command runs in a temporary folder deleted when the attempt ends. With it on, the command runs in the persistent {OPERATOR_WORKDIR_ROOT}/{task_id}/{node_id} folder.",
           "Bash receives TASKOPS_RUN_DIR pointing at the run's shared file folder. Files written there appear in the run page's Artifacts tab at /runs/:id and stay until RUN_HISTORY_RETENTION_DAYS purges the run.",
           "A non-zero exit code fails the attempt; a timeout fails it with failure_cause timeout and is never retried.",
-          "XCOM lines must start with XCOM and a space, followed by one JSON object per line. See the Advanced tab for the exact size and type limits.",
+          "XCOM lines must start with XCOM and a space, followed by one JSON object per line. Any stdout line counts, whether printed with echo or printf; printf is not required. See the Advanced tab for the exact size and type limits.",
         ],
       },
     ],
     advancedNotes: [
       "Environment & working directory: supported. env accepts KEY=value per line, and keep_working_directory persists {OPERATOR_WORKDIR_ROOT}/{task_id}/{node_id}.",
       "timeout_seconds and max_retries apply. A timeout is not retried; transient non-zero failures can be retried.",
-      "Share output (XCom): supported. Print XCOM {json} lines to stdout with Share output switched on.",
+      "Share output (XCom): supported. Any stdout line starting with XCOM {json} is published when Share output is on; use echo or printf.",
     ],
     xcom: {
       supported: true,
-      note: "Prints XCOM lines to stdout. With Share output on, keys are stored when the node succeeds and its stdout is parsed.",
+      note: "Any stdout line starting with XCOM followed by a JSON object is parsed when the node succeeds with Share output on; print it with echo or printf.",
       keys: ["any key your command prints as XCOM {...} (max 32 keys, 4096 characters each)"],
     },
   },
@@ -1602,18 +1603,18 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
           "TaskOps starts ssh for the saved Host (private key when present, otherwise password) and runs your command; credentials never appear on the command line or in the log. Stdout and stderr go to the attempt log. A non-zero remote exit fails the attempt. Cancel and timeout kill the ssh process group; timeout is not retried.",
         bullets: [
           "Host connection extras such as ConnectTimeout, proxy_jump, and host-key checking are configured on the Connections page.",
-          "Use printf/echo with XCOM lines to share values; see the XCom section in Advanced.",
+          "Any remote stdout line starting with XCOM followed by a JSON object is published; print it with echo or printf (printf is not required). See the XCom section in Advanced.",
         ],
       },
     ],
     advancedNotes: [
       "timeout_seconds and max_retries apply. A timeout is not retried; other transient SSH failures may be.",
-      "Share output (XCom): supported. Print XCOM {json} lines to stdout with Share output on.",
+      "Share output (XCom): supported. Any remote stdout line starting with XCOM {json} is published when Share output is on; use echo or printf.",
       "No Environment block: SSH runs on the remote host with its own environment.",
     ],
     xcom: {
       supported: true,
-      note: "Prints XCOM lines to stdout; values are stored on success when Share output is on.",
+      note: "Any remote stdout line starting with XCOM followed by a JSON object is stored on success when Share output is on; print it with echo or printf.",
       keys: ["any key printed as XCOM {...}"],
     },
   },
@@ -2322,6 +2323,89 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     },
   },
 };
+
+export type OperatorXComHint = {
+  /** Compact operator-specific explanation lines shown under the XCom switch. */
+  readonly lines: readonly string[];
+  /** Optional concrete example snippet for operators that publish from code or stdout. */
+  readonly example?: string;
+};
+
+const XCOM_BASH_EXAMPLE = `echo 'XCOM {"key": "value"}'  # or: printf '%s\\n' 'XCOM {"key": "value"}'`;
+
+/**
+ * Short, operator-specific instructions for the Advanced > Data hand-off block.
+ * Returns null for operators that do not expose the Share output (XCom) switch.
+ */
+export function xcomUsageHint(operator: string): OperatorXComHint | null {
+  switch (operator) {
+    case "bash":
+      return {
+        lines: ['Print any stdout line starting with "XCOM " and one JSON object — echo and printf both work.'],
+        example: XCOM_BASH_EXAMPLE,
+      };
+    case "ssh":
+      return {
+        lines: ['Print any remote stdout line starting with "XCOM " and one JSON object — echo and printf both work.'],
+        example: XCOM_BASH_EXAMPLE,
+      };
+    case "python":
+      return {
+        lines: ["Print an XCOM line or call the Python SDK helper taskops.push_xcom(...)."],
+        example: `print('XCOM {"key": 1}')  # or: taskops.push_xcom(key=1)`,
+      };
+    case "python_branch":
+      return {
+        lines: ["Print XCOM lines or call taskops.push_xcom(...) alongside the BRANCH line."],
+        example: `print('XCOM {"key": 1}')`,
+      };
+    case "python_sensor":
+      return {
+        lines: ["On success auto-publishes ready, result_type, and result (scalar only)."],
+      };
+    case "sql_execute":
+      return {
+        lines: [
+          "Auto-publishes via fetch_mode: scalar → key scalar; first_row → key first_row (JSON text).",
+          "fetch_mode none publishes no keys.",
+        ],
+      };
+    case "sql_check":
+      return { lines: ["On success auto-publishes passed, check_mode, and first_row."] };
+    case "sql_export":
+      return {
+        lines: [
+          "When rows are exported, auto-publishes row_count, format, output_path, byte_size, and sheets (XLSX).",
+          "Zero rows publishes row_count 0 and format without output_path.",
+        ],
+      };
+    case "http":
+      return {
+        lines: ["When the response matches expected_status, auto-publishes output_path, status_code, and headers (JSON text)."],
+      };
+    case "sftp":
+      return {
+        lines: ["After a successful put or get, auto-publishes local_path, remote_path, byte_size, and direction."],
+      };
+    case "sftp_sensor":
+      return { lines: ["On success auto-publishes matched_path (JSON array text) and host."] };
+    case "sql_sensor":
+      return { lines: ["On success auto-publishes first_row and success_condition."] };
+    case "external_task_sensor":
+      return {
+        lines: ["On success auto-publishes external_run_id, external_status, and external_node_id."],
+      };
+    case "trigger_task":
+      return { lines: ["On success auto-publishes child_run_id, target_dag_id, and child_status."] };
+    case "timedelta":
+      return { lines: ["Wait shows this switch but publishes no XCom keys of its own."] };
+    default:
+      if (!supportsPassOutput(operator)) return null;
+      return {
+        lines: ["Custom plugins publish with taskops.push_xcom(...) / ctx.push_xcom(...) or XCOM stdout lines."],
+      };
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* Lookup & plugin fallback                                            */

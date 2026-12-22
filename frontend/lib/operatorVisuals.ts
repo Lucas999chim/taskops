@@ -30,12 +30,12 @@ const OPERATOR_ACCENTS: Record<NodeOperator, string> = {
 const CUSTOM_ACCENTS = [
   "#0d9488",
   "#7c3aed",
-  "#b45309",
-  "#be123c",
+  "#a21caf",
   "#0369a1",
   "#4d7c0f",
   "#9333ea",
-  "#c2410c",
+  "#155e75",
+  "#9f1239",
 ];
 
 /** Stable, readable colour for a custom plugin id so it is not all grey. */

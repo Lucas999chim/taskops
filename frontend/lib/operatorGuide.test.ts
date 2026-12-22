@@ -16,6 +16,7 @@ import {
   operatorsByCategory,
   operatorGuideHref,
   searchOperatorGuide,
+  xcomUsageHint,
 } from "@/lib/operatorGuide";
 import { TRIGGER_RULES } from "@/lib/triggerRule";
 
@@ -392,6 +393,73 @@ describe("operator guide accuracy notes", () => {
       "placeholders",
       "trigger-rules",
     ]);
+  });
+});
+
+describe("operator XCom usage hints", () => {
+  it("returns operator-specific instructions for every operator with the XCom switch", () => {
+    for (const id of OPERATORS) {
+      const hint = xcomUsageHint(id);
+      if (!supportsPassOutput(id)) {
+        expect(hint, id).toBeNull();
+        continue;
+      }
+      expect(hint, id).not.toBeNull();
+      expect(hint!.lines.length, id).toBeGreaterThan(0);
+      expect(hint!.lines.length, id).toBeLessThanOrEqual(2);
+      for (const line of hint!.lines) expect(line.trim().length, id).toBeGreaterThan(8);
+    }
+    expect(xcomUsageHint("start")).toBeNull();
+  });
+
+  it("explains bash/ssh stdout, python helpers, SQL fetch modes, and auto-published keys", () => {
+    const bash = xcomUsageHint("bash");
+    expect(bash?.lines.join(" ")).toContain("stdout line starting with");
+    expect(bash?.lines.join(" ")).toContain("echo and printf");
+    expect(bash?.example).toContain('echo \'XCOM {"key": "value"}\'');
+    expect(bash?.example).toContain("printf");
+    expect(xcomUsageHint("ssh")?.example).toBe(bash?.example);
+
+    const python = xcomUsageHint("python");
+    expect(python?.lines.join(" ")).toContain("taskops.push_xcom");
+    expect(python?.example).toContain("print('XCOM");
+    expect(xcomUsageHint("python_branch")?.lines.join(" ")).toContain("BRANCH");
+
+    const sqlExecute = xcomUsageHint("sql_execute");
+    expect(sqlExecute?.lines.join(" ")).toContain("fetch_mode");
+    expect(sqlExecute?.lines.join(" ")).toContain("scalar");
+    expect(sqlExecute?.lines.join(" ")).toContain("first_row");
+
+    const expectKeys = (id: string, keys: string[]) => {
+      const text = xcomUsageHint(id)?.lines.join(" ") ?? "";
+      for (const key of keys) expect(text, `${id}.${key}`).toContain(key);
+    };
+    expectKeys("http", ["output_path", "status_code", "headers"]);
+    expectKeys("sql_export", ["row_count", "format", "output_path", "byte_size", "sheets"]);
+    expectKeys("sftp", ["local_path", "remote_path", "byte_size", "direction"]);
+    expectKeys("trigger_task", ["child_run_id", "target_dag_id", "child_status"]);
+    expectKeys("sql_check", ["passed", "check_mode", "first_row"]);
+    expectKeys("sftp_sensor", ["matched_path", "host"]);
+    expectKeys("sql_sensor", ["first_row", "success_condition"]);
+    expectKeys("external_task_sensor", [
+      "external_run_id",
+      "external_status",
+      "external_node_id",
+    ]);
+    expectKeys("python_sensor", ["ready", "result_type", "result"]);
+    expect(xcomUsageHint("timedelta")?.lines.join(" ")).toContain("publishes no XCom keys");
+    expect(xcomUsageHint("example_echo")?.lines.join(" ")).toContain("taskops.push_xcom");
+  });
+
+  it("documents that bash and ssh accept any stdout line starting with XCOM via echo or printf", () => {
+    const bash = entryText(OPERATOR_GUIDE.bash);
+    expect(bash).toContain("Any stdout line counts");
+    expect(bash).toContain("echo or printf");
+    expect(bash).toContain("printf is not required");
+    const ssh = entryText(OPERATOR_GUIDE.ssh);
+    expect(ssh).toContain("echo or printf");
+    expect(ssh).toContain("printf is not required");
+    expect(JSON.stringify(ADVANCED_SETTINGS_GUIDE)).toContain("printf is not required");
   });
 });
 

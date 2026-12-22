@@ -124,7 +124,7 @@ export function TaskRunPanel({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [taskId, reloadToken, published]);
+  }, [taskId, refreshToken, reloadToken, published]);
 
   useEffect(() => {
     if (versionId === null) return;

@@ -1617,6 +1617,7 @@
 }
 
 .inspector-header__stripe {
+  flex-shrink: 0;
   width: 4px;
   align-self: stretch;
   min-height: 34px;
@@ -1624,20 +1625,29 @@
 }
 
 .inspector-header__name {
+  overflow: hidden;
   font-size: 16px;
   line-height: 22px;
   font-weight: 600;
   color: var(--foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .inspector-header__id {
+  display: block;
+  overflow: hidden;
   font-size: 11px;
   line-height: 18px;
   color: var(--fg-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .inspector-header__actions {
   display: flex;
+  flex-shrink: 0;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
 }

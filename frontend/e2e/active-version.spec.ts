@@ -383,19 +383,28 @@ test("editors and admins default to active and can run older or newer non-active
   expect(run.dag_version_id).toBe(v3.id);
 });
 
-test("Publish & leave keeps the default set_active behavior on first publish", async ({ page }) => {
-  test.setTimeout(120_000);
+test("Publish & leave publishes the active version and immediately syncs the Run tab", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
   await signIn(page);
   const task = await createTask(page, `leave-${Date.now()}`);
   await json(
     await page.request.put(`/api/dags/${task.id}/draft`, {
-      data: { definition: definition("echo leave") },
+      data: { definition: definition("echo leave", "alpha") },
     }),
   );
-  await page.goto(`/tasks/${task.id}?tab=design`);
+
+  // Start on the Run tab so TaskRunPanel is already mounted and shows the
+  // unpublished state before Design is opened and edited.
+  await page.goto(`/tasks/${task.id}?tab=run`);
+  const panel = page.locator('section[aria-label="Run parameters"]');
+  await expect(panel.getByText("No published version yet")).toBeVisible({ timeout: 20_000 });
+
+  await page.getByRole("tab", { name: "Design" }).click();
   await expect(page.locator(".react-flow__node")).toHaveCount(2);
   await page.locator('.react-flow__node[data-id="write"]').click();
-  const labelField = page
+  let labelField = page
     .locator("#design-inspector .inspector-field")
     .filter({ hasText: "Node label" })
     .locator("input");
@@ -406,11 +415,46 @@ test("Publish & leave keeps the default set_active behavior on first publish", a
   await expect(page.getByText("Leave this page?")).toBeVisible();
   await page.getByRole("button", { name: "Publish & leave", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${task.id}\\?tab=run$`));
+
+  // First publish stays active by default and the Run panel picks it up.
+  let versionSelect = panel.getByRole("combobox", { name: "Version" });
+  await expect(versionSelect).toContainText("v1 (Active)", { timeout: 20_000 });
+  await expect(panel.locator("label").filter({ hasText: "alpha" })).toBeVisible();
   await expect
     .poll(async () => (await versionRows(page, task.id)).length, { timeout: 20_000 })
     .toBe(1);
-  const rows = await versionRows(page, task.id);
-  expect(rows[0]).toMatchObject({ version: 1, is_active: true, archived: false });
+  let rows = await versionRows(page, task.id);
+  expect(rows.map((row) => [row.version, row.is_active])).toEqual([[1, true]]);
+
+  // Edit again and publish v2 while the same Run panel stays mounted.
+  await page.getByRole("tab", { name: "Design" }).click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  await page.locator('.react-flow__node[data-id="write"]').click();
+  labelField = page
+    .locator("#design-inspector .inspector-field")
+    .filter({ hasText: "Node label" })
+    .locator("input");
+  await labelField.fill("Write edited v2");
+  await expect(page.getByText("Unsaved").first()).toBeVisible();
+
+  await page.getByRole("tab", { name: "Run" }).click();
+  await expect(page.getByText("Leave this page?")).toBeVisible();
+  await page.getByRole("button", { name: "Publish & leave", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/tasks/${task.id}\\?tab=run$`));
+
+  // The Run panel refreshes immediately: v2 is listed and selected as active.
+  versionSelect = panel.getByRole("combobox", { name: "Version" });
+  await expect(versionSelect).toContainText("v2 (Active)", { timeout: 20_000 });
+  await expect(panel.locator("label").filter({ hasText: "alpha" })).toBeVisible();
+  await versionSelect.click();
+  await expect(page.getByRole("option", { name: "v2 (Active)", exact: true })).toBeVisible();
+  await expect(page.getByRole("option", { name: "v1", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  rows = await versionRows(page, task.id);
+  expect(rows.map((row) => [row.version, row.is_active])).toEqual([
+    [2, true],
+    [1, false],
+  ]);
 });
 
 test("Publish preview matches the created version after an unpublished debug snapshot", async ({

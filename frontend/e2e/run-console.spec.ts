@@ -170,6 +170,10 @@ test("run detail opens logs and XCom in a resizable bottom console", async ({ pa
 
   await page.goto(`/runs/${runId}`);
   await expect(page.getByRole("tab", { name: "Attempt Logs" })).toBeVisible();
+  // Runs open with the Log Console expanded by default.
+  await expect(page.locator(".run-console")).toHaveClass(/is-open/);
+  await expect(page.locator(".run-console__body")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Collapse console" })).toBeVisible();
 
   // Clicking a node switches the console to that node without hiding the DAG.
   await waitForRun(page, runId, "success");

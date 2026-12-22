@@ -125,14 +125,19 @@ test("Task Settings saves failure alerts and reports per-channel test results", 
     }),
   );
 
-  // The task actions menu deep-links to Task Settings -> Failure Alerts.
+  // Task Settings -> Failure Alerts is the single entry point.
   await page.goto(`/tasks/${dagId}`);
   await expect(page.getByRole("heading", { name: taskName })).toBeVisible();
   await page.getByRole("button", { name: "Task actions" }).click();
-  await page.getByRole("menuitem", { name: "Failure Alerts" }).click();
+  await expect(page.getByRole("menuitem", { name: "Failure Alerts" })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "Export JSON" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: "Design" }).click();
+  await page.getByRole("button", { name: "Task settings" }).click();
   await expect(page.getByRole("heading", { name: "Task settings" })).toBeVisible({
     timeout: 20_000,
   });
+  await page.getByRole("tab", { name: "Failure Alerts" }).click();
   await expect(page.getByRole("tab", { name: "Failure Alerts" })).toHaveAttribute(
     "aria-selected",
     "true",
@@ -306,8 +311,13 @@ test("Viewer reads saved failure alerts from Task settings without edit or test 
   await signIn(page, username, "secret123");
   await page.goto(`/tasks/${dagId}`);
   await expect(page.getByRole("heading", { name: taskName })).toBeVisible();
+  // The task actions menu no longer duplicates Failure Alerts.
   await page.getByRole("button", { name: "Task actions" }).click();
-  await page.getByRole("menuitem", { name: "Failure Alerts" }).click();
+  await expect(page.getByRole("menuitem", { name: "Failure Alerts" })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "Export JSON" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  // Viewers open the same read-only Task Settings from the header.
+  await page.getByRole("button", { name: "Task settings" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Task Settings" })).toBeVisible();
   await expect(dialog.getByTestId("failure-alerts-readonly")).toContainText("Read-only.");
