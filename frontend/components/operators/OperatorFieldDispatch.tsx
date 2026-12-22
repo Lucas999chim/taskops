@@ -33,6 +33,7 @@ import {
 export function editorField(operator: string, config: OperatorConfig): SourceField | null {
   if (!isOperator(operator)) return null;
   if (operator === "sql_export" && config.format === "xlsx") return null;
+  if (operator === "short_circuit" && config.mode !== "sql") return null;
   if ((operator === "python" || operator === "python_branch") && config.mode === "file") {
     return null;
   }
@@ -53,6 +54,7 @@ export function sourceField(operator: NodeOperator): SourceField | null {
     case "sql_branch":
     case "sql_export":
     case "sql_sensor":
+    case "short_circuit":
       return "sql";
     case "start":
     case "branch":
@@ -153,6 +155,7 @@ export function operatorFields(
     case "python_branch":
     case "start":
     case "branch":
+    case "short_circuit":
     default:
       return null;
   }

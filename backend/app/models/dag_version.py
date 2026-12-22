@@ -40,6 +40,7 @@ OPERATORS = (
     "python_branch",
     "python_sensor",
     "branch",
+    "short_circuit",
     "empty",
     "sql_export",
     "http",

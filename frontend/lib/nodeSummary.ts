@@ -76,6 +76,34 @@ function branchSummary(config: OperatorConfig): string {
   return `${leftNode}.${leftField} ${op} ${right}`.trim();
 }
 
+function shortCircuitSummary(
+  config: OperatorConfig,
+  connections: NodeSummaryConnections,
+): string {
+  const mode = config.mode === "template" || config.mode === "sql" ? config.mode : "xcom";
+  if (mode === "sql") {
+    return connectionName(config.data_source, connections.sources) || "SQL condition";
+  }
+  const comparator = text(config.comparator) || "truthy";
+  if (mode === "template") {
+    const template = firstLine(config.template);
+    if (!template) return "";
+    if (comparator === "equals" || comparator === "not_equals") {
+      return `${template} ${comparator} ${text(config.value)}`.trim();
+    }
+    return `${template} · ${comparator}`;
+  }
+  const upstream = text(config.upstream_node_id);
+  const key = text(config.key);
+  if (!upstream || !key) return upstream || key;
+  if (comparator === "truthy" || comparator === "contains") {
+    return comparator === "contains"
+      ? `${upstream}.${key} contains ${text(config.value)}`.trim()
+      : `${upstream}.${key} is truthy`;
+  }
+  return `${upstream}.${key} ${comparator} ${text(config.value)}`.trim();
+}
+
 function firstRecipient(value: unknown): string {
   const raw = text(value);
   if (!raw) return "";
@@ -234,6 +262,8 @@ export function nodeSummary(
       return firstLine(config.code) || intervalLabel(config.poke_interval_seconds);
     case "branch":
       return branchSummary(config);
+    case "short_circuit":
+      return shortCircuitSummary(config, connections);
     case "external_task_sensor": {
       const target = text(config.external_dag_id);
       if (!target) return "";

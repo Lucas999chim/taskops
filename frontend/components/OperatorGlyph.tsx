@@ -142,6 +142,7 @@ const OPERATOR_ICONS: Record<string, ReactNode> = {
   sql_export: <FileText aria-hidden="true" />,
   timedelta: <Clock aria-hidden="true" />,
   branch: <GitBranch aria-hidden="true" />,
+  short_circuit: <Scissors aria-hidden="true" />,
   empty: <Circle aria-hidden="true" />,
   http: <Globe aria-hidden="true" />,
   http_sensor: <Rss aria-hidden="true" />,

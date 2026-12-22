@@ -29,6 +29,7 @@ export const OPERATORS = [
   "sql_branch",
   "timedelta",
   "branch",
+  "short_circuit",
   "empty",
   "sql_export",
   "http",
@@ -78,6 +79,43 @@ export type PythonMode = (typeof PYTHON_MODES)[number];
 
 export const WAIT_MODES = ["duration", "relative_schedule", "target_time"] as const;
 export type WaitMode = (typeof WAIT_MODES)[number];
+
+export const SHORT_CIRCUIT_MODES = ["xcom", "template", "sql"] as const;
+export type ShortCircuitMode = (typeof SHORT_CIRCUIT_MODES)[number];
+
+export const SHORT_CIRCUIT_XCOM_COMPARATORS = [
+  "truthy",
+  "equals",
+  "not_equals",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "contains",
+] as const;
+export type ShortCircuitXcomComparator = (typeof SHORT_CIRCUIT_XCOM_COMPARATORS)[number];
+
+export const SHORT_CIRCUIT_TEMPLATE_COMPARATORS = [
+  "truthy",
+  "equals",
+  "not_equals",
+  "non_empty",
+] as const;
+export type ShortCircuitTemplateComparator =
+  (typeof SHORT_CIRCUIT_TEMPLATE_COMPARATORS)[number];
+
+export const SHORT_CIRCUIT_COMPARATORS = [
+  "truthy",
+  "equals",
+  "not_equals",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "contains",
+  "non_empty",
+] as const;
+export type ShortCircuitComparator = (typeof SHORT_CIRCUIT_COMPARATORS)[number];
 
 export const SQL_BRANCH_MODES = ["boolean", "node_id"] as const;
 export type SqlBranchMode = (typeof SQL_BRANCH_MODES)[number];
@@ -155,8 +193,8 @@ export type OperatorConfig = {
   [key: string]: unknown;
   command?: string;
   code?: string;
-  /** Python/SQL branch selection, or the Wait mode. */
-  mode?: PythonMode | SqlBranchMode | WaitMode;
+  /** Python/SQL branch selection, Short Circuit condition mode, or the Wait mode. */
+  mode?: PythonMode | SqlBranchMode | WaitMode | ShortCircuitMode;
   /** SQL check: first-row truthiness or row existence. */
   check_mode?: SqlCheckMode;
   /** SQL execute: optional result value published as XCom. */
@@ -191,6 +229,12 @@ export type OperatorConfig = {
   op?: BranchOp;
   right?: string | number | boolean;
   right_kind?: RightKind;
+  /** Short Circuit: upstream node id, XCom key, comparator, template and target value. */
+  upstream_node_id?: string;
+  key?: string;
+  comparator?: ShortCircuitComparator;
+  template?: string;
+  value?: string;
   format?: ExportFormat;
   encoding?: CsvEncoding;
   filename_prefix?: string;
@@ -299,6 +343,8 @@ export function operatorLabel(operator: string): string {
       return "Wait";
     case "branch":
       return "Branch";
+    case "short_circuit":
+      return "Short Circuit";
     case "empty":
       return "Empty";
     case "sql_export":
@@ -352,6 +398,18 @@ export function defaultConfig(operator: string): OperatorConfig {
       return { seconds: 1 };
     case "branch":
       return { left_node: "", left_field: "", op: "==", right: "", right_kind: "string" };
+    case "short_circuit":
+      return {
+        mode: "xcom",
+        upstream_node_id: "",
+        key: "",
+        comparator: "truthy",
+        template: "",
+        value: "",
+        data_source: "",
+        sql: "",
+        check_mode: "truthy",
+      };
     case "empty":
       return {};
     case "sql_export":
@@ -707,7 +765,10 @@ export function retryDefinitionError(definition: DagDefinition): string | null {
     );
     if (!hasDelay && !hasBackoff) continue;
     const control =
-      node.operator === "start" || node.operator === "branch" || node.operator === "empty";
+      node.operator === "start" ||
+      node.operator === "branch" ||
+      node.operator === "empty" ||
+      (node.operator === "short_circuit" && node.config.mode !== "sql");
     if (control) {
       if (hasDelay) return `${node.id}: control nodes do not support retry_delay_seconds`;
       return `${node.id}: control nodes do not support retry_exponential_backoff`;
@@ -826,7 +887,11 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
   const config: OperatorConfig = {};
   if (typeof source.command === "string") config.command = source.command;
   if (typeof source.code === "string") config.code = source.code;
-  if (operator === "sql_branch") {
+  if (operator === "short_circuit") {
+    if (source.mode === "xcom" || source.mode === "template" || source.mode === "sql") {
+      config.mode = source.mode;
+    }
+  } else if (operator === "sql_branch") {
     if (source.mode === "boolean" || source.mode === "node_id") config.mode = source.mode;
   } else if (operator === "timedelta") {
     if (
@@ -886,6 +951,13 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
   }
   if (typeof source.left_node === "string") config.left_node = source.left_node;
   if (typeof source.left_field === "string") config.left_field = source.left_field;
+  if (typeof source.upstream_node_id === "string" || typeof source.upstream_node_id === "number") {
+    config.upstream_node_id = String(source.upstream_node_id);
+  }
+  if (typeof source.key === "string") config.key = source.key;
+  if (isShortCircuitComparator(source.comparator)) config.comparator = source.comparator;
+  if (typeof source.template === "string") config.template = source.template;
+  if (typeof source.value === "string") config.value = source.value;
   if (isBranchOp(source.op)) config.op = source.op;
   if (source.right_kind === "number" || source.right_kind === "string" || source.right_kind === "bool") {
     config.right_kind = source.right_kind;
@@ -1311,6 +1383,34 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
     next.body_html = config.body_html ?? "";
     next.attachments = config.attachments ?? "";
   }
+  if (operator === "short_circuit") {
+    const mode: ShortCircuitMode =
+      config.mode === "template" || config.mode === "sql" ? config.mode : "xcom";
+    next.mode = mode;
+    if (mode === "xcom") {
+      next.upstream_node_id = config.upstream_node_id ?? "";
+      next.key = config.key ?? "";
+      next.comparator = isShortCircuitXcomComparator(config.comparator)
+        ? config.comparator
+        : "truthy";
+      next.value = config.value ?? "";
+    } else if (mode === "template") {
+      next.template = config.template ?? "";
+      const comparator: ShortCircuitTemplateComparator = isShortCircuitTemplateComparator(
+        config.comparator,
+      )
+        ? config.comparator
+        : "truthy";
+      next.comparator = comparator;
+      if (comparator === "equals" || comparator === "not_equals") {
+        next.value = config.value ?? "";
+      }
+    } else {
+      next.data_source = config.data_source ?? "";
+      next.sql = config.sql ?? "";
+      next.check_mode = config.check_mode === "row_exists" ? "row_exists" : "truthy";
+    }
+  }
   if (operator === "branch") {
     const kind = rightKind(config);
     next.left_node = config.left_node ?? "";
@@ -1370,6 +1470,31 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
 
 export function isBranchOp(value: unknown): value is BranchOp {
   return typeof value === "string" && (BRANCH_OPS as readonly string[]).includes(value);
+}
+
+export function isShortCircuitComparator(value: unknown): value is ShortCircuitComparator {
+  return (
+    typeof value === "string" &&
+    (SHORT_CIRCUIT_COMPARATORS as readonly string[]).includes(value)
+  );
+}
+
+export function isShortCircuitXcomComparator(
+  value: unknown,
+): value is ShortCircuitXcomComparator {
+  return (
+    typeof value === "string" &&
+    (SHORT_CIRCUIT_XCOM_COMPARATORS as readonly string[]).includes(value)
+  );
+}
+
+export function isShortCircuitTemplateComparator(
+  value: unknown,
+): value is ShortCircuitTemplateComparator {
+  return (
+    typeof value === "string" &&
+    (SHORT_CIRCUIT_TEMPLATE_COMPARATORS as readonly string[]).includes(value)
+  );
 }
 
 export function rightKind(config: OperatorConfig): RightKind {

@@ -117,12 +117,14 @@ def _scan_definition(
         raw_id = node.get("id")
         node_id = raw_id if isinstance(raw_id, str) else ""
         operator = node.get("operator")
+        config = node.get("config")
         keys_by_kind = {
-            kind: reference_keys_for(operator, kind) for kind in CONNECTION_KINDS
+            kind: reference_keys_for(operator, kind, config)
+            for kind in CONNECTION_KINDS
         }
         _walk_config(
             session,
-            node.get("config"),
+            config,
             (),
             node_id,
             keys_by_kind,
@@ -319,7 +321,8 @@ def node_connection_scope_error(
 ) -> str | None:
     """Runtime check for one node's final (rendered) config before it runs."""
     keys_by_kind = {
-        kind: reference_keys_for(operator, kind) for kind in CONNECTION_KINDS
+        kind: reference_keys_for(operator, kind, config)
+        for kind in CONNECTION_KINDS
     }
     found: list[ScopeReference] = []
     violations: list[ScopeViolation] = []

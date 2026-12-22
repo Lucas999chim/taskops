@@ -9,6 +9,7 @@ export function supportsPassOutput(operator: string): boolean {
     case "ssh":
     case "sql_execute":
     case "sql_check":
+    case "short_circuit":
     case "timedelta":
     case "sql_export":
     case "http":

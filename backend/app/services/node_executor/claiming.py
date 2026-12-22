@@ -13,13 +13,17 @@ from app.models.attempt import Attempt, AttemptStatus
 from app.models.dag_version import DagVersion
 from app.models.run import Run, RunStatus
 from app.models.runtime_counter import RUNTIME_COUNTER_ID, RuntimeCounter
-from app.services.graph import operator_map, reachable_node_ids
+from app.services.graph import (
+    is_inline_operator,
+    node_map,
+    reachable_node_ids,
+)
 from app.services.heartbeat import current_worker_id
 from app.services.lifecycle import as_attempt_status, as_status
 from app.services.node_runs import ready_attempt_ids
 
 from ._lookup import facade
-from .common import _ACTIVE_ATTEMPTS, _ACTIVE_LOCK, _CONTROL
+from .common import _ACTIVE_ATTEMPTS, _ACTIVE_LOCK
 
 
 def claim_next_ready_executable_node(worker_id: str | None = None) -> int | None:
@@ -139,8 +143,8 @@ def claim_next_ready_executable_node(worker_id: str | None = None) -> int | None
 
 def _next_ready_executable() -> int | None:
     with get_session_factory()() as session:
-        for attempt_id, operator in facade("_ready_with_operator")(session):
-            if operator not in _CONTROL:
+        for attempt_id, _operator, inline in facade("_ready_with_operator")(session):
+            if not inline:
                 return attempt_id
     return None
 
@@ -149,7 +153,8 @@ def _is_executable_node(session: Session, run: Run, node_id: str) -> bool:
     version = session.get(DagVersion, run.dag_version_id)
     if version is None:
         return False
-    return operator_map(version.definition).get(node_id, "") not in _CONTROL
+    node = node_map(version.definition).get(node_id) or {}
+    return not is_inline_operator(node.get("operator"), node.get("config"))
 
 
 def _run_cap(run: Run) -> int:

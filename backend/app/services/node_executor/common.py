@@ -17,8 +17,11 @@ from app.models.run import Run
 from app.services.graph import (
     BRANCH_OPERATOR,
     INLINE_OPERATORS,
+    SHORT_CIRCUIT_OPERATOR,
     SQL_BRANCH_OPERATOR,
     is_branch_operator,
+    is_inline_operator,
+    node_map,
     operator_map,
 )
 from app.services.node_runs import ready_attempt_ids
@@ -27,7 +30,7 @@ from ._lookup import facade
 
 logger = logging.getLogger("task_orchestrator.worker")
 
-_CONTROL = INLINE_OPERATORS
+_CONTROL = INLINE_OPERATORS | {SHORT_CIRCUIT_OPERATOR}
 
 # Attempts this process is currently monitoring. A resumed/owned attempt is
 # skipped while its slot is still active, so a flag flip cannot double-run it.
@@ -66,8 +69,13 @@ def _finalize_quietly(run_id: int) -> None:
         logger.exception("finalize failed for node run %s", run_id)
 
 
-def _ready_with_operator(session: Session) -> list[tuple[int, str]]:
-    """Ready attempt ids paired with their operator, oldest first."""
+def _ready_with_operator(session: Session) -> list[tuple[int, str, bool]]:
+    """Ready attempt ids paired with their operator and inline-lane flag.
+
+    Ordered oldest first. ``short_circuit`` xcom/template modes are inline
+    control-lane nodes while its SQL mode is an executable node, so the
+    classification reads the node config instead of the operator id alone.
+    """
     ids = ready_attempt_ids(session)
     if not ids:
         return []
@@ -85,7 +93,7 @@ def _ready_with_operator(session: Session) -> list[tuple[int, str]]:
             select(DagVersion).where(DagVersion.id.in_(version_ids))
         ).all()
     }
-    result: list[tuple[int, str]] = []
+    result: list[tuple[int, str, bool]] = []
     for attempt_id in ids:
         attempt = by_id.get(attempt_id)
         if attempt is None or attempt.node_id is None:
@@ -97,10 +105,9 @@ def _ready_with_operator(session: Session) -> list[tuple[int, str]]:
         if version is None:
             continue
         operator = operator_map(version.definition).get(attempt.node_id, "")
-        if operator in _CONTROL:
-            result.append((attempt_id, operator))
-        else:
-            result.append((attempt_id, ""))
+        node = node_map(version.definition).get(attempt.node_id) or {}
+        inline = is_inline_operator(operator, node.get("config"))
+        result.append((attempt_id, operator, inline))
     return result
 
 

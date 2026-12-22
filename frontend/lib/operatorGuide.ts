@@ -7,7 +7,7 @@ import { TRIGGER_RULES, triggerRuleDescription, type TriggerRule } from "@/lib/t
 /**
  * Single source of truth for the in-app operator guide.
  *
- * Every built-in operator (20 operators plus `start`) must have an entry in
+ * Every built-in operator (21 operators plus `start`) must have an entry in
  * `OPERATOR_GUIDE`. The Record<NodeOperator, ...> type makes a missing entry
  * a compile-time error when a built-in operator is added.
  *
@@ -165,9 +165,9 @@ export const ADVANCED_SETTINGS_GUIDE: AdvanceGuideSection = {
     "Run limits, environment and working directories, and the XCom hand-off shared by executable nodes.",
   operatorMatrix: [
     {
-      setting: "Control nodes (Start, Branch, Empty)",
+      setting: "Control nodes (Start, Branch, Short Circuit inline modes, Empty)",
       behavior:
-        "Evaluated inline with no timeout, retries, Environment block, or XCom output.",
+        "Evaluated inline with no timeout, retries, or Environment block. Start, Branch, and Empty publish no XCom; Short Circuit publishes proceed when Share output is on.",
     },
     {
       setting: "Environment & working directory",
@@ -194,7 +194,7 @@ export const ADVANCED_SETTINGS_GUIDE: AdvanceGuideSection = {
         "When a regular executable node expires, TaskOps stops its process group (SIGTERM, then SIGKILL after a short grace) and marks the attempt failed with failure_cause timeout.",
         "Timeouts are deterministic: they are never retried, even when max_retries is above 0.",
         "For Wait and reschedule sensors, timeout_seconds bounds the total wait across all pokes. With soft_fail on, the attempt becomes cancelled with failure_cause timeout (semantically skipped; the stored status is cancelled, there is no separate skipped status); otherwise it becomes failed.",
-        "Start, Branch, and Empty are inline control nodes and have no timeout.",
+        "Start, Branch, Empty, and Short Circuit in xcom or template mode are inline control nodes and have no timeout. Short Circuit sql mode is executable and accepts timeout_seconds.",
       ],
       example: {
         title: "Bound a sensor wait to 30 minutes",
@@ -218,7 +218,7 @@ export const ADVANCED_SETTINGS_GUIDE: AdvanceGuideSection = {
         "The fixed wait is min(base_delay, NODE_RETRY_MAX_DELAY_SECONDS). With retry_exponential_backoff on, the wait after failed attempt n is min(base_delay * 2^(n - 1), NODE_RETRY_MAX_DELAY_SECONDS): for base 5, failure 1 waits 5s, failure 2 waits 10s, failure 3 waits 20s.",
         "The node-mode /runs/:id page shows a Retry backoff notice with the 'Waiting Xs before retry …' summary and scheduled wake time. Cancelling the run immediately cancels a retry-waiting rescheduled attempt and it never wakes.",
         "In the legacy sequential executor the retry wait is a cancel-aware sleep in the same worker thread; debug and try-run previews skip the retry delay so the API request does not block.",
-        "Start, Branch, and Empty are inline control nodes and reject retry_delay_seconds and retry_exponential_backoff.",
+        "Start, Branch, Empty, and Short Circuit in xcom or template mode are inline control nodes and reject retry_delay_seconds and retry_exponential_backoff. Short Circuit sql mode is executable and accepts them.",
         "If the retry budget is exhausted, the attempt fails and the run fails fast.",
       ],
       example: {
@@ -784,6 +784,146 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       "Make sure the upstream node you read from has Share output (XCom) enabled in its Advanced tab.",
     ],
     xcom: { supported: false, note: "Branch reads upstream XCom but publishes no output of its own.", keys: [] },
+  },
+
+  short_circuit: {
+    id: "short_circuit",
+    label: operatorLabel("short_circuit"),
+    category: "control",
+    builtin: true,
+    kind: "branch",
+    summary:
+      "Evaluate a condition (upstream XCom value, rendered template, or read-only SQL). When it is false, succeed and skip every downstream node so the run finishes success without a failure alert.",
+    params: [
+      {
+        name: "mode",
+        label: "Condition mode",
+        type: "select",
+        summary: "xcom (default), template, or sql.",
+        details: [
+          "xcom and template are evaluated inline on the control lane with no child process, slot, timeout, or retries.",
+          "sql runs as an executable node with a child process, connection seat, timeout_seconds, and retries.",
+        ],
+      },
+      {
+        name: "upstream_node_id",
+        label: "Upstream node",
+        summary: "xcom mode: direct upstream node id whose shared XCom value is read.",
+        details: ["Must be a direct parent with Share output (XCom) enabled; an ancestor or unrelated node is rejected."],
+      },
+      {
+        name: "key",
+        label: "XCom key",
+        summary: "xcom mode: XCom key to read; must match [A-Za-z_][A-Za-z0-9_]*.",
+        details: ["A missing key, null value, or type mismatch fails the attempt; it does not silently short-circuit."],
+      },
+      {
+        name: "comparator",
+        label: "Comparator",
+        summary: "xcom: truthy, equals, not_equals, gt, gte, lt, lte, contains. template: truthy, equals, not_equals, non_empty.",
+        details: [
+          "xcom comparisons reuse Branch's typed rules: booleans support only equals and not_equals, numbers compare numerically, strings compare lexicographically or by substring for contains.",
+          "Template values are text. truthy treats empty, 0, false, no, off, null, and none as false; every other non-empty value is true.",
+        ],
+      },
+      {
+        name: "template",
+        label: "Value template",
+        summary: "template mode: rendered before comparison.",
+        details: ["Supports {{ var.* }}, {{ input.* }}, {{ xcom.* }}, and built-in date macros such as {{ ds }}."],
+      },
+      {
+        name: "value",
+        label: "Compare value",
+        summary: "Expected value for equals, not_equals, gt, gte, lt, lte, or contains.",
+        details: ["Templateable. In xcom mode it is converted to the upstream value's type (true/false for booleans, a number for numbers, exact text for strings)."],
+      },
+      {
+        name: "data_source",
+        label: "Data source",
+        type: "connection",
+        required: true,
+        summary: "sql mode: saved Data Source connection (Team Scope applies).",
+        details: ["Only sql mode registers a data source reference for Team Scope, delete protection, export, import, and clone."],
+      },
+      {
+        name: "sql",
+        label: "SQL",
+        type: "text",
+        required: true,
+        summary: "sql mode: one read-only result statement (SELECT or similar).",
+        details: [
+          "Write keywords (INSERT, UPDATE, DELETE, DDL) and SELECT INTO are refused; multi-statement SQL is refused.",
+          "Supports templates; input.* is rendered as a SQL literal.",
+        ],
+      },
+      {
+        name: "check_mode",
+        label: "Check mode",
+        type: "select",
+        summary: "sql mode: truthy (default) or row_exists.",
+        details: [
+          "truthy continues when the first row exists and every value is truthy; row_exists continues on any returned row.",
+          "A falsy result or zero rows short-circuits instead of failing.",
+        ],
+      },
+    ],
+    templateFields: ["template", "value", "sql"],
+    examples: [
+      {
+        title: "Continue only when loading is enabled",
+        description:
+          "Template mode renders the task-local or centralized variable before comparing it.",
+        language: "json",
+        code: '{\n  "mode": "template",\n  "template": "{{ var.run_enabled }}",\n  "comparator": "truthy"\n}',
+      },
+      {
+        title: "Continue when an upstream batch is non-empty",
+        description:
+          "xcom mode reads rows from the direct upstream load node; 0 skips every downstream node without failing the run.",
+        language: "json",
+        code: '{\n  "mode": "xcom",\n  "upstream_node_id": "load",\n  "key": "rows",\n  "comparator": "gt",\n  "value": "0"\n}',
+      },
+      {
+        title: "Continue only when a read-only SQL check finds work",
+        description:
+          "sql mode uses the SQL Check guard; zero rows or a falsy first row short-circuits gracefully.",
+        language: "json",
+        code: '{\n  "mode": "sql",\n  "data_source": "warehouse",\n  "sql": "SELECT count(*) > 0 FROM orders WHERE status = \'pending\'",\n  "check_mode": "truthy"\n}',
+      },
+    ],
+    rules: [
+      {
+        title: "Graceful downstream skip",
+        body:
+          "When the condition is true every direct downstream node stays selected. When it is false the Short Circuit node itself succeeds with selected_nodes = [], existing branch-skip propagation cancels downstream nodes as a normal skip (never a failure), and the Run finishes success so no failure alert fires.",
+        bullets: [
+          "Downstream nodes with all_done still execute after a short-circuit, matching Airflow trigger-rule semantics, including through a skipped path.",
+          "A join reachable from another successful branch with none_failed_min_one_success still runs; a default all_success join cancels.",
+          "With Share output (XCom) on, success publishes proceed = true when the run continues and false when downstream is skipped.",
+        ],
+      },
+      {
+        title: "Modes and execution lanes",
+        body:
+          "xcom and template run on the inline control lane (no child process, lease, slot, timeout, retries, or environment). sql runs as an executable node in a child process with a connection seat, timeout_seconds, max_retries, and retry_delay_seconds.",
+        bullets: [
+          "xcom reads a direct parent's shared XCom value and reuses Branch's safe typed comparison rules; missing keys, null values, and type mismatches fail without retry.",
+          "sql reuses the SQL Check / SQL Export read-only guard and truthy/row_exists parser; write statements and SELECT INTO are rejected deterministically.",
+          "No arbitrary Python eval() expressions are supported; use Python Branch for arbitrary Python code.",
+        ],
+      },
+    ],
+    advancedNotes: [
+      "xcom and template modes run inline: there is no timeout, retry, or Environment block. SQL mode is executable and adds timeout_seconds, max_retries, retry_delay_seconds, and retry_exponential_backoff.",
+      "Share output (XCom): supported in every mode. On success publishes proceed (boolean): true continues downstream, false skips every downstream node.",
+      "SQL mode enforces Team Scope and blocks Data Source deletion with HTTP 409 while any live version references it.",
+    ],
+    xcom: {
+      supported: true,
+      note: "On success publishes proceed (true continues, false skips downstream); stored when Share output is on.",
+      keys: ["proceed"],
+    },
   },
 
   bash: {
@@ -2559,6 +2699,12 @@ export function xcomUsageHint(operator: string): OperatorXComHint | null {
       };
     case "trigger_task":
       return { lines: ["On success auto-publishes child_run_id, target_dag_id, and child_status."] };
+    case "short_circuit":
+      return {
+        lines: [
+          "On success auto-publishes proceed (true when downstream continues, false when skipped).",
+        ],
+      };
     case "timedelta":
       return { lines: ["Wait shows this switch but publishes no XCom keys of its own."] };
     default:

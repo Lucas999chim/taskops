@@ -20,7 +20,7 @@ from app.models.smtp_connection import SmtpConnection
 from app.models.run import Run
 from app.services.connection_gate import ConnectionWait
 from app.services.design_lock import HEARTBEAT_SECONDS, LEASE_TTL_SECONDS, ClaimResult, Holding, Watching
-from app.services.graph import CONTROL_OPERATORS
+from app.services.graph import CONTROL_OPERATORS, is_control_operator, node_map
 from app.services.lifecycle import status_value
 from app.services.logs import attempt_log_file, log_row_details, log_timestamp
 from app.services.html_sanitize import sanitize_definition_html
@@ -42,6 +42,7 @@ def attempt_payload(
     dag_id: int | None = None,
     wait: ConnectionWait | None = None,
     ready: bool = False,
+    node_class: str | None = None,
 ) -> dict:
     started_at = log_timestamp(attempt.started_at) if attempt.started_at else None
     finished_at = log_timestamp(attempt.finished_at) if attempt.finished_at else None
@@ -76,7 +77,8 @@ def attempt_payload(
         "error_summary": error_summary,
         "connection_wait": wait.as_dict() if wait is not None else None,
         # Node-level additive fields (ADR §8.1). lease_owner stays internal.
-        "node_class": "control" if operator in CONTROL_OPERATORS else "executable",
+        "node_class": node_class
+        or ("control" if operator in CONTROL_OPERATORS else "executable"),
         "retry_index": int(attempt.retry_index or 0),
         "ready": bool(ready),
         "selected_edge": attempt.selected_edge,
@@ -126,14 +128,20 @@ def run_payload(
     session (a debug or dry-run payload test) still gets additive defaults
     derived from the attempt rows.
     """
-    definition = sanitize_definition_html(version.definition) if version is not None else None
+    raw_definition = version.definition if version is not None else None
+    definition = sanitize_definition_html(raw_definition) if raw_definition is not None else None
     operators = _operators(definition)
+    control_nodes = {
+        node_id
+        for node_id, node in node_map(raw_definition).items()
+        if is_control_operator(node.get("operator"), node.get("config"))
+    }
     payload = run_summary_payload(run, version=_version_number(version))
     payload["definition"] = definition if isinstance(definition, dict) else None
     payload["inputs"] = inputs_payload(run.inputs)
 
     ready_ids: set[int] = set()
-    counts = _attempt_counts(attempts, operators)
+    counts = _attempt_counts(attempts, control_nodes)
     if session is not None and version is not None:
         counts = run_node_counts(session, run, version.definition)
         ready_ids = set(ready_attempt_ids(session, run_id=run.id))
@@ -149,6 +157,11 @@ def run_payload(
             dag_id=run.dag_id,
             wait=waits.get(attempt.id),
             ready=attempt.id in ready_ids,
+            node_class=(
+                "control"
+                if attempt.node_id is not None and attempt.node_id in control_nodes
+                else None
+            ),
         )
         for attempt in attempts
     ]
@@ -168,7 +181,7 @@ def strip_run_definition(payload: dict) -> dict:
 
 def _attempt_counts(
     attempts: list[Attempt],
-    operators: Mapping[str, str],
+    control_nodes: set[str],
 ) -> dict[str, int]:
     """Fallback counters when the caller has no database session."""
     current: dict[str, Attempt] = {}
@@ -179,13 +192,11 @@ def _attempt_counts(
         held = current.get(attempt.node_id)
         if held is None or key > (held.attempt_number or 0, held.retry_index or 0):
             current[attempt.node_id] = attempt
-    control = sum(
-        1 for node_id in current if operators.get(node_id) in CONTROL_OPERATORS
-    )
+    control = sum(1 for node_id in current if node_id in control_nodes)
     running = sum(
         1
         for node_id, attempt in current.items()
-        if operators.get(node_id) not in CONTROL_OPERATORS
+        if node_id not in control_nodes
         and status_value(attempt.status) == "running"
     )
     rescheduled = sum(

@@ -17,6 +17,7 @@ from app.services.operators import branch as branch_module
 from app.services.operators import external_task_sensor as external_module
 from app.services.operators import http_sensor as http_sensor_module
 from app.services.operators import sql_branch as sql_branch_module
+from app.services.operators import short_circuit as short_circuit_module
 from app.services.operators import sql_check as sql_check_module
 from app.services.operators import sql_execute as sql_execute_module
 from app.services.operators import sql_sensor as sql_sensor_module
@@ -81,6 +82,7 @@ def test_branch_and_sensor_kinds_are_explicit():
         "branch",
         "python_branch",
         "sql_branch",
+        "short_circuit",
     }
     assert {key for key, value in BUILTIN_KINDS.items() if value == "sensor"} == {
         "python_sensor",
@@ -99,6 +101,17 @@ def test_contract_enums_match_the_operator_check_functions():
         external_module.ATTEMPT_STATES
     )
     assert set(CONTRACT_ENUMS["sql_check_modes"]) == set(sql_check_module._CHECK_MODES)
+    assert set(CONTRACT_ENUMS["short_circuit_modes"]) == set(short_circuit_module.MODES)
+    assert set(CONTRACT_ENUMS["short_circuit_comparators"]) == set(
+        short_circuit_module.COMPARATORS
+    )
+    assert set(short_circuit_module.XCOM_COMPARATORS) <= set(
+        CONTRACT_ENUMS["short_circuit_comparators"]
+    )
+    assert set(short_circuit_module.TEMPLATE_COMPARATORS) <= set(
+        CONTRACT_ENUMS["short_circuit_comparators"]
+    )
+    assert short_circuit_module.SQL_CHECK_MODES == sql_check_module._CHECK_MODES
     assert set(CONTRACT_ENUMS["sql_sensor_conditions"]) == set(
         sql_sensor_module.SUCCESS_CONDITIONS
     )

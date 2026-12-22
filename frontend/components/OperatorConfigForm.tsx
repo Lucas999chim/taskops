@@ -61,6 +61,7 @@ import {
   editorField,
   operatorFields,
 } from "@/components/operators/OperatorFieldDispatch";
+import { ShortCircuitFields } from "@/components/operators/ShortCircuitFields";
 import { sheetEditors } from "@/components/operators/SqlOperatorFields";
 
 const CONTROL_OPERATORS = new Set<string>(["start", "branch", "empty"]);
@@ -282,11 +283,22 @@ export function OperatorConfigForm({
           ) : (
             <Block title="Operator">
               <Fields readOnly={readOnly}>
-                {operatorFields(operator, config, patch, connections, downstream, {
-                  passOutput: node.data.passOutput,
-                  onEnablePassOutput: () => patch({}, true),
-                  readOnly,
-                })}
+                {operator === "short_circuit" ? (
+                  <ShortCircuitFields
+                    node={node}
+                    nodes={nodes}
+                    edges={edges}
+                    config={config}
+                    patch={patch}
+                    connections={connections}
+                  />
+                ) : (
+                  operatorFields(operator, config, patch, connections, downstream, {
+                    passOutput: node.data.passOutput,
+                    onEnablePassOutput: () => patch({}, true),
+                    readOnly,
+                  })
+                )}
                 {operator === "python" || operator === "python_branch" ? (
                   <PythonToolFields
                     operator={operator as NodeOperator}
@@ -335,6 +347,12 @@ export function OperatorConfigForm({
             </Typography.Paragraph>
           ) : (
             <>
+              {operator === "short_circuit" && config.mode !== "sql" ? (
+                <Typography.Paragraph type="secondary" className="inspector-note">
+                  Short Circuit xcom and template modes run inline. They have no timeout, retries,
+                  or environment. Switch to SQL mode for executable run limits.
+                </Typography.Paragraph>
+              ) : (
               <Block title="Run limits">
                 <Fields readOnly={readOnly}>
                   <TimeoutSecondsField
@@ -402,6 +420,7 @@ export function OperatorConfigForm({
                   </div>
                 </Fields>
               </Block>
+              )}
 
               {showEnv ? (
                 <Block title="Environment">

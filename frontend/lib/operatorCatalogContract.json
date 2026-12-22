@@ -63,6 +63,22 @@
       "put",
       "get"
     ],
+    "short_circuit_comparators": [
+      "truthy",
+      "equals",
+      "not_equals",
+      "gt",
+      "gte",
+      "lt",
+      "lte",
+      "contains",
+      "non_empty"
+    ],
+    "short_circuit_modes": [
+      "xcom",
+      "template",
+      "sql"
+    ],
     "sql_branch_modes": [
       "boolean",
       "node_id"
@@ -590,6 +606,131 @@
             "number",
             "string",
             "bool"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        }
+      ]
+    },
+    {
+      "category": "Control",
+      "description": "Evaluate a condition and skip all downstream nodes when it is false.",
+      "id": "short_circuit",
+      "kind": "branch",
+      "label": "Short Circuit",
+      "params": [
+        {
+          "connection_kind": null,
+          "default": "xcom",
+          "description": "",
+          "label": "Mode",
+          "name": "mode",
+          "options": [
+            "xcom",
+            "template",
+            "sql"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Upstream node",
+          "name": "upstream_node_id",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "XCom key",
+          "name": "key",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "truthy",
+          "description": "",
+          "label": "Comparator",
+          "name": "comparator",
+          "options": [
+            "truthy",
+            "equals",
+            "not_equals",
+            "gt",
+            "gte",
+            "lt",
+            "lte",
+            "contains",
+            "non_empty"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Value template",
+          "name": "template",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Compare value",
+          "name": "value",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": "data_source",
+          "default": "",
+          "description": "",
+          "label": "Data source",
+          "name": "data_source",
+          "options": [],
+          "required": true,
+          "templateable": false,
+          "type": "connection"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "SQL",
+          "name": "sql",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "text"
+        },
+        {
+          "connection_kind": null,
+          "default": "truthy",
+          "description": "",
+          "label": "Check mode",
+          "name": "check_mode",
+          "options": [
+            "truthy",
+            "row_exists"
           ],
           "required": false,
           "templateable": false,

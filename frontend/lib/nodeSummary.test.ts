@@ -211,3 +211,55 @@ describe("nodeSummary", () => {
     expect(nodeSummary({ operator: "bash", config: undefined as never })).toBe("");
   });
 });
+
+
+describe("short_circuit node summaries", () => {
+  it("summarizes xcom, template, and sql conditions", () => {
+    expect(
+      nodeSummary(
+        node("short_circuit", {
+          mode: "xcom",
+          upstream_node_id: "load",
+          key: "rows",
+          comparator: "gt",
+          value: "0",
+        }),
+      ),
+    ).toBe("load.rows gt 0");
+    expect(
+      nodeSummary(
+        node("short_circuit", {
+          mode: "xcom",
+          upstream_node_id: "load",
+          key: "ok",
+          comparator: "truthy",
+        }),
+      ),
+    ).toBe("load.ok is truthy");
+    expect(
+      nodeSummary(
+        node("short_circuit", {
+          mode: "template",
+          template: "{{ var.enabled }}",
+          comparator: "equals",
+          value: "true",
+        }),
+      ),
+    ).toBe("{{ var.enabled }} equals true");
+    expect(
+      nodeSummary(
+        node("short_circuit", {
+          mode: "template",
+          template: "{{ input.flag }}",
+          comparator: "non_empty",
+        }),
+      ),
+    ).toBe("{{ input.flag }} · non_empty");
+    expect(
+      nodeSummary(node("short_circuit", { mode: "sql", data_source: "1" }), connections),
+    ).toBe("Warehouse");
+    expect(nodeSummary(node("short_circuit", { mode: "sql", data_source: "" }))).toBe(
+      "SQL condition",
+    );
+  });
+});

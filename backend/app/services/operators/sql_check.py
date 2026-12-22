@@ -39,6 +39,7 @@ from app.services.xcom import XcomError, xcom_line
 
 OPERATOR = "sql_check"
 _CHECK_MODES = ("truthy", "row_exists")
+CHECK_MODES = _CHECK_MODES
 
 
 @dataclass(frozen=True)

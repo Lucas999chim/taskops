@@ -43,6 +43,8 @@ from app.services.operators.python_sensor import execute as execute_python_senso
 from app.services.operators.registry import registry
 from app.services.operators.send_email import check as check_send_email
 from app.services.operators.send_email import execute as execute_send_email
+from app.services.operators.short_circuit import check as check_short_circuit
+from app.services.operators.short_circuit import execute as execute_short_circuit
 from app.services.operators.sftp import check as check_sftp
 from app.services.operators.sftp import execute as execute_sftp
 from app.services.operators.sftp_sensor import check as check_sftp_sensor
@@ -72,6 +74,11 @@ _CODE = (
     ExpandSite(("args", "*"), "plain"),
 )
 _SQL = (ExpandSite(("sql",), "sql"),)
+_SHORT_CIRCUIT = (
+    ExpandSite(("template",), "plain"),
+    ExpandSite(("value",), "plain"),
+    ExpandSite(("sql",), "sql"),
+)
 _EXPORT = (
     ExpandSite(("sql",), "sql"),
     ExpandSite(("filename_prefix",), "plain"),
@@ -239,6 +246,13 @@ BINDINGS: dict[str, Operator] = {
         seat=None,
         check=check_branch,
         run=execute_branch,
+    ),
+    "short_circuit": Operator(
+        id="short_circuit",
+        expand=_SHORT_CIRCUIT,
+        seat=DataSourceSeat(only_mode="sql"),
+        check=check_short_circuit,
+        run=execute_short_circuit,
     ),
     "empty": Operator(
         id="empty",

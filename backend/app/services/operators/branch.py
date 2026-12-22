@@ -141,6 +141,15 @@ def _lookup(values: dict[str, dict[str, object]], node_id: str, field: str) -> o
     return value
 
 
+def compare(left: object, op: str, right: object) -> bool:
+    """Typed comparison shared by branch-like operators.
+
+    ``Left op Right`` follows the branch contract: both sides must have the
+    same JSON kind (bool, number, or string), and bool supports only == / !=.
+    """
+    return _compare(left, op, right)
+
+
 def _compare(left: object, op: str, right: object) -> bool:
     left_kind = _kind(left)
     right_kind = _kind(right)

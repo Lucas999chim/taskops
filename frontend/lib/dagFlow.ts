@@ -190,6 +190,7 @@ export function branchValueOptions(
   node: OperatorFlowNode,
   nodes: readonly OperatorFlowNode[],
   edges: ReadonlyArray<Pick<Edge, "source" | "target">>,
+  selectedId = node.data.config.left_node?.trim() ?? "",
 ): BranchValueOption[] {
   const ancestors = upstreamAncestorIds(node.id, edges);
   const others = nodes.filter((item) => item.id !== node.id);
@@ -209,11 +210,10 @@ export function branchValueOptions(
     .filter((item) => !ancestors.has(item.id))
     .map((item) => toOption(item, false));
   const options = [...upstream, ...rest];
-  const selected = node.data.config.left_node?.trim() ?? "";
-  if (selected && !options.some((option) => option.value === selected)) {
+  if (selectedId && !options.some((option) => option.value === selectedId)) {
     options.push({
-      value: selected,
-      label: `${selected} (not connected upstream)`,
+      value: selectedId,
+      label: `${selectedId} (not connected upstream)`,
       upstream: false,
     });
   }
