@@ -165,6 +165,11 @@ describe("readOperatorCatalog", () => {
     expect(importer?.category).toBe("Database");
     expect(importer?.icon).toBe("FileSpreadsheet");
     expect(importer?.kind).toBe("standard");
+    const compressor = fallback.find((entry) => entry.id === "file_compress");
+    expect(compressor?.label).toBe("File Compress");
+    expect(compressor?.category).toBe("Files");
+    expect(compressor?.icon).toBe("FileArchive");
+    expect(compressor?.kind).toBe("standard");
   });
 
   it("skips entries with an invalid id or parameter", () => {
@@ -267,9 +272,18 @@ describe("filterOperatorEntries", () => {
     expect(filterOperatorEntries(entries, "File Import").map((entry) => entry.id)).toContain(
       "file_import",
     );
+    expect(filterOperatorEntries(entries, "File Compress").map((entry) => entry.id)).toContain(
+      "file_compress",
+    );
     const database = groupOperators(entries).find((group) => group.title === "Database");
     expect(database?.operators.map((entry) => entry.id)).toContain("file_import");
     expect(database?.operators.map((entry) => entry.id)).toContain("sql_export");
+    const groups = groupOperators(entries);
+    const files = groups.find((group) => group.title === "Files");
+    expect(files?.operators.map((entry) => entry.id)).toEqual(["file_compress"]);
+    expect(groups.map((group) => group.title).indexOf("Files")).toBe(
+      groups.map((group) => group.title).indexOf("Database") + 1,
+    );
     const custom = filterOperatorEntries([CUSTOM], "parameters");
     expect(custom.map((entry) => entry.id)).toEqual(["example_echo"]);
     expect(filterOperatorEntries(entries, "  ")).toHaveLength(entries.length);

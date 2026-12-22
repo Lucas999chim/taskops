@@ -198,6 +198,12 @@ export function nodeSummary(
       if (target) return target;
       return connectionName(config.data_source, connections.sources);
     }
+    case "file_compress": {
+      const action = config.action === "extract" ? "Extract" : "Compress";
+      const format = config.format === "gzip" ? "GZIP" : "ZIP";
+      const target = text(config.output_path);
+      return target ? `${action} ${format} · ${target}` : `${action} ${format}`;
+    }
     case "sql_sensor":
       return (
         connectionName(config.data_source, connections.sources) ||

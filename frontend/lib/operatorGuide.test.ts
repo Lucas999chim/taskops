@@ -28,9 +28,9 @@ function entryText(entry: (typeof OPERATOR_GUIDE)[NodeOperator]): string {
 }
 
 describe("operator guide coverage", () => {
-  it("covers all 22 built-in operators plus start with no extra keys", () => {
+  it("covers all 23 built-in operators plus start with no extra keys", () => {
     expect(Object.keys(OPERATOR_GUIDE).sort()).toEqual([...ALL_OPERATORS].sort());
-    expect(ALL_OPERATORS).toHaveLength(23);
+    expect(ALL_OPERATORS).toHaveLength(24);
   });
 
   it("gives every operator a complete guide with summary, parameter help, examples and rules", () => {
@@ -108,7 +108,7 @@ describe("operator guide coverage", () => {
     expect(OPERATOR_GUIDE["sql_branch"].xcom.supported).toBe(false);
   });
 
-  it("groups all operators into the six categories in display order", () => {
+  it("groups all operators into the seven categories in display order", () => {
     const counts = Object.fromEntries(
       GUIDE_CATEGORIES.map((category) => [category.id, operatorsByCategory(category.id).length]),
     );
@@ -116,10 +116,21 @@ describe("operator guide coverage", () => {
       control: 5,
       script: 3,
       sql: 5,
+      files: 1,
       network: 3,
       sensors: 6,
       notification: 1,
     });
+    expect(GUIDE_CATEGORIES.map((category) => category.id)).toEqual([
+      "control",
+      "script",
+      "sql",
+      "files",
+      "network",
+      "sensors",
+      "notification",
+    ]);
+    expect(GUIDE_CATEGORIES.find((category) => category.id === "files")?.label).toBe("Files");
     expect(operatorsByCategory().map((entry) => entry.id)).toContain("start");
     expect(operatorsByCategory("sql").map((entry) => entry.id)).toEqual([
       "sql_execute",
@@ -128,6 +139,7 @@ describe("operator guide coverage", () => {
       "sql_export",
       "file_import",
     ]);
+    expect(operatorsByCategory("files").map((entry) => entry.id)).toEqual(["file_compress"]);
   });
 });
 
@@ -426,6 +438,58 @@ describe("operator guide accuracy notes", () => {
     expect(xcomUsageHint("file_import")?.lines.length).toBeGreaterThan(0);
   });
 
+  it("documents file_compress actions, path guards, Zip Slip and Zip Bomb limits, and XCom", () => {
+    const text = entryText(OPERATOR_GUIDE.file_compress);
+    for (const expected of [
+      "action",
+      "format",
+      "source_paths",
+      "output_path",
+      "overwrite",
+      "compress",
+      "extract",
+      "zip",
+      "gzip",
+      "Zip Slip",
+      "Zip Bomb",
+      "symlink",
+      "OPERATOR_MAX_ARCHIVE_BYTES",
+      "OPERATOR_MAX_ARCHIVE_FILES",
+      "500 MiB",
+      "1000",
+      "xcom.",
+      "file_import",
+      "sftp",
+      "Artifacts",
+      "/runs/:id",
+      "output_path",
+      "file_count",
+      "size_bytes",
+      "files",
+      "No Environment block",
+      "dry-run",
+      "RUN_HISTORY_RETENTION_DAYS",
+    ]) {
+      expect(text, expected).toContain(expected);
+    }
+    expect(OPERATOR_GUIDE.file_compress.category).toBe("files");
+    expect(OPERATOR_GUIDE.file_compress.kind).toBe("standard");
+    expect(OPERATOR_GUIDE.file_compress.xcom).toMatchObject({
+      supported: true,
+      keys: ["output_path", "file_count", "size_bytes", "files (JSON text)"],
+    });
+    expect(supportsPassOutput("file_compress")).toBe(true);
+    expect(xcomUsageHint("file_compress")?.lines.join(" ")).toContain("output_path");
+    expect(xcomUsageHint("file_compress")?.lines.join(" ")).toContain("file_count");
+    expect(xcomUsageHint("file_compress")?.lines.join(" ")).toContain("size_bytes");
+    expect(xcomUsageHint("file_compress")?.lines.join(" ")).toContain("files");
+    expect(searchOperatorGuide("File Compress").operators.map((hit) => hit.id)).toContain(
+      "file_compress",
+    );
+    expect(xcomUsageHint("file_compress")?.lines.length).toBeLessThanOrEqual(2);
+    expect(xcomUsageHint("file_compress")?.lines.length).toBeGreaterThan(0);
+  });
+
   it("documents TASKOPS_RUN_DIR and the run Artifacts tab", () => {
     const bashText = entryText(OPERATOR_GUIDE.bash);
     expect(bashText).toContain("TASKOPS_RUN_DIR");
@@ -591,6 +655,7 @@ describe("operator XCom usage hints", () => {
     expectKeys("http_sensor", ["status_code", "body", "matched"]);
     expectKeys("sql_export", ["row_count", "format", "output_path", "byte_size", "sheets"]);
     expectKeys("file_import", ["rows_imported", "target_table", "source_path"]);
+    expectKeys("file_compress", ["output_path", "file_count", "size_bytes", "files"]);
     expectKeys("sftp", ["local_path", "remote_path", "byte_size", "direction"]);
     expectKeys("trigger_task", ["child_run_id", "target_dag_id", "child_status"]);
     expectKeys("sql_check", ["passed", "check_mode", "first_row"]);

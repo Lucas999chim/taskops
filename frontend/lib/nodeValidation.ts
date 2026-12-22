@@ -1,4 +1,6 @@
 import {
+  FILE_COMPRESS_ACTIONS,
+  FILE_COMPRESS_FORMATS,
   FILE_IMPORT_FORMATS,
   FILE_IMPORT_WRITE_MODES,
   MAX_HTTP_SENSOR_PATTERN_LENGTH,
@@ -28,6 +30,29 @@ import {
 
 const FILE_IMPORT_TABLE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/;
 const FILE_IMPORT_COLUMN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const FILE_COMPRESS_GLOB = /[*?[]/;
+
+/** True when a relative run-folder path escapes or is malformed. */
+function fileCompressPathEscapes(value: string): boolean {
+  if (
+    value === "" ||
+    value.includes("\0") ||
+    value.includes("\\") ||
+    value.startsWith("/") ||
+    /^[A-Za-z]:/.test(value)
+  ) {
+    return true;
+  }
+  return value.split("/").some((part) => part === "" || part === "." || part === "..");
+}
+
+function fileCompressSourceEntries(raw: unknown): string[] {
+  if (typeof raw !== "string") return [];
+  return raw
+    .split(/[\n,]/)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
+}
 
 function fileImportMappingProblem(raw: unknown): string | null {
   if (raw === undefined || raw === null) return null;
@@ -613,6 +638,125 @@ function configRules(node: DagNode): ValidationRule[] {
           "file_import max_rows must be an integer >= 0",
         ),
       );
+    }
+  }
+  if (node.operator === "file_compress") {
+    const action = config.action === undefined ? "compress" : config.action;
+    if (
+      config.action !== undefined &&
+      !(FILE_COMPRESS_ACTIONS as readonly string[]).includes(String(config.action))
+    ) {
+      rules.push(
+        rule(
+          node,
+          "action",
+          "Action must be compress or extract.",
+          "file_compress action must be compress or extract",
+        ),
+      );
+    }
+    if (
+      config.format !== undefined &&
+      !(FILE_COMPRESS_FORMATS as readonly string[]).includes(String(config.format))
+    ) {
+      rules.push(
+        rule(
+          node,
+          "format",
+          "Format must be zip or gzip.",
+          "file_compress format must be zip or gzip",
+        ),
+      );
+    }
+    if (config.overwrite !== undefined && typeof config.overwrite !== "boolean") {
+      rules.push(
+        rule(
+          node,
+          "overwrite",
+          "Overwrite must be true or false.",
+          "file_compress overwrite must be true or false",
+        ),
+      );
+    }
+    const entries = fileCompressSourceEntries(config.source_paths);
+    if (typeof config.source_paths !== "string" || config.source_paths.trim() === "") {
+      rules.push(
+        rule(
+          node,
+          "source_paths",
+          action === "extract" ? "Archive path is required." : "Source paths are required.",
+          "file_compress requires source_paths",
+        ),
+      );
+    } else if (entries.length === 0) {
+      rules.push(
+        rule(
+          node,
+          "source_paths",
+          action === "extract" ? "Archive path is required." : "Source paths are required.",
+          "file_compress requires source_paths",
+        ),
+      );
+    } else if (entries.some((entry) => fileCompressPathEscapes(entry))) {
+      rules.push(
+        rule(
+          node,
+          "source_paths",
+          "Source paths must be relative paths inside the run folder (no .., absolute paths, or backslashes).",
+          "file_compress source_paths escapes the run directory",
+        ),
+      );
+    } else if (action === "extract" && entries.length !== 1) {
+      rules.push(
+        rule(
+          node,
+          "source_paths",
+          "Extract needs exactly one archive path.",
+          "file_compress extract requires exactly one source path",
+        ),
+      );
+    } else if (action === "extract" && FILE_COMPRESS_GLOB.test(entries[0])) {
+      rules.push(
+        rule(
+          node,
+          "source_paths",
+          "Extract needs one archive path without wildcards.",
+          "file_compress extract source_paths cannot contain globs",
+        ),
+      );
+    }
+    if (typeof config.output_path !== "string" || config.output_path.trim() === "") {
+      rules.push(
+        rule(
+          node,
+          "output_path",
+          "Output path is required.",
+          "file_compress requires output_path",
+        ),
+      );
+    } else {
+      const output = config.output_path.trim();
+      const trailingSlash = output.endsWith("/");
+      const checkable = trailingSlash ? output.replace(/\/+$/, "") : output;
+      if (action === "compress" && trailingSlash) {
+        rules.push(
+          rule(
+            node,
+            "output_path",
+            "Output path must name a file inside the run folder.",
+            "file_compress output_path must name a file",
+          ),
+        );
+      } else if (fileCompressPathEscapes(checkable)) {
+        rules.push(
+          rule(
+            node,
+            "output_path",
+            "Output path must be a relative path inside the run folder (no .., absolute paths, or backslashes).",
+            "file_compress output_path escapes the run directory",
+          ),
+        );
+      }
     }
   }
   if (node.operator === "sql_export") {

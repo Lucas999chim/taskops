@@ -14,6 +14,7 @@ export const LUCIDE_ICON_NAMES = [
   "Cpu",
   "Database",
   "Download",
+  "FileArchive",
   "FileCode",
   "FileSpreadsheet",
   "FileText",

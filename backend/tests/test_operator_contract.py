@@ -14,6 +14,7 @@ from pathlib import Path
 
 from app.models.dag_version import OPERATORS
 from app.services.operators import branch as branch_module
+from app.services.operators import file_compress as file_compress_module
 from app.services.operators import external_task_sensor as external_module
 from app.services.operators import file_import as file_import_module
 from app.services.operators import http_sensor as http_sensor_module
@@ -127,6 +128,8 @@ def test_contract_enums_match_the_operator_check_functions():
     )
     assert CONTRACT_ENUMS["file_import_formats"] == file_import_module._FILE_FORMATS
     assert CONTRACT_ENUMS["file_import_write_modes"] == file_import_module._WRITE_MODES
+    assert CONTRACT_ENUMS["file_compress_actions"] == file_compress_module._ACTIONS
+    assert CONTRACT_ENUMS["file_compress_formats"] == file_compress_module._FORMATS
 
 
 def test_catalog_endpoint_serves_the_contract(client):

@@ -33,6 +33,14 @@
       "failed",
       "cancelled"
     ],
+    "file_compress_actions": [
+      "compress",
+      "extract"
+    ],
+    "file_compress_formats": [
+      "zip",
+      "gzip"
+    ],
     "file_import_formats": [
       "auto",
       "csv",
@@ -959,6 +967,76 @@
           "required": false,
           "templateable": false,
           "type": "number"
+        }
+      ]
+    },
+    {
+      "category": "Files",
+      "description": "Compress or extract ZIP and GZIP archives in the run folder.",
+      "id": "file_compress",
+      "kind": "standard",
+      "label": "File Compress",
+      "params": [
+        {
+          "connection_kind": null,
+          "default": "compress",
+          "description": "",
+          "label": "Action",
+          "name": "action",
+          "options": [
+            "compress",
+            "extract"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        },
+        {
+          "connection_kind": null,
+          "default": "zip",
+          "description": "",
+          "label": "Format",
+          "name": "format",
+          "options": [
+            "zip",
+            "gzip"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Source paths",
+          "name": "source_paths",
+          "options": [],
+          "required": true,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Output path",
+          "name": "output_path",
+          "options": [],
+          "required": true,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": true,
+          "description": "",
+          "label": "Overwrite",
+          "name": "overwrite",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "boolean"
         }
       ]
     },

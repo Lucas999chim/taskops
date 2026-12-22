@@ -316,6 +316,18 @@ test("operator guide page supports search, category navigation, deep links, copy
   await expect(fileImportDetail).toContainText("max_rows");
   await page.goto("/operator-guide");
 
+  await search.fill("file_compress");
+  await expect(page.getByTestId("guide-search-operator-file_compress")).toBeVisible();
+  await page.getByTestId("guide-search-operator-file_compress").click();
+  await expect(page).toHaveURL(/\/operator-guide\?operator=file_compress$/);
+  const fileCompressDetail = page.getByTestId("guide-operator-detail");
+  await expect(
+    fileCompressDetail.getByRole("heading", { name: "File Compress", level: 2 }),
+  ).toBeVisible();
+  await expect(fileCompressDetail).toContainText("Zip Slip");
+  await expect(fileCompressDetail).toContainText("OPERATOR_MAX_ARCHIVE_BYTES");
+  await page.goto("/operator-guide");
+
   await search.fill("autocommit");
   await expect(page.getByTestId("guide-search-operator-sql_execute")).toBeVisible();
   await page.getByTestId("guide-search-operator-sql_execute").click();
