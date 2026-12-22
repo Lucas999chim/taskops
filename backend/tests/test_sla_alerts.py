@@ -643,7 +643,10 @@ def test_sla_sweep_not_starved_by_older_unbreached_runs(
         almost = _insert_run(victim_dag, victim_version, started_ago=59)
         assert victim > max(fillers)
 
-        assert sweep_sla_alerts() == [victim]
+        # Pin the sweep clock so the just-under-threshold run cannot cross the
+        # 60s boundary while the first sweep dispatches its webhook.
+        sweep_now = utcnow()
+        assert sweep_sla_alerts(now=sweep_now) == [victim]
         assert len(capture.requests) == 1
         assert capture.requests[0]["path"].endswith("/victim")
         payload = json.loads(capture.requests[0]["body"])
@@ -658,7 +661,7 @@ def test_sla_sweep_not_starved_by_older_unbreached_runs(
         assert _run_row(almost).sla_alerted_at is None
 
         # Repeated polls keep the fillers and the just-under-threshold run silent.
-        assert sweep_sla_alerts() == []
+        assert sweep_sla_alerts(now=sweep_now) == []
         assert len(capture.requests) == 1
     finally:
         capture.close()
