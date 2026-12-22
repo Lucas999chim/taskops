@@ -27,16 +27,12 @@ from __future__ import annotations
 import io
 import json
 import math
-import os
-import re
-import signal
-import subprocess
-import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Literal
+
+import re2
 
 from app.database import get_session_factory
 from app.services import credentials
@@ -75,9 +71,6 @@ DEFAULT_EXPECTED_STATUS = "200"
 MAX_RESPONSE_BYTES = 64 * 1024
 MAX_XCOM_BODY_CHARS = 4096
 MAX_PATTERN_LENGTH = 512
-REGEX_TIMEOUT_SECONDS = 1.0
-_REGEX_WORKER = Path(__file__).with_name("_regex_worker.py")
-_REGEX_WORKER_REAP_SECONDS = 1.0
 
 
 class HttpSensorRejected(Exception):
@@ -89,10 +82,6 @@ class HttpSensorRejected(Exception):
 
 
 class _PokeCancelled(Exception):
-    pass
-
-
-class _PatternTimeout(Exception):
     pass
 
 
@@ -110,7 +99,7 @@ class Spec:
     json_path: tuple[str, ...] | None
     expected_value: object
     pattern_text: str | None
-    pattern: re.Pattern[str] | None
+    pattern: re2._Regexp | None
     poke_interval_seconds: int
     request_timeout_seconds: float
 
@@ -120,8 +109,7 @@ class PokeResult:
     """One HTTP poke.
 
     ``ready`` succeeds the sensor, ``pending`` parks it until the next wake,
-    and ``fail`` ends the attempt without retry (for example a regex that hit
-    the backtracking guard).
+    and ``fail`` ends the attempt without retry.
     """
 
     kind: Literal["ready", "pending", "fail"]
@@ -151,7 +139,7 @@ def parse_spec(config: Mapping[str, object], visible: Mapping[str, object] | Non
     json_path: tuple[str, ...] | None = None
     expected_value: object = None
     pattern_text: str | None = None
-    pattern: re.Pattern[str] | None = None
+    pattern: re2._Regexp | None = None
     if check_mode == "json_path_equals":
         json_path = _json_path(config.get("json_path"))
         expected_value = _expected_value(config.get("expected_value"))
@@ -399,13 +387,13 @@ def _classify(spec: Spec, exchange: object, raw: bytes) -> PokeResult:
     pattern = spec.pattern
     assert pattern is not None
     try:
-        matched = _regex_search(pattern, text, REGEX_TIMEOUT_SECONDS)
-    except _PatternTimeout:
+        matched = pattern.search(text) is not None
+    except re2.error as exc:
         return PokeResult(
             kind="fail",
             status_code=status,
             body=body,
-            reason="pattern timed out",
+            reason=_pattern_error(exc),
         )
     if matched:
         return PokeResult(
@@ -523,75 +511,32 @@ def _json_path_get(data: object, segments: tuple[str, ...]) -> tuple[bool, objec
 
 
 def _json_equal(left: object, right: object) -> bool:
-    if isinstance(left, bool) or isinstance(right, bool):
-        return isinstance(left, bool) and isinstance(right, bool) and left == right
-    if isinstance(left, (int, float)) and isinstance(right, (int, float)):
-        return left == right
-    if isinstance(left, dict) and isinstance(right, dict):
-        return left.keys() == right.keys() and all(
-            _json_equal(left[key], right[key]) for key in left
-        )
-    if isinstance(left, list) and isinstance(right, list):
-        return len(left) == len(right) and all(
-            _json_equal(a, b) for a, b in zip(left, right, strict=True)
-        )
-    return type(left) is type(right) and left == right
-
-
-def _regex_search(pattern: re.Pattern[str], text: str, timeout: float) -> bool:
-    """Search in an isolated worker so a hard timeout can always kill it.
-
-    ``re`` runs in C and can hold the GIL while backtracking, so neither a
-    signal (main thread only) nor a daemon thread (cannot be stopped) guarantees
-    a timeout. A child process is killed and reaped when the deadline expires.
-    """
-    request = json.dumps(
-        {"pattern": pattern.pattern, "flags": pattern.flags, "text": text},
-        separators=(",", ":"),
-    ).encode("utf-8")
-    try:
-        worker = subprocess.Popen(
-            [sys.executable, "-I", "-S", str(_REGEX_WORKER)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-    except OSError:
-        return False
-    try:
-        stdout, _ = worker.communicate(request, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        _kill_regex_worker(worker)
-        raise _PatternTimeout from None
-    except BaseException:
-        _kill_regex_worker(worker)
-        raise
-    if worker.returncode != 0:
-        return False
-    return stdout == b"1"
-
-
-def _kill_regex_worker(worker: subprocess.Popen[bytes]) -> None:
-    if worker.poll() is None:
-        try:
-            if os.name == "posix":
-                os.killpg(worker.pid, signal.SIGKILL)
-            else:
-                worker.kill()
-        except OSError:
-            pass
-    try:
-        worker.communicate(timeout=_REGEX_WORKER_REAP_SECONDS)
-    except (subprocess.TimeoutExpired, OSError, ValueError):
-        try:
-            worker.kill()
-        except OSError:
-            pass
-        try:
-            worker.wait(timeout=_REGEX_WORKER_REAP_SECONDS)
-        except (subprocess.TimeoutExpired, OSError):
-            pass
+    """Compare two JSON values with an explicit stack so deep nesting cannot recurse."""
+    pending: list[tuple[object, object]] = [(left, right)]
+    while pending:
+        a, b = pending.pop()
+        if isinstance(a, bool) or isinstance(b, bool):
+            if not (isinstance(a, bool) and isinstance(b, bool) and a == b):
+                return False
+            continue
+        if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+            if a != b:
+                return False
+            continue
+        if isinstance(a, dict) and isinstance(b, dict):
+            if a.keys() != b.keys():
+                return False
+            for key in a:
+                pending.append((a[key], b[key]))
+            continue
+        if isinstance(a, list) and isinstance(b, list):
+            if len(a) != len(b):
+                return False
+            pending.extend(zip(a, b, strict=True))
+            continue
+        if type(a) is not type(b) or a != b:
+            return False
+    return True
 
 
 def check(config: dict, _env: CheckEnv) -> str | None:
@@ -757,7 +702,7 @@ def _require_finite_json(value: object) -> None:
             pending.extend(item)
 
 
-def _pattern(raw: object) -> tuple[str, re.Pattern[str]]:
+def _pattern(raw: object) -> tuple[str, re2._Regexp]:
     if not isinstance(raw, str) or raw == "":
         raise HttpSensorRejected(
             "pattern is required when response_check_mode is regex"
@@ -767,10 +712,48 @@ def _pattern(raw: object) -> tuple[str, re.Pattern[str]]:
             f"pattern must be at most {MAX_PATTERN_LENGTH} characters"
         )
     try:
-        compiled = re.compile(raw)
-    except re.error:
-        raise HttpSensorRejected("pattern is not a valid regular expression") from None
+        compiled = re2.compile(raw)
+    except re2.error as exc:
+        raise HttpSensorRejected(_pattern_error(exc)) from None
+    except UnicodeEncodeError:
+        raise HttpSensorRejected("pattern must contain valid Unicode text") from None
     return raw, compiled
+
+
+def _pattern_error(exc: re2.error) -> str:
+    raw = exc.args[0] if exc.args else str(exc)
+    detail = (
+        raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+    ).strip()
+    if _uses_backtracking_syntax(detail):
+        return (
+            "RE2 does not support lookahead, lookbehind, or backreferences; "
+            "use linear-time regex syntax"
+        )
+    if len(detail) > 60:
+        detail = detail[:60].rstrip() + "..."
+    message = "invalid linear-time RE2 pattern"
+    return f"{message}: {detail}" if detail else message
+
+
+def _uses_backtracking_syntax(detail: str) -> bool:
+    prefix = "invalid perl operator: "
+    if detail.startswith(prefix) and detail[len(prefix) :] in {
+        "(?=",
+        "(?!",
+        "(?<=",
+        "(?<!",
+        "(?P=",
+    }:
+        return True
+    escape_prefix = "invalid escape sequence: "
+    if detail.startswith(escape_prefix):
+        escape = detail[len(escape_prefix) :]
+        if len(escape) >= 2 and escape[0] == "\\" and escape[1] in "123456789":
+            return True
+        if escape.startswith("\\k"):
+            return True
+    return False
 
 
 def _poke_interval(raw: object) -> int:

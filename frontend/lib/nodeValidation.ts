@@ -95,6 +95,46 @@ function branchEdgeIssue(node: DagNode, edges: readonly DagEdge[]): ValidationRu
   return rule(node, "branches", message, legacy, "branch");
 }
 
+/**
+ * RE2 matches in linear time and rejects backtracking-only constructs.
+ * Return the first unsupported construct so the canvas can explain it before
+ * a run reaches the backend regex compiler.
+ */
+export function unsupportedRe2Syntax(
+  pattern: string,
+): "lookahead" | "lookbehind" | "backreference" | null {
+  let inClass = false;
+  for (let index = 0; index < pattern.length; index += 1) {
+    const char = pattern[index];
+    if (char === "\\") {
+      const next = pattern[index + 1];
+      if (!inClass && next !== undefined && next >= "1" && next <= "9") {
+        return "backreference";
+      }
+      if (!inClass && next === "k" && pattern[index + 2] === "<") {
+        return "backreference";
+      }
+      index += 1;
+      continue;
+    }
+    if (inClass) {
+      if (char === "]") inClass = false;
+      continue;
+    }
+    if (char === "[") {
+      inClass = true;
+      continue;
+    }
+    if (char === "(" && pattern[index + 1] === "?") {
+      const rest = pattern.slice(index + 2);
+      if (rest.startsWith("=") || rest.startsWith("!")) return "lookahead";
+      if (rest.startsWith("<=") || rest.startsWith("<!")) return "lookbehind";
+      if (rest.startsWith("P=")) return "backreference";
+    }
+  }
+  return null;
+}
+
 function configRules(node: DagNode): ValidationRule[] {
   const config = node.config;
   const rules: ValidationRule[] = [];
@@ -507,6 +547,18 @@ function configRules(node: DagNode): ValidationRule[] {
             `http_sensor pattern must be at most ${MAX_HTTP_SENSOR_PATTERN_LENGTH} characters`,
           ),
         );
+      } else {
+        const unsupported = unsupportedRe2Syntax(pattern);
+        if (unsupported) {
+          rules.push(
+            rule(
+              node,
+              "pattern",
+              `RE2 does not support ${unsupported} syntax; use linear-time regex syntax instead.`,
+              "http_sensor pattern must use linear-time RE2 syntax (no lookahead, lookbehind, or backreferences)",
+            ),
+          );
+        }
       }
     }
     if (

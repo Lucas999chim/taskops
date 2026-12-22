@@ -299,7 +299,7 @@ export function HttpSensorFields({
           label="Pattern"
           fieldName="pattern"
           required
-          hint={`Python regular expression searched in the first 64 KiB of the body. Up to ${MAX_HTTP_SENSOR_PATTERN_LENGTH} characters; a slow match is stopped.`}
+          hint={`Linear-time RE2 regular expression searched in the first 64 KiB of the body. Up to ${MAX_HTTP_SENSOR_PATTERN_LENGTH} characters; no lookahead, lookbehind, or backreferences.`}
         >
           <Input
             value={config.pattern ?? ""}

@@ -1810,9 +1810,10 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         name: "pattern",
         label: "Pattern",
         type: "string",
-        summary: "regex mode: Python regular expression searched in the first 64 KiB of the response body; up to 512 characters.",
+        summary: "regex mode: linear-time RE2 regular expression searched in the first 64 KiB of the response body; up to 512 characters.",
         details: [
-          "An invalid pattern is refused. A match that runs longer than the one-second guard fails the attempt without retry.",
+          "Patterns use the RE2 engine, which matches in linear time, so catastrophic backtracking (ReDoS) cannot stall a worker and no subprocess is started.",
+          "Lookahead, lookbehind, and backreferences are rejected with a syntax hint; rewrite them with linear-time regex syntax. Invalid or unsupported patterns are refused before any request is sent.",
         ],
       },
       {
@@ -1856,7 +1857,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       {
         title: "Poke matching, reschedule parking, and XCom",
         body:
-          "Each poke sends one HTTP request through the saved HTTP connection. A status outside expected_status, a JSON path that is missing or does not equal expected_value, invalid or truncated JSON, a regex that does not match, and a per-request timeout or connection failure park the attempt as rescheduled for poke_interval_seconds and release the lease and worker slot. A regex that exceeds the one-second guard fails the attempt without retry. On a match the sensor succeeds and logs XCom keys status_code (integer), body (bounded to 4096 characters), and matched (true).",
+          "Each poke sends one HTTP request through the saved HTTP connection. A status outside expected_status, a JSON path that is missing or does not equal expected_value, invalid or truncated JSON, a regex that does not match, and a per-request timeout or connection failure park the attempt as rescheduled for poke_interval_seconds and release the lease and worker slot. Regex mode compiles and matches with the linear-time RE2 engine (no backtracking and no subprocess), so a pattern like (a+)+$ completes in linear time; invalid or unsupported patterns such as lookahead, lookbehind, and backreferences are refused before any request is sent. On a match the sensor succeeds and logs XCom keys status_code (integer), body (bounded to 4096 characters), and matched (true).",
         bullets: [
           "The base-origin credential guard, SSRF private-network guard, pinned target resolution, and no-redirect rule are inherited from the HTTP call path. A guard refusal fails the attempt without retry and sends no request.",
           "Responses are read up to 64 KiB; the regex and JSON checks only see that prefix, and the published XCom body is truncated to 4096 characters.",

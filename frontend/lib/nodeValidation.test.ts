@@ -215,6 +215,50 @@ describe("nodeValidationIssues", () => {
     ]);
   });
 
+  it("rejects RE2 backtracking syntax with a linear-time hint", () => {
+    for (const [pattern, kind] of [
+      ["(?=ready)", "lookahead"],
+      ["(?!ready)", "lookahead"],
+      ["(?<=ready)", "lookbehind"],
+      ["(?<!ready)", "lookbehind"],
+      [String.raw`(a)\1`, "backreference"],
+      [String.raw`\1`, "backreference"],
+      [String.raw`\k<name>`, "backreference"],
+      ["(?P=name)", "backreference"],
+    ] as const) {
+      expect(
+        issueFields("http_sensor", {
+          http_connection: "api",
+          path: "/status",
+          response_check_mode: "regex",
+          pattern,
+        }),
+      ).toEqual([
+        {
+          field: "pattern",
+          tab: "config",
+          message: `RE2 does not support ${kind} syntax; use linear-time regex syntax instead.`,
+        },
+      ]);
+    }
+    for (const pattern of [
+      String.raw`ready-\d+`,
+      String.raw`(?P<year>\d{4})`,
+      String.raw`\(?=literal\)`,
+      String.raw`[(?=a)]`,
+      String.raw`\\1`,
+    ]) {
+      expect(
+        issueFields("http_sensor", {
+          http_connection: "api",
+          path: "/status",
+          response_check_mode: "regex",
+          pattern,
+        }),
+      ).toEqual([]);
+    }
+  });
+
   it("reports format errors immediately with clear field metadata", () => {
     expect(issueFields("python", { mode: "file", script: "/abs/run.py" })).toEqual([
       {

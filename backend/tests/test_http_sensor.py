@@ -6,7 +6,6 @@ import base64
 import json
 import math
 import os
-import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -27,8 +26,8 @@ from app.services.operators.binding import HttpSeat
 from app.services.operators.http_sensor import (
     MAX_PATTERN_LENGTH,
     HttpSensorRejected,
-    _PatternTimeout,
-    _regex_search,
+    _json_equal,
+    check as check_http_sensor,
     parse_spec,
 )
 from app.worker import poll_once
@@ -338,6 +337,12 @@ def test_parse_spec_defaults_and_normalization():
         {"response_check_mode": "json_path_equals", "json_path": "data.status", "expected_value": "  "},
         {"response_check_mode": "regex"},
         {"response_check_mode": "regex", "pattern": "("},
+        {"response_check_mode": "regex", "pattern": "(?=ready)"},
+        {"response_check_mode": "regex", "pattern": "(?!ready)"},
+        {"response_check_mode": "regex", "pattern": "(?<=ready)"},
+        {"response_check_mode": "regex", "pattern": "(?<!ready)"},
+        {"response_check_mode": "regex", "pattern": r"(a)\1"},
+        {"response_check_mode": "regex", "pattern": r"\k<name>"},
         {"response_check_mode": "regex", "pattern": "a" * (MAX_PATTERN_LENGTH + 1)},
         {"poke_interval_seconds": 4},
         {"poke_interval_seconds": 3601},
@@ -391,6 +396,64 @@ def test_parse_spec_rejects_invalid_config(patch):
     base.update(patch)
     with pytest.raises(HttpSensorRejected):
         parse_spec(base)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "fragment"),
+    [
+        ("(?=ready)", "lookahead"),
+        ("(?!ready)", "lookahead"),
+        ("(?<=ready)", "lookbehind"),
+        ("(?<!ready)", "lookbehind"),
+        (r"(a)\1", "backreferences"),
+        (r"\1", "backreferences"),
+        (r"\k<name>", "backreferences"),
+    ],
+)
+def test_parse_spec_explains_unsupported_re2_syntax(pattern, fragment):
+    with pytest.raises(HttpSensorRejected) as excinfo:
+        parse_spec(
+            {
+                "http_connection": "api",
+                "path": "/status",
+                "response_check_mode": "regex",
+                "pattern": pattern,
+            }
+        )
+    reason = excinfo.value.reason
+    assert "linear-time regex syntax" in reason
+    assert fragment in reason
+
+
+def test_parse_spec_reports_re2_syntax_error_detail():
+    with pytest.raises(HttpSensorRejected) as excinfo:
+        parse_spec(
+            {
+                "http_connection": "api",
+                "path": "/status",
+                "response_check_mode": "regex",
+                "pattern": "(",
+            }
+        )
+    reason = excinfo.value.reason
+    assert reason.startswith("invalid linear-time RE2 pattern: ")
+    assert "missing )" in reason
+
+
+def test_check_reports_re2_backtracking_hint_before_connection_lookup():
+    reason = check_http_sensor(
+        {
+            "http_connection": "api",
+            "path": "/status",
+            "response_check_mode": "regex",
+            "pattern": "(?=ready)",
+        },
+        None,  # type: ignore[arg-type]
+    )
+    assert reason == (
+        "http_sensor: RE2 does not support lookahead, lookbehind, or backreferences; "
+        "use linear-time regex syntax"
+    )
 
 
 def test_parse_spec_keeps_deeply_nested_expected_value():
@@ -489,33 +552,44 @@ def _child_pids() -> set[int]:
     return children
 
 
-def test_regex_timeout_guard_kills_isolated_worker_from_non_main_thread():
-    pattern = re.compile("(a+)+$")
-    text = "a" * 40 + "!"
+def _regex_spec(pattern: str):
+    return parse_spec(
+        {
+            "http_connection": "api",
+            "path": "/status",
+            "response_check_mode": "regex",
+            "pattern": pattern,
+        }
+    )
+
+
+def test_redos_pattern_is_linear_time_and_spawns_no_worker():
+    spec = _regex_spec("(a+)+$")
+    assert spec.pattern is not None
+    text = "a" * 65535 + "!"
     outcome: dict[str, object] = {}
 
     def run() -> None:
+        assert spec.pattern is not None
         started = time.monotonic()
-        try:
-            _regex_search(pattern, text, 0.25)
-            outcome["result"] = "returned"
-        except _PatternTimeout:
-            outcome["result"] = "timed out"
+        outcome["matched"] = spec.pattern.search(text)
         outcome["elapsed"] = time.monotonic() - started
 
     before = _child_pids()
-    worker = threading.Thread(target=run, name="regex-guard-test")
+    worker = threading.Thread(target=run, name="re2-linear-test")
     worker.start()
     worker.join(5.0)
-    assert not worker.is_alive(), "regex guard blocked its caller thread"
-    assert outcome["result"] == "timed out", outcome
-    assert float(outcome["elapsed"]) < 3.0
+    assert not worker.is_alive(), "RE2 match blocked its caller thread"
+    assert outcome["matched"] is None
+    assert float(outcome["elapsed"]) < 1.0
     assert _child_pids() - before == set()
 
 
-def test_regex_search_matches_and_rejects_non_matches_in_isolated_worker():
-    assert _regex_search(re.compile(r"ready-\d+"), "status: ready-42", 1.0)
-    assert not _regex_search(re.compile(r"ready-\d+"), "status: pending", 1.0)
+def test_regex_pattern_matches_and_rejects_without_subprocess():
+    spec = _regex_spec(r"ready-\d+")
+    assert spec.pattern is not None
+    assert spec.pattern.search("status: ready-42") is not None
+    assert spec.pattern.search("status: pending") is None
 
 
 def test_status_only_parks_without_slot_then_succeeds_and_publishes_xcom(
@@ -659,13 +733,31 @@ def test_json_path_equals_numeric_bool_strictness_and_invalid_json(client, node_
         row = session.get(HttpConnection, _connection_id(client, "strict-api"))
         assert row is not None
     # JSON true and JSON 1 must not compare equal.
-    from app.services.operators.http_sensor import _json_equal
-
     assert _json_equal(True, True)
     assert not _json_equal(1, True)
     assert not _json_equal(True, 1)
     assert _json_equal(1, 1.0)
     assert _json_equal({"a": [1, None]}, {"a": [1, None]})
+
+
+def test_json_equal_handles_deep_nesting_without_recursion_errors():
+    def nested(depth: int, leaf: object) -> object:
+        value = leaf
+        for _ in range(depth):
+            value = [value]
+        return value
+
+    left = nested(20_000, 1)
+    assert _json_equal(left, nested(20_000, 1))
+    assert not _json_equal(left, nested(20_000, 2))
+
+    left_dict: object = {"leaf": True}
+    right_dict: object = {"leaf": True}
+    for _ in range(5_000):
+        left_dict = {"next": left_dict}
+        right_dict = {"next": right_dict}
+    assert _json_equal(left_dict, right_dict)
+    assert not _json_equal(left_dict, {"next": right_dict, "extra": 1})
 
 
 def _connection_id(client, name: str) -> int:
@@ -738,8 +830,8 @@ def test_regex_body_match_beyond_byte_cap_is_not_matched(client, node_mode, serv
     assert "pattern did not match" in watch["reschedule_summary"]
 
 
-def test_regex_catastrophic_pattern_times_out_cleanly(client, node_mode, servers):
-    server = servers(default={"code": 200, "body": b"a" * 32 + b"!"})
+def test_redos_pattern_completes_linearly_as_not_matched(client, node_mode, servers):
+    server = servers(default={"code": 200, "body": b"a" * 20000 + b"!"})
     _connection(client, "redos-api", server.origin)
     dag_id = _publish(
         client,
@@ -757,17 +849,22 @@ def test_regex_catastrophic_pattern_times_out_cleanly(client, node_mode, servers
             )
         ],
     )
+    started = time.monotonic()
     run_id = _trigger(client, dag_id)
-    body = _wait_for_status(client, run_id, {"failed", "success"})
-    assert body["status"] == "failed", body
+    assert poll_once() is not None
+    elapsed = time.monotonic() - started
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "running", body
     watch = _attempt(body)
-    assert watch["status"] == "failed"
+    assert watch["status"] == "rescheduled"
+    assert "pattern did not match" in watch["reschedule_summary"]
     _content, messages = _log(client, run_id, watch["id"])
-    assert "http_sensor failed: pattern timed out" in messages
+    assert not any("failed" in message for message in messages)
+    assert elapsed < 10.0
 
 
-def test_debug_preview_catastrophic_regex_times_out_cleanly(client, node_mode, servers):
-    server = servers(default={"code": 200, "body": b"a" * 40 + b"!"})
+def test_debug_preview_redos_pattern_completes_linearly(client, node_mode, servers):
+    server = servers(default={"code": 200, "body": b"a" * 20000 + b"!"})
     _connection(client, "redos-preview-api", server.origin)
     dag_id = _publish(
         client,
@@ -785,19 +882,83 @@ def test_debug_preview_catastrophic_regex_times_out_cleanly(client, node_mode, s
             )
         ],
     )
-    before = _child_pids()
     started = time.monotonic()
     response = client.post(f"/dags/{dag_id}/debug", json={})
     elapsed = time.monotonic() - started
     assert response.status_code == 201, response.text
     body = response.json()
+    assert body["status"] == "success", body
+    watch = _attempt(body)
+    assert watch["status"] == "success"
+    content, _messages = _log(client, body["id"], watch["id"])
+    assert "preview: reschedule requested; debug/try run does not wait" in content
+    assert elapsed < 10.0
+
+
+def test_dry_run_reports_unsupported_re2_pattern(client, servers):
+    server = servers(default={"code": 200, "body": b"ready"})
+    _connection(client, "dry-re2-api", server.origin)
+    dag_id = _publish(
+        client,
+        "http-sensor-dry-re2",
+        [
+            _sensor_node(
+                {
+                    "http_connection": "dry-re2-api",
+                    "path": "/status",
+                    "response_check_mode": "regex",
+                    "pattern": "(?=ready)",
+                    "poke_interval_seconds": 5,
+                    "timeout_seconds": 30,
+                }
+            )
+        ],
+    )
+    response = client.post(f"/dags/{dag_id}/dry-run", json={})
+    assert response.status_code == 201, response.text
+    body = client.get(f"/runs/{response.json()['id']}").json()
     assert body["status"] == "failed", body
     watch = _attempt(body)
-    assert watch["status"] == "failed"
-    _content, messages = _log(client, body["id"], watch["id"])
-    assert "http_sensor failed: pattern timed out" in messages
-    assert elapsed < 4.0
-    assert _child_pids() - before == set()
+    content, _messages = _log(client, body["id"], watch["id"])
+    assert (
+        "dry-run: http_sensor: RE2 does not support lookahead, lookbehind, or "
+        "backreferences; use linear-time regex syntax"
+    ) in content
+    assert server.requests == []
+
+
+def test_runtime_refuses_unsupported_re2_pattern_before_request(
+    client, node_mode, servers
+):
+    server = servers()
+    _connection(client, "runtime-re2-api", server.origin)
+    dag_id = _publish(
+        client,
+        "http-sensor-runtime-re2",
+        [
+            _sensor_node(
+                {
+                    "http_connection": "runtime-re2-api",
+                    "path": "/status",
+                    "response_check_mode": "regex",
+                    "pattern": r"(a)\1",
+                    "poke_interval_seconds": 5,
+                    "timeout_seconds": 30,
+                }
+            )
+        ],
+    )
+    run_id = _trigger(client, dag_id)
+    body = _wait_for_status(client, run_id, {"failed", "success"})
+    assert body["status"] == "failed", body
+    watch = _attempt(body)
+    _content, messages = _log(client, run_id, watch["id"])
+    assert any(
+        "http_sensor failed: RE2 does not support lookahead, lookbehind, or "
+        "backreferences; use linear-time regex syntax" in message
+        for message in messages
+    ), messages
+    assert server.requests == []
 
 
 def test_xcom_body_strips_nul_bytes_for_postgres(client, node_mode, servers):
