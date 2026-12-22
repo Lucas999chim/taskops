@@ -28,9 +28,9 @@ function entryText(entry: (typeof OPERATOR_GUIDE)[NodeOperator]): string {
 }
 
 describe("operator guide coverage", () => {
-  it("covers all 21 built-in operators plus start with no extra keys", () => {
+  it("covers all 22 built-in operators plus start with no extra keys", () => {
     expect(Object.keys(OPERATOR_GUIDE).sort()).toEqual([...ALL_OPERATORS].sort());
-    expect(ALL_OPERATORS).toHaveLength(22);
+    expect(ALL_OPERATORS).toHaveLength(23);
   });
 
   it("gives every operator a complete guide with summary, parameter help, examples and rules", () => {
@@ -115,7 +115,7 @@ describe("operator guide coverage", () => {
     expect(counts).toEqual({
       control: 5,
       script: 3,
-      sql: 4,
+      sql: 5,
       network: 3,
       sensors: 6,
       notification: 1,
@@ -126,6 +126,7 @@ describe("operator guide coverage", () => {
       "sql_check",
       "sql_branch",
       "sql_export",
+      "file_import",
     ]);
   });
 });
@@ -368,6 +369,58 @@ describe("operator guide accuracy notes", () => {
     expect(exportText).toContain("RUN_HISTORY_RETENTION_DAYS");
   });
 
+  it("documents file_import paths, validation, transaction rollback, and XCom", () => {
+    const text = entryText(OPERATOR_GUIDE.file_import);
+    for (const expected of [
+      "data_source",
+      "source_path",
+      "file_format",
+      "sheet_name",
+      "delimiter",
+      "encoding",
+      "target_table",
+      "write_mode",
+      "column_mapping",
+      "batch_size",
+      "max_rows",
+      "append",
+      "truncate_insert",
+      "max_rows",
+      "10000",
+      "xcom.export.output_path",
+      "input.",
+      "pinned",
+      "symlink",
+      "64 MiB",
+      "parameterized",
+      "rolls back",
+      "Team Scope",
+      "409",
+      "rows_imported",
+      "target_table",
+      "source_path",
+      "CREATE TABLE",
+      "UPSERT",
+      "No Environment block",
+      "dry-run",
+    ]) {
+      expect(text, expected).toContain(expected);
+    }
+    expect(OPERATOR_GUIDE.file_import.category).toBe("sql");
+    expect(OPERATOR_GUIDE.file_import.kind).toBe("standard");
+    expect(OPERATOR_GUIDE.file_import.xcom).toMatchObject({
+      supported: true,
+      keys: ["rows_imported", "target_table", "source_path"],
+    });
+    expect(supportsPassOutput("file_import")).toBe(true);
+    expect(xcomUsageHint("file_import")?.lines.join(" ")).toContain("rows_imported");
+    expect(searchOperatorGuide("File Import").operators.map((hit) => hit.id)).toContain(
+      "file_import",
+    );
+    expect(xcomUsageHint("file_import")?.lines.length).toBeLessThanOrEqual(2);
+    expect(xcomUsageHint("file_import")?.lines.length).toBeGreaterThan(0);
+  });
+
   it("documents TASKOPS_RUN_DIR and the run Artifacts tab", () => {
     const bashText = entryText(OPERATOR_GUIDE.bash);
     expect(bashText).toContain("TASKOPS_RUN_DIR");
@@ -532,6 +585,7 @@ describe("operator XCom usage hints", () => {
     expectKeys("http", ["output_path", "status_code", "headers"]);
     expectKeys("http_sensor", ["status_code", "body", "matched"]);
     expectKeys("sql_export", ["row_count", "format", "output_path", "byte_size", "sheets"]);
+    expectKeys("file_import", ["rows_imported", "target_table", "source_path"]);
     expectKeys("sftp", ["local_path", "remote_path", "byte_size", "direction"]);
     expectKeys("trigger_task", ["child_run_id", "target_dag_id", "child_status"]);
     expectKeys("sql_check", ["passed", "check_mode", "first_row"]);

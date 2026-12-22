@@ -15,6 +15,7 @@ export const LUCIDE_ICON_NAMES = [
   "Database",
   "Download",
   "FileCode",
+  "FileSpreadsheet",
   "FileText",
   "Filter",
   "GitBranch",

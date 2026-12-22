@@ -12,6 +12,7 @@ export function supportsPassOutput(operator: string): boolean {
     case "short_circuit":
     case "timedelta":
     case "sql_export":
+    case "file_import":
     case "http":
     case "http_sensor":
     case "sftp":

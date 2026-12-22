@@ -11,6 +11,7 @@ import type { SourceField } from "@/lib/placeholderCatalog";
 import { ResourceSelect } from "@/components/operators/OperatorFieldPrimitives";
 import {
   ExportFields,
+  FileImportFields,
   SqlBranchFields,
   SqlCheckFields,
   SqlExecuteFields,
@@ -64,6 +65,7 @@ export function sourceField(operator: NodeOperator): SourceField | null {
     case "http_sensor":
     case "sftp":
     case "sftp_sensor":
+    case "file_import":
     case "external_task_sensor":
     case "trigger_task":
     case "send_email":
@@ -130,6 +132,8 @@ export function operatorFields(
       return <WaitFields config={config} patch={patch} />;
     case "sql_export":
       return <ExportFields config={config} patch={patch} connections={connections} />;
+    case "file_import":
+      return <FileImportFields config={config} patch={patch} connections={connections} />;
     case "http":
       return <HttpFields config={config} patch={patch} connections={connections} />;
     case "http_sensor":

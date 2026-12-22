@@ -365,6 +365,52 @@ def _open_oracle(
     return oracledb.connect(**kwargs)
 
 
+def sql_dialect(connection: object) -> str:
+    """Canonical driver name for a live DB-API connection.
+
+    DB-API connections do not expose a portable dialect attribute, so the
+    driver package is read from the connection class. A test double may carry
+    a canonical ``dialect`` or ``driver`` attribute instead.
+    """
+    module = type(connection).__module__
+    if module.startswith("pymysql"):
+        return "mysql"
+    if module.startswith("psycopg"):
+        return "postgresql"
+    if module.startswith("oracledb"):
+        return "oracle"
+    for attribute in ("dialect", "driver"):
+        value = getattr(connection, attribute, None)
+        if isinstance(value, str):
+            normalized = normalize_driver_name(value)
+            if normalized in _LABELS:
+                return normalized
+    # Unknown test doubles use the common PostgreSQL quoting/placeholder form.
+    return "postgresql"
+
+
+def quote_sql_identifier(
+    connection: object, identifier: str, *, qualified: bool = False
+) -> str:
+    """Quote one validated identifier, or a validated ``schema.table`` name.
+
+    Callers validate identifiers before calling this helper. Escaping the
+    quote character here is still deliberate defense in depth for reuse.
+    """
+    quote = "`" if sql_dialect(connection) == "mysql" else '"'
+    parts = identifier.split(".") if qualified else [identifier]
+    return ".".join(f"{quote}{part.replace(quote, quote * 2)}{quote}" for part in parts)
+
+
+def insert_placeholders(connection: object, count: int) -> str:
+    """Parameter placeholders for one INSERT row on the connection dialect."""
+    if count < 1:
+        raise ValueError("at least one column is required")
+    if sql_dialect(connection) == "oracle":
+        return ", ".join(f":{index}" for index in range(1, count + 1))
+    return ", ".join(["%s"] * count)
+
+
 def apply_statement_timeout(
     connection: object, cursor: object, timeout_seconds: float | None
 ) -> bool:

@@ -7,7 +7,7 @@ import { TRIGGER_RULES, triggerRuleDescription, type TriggerRule } from "@/lib/t
 /**
  * Single source of truth for the in-app operator guide.
  *
- * Every built-in operator (21 operators plus `start`) must have an entry in
+ * Every built-in operator (22 operators plus `start`) must have an entry in
  * `OPERATOR_GUIDE`. The Record<NodeOperator, ...> type makes a missing entry
  * a compile-time error when a built-in operator is added.
  *
@@ -47,7 +47,7 @@ export const GUIDE_CATEGORIES: readonly GuideCategory[] = [
   {
     id: "sql",
     label: "SQL",
-    description: "Execute, check, branch, export, and poll a SQL data source.",
+    description: "Execute, check, branch, export, import, and poll a SQL data source.",
   },
   {
     id: "network",
@@ -237,7 +237,7 @@ export const ADVANCED_SETTINGS_GUIDE: AdvanceGuideSection = {
         "Without keep_working_directory, the node runs in a temporary folder under OPERATOR_WORKDIR_ROOT (named to-work-<attempt_id>-*) that is deleted when the attempt ends, whether it succeeds or fails.",
         "With keep_working_directory on, Bash, Python, Python Branch, and Python Sensor use the persistent folder {OPERATOR_WORKDIR_ROOT}/{task_id}/{node_id}. It survives retries and later runs and is not deleted automatically, so clean it yourself when done.",
         "Each node has its own kept folder; keep_working_directory does not point two different nodes at the same directory.",
-        "Cross-node file hand-off uses the run's shared file folder {OPERATOR_WORKDIR_ROOT}/files/{task_id}/{run_id}. SQL Export and HTTP write files there; SFTP local_path, HTTP Body file (body_file), and Send Email attachments read from there. Relative paths must stay inside that folder (no absolute paths, '..', or backslashes).",
+        "Cross-node file hand-off uses the run's shared file folder {OPERATOR_WORKDIR_ROOT}/files/{task_id}/{run_id}. SQL Export and HTTP write files there; SFTP local_path, HTTP Body file (body_file), Send Email attachments, and File Import source_path read from there. Relative paths must stay inside that folder (no absolute paths, '..', or backslashes). File Import also accepts an absolute Run Input file path rendered by {{ input.<field> }} inside the run's pinned input folder.",
         "Bash, Python, Python Branch, Python Sensor, and plugins receive TASKOPS_RUN_DIR pointing at this run's shared file folder. Write files there to make them available as run artifacts; taskops.get_context() also exposes run_dir.",
         "Run artifacts stay on disk while the run and its logs are kept. Open the run page's Artifacts tab at /runs/:id to view each file's path, size, and modified time and download it. RUN_HISTORY_RETENTION_DAYS removes the folder when the finished run is purged (pruning old debug attempts removes theirs too).",
         "Turn on Share output (XCom) on the producer so its output_path can be read with {{ xcom.<node_id>.output_path }} by downstream nodes.",
@@ -261,7 +261,7 @@ export const ADVANCED_SETTINGS_GUIDE: AdvanceGuideSection = {
         "A direct downstream node reads one key with {{ xcom.<node_id>.<key> }} in a templated field. The upstream must be a direct parent (an edge from that node); otherwise the attempt fails with xcom upstream is not a direct parent.",
         "Template substitution uses the string form of the value. The Branch operator reads the original JSON type (bool, number, string), so JSON true is not the string \"true\".",
         "Python, Python Branch, Python Sensor, and plugins also receive direct-parent values in TASKOPS_XCOM_JSON; taskops.push_xcom(...) / ctx.push_xcom(...) writes the same XCOM protocol.",
-        "Built-in XCom keys: SQL Execute fetch_mode scalar → scalar; first_row → first_row (JSON text). SQL Check → passed, check_mode, first_row. SQL Export → row_count, format, output_path, byte_size, and sheets (XLSX). HTTP → output_path, status_code, headers. SFTP → local_path, remote_path, byte_size, direction. SFTP Sensor → matched_path (JSON array text), host. SQL Sensor → first_row, success_condition. Python Sensor → ready, result_type, result (scalar only). External Task Sensor → external_run_id, external_status, external_node_id. Trigger Task → child_run_id, target_dag_id, child_status. Wait, Branch, SQL Branch, Empty, Start, and Send Email publish no XCom keys.",
+        "Built-in XCom keys: SQL Execute fetch_mode scalar → scalar; first_row → first_row (JSON text). SQL Check → passed, check_mode, first_row. SQL Export → row_count, format, output_path, byte_size, and sheets (XLSX). File Import → rows_imported, target_table, source_path. HTTP → output_path, status_code, headers. SFTP → local_path, remote_path, byte_size, direction. SFTP Sensor → matched_path (JSON array text), host. SQL Sensor → first_row, success_condition. Python Sensor → ready, result_type, result (scalar only). External Task Sensor → external_run_id, external_status, external_node_id. Trigger Task → child_run_id, target_dag_id, child_status. Wait, Branch, SQL Branch, Empty, Start, and Send Email publish no XCom keys.",
         "Clear keeps stored XCom values of upstream nodes it does not re-run; a re-run node replaces its published keys.",
       ],
       example: {
@@ -395,6 +395,10 @@ export const PLACEHOLDERS_GUIDE: PlaceholderGuideSection = {
     {
       scope: "SQL Export",
       fields: "sql, filename_prefix, sheets[].name, sheets[].sql",
+    },
+    {
+      scope: "File Import",
+      fields: "source_path",
     },
     {
       scope: "HTTP",
@@ -1513,6 +1517,147 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       supported: true,
       note: "Publishes the output file metadata when at least one row is exported; zero rows publishes row_count 0 and no output_path.",
       keys: ["row_count", "format", "output_path", "byte_size", "sheets (XLSX, JSON text)"],
+    },
+  },
+
+  file_import: {
+    id: "file_import",
+    label: operatorLabel("file_import"),
+    category: "sql",
+    builtin: true,
+    kind: "standard",
+    summary:
+      "Import a CSV or XLSX file from the run file folder, or a pinned Run Input file, into an existing database table with parameterized batch inserts in one transaction.",
+    params: [
+      {
+        name: "data_source",
+        label: "Data source",
+        type: "connection",
+        required: true,
+        summary: "Saved Data Source connection for the target database (PostgreSQL, MySQL, or Oracle).",
+        details: ["Inherits Team Scope, credential encryption, connection seat limits, and the delete 409 guard."],
+      },
+      {
+        name: "source_path",
+        label: "Source path",
+        type: "string",
+        required: true,
+        summary: "Relative path inside the run's shared file folder, such as orders.csv.",
+        details: [
+          "Supports templates such as {{ xcom.export.output_path }} and {{ input.<file_field> }}. Run Input file paths resolve inside this run's pinned input folder.",
+          "Absolute paths outside the run folder or this run's pinned input folder, backslashes, drive paths, '..', and symlink escapes are rejected.",
+        ],
+      },
+      {
+        name: "file_format",
+        label: "File format",
+        type: "select",
+        summary: "auto (default, inferred from .csv or .xlsx), csv, or xlsx.",
+      },
+      {
+        name: "sheet_name",
+        label: "Sheet name",
+        type: "string",
+        summary: "XLSX only: worksheet name to read. Blank uses the first sheet; an unknown sheet fails without writing.",
+      },
+      {
+        name: "delimiter",
+        label: "Delimiter",
+        type: "string",
+        summary: "CSV only: one-character field separator; default comma.",
+        details: ["A literal tab is accepted. Empty, multi-character, CR, LF, and NUL delimiters are refused."],
+      },
+      {
+        name: "encoding",
+        label: "Encoding",
+        type: "string",
+        summary: "CSV text encoding; default utf-8. A UTF-8 BOM from SQL Export is accepted automatically.",
+      },
+      {
+        name: "target_table",
+        label: "Target table",
+        type: "string",
+        required: true,
+        summary: "Existing target table as table or schema.table; must match ^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)?$.",
+        details: ["Never templated. SQL injection attempts in the table name are refused before connecting; CREATE TABLE and UPSERT/MERGE are out of scope."],
+      },
+      {
+        name: "write_mode",
+        label: "Write mode",
+        type: "select",
+        summary: "append (default) or truncate_insert.",
+        details: ["truncate_insert clears the target and inserts in the same transaction; any error rolls the clear and all earlier batches back."],
+      },
+      {
+        name: "column_mapping",
+        label: "Column mapping",
+        type: "object | string",
+        summary: 'Optional JSON object mapping file headers to database columns, for example {"Order ID": "order_id"}.',
+        details: [
+          "When omitted or empty, the header row is used directly and every header must be a valid SQL column identifier (letters, digits, underscore).",
+          "When present, only mapped headers are imported in mapping order; every mapped header must exist, mapped columns must be valid identifiers, and duplicate targets are refused.",
+        ],
+      },
+      {
+        name: "batch_size",
+        label: "Batch size",
+        type: "number",
+        summary: "Rows per parameterized batch INSERT; default 1000, clamped to 1..10000.",
+      },
+      {
+        name: "max_rows",
+        label: "Max rows",
+        type: "number",
+        summary: "Safety ceiling for data rows; default 100000. Exceeding it fails the attempt and rolls the whole load back.",
+      },
+    ],
+    templateFields: ["source_path"],
+    examples: [
+      {
+        title: "Round-trip SQL Export CSV into an existing table",
+        description:
+          "Connect SQL Export → File Import and enable Share output (XCom) on the export. Auto detects .csv from the rendered output_path.",
+        language: "json",
+        code: '{\n  "data_source": "warehouse",\n  "source_path": "{{ xcom.export.output_path }}",\n  "target_table": "public.orders_import",\n  "write_mode": "append",\n  "batch_size": 1000\n}',
+      },
+      {
+        title: "Import an uploaded XLSX sheet with column mapping",
+        description:
+          "Define a file input named feed on Start, choose the Orders worksheet, and map its formatted headers to database column names.",
+        language: "json",
+        code: '{\n  "data_source": "warehouse",\n  "source_path": "{{ input.feed }}",\n  "sheet_name": "Orders",\n  "target_table": "public.orders",\n  "write_mode": "truncate_insert",\n  "column_mapping": "{\\"Order ID\\": \\"order_id\\", \\"Customer\\": \\"customer_name\\"}"\n}',
+      },
+    ],
+    rules: [
+      {
+        title: "Single-transaction parameterized load",
+        body:
+          "Every data row is inserted through DB-API parameter placeholders (executemany) in one transaction. Cell values are never interpolated into SQL, so quotes, semicolons, and SQL injection payloads are stored as data or rejected by the database. Any mid-batch database error rolls back every earlier batch and the truncate_insert clear, leaving zero partial rows. The target table must already exist; CREATE TABLE and UPSERT/MERGE conflict clauses are out of scope.",
+        bullets: [
+          "truncate_insert uses a transactional DELETE FROM before inserting so rollback works on PostgreSQL, MySQL, and Oracle alike.",
+          "Headers must be non-empty and unique (case-insensitively); without column_mapping every header must be a valid SQL column identifier. Invalid target_table, mapped columns, headers, or SQL injection attempts are refused before any clear or insert executes.",
+          "The file must be a regular file no larger than 64 MiB, and at most max_rows data rows are accepted. CSV rows must match the header column count; XLSX trailing empty cells are padded. Empty CSV cells import as NULL.",
+        ],
+      },
+      {
+        title: "Run-folder paths and pinned Run Input files",
+        body:
+          "Relative source_path resolves inside {OPERATOR_WORKDIR_ROOT}/files/{task_id}/{run_id}, matching SFTP and HTTP run-file rules; a missing file or a symlink pointing outside is refused. After template rendering, an absolute path is accepted only when it resolves inside this run's shared folder or this run's pinned to-input-<run_id>-<token> folder created for {{ input.<file_field> }}. Any other absolute path, '..', backslash, drive prefix, or pinned-folder symlink is rejected. Dry-run validates a static path and file existence, identifiers, mapping, and data source resolution/credentials, but never opens the database or writes rows; a dynamic path is checked at run time.",
+        bullets: [
+          "CSV supports delimiter (one character, default comma) and encoding (default utf-8); SQL Export's UTF-8 BOM round-trips cleanly. XLSX reads the first worksheet or the named sheet, handles shared and inline strings, numbers, booleans, and sparse cells.",
+          "Uploaded Run Input files are temporary for the node attempt and removed when the attempt ends; the XCom source_path records the rendered path.",
+        ],
+      },
+    ],
+    advancedNotes: [
+      "timeout_seconds and max_retries apply. Debug and dry-run previews validate only; cancel, timeout, file/identifier validation errors, sheet errors, and max_rows overflow are deterministic and not retried; transient database errors may be retried.",
+      "Share output (XCom): supported. On success auto-publishes rows_imported, target_table, and source_path when Share output is on.",
+      "No Environment block: File Import reads only the run file folder or pinned Run Input files and uses the saved Data Source Team Scope and delete 409 guard.",
+    ],
+    xcom: {
+      supported: true,
+      note: "On success publishes rows_imported (integer), target_table, and source_path when Share output is on.",
+      keys: ["rows_imported", "target_table", "source_path"],
     },
   },
 
@@ -2675,6 +2820,12 @@ export function xcomUsageHint(operator: string): OperatorXComHint | null {
         lines: [
           "When rows are exported, auto-publishes row_count, format, output_path, byte_size, and sheets (XLSX).",
           "Zero rows publishes row_count 0 and format without output_path.",
+        ],
+      };
+    case "file_import":
+      return {
+        lines: [
+          "On success auto-publishes rows_imported, target_table, and source_path.",
         ],
       };
     case "http":

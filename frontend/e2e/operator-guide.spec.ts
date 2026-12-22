@@ -304,6 +304,18 @@ test("operator guide page supports search, category navigation, deep links, copy
   await expect(httpSensorDetail).toContainText("json_path_equals");
   await page.goto("/operator-guide");
 
+  await search.fill("file_import");
+  await expect(page.getByTestId("guide-search-operator-file_import")).toBeVisible();
+  await page.getByTestId("guide-search-operator-file_import").click();
+  await expect(page).toHaveURL(/\/operator-guide\?operator=file_import$/);
+  const fileImportDetail = page.getByTestId("guide-operator-detail");
+  await expect(
+    fileImportDetail.getByRole("heading", { name: "File Import", level: 2 }),
+  ).toBeVisible();
+  await expect(fileImportDetail).toContainText("rows_imported");
+  await expect(fileImportDetail).toContainText("max_rows");
+  await page.goto("/operator-guide");
+
   await search.fill("autocommit");
   await expect(page.getByTestId("guide-search-operator-sql_execute")).toBeVisible();
   await page.getByTestId("guide-search-operator-sql_execute").click();

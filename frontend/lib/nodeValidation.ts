@@ -1,4 +1,6 @@
 import {
+  FILE_IMPORT_FORMATS,
+  FILE_IMPORT_WRITE_MODES,
   MAX_HTTP_SENSOR_PATTERN_LENGTH,
   MAX_HTTP_SENSOR_POKE_SECONDS,
   MAX_HTTP_SENSOR_REQUEST_TIMEOUT_SECONDS,
@@ -23,6 +25,42 @@ import {
   type DagNode,
   type OperatorConfig,
 } from "@/lib/dagDefinition";
+
+const FILE_IMPORT_TABLE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/;
+const FILE_IMPORT_COLUMN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function fileImportMappingProblem(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return null;
+  let parsed: unknown = raw;
+  if (typeof raw === "string") {
+    if (raw.trim() === "") return null;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return "Column mapping must be a JSON object.";
+    }
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return "Column mapping must be a JSON object.";
+  }
+  const entries = Object.entries(parsed as Record<string, unknown>);
+  if (entries.length === 0) return null;
+  const targets = new Set<string>();
+  for (const [header, column] of entries) {
+    if (header.trim() === "" || typeof column !== "string") {
+      return "Column mapping must map headers to valid SQL column names.";
+    }
+    if (!FILE_IMPORT_COLUMN.test(column)) {
+      return "Column mapping must map headers to valid SQL column names.";
+    }
+    const folded = column.toLowerCase();
+    if (targets.has(folded)) {
+      return "Column mapping has duplicate columns.";
+    }
+    targets.add(folded);
+  }
+  return null;
+}
 
 export type NodeValidationIssue = {
   nodeId: string;
@@ -466,6 +504,114 @@ function configRules(node: DagNode): ValidationRule[] {
     if (config.soft_fail !== undefined && typeof config.soft_fail !== "boolean") {
       rules.push(
         rule(node, "soft_fail", "Soft fail must be true or false.", "timedelta soft_fail must be true or false"),
+      );
+    }
+  }
+  if (node.operator === "file_import") {
+    if (!config.data_source?.trim()) {
+      rules.push(
+        rule(node, "data_source", "Data source is required.", "file_import requires data_source"),
+      );
+    }
+    if (!config.source_path?.trim()) {
+      rules.push(
+        rule(node, "source_path", "Source path is required.", "file_import requires source_path"),
+      );
+    }
+    if (
+      config.file_format !== undefined &&
+      !(FILE_IMPORT_FORMATS as readonly string[]).includes(String(config.file_format))
+    ) {
+      rules.push(
+        rule(
+          node,
+          "file_format",
+          "File format must be auto, csv, or xlsx.",
+          "file_import file_format must be auto, csv, or xlsx",
+        ),
+      );
+    }
+    if (
+      config.write_mode !== undefined &&
+      !(FILE_IMPORT_WRITE_MODES as readonly string[]).includes(String(config.write_mode))
+    ) {
+      rules.push(
+        rule(
+          node,
+          "write_mode",
+          "Write mode must be append or truncate_insert.",
+          "file_import write_mode must be append or truncate_insert",
+        ),
+      );
+    }
+    if (config.delimiter !== undefined) {
+      if (
+        typeof config.delimiter !== "string" ||
+        [...config.delimiter].length !== 1 ||
+        /[\r\n\0]/.test(config.delimiter)
+      ) {
+        rules.push(
+          rule(
+            node,
+            "delimiter",
+            "Delimiter must be one character.",
+            "file_import delimiter must be one character",
+          ),
+        );
+      }
+    }
+    if (
+      config.encoding !== undefined &&
+      (typeof config.encoding !== "string" || config.encoding.trim() === "")
+    ) {
+      rules.push(
+        rule(node, "encoding", "Encoding is invalid.", "file_import encoding is invalid"),
+      );
+    }
+    if (!config.target_table?.trim()) {
+      rules.push(
+        rule(node, "target_table", "Target table is required.", "file_import requires target_table"),
+      );
+    } else if (!FILE_IMPORT_TABLE.test(config.target_table)) {
+      rules.push(
+        rule(
+          node,
+          "target_table",
+          "Target table must be a valid SQL identifier (optional schema.table).",
+          "file_import target_table is invalid",
+        ),
+      );
+    }
+    const mappingProblem = fileImportMappingProblem(config.column_mapping);
+    if (mappingProblem) {
+      rules.push(rule(node, "column_mapping", mappingProblem, "file_import column_mapping is invalid"));
+    }
+    if (
+      config.batch_size !== undefined &&
+      (typeof config.batch_size !== "number" || !Number.isInteger(config.batch_size))
+    ) {
+      rules.push(
+        rule(
+          node,
+          "batch_size",
+          "Batch size must be a whole number.",
+          "file_import batch_size must be an integer",
+        ),
+      );
+    }
+    if (
+      config.max_rows !== undefined &&
+      (typeof config.max_rows !== "number" ||
+        !Number.isInteger(config.max_rows) ||
+        config.max_rows < 0)
+    ) {
+      rules.push(
+        rule(
+          node,
+          "max_rows",
+          "Max rows must be a whole number of 0 or more.",
+          "file_import max_rows must be an integer >= 0",
+        ),
       );
     }
   }

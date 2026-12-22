@@ -15,6 +15,7 @@ const OPERATOR_ACCENTS: Record<NodeOperator, string> = {
   sql_check: "#2563eb",
   sql_branch: "#c2410c",
   sql_export: "#0ea5e9",
+  file_import: "#0e7490",
   timedelta: "#64748b",
   branch: "#f97316",
   short_circuit: "#65a30d",

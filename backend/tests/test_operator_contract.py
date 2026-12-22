@@ -15,6 +15,7 @@ from pathlib import Path
 from app.models.dag_version import OPERATORS
 from app.services.operators import branch as branch_module
 from app.services.operators import external_task_sensor as external_module
+from app.services.operators import file_import as file_import_module
 from app.services.operators import http_sensor as http_sensor_module
 from app.services.operators import sql_branch as sql_branch_module
 from app.services.operators import short_circuit as short_circuit_module
@@ -124,6 +125,8 @@ def test_contract_enums_match_the_operator_check_functions():
     assert set(CONTRACT_ENUMS["trigger_on_conflicts"]) == set(
         trigger_task_module.ON_CONFLICT_VALUES
     )
+    assert CONTRACT_ENUMS["file_import_formats"] == file_import_module._FILE_FORMATS
+    assert CONTRACT_ENUMS["file_import_write_modes"] == file_import_module._WRITE_MODES
 
 
 def test_catalog_endpoint_serves_the_contract(client):

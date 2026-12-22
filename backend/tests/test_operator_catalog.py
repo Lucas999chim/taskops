@@ -56,6 +56,7 @@ _EXPAND = {
         (("sheets", "*", "sql"), "sql"),
         (("sheets", "*", "name"), "plain"),
     ),
+    "file_import": ((("source_path",), "plain"),),
     "http": (
         (("path",), "plain"),
         (("headers", "*", "name"), "plain"),

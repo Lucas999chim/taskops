@@ -28,6 +28,8 @@ from app.services.operators.external_task_sensor import (
 from app.services.operators.external_task_sensor import (
     execute as execute_external_task_sensor,
 )
+from app.services.operators.file_import import check as check_file_import
+from app.services.operators.file_import import execute as execute_file_import
 from app.services.operators.http_request import check as check_http
 from app.services.operators.http_request import execute as execute_http
 from app.services.operators.http_sensor import check as check_http_sensor
@@ -85,6 +87,7 @@ _EXPORT = (
     ExpandSite(("sheets", "*", "sql"), "sql"),
     ExpandSite(("sheets", "*", "name"), "plain"),
 )
+_FILE_IMPORT = (ExpandSite(("source_path",), "plain"),)
 _HTTP = (
     ExpandSite(("path",), "plain"),
     ExpandSite(("headers", "*", "name"), "plain"),
@@ -190,6 +193,13 @@ BINDINGS: dict[str, Operator] = {
         seat=DataSourceSeat(),
         check=check_sql_export,
         run=execute_sql_export,
+    ),
+    "file_import": Operator(
+        id="file_import",
+        expand=_FILE_IMPORT,
+        seat=DataSourceSeat(),
+        check=check_file_import,
+        run=execute_file_import,
     ),
     "http": Operator(
         id="http",

@@ -22,6 +22,15 @@ describe("nodeSummary", () => {
         "Warehouse",
       );
     }
+    expect(
+      nodeSummary(
+        node("file_import", { data_source: "1", target_table: "public.orders" }),
+        connections,
+      ),
+    ).toBe("public.orders");
+    expect(
+      nodeSummary(node("file_import", { data_source: "1", target_table: "" }), connections),
+    ).toBe("Warehouse");
     expect(nodeSummary(node("sql_execute", { data_source: "42" }), connections)).toBe("42");
     expect(nodeSummary(node("sql_execute", { data_source: "42" }))).toBe("42");
     expect(nodeSummary(node("sql_execute", { data_source: "" }), connections)).toBe("");
