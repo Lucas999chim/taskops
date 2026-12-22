@@ -1,14 +1,24 @@
 "use client";
 
-import { Button, Input, Select } from "@/components/ui/kit";
+import { Button, Input, InputNumber, Select } from "@/components/ui/kit";
 import { HtmlMessageEditor } from "@/components/HtmlMessageEditor";
 import type { ConnectionLists } from "@/lib/connectionCatalog";
-import type {
-  BodySource,
-  HeaderPair,
-  HttpMethod,
-  OperatorConfig,
-  SftpDirection,
+import {
+  DEFAULT_HTTP_SENSOR_POKE_SECONDS,
+  DEFAULT_HTTP_SENSOR_REQUEST_TIMEOUT_SECONDS,
+  HTTP_SENSOR_CHECK_MODES,
+  HTTP_SENSOR_METHODS,
+  MAX_HTTP_SENSOR_PATTERN_LENGTH,
+  MAX_HTTP_SENSOR_POKE_SECONDS,
+  MAX_HTTP_SENSOR_REQUEST_TIMEOUT_SECONDS,
+  MIN_HTTP_SENSOR_POKE_SECONDS,
+  type BodySource,
+  type HeaderPair,
+  type HttpMethod,
+  type HttpSensorCheckMode,
+  type HttpSensorMethod,
+  type OperatorConfig,
+  type SftpDirection,
 } from "@/lib/dagDefinition";
 import {
   Field,
@@ -24,8 +34,9 @@ export function HttpFields({
   patch: (partial: OperatorConfig) => void;
   connections: ConnectionLists;
 }) {
-  const headers = config.headers ?? [];
+  const headers = Array.isArray(config.headers) ? config.headers : [];
   const source: BodySource = config.body_source === "file" ? "file" : "text";
+  const method: HttpMethod = config.method === "HEAD" ? "GET" : (config.method ?? "GET");
   return (
     <>
       <ResourceSelect
@@ -46,7 +57,7 @@ export function HttpFields({
       >
         <Select<HttpMethod>
           style={{ width: "100%" }}
-          value={config.method ?? "GET"}
+          value={method}
           options={["GET", "POST", "PUT", "PATCH", "DELETE"].map((method) => ({
             value: method as HttpMethod,
             label: method,
@@ -126,6 +137,215 @@ export function HttpFields({
           value={config.expected_status ?? "2xx"}
           placeholder="2xx"
           onChange={(event) => patch({ expected_status: event.target.value })}
+        />
+      </Field>
+    </>
+  );
+}
+
+const HTTP_SENSOR_MODE_LABELS: Record<HttpSensorCheckMode, string> = {
+  status_only: "Status code only",
+  json_path_equals: "JSON path equals",
+  regex: "Regex on body",
+};
+
+export function HttpSensorFields({
+  config,
+  patch,
+  connections,
+}: {
+  config: OperatorConfig;
+  patch: (partial: OperatorConfig) => void;
+  connections: ConnectionLists;
+}) {
+  const method: HttpSensorMethod =
+    config.method === "HEAD" || config.method === "POST" ? config.method : "GET";
+  const mode: HttpSensorCheckMode =
+    config.response_check_mode === "json_path_equals" ||
+    config.response_check_mode === "regex"
+      ? config.response_check_mode
+      : "status_only";
+  const headersText =
+    typeof config.headers === "string"
+      ? config.headers
+      : config.headers && !Array.isArray(config.headers)
+        ? Object.keys(config.headers).length === 0
+          ? ""
+          : JSON.stringify(config.headers, null, 2)
+        : config.headers
+          ? JSON.stringify(config.headers, null, 2)
+          : "";
+  const expectedValueText =
+    typeof config.expected_value === "string"
+      ? config.expected_value
+      : config.expected_value === undefined
+        ? ""
+        : JSON.stringify(config.expected_value);
+  return (
+    <>
+      <ResourceSelect
+        label="HTTP connection"
+        saved={config.http_connection ?? ""}
+        rows={connections.http}
+        failed={connections.httpFailed}
+        loading={connections.httpLoading}
+        canManageConnections={connections.canManageConnections}
+        onPick={(id) => patch({ http_connection: id })}
+        required
+        fieldName="http_connection"
+      />
+      <Field
+        label="Method"
+        fieldName="method"
+        hint="HTTP verb sent to the connection's Base URL plus Path."
+      >
+        <Select<HttpSensorMethod>
+          style={{ width: "100%" }}
+          value={method}
+          options={HTTP_SENSOR_METHODS.map((item) => ({ value: item, label: item }))}
+          onChange={(value) => patch({ method: value })}
+        />
+      </Field>
+      <Field
+        label="Path"
+        fieldName="path"
+        required
+        hint="Appended to the connection's Base URL, for example /jobs/42. Supports {{...}} templates."
+      >
+        <Input value={config.path ?? ""} onChange={(event) => patch({ path: event.target.value })} />
+      </Field>
+      <Field
+        label="Headers (JSON)"
+        fieldName="headers"
+        hint='Optional JSON object, for example {"Accept": "application/json"}. Values support {{...}} templates.'
+      >
+        <Input.TextArea
+          rows={3}
+          spellCheck={false}
+          value={headersText}
+          placeholder={'{"Authorization": "Bearer {{ var.api_token }}"}'}
+          onChange={(event) => patch({ headers: event.target.value })}
+        />
+      </Field>
+      <Field
+        label="Body"
+        fieldName="body"
+        hint="Optional request body for POST. Text or JSON; supports {{...}} templates."
+      >
+        <Input.TextArea
+          value={config.body ?? ""}
+          autoSize={{ minRows: 2, maxRows: 8 }}
+          onChange={(event) => patch({ body: event.target.value })}
+        />
+      </Field>
+      <Field
+        label="Expected status codes"
+        fieldName="expected_status"
+        hint="Default 200. Supports a single code or a comma-separated list such as 200,202."
+      >
+        <Input
+          value={config.expected_status ?? "200"}
+          placeholder="200"
+          onChange={(event) => patch({ expected_status: event.target.value })}
+        />
+      </Field>
+      <Field
+        label="Response check"
+        fieldName="response_check_mode"
+        hint="Status code only succeeds on expected_status. The other modes also require a JSON field match or regex match in the body."
+      >
+        <Select<HttpSensorCheckMode>
+          style={{ width: "100%" }}
+          value={mode}
+          options={HTTP_SENSOR_CHECK_MODES.map((item) => ({
+            value: item,
+            label: HTTP_SENSOR_MODE_LABELS[item],
+          }))}
+          onChange={(value) => patch({ response_check_mode: value })}
+        />
+      </Field>
+      {mode === "json_path_equals" ? (
+        <>
+          <Field
+            label="JSON path"
+            fieldName="json_path"
+            required
+            hint="Dotted path to the field, for example data.status."
+          >
+            <Input
+              value={config.json_path ?? ""}
+              placeholder="data.status"
+              onChange={(event) => patch({ json_path: event.target.value })}
+            />
+          </Field>
+          <Field
+            label="Expected value"
+            fieldName="expected_value"
+            required
+            hint='Value to compare. Use JSON syntax for numbers, booleans, or objects; plain text matches a string. Supports {{...}} templates.'
+          >
+            <Input.TextArea
+              rows={2}
+              spellCheck={false}
+              value={expectedValueText}
+              placeholder="completed"
+              onChange={(event) => patch({ expected_value: event.target.value })}
+            />
+          </Field>
+        </>
+      ) : null}
+      {mode === "regex" ? (
+        <Field
+          label="Pattern"
+          fieldName="pattern"
+          required
+          hint={`Python regular expression searched in the first 64 KiB of the body. Up to ${MAX_HTTP_SENSOR_PATTERN_LENGTH} characters; a slow match is stopped.`}
+        >
+          <Input
+            value={config.pattern ?? ""}
+            placeholder="READY-\\d+"
+            onChange={(event) => patch({ pattern: event.target.value })}
+          />
+        </Field>
+      ) : null}
+      <Field
+        label="Check every (seconds)"
+        fieldName="poke_interval_seconds"
+        hint={`Each wake sends one HTTP request, then releases the worker slot. ${MIN_HTTP_SENSOR_POKE_SECONDS} to ${MAX_HTTP_SENSOR_POKE_SECONDS}; default ${DEFAULT_HTTP_SENSOR_POKE_SECONDS}.`}
+      >
+        <InputNumber
+          min={MIN_HTTP_SENSOR_POKE_SECONDS}
+          max={MAX_HTTP_SENSOR_POKE_SECONDS}
+          precision={0}
+          style={{ width: "100%" }}
+          value={config.poke_interval_seconds ?? DEFAULT_HTTP_SENSOR_POKE_SECONDS}
+          onChange={(value) =>
+            patch({
+              poke_interval_seconds:
+                typeof value === "number" ? value : undefined,
+            })
+          }
+        />
+      </Field>
+      <Field
+        label="Request timeout (seconds)"
+        fieldName="request_timeout_seconds"
+        hint={`Per-poke HTTP request timeout, up to ${MAX_HTTP_SENSOR_REQUEST_TIMEOUT_SECONDS}; default ${DEFAULT_HTTP_SENSOR_REQUEST_TIMEOUT_SECONDS}. A slow request counts as not matched yet.`}
+      >
+        <InputNumber
+          min={1}
+          max={MAX_HTTP_SENSOR_REQUEST_TIMEOUT_SECONDS}
+          style={{ width: "100%" }}
+          value={
+            config.request_timeout_seconds ??
+            DEFAULT_HTTP_SENSOR_REQUEST_TIMEOUT_SECONDS
+          }
+          onChange={(value) =>
+            patch({
+              request_timeout_seconds:
+                typeof value === "number" ? value : undefined,
+            })
+          }
         />
       </Field>
     </>

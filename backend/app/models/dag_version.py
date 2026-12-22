@@ -5,10 +5,10 @@ Clear does not execute operators and does not read pass_output_to_downstream.
 
 Locked constraints:
 - A node operator can only be sql_execute, sql_check, sql_branch, ssh, bash,
-  timedelta, python, python_branch, branch, empty, sql_export, http, sftp,
-  sftp_sensor, sql_sensor, external_task_sensor, send_email, or trigger_task.
-  The worker executes the executable ids and evaluates start, branch, empty,
-  Wait, the external task sensor, and trigger_task inline.
+  timedelta, python, python_branch, branch, empty, sql_export, http, http_sensor,
+  sftp, sftp_sensor, sql_sensor, external_task_sensor, send_email, or
+  trigger_task. The worker executes the executable ids and evaluates start,
+  branch, empty, Wait, the external task sensor, and trigger_task inline.
 - pass_output_to_downstream on a node defaults to false.
   When the DAG-level or node-level switch is true and the node succeeds, JSON objects
   in the log that start with XCOM become key/value pairs for this run. Direct downstream
@@ -43,6 +43,7 @@ OPERATORS = (
     "empty",
     "sql_export",
     "http",
+    "http_sensor",
     "sftp",
     "sftp_sensor",
     "sql_sensor",

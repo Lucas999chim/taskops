@@ -54,6 +54,9 @@ class HttpExchange:
     status_code: int
     headers: tuple[tuple[str, str], ...]
     byte_size: int
+    # True when the caller capped the response with ``max_bytes`` and at least
+    # one more byte was available but intentionally left unread.
+    truncated: bool = False
 
 
 class _BearerAuth(httpx.Auth):
@@ -100,6 +103,7 @@ class HttpCall:
         timeout_seconds: float | None,
         sink: BinaryIO,
         cancel: _Cancel,
+        max_bytes: int | None = None,
     ) -> HttpExchange:
         if self._closed:
             raise HttpCallError("http call is closed")
@@ -142,15 +146,24 @@ class HttpCall:
                 extensions=extensions,
             ) as response:
                 size = 0
+                truncated = False
                 for chunk in response.iter_bytes(chunk_size=_CHUNK):
                     if cancel.cancelled:
                         raise HttpCallError("cancelled")
+                    if max_bytes is not None and size + len(chunk) > max_bytes:
+                        allowed = max(0, max_bytes - size)
+                        if allowed:
+                            sink.write(chunk[:allowed])
+                            size += allowed
+                        truncated = True
+                        break
                     sink.write(chunk)
                     size += len(chunk)
                 return HttpExchange(
                     status_code=response.status_code,
                     headers=_published(response.headers),
                     byte_size=size,
+                    truncated=truncated,
                 )
         except HttpCallError:
             raise

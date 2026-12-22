@@ -32,6 +32,7 @@ export const OPERATORS = [
   "empty",
   "sql_export",
   "http",
+  "http_sensor",
   "sftp",
   "sftp_sensor",
   "sql_sensor",
@@ -58,6 +59,16 @@ export type BodySource = (typeof BODY_SOURCES)[number];
 
 export const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
 export type HttpMethod = (typeof HTTP_METHODS)[number];
+
+export const HTTP_SENSOR_METHODS = ["GET", "HEAD", "POST"] as const;
+export type HttpSensorMethod = (typeof HTTP_SENSOR_METHODS)[number];
+
+export const HTTP_SENSOR_CHECK_MODES = [
+  "status_only",
+  "json_path_equals",
+  "regex",
+] as const;
+export type HttpSensorCheckMode = (typeof HTTP_SENSOR_CHECK_MODES)[number];
 
 export const SFTP_DIRECTIONS = ["put", "get"] as const;
 export type SftpDirection = (typeof SFTP_DIRECTIONS)[number];
@@ -105,6 +116,12 @@ export type SheetDraft = { name: string; sql: string };
 export const START_OPERATOR = "start";
 export const MAX_WAIT_SECONDS = 31_536_000;
 export const MAX_SENSOR_POKE_SECONDS = 86_400;
+export const MIN_HTTP_SENSOR_POKE_SECONDS = 5;
+export const MAX_HTTP_SENSOR_POKE_SECONDS = 3_600;
+export const DEFAULT_HTTP_SENSOR_POKE_SECONDS = 30;
+export const DEFAULT_HTTP_SENSOR_REQUEST_TIMEOUT_SECONDS = 15;
+export const MAX_HTTP_SENSOR_REQUEST_TIMEOUT_SECONDS = 60;
+export const MAX_HTTP_SENSOR_PATTERN_LENGTH = 512;
 export const MIN_TRIGGER_POKE_SECONDS = 5;
 export const MAX_TRIGGER_POKE_SECONDS = 3_600;
 export const MAX_TIMEOUT_SECONDS = 86_400;
@@ -179,13 +196,20 @@ export type OperatorConfig = {
   filename_prefix?: string;
   sheets?: SheetDraft[];
   http_connection?: string;
-  method?: HttpMethod;
+  /** HTTP Request verb, or the narrower GET/HEAD/POST set for HTTP Sensor. */
+  method?: HttpMethod | HttpSensorMethod;
   path?: string;
-  headers?: HeaderPair[];
+  headers?: HeaderPair[] | string | Record<string, string>;
   body_source?: BodySource;
   body?: string;
   body_file?: string;
   expected_status?: string;
+  /** HTTP sensor: status code, JSON field equality, or regex on the body. */
+  response_check_mode?: HttpSensorCheckMode;
+  json_path?: string;
+  expected_value?: unknown;
+  pattern?: string;
+  request_timeout_seconds?: number;
   direction?: SftpDirection;
   local_path?: string;
   remote_path?: string;
@@ -281,6 +305,8 @@ export function operatorLabel(operator: string): string {
       return "SQL Export";
     case "http":
       return "HTTP Request";
+    case "http_sensor":
+      return "HTTP Sensor";
     case "sftp":
       return "SFTP Transfer";
     case "sftp_sensor":
@@ -339,6 +365,20 @@ export function defaultConfig(operator: string): OperatorConfig {
         body_source: "text",
         body: "",
         expected_status: "2xx",
+      };
+    case "http_sensor":
+      return {
+        http_connection: "",
+        method: "GET",
+        path: "",
+        body: "",
+        expected_status: "200",
+        response_check_mode: "status_only",
+        json_path: "",
+        expected_value: "",
+        pattern: "",
+        poke_interval_seconds: DEFAULT_HTTP_SENSOR_POKE_SECONDS,
+        request_timeout_seconds: DEFAULT_HTTP_SENSOR_REQUEST_TIMEOUT_SECONDS,
       };
     case "sftp":
       return { host: "", direction: "put", local_path: "", remote_path: "" };
@@ -899,12 +939,49 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
   const method = readMethod(source.method);
   if (method) config.method = method;
   if (typeof source.path === "string") config.path = source.path;
-  const headers = readHeaders(source.headers);
-  if (headers) config.headers = headers;
+  if (operator === "http_sensor" && source.headers !== undefined) {
+    if (typeof source.headers === "string") {
+      config.headers = source.headers;
+    } else if (
+      source.headers &&
+      typeof source.headers === "object" &&
+      !Array.isArray(source.headers)
+    ) {
+      config.headers = { ...(source.headers as Record<string, string>) };
+    } else {
+      // Keep invalid raw values visible so Save draft and Publish refuse them.
+      config.headers = source.headers as OperatorConfig["headers"];
+    }
+  } else {
+    const headers = readHeaders(source.headers);
+    if (headers) config.headers = headers;
+  }
   if (source.body_source === "text" || source.body_source === "file") config.body_source = source.body_source;
   if (typeof source.body === "string") config.body = source.body;
   if (typeof source.body_file === "string") config.body_file = source.body_file;
   if (typeof source.expected_status === "string") config.expected_status = source.expected_status;
+  if (
+    source.response_check_mode === "status_only" ||
+    source.response_check_mode === "json_path_equals" ||
+    source.response_check_mode === "regex"
+  ) {
+    config.response_check_mode = source.response_check_mode;
+  } else if (operator === "http_sensor" && source.response_check_mode !== undefined) {
+    config.response_check_mode = source.response_check_mode as HttpSensorCheckMode;
+  }
+  if (typeof source.json_path === "string") config.json_path = source.json_path;
+  if ("expected_value" in source && source.expected_value !== undefined) {
+    config.expected_value = source.expected_value;
+  }
+  if (typeof source.pattern === "string") config.pattern = source.pattern;
+  if (
+    typeof source.request_timeout_seconds === "number" &&
+    Number.isFinite(source.request_timeout_seconds)
+  ) {
+    config.request_timeout_seconds = source.request_timeout_seconds;
+  } else if (operator === "http_sensor" && source.request_timeout_seconds !== undefined) {
+    config.request_timeout_seconds = source.request_timeout_seconds as number;
+  }
   if (source.direction === "put" || source.direction === "get") config.direction = source.direction;
   if (typeof source.local_path === "string") config.local_path = source.local_path;
   if (typeof source.remote_path === "string") config.remote_path = source.remote_path;
@@ -1034,6 +1111,7 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
     case "empty":
     case "sql_export":
     case "http":
+    case "http_sensor":
     case "sftp":
     case "sftp_sensor":
     case "sql_sensor":
@@ -1119,10 +1197,44 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
     next.path = config.path ?? "";
     next.body_source = config.body_source === "file" ? "file" : "text";
     next.expected_status = config.expected_status?.trim() ? config.expected_status : "2xx";
-    const headers = (config.headers ?? []).filter((header) => header.name !== "" || header.value !== "");
+    const headers = (Array.isArray(config.headers) ? config.headers : []).filter(
+      (header) => header.name !== "" || header.value !== "",
+    );
     if (headers.length > 0) next.headers = headers;
     if (next.body_source === "file") next.body_file = config.body_file ?? "";
     else if (config.body) next.body = config.body;
+  }
+  if (operator === "http_sensor") {
+    next.http_connection = config.http_connection ?? "";
+    next.method =
+      config.method === "HEAD" || config.method === "POST" ? config.method : "GET";
+    next.path = config.path ?? "";
+    const headers = config.headers;
+    if (typeof headers === "string") {
+      if (headers.trim() !== "") next.headers = headers;
+    } else if (headers && typeof headers === "object" && !Array.isArray(headers)) {
+      const entries = Object.entries(headers).filter(([name, value]) => name !== "" || value !== "");
+      if (entries.length > 0) next.headers = Object.fromEntries(entries);
+    } else if (Array.isArray(headers) && headers.length > 0) {
+      next.headers = headers;
+    }
+    if (config.body) next.body = config.body;
+    next.expected_status = config.expected_status?.trim() ? config.expected_status : "200";
+    const mode: HttpSensorCheckMode =
+      config.response_check_mode === "json_path_equals" || config.response_check_mode === "regex"
+        ? config.response_check_mode
+        : "status_only";
+    next.response_check_mode = mode;
+    if (mode === "json_path_equals") {
+      next.json_path = config.json_path ?? "";
+      if (config.expected_value !== undefined) next.expected_value = config.expected_value;
+    } else if (mode === "regex") {
+      next.pattern = config.pattern ?? "";
+    }
+    next.poke_interval_seconds =
+      config.poke_interval_seconds ?? DEFAULT_HTTP_SENSOR_POKE_SECONDS;
+    next.request_timeout_seconds =
+      config.request_timeout_seconds ?? DEFAULT_HTTP_SENSOR_REQUEST_TIMEOUT_SECONDS;
   }
   if (operator === "sftp") {
     next.host = config.host ?? "";

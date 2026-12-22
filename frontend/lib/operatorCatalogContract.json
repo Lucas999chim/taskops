@@ -40,6 +40,16 @@
       "PATCH",
       "DELETE"
     ],
+    "http_sensor_check_modes": [
+      "status_only",
+      "json_path_equals",
+      "regex"
+    ],
+    "http_sensor_methods": [
+      "GET",
+      "HEAD",
+      "POST"
+    ],
     "python_modes": [
       "inline",
       "file"
@@ -757,6 +767,144 @@
           "required": false,
           "templateable": true,
           "type": "string"
+        }
+      ]
+    },
+    {
+      "category": "Sensor",
+      "description": "Poll an HTTP endpoint until a status, JSON field, or regex matches.",
+      "id": "http_sensor",
+      "kind": "sensor",
+      "label": "HTTP Sensor",
+      "params": [
+        {
+          "connection_kind": "http_connection",
+          "default": "",
+          "description": "",
+          "label": "HTTP connection",
+          "name": "http_connection",
+          "options": [],
+          "required": true,
+          "templateable": false,
+          "type": "connection"
+        },
+        {
+          "connection_kind": null,
+          "default": "GET",
+          "description": "",
+          "label": "Method",
+          "name": "method",
+          "options": [
+            "GET",
+            "HEAD",
+            "POST"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Path",
+          "name": "path",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Body",
+          "name": "body",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "text"
+        },
+        {
+          "connection_kind": null,
+          "default": "200",
+          "description": "",
+          "label": "Expected status",
+          "name": "expected_status",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "status_only",
+          "description": "",
+          "label": "Response check mode",
+          "name": "response_check_mode",
+          "options": [
+            "status_only",
+            "json_path_equals",
+            "regex"
+          ],
+          "required": false,
+          "templateable": false,
+          "type": "select"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "JSON path",
+          "name": "json_path",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "string"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Expected value",
+          "name": "expected_value",
+          "options": [],
+          "required": false,
+          "templateable": true,
+          "type": "text"
+        },
+        {
+          "connection_kind": null,
+          "default": "",
+          "description": "",
+          "label": "Pattern",
+          "name": "pattern",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "text"
+        },
+        {
+          "connection_kind": null,
+          "default": 30,
+          "description": "",
+          "label": "Poke interval seconds",
+          "name": "poke_interval_seconds",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "number"
+        },
+        {
+          "connection_kind": null,
+          "default": 15,
+          "description": "",
+          "label": "Request timeout seconds",
+          "name": "request_timeout_seconds",
+          "options": [],
+          "required": false,
+          "templateable": false,
+          "type": "number"
         }
       ]
     },

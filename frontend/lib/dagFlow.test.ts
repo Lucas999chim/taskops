@@ -90,11 +90,13 @@ describe("pastedNodeData", () => {
     expect(pasted.config.failed_states).not.toBe(source.data.config.failed_states);
     expect(pasted.config.env).not.toBe(source.data.config.env);
 
-    pasted.config.headers![0].name = "Changed";
+    const pastedHeaders = pasted.config.headers as { name: string; value: string }[];
+    const sourceHeaders = source.data.config.headers as { name: string; value: string }[];
+    pastedHeaders[0].name = "Changed";
     pasted.config.sheets![0].sql = "select 2";
     pasted.config.args!.push("--verbose");
     pasted.config.failed_states!.push("failed");
-    expect(source.data.config.headers[0].name).toBe("Authorization");
+    expect(sourceHeaders[0].name).toBe("Authorization");
     expect(source.data.config.sheets![0].sql).toBe("select 1");
     expect(source.data.config.args).toEqual(["--date", "{{ var.day }}"]);
     expect(source.data.config.failed_states).toEqual(["failed", "cancelled"]);

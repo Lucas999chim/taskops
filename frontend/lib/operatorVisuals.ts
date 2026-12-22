@@ -19,6 +19,7 @@ const OPERATOR_ACCENTS: Record<NodeOperator, string> = {
   branch: "#f97316",
   empty: "#737373",
   http: "#6366f1",
+  http_sensor: "#0284c7",
   sftp: "#14b8a6",
   sftp_sensor: "#84cc16",
   sql_sensor: "#0f766e",

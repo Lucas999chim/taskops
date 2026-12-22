@@ -150,6 +150,89 @@ describe("custom and removed operators", () => {
     });
   });
 
+  it("validates and round-trips the HTTP sensor", () => {
+    for (const config of [
+      { http_connection: "api", path: "" },
+      { http_connection: "api", path: "/status", poke_interval_seconds: 4 },
+      { http_connection: "api", path: "/status", poke_interval_seconds: 3601 },
+      { http_connection: "api", path: "/status", request_timeout_seconds: 0 },
+      { http_connection: "api", path: "/status", request_timeout_seconds: 61 },
+      {
+        http_connection: "api",
+        path: "/status",
+        response_check_mode: "json_path_equals",
+        json_path: "",
+        expected_value: "ok",
+      },
+      {
+        http_connection: "api",
+        path: "/status",
+        response_check_mode: "regex",
+        pattern: "",
+      },
+      {
+        http_connection: "api",
+        path: "/status",
+        response_check_mode: "regex",
+        pattern: "a".repeat(513),
+      },
+    ]) {
+      const parsed = parseDefinition(definition("http_sensor", config));
+      expect(definitionError(parsed)).not.toBeNull();
+    }
+
+    const parsed = parseDefinition(
+      definition("http_sensor", {
+        http_connection: "api",
+        method: "POST",
+        path: "/jobs",
+        headers: '{"X-Trace": "{{ input.trace }}"}',
+        body: '{"a": 1}',
+        expected_status: "200,202",
+        response_check_mode: "json_path_equals",
+        json_path: "data.status",
+        expected_value: "completed",
+        poke_interval_seconds: 15,
+        request_timeout_seconds: 20,
+      }),
+    );
+    expect(definitionError(parsed)).toBeNull();
+    const saved = serializeDefinition(parsed);
+    expect(saved.nodes.find((item) => item.id === "n2")?.config).toEqual({
+      http_connection: "api",
+      method: "POST",
+      path: "/jobs",
+      headers: '{"X-Trace": "{{ input.trace }}"}',
+      body: '{"a": 1}',
+      expected_status: "200,202",
+      response_check_mode: "json_path_equals",
+      json_path: "data.status",
+      expected_value: "completed",
+      poke_interval_seconds: 15,
+      request_timeout_seconds: 20,
+    });
+
+    const regex = parseDefinition(
+      definition("http_sensor", {
+        http_connection: "api",
+        path: "/status",
+        response_check_mode: "regex",
+        pattern: "READY-\\d+",
+      }),
+    );
+    expect(definitionError(regex)).toBeNull();
+    expect(serializeDefinition(regex).nodes.find((item) => item.id === "n2")?.config).toEqual({
+      http_connection: "api",
+      method: "GET",
+      path: "/status",
+      expected_status: "200",
+      response_check_mode: "regex",
+      pattern: "READY-\\d+",
+      poke_interval_seconds: 30,
+      request_timeout_seconds: 15,
+    });
+  });
+
   it("validates and round-trips the SQL sensor", () => {
     for (const config of [
       { data_source: "db", sql: "SELECT 1", poke_interval_seconds: 4 },

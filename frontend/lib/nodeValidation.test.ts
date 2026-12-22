@@ -136,6 +136,67 @@ describe("nodeValidationIssues", () => {
       { field: "data_source", tab: "config", message: "Data source is required." },
       { field: "sql", tab: "config", message: "SQL is required." },
     ]);
+    expect(issueFields("http_sensor")).toEqual([
+      { field: "http_connection", tab: "config", message: "HTTP connection is required." },
+      { field: "path", tab: "config", message: "Path is required." },
+    ]);
+    expect(
+      issueFields("http_sensor", {
+        http_connection: "api",
+        path: "/status",
+        method: "PUT",
+        expected_status: "200,bad",
+        headers: '{"X": 1}',
+        poke_interval_seconds: 30.5,
+        request_timeout_seconds: 61,
+      }),
+    ).toEqual([
+      { field: "method", tab: "config", message: "Method must be GET, HEAD, or POST." },
+      {
+        field: "expected_status",
+        tab: "config",
+        message: "Expected status must list codes such as 200 or 200,202.",
+      },
+      {
+        field: "headers",
+        tab: "config",
+        message: "Headers must be a JSON object with string values.",
+      },
+      {
+        field: "poke_interval_seconds",
+        tab: "config",
+        message: "Check interval must be an integer between 5 and 3600 seconds.",
+      },
+      {
+        field: "request_timeout_seconds",
+        tab: "config",
+        message: "Request timeout must be greater than 0 and at most 60 seconds.",
+      },
+    ]);
+    expect(
+      issueFields("http_sensor", {
+        http_connection: "api",
+        path: "/status",
+        response_check_mode: "json_path_equals",
+        json_path: "data..status",
+        expected_value: "",
+      }),
+    ).toEqual([
+      {
+        field: "json_path",
+        tab: "config",
+        message: "JSON path must be a dotted path such as data.status.",
+      },
+      { field: "expected_value", tab: "config", message: "Expected value is required." },
+    ]);
+    expect(
+      issueFields("http_sensor", {
+        http_connection: "api",
+        path: "/status",
+        response_check_mode: "regex",
+        pattern: "",
+      }),
+    ).toEqual([{ field: "pattern", tab: "config", message: "Pattern is required." }]);
     expect(issueFields("python_sensor")).toEqual([
       { field: "code", tab: "config", message: "Python code is required." },
     ]);

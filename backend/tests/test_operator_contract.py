@@ -15,6 +15,7 @@ from pathlib import Path
 from app.models.dag_version import OPERATORS
 from app.services.operators import branch as branch_module
 from app.services.operators import external_task_sensor as external_module
+from app.services.operators import http_sensor as http_sensor_module
 from app.services.operators import sql_branch as sql_branch_module
 from app.services.operators import sql_check as sql_check_module
 from app.services.operators import sql_execute as sql_execute_module
@@ -83,6 +84,7 @@ def test_branch_and_sensor_kinds_are_explicit():
     }
     assert {key for key, value in BUILTIN_KINDS.items() if value == "sensor"} == {
         "python_sensor",
+        "http_sensor",
         "sftp_sensor",
         "sql_sensor",
         "external_task_sensor",
@@ -99,6 +101,10 @@ def test_contract_enums_match_the_operator_check_functions():
     assert set(CONTRACT_ENUMS["sql_check_modes"]) == set(sql_check_module._CHECK_MODES)
     assert set(CONTRACT_ENUMS["sql_sensor_conditions"]) == set(
         sql_sensor_module.SUCCESS_CONDITIONS
+    )
+    assert set(CONTRACT_ENUMS["http_sensor_methods"]) == set(http_sensor_module.METHODS)
+    assert set(CONTRACT_ENUMS["http_sensor_check_modes"]) == set(
+        http_sensor_module.CHECK_MODES
     )
     assert set(CONTRACT_ENUMS["sql_branch_modes"]) == set(sql_branch_module._MODES)
     assert set(CONTRACT_ENUMS["sql_fetch_modes"]) == set(sql_execute_module._FETCH_MODES)

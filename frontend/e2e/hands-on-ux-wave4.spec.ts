@@ -18,6 +18,7 @@ const BUILDIN_OPERATORS = [
   "branch",
   "empty",
   "http",
+  "http_sensor",
   "sftp",
   "sftp_sensor",
   "sql_sensor",
@@ -46,6 +47,20 @@ const OPERATOR_CONFIGS: Record<string, Record<string, unknown>> = {
     body_source: "text",
     body: "",
     expected_status: "2xx",
+  },
+  http_sensor: {
+    http_connection: "",
+    method: "GET",
+    path: "/health",
+    headers: {},
+    body: "",
+    expected_status: "200",
+    response_check_mode: "status_only",
+    json_path: "",
+    expected_value: "",
+    pattern: "",
+    poke_interval_seconds: 30,
+    request_timeout_seconds: 15,
   },
   sftp: { host: "", direction: "put", local_path: "", remote_path: "/incoming/a.csv" },
   sftp_sensor: { host: "", remote_path: "/incoming", match_pattern: "*.csv", poke_interval_seconds: 30 },
@@ -288,7 +303,7 @@ test("inspector header truncates long operator names and colors every built-in o
     config: {},
     pass_output_to_downstream: false,
     inputs: [],
-    position: { x: 40, y: 600 },
+    position: { x: 40, y: 760 },
   });
 
   const dagId = await createDraftTask(page, `E2E hands-on ux header ${Date.now()}`, {
@@ -297,7 +312,7 @@ test("inspector header truncates long operator names and colors every built-in o
     variables: [],
   });
   await page.goto(`/tasks/${dagId}/design`);
-  await expect(page.locator(".react-flow__node")).toHaveCount(21);
+  await expect(page.locator(".react-flow__node")).toHaveCount(22);
 
   async function readColors(nodeId: string) {
     return page.evaluate((id) => {
@@ -331,7 +346,7 @@ test("inspector header truncates long operator names and colors every built-in o
     expect(colors.height, operator).toBeGreaterThanOrEqual(20);
     accents.push(colors.stripe!);
   }
-  expect(new Set(accents).size).toBe(20);
+  expect(new Set(accents).size).toBe(21);
 
   // AC-2: a 54-character custom operator name truncates on one line and never
   // overlaps the ? Guide action; the fallback accent matches the canvas node.
@@ -395,4 +410,67 @@ test("inspector header truncates long operator names and colors every built-in o
     guideDrawer.getByRole("heading", { name: "Plugin unavailable", exact: true, level: 2 }),
   ).toBeVisible();
   await expect(guideDrawer.getByTestId("guide-plugin-fallback")).toContainText(longOperator);
+});
+
+test("http_sensor inspector shows its config fields and XCom hint", async ({ page }) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  const dagId = await createDraftTask(page, `E2E http_sensor inspector ${Date.now()}`, {
+    nodes: [
+      {
+        id: "start",
+        operator: "start",
+        config: {},
+        pass_output_to_downstream: false,
+        inputs: [],
+        position: { x: 20, y: 20 },
+      },
+      {
+        id: "poll",
+        display_name: "Poll status",
+        operator: "http_sensor",
+        config: {
+          http_connection: "",
+          method: "GET",
+          path: "/status",
+          response_check_mode: "json_path_equals",
+          json_path: "data.status",
+          expected_value: "completed",
+          expected_status: "200",
+          poke_interval_seconds: 30,
+          request_timeout_seconds: 15,
+        },
+        pass_output_to_downstream: true,
+        inputs: [],
+        position: { x: 220, y: 20 },
+      },
+    ],
+    edges: [{ source: "start", target: "poll" }],
+    variables: [],
+  });
+  await page.goto(`/tasks/${dagId}/design`);
+  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  await page.getByTestId("operator-node-poll").click();
+  const inspector = page.locator("#design-inspector");
+  await expect(inspector).toContainText("HTTP Sensor");
+  for (const field of [
+    "http_connection",
+    "method",
+    "path",
+    "headers",
+    "body",
+    "expected_status",
+    "response_check_mode",
+    "json_path",
+    "expected_value",
+    "poke_interval_seconds",
+    "request_timeout_seconds",
+  ]) {
+    await expect(inspector.locator(`[data-field="${field}"]`), field).toBeVisible();
+  }
+  await inspector.getByRole("tab", { name: "Advanced" }).click();
+  const hint = page.getByTestId("inspector-xcom-hint");
+  await expect(hint).toBeVisible();
+  await expect(hint).toContainText("status_code");
+  await expect(hint).toContainText("matched");
 });

@@ -155,6 +155,9 @@ def _reference_keys(kind: ConnectionKind) -> frozenset[str]:
         case "host":
             return frozenset({"host"})
         case "http_connection":
+            # Shared by the http and http_sensor operators (and alert webhooks):
+            # any node config key named http_connection blocks delete, resolves
+            # team scope, and round-trips through export/import/clone.
             return frozenset({"http_connection"})
         case "smtp_connection":
             return frozenset({"smtp_connection"})
