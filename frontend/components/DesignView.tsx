@@ -129,7 +129,6 @@ export function DesignView({
   dagId,
   embedded = false,
   active = true,
-  settingsRequest = null,
   onTaskUpdated,
   onDirtyChange,
 }: {
@@ -138,8 +137,6 @@ export function DesignView({
   embedded?: boolean;
   /** Embedded panes only own the Design lease while the Design tab is active. */
   active?: boolean;
-  /** Workspace menu request to open one Task settings tab. */
-  settingsRequest?: { tab: "alerts"; nonce: number } | null;
   /** Let the surrounding workspace refresh after task settings change. */
   onTaskUpdated?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -175,7 +172,14 @@ export function DesignView({
       if (!pointerIsOver(sidebar, event)) return;
       const target = event.target instanceof Node ? event.target : null;
       const element = target instanceof Element ? target : target instanceof Text ? target.parentElement : null;
-      if (element && !sidebar.contains(element) && element.closest("[data-source-editor-layer]")) return;
+      if (
+        element &&
+        !sidebar.contains(element) &&
+        (element.closest("[data-source-editor-layer]") ||
+          element.closest("[data-operator-guide-drawer]"))
+      ) {
+        return;
+      }
       const field = scrollableField(event.target, sidebar, event);
       event.stopPropagation();
       if (field) return;
@@ -258,6 +262,8 @@ export function DesignView({
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideTab, setGuideTab] = useState<OperatorGuideTab>("operator");
+  const [guideFocus, setGuideFocus] = useState<{ section: "xcom"; token: number } | null>(null);
+  const guideFocusTokenRef = useRef(0);
   const [validationTriggered, setValidationTriggered] = useState(false);
   const [focusField, setFocusField] = useState<{
     nodeId: string;
@@ -306,16 +312,6 @@ export function DesignView({
     window.addEventListener("hashchange", openFromHash);
     return () => window.removeEventListener("hashchange", openFromHash);
   }, []);
-
-  useEffect(() => {
-    if (!settingsRequest) return;
-    const timer = window.setTimeout(() => {
-      setSettingsTab(settingsRequest.tab);
-      setPendingSettingsAction(null);
-      setSettingsOpen(true);
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [settingsRequest]);
 
   const applyDefinition = useCallback((definition: unknown) => {
     const flow = flowFromDefinition(definition);
@@ -1142,6 +1138,7 @@ export function DesignView({
         applyDefinition(fallback?.definition);
       }
       message.success(`Archived v${row.version}`);
+      onTaskUpdated?.();
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
@@ -1225,6 +1222,7 @@ export function DesignView({
         setVersion(active ? active.version : null);
       }
       message.success(`v${row.version} is now the active version`);
+      onTaskUpdated?.();
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
     } finally {
@@ -1267,6 +1265,7 @@ export function DesignView({
       );
       setPublishModalOpen(false);
       await load();
+      onTaskUpdated?.();
       return true;
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Request failed");
@@ -1789,8 +1788,15 @@ export function DesignView({
                 })}
               onDescription={updateDescription}
               onDelete={deleteSelected}
-              onOpenGuide={(tab) => {
-                setGuideTab(tab === "advanced" ? "advanced" : "operator");
+              onOpenGuide={(tab, section) => {
+                if (section === "xcom") {
+                  guideFocusTokenRef.current += 1;
+                  setGuideTab("operator");
+                  setGuideFocus({ section: "xcom", token: guideFocusTokenRef.current });
+                } else {
+                  setGuideTab(tab === "advanced" ? "advanced" : "operator");
+                  setGuideFocus(null);
+                }
                 setGuideOpen(true);
               }}
               onTryRun={
@@ -1816,8 +1822,16 @@ export function DesignView({
         <OperatorGuideDrawer
           open={guideOpen}
           tab={guideTab}
-          onTabChange={setGuideTab}
-          onClose={() => setGuideOpen(false)}
+          onTabChange={(next) => {
+            setGuideTab(next);
+            setGuideFocus(null);
+          }}
+          onClose={() => {
+            setGuideOpen(false);
+            setGuideFocus(null);
+          }}
+          focusSection={guideFocus?.section ?? null}
+          focusToken={guideFocus?.token ?? null}
           operator={selected?.data.operator ?? null}
           pluginEntry={selected ? selectedEntry : null}
           catalogStatus={operatorCatalog.status}

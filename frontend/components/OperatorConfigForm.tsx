@@ -29,6 +29,7 @@ import type {
   OperatorCatalogStatus,
 } from "@/lib/operatorCatalog";
 import { supportsPassOutput } from "@/lib/operatorHelp";
+import { xcomUsageHint } from "@/lib/operatorGuide";
 import {
   TRIGGER_RULES,
   triggerRuleDescription,
@@ -102,8 +103,8 @@ export function OperatorConfigForm({
   onTriggerRule?: (rule: TriggerRule | undefined) => void;
   onDelete: () => void;
   onTryRun?: () => void;
-  /** Open the operator guide at the current inspector tab. Works in read-only mode. */
-  onOpenGuide?: (tab: InspectorTab) => void;
+  /** Open the operator guide at the current inspector tab, optionally at a section. Works in read-only mode. */
+  onOpenGuide?: (tab: InspectorTab, section?: "xcom") => void;
   trying?: boolean;
   tryHint?: string;
   readOnly?: boolean;
@@ -165,6 +166,7 @@ export function OperatorConfigForm({
     operator === "python_branch" ||
     operator === "python_sensor";
   const showPass = supportsPassOutput(operator);
+  const xcomHint = showPass ? xcomUsageHint(operator) : null;
   const editor = builtin ? editorField(operator, config) : null;
   const hasConfigErrors = !readOnly && validationIssues.some((issue) => issue.tab === "config");
   const hasAdvancedErrors = !readOnly && validationIssues.some((issue) => issue.tab === "advanced");
@@ -183,6 +185,7 @@ export function OperatorConfigForm({
     <div className="inspector" ref={formRef}>
       <InspectorHeader
         node={node}
+        accentKind={pluginEntry?.kind ?? null}
         onTryRun={onTryRun}
         onOpenGuide={onOpenGuide ? () => onOpenGuide(tab) : undefined}
         trying={trying}
@@ -461,6 +464,35 @@ export function OperatorConfigForm({
                       onChange={(checked) => patch({}, checked)}
                     />
                   </div>
+                  {xcomHint ? (
+                    <div
+                      className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border bg-surface-2/60 p-2.5"
+                      data-testid="inspector-xcom-hint"
+                    >
+                      {xcomHint.lines.map((line) => (
+                        <p
+                          key={line}
+                          className="m-0 break-words text-[11px] leading-5 text-fg-secondary"
+                        >
+                          {line}
+                        </p>
+                      ))}
+                      {xcomHint.example ? (
+                        <code className="block overflow-x-auto whitespace-pre rounded bg-surface px-2 py-1 font-mono text-[11px] leading-5 text-foreground">
+                          {xcomHint.example}
+                        </code>
+                      ) : null}
+                      {onOpenGuide ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenGuide("advanced", "xcom")}
+                          className="self-start rounded text-[11px] font-semibold text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60"
+                        >
+                          View XCom guide
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </Block>
               ) : null}
             </>

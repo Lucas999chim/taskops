@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 
 import { GuideCodeBlock } from "@/components/GuideCodeBlock";
 import {
@@ -57,9 +57,26 @@ export function GuideTopics({ topics }: { topics: readonly GuideTopic[] }) {
   );
 }
 
-function Card({ title, children }: { title: string; children: ReactNode }) {
+function Card({
+  title,
+  children,
+  sectionRef,
+  testId,
+  tabIndex,
+}: {
+  title: string;
+  children: ReactNode;
+  sectionRef?: Ref<HTMLElement>;
+  testId?: string;
+  tabIndex?: number;
+}) {
   return (
-    <section className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-surface-2/40 p-3">
+    <section
+      ref={sectionRef}
+      data-testid={testId}
+      tabIndex={tabIndex}
+      className="flex min-w-0 scroll-mt-3 flex-col gap-2 rounded-lg border border-border bg-surface-2/40 p-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+    >
       <SectionTitle>{title}</SectionTitle>
       {children}
     </section>
@@ -85,9 +102,11 @@ function Badge({ children, tone = "neutral" }: { children: ReactNode; tone?: "ne
 export function OperatorGuideBody({
   entry,
   compact = false,
+  xcomSectionRef,
 }: {
   entry: OperatorGuideEntry;
   compact?: boolean;
+  xcomSectionRef?: Ref<HTMLElement>;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="operator-guide-body">
@@ -175,7 +194,12 @@ export function OperatorGuideBody({
         </section>
       ) : null}
 
-      <Card title={`XCom output for ${entry.label}`}>
+      <Card
+        title={`XCom output for ${entry.label}`}
+        testId="guide-xcom-section"
+        sectionRef={xcomSectionRef}
+        tabIndex={-1}
+      >
         <div className="flex flex-wrap items-center gap-1.5">
           {entry.xcom.supported ? (
             <Badge tone="ok">Share output switch available</Badge>

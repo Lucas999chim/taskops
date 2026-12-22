@@ -49,6 +49,8 @@ export function OperatorGuideDrawer({
   operator,
   pluginEntry = null,
   catalogStatus = "ready",
+  focusSection = null,
+  focusToken = null,
   resolveReturnFocus,
 }: {
   open: boolean;
@@ -59,11 +61,17 @@ export function OperatorGuideDrawer({
   operator: string | null;
   pluginEntry?: OperatorCatalogEntry | null;
   catalogStatus?: OperatorCatalogStatus;
+  /** Optional section to reveal once the drawer opens (currently the XCom output card). */
+  focusSection?: "xcom" | null;
+  /** Changes whenever focusSection should be applied again, even if the drawer is already open. */
+  focusToken?: number | null;
   /** Fallback trigger when the original trigger unmounted while the drawer was open. */
   resolveReturnFocus?: () => HTMLElement | null;
 }) {
   const drawerRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const xcomSectionRef = useRef<HTMLElement>(null);
+  const consumedFocusTokenRef = useRef<number | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
   const resolveReturnFocusRef = useRef(resolveReturnFocus);
   const onCloseRef = useRef(onClose);
@@ -140,6 +148,34 @@ export function OperatorGuideDrawer({
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
   }, [operator, tab]);
 
+  useEffect(() => {
+    if (!open) {
+      consumedFocusTokenRef.current = null;
+      return;
+    }
+    if (
+      focusSection !== "xcom" ||
+      focusToken === null ||
+      consumedFocusTokenRef.current === focusToken
+    ) {
+      return;
+    }
+    consumedFocusTokenRef.current = focusToken;
+    const frame = window.requestAnimationFrame(() => {
+      const body = bodyRef.current;
+      const section = xcomSectionRef.current;
+      if (!body || !section) return;
+      const offset =
+        section.getBoundingClientRect().top -
+        body.getBoundingClientRect().top +
+        body.scrollTop -
+        12;
+      body.scrollTop = Math.max(0, offset);
+      section.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [open, focusSection, focusToken, tab]);
+
   if (!open) return null;
 
   function onTabListKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
@@ -178,6 +214,7 @@ export function OperatorGuideDrawer({
       ref={drawerRef}
       aria-label="Operator guide"
       data-testid="operator-guide-drawer"
+      data-operator-guide-drawer=""
       tabIndex={-1}
       className="fixed right-0 top-[52px] bottom-0 z-[46] flex w-full max-w-[100vw] flex-col border-l border-border bg-popover text-popover-foreground shadow-2xl outline-none sm:w-[420px] sm:max-w-[440px]"
     >
@@ -281,7 +318,11 @@ export function OperatorGuideDrawer({
                     : `Plugin "${operator}" is not loaded. It may have been removed or renamed, or the catalog is unavailable. The saved node stays read-only; generic Advanced and placeholder rules still apply.`}
                 </div>
               ) : null}
-              <OperatorGuideBody entry={guide} compact />
+              <OperatorGuideBody
+                entry={guide}
+                compact
+                xcomSectionRef={xcomSectionRef}
+              />
             </div>
           ) : (
             <p className="text-sm text-fg-secondary">No guide is available for this node.</p>

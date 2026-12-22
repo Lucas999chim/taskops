@@ -20,28 +20,42 @@ export type InspectorTab = "config" | "advanced";
 
 export function InspectorHeader({
   node,
+  accentKind = null,
   onTryRun,
   onOpenGuide,
   trying,
   tryHint,
 }: {
   node: OperatorFlowNode;
+  /** Catalog kind for custom plugins so branch plugins match their canvas accent. */
+  accentKind?: "standard" | "branch" | "sensor" | null;
   onTryRun?: () => void;
   onOpenGuide?: () => void;
   trying: boolean;
   tryHint?: string;
 }) {
-  const accent = operatorAccent(node.data.operator);
+  const accent = operatorAccent(node.data.operator, accentKind);
+  const label = operatorLabel(node.data.operator);
+  const nodeId = `ID ${node.id}`;
   return (
     <div className="inspector-header">
-      <div className="inspector-header__title">
-        <span className="inspector-header__stripe" style={{ background: accent }} aria-hidden="true" />
-        <div>
-          <div className="inspector-header__name">{operatorLabel(node.data.operator)}</div>
-          <span className="inspector-header__id">{`ID ${node.id}`}</span>
+      <div className="inspector-header__title min-w-0 flex-1">
+        <span
+          className="inspector-header__stripe"
+          style={{ background: accent }}
+          data-testid="inspector-header-stripe"
+          aria-hidden="true"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="inspector-header__name" title={label}>
+            {label}
+          </div>
+          <span className="inspector-header__id" title={nodeId}>
+            {nodeId}
+          </span>
         </div>
       </div>
-      <div className="inspector-header__actions">
+      <div className="inspector-header__actions shrink-0">
         {onOpenGuide ? (
           <Button
             size="small"

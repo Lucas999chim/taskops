@@ -164,9 +164,8 @@ export function RunDetailView({
   const [run, setRun] = useState<RunBody | null>(null);
   const [forbidden, setForbidden] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [consoleOpen, setConsoleOpen] = useState(
-    initialNode !== null || searchParams.get("console") !== null,
-  );
+  // Logs are the primary detail on a run page, so the console starts expanded.
+  const [consoleOpen, setConsoleOpen] = useState(true);
   const [consoleHeight, setConsoleHeight] = useState(CONSOLE_DEFAULT_HEIGHT);
   const [consoleTab, setConsoleTab] = useState<ConsoleTab>(() => {
     const tab = searchParams.get("console");

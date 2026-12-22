@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Bell,
   CalendarClock,
   ChevronDown,
   ChevronRight,
@@ -19,6 +18,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Settings,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -274,12 +274,7 @@ export function TaskWorkspace() {
   const [designDirty, setDesignDirty] = useState(false);
   const [viewRunId, setViewRunId] = useState<number | null>(null);
   const [accessOpen, setAccessOpen] = useState(false);
-  const [alertsOpen, setAlertsOpen] = useState(false);
-  const [designSettingsRequest, setDesignSettingsRequest] = useState<{
-    tab: "alerts";
-    nonce: number;
-  } | null>(null);
-  const settingsRequestSeq = useRef(0);
+  const [taskSettingsOpen, setTaskSettingsOpen] = useState(false);
   const [detailToken, setDetailToken] = useState(0);
   const loadedTaskId = useRef<number | null>(null);
   const detailSeq = useRef(0);
@@ -414,8 +409,7 @@ export function TaskWorkspace() {
           // The reader either runs the task or opens a run from History.
           setViewRunId(null);
           setDesignDirty(false);
-          setDesignSettingsRequest(null);
-          setAlertsOpen(false);
+          setTaskSettingsOpen(false);
           const nextTab = requestedTab;
           const nextCanDesign =
             admin || hasTaskPermission(next.permissions, "task.edit");
@@ -700,17 +694,6 @@ export function TaskWorkspace() {
   function viewRun(id: number) {
     setViewRunId(id);
     selectTab("run");
-  }
-
-  function openFailureAlerts() {
-    if (!detail) return;
-    if (!canDesign) {
-      setAlertsOpen(true);
-      return;
-    }
-    if (effectiveTab !== "design") applyTab("design");
-    settingsRequestSeq.current += 1;
-    setDesignSettingsRequest({ tab: "alerts", nonce: settingsRequestSeq.current });
   }
 
   function openCreateFolder() {
@@ -1304,6 +1287,16 @@ export function TaskWorkspace() {
                       Access
                     </Button>
                   ) : null}
+                  {!canDesign ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setTaskSettingsOpen(true)}
+                    >
+                      <Settings className="size-3.5" aria-hidden="true" />
+                      Task settings
+                    </Button>
+                  ) : null}
                   <Button
                     size="sm"
                     variant="outline"
@@ -1337,11 +1330,6 @@ export function TaskWorkspace() {
                           Clone
                         </DropdownMenuItem>
                       ) : null}
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem onSelect={() => openFailureAlerts()}>
-                        <Bell className="size-4" aria-hidden="true" />
-                        Failure Alerts
-                      </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </div>
@@ -1441,7 +1429,6 @@ export function TaskWorkspace() {
                   dagId={String(detail.id)}
                   embedded
                   active={effectiveTab === "design" && detailIsCurrent}
-                  settingsRequest={designSettingsRequest}
                   onDirtyChange={setDesignDirty}
                   onTaskUpdated={() => {
                     void load();
@@ -1463,9 +1450,9 @@ export function TaskWorkspace() {
             ) : null}
 
             <Dialog
-              open={alertsOpen && !canDesign}
+              open={taskSettingsOpen && !canDesign}
               onOpenChange={(open) => {
-                if (!open) setAlertsOpen(false);
+                if (!open) setTaskSettingsOpen(false);
               }}
             >
               <DialogContent>
@@ -1477,7 +1464,11 @@ export function TaskWorkspace() {
                   <FailureAlertsSettings taskId={String(detail.id)} allowConfigure={false} />
                 </DialogBody>
                 <DialogFooter>
-                  <Button type="button" variant="outline" onClick={() => setAlertsOpen(false)}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setTaskSettingsOpen(false)}
+                  >
                     Close
                   </Button>
                 </DialogFooter>
