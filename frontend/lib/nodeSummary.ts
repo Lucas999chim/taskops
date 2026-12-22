@@ -193,6 +193,11 @@ export function nodeSummary(
     case "sql_branch":
     case "sql_export":
       return connectionName(config.data_source, connections.sources);
+    case "file_import": {
+      const target = text(config.target_table);
+      if (target) return target;
+      return connectionName(config.data_source, connections.sources);
+    }
     case "sql_sensor":
       return (
         connectionName(config.data_source, connections.sources) ||

@@ -1,12 +1,14 @@
 "use client";
 
-import { Button, Checkbox, Input, Select, Typography } from "@/components/ui/kit";
+import { Button, Checkbox, Input, InputNumber, Select, Typography } from "@/components/ui/kit";
 import type { ReactNode } from "react";
 import { SourceEditor } from "@/components/SourceEditor";
 import { copyText } from "@/lib/clipboard";
 import type { ConnectionLists } from "@/lib/connectionCatalog";
 import type {
   ExportFormat,
+  FileImportFormat,
+  FileImportWriteMode,
   OperatorConfig,
   SqlBranchMode,
   SqlCheckMode,
@@ -347,6 +349,185 @@ export function ExportFields({
         <Input
           value={config.filename_prefix ?? ""}
           onChange={(event) => patch({ filename_prefix: event.target.value })}
+        />
+      </Field>
+    </>
+  );
+}
+
+export function FileImportFields({
+  config,
+  patch,
+  connections,
+}: {
+  config: OperatorConfig;
+  patch: (partial: OperatorConfig) => void;
+  connections: ConnectionLists;
+}) {
+  const format: FileImportFormat =
+    config.file_format === "csv" || config.file_format === "xlsx"
+      ? config.file_format
+      : "auto";
+  const writeMode: FileImportWriteMode =
+    config.write_mode === "truncate_insert" ? "truncate_insert" : "append";
+  const mappingText =
+    typeof config.column_mapping === "string"
+      ? config.column_mapping
+      : config.column_mapping &&
+          typeof config.column_mapping === "object" &&
+          Object.keys(config.column_mapping).length > 0
+        ? JSON.stringify(config.column_mapping, null, 2)
+        : "";
+  return (
+    <>
+      <ResourceSelect
+        label="Data source"
+        saved={config.data_source ?? ""}
+        rows={connections.sources}
+        failed={connections.sourcesFailed}
+        loading={connections.sourcesLoading}
+        canManageConnections={connections.canManageConnections}
+        onPick={(id) => patch({ data_source: id })}
+        required
+        fieldName="data_source"
+      />
+      <Field
+        label="Source path"
+        fieldName="source_path"
+        required
+        hint="Relative path inside the run file folder, such as feed.csv or {{ xcom.export.output_path }}. Run Input file paths from {{ input.<field> }} are also accepted."
+      >
+        <Input
+          value={config.source_path ?? ""}
+          placeholder="orders.csv or {{ xcom.export.output_path }}"
+          onChange={(event) => patch({ source_path: event.target.value })}
+        />
+      </Field>
+      <Field
+        label="File format"
+        fieldName="file_format"
+        hint="Auto detects .csv or .xlsx from the source path."
+      >
+        <Select<FileImportFormat>
+          style={{ width: "100%" }}
+          value={format}
+          options={[
+            { value: "auto", label: "Auto detect" },
+            { value: "csv", label: "CSV" },
+            { value: "xlsx", label: "Excel (XLSX)" },
+          ]}
+          onChange={(value) => patch({ file_format: value })}
+        />
+      </Field>
+      {format !== "csv" ? (
+        <Field
+          label="Sheet name"
+          fieldName="sheet_name"
+          hint="XLSX only. Leave blank to import the first worksheet."
+        >
+          <Input
+            value={config.sheet_name ?? ""}
+            placeholder="First sheet"
+            onChange={(event) => patch({ sheet_name: event.target.value })}
+          />
+        </Field>
+      ) : null}
+      {format !== "xlsx" ? (
+        <>
+          <Field
+            label="Delimiter"
+            fieldName="delimiter"
+            hint="CSV only. One character, default comma. Use a literal tab for tab-separated files."
+          >
+            <Input
+              value={config.delimiter ?? ","}
+              maxLength={1}
+              placeholder=","
+              onChange={(event) => patch({ delimiter: event.target.value })}
+            />
+          </Field>
+          <Field
+            label="Encoding"
+            fieldName="encoding"
+            hint="CSV only. Text encoding such as utf-8 or latin-1. UTF-8 BOMs are accepted."
+          >
+            <Input
+              value={config.encoding ?? "utf-8"}
+              placeholder="utf-8"
+              onChange={(event) => patch({ encoding: event.target.value })}
+            />
+          </Field>
+        </>
+      ) : null}
+      <Field
+        label="Target table"
+        fieldName="target_table"
+        required
+        hint="Existing table only. Letters, digits, and underscores; optional schema.table, for example public.orders."
+      >
+        <Input
+          value={config.target_table ?? ""}
+          placeholder="public.orders"
+          onChange={(event) => patch({ target_table: event.target.value })}
+        />
+      </Field>
+      <Field
+        label="Write mode"
+        fieldName="write_mode"
+        hint="Append adds rows; Truncate then insert clears the target in the same transaction and rolls the clear back on any error."
+      >
+        <Select<FileImportWriteMode>
+          style={{ width: "100%" }}
+          value={writeMode}
+          options={[
+            { value: "append", label: "Append rows" },
+            { value: "truncate_insert", label: "Truncate then insert" },
+          ]}
+          onChange={(value) => patch({ write_mode: value })}
+        />
+      </Field>
+      <Field
+        label="Column mapping (JSON)"
+        fieldName="column_mapping"
+        hint='Optional JSON object mapping file headers to database columns, for example {"Order ID": "order_id"}. Leave blank to use the header row as identifiers.'
+      >
+        <Input.TextArea
+          rows={3}
+          spellCheck={false}
+          value={mappingText}
+          placeholder={'{"Order ID": "order_id"}'}
+          onChange={(event) => patch({ column_mapping: event.target.value })}
+        />
+      </Field>
+      <Field
+        label="Batch size"
+        fieldName="batch_size"
+        hint="Rows sent per parameterized batch insert. Default 1000; clamped to 1–10000."
+      >
+        <InputNumber
+          min={1}
+          max={10000}
+          precision={0}
+          style={{ width: "100%" }}
+          value={config.batch_size ?? 1000}
+          onChange={(value) =>
+            patch({ batch_size: typeof value === "number" ? value : 1000 })
+          }
+        />
+      </Field>
+      <Field
+        label="Max rows"
+        fieldName="max_rows"
+        hint="Safety ceiling for imported data rows. The whole load rolls back if the file exceeds it; default 100000."
+      >
+        <InputNumber
+          min={0}
+          precision={0}
+          style={{ width: "100%" }}
+          value={config.max_rows ?? 100000}
+          onChange={(value) =>
+            patch({ max_rows: typeof value === "number" ? value : 100000 })
+          }
         />
       </Field>
     </>

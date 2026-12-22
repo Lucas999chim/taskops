@@ -160,6 +160,11 @@ describe("readOperatorCatalog", () => {
     expect(fallback.find((entry) => entry.id === "python_sensor")?.kind).toBe("sensor");
     expect(fallback.find((entry) => entry.id === "sql_sensor")?.kind).toBe("sensor");
     expect(fallback.find((entry) => entry.id === "python_branch")?.kind).toBe("branch");
+    const importer = fallback.find((entry) => entry.id === "file_import");
+    expect(importer?.label).toBe("File Import");
+    expect(importer?.category).toBe("Database");
+    expect(importer?.icon).toBe("FileSpreadsheet");
+    expect(importer?.kind).toBe("standard");
   });
 
   it("skips entries with an invalid id or parameter", () => {
@@ -259,6 +264,12 @@ describe("filterOperatorEntries", () => {
     expect(sensor).toContain("sftp_sensor");
     expect(sensor).toContain("python_sensor");
     expect(sensor).not.toContain("timedelta");
+    expect(filterOperatorEntries(entries, "File Import").map((entry) => entry.id)).toContain(
+      "file_import",
+    );
+    const database = groupOperators(entries).find((group) => group.title === "Database");
+    expect(database?.operators.map((entry) => entry.id)).toContain("file_import");
+    expect(database?.operators.map((entry) => entry.id)).toContain("sql_export");
     const custom = filterOperatorEntries([CUSTOM], "parameters");
     expect(custom.map((entry) => entry.id)).toEqual(["example_echo"]);
     expect(filterOperatorEntries(entries, "  ")).toHaveLength(entries.length);

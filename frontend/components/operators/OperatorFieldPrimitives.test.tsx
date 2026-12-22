@@ -67,9 +67,9 @@ describe("InspectorHeader", () => {
     expect(element.style.background).toBe(probe.style.background);
   }
 
-  it("shows the matching left colour stripe for all 22 built-in operators", () => {
+  it("shows the matching left colour stripe for all 23 built-in operators", () => {
     const all = ["start", ...OPERATORS];
-    expect(all).toHaveLength(22);
+    expect(all).toHaveLength(23);
     for (const operator of all) {
       const { stripe, name } = render(operator);
       expectBackground(stripe, operatorAccent(operator));

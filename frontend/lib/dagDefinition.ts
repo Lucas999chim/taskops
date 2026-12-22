@@ -32,6 +32,7 @@ export const OPERATORS = [
   "short_circuit",
   "empty",
   "sql_export",
+  "file_import",
   "http",
   "http_sensor",
   "sftp",
@@ -54,6 +55,12 @@ export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 
 export const CSV_ENCODINGS = ["utf-8-sig", "utf-8"] as const;
 export type CsvEncoding = (typeof CSV_ENCODINGS)[number];
+
+export const FILE_IMPORT_FORMATS = ["auto", "csv", "xlsx"] as const;
+export type FileImportFormat = (typeof FILE_IMPORT_FORMATS)[number];
+
+export const FILE_IMPORT_WRITE_MODES = ["append", "truncate_insert"] as const;
+export type FileImportWriteMode = (typeof FILE_IMPORT_WRITE_MODES)[number];
 
 export const BODY_SOURCES = ["text", "file"] as const;
 export type BodySource = (typeof BODY_SOURCES)[number];
@@ -236,9 +243,19 @@ export type OperatorConfig = {
   template?: string;
   value?: string;
   format?: ExportFormat;
-  encoding?: CsvEncoding;
+  encoding?: CsvEncoding | string;
   filename_prefix?: string;
   sheets?: SheetDraft[];
+  /** File Import: CSV/XLSX source, target table, and batch controls. */
+  source_path?: string;
+  file_format?: FileImportFormat;
+  sheet_name?: string;
+  delimiter?: string;
+  target_table?: string;
+  write_mode?: FileImportWriteMode;
+  column_mapping?: string | Record<string, string>;
+  batch_size?: number;
+  max_rows?: number;
   http_connection?: string;
   /** HTTP Request verb, or the narrower GET/HEAD/POST set for HTTP Sensor. */
   method?: HttpMethod | HttpSensorMethod;
@@ -349,6 +366,8 @@ export function operatorLabel(operator: string): string {
       return "Empty";
     case "sql_export":
       return "SQL Export";
+    case "file_import":
+      return "File Import";
     case "http":
       return "HTTP Request";
     case "http_sensor":
@@ -414,6 +433,18 @@ export function defaultConfig(operator: string): OperatorConfig {
       return {};
     case "sql_export":
       return { data_source: "", format: "csv", sql: "", encoding: "utf-8-sig" };
+    case "file_import":
+      return {
+        data_source: "",
+        source_path: "",
+        file_format: "auto",
+        delimiter: ",",
+        encoding: "utf-8",
+        target_table: "",
+        write_mode: "append",
+        batch_size: 1000,
+        max_rows: 100000,
+      };
     case "http":
       return {
         http_connection: "",
@@ -1001,10 +1032,49 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
     config.retry_exponential_backoff = source.retry_exponential_backoff as boolean;
   }
   if (source.format === "csv" || source.format === "xlsx") config.format = source.format;
-  if (source.encoding === "utf-8-sig" || source.encoding === "utf-8") config.encoding = source.encoding;
+  if (operator === "file_import" && typeof source.encoding === "string") {
+    config.encoding = source.encoding;
+  } else if (source.encoding === "utf-8-sig" || source.encoding === "utf-8") {
+    config.encoding = source.encoding;
+  }
   if (typeof source.filename_prefix === "string") config.filename_prefix = source.filename_prefix;
   const sheets = readSheets(source.sheets);
   if (sheets) config.sheets = sheets;
+  if (operator === "file_import") {
+    if (typeof source.source_path === "string") config.source_path = source.source_path;
+    if (
+      source.file_format === "auto" ||
+      source.file_format === "csv" ||
+      source.file_format === "xlsx"
+    ) {
+      config.file_format = source.file_format;
+    }
+    if (typeof source.sheet_name === "string") config.sheet_name = source.sheet_name;
+    if (typeof source.delimiter === "string") config.delimiter = source.delimiter;
+    if (typeof source.target_table === "string") config.target_table = source.target_table;
+    if (source.write_mode === "append" || source.write_mode === "truncate_insert") {
+      config.write_mode = source.write_mode;
+    }
+    if (source.column_mapping !== undefined) {
+      if (typeof source.column_mapping === "string") {
+        config.column_mapping = source.column_mapping;
+      } else if (
+        source.column_mapping &&
+        typeof source.column_mapping === "object" &&
+        !Array.isArray(source.column_mapping)
+      ) {
+        config.column_mapping = { ...(source.column_mapping as Record<string, string>) };
+      } else {
+        config.column_mapping = source.column_mapping as OperatorConfig["column_mapping"];
+      }
+    }
+    if (typeof source.batch_size === "number" && Number.isFinite(source.batch_size)) {
+      config.batch_size = source.batch_size;
+    }
+    if (typeof source.max_rows === "number" && Number.isFinite(source.max_rows)) {
+      config.max_rows = source.max_rows;
+    }
+  }
   if (typeof source.http_connection === "string" || typeof source.http_connection === "number") {
     config.http_connection = String(source.http_connection);
   }
@@ -1182,6 +1252,7 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
     case "branch":
     case "empty":
     case "sql_export":
+    case "file_import":
     case "http":
     case "http_sensor":
     case "sftp":
@@ -1262,6 +1333,31 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
       next.encoding = config.encoding === "utf-8" ? "utf-8" : "utf-8-sig";
     }
     if (config.filename_prefix) next.filename_prefix = config.filename_prefix;
+  }
+  if (operator === "file_import") {
+    next.data_source = config.data_source ?? "";
+    next.source_path = config.source_path ?? "";
+    next.file_format =
+      config.file_format === "csv" || config.file_format === "xlsx"
+        ? config.file_format
+        : "auto";
+    if (typeof config.sheet_name === "string" && config.sheet_name.trim() !== "") {
+      next.sheet_name = config.sheet_name;
+    }
+    next.delimiter = typeof config.delimiter === "string" ? config.delimiter : ",";
+    next.encoding = typeof config.encoding === "string" ? config.encoding : "utf-8";
+    next.target_table = config.target_table ?? "";
+    next.write_mode =
+      config.write_mode === "truncate_insert" ? "truncate_insert" : "append";
+    if (config.column_mapping !== undefined && config.column_mapping !== null) {
+      if (typeof config.column_mapping === "string") {
+        if (config.column_mapping.trim() !== "") next.column_mapping = config.column_mapping;
+      } else if (Object.keys(config.column_mapping).length > 0) {
+        next.column_mapping = config.column_mapping;
+      }
+    }
+    next.batch_size = typeof config.batch_size === "number" ? config.batch_size : 1000;
+    next.max_rows = typeof config.max_rows === "number" ? config.max_rows : 100000;
   }
   if (operator === "http") {
     next.http_connection = config.http_connection ?? "";

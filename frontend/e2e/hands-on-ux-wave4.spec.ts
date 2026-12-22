@@ -16,6 +16,7 @@ const BUILDIN_OPERATORS = [
   "sql_check",
   "sql_branch",
   "sql_export",
+  "file_import",
   "timedelta",
   "branch",
   "short_circuit",
@@ -40,6 +41,18 @@ const OPERATOR_CONFIGS: Record<string, Record<string, unknown>> = {
   sql_check: { data_source: "", sql: "SELECT 1", check_mode: "truthy" },
   sql_branch: { data_source: "", sql: "SELECT 1", mode: "boolean" },
   sql_export: { data_source: "", format: "csv", sql: "SELECT 1", encoding: "utf-8-sig" },
+  file_import: {
+    data_source: "",
+    source_path: "orders.csv",
+    file_format: "auto",
+    sheet_name: "Orders",
+    delimiter: ",",
+    encoding: "utf-8",
+    target_table: "public.orders",
+    write_mode: "append",
+    batch_size: 1000,
+    max_rows: 100000,
+  },
   timedelta: { seconds: 1 },
   branch: { left_node: "", left_field: "", op: "==", right: "", right_kind: "string" },
   short_circuit: {
@@ -320,7 +333,7 @@ test("inspector header truncates long operator names and colors every built-in o
     variables: [],
   });
   await page.goto(`/tasks/${dagId}/design`);
-  await expect(page.locator(".react-flow__node")).toHaveCount(23);
+  await expect(page.locator(".react-flow__node")).toHaveCount(24);
 
   async function readColors(nodeId: string) {
     return page.evaluate((id) => {
@@ -354,7 +367,7 @@ test("inspector header truncates long operator names and colors every built-in o
     expect(colors.height, operator).toBeGreaterThanOrEqual(20);
     accents.push(colors.stripe!);
   }
-  expect(new Set(accents).size).toBe(22);
+  expect(new Set(accents).size).toBe(23);
 
   // AC-2: a 54-character custom operator name truncates on one line and never
   // overlaps the ? Guide action; the fallback accent matches the canvas node.

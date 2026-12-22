@@ -189,7 +189,7 @@ test("left operator palette adds nodes, collapses, and keyboard shortcuts fit an
   const palette = page.getByTestId("operator-palette");
   await expect(palette).toBeVisible();
   await expect(palette.getByRole("button", { name: "Bash" })).toBeEnabled();
-  await expect(palette.getByText("Database")).toBeVisible();
+  await expect(palette.getByText("Database", { exact: true })).toBeVisible();
   await expect(page.locator(".react-flow__node")).toHaveCount(2);
 
   // Click-to-add from the palette.

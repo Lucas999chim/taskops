@@ -831,3 +831,60 @@ describe("short_circuit config", () => {
     expect(retryDefinitionError(sql)).toBeNull();
   });
 });
+
+describe("file_import config", () => {
+  it("uses the contract defaults and round-trips every field", () => {
+    expect(defaultConfig("file_import")).toEqual({
+      data_source: "",
+      source_path: "",
+      file_format: "auto",
+      delimiter: ",",
+      encoding: "utf-8",
+      target_table: "",
+      write_mode: "append",
+      batch_size: 1000,
+      max_rows: 100000,
+    });
+    expect(operatorLabel("file_import")).toBe("File Import");
+    const parsed = parseDefinition(
+      definition("file_import", {
+        data_source: "7",
+        source_path: "{{ xcom.export.output_path }}",
+        file_format: "xlsx",
+        sheet_name: "Orders",
+        delimiter: ";",
+        encoding: "latin-1",
+        target_table: "public.orders",
+        write_mode: "truncate_insert",
+        column_mapping: '{"Order ID": "order_id"}',
+        batch_size: 250,
+        max_rows: 2000,
+      }),
+    );
+    expect(definitionError(parsed)).toBeNull();
+    expect(serializeDefinition(parsed).nodes[1].config).toEqual({
+      data_source: "7",
+      source_path: "{{ xcom.export.output_path }}",
+      file_format: "xlsx",
+      sheet_name: "Orders",
+      delimiter: ";",
+      encoding: "latin-1",
+      target_table: "public.orders",
+      write_mode: "truncate_insert",
+      column_mapping: '{"Order ID": "order_id"}',
+      batch_size: 250,
+      max_rows: 2000,
+    });
+    const mappedObject = parseDefinition(
+      definition("file_import", {
+        data_source: "7",
+        source_path: "{{ input.feed }}",
+        target_table: "orders",
+        column_mapping: { "Order ID": "order_id" },
+      }),
+    );
+    expect(serializeDefinition(mappedObject).nodes[1].config.column_mapping).toEqual({
+      "Order ID": "order_id",
+    });
+  });
+});

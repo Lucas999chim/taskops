@@ -3,6 +3,10 @@
 Any non-archived version can still be selected for a formal, debug, try, or
 dry run, so it blocks delete. An unpublished debug snapshot is not archived
 and still blocks. Archived versions cannot be selected and do not block.
+
+The shared ``data_source`` key covers every database operator, including
+``file_import`` and ``sql_export``, so Team Scope, delete 409 protection, and
+task export/import/clone apply without an operator-specific allowlist.
 """
 
 from __future__ import annotations
@@ -168,6 +172,8 @@ def reference_keys_for(
 def _reference_keys(kind: ConnectionKind) -> frozenset[str]:
     match kind:
         case "data_source":
+            # Shared by sql_execute, sql_check, sql_branch, sql_export,
+            # sql_sensor, file_import, and other data_source-backed nodes.
             return frozenset({"data_source"})
         case "host":
             return frozenset({"host"})

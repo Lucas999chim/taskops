@@ -664,3 +664,98 @@ describe("short_circuit validation", () => {
     ).toEqual(["upstream_node_id"]);
   });
 });
+
+describe("file_import validation", () => {
+  it("requires connection, source path, and a strict target table identifier", () => {
+    expect(issueFields("file_import")).toEqual([
+      { field: "data_source", tab: "config", message: "Data source is required." },
+      { field: "source_path", tab: "config", message: "Source path is required." },
+      { field: "target_table", tab: "config", message: "Target table is required." },
+    ]);
+    for (const target_table of [
+      "orders; DROP TABLE x",
+      "public.orders.extra",
+      "1orders",
+      "public.orders;--",
+    ]) {
+      expect(
+        issueFields("file_import", {
+          data_source: "warehouse",
+          source_path: "orders.csv",
+          target_table,
+        }),
+      ).toContainEqual({
+        field: "target_table",
+        tab: "config",
+        message: "Target table must be a valid SQL identifier (optional schema.table).",
+      });
+    }
+  });
+
+  it("validates options, mapping JSON, and batch limits", () => {
+    const fields = issueFields("file_import", {
+      data_source: "warehouse",
+      source_path: "orders.csv",
+      target_table: "public.orders",
+      file_format: "parquet",
+      write_mode: "replace",
+      delimiter: "||",
+      encoding: " ",
+      column_mapping: '{"id": "id); DROP TABLE x; --"}',
+      batch_size: 1.5,
+      max_rows: -1,
+    }).map((issue) => issue.field);
+    expect(fields).toEqual([
+      "file_format",
+      "write_mode",
+      "delimiter",
+      "encoding",
+      "column_mapping",
+      "batch_size",
+      "max_rows",
+    ]);
+    expect(
+      issueFields("file_import", {
+        data_source: "warehouse",
+        source_path: "orders.csv",
+        target_table: "public.orders",
+        column_mapping: "not json",
+      }),
+    ).toEqual([
+      {
+        field: "column_mapping",
+        tab: "config",
+        message: "Column mapping must be a JSON object.",
+      },
+    ]);
+    expect(
+      issueFields("file_import", {
+        data_source: "warehouse",
+        source_path: "orders.csv",
+        target_table: "public.orders",
+        column_mapping: '{"id": "same", "name": "SAME"}',
+      }),
+    ).toEqual([
+      {
+        field: "column_mapping",
+        tab: "config",
+        message: "Column mapping has duplicate columns.",
+      },
+    ]);
+    expect(
+      issueFields("file_import", {
+        data_source: "warehouse",
+        source_path: "{{ input.feed }}",
+        target_table: "orders",
+        file_format: "auto",
+        delimiter: ",",
+        encoding: "utf-8",
+        write_mode: "truncate_insert",
+        sheet_name: "Orders",
+        column_mapping: '{"Order ID": "order_id"}',
+        batch_size: 50000,
+        max_rows: 0,
+      }),
+    ).toEqual([]);
+  });
+});

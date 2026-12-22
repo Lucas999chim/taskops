@@ -116,6 +116,9 @@ class CheckEnv:
     parents: set[str]
     scope: TemplateScope
     outgoing: tuple[object, ...] = ()
+    # Present in a real dry-run; lets file_import check a static run file
+    # without creating or executing anything. Direct check() calls may omit it.
+    run_id: int | None = None
 
 
 class Seat:

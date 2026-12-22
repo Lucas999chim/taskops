@@ -4,7 +4,7 @@
 
 Skeleton for a JDBC task orchestration platform. It has a FastAPI process, a separate worker process, and a Next.js shell.
 
-The worker executes `bash`, `python`, `python_branch`, `sql_execute`, `sql_check`, `sql_branch`, `sql_export`, `http`, `sftp`, `sftp_sensor`, `sql_sensor`, `external_task_sensor`, `send_email`, `ssh`, and `timedelta`, and evaluates `start`, `branch`, and `empty` inline. Login is a local emergency admin plus LDAP group mappings.
+The worker executes `bash`, `python`, `python_branch`, `sql_execute`, `sql_check`, `sql_branch`, `sql_export`, `file_import`, `http`, `sftp`, `sftp_sensor`, `sql_sensor`, `external_task_sensor`, `send_email`, `ssh`, and `timedelta`, and evaluates `start`, `branch`, and `empty` inline. Login is a local emergency admin plus LDAP group mappings.
 
 PostgreSQL 16 is the database. There is no Celery.
 
@@ -187,7 +187,7 @@ The default poll interval is 2 seconds (`WORKER_POLL_INTERVAL_SECONDS`), the con
 
 With node mode enabled, the poll submits executable nodes into a persistent `WORKER_NODE_SLOTS` pool and returns without waiting for them, so schedules, stale recovery, and new runs keep moving while a long node runs. `SIGTERM`/`SIGINT` stops new claims, gives in-flight node slots `WORKER_SHUTDOWN_GRACE_SECONDS` (default 10) to finish, then exits; a node that outlives the grace window keeps its lease until the stale sweep or the next worker recovers it.
 
-Each poll claims at most one `queued` run and moves that run and its current attempts to `running`. It then executes `bash`, `python`, `python_branch`, `sql_execute`, `sql_check`, `sql_branch`, `sql_export`, `http`, `sftp`, `sftp_sensor`, `sql_sensor`, `external_task_sensor`, `send_email`, `ssh`, and `timedelta` attempts in topological order, evaluates `start`, `branch`, and `empty` inline, and finishes the run as `success` or `failed`. A branch node runs only the outgoing edge labeled `true` or `false` that matches its comparison. On failure it logs and retries. Stop it with Ctrl+C.
+Each poll claims at most one `queued` run and moves that run and its current attempts to `running`. It then executes `bash`, `python`, `python_branch`, `sql_execute`, `sql_check`, `sql_branch`, `sql_export`, `file_import`, `http`, `sftp`, `sftp_sensor`, `sql_sensor`, `external_task_sensor`, `send_email`, `ssh`, and `timedelta` attempts in topological order, evaluates `start`, `branch`, and `empty` inline, and finishes the run as `success` or `failed`. A branch node runs only the outgoing edge labeled `true` or `false` that matches its comparison. On failure it logs and retries. Stop it with Ctrl+C.
 
 That claim is the worker job-claim lock. It is not the API `concurrency` lock: the worker does not return 409 and does not write `trigger_rejected`. Claim stores `worker_id` and `heartbeat_at`. While the run executes, the worker refreshes `heartbeat_at`. On API startup and each poll, a `running` run whose heartbeat is missing or older than `WORKER_STALE_TIMEOUT_SECONDS` is marked `failed` with `cause=stale_heartbeat`. There is no automatic requeue: a node that already succeeded is not run again. `WORKER_STALE_REQUEUE` is ignored; old `.env` files that still set it keep loading. Use Clear to choose the nodes to retry. The queue stays in PostgreSQL. There is no Celery or Redis.
 

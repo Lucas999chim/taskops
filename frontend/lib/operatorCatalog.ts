@@ -94,6 +94,7 @@ const BUILTIN_ICONS: Record<string, string> = {
   sql_check: "ShieldCheck",
   sql_branch: "GitBranch",
   sql_export: "FileText",
+  file_import: "FileSpreadsheet",
   timedelta: "Clock",
   branch: "GitBranch",
   short_circuit: "Scissors",

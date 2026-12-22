@@ -67,7 +67,12 @@ def check_node(
     reason = check_operator(
         operator,
         config,
-        CheckEnv(parents=parents, scope=scope, outgoing=tuple(outgoing or [])),
+        CheckEnv(
+            parents=parents,
+            scope=scope,
+            outgoing=tuple(outgoing or []),
+            run_id=run_id,
+        ),
     )
     if reason:
         return _fail(log_path, reason)
