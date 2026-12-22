@@ -154,6 +154,7 @@ def list_folders(request: Request, session: Session = Depends(get_db)) -> list[d
             1
             for dag in by_folder.get(folder.id, [])
             if "task.view" in dag_permissions.get(dag.id, frozenset())
+            and (dag.is_enabled or "task.edit" in dag_permissions.get(dag.id, frozenset()))
         )
         if not permissions and visible_count == 0:
             continue

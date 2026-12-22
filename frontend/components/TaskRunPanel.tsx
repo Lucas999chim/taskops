@@ -29,6 +29,7 @@ import { isRunActive, readRunLogs, type RunLogs } from "@/lib/taskWorkspace";
 export function TaskRunPanel({
   taskId,
   published,
+  taskEnabled = true,
   canTrigger,
   canCancel,
   viewRunId,
@@ -37,6 +38,7 @@ export function TaskRunPanel({
 }: {
   taskId: number;
   published: boolean;
+  taskEnabled?: boolean;
   canTrigger: boolean;
   canCancel: boolean;
   viewRunId: number | null;
@@ -232,7 +234,7 @@ export function TaskRunPanel({
   }, [viewRunId, reloadToken, refreshToken]);
 
   async function triggerRun() {
-    if (submitting || versionId === null) return;
+    if (submitting || versionId === null || !taskEnabled) return;
     const missing = requiredFieldErrors(fields, values);
     if (Object.keys(missing).length > 0) {
       setErrors(missing);
@@ -352,7 +354,12 @@ export function TaskRunPanel({
               type="primary"
               onClick={() => void triggerRun()}
               disabled={
-                !canTrigger || !published || versionId === null || submitting || schemaLoading
+                !canTrigger ||
+                !published ||
+                !taskEnabled ||
+                versionId === null ||
+                submitting ||
+                schemaLoading
               }
               loading={submitting}
             >
@@ -409,7 +416,17 @@ export function TaskRunPanel({
           </div>
         ) : null}
 
-        {!canTrigger ? (
+        {!taskEnabled ? (
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginTop: 12 }}
+            title="Task is disabled"
+            description="Re-enable this task to run it formally. You can still edit, debug, and dry-run it while it is disabled."
+          />
+        ) : null}
+
+        {!canTrigger && taskEnabled ? (
           <p className="mt-3 text-xs text-fg-muted">
             You can read this task but cannot trigger a run.
           </p>

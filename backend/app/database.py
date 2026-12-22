@@ -340,6 +340,7 @@ def _migrate_schema(connection: Connection) -> None:
     _ensure_auth_session_identity(connection)
     _ensure_user_identities(connection)
     _ensure_dag_concurrency(connection)
+    _ensure_dag_enabled(connection)
     _ensure_dag_schedule(connection)
     _ensure_dag_draft(connection)
     _ensure_dag_folder(connection)
@@ -1064,6 +1065,20 @@ def _ensure_dag_draft(connection: Connection) -> None:
     if columns is None or "draft_definition" in columns:
         return
     connection.execute(text("ALTER TABLE dags ADD COLUMN draft_definition JSON"))
+
+
+def _ensure_dag_enabled(connection: Connection) -> None:
+    """Add the Task Master Enable/Disable switch on pre-0008 databases."""
+    columns = _table_columns(connection, "dags")
+    if columns is None:
+        return
+    if "is_enabled" not in columns:
+        connection.execute(
+            text("ALTER TABLE dags ADD COLUMN is_enabled BOOLEAN NOT NULL DEFAULT TRUE")
+        )
+    connection.execute(
+        text("CREATE INDEX IF NOT EXISTS ix_dags_is_enabled ON dags (is_enabled)")
+    )
 
 
 def _ensure_dag_schedule(connection: Connection) -> None:

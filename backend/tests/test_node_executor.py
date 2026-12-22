@@ -83,7 +83,10 @@ def _db_run(run_id: int) -> Run:
         return row
 
 
-def _wait_until(check, timeout: float = 8.0) -> bool:
+def _wait_until(check, timeout: float = 30.0) -> bool:
+    # Spawning a node runner starts a fresh Python interpreter that imports the
+    # app before its operator writes a marker; loaded CI runners can need far
+    # more than the 8 s that used to be enough on an idle machine.
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if check():
@@ -506,7 +509,10 @@ def test_opt_in_timeout_kills_the_group_and_fails_the_run(client, node_mode, tmp
                     "operator": "bash",
                     "config": {
                         "command": f"echo $$ > {marker}; sleep 30",
-                        "timeout_seconds": 1,
+                        # Leave enough budget for the node runner's Python
+                        # startup under load; 1 s let the deadline expire
+                        # before bash could write the marker on slow CI.
+                        "timeout_seconds": 5,
                     },
                 },
             ],

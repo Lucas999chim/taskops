@@ -559,6 +559,8 @@ export const ACTION_LABEL: Record<string, string> = {
   sla_alert_failed: "SLA alert failed",
   scheduler_paused: "Scheduler paused",
   scheduler_resumed: "Scheduler resumed",
+  task_disabled: "Task disabled",
+  task_enabled: "Task enabled",
 };
 
 export function actionLabel(action: string): string {

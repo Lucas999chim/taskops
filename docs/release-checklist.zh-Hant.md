@@ -553,16 +553,16 @@ Login 與 service token exchange 會在送出回應之前 commit session row，�
 
 ---
 
-### UC-25 PostgreSQL 16 上 Alembic 0001 → 0006 升級
+### UC-25 PostgreSQL 16 上 Alembic 0001 → 0008 升級
 
-Alembic 鏈為 `0001_baseline` → `0002_connection_team_scope` → `0003_dag_active_version` → `0004_dag_failure_alerts` → `0005_variables` → `0006_dag_sla_alerts`；`init_db` 在 API/worker 啟動時跑 `alembic upgrade head`。
+Alembic 鏈為 `0001_baseline` → `0002_connection_team_scope` → `0003_dag_active_version` → `0004_dag_failure_alerts` → `0005_variables` → `0006_dag_sla_alerts` → `0007_trigger_task_parent` → `0008_dag_enabled_switch`；`init_db` 在 API/worker 啟動時跑 `alembic upgrade head`。
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | 在全新 PostgreSQL 16 資料庫（`DATABASE_URL` 指向它），於 `backend/` 啟用 venv，跑 `alembic upgrade 0001_baseline`，插入一筆 baseline row，再跑 `alembic upgrade head` 與 `alembic current` | 按序升級 `0002`–`0006` 無錯；`alembic current` 印 `0006_dag_sla_alerts (head)`；先前插入嘅 row 仍在 |
-| 2 | 第 1 步後檢查 schema | `variables` 存在；`data_sources`、`hosts`、`http_connections`、`smtp_connections` 有 `team_id`；`dags` 有 `active_version_id`、失敗告警欄位、`sla_seconds` 及其最低值 check；`runs` 有 `sla_alerted_at`；`alembic_version.version_num` 為 `0006_dag_sla_alerts` |
+| 1 | 在全新 PostgreSQL 16 資料庫（`DATABASE_URL` 指向它），於 `backend/` 啟用 venv，跑 `alembic upgrade 0001_baseline`，插入一筆 baseline row，再跑 `alembic upgrade head` 與 `alembic current` | 按序升級 `0002`–`0008` 無錯；`alembic current` 印 `0008_dag_enabled_switch (head)`；先前插入嘅 row 仍在 |
+| 2 | 第 1 步後檢查 schema | `variables` 存在；`data_sources`、`hosts`、`http_connections`、`smtp_connections` 有 `team_id`；`dags` 有 `active_version_id`、失敗告警欄位、`sla_seconds` 及其最低值 check，以及 `is_enabled` boolean not null default true 與索引 `ix_dags_is_enabled`；`runs` 有 `sla_alerted_at`、`parent_run_id`、`trigger_depth`；`alembic_version.version_num` 為 `0008_dag_enabled_switch` |
 | 3 | 對升級後資料庫跑 `alembic check` | 退出碼 0（`No new upgrade operations detected`） |
-| 4 | 對全新資料庫手動唔跑 `alembic`，直接起 API 與 worker | 啟動建立 schema 至 `0006_dag_sla_alerts`；第二次啟動無副作用並保留既有 row |
+| 4 | 對全新資料庫手動唔跑 `alembic`，直接起 API 與 worker | 啟動建立 schema 至 `0008_dag_enabled_switch`；第二次啟動無副作用並保留既有 row |
 
 ```bash
 cd backend && source .venv/bin/activate
@@ -701,6 +701,33 @@ Global Admin 在 Admin → System Health → Scheduler Maintenance Mode 控制�
 | 5 | 設 API `ENVIRONMENT=uat`（可選 `ENV_BANNER_LABEL=UAT-2`、`ENV_BANNER_TONE=blue`）並重啟；未登入呼叫 `GET /system/env` 及開 `/login` | 公開響應 `{environment_label: "UAT", environment_tone: "amber"}`（或清理後嘅覆寫值，最多 24 字元；非法 tone 回退）；徽章出現在 `/login` 與控制台頁頭；瀏覽器標題每次路由只加一次前綴 `[UAT] ` |
 | 6 | 分別試 `ENVIRONMENT=production` → `PROD` red；`staging` → `STAGING` amber；`development` → `DEV` neutral；未知 `qa2` → `QA2` neutral | 每個推斷都符合；`GET /system/env` 只返回解析後清理過嘅 label 與 tone |
 
+### UC-34 Task Master Enable/Disable Switch（任務總開關）
+
+編輯者與 Global Admin 可在任務工作區頁頭一鍵將任務離線／重新上線，歷史 run、log、版本與已儲存排程設定全部保留。前置：以 Global Admin（或該任務 Editor）登入，已有一個已發佈並儲存排程的任務。
+
+| # | 操作 | 期望 |
+|---|---|---|
+| 1 | 在 `/tasks/:id` 打開已發佈且有排程的任務 | 頁頭有 Enabled 開關；關閉時彈出確認 `Disable this task? Runners won't see it, external API/triggers will be rejected, and schedules will pause.`；確認後頁頭與 Tasks explorer 顯示灰淡 `Disabled` 徽章、隱藏 `Next`，並寫入 `task_disabled` 審計 |
+| 2 | 停用後以 Runner、Viewer 或 Service Account 打開 `/tasks`、`/` dashboard 與 `GET /dags` | 所有任務清單與 dashboard 都看不到該任務；`GET /dags/{id}` 與 `/dags/{id}/versions` 回 404（service account 403）；`/auth/permissions` 不再列出該任務；Editor／Admin 仍可在 `/dags` 與 dashboard 看到它，附 `is_enabled: false` 與 `Disabled` 徽章 |
+| 3 | 以持有 `task.trigger` 的 Runner、已授權 Service Account 或 Integration API 對停用任務呼叫 `POST /dags/{id}/trigger` | 409，`detail` 必須是 `Task is disabled.`；`trigger_rejected` 審計的 `detail.reason = task_disabled`；`trigger_task` 指向停用任務時清楚失敗並顯示 `Target task is disabled`；不建立任何新 run |
+| 4 | Editor 打開停用任務，執行編輯、發佈、debug、dry-run、try-run；Viewer／Runner 從 `/runs` 打開歷史 run | 編輯、發佈、debug、dry-run、try-run 全部照常成功；持有 `task.view` 者仍可在 `/runs` 與 `/runs/{id}` 讀取歷史 run |
+| 5 | 停用期間有到期排程時呼叫 `POST /scheduler/tick`；之後重新啟用任務 | 停用時 tick 不建立任何 run 或 `schedule_fires`；重新啟用寫入 `task_enabled`、保留已儲存 cron／daily 規則、將 `schedule_cursor` 推進到現在、刪除未認領的待觸發 fire，重新啟用後下一次 tick 不會補跑停用期間錯過的窗口 |
+| 6 | 匯出停用任務，再匯入為新任務及 Clone | 匯出 `task.is_enabled` 為 `false`；Import 與 Clone 都建立 `is_enabled: true`、`published: false`、`schedule_enabled: false` 的任務；Audit 頁將 `task_disabled` 顯示為 `Task disabled`、`task_enabled` 顯示為 `Task enabled` |
+| 7 | 在 PostgreSQL 16（全新或已有資料）由 `0007_trigger_task_parent` 跑 `alembic upgrade head`，再 downgrade 到 `0007` 並重新 upgrade | `dags.is_enabled` 為 boolean not null default true 並有 `ix_dags_is_enabled`；既有任務維持啟用；downgrade 只移除欄位／索引並保留資料；重新 upgrade 恢復 |
+
+```bash
+curl -s -X PATCH "http://127.0.0.1:8765/dags/$DAG" \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"is_enabled": false}'
+# 200: is_enabled false，已儲存排程欄位不變
+curl -s -o /tmp/disabled-trigger.json -w '%{http_code}\n' \
+  -X POST "http://127.0.0.1:8765/dags/$DAG/trigger" \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{}'
+# 409; detail is Task is disabled.
+```
+
+---
+
 ---
 
 ## D. 最短發佈冒煙包（約 20 分鐘）
@@ -709,7 +736,7 @@ Global Admin 在 Admin → System Health → Scheduler Maintenance Mode 控制�
 2. B4 常量自檢
 3. UC-01、UC-02 全表、UC-03、UC-04、UC-05、UC-06、UC-11、UC-12、UC-13、UC-15
 4. 記錄結果：日期 / commit SHA / 機器 / 是否全綠 / 失敗項編號
-5. 上 Production/UAT 前，跑平台檢查：UC-25（Alembic 0001 → 0006）、UC-26（生產 fail-fast + Secure cookie）、UC-27（metrics + `/api-docs`）、UC-28（Variables）、UC-29（Failure/SLA alerts）、UC-30（Pause Scheduler）、UC-31（Task JSON transfer）、UC-32（Version Diff + log search）、UC-33（改密碼 + Environment Badge）
+5. 上 Production/UAT 前，跑平台檢查：UC-25（Alembic 0001 → 0008）、UC-26（生產 fail-fast + Secure cookie）、UC-27（metrics + `/api-docs`）、UC-28（Variables）、UC-29（Failure/SLA alerts）、UC-30（Pause Scheduler）、UC-31（Task JSON transfer）、UC-32（Version Diff + log search）、UC-33（改密碼 + Environment Badge）、UC-34（Task Master Enable/Disable Switch）
 
 ---
 

@@ -36,7 +36,7 @@ from app.services.access import (
     is_global_admin,
     is_service_account,
     task_permissions_many,
-    visible_dag_ids,
+    visible_task_ids,
 )
 from app.services.graph import is_empty_graph
 from app.services.heartbeat import latest_worker_heartbeat
@@ -325,6 +325,7 @@ def _task_rows(
                 "name": dag.name,
                 "folder_id": dag.folder_id,
                 "folder_name": folder_names.get(dag.folder_id) if dag.folder_id else None,
+                "is_enabled": bool(dag.is_enabled),
                 "published": published,
                 "permissions": sorted(permissions.get(dag.id, frozenset())),
                 "last_run": history[0] if history else None,
@@ -637,7 +638,7 @@ def dashboard_summary(
     if is_service_account(actor):
         return _empty(session, actor, folder_id, window=window)
 
-    visible = visible_dag_ids(session, actor)
+    visible = visible_task_ids(session, actor)
     if folder_id is not None:
         folder_dag_ids = set(
             session.scalars(select(Dag.id).where(Dag.folder_id == folder_id)).all()

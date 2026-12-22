@@ -393,13 +393,16 @@ def visible_dag_ids(session: Session, actor: Actor) -> set[int]:
 
         if actor.service_account_id is None:
             return set()
-        query = select(ServiceAccountGrant.dag_id).where(
-            ServiceAccountGrant.service_account_id == actor.service_account_id
+        query = (
+            select(ServiceAccountGrant.dag_id)
+            .join(Dag, Dag.id == ServiceAccountGrant.dag_id)
+            .where(
+                ServiceAccountGrant.service_account_id == actor.service_account_id,
+                Dag.is_enabled.is_(True),
+            )
         )
         if not examples_visible:
-            query = query.join(Dag, Dag.id == ServiceAccountGrant.dag_id).where(
-                Dag.is_example.is_(False)
-            )
+            query = query.where(Dag.is_example.is_(False))
         return set(session.scalars(query).all())
     if not actor.username:
         return set()
@@ -432,6 +435,33 @@ def visible_dag_ids(session: Session, actor: Actor) -> set[int]:
         dag.id
         for dag in candidates
         if "task.view" in permissions.get(dag.id, frozenset())
+    }
+
+
+def visible_task_ids(session: Session, actor: Actor) -> set[int]:
+    """Task ids shown in task lists and the dashboard.
+
+    A disabled task is hidden from actors without ``task.edit`` (Runners,
+    Viewers, Service Accounts). Editors and admins keep seeing it so they can
+    inspect, prepare, and re-enable it. ``visible_dag_ids`` stays the broader
+    "may view" set so historical runs of a disabled task remain readable.
+    """
+    visible = visible_dag_ids(session, actor)
+    if not visible or is_global_admin(actor):
+        return visible
+    disabled = set(
+        session.scalars(
+            select(Dag.id).where(Dag.id.in_(visible), Dag.is_enabled.is_(False))
+        ).all()
+    )
+    if not disabled:
+        return visible
+    dags = session.scalars(select(Dag).where(Dag.id.in_(disabled))).all()
+    permissions = task_permissions_many(session, actor, dags)
+    return {
+        dag_id
+        for dag_id in visible
+        if dag_id not in disabled or "task.edit" in permissions.get(dag_id, frozenset())
     }
 
 
@@ -581,6 +611,20 @@ def require_task_perm(
     permissions = task_permissions(session, actor, dag)
     if permission not in permissions:
         raise AccessDenied(403, "forbidden")
+    return dag, permissions
+
+
+def require_visible_task_perm(
+    session: Session, actor: Actor, dag_id: int, permission: Permission = "task.view"
+) -> tuple[Dag, frozenset[str]]:
+    """Like :func:`require_task_perm`, but hides disabled tasks from non-editors.
+
+    A disabled task answers exactly like a missing task (404 ``dag not found``)
+    to any actor without ``task.edit`` so its existence is not leaked.
+    """
+    dag, permissions = require_task_perm(session, actor, dag_id, permission)
+    if not dag.is_enabled and "task.edit" not in permissions:
+        raise AccessDenied(404, "dag not found")
     return dag, permissions
 
 

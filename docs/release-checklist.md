@@ -553,16 +553,16 @@ Login and service-token exchange commit the session row before the response is s
 
 ---
 
-### UC-25 Alembic 0001 → 0006 upgrade on PostgreSQL 16
+### UC-25 Alembic 0001 → 0008 upgrade on PostgreSQL 16
 
-The Alembic chain is `0001_baseline` → `0002_connection_team_scope` → `0003_dag_active_version` → `0004_dag_failure_alerts` → `0005_variables` → `0006_dag_sla_alerts`; `init_db` runs `alembic upgrade head` at API/worker startup.
+The Alembic chain is `0001_baseline` → `0002_connection_team_scope` → `0003_dag_active_version` → `0004_dag_failure_alerts` → `0005_variables` → `0006_dag_sla_alerts` → `0007_trigger_task_parent` → `0008_dag_enabled_switch`; `init_db` runs `alembic upgrade head` at API/worker startup.
 
 | # | Action | Expected |
 |---|---|---|
-| 1 | On a fresh PostgreSQL 16 database (`DATABASE_URL` pointing at it), from `backend/` with the venv active, run `alembic upgrade 0001_baseline`, insert one baseline row, then run `alembic upgrade head` and `alembic current` | Upgrades apply `0002`–`0006` in order with no error; `alembic current` prints `0006_dag_sla_alerts (head)`; the inserted row survives |
-| 2 | Inspect the schema after step 1 | `variables` exists; `data_sources`, `hosts`, `http_connections`, `smtp_connections` have `team_id`; `dags` has `active_version_id`, failure-alert columns, and `sla_seconds` with its minimum check; `runs` has `sla_alerted_at`; `alembic_version.version_num` is `0006_dag_sla_alerts` |
+| 1 | On a fresh PostgreSQL 16 database (`DATABASE_URL` pointing at it), from `backend/` with the venv active, run `alembic upgrade 0001_baseline`, insert one baseline row, then run `alembic upgrade head` and `alembic current` | Upgrades apply `0002`–`0008` in order with no error; `alembic current` prints `0008_dag_enabled_switch (head)`; the inserted row survives |
+| 2 | Inspect the schema after step 1 | `variables` exists; `data_sources`, `hosts`, `http_connections`, `smtp_connections` have `team_id`; `dags` has `active_version_id`, failure-alert columns, `sla_seconds` with its minimum check, and `is_enabled` boolean not null default true with index `ix_dags_is_enabled`; `runs` has `sla_alerted_at`, `parent_run_id`, and `trigger_depth`; `alembic_version.version_num` is `0008_dag_enabled_switch` |
 | 3 | Run `alembic check` on the upgraded database | Exits 0 (`No new upgrade operations detected`) |
-| 4 | Start the API and worker against a fresh database without running `alembic` manually | Startup creates the schema at `0006_dag_sla_alerts`; a second start is a no-op and keeps existing rows |
+| 4 | Start the API and worker against a fresh database without running `alembic` manually | Startup creates the schema at `0008_dag_enabled_switch`; a second start is a no-op and keeps existing rows |
 
 ```bash
 cd backend && source .venv/bin/activate
@@ -701,6 +701,33 @@ Export is credential-free; import and clone only bind connections visible in the
 | 5 | Set `ENVIRONMENT=uat` on the API (optionally `ENV_BANNER_LABEL=UAT-2`, `ENV_BANNER_TONE=blue`) and restart; call `GET /system/env` signed out and load `/login` | Public response `{environment_label: "UAT", environment_tone: "amber"}` (or the sanitized override, max 24 chars; invalid tone falls back); the badge appears on `/login` and in the console header; the browser title is prefixed `[UAT] ` once per route |
 | 6 | Try `ENVIRONMENT=production` → `PROD` red; `staging` → `STAGING` amber; `development` → `DEV` neutral; unknown `qa2` → `QA2` neutral | Each inference matches; `GET /system/env` returns only the resolved sanitized label and tone |
 
+### UC-34 Task Master Enable/Disable Switch
+
+Editors and Global Admins toggle a task offline and back online from the task workspace header switch without losing runs, logs, versions, or schedule configuration. Precondition: signed in as Global Admin (or an Editor on the task) and a published task with a saved schedule.
+
+| # | Action | Expected |
+|---|---|---|
+| 1 | Open a published task with a saved schedule in `/tasks/:id` | Header shows an Enabled switch; clicking it opens the confirmation `Disable this task? Runners won't see it, external API/triggers will be rejected, and schedules will pause.`; confirming shows a muted `Disabled` badge in the header and Tasks explorer, hides `Next`, and writes `task_disabled` audit |
+| 2 | Open `/tasks`, `/` dashboard, and `GET /dags` as a Runner, Viewer, or Service Account after the task is disabled | The task is absent from all task lists and the dashboard; `GET /dags/{id}` and `/dags/{id}/versions` return 404 (service accounts 403); `/auth/permissions` omits the task; `/dags` and the dashboard still show it to Editors/Admins with `is_enabled: false` and a `Disabled` badge |
+| 3 | As a Runner holding `task.trigger`, a granted Service Account, or through the Integration API, call `POST /dags/{id}/trigger` on the disabled task | 409 with `detail` exactly `Task is disabled.`; a `trigger_rejected` audit has `detail.reason = task_disabled`; `trigger_task` targeted at the disabled task fails cleanly with `Target task is disabled`; no new run is created |
+| 4 | As an Editor, open the disabled task and edit, publish, debug, dry-run, and try-run it; open a historical run from `/runs` as a Viewer or Runner | Editing, publishing, debug, dry-run, and try-run still succeed; historical runs stay readable on `/runs` and `/runs/{id}` for `task.view` holders |
+| 5 | Leave a due schedule while disabled and call `POST /scheduler/tick`; then re-enable the task | Disabled ticks create zero runs and zero `schedule_fires`; re-enabling writes `task_enabled`, keeps the saved cron/daily rule, advances `schedule_cursor` to now, deletes pending unclaimed fires, and the next tick after re-enable does not replay missed windows |
+| 6 | Export the disabled task, then import it as a new task and clone it | Export `task.is_enabled` is `false`; Import and Clone both create a task with `is_enabled: true`, `published: false`, and `schedule_enabled: false`; the Audit page labels `task_disabled` as `Task disabled` and `task_enabled` as `Task enabled` |
+| 7 | Run `alembic upgrade head` from `0007_trigger_task_parent` on PostgreSQL 16 (fresh or with existing rows), then downgrade to `0007` and upgrade again | `dags.is_enabled` exists as boolean not null default true with `ix_dags_is_enabled`; existing tasks stay enabled; downgrade removes only the column/index and keeps rows; re-upgrade restores them |
+
+```bash
+curl -s -X PATCH "http://127.0.0.1:8765/dags/$DAG" \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"is_enabled": false}'
+# 200: is_enabled false, saved schedule fields intact
+curl -s -o /tmp/disabled-trigger.json -w '%{http_code}\n' \
+  -X POST "http://127.0.0.1:8765/dags/$DAG/trigger" \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{}'
+# 409; detail is Task is disabled.
+```
+
+---
+
 ---
 
 ## D. Shortest release smoke set (about 20 minutes)
@@ -709,7 +736,7 @@ Export is credential-free; import and clone only bind connections visible in the
 2. The B4 constant self-check
 3. UC-01, the full UC-02 table, UC-03, UC-04, UC-05, UC-06, UC-11, UC-12, UC-13, UC-15
 4. Record the result: date / commit SHA / machine / all green or not / failing item numbers
-5. Before a Production/UAT release, run the platform checks: UC-25 (Alembic 0001 → 0006), UC-26 (production fail-fast + Secure cookie), UC-27 (metrics + `/api-docs`), UC-28 (Variables), UC-29 (Failure/SLA alerts), UC-30 (Pause Scheduler), UC-31 (Task JSON transfer), UC-32 (Version Diff + log search), UC-33 (password change + Environment Badge)
+5. Before a Production/UAT release, run the platform checks: UC-25 (Alembic 0001 → 0008), UC-26 (production fail-fast + Secure cookie), UC-27 (metrics + `/api-docs`), UC-28 (Variables), UC-29 (Failure/SLA alerts), UC-30 (Pause Scheduler), UC-31 (Task JSON transfer), UC-32 (Version Diff + log search), UC-33 (password change + Environment Badge), UC-34 (Task Master Enable/Disable Switch)
 
 ---
 

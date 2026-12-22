@@ -179,7 +179,7 @@ def preview_schedule(
 def read_schedule(session: Session, dag: Dag, *, published: bool, now: datetime | None = None) -> dict:
     moment = _naive_utc(now) if now is not None else utcnow()
     document = _payload(dag, published=published, now=moment)
-    if not (bool(dag.schedule_enabled) and published):
+    if not (bool(dag.schedule_enabled) and published and bool(dag.is_enabled)):
         return document
     preview = _macau_preview(_spec(dag), _cursor(dag, moment))
     return {
@@ -294,7 +294,7 @@ def summarize_schedule(dag: Dag, *, published: bool, now: datetime | None = None
     """List fields. Enabled is false until the task is published."""
     moment = _naive_utc(now) if now is not None else utcnow()
     stored = _spec(dag)
-    active = bool(dag.schedule_enabled) and published
+    active = bool(dag.schedule_enabled) and published and bool(dag.is_enabled)
     return {
         "schedule_enabled": active,
         "schedule_timezone": dag.schedule_timezone if active else None,
@@ -393,7 +393,12 @@ def tick_schedules(now: datetime | None = None) -> dict:
         # runs that are already in progress stay on their own paths.
         if scheduler_maintenance(session)["paused"]:
             return {"created_run_ids": []}
-        dags = session.scalars(select(Dag).where(Dag.schedule_enabled.is_(True))).all()
+        dags = session.scalars(
+            select(Dag).where(
+                Dag.schedule_enabled.is_(True),
+                Dag.is_enabled.is_(True),
+            )
+        ).all()
         for dag in dags:
             try:
                 with session.begin_nested():
@@ -404,6 +409,30 @@ def tick_schedules(now: datetime | None = None) -> dict:
     if created:
         logger.info("scheduled runs created: %s", created)
     return {"created_run_ids": created}
+
+
+def clear_pending_schedule_fires(session: Session, dag_id: int) -> None:
+    """Drop unclaimed fires so a paused schedule never replays them."""
+    session.execute(
+        delete(ScheduleFire).where(
+            ScheduleFire.dag_id == dag_id,
+            ScheduleFire.run_id.is_(None),
+        )
+    )
+
+
+def advance_cursor_for_reenable(session: Session, dag: Dag) -> bool:
+    """Skip missed windows when a disabled task is switched back on.
+
+    Pending unclaimed fires are always cleared. When the saved schedule is
+    enabled, the cursor moves to now so re-enabling never catches up windows
+    that passed while the task was disabled. Returns whether the cursor moved.
+    """
+    clear_pending_schedule_fires(session, dag.id)
+    if not dag.schedule_enabled:
+        return False
+    dag.schedule_cursor = utcnow()
+    return True
 
 
 def advance_schedule_cursors(session: Session, moment: datetime | None = None) -> int:
@@ -439,6 +468,8 @@ def is_published_dag(session: Session, dag_id: int) -> bool:
 
 
 def _tick_dag(session: Session, dag: Dag, moment: datetime) -> list[int]:
+    if not dag.is_enabled:
+        return []
     if not is_published_dag(session, dag.id):
         dag.schedule_cursor = moment
         return []
@@ -779,7 +810,7 @@ def _fire_key(dag_id: int, kind: FireKind, utc: datetime) -> str:
 
 def _payload(dag: Dag, *, published: bool, now: datetime) -> dict:
     spec = _spec(dag)
-    active = bool(dag.schedule_enabled) and published
+    active = bool(dag.schedule_enabled) and published and bool(dag.is_enabled)
     return {
         "dag_id": dag.id,
         "enabled": bool(dag.schedule_enabled),
