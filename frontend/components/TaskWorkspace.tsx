@@ -1489,7 +1489,7 @@ export function TaskWorkspace() {
               ) : null}
               <div className="ml-auto flex items-center gap-2 pb-1 text-[11px] text-fg-muted">
                 {detail.is_enabled !== false && detail.schedule_enabled && detail.schedule_next_run_at ? (
-                  <span className="inline-flex items-center gap-1">
+                  <span data-testid="task-next-run" className="inline-flex items-center gap-1">
                     <CalendarClock className="size-3.5" aria-hidden="true" />
                     Next {formatInZone(detail.schedule_next_run_at, detail.schedule_timezone ?? "")}
                     {me?.scheduler_paused?.paused === true ? (

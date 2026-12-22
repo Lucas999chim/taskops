@@ -145,7 +145,7 @@ test("task master switch hides a disabled task from Runners while Editors keep i
   await expect(enabledSwitch).toBeVisible();
   await expect(enabledSwitch).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("task-enabled-state")).toHaveText("Enabled");
-  await expect(page.getByText(/^Next /).first()).toBeVisible();
+  await expect(page.getByTestId("task-next-run")).toBeVisible();
 
   // Disabling asks for confirmation with the agreed copy.
   await enabledSwitch.click();
@@ -155,16 +155,23 @@ test("task master switch hides a disabled task from Runners while Editors keep i
   await expect(enabledSwitch).toHaveAttribute("aria-checked", "false");
   await expect(page.getByTestId("task-enabled-state")).toHaveText("Disabled");
   await expect(page.getByTestId("task-disabled-badge")).toBeVisible();
-  await expect(page.getByTestId("explorer-task-disabled")).toBeVisible();
-  await expect(page.getByText(/^Next /)).toHaveCount(0);
+  await expect(
+    page
+      .locator('aside[aria-label="Task explorer"]')
+      .getByRole("link", { name: taskName, exact: true })
+      .getByTestId("explorer-task-disabled"),
+  ).toBeVisible();
+  await expect(page.getByTestId("task-next-run")).toHaveCount(0);
   // The saved schedule rule stays visible to Editors while paused.
   await expect(page.getByTestId("task-schedule")).toContainText("Daily 09:00");
 
-  // Tasks table and Dashboard show the muted badge to admins.
+  // The Tasks page explorer and Dashboard show the muted badge to admins.
   await page.goto("/tasks");
-  const tableRow = page.getByRole("row").filter({ hasText: taskName });
-  await expect(tableRow).toBeVisible();
-  await expect(tableRow.getByTestId("task-row-disabled")).toBeVisible();
+  const adminExplorerLink = page
+    .locator('aside[aria-label="Task explorer"]')
+    .getByRole("link", { name: taskName, exact: true });
+  await expect(adminExplorerLink).toBeVisible();
+  await expect(adminExplorerLink.getByTestId("explorer-task-disabled")).toBeVisible();
   await page.goto("/");
   const dashboardTask = page
     .getByTestId("dashboard-task")
@@ -219,7 +226,7 @@ test("task master switch hides a disabled task from Runners while Editors keep i
   await expect(editorSwitch).toHaveAttribute("aria-checked", "true");
   await expect(editorPage.getByTestId("task-enabled-state")).toHaveText("Enabled");
   await expect(editorPage.getByTestId("task-disabled-badge")).toHaveCount(0);
-  await expect(editorPage.getByText(/^Next /).first()).toBeVisible();
+  await expect(editorPage.getByTestId("task-next-run")).toBeVisible();
   await editorContext.close();
 
   // Re-enabled: Runner sees the task again and can open its workspace.
