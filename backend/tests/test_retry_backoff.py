@@ -96,6 +96,13 @@ def _ts(value: str) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
+def _sleep_until(moment: datetime) -> None:
+    """Sleep until the wall clock has passed ``moment``."""
+    remaining = (moment - datetime.now(timezone.utc)).total_seconds()
+    if remaining > 0:
+        time.sleep(remaining + 0.05)
+
+
 def _flaky_command(marker, fail_times: int = 1) -> str:
     return (
         f'c=$(cat "{marker}" 2>/dev/null || echo 0); c=$((c+1)); '
@@ -363,21 +370,19 @@ def test_retry_backoff_parks_without_a_slot_and_doubles_the_wait(
     ).json()["content"]
     assert expected_first in retry_log
 
-    # Before the wake time the retry is not claimed.
-    poll_once()
+    # Before the wake time the retry is not woken or claimed. Drive the wake
+    # gate with an explicit clock so a slow runner cannot let the 1s window
+    # expire while the assertions above run.
+    first_due = _ts(first_wait["reschedule_at"])
+    assert wake_due_reschedules(first_due - timedelta(milliseconds=1)) == 0
     rows = _rows(client.get(f"/runs/{run_id}").json(), "flaky")
     assert [row["status"] for row in rows] == ["failed", "rescheduled"]
     assert marker.read_text(encoding="utf-8").strip() == "1"
 
     # Wait for the first retry; its failure schedules the second wait (~2s).
-    deadline = time.monotonic() + 6
-    while time.monotonic() < deadline:
-        poll_once()
-        body = client.get(f"/runs/{run_id}").json()
-        rows = _rows(body, "flaky")
-        if len(rows) >= 3:
-            break
-        time.sleep(0.05)
+    _sleep_until(first_due)
+    poll_once()
+    body = client.get(f"/runs/{run_id}").json()
     assert body["status"] == "running", body
     rows = _rows(body, "flaky")
     assert [row["status"] for row in rows] == ["failed", "failed", "rescheduled"]
@@ -402,14 +407,15 @@ def test_retry_backoff_parks_without_a_slot_and_doubles_the_wait(
         counter = session.get(RuntimeCounter, RUNTIME_COUNTER_ID)
         assert counter is None or counter.running_nodes == 0
 
+    # The doubled wait is not woken early either.
+    second_due = _ts(second_wait["reschedule_at"])
+    assert wake_due_reschedules(second_due - timedelta(milliseconds=1)) == 0
+    assert marker.read_text(encoding="utf-8").strip() == "2"
+
     # The third attempt wakes after ~2s and succeeds.
-    deadline = time.monotonic() + 6
-    while time.monotonic() < deadline:
-        poll_once()
-        body = client.get(f"/runs/{run_id}").json()
-        if body["status"] != "running":
-            break
-        time.sleep(0.05)
+    _sleep_until(second_due)
+    poll_once()
+    body = client.get(f"/runs/{run_id}").json()
     assert body["status"] == "success", body
     rows = _rows(body, "flaky")
     assert [row["retry_index"] for row in rows] == [0, 1, 2]
