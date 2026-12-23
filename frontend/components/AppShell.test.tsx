@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppShell } from "@/components/AppShell";
 import { UIProvider } from "@/components/ui/kit";
+import { announceBrandIconVersion } from "@/lib/brandIcon";
 
 const session = vi.hoisted(() => ({
   me: null as null | {
@@ -76,6 +77,7 @@ describe("AppShell change-password entry", () => {
   afterEach(() => {
     act(() => root.unmount());
     document.body.innerHTML = "";
+    document.head.innerHTML = "";
     document.title = "";
     session.me = null;
     vi.unstubAllGlobals();
@@ -215,7 +217,41 @@ describe("AppShell change-password entry", () => {
     expect(document.title).toBe("Dashboard · TaskOps");
   });
 
-  it("shows the amber maintenance banner with the reason while schedules are paused", async () => {
+  it("switches the sidebar brand mark and favicon to the versioned custom icon and back", async () => {
+    document.head.innerHTML = '<link rel="icon" href="/favicon.ico">';
+    mockEnv({
+      environment_label: "DEV",
+      environment_tone: "neutral",
+      brand_icon_version: "abc123def456",
+    });
+    session.me = { username: "admin", role: "admin", auth_source: "local" };
+    render();
+    await settle();
+
+    const image = document.querySelector<HTMLImageElement>('header img[alt="TaskOps"]');
+    expect(image).not.toBeNull();
+    expect(image?.getAttribute("src")).toBe(
+      "/api/system/brand-icon?v=abc123def456",
+    );
+    expect(
+      document.head
+        .querySelector('link[rel~="icon"]')
+        ?.getAttribute("href"),
+    ).toBe("/api/system/brand-icon?v=abc123def456");
+
+    act(() => announceBrandIconVersion(null));
+    await settle();
+
+    expect(document.querySelector('header img[alt="TaskOps"]')).toBeNull();
+    expect(document.querySelector("header")?.textContent).toContain("TO");
+    expect(
+      document.head
+        .querySelector('link[rel~="icon"]')
+        ?.getAttribute("href"),
+    ).toBe("/favicon.ico");
+  });
+
+  it("shows an amber maintenance banner with the reason while schedules are paused", async () => {
     mockEnv({ environment_label: "DEV", environment_tone: "neutral" });
     session.me = {
       username: "viewer",

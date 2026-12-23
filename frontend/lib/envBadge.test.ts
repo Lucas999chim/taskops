@@ -12,21 +12,34 @@ import {
 } from "@/lib/envBadge";
 
 describe("environment badge response parsing", () => {
-  it("accepts only the narrow environment_label and environment_tone contract", () => {
+  it("accepts the environment badge plus an optional brand icon version", () => {
     for (const environment_tone of ENV_BADGE_TONES) {
       expect(readEnvBadge({ environment_label: "UAT", environment_tone })).toEqual({
         environment_label: "UAT",
         environment_tone,
+        brand_icon_version: null,
       });
     }
     expect(
       readEnvBadge({
         environment_label: " PROD\nEU ",
         environment_tone: "red",
+        brand_icon_version: "0123456789ab",
         secret: "hidden",
         version: "1.2.3",
       }),
-    ).toEqual({ environment_label: "PROD EU", environment_tone: "red" });
+    ).toEqual({
+      environment_label: "PROD EU",
+      environment_tone: "red",
+      brand_icon_version: "0123456789ab",
+    });
+    expect(
+      readEnvBadge({
+        environment_label: "UAT",
+        environment_tone: "amber",
+        brand_icon_version: "  ",
+      })?.brand_icon_version,
+    ).toBeNull();
   });
 
   it("rejects malformed payloads, legacy label/tone fields, and unknown tones", () => {

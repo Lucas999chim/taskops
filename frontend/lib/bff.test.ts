@@ -61,11 +61,17 @@ describe("BFF request guards", () => {
     expect(isSecureRequest(proxied)).toBe(true);
   });
 
-  it("exposes only GET/HEAD /api/system/env as a public BFF route", () => {
+  it("exposes only GET/HEAD /api/system/env and /api/system/brand-icon as public BFF routes", () => {
     expect(isPublicBffRequest("GET", "/api/system/env")).toBe(true);
     expect(isPublicBffRequest("HEAD", "/api/system/env")).toBe(true);
+    expect(isPublicBffRequest("GET", "/api/system/brand-icon")).toBe(true);
+    expect(isPublicBffRequest("HEAD", "/api/system/brand-icon")).toBe(true);
     expect(isPublicBffRequest("POST", "/api/system/env")).toBe(false);
+    expect(isPublicBffRequest("POST", "/api/system/brand-icon")).toBe(false);
+    expect(isPublicBffRequest("PUT", "/api/system/brand-icon")).toBe(false);
+    expect(isPublicBffRequest("DELETE", "/api/system/brand-icon")).toBe(false);
     expect(isPublicBffRequest("GET", "/api/system/env/extra")).toBe(false);
+    expect(isPublicBffRequest("GET", "/api/system/brand-icon/extra")).toBe(false);
     expect(isPublicBffRequest("GET", "/api/system/env/../dags")).toBe(false);
     expect(isPublicBffRequest("GET", "/api/system")).toBe(false);
     expect(isPublicBffRequest("GET", "/api/dags")).toBe(false);

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -48,9 +48,18 @@ from app.services.api_docs_settings import (
     unknown_operations,
 )
 from app.services.audit_log import (
+    BRAND_ICON_RESET,
+    BRAND_ICON_UPDATED,
     SCHEDULER_PAUSED,
     SCHEDULER_RESUMED,
     append_audit,
+)
+from app.services.brand_icon import (
+    BRAND_ICON_KEY,
+    MAX_BRAND_ICON_BYTES,
+    BrandIconError,
+    reset_brand_icon,
+    save_brand_icon,
 )
 from app.services.connection_scope import team_connection_bindings
 from app.services.lifecycle import utcnow
@@ -525,6 +534,71 @@ def update_examples_setting(
         if isinstance(row.value, bool)
         else DEFAULT_SHOW_BUILTIN_EXAMPLES
     }
+
+
+@router.put("/admin/settings/brand-icon")
+async def update_brand_icon(
+    request: Request,
+    file: UploadFile = File(...),
+    session: Session = Depends(get_db),
+) -> dict:
+    """Upload a raster brand icon. Global admin only; applies immediately."""
+    actor = current_actor(request)
+    if not is_global_admin(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    try:
+        data = await file.read(MAX_BRAND_ICON_BYTES + 1)
+    finally:
+        await file.close()
+    if len(data) > MAX_BRAND_ICON_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"brand icon must be {MAX_BRAND_ICON_BYTES // 1024} KB or smaller",
+        )
+    try:
+        saved = save_brand_icon(session, data)
+    except BrandIconError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    append_audit(
+        session,
+        actor=actor.username,
+        action=BRAND_ICON_UPDATED,
+        resource_type="system_setting",
+        resource_id=BRAND_ICON_KEY,
+        detail={
+            "content_type": saved.content_type,
+            "size_bytes": len(saved.data),
+            "version": saved.version,
+        },
+    )
+    session.commit()
+    return {
+        "has_custom_icon": True,
+        "version": saved.version,
+        "content_type": saved.content_type,
+        "updated_at": saved.updated_at,
+    }
+
+
+@router.delete("/admin/settings/brand-icon")
+def delete_brand_icon(
+    request: Request, session: Session = Depends(get_db)
+) -> dict:
+    """Remove the custom icon so every surface uses the default TO mark."""
+    actor = current_actor(request)
+    if not is_global_admin(actor):
+        raise HTTPException(status_code=403, detail="forbidden")
+    previous = reset_brand_icon(session)
+    append_audit(
+        session,
+        actor=actor.username,
+        action=BRAND_ICON_RESET,
+        resource_type="system_setting",
+        resource_id=BRAND_ICON_KEY,
+        detail={"previous_version": previous.version if previous is not None else None},
+    )
+    session.commit()
+    return {"has_custom_icon": False, "version": None}
 
 
 @router.get("/admin/settings/scheduler")

@@ -4,6 +4,7 @@ import {
   ENV_BADGE_TONE_CLASSES,
   useEnvDocumentTitle,
   useSystemEnv,
+  type EnvBadgeInfo,
 } from "@/lib/envBadge";
 import { cn } from "@/lib/utils";
 
@@ -12,8 +13,13 @@ import { cn } from "@/lib/utils";
  * label and tone come from the backend's public GET /system/env endpoint so
  * the header, login page, and tab title share one source of truth.
  */
-export function EnvBadge({ className }: { className?: string }) {
-  const env = useSystemEnv();
+export function EnvBadgeView({
+  env,
+  className,
+}: {
+  env: EnvBadgeInfo | null;
+  className?: string;
+}) {
   useEnvDocumentTitle(env?.environment_label ?? "");
 
   if (!env) return null;
@@ -33,4 +39,10 @@ export function EnvBadge({ className }: { className?: string }) {
       <span className="min-w-0 truncate">{env.environment_label}</span>
     </span>
   );
+}
+
+/** Standalone pill that owns the public /system/env fetch. */
+export function EnvBadge({ className }: { className?: string }) {
+  const env = useSystemEnv();
+  return <EnvBadgeView env={env} className={className} />;
 }
