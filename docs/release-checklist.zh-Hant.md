@@ -3,7 +3,7 @@
 [English](release-checklist.md) | **繁體中文**
 
 倉：https://github.com/Lucas999chim/taskops · `main` · public
-狀態：現行平台嘅發佈驗證清單，已按 `main@8c2ec49`（2026-12-21）對齊。以下每一步都可以直接對住 A 節起好嘅 stack 執行。
+狀態：現行平台嘅發佈驗證清單，已按 `main@9721398`（2026-12-24）對齊。以下每一步都可以直接對住 A 節起好嘅 stack 執行。
 口徑（Lucas 已拍板）：角色名 `developer`；Clear **僅**在非 `running`/`queued` 時可清；彈窗**默認級聯下游但可選**；確認文案「I understand there is no automatic rollback, and I confirm.」。
 API 與介面文案為英文；指令假設 A 節嘅 stack 已啟動，`$TOKEN` 為 Global Admin 登入取得嘅 bearer token（見 README Exercise）。
 
@@ -85,11 +85,12 @@ s = get_settings()
 assert CLEAR_CONFIRM_TEXT == "I understand there is no automatic rollback, and I confirm."
 assert OPERATORS == (
     "sql_execute", "sql_check", "sql_branch", "ssh", "bash", "timedelta",
-    "python", "python_branch", "python_sensor", "branch", "empty",
-    "sql_export", "http", "sftp", "sftp_sensor", "sql_sensor",
-    "external_task_sensor", "send_email",
+    "python", "python_branch", "python_sensor", "branch", "short_circuit",
+    "empty", "sql_export", "file_import", "file_compress", "http",
+    "http_sensor", "sftp", "sftp_sensor", "sql_sensor",
+    "external_task_sensor", "send_email", "trigger_task",
 )
-assert len(OPERATORS) == 18
+assert len(OPERATORS) == 23
 assert DEFAULT_PASS_OUTPUT_TO_DOWNSTREAM is False
 assert LOG_PATH_TEMPLATE == "logs/{dag_id}/{run_id}/{attempt_id}.log"
 assert {r.value for r in RoleName} == {"admin", "developer", "operator", "viewer"}
@@ -100,11 +101,11 @@ print("OK", CLEAR_CONFIRM_TEXT, len(OPERATORS), s.local_admin_username)
 PY
 ```
 
-期望：打印 `OK I understand there is no automatic rollback, and I confirm. 18 admin`，無 AssertionError。
+期望：打印 `OK I understand there is no automatic rollback, and I confirm. 23 admin`，無 AssertionError。
 
 ---
 
-## C. UC-01～33 可執行步驟
+## C. UC-01～34 可執行步驟
 
 ### UC-01 三件套起服與健康檢查
 
@@ -137,7 +138,7 @@ PY
 | 7 | `/operator-guide` | 應用內指南打開，覆蓋全部內建算子加 `start` |
 | 8 | `/api-docs`（未登入亦可） | Scalar API Reference 渲染公開 Integration 子集；Global Admin 可切換 Full API |
 | 9 | `/audit` | Admin 見到 Delete / Purge earlier records；非 admin 無刪改入口（見 UC-12） |
-| 10 | `/admin` | Global Admin 見到分頁 Identities、Teams、Roles、Folders、LDAP Mapping、API Clients、API Docs、Plugins、System Health；非 admin 導航隱藏 Admin，直接打 admin API 回 403 |
+| 10 | `/admin` | Global Admin 見到分頁 Identities、Teams、Roles、Folders、Branding、LDAP Mapping、API Clients、API Docs、Plugins、System Health；非 admin 導航隱藏 Admin，直接打 admin API 回 403 |
 | 11 | 依次點側欄項目 | URL 同高亮一致（`AppShell.tsx`）；頁頭有 Operator Guide 連結、環境徽章，本地密碼帳號有 `Change password` |
 
 ---
@@ -251,17 +252,21 @@ curl -s -o /tmp/conflict.json -w '%{http_code}\n' -X POST "http://127.0.0.1:8765
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | B4：`OPERATORS` | 鎖定 18 個 id 嘅 tuple：`sql_execute` `sql_check` `sql_branch` `ssh` `bash` `timedelta` `python` `python_branch` `python_sensor` `branch` `empty` `sql_export` `http` `sftp` `sftp_sensor` `sql_sensor` `external_task_sensor` `send_email`；`start` 係控制節點，唔在 `OPERATORS` 內 |
-| 2 | 打開 `/operator-guide`；呼叫 `GET /operators/catalog` | 指南覆蓋全部 18 個內建算子加 `start`，有參數、例子與規則；catalog 返回算子契約 |
+| 1 | B4：`OPERATORS` | 鎖定 23 個 id 嘅 tuple：`sql_execute` `sql_check` `sql_branch` `ssh` `bash` `timedelta` `python` `python_branch` `python_sensor` `branch` `short_circuit` `empty` `sql_export` `file_import` `file_compress` `http` `http_sensor` `sftp` `sftp_sensor` `sql_sensor` `external_task_sensor` `send_email` `trigger_task`；`start` 係控制節點，唔在 `OPERATORS` 內 |
+| 2 | 打開 `/operator-guide`；呼叫 `GET /operators/catalog` | 指南覆蓋全部 23 個內建算子加 `start`，有參數、例子與規則；catalog 返回算子契約 |
 | 3 | 查 `LOG_DIR`（預設 `backend/logs`）與已完成 run 嘅日誌區 | Attempt 日誌位於 `logs/{dag_id}/{run_id}/{attempt_id}.log`（`LOG_PATH_TEMPLATE`） |
 | 4 | 發佈線性兩節點 bash 圖（`echo a` → `echo b`），trigger 並由 worker 執行 | 拓撲順序執行；兩個 Attempt 與 Run 都成功；兩份日誌落在模板路徑 |
 | 5 | `sql_execute` 對測試 DataSource 用合法 SQL；再用故意錯誤 SQL 或壞連接 | 合法：成功；錯誤：失敗；日誌與 API 響應都無明文密碼 |
 | 6 | 上游 bash exit 1，下游 bash | 下游唔會跑成成功；Run failed |
 | 7 | 跑 `/operator-guide` 入面其餘算子嘅例子（`python`、`python_branch`、`sql_check`、`sql_branch`、`branch`、`timedelta`、`http`、`sftp`、`sftp_sensor`、`send_email`、`empty`） | 每個都符合 `/operator-guide` 記載；調色板與指南唔缺任何內建算子 |
-| 8 | Reschedule sensors（`sql_sensor`、`external_task_sensor`、`python_sensor`）：跑一個首次 poke 未就緒、之後 poke 成功嘅 sensor | 未就緒嘅 poke 將 Attempt 泊成 `rescheduled`（釋放 lease 與 slot，Run 保持 `running`）；之後一次 poll 喚醒，下一個 poke 成功；`soft_fail` timeout 終結為 `cancelled`，否則 `failed`；由 secret 推導嘅 wake 時間日誌顯示 `***` |
+| 8 | Reschedule sensors（`sql_sensor`、`external_task_sensor`、`python_sensor`、`http_sensor`）：跑一個首次 poke 未就緒、之後 poke 成功嘅 sensor | 未就緒嘅 poke 將 Attempt 泊成 `rescheduled`（釋放 lease 與 slot，Run 保持 `running`）；之後一次 poll 喚醒，下一個 poke 成功；`soft_fail` timeout 終結為 `cancelled`，否則 `failed`；由 secret 推導嘅 wake 時間日誌顯示 `***` |
 | 9 | 取消長跑 `bash` 或 `sql_execute` | 見 UC-17；響應已係 `cancelled`，worker best-effort 停進程組或打斷 SQL |
 | 10 | `GET` DataSource / Host / HTTP / SMTP 連接列表或詳情 | 唔返回明文密碼、私鑰或 token 欄位 |
 | 11 | Clear 後重跑某節點 | 舊 Attempt 只讀不變；新 Attempt 執行並寫新日誌 |
+| 12 | `http_sensor`：為測試端點儲存 HTTP connection，跑一個 `response_check_mode: "regex"`、`pattern: "READY-[0-9]+$"` 嘅任務；再試不支援嘅 `(?=READY)` pattern | 未匹配狀態、JSON、regex miss 或 request timeout 會將 Attempt 泊成 `rescheduled` 而唔佔 worker 插槽；成功匹配會發佈 XCom `status_code`、`body`（最多 4096 字元）、`matched`；lookahead／backreference 會在任何請求前以線性時間 RE2 提示拒絕；RE2 `\d`／`\w` 為 ASCII 簡寫，`$` 唔會匹配結尾換行前嘅位置 |
+| 13 | `short_circuit`：發佈分別為 true 與 false 嘅 `xcom`、`template` 條件，另以測試 Data Source 跑 `sql` 模式 | inline `xcom`／`template` 模式無子進程、插槽、timeout 或重試；false 會成功並以 `selected_nodes = []` 略過下游，令 run 成功而唔失敗，`all_done` 下游仍會執行；true 繼續；`sql` 模式註冊 Data Source 引用（刪除仍 409），falsy 首列或零列會 short-circuit；Share output 發佈 `proceed` |
+| 14 | `file_import`：用完整任務 Debug 圖，由 bash／SQL Export 寫入共享 run 目錄嘅 CSV 或 XLSX，再以 `append` 與 `truncate_insert` 兩種 `file_import` 載入既有資料表；之後再正式執行 | Debug／try-run 預覽會喺必回滾交易內驗證映射與資料庫約束，日誌標 `preview only` 且目標資料表不變；正式 run 以單一交易分批參數化插入，發佈 `rows_imported`、`target_table`、`source_path`；非法識別碼、缺少映射欄、超過 64 MiB 或列數超過 `max_rows` 會失敗；被引用時刪除 Data Source 仍回 409 |
+| 15 | `file_compress`：用完整任務 Debug 圖，由 bash 寫檔，再將 `exports/*.csv` 壓成 ZIP／GZIP 並解壓；另加入 symlink glob 命中、Zip Slip 壓縮檔與 `overwrite: false` 衝突 | Debug 預覽在該 run 共享目錄寫入，Artifacts 可列出及下載輸出；正式 run 發佈 `output_path`、`file_count`、`size_bytes`、`files`；glob 命中 symlink 會令 attempt 失敗（唔係略過）；traversal／symlink／加密／重複 archive member，以及 `overwrite: false` 下已存在目標都會被拒；單節點 Try-run 由全新空 `run_dir` 開始，上游產生嘅檔案要用完整任務 Debug |
 
 ---
 
@@ -322,10 +327,14 @@ curl -s -o /tmp/conflict.json -w '%{http_code}\n' -X POST "http://127.0.0.1:8765
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | Global Admin 打開 `/admin` | Admin 分頁：Identities、Teams、Roles、Folders、LDAP Mapping、API Clients、API Docs、Plugins、System Health（Scheduler Maintenance Mode + API health probe） |
+| 1 | Global Admin 打開 `/admin` | Admin 分頁：Identities、Teams、Roles、Folders、Branding、LDAP Mapping、API Clients、API Docs、Plugins、System Health（Scheduler Maintenance Mode + API health probe） |
 | 2 | 非 admin 打開控制台 | 導航隱藏 Admin 入口；非 admin 直接打 `/admin/settings/*` 回 403 |
 | 3 | Global Admin 改角色/團隊/資料夾/API Docs 設定 | 儲存成功並寫審計；Team Admin 只可管理自己團隊成員 |
 | 4 | 嘗試再建本地應急 admin | 不可行；本地帳號維持單一 `LOCAL_ADMIN_USERNAME` 身份 |
+| 5 | 預設圖示下打開 Admin → Branding；未登入請求 `GET /system/env` 與 `GET`／`HEAD /system/brand-icon` | Branding 分頁顯示 `Brand Icon`、`Default TO mark active`，`Reset to default` 停用；`/system/env` 含 `"brand_icon_version": null`；`/system/brand-icon` 回 404 |
+| 6 | 在 Admin → Branding 選有效 PNG／WebP／JPEG／ICO（最多 512 KB）並按 `Upload` | `PUT /admin/settings/brand-icon` 回 200，含 `has_custom_icon: true`、12 位 hex `version`、`content_type`、`updated_at`；UI 顯示 `Custom icon active`；側欄、`/login` 與版本化 favicon 使用自訂圖示；`GET /system/env` 回相同 `brand_icon_version`；公開 `GET`／`HEAD /system/brand-icon?v=<version>` 回傳位元組，附 `X-Content-Type-Options: nosniff` 與 `Cache-Control: public, max-age=300`；審計 `brand_icon_updated` 只記 metadata |
+| 7 | 試 SVG／HTML／非 raster 檔案、偽造 raster 標頭混入 markup，及超過 512 KB 檔案；再以非 admin 與未登入試上傳／重置 | 內容無效回 400；過大回 413（瀏覽器亦會阻擋）；非 admin 403、匿名 401；已儲存自訂圖示與 `brand_icon_version` 不變 |
+| 8 | 按 `Reset to default`（或 `DELETE /admin/settings/brand-icon`） | 200 `{has_custom_icon: false, version: null}`；UI 回到 `Default TO mark active`；側欄、`/login` 與 favicon 還原預設 `TO` 標記；`/system/env` 回 `brand_icon_version: null`；`/system/brand-icon` GET／HEAD 回 404；追加審計 `brand_icon_reset`；再重置一次仍回 200 與預設狀態，並再追加一筆 `brand_icon_reset` 審計 |
 
 ---
 
@@ -583,7 +592,7 @@ alembic check
 |---|---|---|
 | 1 | 以 `ENVIRONMENT=production SECRET_KEY=dev-secret` 啟動 API（亦試 `< 32` 字元 key 與 `change-me`） | 進程未提供服務即非零退出；錯誤寫明 `Refusing to start with an insecure SECRET_KEY for ENVIRONMENT='production'` 並要求至少 32 字元 |
 | 2 | 以 `ENVIRONMENT=production SECRET_KEY=dev-secret` 跑 `python -m app.worker --once`（及正常 worker） | 未接觸資料庫即非零退出，訊息同上 |
-| 3 | 以 `ENVIRONMENT=production` 加至少 32 字元隨機 `SECRET_KEY` 啟動 API 與 worker | 兩者啟動；`/health` 為 `{"status":"ok"}`；`/system/env` 回 `PROD` / `red`（除非被覆寫） |
+| 3 | 以 `ENVIRONMENT=production` 加至少 32 字元隨機 `SECRET_KEY` 啟動 API 與 worker | 兩者啟動；`/health` 為 `{"status":"ok"}`；除非被覆寫，`/system/env` 回 `PROD` / `red` 與 `brand_icon_version` |
 | 4 | 在 TLS 代理後，`POST /api/auth/login` 用正確憑證 | 響應設 `session` cookie：`HttpOnly`、`SameSite=Lax`、`Secure`、`Path=/`；直接以純 HTTP 打 Next.js 時 cookie 無 `Secure` |
 | 5 | 檢查 `/api/auth/login` 響應，並送跨來源 `Origin` | 響應有 `Cache-Control: private, no-store`；跨來源 `Origin` 被拒 403 `cross-origin request rejected` |
 
@@ -698,8 +707,8 @@ Global Admin 在 Admin → System Health → Scheduler Maintenance Mode 控制�
 | 2 | 連續多次提交錯誤 current 密碼超過 `LOGIN_FAILURE_LIMIT` | 400 `Current password is incorrect.`；超限後 429 附 `Retry-After`，對話框顯示友善重試訊息 |
 | 3 | 在另一 session 對同一用戶名活躍時提交有效改密 | 200 `{"status":"ok","revoked_other_sessions":n}`；目前 session 保持登入；其他 session 被撤銷；舊密碼登入失敗、新密碼成功；審計 `password_changed` 記用戶名與撤銷數 |
 | 4 | 用 service account token 與 LDAP session 呼叫 `POST /auth/change-password` | Service account 403 `Service accounts cannot change passwords here.`；LDAP 403 `Password changes for LDAP accounts must be performed in your identity provider.`；兩種帳號都唔顯示頁頭 Change password |
-| 5 | 設 API `ENVIRONMENT=uat`（可選 `ENV_BANNER_LABEL=UAT-2`、`ENV_BANNER_TONE=blue`）並重啟；未登入呼叫 `GET /system/env` 及開 `/login` | 公開響應 `{environment_label: "UAT", environment_tone: "amber"}`（或清理後嘅覆寫值，最多 24 字元；非法 tone 回退）；徽章出現在 `/login` 與控制台頁頭；瀏覽器標題每次路由只加一次前綴 `[UAT] ` |
-| 6 | 分別試 `ENVIRONMENT=production` → `PROD` red；`staging` → `STAGING` amber；`development` → `DEV` neutral；未知 `qa2` → `QA2` neutral | 每個推斷都符合；`GET /system/env` 只返回解析後清理過嘅 label 與 tone |
+| 5 | 設 API `ENVIRONMENT=uat`（可選 `ENV_BANNER_LABEL=UAT-2`、`ENV_BANNER_TONE=blue`）並重啟；未登入呼叫 `GET /system/env` 及開 `/login` | 公開響應 `{environment_label: "UAT", environment_tone: "amber", brand_icon_version: <null 或 12 位 hex 自訂圖示版本>}`（label 覆寫清理後最多 24 字元；非法 tone 回退）；徽章出現在 `/login` 與控制台頁頭；瀏覽器標題每次路由只加一次前綴 `[UAT] ` |
+| 6 | 分別試 `ENVIRONMENT=production` → `PROD` red；`staging` → `STAGING` amber；`development` → `DEV` neutral；未知 `qa2` → `QA2` neutral | 每個推斷都符合；`GET /system/env` 只返回解析後清理過嘅 label、tone 與 `brand_icon_version` |
 
 ### UC-34 Task Master Enable/Disable Switch（任務總開關）
 
@@ -707,10 +716,10 @@ Global Admin 在 Admin → System Health → Scheduler Maintenance Mode 控制�
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 1 | 在 `/tasks/:id` 打開已發佈且有排程的任務 | 頁頭有 Enabled 開關；關閉時彈出確認 `Disable this task? Runners won't see it, external API/triggers will be rejected, and schedules will pause.`；確認後頁頭與 Tasks explorer 顯示灰淡 `Disabled` 徽章、隱藏 `Next`，並寫入 `task_disabled` 審計 |
-| 2 | 停用後以 Runner、Viewer 或 Service Account 打開 `/tasks`、`/` dashboard 與 `GET /dags` | 所有任務清單與 dashboard 都看不到該任務；`GET /dags/{id}` 與 `/dags/{id}/versions` 回 404（service account 403）；`/auth/permissions` 不再列出該任務；Editor／Admin 仍可在 `/dags` 與 dashboard 看到它，附 `is_enabled: false` 與 `Disabled` 徽章 |
+| 1 | 在 `/tasks/:id` 打開已發佈且有排程的任務 | 頁頭有 Enabled 開關；關閉時彈出確認 `Disable this task? Runners won't see it, external API/triggers will be rejected, and schedules will pause.`；確認後只送 `{"is_enabled": false}` 到 `PATCH /dags/{id}`、保留已儲存排程欄位、在頁頭與 Tasks explorer 顯示灰淡 `Disabled` 徽章、隱藏 `Next`，並寫入 `task_disabled` 審計；重新啟用只送 `{"is_enabled": true}` 並寫 `task_enabled` |
+| 2 | 停用後以 Runner、Viewer 或 Service Account 打開 `/tasks`、`/` dashboard 與 `GET /dags` | 所有任務清單與 dashboard 都看不到該任務；直接任務路由例如 `GET /dags/{id}`、`/dags/{id}/versions`、`/dags/{id}/schedule` 回 404 `dag not found`（service account 403）；`/auth/permissions` 不再列出該任務；Editor／Admin 仍可在 `/dags` 與 dashboard 看到它，附 `is_enabled: false` 與 `Disabled` 徽章；持有 `task.view` 者仍可存取歷史 run list 路由 `GET /dags/{id}/runs`、`/dags/{id}/debug-runs`、`/dags/{id}/dry-runs` |
 | 3 | 以持有 `task.trigger` 的 Runner、已授權 Service Account 或 Integration API 對停用任務呼叫 `POST /dags/{id}/trigger` | 409，`detail` 必須是 `Task is disabled.`；`trigger_rejected` 審計的 `detail.reason = task_disabled`；`trigger_task` 指向停用任務時清楚失敗並顯示 `Target task is disabled`；不建立任何新 run |
-| 4 | Editor 打開停用任務，執行編輯、發佈、debug、dry-run、try-run；Viewer／Runner 從 `/runs` 打開歷史 run | 編輯、發佈、debug、dry-run、try-run 全部照常成功；持有 `task.view` 者仍可在 `/runs` 與 `/runs/{id}` 讀取歷史 run |
+| 4 | Editor 打開停用任務，執行編輯、發佈、debug、dry-run、try-run；Viewer／Runner 從 `/runs` 打開歷史 run | 編輯、發佈、debug、dry-run、try-run 全部照常成功；持有 `task.view` 者仍可在 `/runs`、`/runs/{id}` 與任務 run list 路由 `/dags/{id}/runs`、`/debug-runs`、`/dry-runs` 讀取歷史 run |
 | 5 | 停用期間有到期排程時呼叫 `POST /scheduler/tick`；之後重新啟用任務 | 停用時 tick 不建立任何 run 或 `schedule_fires`；重新啟用寫入 `task_enabled`、保留已儲存 cron／daily 規則、將 `schedule_cursor` 推進到現在、刪除未認領的待觸發 fire，重新啟用後下一次 tick 不會補跑停用期間錯過的窗口 |
 | 6 | 匯出停用任務，再匯入為新任務及 Clone | 匯出 `task.is_enabled` 為 `false`；Import 與 Clone 都建立 `is_enabled: true`、`published: false`、`schedule_enabled: false` 的任務；Audit 頁將 `task_disabled` 顯示為 `Task disabled`、`task_enabled` 顯示為 `Task enabled` |
 | 7 | 在 PostgreSQL 16（全新或已有資料）由 `0007_trigger_task_parent` 跑 `alembic upgrade head`，再 downgrade 到 `0007` 並重新 upgrade | `dags.is_enabled` 為 boolean not null default true 並有 `ix_dags_is_enabled`；既有任務維持啟用；downgrade 只移除欄位／索引並保留資料；重新 upgrade 恢復 |
@@ -728,15 +737,13 @@ curl -s -o /tmp/disabled-trigger.json -w '%{http_code}\n' \
 
 ---
 
----
-
 ## D. 最短發佈冒煙包（約 20 分鐘）
 
 1. A1 → A2 → A3
 2. B4 常量自檢
 3. UC-01、UC-02 全表、UC-03、UC-04、UC-05、UC-06、UC-11、UC-12、UC-13、UC-15
 4. 記錄結果：日期 / commit SHA / 機器 / 是否全綠 / 失敗項編號
-5. 上 Production/UAT 前，跑平台檢查：UC-25（Alembic 0001 → 0008）、UC-26（生產 fail-fast + Secure cookie）、UC-27（metrics + `/api-docs`）、UC-28（Variables）、UC-29（Failure/SLA alerts）、UC-30（Pause Scheduler）、UC-31（Task JSON transfer）、UC-32（Version Diff + log search）、UC-33（改密碼 + Environment Badge）、UC-34（Task Master Enable/Disable Switch）
+5. 上 Production/UAT 前，跑平台檢查：UC-09（23 個內建算子，包括 Wave 4 算子）、UC-13（Admin Branding 分頁 + 自訂品牌圖示上傳／重置）、UC-25（Alembic 0001 → 0008）、UC-26（生產 fail-fast + Secure cookie）、UC-27（metrics + `/api-docs`）、UC-28（Variables）、UC-29（Failure/SLA alerts）、UC-30（Pause Scheduler）、UC-31（Task JSON transfer）、UC-32（Version Diff + log search）、UC-33（改密碼 + Environment Badge + `brand_icon_version`）、UC-34（Task Master Enable/Disable Switch）
 
 ---
 
@@ -759,8 +766,10 @@ curl -s -o /tmp/disabled-trigger.json -w '%{http_code}\n' \
 | 審計 | 業務寫入仍 append-only，普通寫入不可 UPDATE/DELETE。僅 admin 可 `DELETE /audits/{id}` 或 `POST /audits/purge` 按截止時間清理 | 非 admin 403。審計頁有對應入口。見 UC-12 |
 | List pages | `GET /runs`, `GET /audits`, `GET /dags/{id}/runs`, `GET /dags/{id}/debug-runs`, and `GET /dags/{id}/dry-runs` take `limit` (default 50, max 200) and `offset` (default 0). The body is `items`, `total`, `limit`, `offset`, `has_more`. Runs and audits are newest id first. | Runs, Audit, and task history show next/prev. `GET /dags` stays a full list. |
 | Variables | `{{ var.<key> }}` 與 `taskops.variable()` 按 Task-local → Team → Global 解析；secret 用 Fernet 加密並由 `LogMasker` 遮蔽（少於 4 字元：只在整條 trimmed line 吻合時） | 見 UC-28 |
-| 算子文件 | 任何算子新增或參數/行為改動，同一 PR 內更新 `frontend/lib/operatorGuide.ts`（`/operator-guide`）及其測試 | 見 ARCHITECTURE-LOCK Operators |
+| 算子文件 | 任何算子新增或參數/行為改動，同一 PR 內更新 `frontend/lib/operatorGuide.ts`（`/operator-guide`）及其測試 | 23 個內建算子；見 UC-09 與 ARCHITECTURE-LOCK Operators |
 | 告警 | 只限正式 run；靜音 failure alerts + SLA 門檻 = `SLA only`；`Send Test Alert`；SLA 警告永不取消 run | 見 UC-29 |
 | Scheduler 維護 | `Pause Scheduler` 只停排程觸發；手動 trigger 與進行中 run 繼續；恢復 `skip_missed_on_resume: true` 跳過錯過窗口 | 見 UC-30 |
+| 任務總開關 | `PATCH /dags/{id}` 接受 `is_enabled`；停用任務對非編輯者隱藏，正式 trigger 回 409 `Task is disabled.`；持有 `task.view` 者仍可讀歷史 run | 見 UC-34 |
+| 品牌圖示 | Global Admin 在 Admin → Branding 上傳 PNG／WebP／JPEG／ICO（最多 512 KB）或重置；`/system/env` 暴露 12 位 hex `brand_icon_version` | 見 UC-13 |
 
-*品質驗證 · 可執行檢查清單版 · 已按 `main@8c2ec49`（2026-12-21）對齊*
+*品質驗證 · 可執行檢查清單版 · 已按 `main@9721398`（2026-12-24）對齊*
