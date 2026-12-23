@@ -142,7 +142,10 @@ def single_result_statement(sql: str, *, noun: str = "an export") -> str:
         raise ExportRejected(f"{verb} is not a result set")
     if statement_selects_into(statement):
         raise ExportRejected(f"SELECT INTO is not allowed in {noun}")
-    sequence_function = sequence_mutation_function(statement)
+    try:
+        sequence_function = sequence_mutation_function(statement)
+    except SqlStatementError as exc:
+        raise ExportRejected(exc.reason) from None
     if sequence_function is not None:
         raise ExportRejected(f"{sequence_function}() is not allowed in {noun}")
     return statement

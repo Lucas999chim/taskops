@@ -284,6 +284,135 @@ def _read_identifier(sql: str, index: int) -> tuple[str, int]:
     return sql[start:index].upper(), index
 
 
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+
+
+def _is_unicode_identifier_start(sql: str, index: int) -> bool:
+    """True when ``sql[index:]`` starts a PostgreSQL ``U&"..."`` identifier."""
+    return (
+        sql[index : index + 2].upper() == "U&"
+        and index + 2 < len(sql)
+        and sql[index + 2] == '"'
+        and (index == 0 or not _is_identifier_char(sql[index - 1]))
+    )
+
+
+def _read_hex_escape(raw: str, index: int, escape: str) -> tuple[int, int] | None:
+    """Read one ``escape``-prefixed 4- or 6-digit hexadecimal code point."""
+    if raw.startswith("+", index + 1):
+        digits = raw[index + 2 : index + 8]
+        if len(digits) == 6 and all(char in _HEX_DIGITS for char in digits):
+            return int(digits, 16), index + 8
+        return None
+    digits = raw[index + 1 : index + 5]
+    if len(digits) == 4 and all(char in _HEX_DIGITS for char in digits):
+        return int(digits, 16), index + 5
+    return None
+
+
+def _decode_unicode_identifier_body(raw: str, escape: str) -> str | None:
+    """Decode the body of a ``U&"..."`` identifier, or None if it is malformed."""
+    decoded: list[str] = []
+    index = 0
+    length = len(raw)
+    while index < length:
+        char = raw[index]
+        if char == '"':
+            if raw.startswith('""', index):
+                decoded.append('"')
+                index += 2
+                continue
+            return None
+        if char != escape:
+            decoded.append(char)
+            index += 1
+            continue
+        if index + 1 >= length:
+            return None
+        if raw[index + 1] == escape:
+            decoded.append(escape)
+            index += 2
+            continue
+        parsed = _read_hex_escape(raw, index, escape)
+        if parsed is None:
+            return None
+        codepoint, after = parsed
+        if 0xD800 <= codepoint <= 0xDBFF:
+            # PostgreSQL combines two 4-digit UTF-16 surrogate escapes.
+            if (
+                after >= length
+                or raw[after] != escape
+                or raw[after + 1 : after + 2] == escape
+            ):
+                return None
+            low = _read_hex_escape(raw, after, escape)
+            if low is None or not 0xDC00 <= low[0] <= 0xDFFF:
+                return None
+            codepoint = 0x10000 + ((codepoint - 0xD800) << 10) + (low[0] - 0xDC00)
+            after = low[1]
+        elif 0xDC00 <= codepoint <= 0xDFFF:
+            return None
+        if codepoint > 0x10FFFF:
+            return None
+        decoded.append(chr(codepoint))
+        index = after
+    return "".join(decoded)
+
+
+def _uescape_after_identifier(sql: str, quote_end: int) -> tuple[str, int] | None:
+    """Read an optional ``UESCAPE 'c'`` clause after a quoted identifier.
+
+    Returns ``(escape_char, token_end)``, defaulting to backslash when no
+    UESCAPE keyword follows. Returns None for a malformed clause.
+    """
+    probe = _skip_space_and_comments(sql, quote_end)
+    if probe >= len(sql):
+        return "\\", quote_end
+    word, after = _read_word(sql, probe)
+    if word != "UESCAPE" or (
+        after < len(sql) and _is_identifier_char(sql[after])
+    ):
+        return "\\", quote_end
+    literal = _skip_space_and_comments(sql, after)
+    if (
+        literal < len(sql)
+        and sql[literal] in "Ee"
+        and literal + 1 < len(sql)
+        and sql[literal + 1] == "'"
+        and (literal == 0 or not _is_identifier_char(sql[literal - 1]))
+    ):
+        literal += 1
+    if literal >= len(sql) or sql[literal] != "'":
+        return None
+    end = _skip_single_quoted(sql, literal)
+    if end <= literal + 1 or sql[end - 1 : end] != "'":
+        return None
+    content = sql[literal + 1 : end - 1]
+    if content == "''":
+        escape = "'"
+    elif len(content) == 1:
+        escape = content
+    else:
+        return None
+    return escape, end
+
+
+def _read_unicode_quoted_identifier(
+    sql: str, index: int
+) -> tuple[str | None, int]:
+    """Decode a ``U&"..." [UESCAPE 'c']`` identifier starting at ``index``."""
+    quote_index = index + 2
+    end = _skip_double_quoted(sql, quote_index)
+    if end <= quote_index + 1 or sql[end - 1 : end] != '"':
+        return None, end
+    clause = _uescape_after_identifier(sql, end)
+    if clause is None:
+        return None, end
+    escape, token_end = clause
+    raw = sql[quote_index + 1 : end - 1]
+    return _decode_unicode_identifier_body(raw, escape), token_end
+
+
 _WRAPPER_OPTIONS = frozenset({"ANALYZE", "ANALYSE", "VERBOSE"})
 WRITE_KEYWORDS = frozenset(
     {
@@ -356,6 +485,15 @@ def sequence_mutation_function(sql: str) -> str | None:
             index = length if newline < 0 else newline + 1
         elif sql.startswith("/*", index):
             index = _skip_space_and_comments(sql, index)
+        elif char in "Uu" and _is_unicode_identifier_start(sql, index):
+            name, end = _read_unicode_quoted_identifier(sql, index)
+            if name is None:
+                raise SqlStatementError("invalid Unicode escape in identifier")
+            if name.upper() in _SEQUENCE_MUTATORS:
+                after = _skip_space_and_comments(sql, end)
+                if after < length and sql[after] == "(":
+                    return name.lower()
+            index = max(end, index + 1)
         elif char.isalpha() or char == "_":
             end = index + 1
             while end < length and (sql[end].isalnum() or sql[end] in "_$"):

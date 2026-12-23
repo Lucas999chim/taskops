@@ -1194,3 +1194,43 @@ def test_readonly_guard_rejects_do_blocks_and_sequence_mutators():
         "WITH x AS (SELECT 1 AS nextval) SELECT nextval FROM x",
     ):
         assert single_result_statement(good) == good
+
+
+def test_unicode_escape_sequence_mutators_leave_postgres_sequences_untouched():
+    connection = _postgres_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP SEQUENCE IF EXISTS qa_unicode_seq")
+            cursor.execute("CREATE SEQUENCE qa_unicode_seq")
+        connection.commit()
+
+        malicious = (
+            r'''SELECT U&"\006e\0065\0078\0074\0076\0061\006c"('qa_unicode_seq')''',
+            r'''SELECT U&"\+00006e\+000065\+000078\+000074\+000076\+000061\+00006c"('qa_unicode_seq')''',
+            r'''SELECT U&"nex!0074val" UESCAPE '!'('qa_unicode_seq')''',
+            r'''SELECT U&"\0073\0065\0074\0076\0061\006c"('qa_unicode_seq', 77)''',
+            r'''SELECT U&"s!0065tval" UESCAPE '!'('qa_unicode_seq', 77)''',
+        )
+        for sql in malicious:
+            with pytest.raises(ExportRejected):
+                single_result_statement(sql)
+
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT last_value, is_called FROM qa_unicode_seq")
+            assert cursor.fetchone() == (1, False)
+
+        # The payloads are real PostgreSQL calls: raw execution advances the
+        # sequence, and the change survives a rollback.
+        with connection.cursor() as cursor:
+            cursor.execute(malicious[0])
+            assert cursor.fetchone() == (1,)
+        connection.rollback()
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT last_value, is_called FROM qa_unicode_seq")
+            assert cursor.fetchone() == (1, True)
+    finally:
+        connection.rollback()
+        with connection.cursor() as cursor:
+            cursor.execute("DROP SEQUENCE IF EXISTS qa_unicode_seq")
+        connection.commit()
+        connection.close()
