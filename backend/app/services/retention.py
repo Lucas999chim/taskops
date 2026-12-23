@@ -13,7 +13,10 @@ deletes go in short batches so one sweep cannot hold the write lock for a
 full table: about 500 XCom rows, and 200 runs with all of their child rows.
 Deleting expired debug/try-run runs also removes the unpublished snapshot
 ``dag_versions`` rows they leave orphaned once no remaining run references
-them and no task points at them as its active version.
+them and no task points at them as its active version. The same sweep also
+removes pre-existing unpublished snapshot versions older than the run-history
+cutoff that are no longer referenced by any run and are not pinned as a task's
+active version, in bounded batches.
 A sweep that removes only empty directories writes no audit row; one that
 removes rows, log files, or runs writes a single ``retention_sweep`` audit
 with every cutoff and count.
@@ -69,6 +72,8 @@ logger = logging.getLogger("task_orchestrator.worker")
 BATCH_ROWS = 500
 # Runs deleted per batch together with their child rows.
 RUN_BATCH_ROWS = 200
+# Unreferenced unpublished snapshots deleted per legacy orphan batch.
+VERSION_BATCH_ROWS = 200
 # Only these run statuses may be cleaned.
 FINISHED_STATUSES = (RunStatus.SUCCESS, RunStatus.FAILED, RunStatus.CANCELLED)
 _LOG_NAME = re.compile(r"\A\d+\.log\Z")
@@ -95,6 +100,7 @@ def sweep_retention(*, actor: str = "worker", now: datetime | None = None) -> di
     finally:
         session.close()
     deleted_runs, deleted_versions, deleted_run_dirs = _delete_expired_runs(run_cutoff)
+    deleted_versions += _delete_legacy_orphan_versions(run_cutoff)
     if xcom_rows or log_files or deleted_runs or deleted_versions:
         _append_sweep_audit(
             actor=actor,
@@ -207,6 +213,57 @@ def _delete_orphan_debug_versions(session: Session, version_ids: list[int]) -> i
         )
     )
     return int(result.rowcount or 0)
+
+
+def _delete_legacy_orphan_versions(cutoff: datetime | None) -> int:
+    """Remove old pre-existing unreferenced unpublished snapshots in batches.
+
+    Run-history retention used to clean only snapshots orphaned by the runs it
+    deleted in the same pass, so debug/try-run snapshots that were already
+    orphaned before retention was enabled survived forever. Candidates must be
+    unpublished, older than ``cutoff``, not pinned by any task's
+    ``active_version_id``, and not referenced by any remaining run (whatever
+    its status).
+    """
+    if cutoff is None:
+        return 0
+    deleted = 0
+    while True:
+        with immediate_transaction() as tx:
+            active_ids = select(Dag.active_version_id).where(
+                Dag.active_version_id.is_not(None)
+            )
+            referenced_ids = select(Run.dag_version_id)
+            ids = list(
+                tx.session.scalars(
+                    select(DagVersion.id)
+                    .where(
+                        DagVersion.published.is_(False),
+                        DagVersion.created_at < cutoff,
+                        DagVersion.id.not_in(active_ids),
+                        DagVersion.id.not_in(referenced_ids),
+                    )
+                    .order_by(DagVersion.id.asc())
+                    .limit(VERSION_BATCH_ROWS)
+                ).all()
+            )
+            if not ids:
+                tx.commit()
+                return deleted
+            result = tx.session.execute(
+                delete(DagVersion).where(
+                    DagVersion.id.in_(ids),
+                    DagVersion.published.is_(False),
+                    DagVersion.created_at < cutoff,
+                    DagVersion.id.not_in(active_ids),
+                    DagVersion.id.not_in(referenced_ids),
+                )
+            )
+            removed = int(result.rowcount or 0)
+            tx.commit()
+        deleted += removed
+        if removed == 0 or len(ids) < VERSION_BATCH_ROWS:
+            return deleted
 
 
 def _delete_run_children(session: Session, run_ids: list[int]) -> None:

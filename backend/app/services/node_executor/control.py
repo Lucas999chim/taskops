@@ -30,6 +30,7 @@ from app.services.graph import (
     EMPTY_OPERATOR,
     SHORT_CIRCUIT_OPERATOR,
     START_OPERATOR,
+    branch_only_reachable,
     direct_downstream,
     direct_parents,
     node_map,
@@ -985,6 +986,7 @@ def _prune_unreachable(session: Session, run: Run, definition: object) -> None:
     reachable = reachable_node_ids(definition, decisions)
     if reachable is None:
         return
+    branch_reachable = branch_only_reachable(definition, decisions)
     nodes = node_map(definition)
     changed = True
     while changed:
@@ -994,7 +996,11 @@ def _prune_unreachable(session: Session, run: Run, definition: object) -> None:
             if as_attempt_status(attempt.status) is not AttemptStatus.QUEUED:
                 continue
             if node_id not in reachable:
-                reason = "branch"
+                reason = (
+                    "short_circuit"
+                    if branch_reachable is not None and node_id in branch_reachable
+                    else "branch"
+                )
             else:
                 parents = direct_parents(definition, node_id)
                 statuses = [

@@ -801,3 +801,179 @@ def test_run_history_retention_deletes_in_batches_over_200(client, monkeypatch):
         assert session.scalars(select(Run.id).where(Run.dag_id == dag_id)).all() == []
     finally:
         session.close()
+
+
+def test_run_history_retention_sweeps_preexisting_legacy_orphan_versions(
+    client, monkeypatch
+):
+    from sqlalchemy import update
+
+    from app.models.dag import Dag
+    from app.models.dag_version import DagVersion
+    from app.models.run import Run, RunStatus
+
+    _env(monkeypatch, xcom="0", logs="0", runs="30")
+    created = client.post("/dags", json={"name": "ret-legacy-versions", "concurrency": 1})
+    assert created.status_code == 201, created.text
+    dag_id = int(created.json()["id"])
+    published = client.post(f"/dags/{dag_id}/versions", json={"definition": _OK})
+    assert published.status_code == 201, published.text
+    published_version_id = int(published.json()["id"])
+
+    old = utcnow() - timedelta(days=40)
+    recent = utcnow() - timedelta(days=1)
+    session = get_session_factory()()
+    try:
+        orphan = DagVersion(
+            dag_id=dag_id, version=2, definition=_OK, published=False, created_at=old
+        )
+        recent_orphan = DagVersion(
+            dag_id=dag_id, version=3, definition=_OK, published=False, created_at=recent
+        )
+        referenced = DagVersion(
+            dag_id=dag_id, version=4, definition=_OK, published=False, created_at=old
+        )
+        active = DagVersion(
+            dag_id=dag_id, version=5, definition=_OK, published=False, created_at=old
+        )
+        published_orphan = DagVersion(
+            dag_id=dag_id, version=6, definition=_OK, published=True, created_at=old
+        )
+        session.add_all([orphan, recent_orphan, referenced, active, published_orphan])
+        session.flush()
+        orphan_id = orphan.id
+        recent_id = recent_orphan.id
+        referenced_id = referenced.id
+        active_id = active.id
+        published_orphan_id = published_orphan.id
+        # A kept running run still references its old debug snapshot.
+        session.add(
+            Run(
+                dag_id=dag_id,
+                dag_version_id=referenced_id,
+                status=RunStatus.RUNNING,
+                debug=True,
+                dry_run=False,
+                started_at=old,
+            )
+        )
+        session.execute(
+            update(Dag).where(Dag.id == dag_id).values(active_version_id=active_id)
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    swept = sweep_retention()
+
+    assert swept["deleted_runs"] == 0
+    assert swept["deleted_dag_versions"] == 1
+    session = get_session_factory()()
+    try:
+        remaining_versions = set(
+            session.scalars(
+                select(DagVersion.id).where(DagVersion.dag_id == dag_id)
+            ).all()
+        )
+    finally:
+        session.close()
+    assert orphan_id not in remaining_versions
+    assert remaining_versions == {
+        published_version_id,
+        recent_id,
+        referenced_id,
+        active_id,
+        published_orphan_id,
+    }
+    sweep = _sweep_audits()
+    assert len(sweep) == 1
+    assert sweep[0].detail["dag_versions_deleted"] == 1
+    assert sweep[0].detail["deleted_runs"] == 0
+
+    # Idempotent: nothing left to delete and no second audit row.
+    second = sweep_retention()
+    assert second["deleted_runs"] == 0
+    assert second["deleted_dag_versions"] == 0
+    assert len(_sweep_audits()) == 1
+
+
+def test_run_history_retention_default_zero_keeps_legacy_orphan_versions(
+    client, monkeypatch
+):
+    from app.models.dag_version import DagVersion
+
+    _env(monkeypatch, xcom="0", logs="0", runs="0")
+    created = client.post("/dags", json={"name": "ret-legacy-default", "concurrency": 1})
+    assert created.status_code == 201, created.text
+    dag_id = int(created.json()["id"])
+    published = client.post(f"/dags/{dag_id}/versions", json={"definition": _OK})
+    assert published.status_code == 201, published.text
+    old = utcnow() - timedelta(days=40)
+    session = get_session_factory()()
+    try:
+        orphan = DagVersion(
+            dag_id=dag_id, version=2, definition=_OK, published=False, created_at=old
+        )
+        session.add(orphan)
+        session.commit()
+        orphan_id = orphan.id
+    finally:
+        session.close()
+
+    swept = sweep_retention()
+
+    assert swept["deleted_dag_versions"] == 0
+    assert swept["run_history_cutoff"] is None
+    session = get_session_factory()()
+    try:
+        assert session.get(DagVersion, orphan_id) is not None
+    finally:
+        session.close()
+    assert _sweep_audits() == []
+
+
+def test_run_history_retention_sweeps_legacy_versions_in_batches(client, monkeypatch):
+    from app.models.dag_version import DagVersion
+
+    _env(monkeypatch, xcom="0", logs="0", runs="30")
+    created = client.post("/dags", json={"name": "ret-legacy-batch", "concurrency": 1})
+    assert created.status_code == 201, created.text
+    dag_id = int(created.json()["id"])
+    published = client.post(f"/dags/{dag_id}/versions", json={"definition": _OK})
+    assert published.status_code == 201, published.text
+    published_version_id = int(published.json()["id"])
+    old = utcnow() - timedelta(days=40)
+    session = get_session_factory()()
+    try:
+        session.add_all(
+            [
+                DagVersion(
+                    dag_id=dag_id,
+                    version=2 + index,
+                    definition=_OK,
+                    published=False,
+                    created_at=old,
+                )
+                for index in range(205)
+            ]
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    swept = sweep_retention()
+
+    assert swept["deleted_runs"] == 0
+    assert swept["deleted_dag_versions"] == 205
+    session = get_session_factory()()
+    try:
+        remaining = session.scalars(
+            select(DagVersion.id).where(DagVersion.dag_id == dag_id)
+        ).all()
+    finally:
+        session.close()
+    assert list(remaining) == [published_version_id]
+    sweep = _sweep_audits()
+    assert len(sweep) == 1
+    assert sweep[0].detail["dag_versions_deleted"] == 205
+    assert sweep_retention()["deleted_dag_versions"] == 0

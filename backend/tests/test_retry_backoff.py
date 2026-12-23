@@ -570,6 +570,13 @@ def test_cancel_during_retry_backoff_wait_is_immediate(
     assert rows[1]["id"] == waiting["id"]
     assert rows[1]["error_summary"] == "cancelled"
     assert rows[1]["reschedule_at"] is None
+    assert rows[1]["sensor_state"] is None
+    assert rows[1]["reschedule_summary"] is None
+    with get_session_factory()() as session:
+        attempt = session.scalar(select(Attempt).where(Attempt.id == waiting["id"]))
+        assert attempt is not None
+        assert attempt.sensor_state is None
+        assert attempt.reschedule_at is None
 
     future = datetime.now(timezone.utc) + timedelta(hours=2)
     assert wake_due_reschedules(future) == 0

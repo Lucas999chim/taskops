@@ -220,6 +220,7 @@ def finalize_run_if_done(run_id: int) -> str | None:
         settled_values: dict[str, object] = {
             "status": AttemptStatus(target.value),
             "reschedule_at": None,
+            "sensor_state": None,
             "finished_at": now,
         }
         settled_summary = _terminal_attempt_summary(target)
@@ -484,6 +485,7 @@ def cancel_node_mode_run(session: Session, run: Run) -> Run:
             status=AttemptStatus.CANCELLED,
             finished_at=now,
             reschedule_at=None,
+            sensor_state=None,
             # Keep a specific summary the attempt already recorded; only a
             # NULL summary becomes the generic cancel cause.
             error_summary=func.coalesce(
@@ -503,6 +505,7 @@ def cancel_node_mode_run(session: Session, run: Run) -> Run:
             status=AttemptStatus.CANCELLED,
             finished_at=now,
             reschedule_at=None,
+            sensor_state=None,
             error_summary=func.coalesce(
                 Attempt.error_summary, bounded_error_summary("cancelled")
             ),

@@ -450,6 +450,10 @@ def test_xcom_false_skips_without_failing_or_alerting(
         "child": "cancelled",
         "grandchild": "cancelled",
     }
+    for skipped_id in ("child", "grandchild"):
+        skipped = _attempt(body, skipped_id)
+        assert skipped["error_summary"] == "cancelled: short_circuit", skipped
+        assert "cancelled: short_circuit" in _messages(client, run_id, skipped["id"])
     gate = _attempt(body, "gate")
     assert gate["selected_nodes"] == []
     assert gate["error_summary"] is None
@@ -724,6 +728,58 @@ def test_inline_modes_reject_timeout_and_retry_settings(client, tmp_path, mode):
     response = client.post(f"/dags/{dag_id}/versions", json={"definition": definition})
     assert response.status_code == 400, response.text
     assert "control nodes do not support timeout_seconds" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("mode", ["xcom", "template"])
+def test_inline_modes_reject_enabled_retry_settings(client, mode):
+    base = (
+        _xcom_config()
+        if mode == "xcom"
+        else {"mode": "template", "template": "true", "comparator": "truthy"}
+    )
+    created = client.post("/dags", json={"name": f"sc-inline-retry-{mode}"})
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+    for key, value in (
+        ("max_retries", 2),
+        ("retry_delay_seconds", 5),
+        ("retry_exponential_backoff", True),
+    ):
+        definition = {
+            "nodes": [
+                _node("produce", "bash", {"command": "true"}),
+                _node("gate", "short_circuit", {**base, key: value}),
+            ],
+            "edges": [{"source": "produce", "target": "gate"}],
+        }
+        response = client.post(
+            f"/dags/{dag_id}/versions", json={"definition": definition}
+        )
+        assert response.status_code == 400, (key, response.text)
+        assert key in response.json()["detail"], response.json()["detail"]
+        draft = client.put(f"/dags/{dag_id}/draft", json={"definition": definition})
+        assert draft.status_code == 400, (key, draft.text)
+        assert key in draft.json()["detail"]
+
+    # Disabled retry defaults stay accepted for serialized definitions.
+    neutral = {
+        "nodes": [
+            _node("produce", "bash", {"command": "true"}),
+            _node(
+                "gate",
+                "short_circuit",
+                {
+                    **base,
+                    "max_retries": 0,
+                    "retry_delay_seconds": 0,
+                    "retry_exponential_backoff": False,
+                },
+            ),
+        ],
+        "edges": [{"source": "produce", "target": "gate"}],
+    }
+    response = client.post(f"/dags/{dag_id}/versions", json={"definition": neutral})
+    assert response.status_code == 201, response.text
 
 
 def test_sql_mode_allows_executable_timeout_and_retry_settings(
