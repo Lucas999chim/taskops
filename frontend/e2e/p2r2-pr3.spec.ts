@@ -121,12 +121,25 @@ test("light-theme Test this node button has strong contrast and a compact header
     const title = document.querySelector("#design-inspector .inspector-header__title");
     const actions = document.querySelector("#design-inspector .inspector-header__actions");
     const box = buttonEl.getBoundingClientRect();
+    const textNode = Array.from(buttonEl.childNodes).find(
+      (node): node is Text =>
+        node.nodeType === Node.TEXT_NODE &&
+        (node.textContent ?? "").includes("Test this node"),
+    );
+    const range = document.createRange();
+    if (textNode) range.selectNodeContents(textNode);
+    const textBox = textNode ? range.getBoundingClientRect() : null;
+    const iconBox = buttonEl.querySelector("svg")?.getBoundingClientRect();
     return {
       color: style.color,
       backgroundColor: style.backgroundColor,
       borderColor: style.borderTopColor,
       width: box.width,
       height: box.height,
+      fontSize: Number.parseFloat(style.fontSize),
+      label: textNode?.textContent?.trim() ?? "",
+      textWidth: textBox?.width ?? 0,
+      iconWidth: iconBox?.width ?? 0,
       headerRight: header?.getBoundingClientRect().right ?? 0,
       titleRight: title?.getBoundingClientRect().right ?? 0,
       actionsLeft: actions?.getBoundingClientRect().left ?? 0,
@@ -139,7 +152,16 @@ test("light-theme Test this node button has strong contrast and a compact header
   expect(`${red},${green},${blue}`).not.toBe("0,0,0");
   expect(contrastRatio(metrics.color, metrics.backgroundColor)).toBeGreaterThanOrEqual(4.5);
   expect(parseColor(metrics.borderColor)[3]).toBe(1);
-  expect(metrics.width).toBeLessThanOrEqual(120);
+  // The label renders in the host's fallback sans font, and DejaVu Sans on the
+  // Linux CI runner is wider than the fonts local dev machines resolve to.
+  // Bound the non-text chrome (icon + gap + padding + border) instead of the
+  // absolute width so compactness does not depend on font metrics.
+  expect(metrics.label).toBe("Test this node");
+  expect(metrics.fontSize).toBeLessThanOrEqual(12);
+  expect(metrics.iconWidth).toBeLessThanOrEqual(12.5);
+  const chromeWidth = metrics.width - metrics.textWidth;
+  expect(chromeWidth).toBeGreaterThanOrEqual(metrics.iconWidth);
+  expect(chromeWidth).toBeLessThanOrEqual(36);
   expect(metrics.height).toBeLessThanOrEqual(30);
   expect(metrics.titleRight).toBeLessThanOrEqual(metrics.actionsLeft + 0.5);
   expect(metrics.actionsRight).toBeLessThanOrEqual(metrics.headerRight + 0.5);
