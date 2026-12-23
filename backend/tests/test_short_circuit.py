@@ -760,6 +760,10 @@ def test_inline_modes_reject_enabled_retry_settings(client, mode):
         draft = client.put(f"/dags/{dag_id}/draft", json={"definition": definition})
         assert draft.status_code == 400, (key, draft.text)
         assert key in draft.json()["detail"]
+        dry = client.post(f"/dags/{dag_id}/dry-run", json={"definition": definition})
+        assert dry.status_code == 400, (key, dry.text)
+        assert key in dry.json()["detail"]
+    assert client.get(f"/dags/{dag_id}/dry-runs").json()["items"] == []
 
     # Disabled retry defaults stay accepted for serialized definitions.
     neutral = {
@@ -780,6 +784,9 @@ def test_inline_modes_reject_enabled_retry_settings(client, mode):
     }
     response = client.post(f"/dags/{dag_id}/versions", json={"definition": neutral})
     assert response.status_code == 201, response.text
+    dry = client.post(f"/dags/{dag_id}/dry-run", json={"definition": neutral})
+    assert dry.status_code == 201, dry.text
+    assert dry.json()["dry_run"] is True
 
 
 def test_sql_mode_allows_executable_timeout_and_retry_settings(

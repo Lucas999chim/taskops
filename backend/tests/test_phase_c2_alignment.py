@@ -330,7 +330,7 @@ def test_debug_and_try_run_reject_a_bad_timeout(client, operator, config):
     assert tried.json()["detail"] == f"{operator}: {_MESSAGE}"
 
 
-def test_dry_run_reports_a_bad_timeout_through_check_operator(client):
+def test_dry_run_rejects_a_bad_timeout(client):
     created = client.post("/dags", json={"name": "c2-dry-limit", "concurrency": 1})
     assert created.status_code == 201, created.text
     dag_id = created.json()["id"]
@@ -342,12 +342,9 @@ def test_dry_run_reports_a_bad_timeout_through_check_operator(client):
             )
         },
     )
-    assert response.status_code == 201, response.text
-    body = client.get(f"/runs/{response.json()['id']}").json()
-    assert body["status"] == "failed", body
-    rows = _attempts(body)
-    log = _content(client, body["id"], rows[0]["id"])
-    assert f"dry-run: bash: {_MESSAGE}" in log
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == f"bash: {_MESSAGE}"
+    assert client.get(f"/dags/{dag_id}/dry-runs").json()["items"] == []
 
 
 def test_old_snapshots_with_bad_timeouts_still_run(client):
