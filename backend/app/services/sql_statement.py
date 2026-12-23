@@ -1,8 +1,9 @@
 """Split SQL text into statements without breaking quoted or commented text.
 
 This is a small scanner, not a regex: it understands single-quoted strings with
-``''`` escapes, double-quoted identifiers, ``--`` line comments, nested
-``/* */`` block comments, and PostgreSQL dollar-quoted strings (``$$...$$`` and
+``''`` escapes, double-quoted identifiers, ``--`` line comments (ended by either
+``\r`` or ``\n``), nested ``/* */`` block comments, and PostgreSQL dollar-quoted
+strings (``$$...$$`` and
 ``$tag$...$tag$``). A top-level semicolon ends a statement; trailing empty
 segments (whitespace or comments only) are ignored.
 """
@@ -12,6 +13,18 @@ from __future__ import annotations
 import re
 
 _DOLLAR_TAG = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)?\$")
+_LINE_BREAK = re.compile(r"[\r\n]")
+
+
+def _skip_line_comment(sql: str, index: int) -> int:
+    """Return the index just past a ``--`` line comment's line break.
+
+    PostgreSQL ends a ``--`` comment at either ``\\r`` or ``\\n``. Skipping
+    only up to ``\\r`` leaves the ``\\n`` of a ``\\r\\n`` pair to be consumed as
+    whitespace by the caller.
+    """
+    match = _LINE_BREAK.search(sql, index)
+    return len(sql) if match is None else match.end()
 
 
 def _is_identifier_char(char: str) -> bool:
@@ -138,7 +151,7 @@ def split_statements(sql: str) -> list[str]:
             else:
                 index += 1
         elif state == "line_comment":
-            if char == "\n":
+            if char in "\r\n":
                 state = "normal"
             index += 1
         elif state == "dollar":
@@ -171,8 +184,7 @@ def _skip_space_and_comments(sql: str, index: int) -> int:
         if char.isspace():
             index += 1
         elif sql.startswith("--", index):
-            newline = sql.find("\n", index)
-            index = length if newline < 0 else newline + 1
+            index = _skip_line_comment(sql, index)
         elif sql.startswith("/*", index):
             depth = 1
             index += 2
@@ -251,8 +263,7 @@ def _skip_balanced(sql: str, index: int) -> int:
         elif char == "$":
             index = _skip_dollar_quoted(sql, index)
         elif sql.startswith("--", index):
-            newline = sql.find("\n", index)
-            index = length if newline < 0 else newline + 1
+            index = _skip_line_comment(sql, index)
         elif sql.startswith("/*", index):
             index = _skip_space_and_comments(sql, index)
         elif char == "(":
@@ -481,8 +492,7 @@ def sequence_mutation_function(sql: str) -> str | None:
         elif char == "$":
             index = _skip_dollar_quoted(sql, index)
         elif sql.startswith("--", index):
-            newline = sql.find("\n", index)
-            index = length if newline < 0 else newline + 1
+            index = _skip_line_comment(sql, index)
         elif sql.startswith("/*", index):
             index = _skip_space_and_comments(sql, index)
         elif char in "Uu" and _is_unicode_identifier_start(sql, index):
@@ -563,8 +573,7 @@ def _contains_select_into(sql: str, index: int) -> bool:
             index = _skip_dollar_quoted(sql, index)
             previous = "literal" if index > start + 1 else "$"
         elif sql.startswith("--", index):
-            newline = sql.find("\n", index)
-            index = length if newline < 0 else newline + 1
+            index = _skip_line_comment(sql, index)
         elif sql.startswith("/*", index):
             index = _skip_space_and_comments(sql, index)
         elif char == "(":

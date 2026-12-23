@@ -1196,6 +1196,49 @@ def test_readonly_guard_rejects_do_blocks_and_sequence_mutators():
         assert single_result_statement(good) == good
 
 
+def test_cr_comment_sequence_mutators_leave_postgres_sequences_untouched():
+    connection = _postgres_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP SEQUENCE IF EXISTS qa_cr_seq")
+            cursor.execute("CREATE SEQUENCE qa_cr_seq")
+        connection.commit()
+
+        malicious = (
+            "SELECT nextval -- note\r('qa_cr_seq')",
+            "SELECT setval -- note\r('qa_cr_seq', 77)",
+            (
+                'SELECT U&"\\006e\\0065\\0078\\0074\\0076\\0061\\006c" -- note\r'
+                "('qa_cr_seq')"
+            ),
+            "SELECT U&\"s!0065tval\" UESCAPE '!' -- note\r('qa_cr_seq', 77)",
+            "SELECT U&\"nex!0074val\" UESCAPE -- note\r '!'('qa_cr_seq')",
+        )
+        for sql in malicious:
+            with pytest.raises(ExportRejected):
+                single_result_statement(sql)
+
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT last_value, is_called FROM qa_cr_seq")
+            assert cursor.fetchone() == (1, False)
+
+        # PostgreSQL 16 ends the comment at CR: raw execution advances the
+        # sequence, proving these payloads are real mutators.
+        with connection.cursor() as cursor:
+            cursor.execute(malicious[0])
+            assert cursor.fetchone() == (1,)
+        connection.rollback()
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT last_value, is_called FROM qa_cr_seq")
+            assert cursor.fetchone() == (1, True)
+    finally:
+        connection.rollback()
+        with connection.cursor() as cursor:
+            cursor.execute("DROP SEQUENCE IF EXISTS qa_cr_seq")
+        connection.commit()
+        connection.close()
+
+
 def test_unicode_escape_sequence_mutators_leave_postgres_sequences_untouched():
     connection = _postgres_connection()
     try:
