@@ -4,7 +4,7 @@
 
 JDBC 任務編排平台的骨架。它包含一個 FastAPI 程序、一個獨立的 worker 程序，以及一個 Next.js 外殼。
 
-Worker 會執行 `bash`、`python`、`python_branch`、`sql_execute`、`sql_export`、`file_import`、`file_compress`、`http`、`sftp`、`sftp_sensor`、`sql_sensor`、`external_task_sensor`、`send_email`、`ssh`、`timedelta` 與 `branch`。登入方式為一個本地緊急 admin，加上 LDAP 群組映射。
+Worker 會處理 `bash`、`python`、`python_branch`、`python_sensor`、`sql_execute`、`sql_check`、`sql_branch`、`sql_export`、`file_import`、`file_compress`、`http`、`http_sensor`、`sftp`、`sftp_sensor`、`sql_sensor`、`external_task_sensor`、`send_email`、`ssh` 與 `timedelta`；`short_circuit` 的 xcom／template 模式以內聯方式執行（sql 模式為可執行節點），`trigger_task` 於節點模式的 inline control lane 執行，`start`、`branch` 與 `empty` 為內聯控制節點。等候與感測器在 poke 之間 reschedule 並釋放 worker 插槽。登入方式為一個本地緊急 admin，加上 LDAP 群組映射。
 
 資料庫為 PostgreSQL 16。不使用 Celery。
 
@@ -185,7 +185,7 @@ python -m app.worker
 
 預設 poll 間隔為 2 秒（`WORKER_POLL_INTERVAL_SECONDS`），即架構鎖定範圍 1–2 秒內的具體值。迴圈出錯時仍會等待 `WORKER_RETRY_SECONDS`（預設 5）。Heartbeat 刷新維持 5 秒，短於 60 秒的 stale timeout。
 
-每次 poll 最多認領一個 `queued` run，並將該 run 及其現有的 attempts 轉為 `running`。然後依拓撲順序執行 `bash`、`python`、`python_branch`、`sql_execute`、`sql_export`、`file_import`、`file_compress`、`http`、`sftp`、`sftp_sensor`、`sql_sensor`、`external_task_sensor`、`send_email`、`ssh`、`timedelta` 與 `branch` attempts，最後將 run 標為 `success` 或 `failed`。分支 node 只會執行與其比較結果對應、標記為 `true` 或 `false` 的出邊。失敗時會寫入 log 並重試。使用 Ctrl+C 停止。
+每次 poll 最多認領一個 `queued` run，並將該 run 及其現有的 attempts 轉為 `running`。然後依拓撲順序處理 `bash`、`python`、`python_branch`、`python_sensor`、`sql_execute`、`sql_check`、`sql_branch`、`sql_export`、`file_import`、`file_compress`、`http`、`http_sensor`、`sftp`、`sftp_sensor`、`sql_sensor`、`external_task_sensor`、`send_email`、`ssh` 與 `timedelta` attempts；`short_circuit`（xcom／template 模式）、`trigger_task`（節點模式 control lane）、`start`、`branch` 與 `empty` 以內聯方式評估（`short_circuit` 的 sql 模式則是可執行節點），最後將 run 標為 `success` 或 `failed`。分支 node 只會執行與其比較結果對應、標記為 `true` 或 `false` 的出邊。失敗時會寫入 log 並重試。使用 Ctrl+C 停止。
 
 此認領機制為 worker 的 job-claim 鎖，不是 API 的 `concurrency` 鎖：worker 不會回傳 409，也不會寫入 `trigger_rejected`。認領會儲存 `worker_id` 與 `heartbeat_at`。run 執行期間，worker 會刷新 `heartbeat_at`。API 啟動時及每次 poll，heartbeat 缺失或早於 `WORKER_STALE_TIMEOUT_SECONDS` 的 `running` run 會被標為 `failed`，`cause=stale_heartbeat`。沒有自動 requeue：已經成功的 node 不會再次執行。`WORKER_STALE_REQUEUE` 會被忽略；仍然設定該變數的舊 `.env` 照樣載入。請使用 Clear 選擇要重試的 node。佇列保留在 PostgreSQL。沒有 Celery，也沒有 Redis。
 
@@ -201,21 +201,21 @@ python -m app.worker --once
 
 ## 節點層級並行與重試
 
-節點層級並行預設開啟（`NODE_LEVEL_CONCURRENCY=1`）：新建立的正規執行與排程執行會採用節點模式，同一張 DAG 中彼此獨立的節點會分別在獨立的行程群組中執行，並受 `NODE_MAX_PARALLEL_PER_RUN`（預設 4）、`WORKER_NODE_SLOTS`（預設 4）與全域上限 `NODE_MAX_PARALLEL_GLOBAL`（預設 16）共同限制。設為 `0` 可讓新執行切回循序執行器；debug、try-run 與 dry-run 一律使用循序路徑。控制節點（`start`、`branch`）由工作流程內聯評估，不佔用執行插槽。取消與逾時會終止整個行程群組；快速失敗機制會將執行標記為失敗，並取消仍在執行的同層節點。
+節點層級並行預設開啟（`NODE_LEVEL_CONCURRENCY=1`）：新建立的正規執行與排程執行會採用節點模式，同一張 DAG 中彼此獨立的節點會分別在獨立的行程群組中執行，並受 `NODE_MAX_PARALLEL_PER_RUN`（預設 4）、`WORKER_NODE_SLOTS`（預設 4）與全域上限 `NODE_MAX_PARALLEL_GLOBAL`（預設 16）共同限制。設為 `0` 可讓新執行切回循序執行器；debug、try-run 與 dry-run 一律使用循序路徑。控制節點（`start`、`branch`、`empty`）、`trigger_task` 與 xcom／template 模式的 `short_circuit` 在節點模式下由工作流程內聯評估，不佔用執行插槽；`short_circuit` 的 sql 模式則是可執行節點。取消與逾時會終止整個行程群組；快速失敗機制會將執行標記為失敗，並取消仍在執行的同層節點。
 
 `GET /runs/{id}` 新增 `node_mode`、`node_max_parallel`、`running_nodes`、`ready_nodes` 與 `control_nodes` 等欄位。每個 attempt 新增 `node_class`、`retry_index`、`ready`、`selected_edge`、`failure_cause` 與 `lease_expires_at`；`lease_owner` 僅供內部使用，不會對外揭露。執行詳情頁首會顯示可執行節點的 `Running N / M` 計數；控制節點顯示 `Control` 標籤；已就緒但仍在排隊的節點顯示 `Ready`；取消進行中則顯示 `Stopping N running nodes`。失敗原因會以 `Timed out` 或 `Cancelled` 呈現，不新增任何狀態列舉值。
 
-節點可設定 `config.max_retries`（上限為 5），未設定時採用 `NODE_DEFAULT_MAX_RETRIES`（預設 0）。僅暫時性的可執行節點失敗會重試；逾時、取消、租約過期、樣板或圖形驗證錯誤，以及遭拒絕的算子，均不會重試。每次重試會建立新的 attempt 資料列，沿用相同的 `attempt_number`、`retry_index` 加一，並使用獨立的日誌檔，且與 XCom 及就緒判定相容。重試會立即執行；重試次數用盡後，執行會快速失敗。
+節點可設定 `config.max_retries`（上限為 5），未設定時採用 `NODE_DEFAULT_MAX_RETRIES`（預設 0）。僅暫時性的可執行節點失敗會重試；逾時、取消、租約過期、樣板或圖形驗證錯誤，以及遭拒絕的算子，均不會重試。每次重試會建立新的 attempt 資料列，沿用相同的 `attempt_number`、`retry_index` 加一，並使用獨立的日誌檔，且與 XCom 及就緒判定相容。`config.retry_delay_seconds`（0–86400，預設 `NODE_DEFAULT_RETRY_DELAY_SECONDS=0`）為 0 時維持立即重試；在節點模式下大於 0 時，下一次 attempt 會以 `rescheduled` 建立，設定 `reschedule_at` 與 `sensor_state` 種類 `retry_backoff`，不佔用 worker 插槽，直到 `wake_due_reschedules()` 將其移回 `queued`。`config.retry_exponential_backoff`（預設 false）會在每次失敗後將等待時間倍增，並由 `NODE_RETRY_MAX_DELAY_SECONDS`（預設 3600，範圍 1–86400）封頂。取消會立即取消等待重試中的 attempt。循序執行器會以可取消的休眠等待相同延遲，但 `NODE_LEVEL_CONCURRENCY=0` 的循序模式不會顯示節點模式的等待重試 reschedule 提示；debug／try-run 預覽會略過延遲。重試次數用盡後，執行會快速失敗。
 
 上線與回滾流程詳見 `docs/deployment.md` 的「Node-level concurrency rollout」一節；`NODE_LEVEL_CONCURRENCY=0` 是切回循序執行器的緊急開關，並行上限可逐步提高。
 
 ## Retention
 
-有三類資料會被清理，而且僅限已完結的 run（`success`、`failed`、`cancelled`）：`attempt_xcom` 行、`logs/{dag_id}/{run_id}/{attempt_id}.log` 下的 attempt log 檔案，以及選擇啟用後的整段 run 歷史。queued 與 running 的 run 一律不會被觸及。每個截止期都是獨立設定，以日為單位，`0` 代表該類資料永久保留：
+有三類資料會被清理，而且僅限已完結的 run（`success`、`failed`、`cancelled`）：`attempt_xcom` 行、`logs/{dag_id}/{run_id}/{attempt_id}.log` 下的 attempt log 檔案，以及選擇啟用後的整段 run 歷史（連同其 run artifact 資料夾）。queued 與 running 的 run 一律不會被觸及。每個截止期都是獨立設定，以日為單位，`0` 代表該類資料永久保留：
 
 - `ATTEMPT_XCOM_RETENTION_DAYS` 管理已儲存的 XCom 行（預設 30）
 - `ATTEMPT_LOG_RETENTION_DAYS` 管理 attempt log 檔案（預設 30）
-- `RUN_HISTORY_RETENTION_DAYS` 管理已完結 run 及其 attempts、XCom 行、依賴行、輸入檔案、schedule fires 與 log 目錄（預設 `0`，永久保留 run 歷史）
+- `RUN_HISTORY_RETENTION_DAYS` 管理已完結 run 及其 attempts、XCom 行、依賴行、輸入檔案、schedule fires、log 目錄與 run artifact 目錄（預設 `0`，永久保留 run 歷史）
 
 Worker 啟動時執行一次掃描，之後最多每小時一次。手動執行一次 sweep 後結束：
 
@@ -223,9 +223,9 @@ Worker 啟動時執行一次掃描，之後最多每小時一次。手動執行�
 python -m app.worker --sweep-retention
 ```
 
-列刪除以短批次進行，使單次 sweep 不會長時間鎖住整張表：每批約 500 筆 XCom 行，以及 200 個 run 連同其子資料列。sweep 為 idempotent：以相同截止期再次執行時不會找到任何資料。僅清除空資料夾的 sweep 不會寫入 audit row；刪除過行、log 檔案或 run 的 sweep 會寫入一筆 `retention_sweep` audit，記錄所有截止期與數量。空資料夾只會在 log root 之下、且僅在所屬 run 已完結時清除：queued 或 running run 的空資料夾、run id 無法讀取或資料庫中沒有對應 run row 的資料夾一律保留，dag 層資料夾與 root 本身亦保留。run 與 attempt 歷史預設保留；audit 不會被此 sweep 清理，仍由自身的清除政策管理。
+列刪除以短批次進行，使單次 sweep 不會長時間鎖住整張表：每批約 500 筆 XCom 行，以及 200 個 run 連同其子資料列。sweep 為 idempotent：以相同截止期再次執行時不會找到任何資料。僅清除空資料夾的 sweep 不會寫入 audit row；刪除列、log 檔案、run 或孤立 snapshot 的 sweep 會寫入一筆 `retention_sweep` audit，記錄所有截止期與數量。空資料夾只會在 log root 之下、且僅在所屬 run 已完結時清除：queued 或 running run 的空資料夾、run id 無法讀取或資料庫中沒有對應 run row 的資料夾一律保留，dag 層資料夾與 root 本身亦保留。run 與 attempt 歷史預設保留；audit 不會被此 sweep 清理，仍由自身的清除政策管理。
 
-當 `RUN_HISTORY_RETENTION_DAYS=N`（`N > 0`）時，sweep 會以每批 200 個為單位，選出 `finished_at` 早於 `N` 天的已完結 run。對每個選中的 run，先刪除相依的 `connection_slots`、`attempt_xcom`、`run_node_deps`、`run_input_files` 與 `schedule_fires` 資料列，再刪除該 run 的 `attempts` 與 `runs` 資料列，最後移除 `LOG_DIR` 下該 run 的目錄及其中殘留的 attempt log 檔案。queued 或 running、近期、或沒有 `finished_at` 的 run 一律不會被選中。已沒有 run 引用且沒有 active task 指向的未發佈 debug／try-run snapshot 版本會在同一交易中刪除。sweep 回傳值與 `retention_sweep` audit detail 都會包含 `deleted_runs`、`deleted_dag_versions` 與 `run_history_cutoff`。
+當 `RUN_HISTORY_RETENTION_DAYS=N`（`N > 0`）時，sweep 會以每批 200 個為單位，選出 `finished_at` 早於 `N` 天的已完結 run。對每個選中的 run，先刪除相依的 `connection_slots`、`attempt_xcom`、`run_node_deps`、`run_input_files` 與 `schedule_fires` 資料列，再刪除該 run 的 `attempts` 與 `runs` 資料列，最後移除 `LOG_DIR` 下該 run 的目錄及其中殘留的 attempt log 檔案，以及 `OPERATOR_WORKDIR_ROOT/files/{dag_id}/{run_id}` 下的 run artifact 目錄。queued 或 running、近期、或沒有 `finished_at` 的 run 一律不會被選中。已沒有 run 引用且沒有 active task 指向的未發佈 debug／try-run snapshot 版本會在同一交易中刪除。sweep 回傳值與 `retention_sweep` audit detail 都會包含 `deleted_runs`、`deleted_dag_versions`、`run_dirs_removed` 與 `run_history_cutoff`。保留中 run 的 artifact 資料夾仍可從 run 頁面的 Artifacts 分頁（`GET /runs/{id}/artifacts`）取得；worker 的 run 目錄清理只會移除已無 run row 的孤立資料夾與無效符號連結。
 
 XCom 行過期之後，僅重跑下游 node 的 Clear 會以 `xcom missing: <node>.<key>` 失敗，情況與從未儲存過值的 run 相同。log 檔案過期之後，run 頁面仍然會列出該 attempt，但其 log 開啟後為空。
 

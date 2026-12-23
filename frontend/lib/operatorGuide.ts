@@ -222,7 +222,7 @@ export const ADVANCED_SETTINGS_GUIDE: AdvanceGuideSection = {
         "retry_delay_seconds = 0 keeps the historical immediate retry: the next attempt is queued at once for the next worker claim.",
         "With retry_delay_seconds > 0 in node mode, the next attempt is created directly as rescheduled with reschedule_at = now + delay and sensor_state kind retry_backoff; it holds no worker slot or lease. A later wake_due_reschedules sweep moves it back to queued so a worker slot runs it normally.",
         "The fixed wait is min(base_delay, NODE_RETRY_MAX_DELAY_SECONDS). With retry_exponential_backoff on, the wait after failed attempt n is min(base_delay * 2^(n - 1), NODE_RETRY_MAX_DELAY_SECONDS): for base 5, failure 1 waits 5s, failure 2 waits 10s, failure 3 waits 20s.",
-        "The node-mode /runs/:id page shows a Retry backoff notice with the 'Waiting Xs before retry …' summary and scheduled wake time. Cancelling the run immediately cancels a retry-waiting rescheduled attempt and it never wakes.",
+        "The node-mode /runs/:id page shows a Retry backoff notice with the 'Waiting Xs before retry …' summary and scheduled wake time. Cancelling the run immediately cancels a retry-waiting rescheduled attempt and it never wakes. Legacy NODE_LEVEL_CONCURRENCY=0 sequential mode does not render this node-mode retry-wait reschedule banner.",
         "In the legacy sequential executor the retry wait is a cancel-aware sleep in the same worker thread; debug and try-run previews skip the retry delay so the API request does not block.",
         "Start, Branch, Empty, and Short Circuit in xcom or template mode are inline control nodes and reject retry_delay_seconds and retry_exponential_backoff. Short Circuit sql mode is executable and accepts them.",
         "If the retry budget is exhausted, the attempt fails and the run fails fast.",
@@ -1648,7 +1648,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       {
         title: "Run-folder paths and pinned Run Input files",
         body:
-          "Relative source_path resolves inside {OPERATOR_WORKDIR_ROOT}/files/{task_id}/{run_id}, matching SFTP and HTTP run-file rules; a missing file or a symlink pointing outside is refused. After template rendering, an absolute path is accepted only when it resolves inside this run's shared folder or this run's pinned to-input-<run_id>-<token> folder created for {{ input.<file_field> }}. Any other absolute path, '..', backslash, drive prefix, or pinned-folder symlink is rejected. Dry-run validates a static path and file existence, identifiers, mapping, and data source resolution/credentials, but never opens the database or writes rows; a dynamic path is checked at run time. Debug and try-run previews (ctx.preview) read the file, validate mapping and database types/constraints by executing the load inside a transaction that is always rolled back before returning — no DELETE, INSERT, or commit is persisted. The log clearly marks 'preview only' and validates the row count, and target table rows remain untouched (in a preview, XCom rows_imported is the validated row count, not persisted rows).",
+          "Relative source_path resolves inside {OPERATOR_WORKDIR_ROOT}/files/{task_id}/{run_id}, matching SFTP and HTTP run-file rules; a missing file or a symlink pointing outside is refused. After template rendering, an absolute path is accepted only when it resolves inside this run's shared folder or this run's pinned to-input-<run_id>-<token> folder created for {{ input.<file_field> }}. Any other absolute path, '..', backslash, drive prefix, or pinned-folder symlink is rejected. Dry-run validates a static path and file existence, identifiers, mapping, and data source resolution/credentials, but never opens the database or writes rows; a dynamic path is checked at run time. Debug and try-run previews (ctx.preview) read the file, validate mapping and database types/constraints by executing the load inside a transaction that is always rolled back before returning — no DELETE, INSERT, or commit is persisted. The log clearly marks 'preview only' and validates the row count, and target table rows remain untouched (in a preview, XCom rows_imported is the validated row count, not persisted rows). Single-node Try-run uses a fresh empty run_dir, so test files produced earlier in the graph with full-task Debug or a formal run instead.",
         bullets: [
           "CSV supports delimiter (one character, default comma) and encoding (default utf-8); SQL Export's UTF-8 BOM round-trips cleanly. XLSX reads the first worksheet or the named sheet, handles shared and inline strings, numbers, booleans, and sparse cells.",
           "Uploaded Run Input files are temporary for the node attempt and removed when the attempt ends; the XCom source_path records the rendered path.",
@@ -1658,6 +1658,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     advancedNotes: [
       "timeout_seconds and max_retries apply. Debug and try-run previews validate the file, mapping, and database types/constraints in a transaction that is always rolled back and never committed, logging 'preview only' / validated rows without changing target data; dry-run validates static existence, identifiers, and connection resolution without opening the database. Cancel, timeout, file/identifier validation errors, sheet errors, and max_rows overflow are deterministic and not retried; transient database errors may be retried.",
       "Share output (XCom): supported. On success auto-publishes rows_imported, target_table, and source_path when Share output is on.",
+      "Single-node Try-run starts with a fresh empty run_dir (it can use only its own pinned Run Input files), so test a file_import that consumes files produced earlier in the graph with full-task Debug or a formal run instead.",
       "No Environment block: File Import reads only the run file folder or pinned Run Input files and uses the saved Data Source Team Scope and delete 409 guard.",
     ],
     xcom: {
@@ -1703,7 +1704,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
           "Compress: one or more relative paths or glob patterns inside the run folder, such as exports/*.xlsx, as a list or comma/newline-separated text. Extract: one archive path.",
         details: [
           "Supports templates such as {{ xcom.export.output_path }}. GZIP compression requires exactly one matched regular file; ZIP accepts one or more and stores clean run-folder-relative member names.",
-          "Absolute paths, '..', backslashes, drive prefixes, and symlink components are rejected. Glob patterns match regular files under the run folder only.",
+          "Absolute paths, '..', backslashes, drive prefixes, and symlink components are rejected. Glob patterns match regular files under the run folder only; a glob match that hits a symlink is rejected and fails the attempt rather than being skipped, while hidden paths are skipped.",
         ],
       },
       {
@@ -1749,7 +1750,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         body:
           "Every source and output path must stay strictly inside {OPERATOR_WORKDIR_ROOT}/files/{task_id}/{run_id}: absolute paths, '..', '.', empty segments, backslashes, drive prefixes, and symlinks at any component are rejected with clear errors. ZIP extraction validates every archive member before any bytes are written: absolute member names, '..' components, symlink or special entries, encrypted or duplicate members, and conflicting file/directory names are refused (Zip Slip protection). Uncompressed size is capped at 500 MiB by default (OPERATOR_MAX_ARCHIVE_BYTES, bytes) and total entries at 1000 (OPERATOR_MAX_ARCHIVE_FILES); the declared sizes are checked up front and the real decompressed stream is bounded while copying, so a lying header aborts cleanly before writing excessive data (Zip Bomb protection). Nothing is left behind on failure: extraction stages files in a hidden .partial folder inside run_dir and moves them into place only after the whole archive succeeds.",
         bullets: [
-          "ZIP compression keeps clean run-folder-relative member names (for example exports/day1.csv) and skips symlinked files and hidden paths when expanding globs.",
+          "ZIP compression keeps clean run-folder-relative member names (for example exports/day1.csv); glob expansion skips hidden paths (including .partial) and the output archive itself, but a glob match that hits a symlink is rejected and fails the attempt rather than being skipped.",
           "GZIP compression requires exactly one matched regular source file (0 or more than 1 is refused) and writes a deterministic archive (mtime 0, no embedded filename). GZIP extraction derives the output file name from the archive when output_path is a folder (trailing / or an existing directory).",
           "Only Python standard library zipfile and gzip are used; password-encrypted ZIP, RAR, and 7z archives are out of scope and rejected.",
         ],
@@ -1760,7 +1761,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
           "Compressed archives and extracted files live in the shared run file folder, so they appear in the run page Artifacts tab at /runs/:id and can be downloaded until RUN_HISTORY_RETENTION_DAYS purges the run. On success the operator publishes XCom keys output_path (string), file_count (integer), size_bytes (integer; archive size for compress, total extracted bytes for extract), and files (bounded JSON array text of run-relative paths, at most 50 entries). Use {{ xcom.<node>.output_path }} in downstream file_import, sftp, HTTP body_file, Send Email attachments, or another file_compress node; {{ xcom.<node>.files }} is JSON text, not a plain path list.",
         bullets: [
           "overwrite=false refuses to replace an existing output archive or any existing extracted target file before writing; overwrite=true replaces files atomically through a .partial file.",
-          "dry-run validates config shape and static paths (and static source existence) without writing files; dynamic template paths are validated at run time. Debug and try-run previews run the operation in that run's own shared run folder so downstream previews can use the output.",
+          "dry-run validates config shape and static paths (and static source existence) without writing files; dynamic template paths are validated at run time. Full-task Debug and try-run previews run the operation in that run's own shared run folder so downstream previews can use the output; single-node Try-run starts with a fresh empty run_dir (only its own pinned Run Input files are available), so use full-task Debug or a formal run to test files produced earlier in the graph.",
           "Share output (XCom) off still writes the files and leaves the XCOM line in the log, but downstream {{ xcom.* }} references fail with xcom missing.",
         ],
       },
@@ -1768,6 +1769,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     advancedNotes: [
       "timeout_seconds and max_retries apply. Path, Zip Slip, symlink, archive-size, and overwrite validation errors are deterministic and not retried.",
       "Share output (XCom): supported. On success auto-publishes output_path, file_count, size_bytes, and files (bounded JSON array text).",
+      "Single-node Try-run starts with a fresh empty run_dir (it can use only its own pinned Run Input files), so test a file_compress that consumes files produced earlier in the graph with full-task Debug or a formal run instead.",
       "No Environment block: file inputs and outputs live in the shared run file folder, not a per-node working directory.",
     ],
     xcom: {
@@ -2215,6 +2217,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         details: [
           "Patterns use the RE2 engine, which matches in linear time, so catastrophic backtracking (ReDoS) cannot stall a worker and no subprocess is started.",
           "Lookahead, lookbehind, and backreferences are rejected with a syntax hint; rewrite them with linear-time regex syntax. Invalid or unsupported patterns are refused before any request is sent.",
+          "RE2 semantics apply: \\w and \\d are ASCII shorthands, and $ matches only at the end of the text (it does not match before a trailing \\n).",
         ],
       },
       {
@@ -2258,7 +2261,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       {
         title: "Poke matching, reschedule parking, and XCom",
         body:
-          "Each poke sends one HTTP request through the saved HTTP connection. A status outside expected_status, a JSON path that is missing or does not equal expected_value, invalid or truncated JSON, a regex that does not match, and a per-request timeout or connection failure park the attempt as rescheduled for poke_interval_seconds and release the lease and worker slot. Regex mode compiles and matches with the linear-time RE2 engine (no backtracking and no subprocess), so a pattern like (a+)+$ completes in linear time; invalid or unsupported patterns such as lookahead, lookbehind, and backreferences are refused before any request is sent. On a match the sensor succeeds and logs XCom keys status_code (integer), body (bounded to 4096 characters), and matched (true).",
+          "Each poke sends one HTTP request through the saved HTTP connection. A status outside expected_status, a JSON path that is missing or does not equal expected_value, invalid or truncated JSON, a regex that does not match, and a per-request timeout or connection failure park the attempt as rescheduled for poke_interval_seconds and release the lease and worker slot. Regex mode compiles and matches with the linear-time RE2 engine (no backtracking and no subprocess), so a pattern like (a+)+$ completes in linear time; invalid or unsupported patterns such as lookahead, lookbehind, and backreferences are refused before any request is sent. RE2 semantics apply: \\w and \\d are ASCII shorthands, and $ matches only at the end of the text (it does not match before a trailing \\n). On a match the sensor succeeds and logs XCom keys status_code (integer), body (bounded to 4096 characters), and matched (true).",
         bullets: [
           "The base-origin credential guard, SSRF private-network guard, pinned target resolution, and no-redirect rule are inherited from the HTTP call path. A guard refusal fails the attempt without retry and sends no request.",
           "Responses are read up to 64 KiB; the regex and JSON checks only see that prefix, and the published XCom body is truncated to 4096 characters.",
