@@ -67,7 +67,14 @@ export function InspectorHeader({
           </Button>
         ) : null}
         {onTryRun ? (
-          <Button type="primary" ghost loading={trying} onClick={onTryRun}>
+          <Button
+            type="primary"
+            size="small"
+            className="inspector-header__try"
+            data-testid="inspector-try-button"
+            loading={trying}
+            onClick={onTryRun}
+          >
             <Zap aria-hidden="true" />
             Test this node
           </Button>

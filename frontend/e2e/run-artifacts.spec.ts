@@ -90,6 +90,7 @@ test("run artifacts list and download exact binary bytes through the BFF", async
     'attachment; filename="report.xlsx"',
   );
   expect(direct.headers()["x-content-type-options"]).toBe("nosniff");
+  expect(direct.headers()["content-length"]).toBe(String(expectedBytes.length));
   expect(direct.headers()["content-type"]).toContain(
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   );

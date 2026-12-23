@@ -27,7 +27,10 @@ const SENSITIVE_KEY =
   /(?:^|[_-])(?:api[_-]?key|apikey|auth|authorization|cookie|credential|credentials|passphrase|passwd|password|private[_-]?key|secret|secrets|token|tokens)(?:$|[_-])/i;
 
 const ENV_FIELD_KEYS = new Set(["env", "environment", "env_vars", "envvars"]);
-const ENV_LINE = /^(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_.-]*)(\s*=\s*)(.*)$/;
+// `KEY=value`, `export KEY=value`, `env KEY=value`, commented `# KEY=value`,
+// and header-style `Authorization: Bearer ...` lines all share this shape.
+const ENV_LINE =
+  /^(\s*(?:(?:#+\s*)|(?:(?:export|env)\s+))*)([A-Za-z_][A-Za-z0-9_.-]*)(\s*[:=]\s*)(.*)$/;
 
 const MAX_LCS_CELLS = 4_000_000;
 
@@ -190,6 +193,14 @@ function redactEnvText(text: string): RedactionResult {
 function redactSensitiveValue(value: unknown): RedactionResult {
   const hide = value !== undefined && value !== null && value !== "";
   return { value: hide ? REDACTED : value, masked: hide };
+}
+
+/** Shared marker when raw secret values changed but every visible value is hidden. */
+function redactedChangeLines(): DiffLine[] {
+  return [
+    { type: "remove", leftLine: null, rightLine: null, text: REDACTED },
+    { type: "add", leftLine: null, rightLine: null, text: `${REDACTED} (changed)` },
+  ];
 }
 
 function redactValue(value: unknown, key?: string): RedactionResult {
@@ -362,10 +373,7 @@ export function buildFieldDiff(
   if (masked && canonicalJson(beforeValue) === canonicalJson(afterValue)) {
     // The raw values differ, but everything visible was masked. Show that the
     // secret changed without leaking either side.
-    lines = [
-      { type: "remove", leftLine: null, rightLine: null, text: REDACTED },
-      { type: "add", leftLine: null, rightLine: null, text: `${REDACTED} (changed)` },
-    ];
+    lines = redactedChangeLines();
   } else {
     const beforeText = before === undefined ? null : textForValue(beforeValue, kind);
     const afterText = after === undefined ? null : textForValue(afterValue, kind);
@@ -657,10 +665,7 @@ function diffVariables(beforeVariables: JsonRecord[], afterVariables: JsonRecord
     if (status === "unchanged") {
       lines = diffLines(beforeText, beforeText);
     } else if (masked && canonicalJson(beforeRedaction.value) === canonicalJson(afterRedaction.value)) {
-      lines = [
-        { type: "remove", leftLine: null, rightLine: null, text: REDACTED },
-        { type: "add", leftLine: null, rightLine: null, text: `${REDACTED} (changed)` },
-      ];
+      lines = redactedChangeLines();
     } else {
       lines = diffLines(beforeText, afterText);
     }
@@ -675,8 +680,8 @@ function diffVariables(beforeVariables: JsonRecord[], afterVariables: JsonRecord
   });
 }
 
-function sanitizeInputField(field: JsonRecord): JsonRecord {
-  if (field.sensitive !== true) return field;
+function sanitizeInputField(field: JsonRecord, forceSensitive = false): JsonRecord {
+  if (!forceSensitive && field.sensitive !== true) return field;
   if (field.default === undefined) return field;
   return { ...field, default: REDACTED };
 }
@@ -703,15 +708,17 @@ function diffInputs(beforeNodes: JsonRecord[], afterNodes: JsonRecord[]): InputD
     const beforeRaw = beforeMap.get(name);
     const afterRaw = afterMap.get(name);
     const status = schemaStatus(beforeRaw, afterRaw, beforeRaw !== undefined, afterRaw !== undefined);
-    const before = beforeRaw ? sanitizeInputField(beforeRaw) : null;
-    const after = afterRaw ? sanitizeInputField(afterRaw) : null;
+    const defaultSensitive =
+      beforeRaw?.sensitive === true || afterRaw?.sensitive === true;
+    // If either snapshot marks the input sensitive, both raw defaults stay
+    // hidden; a false -> true toggle must not leave the old default readable.
+    const before = beforeRaw ? sanitizeInputField(beforeRaw, defaultSensitive) : null;
+    const after = afterRaw ? sanitizeInputField(afterRaw, defaultSensitive) : null;
     let lines: DiffLine[] = [];
     const fields: FieldDiff[] = [];
     if (before && after && status === "modified") {
       const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
       keys.delete("name");
-      const defaultSensitive =
-        beforeRaw?.sensitive === true || afterRaw?.sensitive === true;
       for (const key of [...keys].sort()) {
         const field =
           key === "default" && defaultSensitive
@@ -734,6 +741,8 @@ function diffInputs(beforeNodes: JsonRecord[], afterNodes: JsonRecord[]): InputD
         (field) => field.path === `inputs.${name}.default` && field.masked,
       );
       if (maskedDefault) {
+        // Mirror the field diff's redacted change marker on the input summary
+        // lines so both views describe the hidden default the same way.
         lines = maskedDefault.lines.map((line) => ({
           ...line,
           text: `default: ${line.text}`,

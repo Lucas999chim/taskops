@@ -89,6 +89,7 @@ import {
   buildExplorerTree,
   oneTaskWithFolder,
   statusToneClass,
+  taskEnabledPatch,
   taskStatusTone,
   withTaskFolder,
   type ExplorerFolder,
@@ -673,7 +674,7 @@ export function TaskWorkspace() {
       const response = await apiFetch(`/dags/${detail.id}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ concurrency: detail.concurrency, is_enabled: next }),
+        body: JSON.stringify(taskEnabledPatch(next)),
       });
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {

@@ -145,10 +145,10 @@ export function RunArtifactsPanel({
                       ) : null}
                     </div>
                   </td>
-                  <td className="run-artifacts__size">
+                  <td className="run-artifacts__size" data-label="Size">
                     {formatArtifactSize(artifact.size_bytes)}
                   </td>
-                  <td className="run-artifacts__modified">
+                  <td className="run-artifacts__modified" data-label="Modified">
                     {formatMacauCompact(artifact.modified_at)}
                   </td>
                   <td>

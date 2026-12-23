@@ -9,6 +9,7 @@ import {
   readRunLogs,
   segmentsAsText,
   summarizeSegments,
+  taskEnabledPatch,
   taskStatusTone,
   withTaskFolder,
   type ExplorerTask,
@@ -104,6 +105,14 @@ describe("folder move helpers", () => {
     });
     expect(oneTaskWithFolder(detail, 11, null, null)).toBe(detail);
     expect(oneTaskWithFolder(null, 10, null, null)).toBeNull();
+  });
+});
+
+describe("taskEnabledPatch", () => {
+  it("sends only is_enabled so stale concurrency never overwrites another editor", () => {
+    expect(taskEnabledPatch(false)).toEqual({ is_enabled: false });
+    expect(Object.keys(taskEnabledPatch(true))).toEqual(["is_enabled"]);
+    expect(taskEnabledPatch(true)).toEqual({ is_enabled: true });
   });
 });
 

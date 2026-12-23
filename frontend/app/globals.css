@@ -1659,6 +1659,29 @@
   gap: 8px;
 }
 
+/* Keep the primary run action compact and legible in both themes. */
+.inspector-header__try {
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--primary) 62%, #000);
+  background: color-mix(in srgb, var(--primary) 82%, #000);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 14%, transparent);
+}
+
+.inspector-header__try:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 72%, #000);
+}
+
+.inspector-header__try svg {
+  width: 12px;
+  height: 12px;
+}
+
 .inspector-header__hint {
   flex-basis: 100%;
   margin: 0;
@@ -2379,6 +2402,111 @@
   }
   .design-test-console .run-console__actions {
     flex: 1 1 100%;
+  }
+}
+
+@media (max-width: 639px) {
+  /* Give the console tabs their own row so the title keeps a full-width line
+     beside the actions instead of being squeezed into an ellipsis-sized gap. */
+  .run-console__header {
+    gap: 8px;
+    padding: 6px 8px 8px;
+  }
+
+  .run-console__tabs {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .run-console__tab {
+    white-space: nowrap;
+  }
+
+  .run-console__title {
+    gap: 6px;
+  }
+
+  .run-console__title > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .run-console__title > span:first-child {
+    flex: 0 0 auto;
+    max-width: 100%;
+  }
+
+  /* Phones render each artifact as a stacked card so the list never depends
+     on horizontal table scrolling. */
+  .run-artifacts {
+    min-width: 0;
+  }
+
+  .run-artifacts__table-wrap {
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .run-artifacts__table {
+    display: block;
+    width: 100%;
+    border-collapse: separate;
+  }
+
+  .run-artifacts__table thead {
+    display: none;
+  }
+
+  .run-artifacts__table tbody,
+  .run-artifacts__table tr,
+  .run-artifacts__table td {
+    display: block;
+    width: 100%;
+  }
+
+  .run-artifacts__table tr {
+    margin-bottom: 8px;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+
+  .run-artifacts__table tr:last-child {
+    margin-bottom: 0;
+  }
+
+  .run-artifacts__table td,
+  .run-artifacts__table tr:last-child td {
+    padding: 0;
+    border-bottom: 0;
+  }
+
+  .run-artifacts__table td + td {
+    margin-top: 6px;
+  }
+
+  .run-artifacts__size,
+  .run-artifacts__modified {
+    white-space: normal;
+  }
+
+  .run-artifacts__size::before,
+  .run-artifacts__modified::before {
+    content: attr(data-label) ": ";
+    color: var(--fg-muted);
+  }
+
+  .run-artifacts__download {
+    display: flex;
+    justify-content: center;
+    width: 100%;
+    margin-top: 4px;
   }
 }
 

@@ -348,6 +348,29 @@ export function isOperator(value: string): value is OperatorName {
   return (OPERATORS as readonly string[]).includes(value);
 }
 
+const SHORT_CIRCUIT_EXECUTABLE_KEYS = [
+  "timeout_seconds",
+  "max_retries",
+  "retry_delay_seconds",
+  "retry_exponential_backoff",
+] as const;
+
+/**
+ * Build the config for a Short Circuit mode change. Leaving SQL mode for an
+ * inline mode drops the executable-only run limits that are hidden there, so
+ * they cannot trigger a control-node validation error on Publish.
+ */
+export function shortCircuitModeConfig(
+  config: OperatorConfig,
+  mode: ShortCircuitMode,
+): OperatorConfig {
+  const next: OperatorConfig = { ...config, mode };
+  if (config.mode === "sql" && mode !== "sql") {
+    for (const key of SHORT_CIRCUIT_EXECUTABLE_KEYS) delete next[key];
+  }
+  return next;
+}
+
 export function operatorLabel(operator: string): string {
   switch (operator as NodeOperator) {
     case "start":

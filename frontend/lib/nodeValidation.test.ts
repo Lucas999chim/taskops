@@ -223,8 +223,14 @@ describe("nodeValidationIssues", () => {
       ["(?<!ready)", "lookbehind"],
       [String.raw`(a)\1`, "backreference"],
       [String.raw`\1`, "backreference"],
+      [String.raw`\2`, "backreference"],
+      [String.raw`\9`, "backreference"],
+      [String.raw`(a)\18`, "backreference"],
       [String.raw`\k<name>`, "backreference"],
       ["(?P=name)", "backreference"],
+      [String.raw`\Qliteral\E(?=still-ahead)`, "lookahead"],
+      [String.raw`[](?=a)](?=after-class)`, "lookahead"],
+      [String.raw`(?:a)\1`, "backreference"],
     ] as const) {
       expect(
         issueFields("http_sensor", {
@@ -244,9 +250,23 @@ describe("nodeValidationIssues", () => {
     for (const pattern of [
       String.raw`ready-\d+`,
       String.raw`(?P<year>\d{4})`,
+      String.raw`(?<year>\d{4})`,
       String.raw`\(?=literal\)`,
       String.raw`[(?=a)]`,
       String.raw`\\1`,
+      String.raw`\Q(?=a)\E`,
+      String.raw`\Q(a)\1\E`,
+      String.raw`\Q\k<name>\E`,
+      String.raw`\Qunterminated (?=literal)`,
+      String.raw`[](?=a)]`,
+      String.raw`[^](?!a)]`,
+      String.raw`[[:alpha:](?=a)]`,
+      "[\\](?!a)]",
+      String.raw`\10`,
+      String.raw`\123`,
+      String.raw`(a)\10`,
+      String.raw`\0`,
+      String.raw`\108`,
     ]) {
       expect(
         issueFields("http_sensor", {
