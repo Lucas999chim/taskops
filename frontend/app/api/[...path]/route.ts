@@ -24,7 +24,41 @@ const FORWARDED_RESPONSE_HEADERS = [
   "x-content-type-options",
 ];
 
-async function proxy(request: Request): Promise<NextResponse> {
+const ARTIFACT_DOWNLOAD_PATH = /^\/api\/runs\/[^/]+\/artifacts\/.+/;
+
+/**
+ * Next.js drops framing headers (including Content-Length) from Route Handler
+ * responses because a fetch body may have been transparently decoded. Artifact
+ * downloads are streamed unchanged from the backend, so expose that single
+ * header with canonical casing: Next's guard is case-sensitive, which lets the
+ * upstream length reach the Node response for fixed-size downloads.
+ */
+function responseWithContentLength(response: NextResponse): Response {
+  if (!response.headers.has("content-length")) return response;
+  const headers = response.headers;
+  const headersForNext = new Proxy(headers, {
+    get(target, prop) {
+      if (prop === "forEach") {
+        return (callback: (value: string, key: string, parent: Headers) => void) => {
+          target.forEach((value, key) => {
+            callback(value, key === "content-length" ? "Content-Length" : key, headersForNext);
+          });
+        };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return new Proxy(response, {
+    get(target, prop) {
+      if (prop === "headers") return headersForNext;
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+async function proxy(request: Request): Promise<Response> {
   if (isStateChanging(request.method) && !isSameOrigin(request)) {
     const response = NextResponse.json(
       { detail: "cross-origin request rejected" },
@@ -80,8 +114,14 @@ async function proxy(request: Request): Promise<NextResponse> {
   });
   if (upstream.status === 401) {
     response.cookies.set(SESSION_COOKIE, "", clearedSessionCookieOptions(request));
+    return response;
   }
-  return response;
+  const fixedSizeArtifactDownload =
+    (request.method === "GET" || request.method === "HEAD") &&
+    ARTIFACT_DOWNLOAD_PATH.test(url.pathname) &&
+    upstream.ok &&
+    !upstream.headers.has("content-encoding");
+  return fixedSizeArtifactDownload ? responseWithContentLength(response) : response;
 }
 
 export async function GET(request: Request) {

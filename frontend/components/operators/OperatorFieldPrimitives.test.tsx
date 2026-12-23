@@ -97,4 +97,26 @@ describe("InspectorHeader", () => {
     expect(title.className).toContain("flex-1");
     expect(actions.className).toContain("shrink-0");
   });
+
+  it("renders Test this node as a compact solid primary action for light-theme contrast", () => {
+    act(() => {
+      root.render(
+        <UIProvider>
+          <InspectorHeader
+            node={flowNode("bash")}
+            trying={false}
+            onTryRun={() => {}}
+          />
+        </UIProvider>,
+      );
+    });
+    const button = container.querySelector<HTMLButtonElement>(
+      '[data-testid="inspector-try-button"]',
+    )!;
+    expect(button).not.toBeNull();
+    expect(button.textContent).toContain("Test this node");
+    expect(button.className).toContain("inspector-header__try");
+    expect(button.className).toContain("bg-primary");
+    expect(button.className).not.toContain("bg-transparent");
+  });
 });

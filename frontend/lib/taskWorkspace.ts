@@ -39,6 +39,14 @@ const STATUS_RANK: Record<TaskStatusTone, number> = {
   queued: 3,
 };
 
+/**
+ * The master enable switch only sends its own field so a stale local
+ * concurrency value can never overwrite another editor's change.
+ */
+export function taskEnabledPatch(next: boolean): { is_enabled: boolean } {
+  return { is_enabled: next };
+}
+
 /** Latest-run dot colour: green success, red failed, blue running, grey else. */
 export function taskStatusTone(status: string | null | undefined): TaskStatusTone {
   switch (status) {

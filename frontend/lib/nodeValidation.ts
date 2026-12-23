@@ -166,30 +166,88 @@ function branchEdgeIssue(node: DagNode, edges: readonly DagEdge[]): ValidationRu
  * RE2 matches in linear time and rejects backtracking-only constructs.
  * Return the first unsupported construct so the canvas can explain it before
  * a run reaches the backend regex compiler.
+ *
+ * The scanner mirrors RE2's lexical rules closely enough not to flag literal
+ * content: `\Q...\E` quotes everything until `\E`, the first `]` in a
+ * character class is literal, and backslash-digit escapes followed by an
+ * octal digit are octal character codes rather than backreferences.
  */
 export function unsupportedRe2Syntax(
   pattern: string,
 ): "lookahead" | "lookbehind" | "backreference" | null {
+  let index = 0;
   let inClass = false;
-  for (let index = 0; index < pattern.length; index += 1) {
+  let classFirst = false;
+  while (index < pattern.length) {
     const char = pattern[index];
-    if (char === "\\") {
-      const next = pattern[index + 1];
-      if (!inClass && next !== undefined && next >= "1" && next <= "9") {
-        return "backreference";
-      }
-      if (!inClass && next === "k" && pattern[index + 2] === "<") {
-        return "backreference";
-      }
-      index += 1;
+    if (!inClass && char === "\\" && pattern[index + 1] === "Q") {
+      const closing = pattern.indexOf("\\E", index + 2);
+      if (closing === -1) break;
+      index = closing + 2;
       continue;
     }
     if (inClass) {
-      if (char === "]") inClass = false;
+      if (char === "\\") {
+        classFirst = false;
+        index += 2;
+        continue;
+      }
+      if (char === "]" && !classFirst) {
+        inClass = false;
+        index += 1;
+        continue;
+      }
+      if (classFirst && char === "^") {
+        index += 1;
+        continue;
+      }
+      if (
+        char === "[" &&
+        (pattern[index + 1] === ":" || pattern[index + 1] === "." || pattern[index + 1] === "=")
+      ) {
+        const closing = pattern.indexOf(`${pattern[index + 1]}]`, index + 2);
+        if (closing !== -1) {
+          classFirst = false;
+          index = closing + 2;
+          continue;
+        }
+      }
+      classFirst = false;
+      index += 1;
+      continue;
+    }
+    if (char === "\\") {
+      const next = pattern[index + 1];
+      if (next === undefined) break;
+      if (next >= "1" && next <= "9") {
+        const after = pattern[index + 2];
+        if (next <= "7" && after !== undefined && after >= "0" && after <= "7") {
+          // `\10`, `\123`, ... are octal character escapes in RE2, not
+          // backreferences. Consume up to three octal digits in total.
+          let cursor = index + 2;
+          let digits = 1;
+          while (
+            digits < 3 &&
+            cursor < pattern.length &&
+            pattern[cursor] >= "0" &&
+            pattern[cursor] <= "7"
+          ) {
+            digits += 1;
+            cursor += 1;
+          }
+          index = cursor;
+          continue;
+        }
+        return "backreference";
+      }
+      if (next === "k" && pattern[index + 2] === "<") return "backreference";
+      index += 2;
       continue;
     }
     if (char === "[") {
       inClass = true;
+      classFirst = true;
+      index += 1;
       continue;
     }
     if (char === "(" && pattern[index + 1] === "?") {
@@ -198,6 +256,7 @@ export function unsupportedRe2Syntax(
       if (rest.startsWith("<=") || rest.startsWith("<!")) return "lookbehind";
       if (rest.startsWith("P=")) return "backreference";
     }
+    index += 1;
   }
   return null;
 }

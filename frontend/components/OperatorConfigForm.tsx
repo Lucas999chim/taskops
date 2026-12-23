@@ -18,6 +18,7 @@ import {
   isOperator,
   operatorLabel,
   parseEnvText,
+  shortCircuitModeConfig,
   type NodeOperator,
   type OperatorConfig,
 } from "@/lib/dagDefinition";
@@ -290,6 +291,9 @@ export function OperatorConfigForm({
                     edges={edges}
                     config={config}
                     patch={patch}
+                    onModeChange={(nextMode) =>
+                      onChange(shortCircuitModeConfig(config, nextMode), node.data.passOutput)
+                    }
                     connections={connections}
                   />
                 ) : (

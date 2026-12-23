@@ -84,6 +84,21 @@ describe("RunArtifactsPanel rendering", () => {
     expect(html).toContain("Download");
   });
 
+  it("labels size and modified cells for the stacked mobile card layout", () => {
+    const html = renderToStaticMarkup(
+      <RunArtifactsPanel
+        runId={7}
+        artifacts={ARTIFACTS}
+        loading={false}
+        error={null}
+        truncated={false}
+      />,
+    );
+    expect(html).toContain('class="run-artifacts__table-wrap"');
+    expect(html).toContain('class="run-artifacts__size" data-label="Size"');
+    expect(html).toContain('class="run-artifacts__modified" data-label="Modified"');
+  });
+
   it("shows a clean empty state when the run produced no files", () => {
     const html = renderToStaticMarkup(
       <RunArtifactsPanel

@@ -47,6 +47,7 @@ export function ShortCircuitFields({
   edges,
   config,
   patch,
+  onModeChange,
   connections,
 }: {
   node: OperatorFlowNode;
@@ -54,6 +55,7 @@ export function ShortCircuitFields({
   edges: ReadonlyArray<Pick<Edge, "source" | "target">>;
   config: OperatorConfig;
   patch: (partial: OperatorConfig) => void;
+  onModeChange: (mode: ShortCircuitMode) => void;
   connections: ConnectionLists;
 }) {
   const mode: ShortCircuitMode =
@@ -90,7 +92,7 @@ export function ShortCircuitFields({
           style={{ width: "100%" }}
           value={mode}
           options={MODE_OPTIONS}
-          onChange={(value) => patch({ mode: value })}
+          onChange={(value) => onModeChange(value)}
         />
       </Field>
 

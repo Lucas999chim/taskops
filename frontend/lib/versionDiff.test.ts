@@ -696,6 +696,183 @@ describe("buildFieldDiff", () => {
       "default: [redacted] (changed)",
     );
   });
+
+  it("redacts the previous default when an input toggles sensitive on", () => {
+    const diff = diffDefinitions(
+      {
+        nodes: [
+          {
+            ...START_V1,
+            inputs: [
+              {
+                name: "token",
+                type: "string",
+                required: true,
+                sensitive: false,
+                default: "old-plain-secret",
+              },
+            ],
+          },
+        ],
+        edges: [],
+      },
+      {
+        nodes: [
+          {
+            ...START_V1,
+            inputs: [
+              {
+                name: "token",
+                type: "string",
+                required: true,
+                sensitive: true,
+                default: "new-plain-secret",
+              },
+            ],
+          },
+        ],
+        edges: [],
+      },
+    );
+    const serialized = JSON.stringify(diff);
+    expect(serialized).not.toContain("old-plain-secret");
+    expect(serialized).not.toContain("new-plain-secret");
+    const input = diff.inputs[0];
+    expect(input.before?.default).toBe("[redacted]");
+    expect(input.after?.default).toBe("[redacted]");
+    const defaultField = input.fields.find(
+      (field) => field.path === "inputs.token.default",
+    );
+    expect(defaultField).toMatchObject({
+      label: "default",
+      masked: true,
+      before: "[redacted]",
+      after: "[redacted]",
+    });
+    expect(defaultField?.lines).toEqual([
+      { type: "remove", leftLine: null, rightLine: null, text: "[redacted]" },
+      { type: "add", leftLine: null, rightLine: null, text: "[redacted] (changed)" },
+    ]);
+    expect(input.lines.map((line) => line.text)).toEqual([
+      "default: [redacted]",
+      "default: [redacted] (changed)",
+    ]);
+    expect(input.fields.find((field) => field.path === "inputs.token.sensitive")).toMatchObject({
+      before: false,
+      after: true,
+    });
+  });
+
+  it("masks env prefixes, comments, and Authorization Bearer lines", () => {
+    const beforeEnv = [
+      "env API_KEY=old-env-prefixed",
+      "# API_KEY=old-comment-secret",
+      "Authorization: Bearer old-bearer-token",
+      "LOG_LEVEL=info",
+    ].join("\n");
+    const afterEnv = [
+      "env API_KEY=new-env-prefixed",
+      "# API_KEY=new-comment-secret",
+      "Authorization: Bearer new-bearer-token",
+      "LOG_LEVEL=debug",
+    ].join("\n");
+    const env = buildFieldDiff("config.env", "env", beforeEnv, afterEnv)!;
+    expect(env.masked).toBe(true);
+    const serialized = JSON.stringify(env);
+    for (const secret of [
+      "old-env-prefixed",
+      "new-env-prefixed",
+      "old-comment-secret",
+      "new-comment-secret",
+      "old-bearer-token",
+      "new-bearer-token",
+    ]) {
+      expect(serialized).not.toContain(secret);
+    }
+    expect(env.after).toBe(
+      [
+        "env API_KEY=[redacted]",
+        "# API_KEY=[redacted]",
+        "Authorization: [redacted]",
+        "LOG_LEVEL=debug",
+      ].join("\n"),
+    );
+    expect(env.lines).toContainEqual({
+      type: "remove",
+      leftLine: 4,
+      rightLine: null,
+      text: "LOG_LEVEL=info",
+    });
+  });
+
+  it("masks export -n, set, and case-insensitive env prefixes", () => {
+    const beforeEnv = [
+      "export -n API_KEY=old-export-n-secret",
+      "set CLIENT_SECRET=old-set-secret",
+      "ENV X_AUTH_TOKEN=old-upper-env-secret",
+      "Env DB_PASSWORD=old-mixed-env-secret",
+      "export -n LOG_LEVEL=info",
+    ].join("\n");
+    const afterEnv = [
+      "export -n API_KEY=new-export-n-secret",
+      "set CLIENT_SECRET=new-set-secret",
+      "ENV X_AUTH_TOKEN=new-upper-env-secret",
+      "Env DB_PASSWORD=new-mixed-env-secret",
+      "export -n LOG_LEVEL=debug",
+    ].join("\n");
+    const env = buildFieldDiff("config.env", "env", beforeEnv, afterEnv)!;
+    expect(env.masked).toBe(true);
+    const serialized = JSON.stringify(env);
+    for (const secret of [
+      "old-export-n-secret",
+      "new-export-n-secret",
+      "old-set-secret",
+      "new-set-secret",
+      "old-upper-env-secret",
+      "new-upper-env-secret",
+      "old-mixed-env-secret",
+      "new-mixed-env-secret",
+    ]) {
+      expect(serialized).not.toContain(secret);
+    }
+    expect(env.after).toBe(
+      [
+        "export -n API_KEY=[redacted]",
+        "set CLIENT_SECRET=[redacted]",
+        "ENV X_AUTH_TOKEN=[redacted]",
+        "Env DB_PASSWORD=[redacted]",
+        "export -n LOG_LEVEL=debug",
+      ].join("\n"),
+    );
+  });
+
+  it("masks long # separator lines in linear time without regex backtracking", () => {
+    const separator = "#".repeat(40);
+    const before = `${separator}\nX=1\nAPI_KEY=old-separator-secret`;
+    const after = `${separator}\nX=1\nAPI_TOKEN=new-separator-secret`;
+
+    const startedAt = performance.now();
+    const env = buildFieldDiff("config.env", "env", before, after)!;
+    const elapsedMs = performance.now() - startedAt;
+
+    expect(elapsedMs).toBeLessThan(200);
+    expect(env.masked).toBe(true);
+    expect(env.before).toBe(`${separator}\nX=1\nAPI_KEY=[redacted]`);
+    expect(env.after).toBe(`${separator}\nX=1\nAPI_TOKEN=[redacted]`);
+    expect(JSON.stringify(env)).not.toContain("old-separator-secret");
+    expect(JSON.stringify(env)).not.toContain("new-separator-secret");
+
+    const longSeparator = "#".repeat(2000);
+    const longStartedAt = performance.now();
+    const longEnv = buildFieldDiff(
+      "config.env",
+      "env",
+      `${longSeparator}\nX=1`,
+      `${longSeparator}\nX=2`,
+    )!;
+    expect(performance.now() - longStartedAt).toBeLessThan(200);
+    expect(longEnv.after).toBe(`${longSeparator}\nX=2`);
+  });
 });
 
 describe("node snapshot redaction", () => {

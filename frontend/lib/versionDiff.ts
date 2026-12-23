@@ -27,7 +27,97 @@ const SENSITIVE_KEY =
   /(?:^|[_-])(?:api[_-]?key|apikey|auth|authorization|cookie|credential|credentials|passphrase|passwd|password|private[_-]?key|secret|secrets|token|tokens)(?:$|[_-])/i;
 
 const ENV_FIELD_KEYS = new Set(["env", "environment", "env_vars", "envvars"]);
-const ENV_LINE = /^(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_.-]*)(\s*=\s*)(.*)$/;
+const ENV_PREFIX_KEYWORDS = ["env", "export", "set"] as const;
+
+type EnvLineParts = {
+  prefix: string;
+  name: string;
+  separator: string;
+  value: string;
+};
+
+function isWhitespaceChar(char: string): boolean {
+  return /\s/.test(char);
+}
+
+function isEnvKeyStart(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+}
+
+function isEnvKeyChar(code: number): boolean {
+  return (
+    isEnvKeyStart(code) ||
+    (code >= 48 && code <= 57) ||
+    code === 45 ||
+    code === 46
+  );
+}
+
+function matchEnvPrefixKeyword(line: string, index: number): string | null {
+  for (const keyword of ENV_PREFIX_KEYWORDS) {
+    const next = index + keyword.length;
+    if (next >= line.length) continue;
+    if (line.slice(index, next).toLowerCase() !== keyword) continue;
+    if (!isWhitespaceChar(line[next])) continue;
+    return keyword;
+  }
+  return null;
+}
+
+/**
+ * Parse one env/header line in a single left-to-right pass. Handles
+ * `KEY=value`, `KEY: value`, `export [-n] KEY=value`, `set KEY=value`,
+ * `env KEY=value` (prefix keywords are case-insensitive), commented
+ * `# KEY=value` lines, and header-style `Authorization: Bearer ...` lines.
+ * The scanner keeps linear time on hostile input such as long `#` runs.
+ */
+function parseEnvLine(line: string): EnvLineParts | null {
+  const length = line.length;
+  let index = 0;
+
+  while (index < length && isWhitespaceChar(line[index])) index += 1;
+  let allowExportFlag = false;
+  while (index < length) {
+    if (line[index] === "#") {
+      while (index < length && line[index] === "#") index += 1;
+      while (index < length && isWhitespaceChar(line[index])) index += 1;
+      continue;
+    }
+    if (allowExportFlag && line.startsWith("-n", index)) {
+      const next = index + 2;
+      if (next < length && isWhitespaceChar(line[next])) {
+        index = next;
+        while (index < length && isWhitespaceChar(line[index])) index += 1;
+        allowExportFlag = false;
+        continue;
+      }
+    }
+    const keyword = matchEnvPrefixKeyword(line, index);
+    if (keyword === null) break;
+    index += keyword.length;
+    while (index < length && isWhitespaceChar(line[index])) index += 1;
+    allowExportFlag = keyword === "export";
+  }
+
+  if (index >= length || !isEnvKeyStart(line.charCodeAt(index))) return null;
+  const keyStart = index;
+  index += 1;
+  while (index < length && isEnvKeyChar(line.charCodeAt(index))) index += 1;
+  const name = line.slice(keyStart, index);
+
+  const separatorStart = index;
+  while (index < length && isWhitespaceChar(line[index])) index += 1;
+  if (index >= length || (line[index] !== ":" && line[index] !== "=")) return null;
+  index += 1;
+  while (index < length && isWhitespaceChar(line[index])) index += 1;
+
+  return {
+    prefix: line.slice(0, keyStart),
+    name,
+    separator: line.slice(separatorStart, index),
+    value: line.slice(index),
+  };
+}
 
 const MAX_LCS_CELLS = 4_000_000;
 
@@ -177,10 +267,10 @@ function redactEnvText(text: string): RedactionResult {
   let masked = false;
   const lines = text.split(/(\r\n|\n|\r)/);
   const out = lines.map((line) => {
-    const match = ENV_LINE.exec(line);
-    if (!match) return line;
-    const [, prefix, name, separator, rawValue] = match;
-    if (!isSensitiveKey(name) || rawValue === "") return line;
+    const parts = parseEnvLine(line);
+    if (!parts) return line;
+    const { prefix, name, separator, value } = parts;
+    if (!isSensitiveKey(name) || value === "") return line;
     masked = true;
     return `${prefix}${name}${separator}${REDACTED}`;
   });
@@ -190,6 +280,14 @@ function redactEnvText(text: string): RedactionResult {
 function redactSensitiveValue(value: unknown): RedactionResult {
   const hide = value !== undefined && value !== null && value !== "";
   return { value: hide ? REDACTED : value, masked: hide };
+}
+
+/** Shared marker when raw secret values changed but every visible value is hidden. */
+function redactedChangeLines(): DiffLine[] {
+  return [
+    { type: "remove", leftLine: null, rightLine: null, text: REDACTED },
+    { type: "add", leftLine: null, rightLine: null, text: `${REDACTED} (changed)` },
+  ];
 }
 
 function redactValue(value: unknown, key?: string): RedactionResult {
@@ -362,10 +460,7 @@ export function buildFieldDiff(
   if (masked && canonicalJson(beforeValue) === canonicalJson(afterValue)) {
     // The raw values differ, but everything visible was masked. Show that the
     // secret changed without leaking either side.
-    lines = [
-      { type: "remove", leftLine: null, rightLine: null, text: REDACTED },
-      { type: "add", leftLine: null, rightLine: null, text: `${REDACTED} (changed)` },
-    ];
+    lines = redactedChangeLines();
   } else {
     const beforeText = before === undefined ? null : textForValue(beforeValue, kind);
     const afterText = after === undefined ? null : textForValue(afterValue, kind);
@@ -657,10 +752,7 @@ function diffVariables(beforeVariables: JsonRecord[], afterVariables: JsonRecord
     if (status === "unchanged") {
       lines = diffLines(beforeText, beforeText);
     } else if (masked && canonicalJson(beforeRedaction.value) === canonicalJson(afterRedaction.value)) {
-      lines = [
-        { type: "remove", leftLine: null, rightLine: null, text: REDACTED },
-        { type: "add", leftLine: null, rightLine: null, text: `${REDACTED} (changed)` },
-      ];
+      lines = redactedChangeLines();
     } else {
       lines = diffLines(beforeText, afterText);
     }
@@ -675,8 +767,8 @@ function diffVariables(beforeVariables: JsonRecord[], afterVariables: JsonRecord
   });
 }
 
-function sanitizeInputField(field: JsonRecord): JsonRecord {
-  if (field.sensitive !== true) return field;
+function sanitizeInputField(field: JsonRecord, forceSensitive = false): JsonRecord {
+  if (!forceSensitive && field.sensitive !== true) return field;
   if (field.default === undefined) return field;
   return { ...field, default: REDACTED };
 }
@@ -703,15 +795,17 @@ function diffInputs(beforeNodes: JsonRecord[], afterNodes: JsonRecord[]): InputD
     const beforeRaw = beforeMap.get(name);
     const afterRaw = afterMap.get(name);
     const status = schemaStatus(beforeRaw, afterRaw, beforeRaw !== undefined, afterRaw !== undefined);
-    const before = beforeRaw ? sanitizeInputField(beforeRaw) : null;
-    const after = afterRaw ? sanitizeInputField(afterRaw) : null;
+    const defaultSensitive =
+      beforeRaw?.sensitive === true || afterRaw?.sensitive === true;
+    // If either snapshot marks the input sensitive, both raw defaults stay
+    // hidden; a false -> true toggle must not leave the old default readable.
+    const before = beforeRaw ? sanitizeInputField(beforeRaw, defaultSensitive) : null;
+    const after = afterRaw ? sanitizeInputField(afterRaw, defaultSensitive) : null;
     let lines: DiffLine[] = [];
     const fields: FieldDiff[] = [];
     if (before && after && status === "modified") {
       const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
       keys.delete("name");
-      const defaultSensitive =
-        beforeRaw?.sensitive === true || afterRaw?.sensitive === true;
       for (const key of [...keys].sort()) {
         const field =
           key === "default" && defaultSensitive
@@ -734,6 +828,8 @@ function diffInputs(beforeNodes: JsonRecord[], afterNodes: JsonRecord[]): InputD
         (field) => field.path === `inputs.${name}.default` && field.masked,
       );
       if (maskedDefault) {
+        // Mirror the field diff's redacted change marker on the input summary
+        // lines so both views describe the hidden default the same way.
         lines = maskedDefault.lines.map((line) => ({
           ...line,
           text: `default: ${line.text}`,

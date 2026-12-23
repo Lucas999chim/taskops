@@ -10,6 +10,7 @@ import {
   parseDefinition,
   retryDefinitionError,
   serializeDefinition,
+  shortCircuitModeConfig,
   timeoutDefinitionError,
   timeoutFieldText,
   timeoutInputValue,
@@ -943,5 +944,46 @@ describe("file_compress config", () => {
     expect(invalid.nodes[1].config.format).toBe("tar");
     expect(invalid.nodes[1].config.overwrite).toBe("yes");
     expect(definitionError(invalid)).not.toBeNull();
+  });
+
+  it("clears executable run limits when a short_circuit leaves SQL mode", () => {
+    const sqlConfig = {
+      mode: "sql" as const,
+      data_source: "warehouse",
+      sql: "SELECT 1",
+      check_mode: "row_exists" as const,
+      timeout_seconds: 30,
+      max_retries: 2,
+      retry_delay_seconds: 5,
+      retry_exponential_backoff: true,
+    };
+    const template = shortCircuitModeConfig(sqlConfig, "template");
+    expect(template).toEqual({
+      mode: "template",
+      data_source: "warehouse",
+      sql: "SELECT 1",
+      check_mode: "row_exists",
+    });
+    for (const key of [
+      "timeout_seconds",
+      "max_retries",
+      "retry_delay_seconds",
+      "retry_exponential_backoff",
+    ]) {
+      expect(Object.prototype.hasOwnProperty.call(template, key)).toBe(false);
+    }
+    // The previous config object passed to React state stays untouched.
+    expect(sqlConfig.timeout_seconds).toBe(30);
+    expect(sqlConfig.max_retries).toBe(2);
+
+    const xcom = shortCircuitModeConfig(sqlConfig, "xcom");
+    expect(xcom.mode).toBe("xcom");
+    expect("timeout_seconds" in xcom).toBe(false);
+
+    const backToSql = shortCircuitModeConfig(
+      { mode: "template", template: "{{ var.enabled }}", timeout_seconds: 12 },
+      "sql",
+    );
+    expect(backToSql.timeout_seconds).toBe(12);
   });
 });
