@@ -78,6 +78,16 @@ def _png_with_chunk(chunk_type: bytes, body: bytes) -> bytes:
     return PNG[:-12] + _png_chunk(chunk_type, body) + PNG[-12:]
 
 
+def _itxt_body(text: bytes, *, compressed: bool) -> bytes:
+    flag = b"\x01" if compressed else b"\x00"
+    payload = zlib.compress(text) if compressed else text
+    return b"Comment\x00" + flag + b"\x00\x00\x00" + payload
+
+
+def _ztxt_body(text: bytes, *, suffix: bytes = b"") -> bytes:
+    return b"Comment\x00\x00" + zlib.compress(text) + suffix
+
+
 def _upload(client, data: bytes, filename: str = "icon.png", content_type: str = "image/png"):
     return client.put(
         "/admin/settings/brand-icon",
@@ -312,6 +322,83 @@ def test_accepts_valid_large_rasters_with_marker_like_bytes_in_compressed_data(
     ],
 )
 def test_rejects_valid_png_with_script_metadata_chunks(
+    client, chunk_type: bytes, body: bytes
+) -> None:
+    response = _upload(client, _png_with_chunk(chunk_type, body))
+    assert response.status_code == 400, response.text
+    assert _public_request(client, "GET", "/system/brand-icon").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("chunk_type", "body"),
+    [
+        (b"tEXt", b"Comment\x00<% out.print(1); %>"),
+        (b"iTXt", _itxt_body(b"<% out.print(1); %>", compressed=False)),
+        (b"iTXt", _itxt_body(b"<% out.print(1); %>", compressed=True)),
+        (b"zTXt", _ztxt_body(b"<% out.print(1); %>")),
+        (b"sCrI", b"<% out.print(1); %>"),
+    ],
+)
+def test_rejects_jsp_marker_in_every_text_or_unknown_png_chunk(
+    client, chunk_type: bytes, body: bytes
+) -> None:
+    response = _upload(client, _png_with_chunk(chunk_type, body))
+    assert response.status_code == 400, response.text
+    assert _public_request(client, "GET", "/system/brand-icon").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("chunk_type", "body"),
+    [
+        (b"eXIf", b"Exif\x00\x00<script>alert(1)</script>"),
+        (b"iCCP", b"<script>\x00\x00" + zlib.compress(b"fake profile")),
+        (b"iCCP", b"<% profile\x00\x00" + zlib.compress(b"fake profile")),
+        (b"eXIf", b"<%"),
+    ],
+)
+def test_rejects_markup_in_exif_and_iccp_png_chunks(
+    client, chunk_type: bytes, body: bytes
+) -> None:
+    response = _upload(client, _png_with_chunk(chunk_type, body))
+    assert response.status_code == 400, response.text
+    assert _public_request(client, "GET", "/system/brand-icon").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("chunk_type", "body"),
+    [
+        (
+            b"zTXt",
+            _ztxt_body(b"safe text", suffix=b"<script>alert(1)</script>"),
+        ),
+        (
+            b"iTXt",
+            _itxt_body(b"safe text", compressed=True)
+            + b"<script>alert(1)</script>",
+        ),
+        (b"zTXt", _ztxt_body(b"safe text", suffix=b"trailing bytes")),
+        (
+            b"iTXt",
+            _itxt_body(b"safe text", compressed=True) + b"trailing bytes",
+        ),
+    ],
+)
+def test_rejects_trailing_bytes_after_compressed_png_text_streams(
+    client, chunk_type: bytes, body: bytes
+) -> None:
+    response = _upload(client, _png_with_chunk(chunk_type, body))
+    assert response.status_code == 400, response.text
+    assert _public_request(client, "GET", "/system/brand-icon").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("chunk_type", "body"),
+    [
+        (b"zTXt", b"Comment\x00\x00not-a-zlib-stream"),
+        (b"iTXt", b"Comment\x00\x01\x00\x00\x00not-a-zlib-stream"),
+    ],
+)
+def test_rejects_malformed_compressed_png_text_chunks(
     client, chunk_type: bytes, body: bytes
 ) -> None:
     response = _upload(client, _png_with_chunk(chunk_type, body))

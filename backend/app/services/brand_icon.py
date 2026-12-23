@@ -6,9 +6,10 @@ hash version and update time) so it survives restarts with no extra volumes or
 database migration.
 
 Only raster formats are accepted. Validation reads the actual magic bytes,
-checks each container structure, and inspects only uncompressed/text
-metadata regions for active markup: compressed image streams can contain any
-byte sequence, including ``<%`` or markup-like runs, without being markup.
+checks each container structure, and inspects every PNG non-IDAT chunk and
+JPEG/WebP metadata surface for active markup. Compressed pixel streams (PNG
+IDAT, JPEG entropy scan, WebP image chunks) are never raw-scanned because they
+can contain any byte sequence, including ``<%`` or markup-like runs.
 """
 
 from __future__ import annotations
@@ -68,35 +69,7 @@ _ACTIVE_MARKUP = (
     b"onerror=",
     b"onclick=",
     b"<?php",
-)
-
-# Standard PNG chunks whose payloads are binary image data or fixed fields.
-_PNG_BINARY_CHUNKS = frozenset(
-    {
-        b"IHDR",
-        b"PLTE",
-        b"IDAT",
-        b"IEND",
-        b"tRNS",
-        b"cHRM",
-        b"gAMA",
-        b"iCCP",
-        b"sBIT",
-        b"sRGB",
-        b"cICP",
-        b"mDCV",
-        b"cLLI",
-        b"bKGD",
-        b"hIST",
-        b"pHYs",
-        b"sPLT",
-        b"tIME",
-        b"eXIf",
-        b"acTL",
-        b"fcTL",
-        b"fdAT",
-        b"dSIG",
-    }
+    b"<%",
 )
 
 # WebP chunks carrying compressed pixel bitstreams or image metadata encoded
@@ -146,19 +119,26 @@ def _bounded_inflate(payload: bytes) -> bytes | None:
         output += inflater.flush(remaining)
     except zlib.error:
         return None
-    if len(output) > MAX_BRAND_ICON_BYTES or not inflater.eof:
+    if (
+        len(output) > MAX_BRAND_ICON_BYTES
+        or not inflater.eof
+        or inflater.unused_data
+    ):
         return None
     return output
 
 
-def _png_text_chunk_clean(chunk_type: bytes, body: bytes) -> bool:
-    if chunk_type == b"tEXt":
-        return not _contains_active_markup(body)
+def _png_chunk_clean(chunk_type: bytes, body: bytes) -> bool:
+    # IDAT is the compressed image stream and is never scanned as markup.
+    if chunk_type == b"IDAT":
+        return True
+    # Every other chunk (text, eXIf, iCCP, palette/fixed fields, unknown
+    # ancillary chunks) is inspected raw for active markup, including <%.
+    if _contains_active_markup(body):
+        return False
     if chunk_type == b"zTXt":
         separator = body.find(b"\x00")
         if separator <= 0 or separator + 2 > len(body) or body[separator + 1] != 0:
-            return False
-        if _contains_active_markup(body[:separator]):
             return False
         text = _bounded_inflate(body[separator + 2 :])
         return text is not None and not _contains_active_markup(text)
@@ -176,19 +156,13 @@ def _png_text_chunk_clean(chunk_type: bytes, body: bytes) -> bool:
         translated_end = body.find(b"\x00", language_end + 1)
         if translated_end < 0:
             return False
-        header = body[: translated_end + 1]
-        if _contains_active_markup(header):
-            return False
         text = body[translated_end + 1 :]
         if compression_flag == 1:
             text = _bounded_inflate(text)
             if text is None:
                 return False
         return not _contains_active_markup(text)
-    if chunk_type in _PNG_BINARY_CHUNKS:
-        return True
-    # Unknown/uncompressed ancillary chunks are treated as inspectable text.
-    return not _contains_active_markup(body)
+    return True
 
 
 def _valid_png(data: bytes) -> bool:
@@ -223,7 +197,7 @@ def _valid_png(data: bytes) -> bool:
             seen_idat = True
         if chunk_type == b"IEND":
             return length == 0 and seen_idat and end == len(data)
-        if not _png_text_chunk_clean(chunk_type, body):
+        if not _png_chunk_clean(chunk_type, body):
             return False
         pos = end
     return False
