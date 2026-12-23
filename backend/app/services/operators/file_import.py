@@ -69,6 +69,9 @@ DEFAULT_MAX_ROWS = 100_000
 # both the on-disk file and each decompressed XML member read from an XLSX.
 MAX_FILE_BYTES = 64 * 1024 * 1024
 MAX_XLSX_XML_BYTES = 128 * 1024 * 1024
+MAX_XLSX_COLUMN = 16384  # Excel's XFD limit
+# A CSV cell can legitimately span nearly the whole bounded file.
+csv.field_size_limit(MAX_FILE_BYTES)
 
 
 class FileImportRejected(Exception):
@@ -384,21 +387,31 @@ def _open_source(
 def _open_csv(path: Path, request: FileImportRequest) -> Iterator[_OpenedSource]:
     try:
         codec = codecs.lookup(request.encoding).name
-    except LookupError:
+    except (LookupError, ValueError):
         raise FileImportRejected("encoding is invalid") from None
+    if not _is_text_encoding(request.encoding):
+        raise FileImportRejected("encoding is invalid")
     # CSV exported by SQL Export defaults to UTF-8 with BOM. Reading through
     # utf-8-sig for a plain utf-8 request makes that round-trip seamless while
     # leaving all other encodings under the caller's control.
     read_encoding = "utf-8-sig" if codec == "utf-8" else request.encoding
     try:
         handle = path.open("r", encoding=read_encoding, newline="")
+    except LookupError:
+        raise FileImportRejected("encoding is invalid") from None
+    except ValueError:
+        raise FileImportRejected("file could not be decoded") from None
     except OSError:
         raise FileImportRejected("file could not be read") from None
     try:
         reader = csv.reader(handle, delimiter=request.delimiter, strict=True)
         try:
             header = next(reader, None)
-        except (csv.Error, UnicodeError):
+        except csv.Error as exc:
+            raise FileImportRejected(_csv_error_reason(exc)) from None
+        except (UnicodeError, LookupError):
+            raise FileImportRejected("file could not be decoded") from None
+        except ValueError:
             raise FileImportRejected("file could not be decoded") from None
         if header is None:
             raise FileImportRejected("file is empty")
@@ -412,8 +425,10 @@ def _open_csv(path: Path, request: FileImportRequest) -> Iterator[_OpenedSource]
                     yield list(raw)
             except UnicodeError:
                 raise FileImportRejected("file could not be decoded") from None
-            except csv.Error:
-                raise FileImportRejected("file is not valid CSV") from None
+            except (LookupError, ValueError):
+                raise FileImportRejected("file could not be decoded") from None
+            except csv.Error as exc:
+                raise FileImportRejected(_csv_error_reason(exc)) from None
 
         yield _OpenedSource(
             width=len(header),
@@ -423,6 +438,27 @@ def _open_csv(path: Path, request: FileImportRequest) -> Iterator[_OpenedSource]
         )
     finally:
         handle.close()
+
+
+def _csv_error_reason(exc: csv.Error) -> str:
+    if "field larger than field limit" in str(exc).lower():
+        return "CSV cell exceeds the maximum field size"
+    return "file is not valid CSV"
+
+
+def _is_text_encoding(name: str) -> bool:
+    try:
+        info = codecs.lookup(name)
+    except (LookupError, ValueError):
+        return False
+    flag = getattr(info, "_is_text_encoding", None)
+    if flag is not None:
+        return bool(flag)
+    try:
+        "".encode(name)
+    except (LookupError, ValueError):
+        return False
+    return True
 
 
 @contextmanager
@@ -569,7 +605,7 @@ def _iter_sheet_rows(data: bytes, shared: tuple[str, ...]) -> Iterator[list[obje
                     continue
                 ref = cell.get("r")
                 col = _cell_column(ref) if ref else max_col + 1
-                if col < 1:
+                if col < 1 or col > MAX_XLSX_COLUMN:
                     raise FileImportRejected("file is not a valid XLSX")
                 if col > max_col:
                     cells.extend([None] * (col - max_col - 1))
@@ -656,6 +692,8 @@ def _cell_column(ref: str) -> int:
     col = 0
     for char in match.group(1).upper():
         col = col * 26 + (ord(char) - 64)
+        if col > MAX_XLSX_COLUMN:
+            return 0
     return col
 
 
@@ -800,10 +838,8 @@ def _encoding(value: object) -> str:
         return "utf-8"
     if not isinstance(value, str) or value.strip() == "" or "\x00" in value:
         raise FileImportRejected("encoding is invalid")
-    try:
-        codecs.lookup(value)
-    except LookupError:
-        raise FileImportRejected("encoding is invalid") from None
+    if not _is_text_encoding(value):
+        raise FileImportRejected("encoding is invalid")
     return value
 
 

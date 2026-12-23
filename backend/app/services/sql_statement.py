@@ -1,8 +1,9 @@
 """Split SQL text into statements without breaking quoted or commented text.
 
 This is a small scanner, not a regex: it understands single-quoted strings with
-``''`` escapes, double-quoted identifiers, ``--`` line comments, nested
-``/* */`` block comments, and PostgreSQL dollar-quoted strings (``$$...$$`` and
+``''`` escapes, double-quoted identifiers, ``--`` line comments (ended by either
+``\r`` or ``\n``), nested ``/* */`` block comments, and PostgreSQL dollar-quoted
+strings (``$$...$$`` and
 ``$tag$...$tag$``). A top-level semicolon ends a statement; trailing empty
 segments (whitespace or comments only) are ignored.
 """
@@ -12,6 +13,18 @@ from __future__ import annotations
 import re
 
 _DOLLAR_TAG = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)?\$")
+_LINE_BREAK = re.compile(r"[\r\n]")
+
+
+def _skip_line_comment(sql: str, index: int) -> int:
+    """Return the index just past a ``--`` line comment's line break.
+
+    PostgreSQL ends a ``--`` comment at either ``\\r`` or ``\\n``. Skipping
+    only up to ``\\r`` leaves the ``\\n`` of a ``\\r\\n`` pair to be consumed as
+    whitespace by the caller.
+    """
+    match = _LINE_BREAK.search(sql, index)
+    return len(sql) if match is None else match.end()
 
 
 def _is_identifier_char(char: str) -> bool:
@@ -138,7 +151,7 @@ def split_statements(sql: str) -> list[str]:
             else:
                 index += 1
         elif state == "line_comment":
-            if char == "\n":
+            if char in "\r\n":
                 state = "normal"
             index += 1
         elif state == "dollar":
@@ -171,8 +184,7 @@ def _skip_space_and_comments(sql: str, index: int) -> int:
         if char.isspace():
             index += 1
         elif sql.startswith("--", index):
-            newline = sql.find("\n", index)
-            index = length if newline < 0 else newline + 1
+            index = _skip_line_comment(sql, index)
         elif sql.startswith("/*", index):
             depth = 1
             index += 2
@@ -251,8 +263,7 @@ def _skip_balanced(sql: str, index: int) -> int:
         elif char == "$":
             index = _skip_dollar_quoted(sql, index)
         elif sql.startswith("--", index):
-            newline = sql.find("\n", index)
-            index = length if newline < 0 else newline + 1
+            index = _skip_line_comment(sql, index)
         elif sql.startswith("/*", index):
             index = _skip_space_and_comments(sql, index)
         elif char == "(":
@@ -284,6 +295,135 @@ def _read_identifier(sql: str, index: int) -> tuple[str, int]:
     return sql[start:index].upper(), index
 
 
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+
+
+def _is_unicode_identifier_start(sql: str, index: int) -> bool:
+    """True when ``sql[index:]`` starts a PostgreSQL ``U&"..."`` identifier."""
+    return (
+        sql[index : index + 2].upper() == "U&"
+        and index + 2 < len(sql)
+        and sql[index + 2] == '"'
+        and (index == 0 or not _is_identifier_char(sql[index - 1]))
+    )
+
+
+def _read_hex_escape(raw: str, index: int, escape: str) -> tuple[int, int] | None:
+    """Read one ``escape``-prefixed 4- or 6-digit hexadecimal code point."""
+    if raw.startswith("+", index + 1):
+        digits = raw[index + 2 : index + 8]
+        if len(digits) == 6 and all(char in _HEX_DIGITS for char in digits):
+            return int(digits, 16), index + 8
+        return None
+    digits = raw[index + 1 : index + 5]
+    if len(digits) == 4 and all(char in _HEX_DIGITS for char in digits):
+        return int(digits, 16), index + 5
+    return None
+
+
+def _decode_unicode_identifier_body(raw: str, escape: str) -> str | None:
+    """Decode the body of a ``U&"..."`` identifier, or None if it is malformed."""
+    decoded: list[str] = []
+    index = 0
+    length = len(raw)
+    while index < length:
+        char = raw[index]
+        if char == '"':
+            if raw.startswith('""', index):
+                decoded.append('"')
+                index += 2
+                continue
+            return None
+        if char != escape:
+            decoded.append(char)
+            index += 1
+            continue
+        if index + 1 >= length:
+            return None
+        if raw[index + 1] == escape:
+            decoded.append(escape)
+            index += 2
+            continue
+        parsed = _read_hex_escape(raw, index, escape)
+        if parsed is None:
+            return None
+        codepoint, after = parsed
+        if 0xD800 <= codepoint <= 0xDBFF:
+            # PostgreSQL combines two 4-digit UTF-16 surrogate escapes.
+            if (
+                after >= length
+                or raw[after] != escape
+                or raw[after + 1 : after + 2] == escape
+            ):
+                return None
+            low = _read_hex_escape(raw, after, escape)
+            if low is None or not 0xDC00 <= low[0] <= 0xDFFF:
+                return None
+            codepoint = 0x10000 + ((codepoint - 0xD800) << 10) + (low[0] - 0xDC00)
+            after = low[1]
+        elif 0xDC00 <= codepoint <= 0xDFFF:
+            return None
+        if codepoint > 0x10FFFF:
+            return None
+        decoded.append(chr(codepoint))
+        index = after
+    return "".join(decoded)
+
+
+def _uescape_after_identifier(sql: str, quote_end: int) -> tuple[str, int] | None:
+    """Read an optional ``UESCAPE 'c'`` clause after a quoted identifier.
+
+    Returns ``(escape_char, token_end)``, defaulting to backslash when no
+    UESCAPE keyword follows. Returns None for a malformed clause.
+    """
+    probe = _skip_space_and_comments(sql, quote_end)
+    if probe >= len(sql):
+        return "\\", quote_end
+    word, after = _read_word(sql, probe)
+    if word != "UESCAPE" or (
+        after < len(sql) and _is_identifier_char(sql[after])
+    ):
+        return "\\", quote_end
+    literal = _skip_space_and_comments(sql, after)
+    if (
+        literal < len(sql)
+        and sql[literal] in "Ee"
+        and literal + 1 < len(sql)
+        and sql[literal + 1] == "'"
+        and (literal == 0 or not _is_identifier_char(sql[literal - 1]))
+    ):
+        literal += 1
+    if literal >= len(sql) or sql[literal] != "'":
+        return None
+    end = _skip_single_quoted(sql, literal)
+    if end <= literal + 1 or sql[end - 1 : end] != "'":
+        return None
+    content = sql[literal + 1 : end - 1]
+    if content == "''":
+        escape = "'"
+    elif len(content) == 1:
+        escape = content
+    else:
+        return None
+    return escape, end
+
+
+def _read_unicode_quoted_identifier(
+    sql: str, index: int
+) -> tuple[str | None, int]:
+    """Decode a ``U&"..." [UESCAPE 'c']`` identifier starting at ``index``."""
+    quote_index = index + 2
+    end = _skip_double_quoted(sql, quote_index)
+    if end <= quote_index + 1 or sql[end - 1 : end] != '"':
+        return None, end
+    clause = _uescape_after_identifier(sql, end)
+    if clause is None:
+        return None, end
+    escape, token_end = clause
+    raw = sql[quote_index + 1 : end - 1]
+    return _decode_unicode_identifier_body(raw, escape), token_end
+
+
 _WRAPPER_OPTIONS = frozenset({"ANALYZE", "ANALYSE", "VERBOSE"})
 WRITE_KEYWORDS = frozenset(
     {
@@ -303,8 +443,11 @@ WRITE_KEYWORDS = frozenset(
         "EXECUTE",
         "UPSERT",
         "COPY",
+        "DO",
     }
 )
+
+_SEQUENCE_MUTATORS = frozenset({"NEXTVAL", "SETVAL"})
 
 
 def statement_keyword(sql: str) -> str:
@@ -316,6 +459,64 @@ def statement_keyword(sql: str) -> str:
     and returns an empty keyword.
     """
     return _keyword_after_wrappers(sql, _skip_space_and_comments(sql, 0))
+
+
+def sequence_mutation_function(sql: str) -> str | None:
+    """Return the lower-case name of a mutating sequence function call, if any.
+
+    Recognizes ``nextval(`` and ``setval(`` (also schema-qualified, quoted, or
+    separated by whitespace/comments) outside strings and comments. These
+    PostgreSQL functions change sequence state even inside a SELECT.
+    """
+    index = 0
+    length = len(sql)
+    while index < length:
+        char = sql[index]
+        if char == "'":
+            index = _skip_single_quoted(
+                sql, index, escaped=_is_escape_string(sql, index)
+            )
+        elif char == '"':
+            start = index + 1
+            end = _skip_double_quoted(sql, index)
+            name = (
+                sql[start : end - 1].replace('""', '"')
+                if end > start and end <= length and sql[end - 1 : end] == '"'
+                else ""
+            )
+            if name.upper() in _SEQUENCE_MUTATORS:
+                after = _skip_space_and_comments(sql, end)
+                if after < length and sql[after] == "(":
+                    return name.lower()
+            index = max(end, index + 1)
+        elif char == "$":
+            index = _skip_dollar_quoted(sql, index)
+        elif sql.startswith("--", index):
+            index = _skip_line_comment(sql, index)
+        elif sql.startswith("/*", index):
+            index = _skip_space_and_comments(sql, index)
+        elif char in "Uu" and _is_unicode_identifier_start(sql, index):
+            name, end = _read_unicode_quoted_identifier(sql, index)
+            if name is None:
+                raise SqlStatementError("invalid Unicode escape in identifier")
+            if name.upper() in _SEQUENCE_MUTATORS:
+                after = _skip_space_and_comments(sql, end)
+                if after < length and sql[after] == "(":
+                    return name.lower()
+            index = max(end, index + 1)
+        elif char.isalpha() or char == "_":
+            end = index + 1
+            while end < length and (sql[end].isalnum() or sql[end] in "_$"):
+                end += 1
+            word = sql[index:end]
+            if word.upper() in _SEQUENCE_MUTATORS:
+                after = _skip_space_and_comments(sql, end)
+                if after < length and sql[after] == "(":
+                    return word.lower()
+            index = end
+        else:
+            index += 1
+    return None
 
 
 def statement_selects_into(sql: str) -> bool:
@@ -372,8 +573,7 @@ def _contains_select_into(sql: str, index: int) -> bool:
             index = _skip_dollar_quoted(sql, index)
             previous = "literal" if index > start + 1 else "$"
         elif sql.startswith("--", index):
-            newline = sql.find("\n", index)
-            index = length if newline < 0 else newline + 1
+            index = _skip_line_comment(sql, index)
         elif sql.startswith("/*", index):
             index = _skip_space_and_comments(sql, index)
         elif char == "(":

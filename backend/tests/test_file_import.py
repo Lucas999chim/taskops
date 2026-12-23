@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import base64
+import csv
 import json
 import uuid
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 import pymysql
@@ -14,6 +16,7 @@ from app.services import credentials
 from app.services.logs import log_message
 from app.services.operators.file_import import (
     FileImportRejected,
+    _cell_column,
     _open_source,
     _format_of,
     parse_import,
@@ -1507,3 +1510,86 @@ def test_preview_type_error_fails_without_persisting_clear_or_rows(
     joined = " ".join(messages)
     assert "preview only" in joined
     assert any(message.startswith("file_import exited with code 1:") for message in messages)
+
+
+def _rewrite_xlsx_member(path: Path, member: str, transform) -> None:
+    with zipfile.ZipFile(path) as archive:
+        entries = [(info, archive.read(info.filename)) for info in archive.infolist()]
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for info, data in entries:
+            if info.filename == member:
+                data = transform(data)
+            archive.writestr(info, data)
+
+
+def test_xlsx_column_cap_rejects_huge_cell_reference_before_allocation(tmp_path):
+    bad = tmp_path / "huge-ref.xlsx"
+    _write_xlsx(bad, [["id", "name"], ["1", "Ada"]])
+    _rewrite_xlsx_member(
+        bad,
+        "xl/worksheets/sheet1.xml",
+        lambda data: data.replace(b'r="A1"', b'r="ZZZZZZ1"', 1),
+    )
+    request = parse_import(
+        {
+            "data_source": "x",
+            "source_path": "huge-ref.xlsx",
+            "target_table": "t",
+            "file_format": "xlsx",
+        }
+    )
+    with pytest.raises(FileImportRejected, match="not a valid XLSX"):
+        with _open_source(bad, request, _format_of(request.file_format, bad)) as opened:
+            list(opened.raw_rows)
+
+    assert _cell_column("XFD1") == 16384
+    assert _cell_column("XFE1") == 0
+    assert _cell_column("ZZZZZZ1") == 0
+
+
+def test_csv_rejects_non_text_codec_deterministically(tmp_path):
+    bad = [
+        {"encoding": "rot_13"},
+        {"encoding": "base64_codec"},
+        {"encoding": "hex_codec"},
+    ]
+    base = {
+        "data_source": "x",
+        "source_path": "orders.csv",
+        "target_table": "t",
+    }
+    for patch in bad:
+        with pytest.raises(FileImportRejected, match="encoding is invalid"):
+            parse_import({**base, **patch})
+
+    path = tmp_path / "orders.csv"
+    path.write_bytes(b"id,name\n1,Ada\n")
+    request = replace(parse_import(base), encoding="rot_13")
+    with pytest.raises(FileImportRejected, match="encoding is invalid"):
+        with _open_source(path, request, _format_of(request.file_format, path)):
+            pass
+
+
+def test_csv_large_cell_over_128_kib_imports_and_limit_error_is_accurate(tmp_path):
+    cell = "x" * (200 * 1024)
+    path = tmp_path / "wide.csv"
+    path.write_bytes(f"id,name\n1,{cell}\n".encode("utf-8"))
+    request = parse_import(
+        {"data_source": "x", "source_path": "wide.csv", "target_table": "t"}
+    )
+    with _open_source(path, request, _format_of(request.file_format, path)) as opened:
+        assert [opened.project(row) for row in opened.raw_rows] == [
+            ("1", cell)
+        ]
+
+    original_limit = csv.field_size_limit()
+    try:
+        csv.field_size_limit(32)
+        with pytest.raises(FileImportRejected, match="CSV cell exceeds") as excinfo:
+            with _open_source(
+                path, request, _format_of(request.file_format, path)
+            ) as opened:
+                list(opened.raw_rows)
+        assert "not valid CSV" not in excinfo.value.reason
+    finally:
+        csv.field_size_limit(original_limit)

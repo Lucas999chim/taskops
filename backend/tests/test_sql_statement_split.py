@@ -37,6 +37,8 @@ def _run(connection, sql: str, log_path):
         ('SELECT "a;b" FROM t', ['SELECT "a;b" FROM t']),
         ("SELECT 1 -- a;b\n", ["SELECT 1 -- a;b"]),
         ("SELECT 1 -- a;b\n; SELECT 2", ["SELECT 1 -- a;b", "SELECT 2"]),
+        ("SELECT 1 -- a;b\r; SELECT 2", ["SELECT 1 -- a;b", "SELECT 2"]),
+        ("SELECT 1 -- a;b\r\n; SELECT 2", ["SELECT 1 -- a;b", "SELECT 2"]),
         ("SELECT /* a;b */ 1", ["SELECT /* a;b */ 1"]),
         ("SELECT /* a /* nested; */ b */ 1", ["SELECT /* a /* nested; */ b */ 1"]),
         ("SELECT $$a;b$$", ["SELECT $$a;b$$"]),

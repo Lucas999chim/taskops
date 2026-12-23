@@ -1106,3 +1106,84 @@ def test_dry_run_checks_static_file_compress_paths_without_writing(client):
     assert bad_body["status"] == "failed"
     bad_log = _log_text(client, bad_run, _attempt(bad_body, "pack")["id"])
     assert "source_paths escapes the run directory" in bad_log
+
+
+def _patch_central_uncompressed_size(raw: bytes, size: int) -> bytes:
+    data = bytearray(raw)
+    signature = b"PK\x01\x02"
+    start = data.find(signature)
+    while start >= 0:
+        if data[start + 46 : start + 46 + len(b"lie.txt")] == b"lie.txt":
+            data[start + 24 : start + 28] = size.to_bytes(4, "little")
+            return bytes(data)
+        start = data.find(signature, start + 4)
+    raise AssertionError("central directory entry not found")
+
+
+def test_extract_zip_aborts_when_member_exceeds_declared_size(tmp_path):
+    root = run_directory(7, 11)
+    payload = _zip_bytes({"lie.txt": b"A" * 1000})
+    lying = _patch_central_uncompressed_size(payload, 10)
+    _seed(root, "lie.zip", lying)
+    ctx = _ctx(
+        tmp_path,
+        {"action": "extract", "source_paths": "lie.zip", "output_path": "out"},
+        attempt_id=1,
+    )
+    outcome = execute(ctx)
+    assert outcome.status == "failed"
+    assert "exceeds its declared size" in outcome.message
+    assert not (root / "out").exists()
+    assert _partials(root) == []
+
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    _seed(root, "lie2.zip", lying)
+    with zipfile.ZipFile(root / "lie2.zip") as archive:
+        files, _dirs = _plan_zip(archive, 500 * 1024 * 1024, 10)
+        with pytest.raises(FileCompressRejected, match="exceeds its declared size"):
+            _extract_zip_members(
+                archive,
+                files,
+                stage,
+                500 * 1024 * 1024,
+                ctx,  # type: ignore[arg-type]
+            )
+
+
+def test_extract_gzip_failure_removes_newly_created_parent_dirs(tmp_path):
+    root = run_directory(7, 11)
+    _seed(root, "bad.gz", gzip.compress(b"payload")[:12])
+    ctx = _ctx(
+        tmp_path,
+        {
+            "action": "extract",
+            "format": "gzip",
+            "source_paths": "bad.gz",
+            "output_path": "fresh/nested/bad.csv",
+        },
+        attempt_id=1,
+    )
+    outcome = execute(ctx)
+    assert outcome.status == "failed"
+    assert "not a valid GZIP archive" in outcome.message
+    assert not (root / "fresh").exists()
+    assert _partials(root) == []
+
+    _seed(root, "keep/existing.txt", b"keep")
+    _seed(root, "bad2.gz", gzip.compress(b"payload")[:12])
+    ctx2 = _ctx(
+        tmp_path,
+        {
+            "action": "extract",
+            "format": "gzip",
+            "source_paths": "bad2.gz",
+            "output_path": "keep/fresh/nested/out.csv",
+        },
+        attempt_id=2,
+    )
+    outcome2 = execute(ctx2)
+    assert outcome2.status == "failed"
+    assert (root / "keep/existing.txt").read_bytes() == b"keep"
+    assert not (root / "keep/fresh").exists()
+    assert _partials(root) == []

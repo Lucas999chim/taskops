@@ -298,7 +298,9 @@ def _redact_out_of_scope_connection_names(
     for ref in refs:
         if _team_visible(ref.team_id, allowed):
             continue
-        if isinstance(ref.raw, int) or (isinstance(ref.raw, str) and ref.raw.isdigit()):
+        if isinstance(ref.raw, int):
+            continue
+        if isinstance(ref.raw, str) and ref.raw == str(ref.connection_id):
             continue
         for node in nodes_by_id.get(ref.node_id, []):
             container: object = node.get("config")

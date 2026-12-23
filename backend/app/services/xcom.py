@@ -55,6 +55,7 @@ _PLACEHOLDER = re.compile(
     r")\s*\}\}"
 )
 _SQL_UNSAFE = re.compile(r"[\\;\x00]")
+_SQL_MACRO_UNSAFE = re.compile(r"[\\;\x00']")
 _MAX_KEYS = 32
 _MAX_VALUE = 4096
 
@@ -377,7 +378,7 @@ def _macro_text(name: str, scope: TemplateScope) -> str:
 
 def _render_macro(field: Quote, name: str, scope: TemplateScope) -> str:
     text = _macro_text(name, scope)
-    if field == "sql" and _SQL_UNSAFE.search(text):
+    if field == "sql" and _SQL_MACRO_UNSAFE.search(text):
         raise TemplateError(f"macro cannot be used in sql: {name}")
     return text
 

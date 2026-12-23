@@ -775,7 +775,7 @@ def run_macro_values(
         or _utc(now)
         or datetime.now(timezone.utc)
     )
-    logical_dt = anchor.astimezone(zone)
+    logical_dt = anchor.astimezone(zone).replace(microsecond=0)
     logical_day = logical_dt.date()
     yesterday = logical_day - timedelta(days=1)
     tomorrow = logical_day + timedelta(days=1)
