@@ -147,6 +147,8 @@ Use placeholders in documentation and inject real values from a secret manager o
 | `OPERATOR_MAX_PROCS` | api, worker | `256`; `RLIMIT_NPROC` per operator UID (fork-bomb guard); `0` disables it. The default applies only under a dedicated `OPERATOR_RUN_AS_USER`; an explicit non-default value is always honored |
 | `OPERATOR_LOG_MAX_BYTES` | api, worker | `10485760` |
 | `OPERATOR_WORKDIR_ROOT` | api, worker | `data/work` |
+| `OPERATOR_MAX_ARCHIVE_BYTES` | api, worker | `524288000` (500 MiB); maximum total uncompressed bytes for `file_compress` ZIP/GZIP extraction. Declared sizes are checked before writing and the decompressed stream is bounded while copying; Zip Slip, symlink, and encrypted members are always refused |
+| `OPERATOR_MAX_ARCHIVE_FILES` | api, worker | `1000`; maximum archive entry count for `file_compress` ZIP extraction |
 | `OPERATOR_RUN_AS_USER` | api, worker | optional; unprivileged account that runs operator subprocesses (Compose: `taskrunner`, uid 10001). Empty keeps the historical local behavior; `root` is refused. The child gets that uid/primary gid and no supplementary groups |
 | `HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS` | api, worker | `0`; set to `1` only when tasks legitimately call private/internal hosts. Otherwise private, loopback, link-local, reserved, and metadata addresses are refused |
 | `HTTP_OPERATOR_ALLOWED_HOSTS` | api, worker | optional comma-separated hostnames, IPs, or CIDRs that stay reachable either way (for example `postgres,10.0.0.0/8`); empty means none |

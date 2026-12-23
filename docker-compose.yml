@@ -45,6 +45,9 @@ services:
       OPERATOR_MAX_PROCS: ${OPERATOR_MAX_PROCS:-256}
       OPERATOR_LOG_MAX_BYTES: ${OPERATOR_LOG_MAX_BYTES:-10485760}
       OPERATOR_WORKDIR_ROOT: ${OPERATOR_WORKDIR_ROOT:-data/work}
+      # file_compress extraction caps (uncompressed bytes and entry count).
+      OPERATOR_MAX_ARCHIVE_BYTES: ${OPERATOR_MAX_ARCHIVE_BYTES:-524288000}
+      OPERATOR_MAX_ARCHIVE_FILES: ${OPERATOR_MAX_ARCHIVE_FILES:-1000}
       # Unprivileged account for bash/python/timedelta/ssh node subprocesses.
       OPERATOR_RUN_AS_USER: ${OPERATOR_RUN_AS_USER:-taskrunner}
       # http operator target guard. 1 allows internal hosts; the allowlist
@@ -138,6 +141,9 @@ services:
       OPERATOR_MAX_PROCS: ${OPERATOR_MAX_PROCS:-256}
       OPERATOR_LOG_MAX_BYTES: ${OPERATOR_LOG_MAX_BYTES:-10485760}
       OPERATOR_WORKDIR_ROOT: ${OPERATOR_WORKDIR_ROOT:-data/work}
+      # Same file_compress extraction caps as the API container.
+      OPERATOR_MAX_ARCHIVE_BYTES: ${OPERATOR_MAX_ARCHIVE_BYTES:-524288000}
+      OPERATOR_MAX_ARCHIVE_FILES: ${OPERATOR_MAX_ARCHIVE_FILES:-1000}
       # Unprivileged account for bash/python/timedelta/ssh node subprocesses.
       OPERATOR_RUN_AS_USER: ${OPERATOR_RUN_AS_USER:-taskrunner}
       # Same http operator target guard as the API container.

@@ -28,6 +28,8 @@ from app.services.operators.external_task_sensor import (
 from app.services.operators.external_task_sensor import (
     execute as execute_external_task_sensor,
 )
+from app.services.operators.file_compress import check as check_file_compress
+from app.services.operators.file_compress import execute as execute_file_compress
 from app.services.operators.file_import import check as check_file_import
 from app.services.operators.file_import import execute as execute_file_import
 from app.services.operators.http_request import check as check_http
@@ -88,6 +90,11 @@ _EXPORT = (
     ExpandSite(("sheets", "*", "name"), "plain"),
 )
 _FILE_IMPORT = (ExpandSite(("source_path",), "plain"),)
+_FILE_COMPRESS = (
+    ExpandSite(("source_paths",), "plain"),
+    ExpandSite(("source_paths", "*"), "plain"),
+    ExpandSite(("output_path",), "plain"),
+)
 _HTTP = (
     ExpandSite(("path",), "plain"),
     ExpandSite(("headers", "*", "name"), "plain"),
@@ -200,6 +207,13 @@ BINDINGS: dict[str, Operator] = {
         seat=DataSourceSeat(),
         check=check_file_import,
         run=execute_file_import,
+    ),
+    "file_compress": Operator(
+        id="file_compress",
+        expand=_FILE_COMPRESS,
+        seat=None,
+        check=check_file_compress,
+        run=execute_file_compress,
     ),
     "http": Operator(
         id="http",

@@ -57,6 +57,11 @@ _EXPAND = {
         (("sheets", "*", "name"), "plain"),
     ),
     "file_import": ((("source_path",), "plain"),),
+    "file_compress": (
+        (("source_paths",), "plain"),
+        (("source_paths", "*"), "plain"),
+        (("output_path",), "plain"),
+    ),
     "http": (
         (("path",), "plain"),
         (("headers", "*", "name"), "plain"),

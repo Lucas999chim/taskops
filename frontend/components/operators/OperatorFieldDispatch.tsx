@@ -30,6 +30,7 @@ import {
   HttpSensorFields,
   SftpFields,
 } from "@/components/operators/ServiceOperatorFields";
+import { FileCompressFields } from "@/components/operators/FilesOperatorFields";
 
 export function editorField(operator: string, config: OperatorConfig): SourceField | null {
   if (!isOperator(operator)) return null;
@@ -66,6 +67,7 @@ export function sourceField(operator: NodeOperator): SourceField | null {
     case "sftp":
     case "sftp_sensor":
     case "file_import":
+    case "file_compress":
     case "external_task_sensor":
     case "trigger_task":
     case "send_email":
@@ -134,6 +136,8 @@ export function operatorFields(
       return <ExportFields config={config} patch={patch} connections={connections} />;
     case "file_import":
       return <FileImportFields config={config} patch={patch} connections={connections} />;
+    case "file_compress":
+      return <FileCompressFields config={config} patch={patch} />;
     case "http":
       return <HttpFields config={config} patch={patch} connections={connections} />;
     case "http_sensor":

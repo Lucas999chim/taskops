@@ -33,6 +33,7 @@ export const OPERATORS = [
   "empty",
   "sql_export",
   "file_import",
+  "file_compress",
   "http",
   "http_sensor",
   "sftp",
@@ -61,6 +62,12 @@ export type FileImportFormat = (typeof FILE_IMPORT_FORMATS)[number];
 
 export const FILE_IMPORT_WRITE_MODES = ["append", "truncate_insert"] as const;
 export type FileImportWriteMode = (typeof FILE_IMPORT_WRITE_MODES)[number];
+
+export const FILE_COMPRESS_ACTIONS = ["compress", "extract"] as const;
+export type FileCompressAction = (typeof FILE_COMPRESS_ACTIONS)[number];
+
+export const FILE_COMPRESS_FORMATS = ["zip", "gzip"] as const;
+export type FileCompressFormat = (typeof FILE_COMPRESS_FORMATS)[number];
 
 export const BODY_SOURCES = ["text", "file"] as const;
 export type BodySource = (typeof BODY_SOURCES)[number];
@@ -242,7 +249,7 @@ export type OperatorConfig = {
   comparator?: ShortCircuitComparator;
   template?: string;
   value?: string;
-  format?: ExportFormat;
+  format?: ExportFormat | FileCompressFormat;
   encoding?: CsvEncoding | string;
   filename_prefix?: string;
   sheets?: SheetDraft[];
@@ -256,6 +263,11 @@ export type OperatorConfig = {
   column_mapping?: string | Record<string, string>;
   batch_size?: number;
   max_rows?: number;
+  /** File Compress: action, archive format, source paths, output path, overwrite. */
+  action?: FileCompressAction;
+  source_paths?: string;
+  output_path?: string;
+  overwrite?: boolean;
   http_connection?: string;
   /** HTTP Request verb, or the narrower GET/HEAD/POST set for HTTP Sensor. */
   method?: HttpMethod | HttpSensorMethod;
@@ -368,6 +380,8 @@ export function operatorLabel(operator: string): string {
       return "SQL Export";
     case "file_import":
       return "File Import";
+    case "file_compress":
+      return "File Compress";
     case "http":
       return "HTTP Request";
     case "http_sensor":
@@ -444,6 +458,14 @@ export function defaultConfig(operator: string): OperatorConfig {
         write_mode: "append",
         batch_size: 1000,
         max_rows: 100000,
+      };
+    case "file_compress":
+      return {
+        action: "compress",
+        format: "zip",
+        source_paths: "",
+        output_path: "",
+        overwrite: true,
       };
     case "http":
       return {
@@ -1031,7 +1053,12 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
   ) {
     config.retry_exponential_backoff = source.retry_exponential_backoff as boolean;
   }
-  if (source.format === "csv" || source.format === "xlsx") config.format = source.format;
+  if (
+    operator !== "file_compress" &&
+    (source.format === "csv" || source.format === "xlsx")
+  ) {
+    config.format = source.format;
+  }
   if (operator === "file_import" && typeof source.encoding === "string") {
     config.encoding = source.encoding;
   } else if (source.encoding === "utf-8-sig" || source.encoding === "utf-8") {
@@ -1073,6 +1100,33 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
     }
     if (typeof source.max_rows === "number" && Number.isFinite(source.max_rows)) {
       config.max_rows = source.max_rows;
+    }
+  }
+  if (operator === "file_compress") {
+    if (source.action === "compress" || source.action === "extract") {
+      config.action = source.action;
+    } else if (typeof source.action === "string") {
+      config.action = source.action as FileCompressAction;
+    }
+    if (source.format === "zip" || source.format === "gzip") {
+      config.format = source.format;
+    } else if (typeof source.format === "string") {
+      config.format = source.format as FileCompressFormat;
+    }
+    if (typeof source.source_paths === "string") {
+      config.source_paths = source.source_paths;
+    } else if (
+      Array.isArray(source.source_paths) &&
+      source.source_paths.every((item) => typeof item === "string")
+    ) {
+      config.source_paths = source.source_paths.join("\n");
+    } else if (source.source_paths !== undefined) {
+      config.source_paths = source.source_paths as string;
+    }
+    if (typeof source.output_path === "string") config.output_path = source.output_path;
+    if (typeof source.overwrite === "boolean") config.overwrite = source.overwrite;
+    else if (source.overwrite !== undefined) {
+      config.overwrite = source.overwrite as boolean;
     }
   }
   if (typeof source.http_connection === "string" || typeof source.http_connection === "number") {
@@ -1253,6 +1307,7 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
     case "empty":
     case "sql_export":
     case "file_import":
+    case "file_compress":
     case "http":
     case "http_sensor":
     case "sftp":
@@ -1358,6 +1413,13 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
     }
     next.batch_size = typeof config.batch_size === "number" ? config.batch_size : 1000;
     next.max_rows = typeof config.max_rows === "number" ? config.max_rows : 100000;
+  }
+  if (operator === "file_compress") {
+    next.action = config.action === "extract" ? "extract" : "compress";
+    next.format = config.format === "gzip" ? "gzip" : "zip";
+    next.source_paths = typeof config.source_paths === "string" ? config.source_paths : "";
+    next.output_path = typeof config.output_path === "string" ? config.output_path : "";
+    next.overwrite = config.overwrite !== false;
   }
   if (operator === "http") {
     next.http_connection = config.http_connection ?? "";

@@ -13,6 +13,7 @@ export function supportsPassOutput(operator: string): boolean {
     case "timedelta":
     case "sql_export":
     case "file_import":
+    case "file_compress":
     case "http":
     case "http_sensor":
     case "sftp":

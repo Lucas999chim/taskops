@@ -888,3 +888,60 @@ describe("file_import config", () => {
     });
   });
 });
+
+describe("file_compress config", () => {
+  it("uses the contract defaults and round-trips every field", () => {
+    expect(defaultConfig("file_compress")).toEqual({
+      action: "compress",
+      format: "zip",
+      source_paths: "",
+      output_path: "",
+      overwrite: true,
+    });
+    expect(operatorLabel("file_compress")).toBe("File Compress");
+    const parsed = parseDefinition(
+      definition("file_compress", {
+        action: "extract",
+        format: "gzip",
+        source_paths: "archives/{{ xcom.pack.output_path }}",
+        output_path: "restored",
+        overwrite: false,
+      }),
+    );
+    expect(definitionError(parsed)).toBeNull();
+    expect(serializeDefinition(parsed).nodes[1].config).toEqual({
+      action: "extract",
+      format: "gzip",
+      source_paths: "archives/{{ xcom.pack.output_path }}",
+      output_path: "restored",
+      overwrite: false,
+    });
+  });
+
+  it("normalizes list source_paths and keeps invalid raw enum values visible for validation", () => {
+    const fromList = parseDefinition(
+      definition("file_compress", {
+        source_paths: ["exports/*.xlsx", "reports/a.csv"],
+        output_path: "bundle.zip",
+      }),
+    );
+    expect(fromList.nodes[1].config.source_paths).toBe("exports/*.xlsx\nreports/a.csv");
+    expect(fromList.nodes[1].config.format).toBe("zip");
+    expect(fromList.nodes[1].config.action).toBe("compress");
+    expect(definitionError(fromList)).toBeNull();
+
+    const invalid = parseDefinition(
+      definition("file_compress", {
+        action: "unzip",
+        format: "tar",
+        source_paths: "a.txt",
+        output_path: "out.zip",
+        overwrite: "yes",
+      }),
+    );
+    expect(invalid.nodes[1].config.action).toBe("unzip");
+    expect(invalid.nodes[1].config.format).toBe("tar");
+    expect(invalid.nodes[1].config.overwrite).toBe("yes");
+    expect(definitionError(invalid)).not.toBeNull();
+  });
+});

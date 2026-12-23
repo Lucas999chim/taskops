@@ -759,3 +759,78 @@ describe("file_import validation", () => {
     ).toEqual([]);
   });
 });
+
+describe("file_compress validation", () => {
+  it("requires source paths and output path", () => {
+    expect(issueFields("file_compress")).toEqual([
+      { field: "source_paths", tab: "config", message: "Source paths are required." },
+      { field: "output_path", tab: "config", message: "Output path is required." },
+    ]);
+  });
+
+  it("accepts valid compress and extract configs", () => {
+    expect(
+      issueFields("file_compress", {
+        action: "compress",
+        format: "zip",
+        source_paths: "exports/*.xlsx, reports/a.csv\nnotes.txt",
+        output_path: "archives/all.zip",
+        overwrite: true,
+      }),
+    ).toEqual([]);
+    expect(
+      issueFields("file_compress", {
+        action: "extract",
+        format: "gzip",
+        source_paths: "{{ xcom.pack.output_path }}",
+        output_path: "restored/",
+        overwrite: false,
+      }),
+    ).toEqual([]);
+  });
+
+  it("rejects invalid enums, traversal, globs for extract, and multiple extract sources", () => {
+    const fields = issueFields("file_compress", {
+      action: "unzip",
+      format: "tar",
+      source_paths: "../secret.txt",
+      output_path: "/tmp/out.zip",
+      overwrite: "yes",
+    }).map((issue) => issue.field);
+    expect(fields).toEqual([
+      "action",
+      "format",
+      "overwrite",
+      "source_paths",
+      "output_path",
+    ]);
+    expect(
+      issueFields("file_compress", {
+        action: "extract",
+        source_paths: "a.zip, b.zip",
+        output_path: "out",
+      }).map((issue) => issue.field),
+    ).toEqual(["source_paths"]);
+    expect(
+      issueFields("file_compress", {
+        action: "extract",
+        source_paths: "*.zip",
+        output_path: "out",
+      }).map((issue) => issue.field),
+    ).toEqual(["source_paths"]);
+    expect(
+      issueFields("file_compress", {
+        action: "extract",
+        source_paths: "a.zip",
+        output_path: "../out",
+      }).map((issue) => issue.field),
+    ).toEqual(["output_path"]);
+    expect(
+      issueFields("file_compress", {
+        action: "compress",
+        source_paths: "a.txt",
+        output_path: "out.zip/",
+      }).map((issue) => issue.field),
+    ).toEqual(["output_path"]);
+  });
+});

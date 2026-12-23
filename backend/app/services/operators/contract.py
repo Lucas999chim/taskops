@@ -48,6 +48,11 @@ BUILTIN_META: dict[str, tuple[str, str, str]] = {
         "Database",
         "Import a CSV or XLSX file from the run folder into a database table.",
     ),
+    "file_compress": (
+        "File Compress",
+        "Files",
+        "Compress or extract ZIP and GZIP archives in the run folder.",
+    ),
     "sql_sensor": (
         "SQL Sensor",
         "Database",
@@ -110,6 +115,8 @@ CONTRACT_ENUMS: dict[str, tuple[object, ...]] = {
     "csv_encodings": ("utf-8-sig", "utf-8"),
     "file_import_formats": ("auto", "csv", "xlsx"),
     "file_import_write_modes": ("append", "truncate_insert"),
+    "file_compress_actions": ("compress", "extract"),
+    "file_compress_formats": ("zip", "gzip"),
     "http_methods": ("GET", "POST", "PUT", "PATCH", "DELETE"),
     "http_sensor_methods": ("GET", "HEAD", "POST"),
     "http_sensor_check_modes": ("status_only", "json_path_equals", "regex"),
@@ -282,6 +289,13 @@ BUILTIN_PARAMS: dict[str, tuple[ParamSpec, ...]] = {
         ),
         _number("batch_size", "Batch size", 1000),
         _number("max_rows", "Max rows", 100000),
+    ),
+    "file_compress": (
+        _select("action", "Action", "file_compress_actions", "compress"),
+        _select("format", "Format", "file_compress_formats", "zip"),
+        _string("source_paths", "Source paths", required=True),
+        _string("output_path", "Output path", required=True),
+        _boolean("overwrite", "Overwrite", True),
     ),
     "sql_sensor": (
         _connection("data_source", "Data source", "data_source"),

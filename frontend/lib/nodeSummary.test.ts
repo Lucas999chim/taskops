@@ -31,6 +31,29 @@ describe("nodeSummary", () => {
     expect(
       nodeSummary(node("file_import", { data_source: "1", target_table: "" }), connections),
     ).toBe("Warehouse");
+    expect(
+      nodeSummary(
+        node("file_compress", {
+          action: "compress",
+          format: "zip",
+          output_path: "archives/orders.zip",
+        }),
+        connections,
+      ),
+    ).toBe("Compress ZIP · archives/orders.zip");
+    expect(
+      nodeSummary(
+        node("file_compress", {
+          action: "extract",
+          format: "gzip",
+          output_path: "restored/data.csv",
+        }),
+        connections,
+      ),
+    ).toBe("Extract GZIP · restored/data.csv");
+    expect(nodeSummary(node("file_compress", { action: "extract" }), connections)).toBe(
+      "Extract ZIP",
+    );
     expect(nodeSummary(node("sql_execute", { data_source: "42" }), connections)).toBe("42");
     expect(nodeSummary(node("sql_execute", { data_source: "42" }))).toBe("42");
     expect(nodeSummary(node("sql_execute", { data_source: "" }), connections)).toBe("");

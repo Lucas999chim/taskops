@@ -7,7 +7,7 @@ import { TRIGGER_RULES, triggerRuleDescription, type TriggerRule } from "@/lib/t
 /**
  * Single source of truth for the in-app operator guide.
  *
- * Every built-in operator (22 operators plus `start`) must have an entry in
+ * Every built-in operator (23 operators plus `start`) must have an entry in
  * `OPERATOR_GUIDE`. The Record<NodeOperator, ...> type makes a missing entry
  * a compile-time error when a built-in operator is added.
  *
@@ -23,6 +23,7 @@ export type GuideCategoryId =
   | "control"
   | "script"
   | "sql"
+  | "files"
   | "network"
   | "sensors"
   | "notification";
@@ -48,6 +49,11 @@ export const GUIDE_CATEGORIES: readonly GuideCategory[] = [
     id: "sql",
     label: "SQL",
     description: "Execute, check, branch, export, import, and poll a SQL data source.",
+  },
+  {
+    id: "files",
+    label: "Files",
+    description: "Compress and extract ZIP and GZIP archives in the shared run file folder.",
   },
   {
     id: "network",
@@ -1661,6 +1667,116 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     },
   },
 
+  file_compress: {
+    id: "file_compress",
+    label: operatorLabel("file_compress"),
+    category: "files",
+    builtin: true,
+    kind: "standard",
+    summary:
+      "Compress files into a ZIP or GZIP archive, or extract a ZIP or GZIP archive inside the shared run file folder, with Zip Slip and archive-size guards.",
+    params: [
+      {
+        name: "action",
+        label: "Action",
+        type: "select",
+        summary: "compress (default) packs source files into one archive; extract unpacks one archive.",
+        details: [
+          "Extract requires exactly one archive path and refuses glob wildcards.",
+        ],
+      },
+      {
+        name: "format",
+        label: "Format",
+        type: "select",
+        summary: "zip (default) or gzip.",
+        details: [
+          "Python standard library zipfile and gzip only; password-protected ZIP, RAR, and 7z archives are out of scope.",
+        ],
+      },
+      {
+        name: "source_paths",
+        label: "Source paths",
+        type: "string | string[]",
+        required: true,
+        summary:
+          "Compress: one or more relative paths or glob patterns inside the run folder, such as exports/*.xlsx, as a list or comma/newline-separated text. Extract: one archive path.",
+        details: [
+          "Supports templates such as {{ xcom.export.output_path }}. GZIP compression requires exactly one matched regular file; ZIP accepts one or more and stores clean run-folder-relative member names.",
+          "Absolute paths, '..', backslashes, drive prefixes, and symlink components are rejected. Glob patterns match regular files under the run folder only.",
+        ],
+      },
+      {
+        name: "output_path",
+        label: "Output path",
+        type: "string",
+        required: true,
+        summary:
+          "Compress: target .zip/.gz archive file. Extract: destination folder (ZIP, or GZIP when it ends with / or already exists as a folder) or destination file.",
+        details: [
+          "Strictly relative inside the run folder; parent folders are created inside run_dir. Supports templates.",
+          "For GZIP folder output the file name is derived from the archive name (report.csv.gz -> report.csv, bundle.tgz -> bundle.tar).",
+        ],
+      },
+      {
+        name: "overwrite",
+        label: "Overwrite",
+        type: "boolean",
+        summary:
+          "true (default) replaces existing output files; false fails before writing when the output archive or any extracted file already exists.",
+      },
+    ],
+    templateFields: ["source_paths", "output_path"],
+    examples: [
+      {
+        title: "Zip SQL Export files and hand off via XCom",
+        description:
+          "Connect SQL Export → File Compress with Share output (XCom) on the export; downstream SFTP, Send Email, or File Import can read {{ xcom.pack.output_path }} or an extracted path.",
+        language: "json",
+        code: '{\n  "action": "compress",\n  "format": "zip",\n  "source_paths": "{{ xcom.export.output_path }}",\n  "output_path": "archives/orders.zip",\n  "overwrite": true\n}',
+      },
+      {
+        title: "Extract an archive inside the run folder",
+        description:
+          "The source_paths field accepts one archive path; output_path is the destination folder. {{ xcom.unpack.files }} is JSON text listing the extracted run-relative paths.",
+        language: "json",
+        code: '{\n  "action": "extract",\n  "format": "zip",\n  "source_paths": "archives/orders.zip",\n  "output_path": "unpacked/orders",\n  "overwrite": true\n}',
+      },
+    ],
+    rules: [
+      {
+        title: "Strict path safety, Zip Slip and archive limits",
+        body:
+          "Every source and output path must stay strictly inside {OPERATOR_WORKDIR_ROOT}/files/{task_id}/{run_id}: absolute paths, '..', '.', empty segments, backslashes, drive prefixes, and symlinks at any component are rejected with clear errors. ZIP extraction validates every archive member before any bytes are written: absolute member names, '..' components, symlink or special entries, encrypted or duplicate members, and conflicting file/directory names are refused (Zip Slip protection). Uncompressed size is capped at 500 MiB by default (OPERATOR_MAX_ARCHIVE_BYTES, bytes) and total entries at 1000 (OPERATOR_MAX_ARCHIVE_FILES); the declared sizes are checked up front and the real decompressed stream is bounded while copying, so a lying header aborts cleanly before writing excessive data (Zip Bomb protection). Nothing is left behind on failure: extraction stages files in a hidden .partial folder inside run_dir and moves them into place only after the whole archive succeeds.",
+        bullets: [
+          "ZIP compression keeps clean run-folder-relative member names (for example exports/day1.csv) and skips symlinked files and hidden paths when expanding globs.",
+          "GZIP compression requires exactly one matched regular source file (0 or more than 1 is refused) and writes a deterministic archive (mtime 0, no embedded filename). GZIP extraction derives the output file name from the archive when output_path is a folder (trailing / or an existing directory).",
+          "Only Python standard library zipfile and gzip are used; password-encrypted ZIP, RAR, and 7z archives are out of scope and rejected.",
+        ],
+      },
+      {
+        title: "Outputs, XCom, and downstream hand-off",
+        body:
+          "Compressed archives and extracted files live in the shared run file folder, so they appear in the run page Artifacts tab at /runs/:id and can be downloaded until RUN_HISTORY_RETENTION_DAYS purges the run. On success the operator publishes XCom keys output_path (string), file_count (integer), size_bytes (integer; archive size for compress, total extracted bytes for extract), and files (bounded JSON array text of run-relative paths, at most 50 entries). Use {{ xcom.<node>.output_path }} in downstream file_import, sftp, HTTP body_file, Send Email attachments, or another file_compress node; {{ xcom.<node>.files }} is JSON text, not a plain path list.",
+        bullets: [
+          "overwrite=false refuses to replace an existing output archive or any existing extracted target file before writing; overwrite=true replaces files atomically through a .partial file.",
+          "dry-run validates config shape and static paths (and static source existence) without writing files; dynamic template paths are validated at run time. Debug and try-run previews run the operation in that run's own shared run folder so downstream previews can use the output.",
+          "Share output (XCom) off still writes the files and leaves the XCOM line in the log, but downstream {{ xcom.* }} references fail with xcom missing.",
+        ],
+      },
+    ],
+    advancedNotes: [
+      "timeout_seconds and max_retries apply. Path, Zip Slip, symlink, archive-size, and overwrite validation errors are deterministic and not retried.",
+      "Share output (XCom): supported. On success auto-publishes output_path, file_count, size_bytes, and files (bounded JSON array text).",
+      "No Environment block: file inputs and outputs live in the shared run file folder, not a per-node working directory.",
+    ],
+    xcom: {
+      supported: true,
+      note: "On success publishes output_path, file_count, size_bytes, and files (bounded JSON array text) when Share output is on.",
+      keys: ["output_path", "file_count", "size_bytes", "files (JSON text)"],
+    },
+  },
+
   http: {
     id: "http",
     label: operatorLabel("http"),
@@ -2826,6 +2942,12 @@ export function xcomUsageHint(operator: string): OperatorXComHint | null {
       return {
         lines: [
           "On success auto-publishes rows_imported, target_table, and source_path.",
+        ],
+      };
+    case "file_compress":
+      return {
+        lines: [
+          "On success auto-publishes output_path, file_count, size_bytes, and files (bounded JSON array text).",
         ],
       };
     case "http":
