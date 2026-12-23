@@ -5,9 +5,10 @@ is stored as a small JSON object (content type, base64 bytes, short content
 hash version and update time) so it survives restarts with no extra volumes or
 database migration.
 
-Only raster formats are accepted. Validation reads the actual magic bytes and
-rejects active markup anywhere in the payload, never trusting the filename or
-the client-provided Content-Type.
+Only raster formats are accepted. Validation reads the actual magic bytes,
+checks each container structure, and inspects only uncompressed/text
+metadata regions for active markup: compressed image streams can contain any
+byte sequence, including ``<%`` or markup-like runs, without being markup.
 """
 
 from __future__ import annotations
@@ -48,8 +49,9 @@ _JPEG_SOF_MARKERS = frozenset(
 )
 _ICO_DIB_HEADER_SIZES = frozenset({12, 40, 52, 56, 108, 124})
 
-# Markup or script delimiters that must never ride along in an uploaded icon,
-# including inside a valid raster container (image/HTML or image/SVG polyglot).
+# Markup or script delimiters that must never appear in text/metadata regions.
+# Compressed raster payloads are deliberately never scanned: random compressed
+# bytes routinely contain short runs such as ``<%`` and are not active markup.
 _ACTIVE_MARKUP = (
     b"<svg",
     b"<html",
@@ -66,7 +68,41 @@ _ACTIVE_MARKUP = (
     b"onerror=",
     b"onclick=",
     b"<?php",
-    b"<%",
+)
+
+# Standard PNG chunks whose payloads are binary image data or fixed fields.
+_PNG_BINARY_CHUNKS = frozenset(
+    {
+        b"IHDR",
+        b"PLTE",
+        b"IDAT",
+        b"IEND",
+        b"tRNS",
+        b"cHRM",
+        b"gAMA",
+        b"iCCP",
+        b"sBIT",
+        b"sRGB",
+        b"cICP",
+        b"mDCV",
+        b"cLLI",
+        b"bKGD",
+        b"hIST",
+        b"pHYs",
+        b"sPLT",
+        b"tIME",
+        b"eXIf",
+        b"acTL",
+        b"fcTL",
+        b"fdAT",
+        b"dSIG",
+    }
+)
+
+# WebP chunks carrying compressed pixel bitstreams or image metadata encoded
+# outside the text/XMP surfaces we inspect.
+_WEBP_BINARY_CHUNKS = frozenset(
+    {b"VP8 ", b"VP8L", b"VP8X", b"ALPH", b"ANIM", b"ANMF", b"ICCP"}
 )
 
 
@@ -90,6 +126,69 @@ class BrandIcon:
     data: bytes
     version: str
     updated_at: str
+
+
+def _contains_active_markup(data: bytes) -> bool:
+    if not data:
+        return False
+    lowered = data.lower()
+    return any(marker in lowered for marker in _ACTIVE_MARKUP)
+
+
+def _bounded_inflate(payload: bytes) -> bytes | None:
+    """Inflate a PNG compressed text chunk without allowing a zip bomb."""
+    inflater = zlib.decompressobj()
+    try:
+        output = inflater.decompress(payload, MAX_BRAND_ICON_BYTES + 1)
+        if len(output) > MAX_BRAND_ICON_BYTES or inflater.unconsumed_tail:
+            return None
+        remaining = MAX_BRAND_ICON_BYTES + 1 - len(output)
+        output += inflater.flush(remaining)
+    except zlib.error:
+        return None
+    if len(output) > MAX_BRAND_ICON_BYTES or not inflater.eof:
+        return None
+    return output
+
+
+def _png_text_chunk_clean(chunk_type: bytes, body: bytes) -> bool:
+    if chunk_type == b"tEXt":
+        return not _contains_active_markup(body)
+    if chunk_type == b"zTXt":
+        separator = body.find(b"\x00")
+        if separator <= 0 or separator + 2 > len(body) or body[separator + 1] != 0:
+            return False
+        if _contains_active_markup(body[:separator]):
+            return False
+        text = _bounded_inflate(body[separator + 2 :])
+        return text is not None and not _contains_active_markup(text)
+    if chunk_type == b"iTXt":
+        separator = body.find(b"\x00")
+        if separator <= 0 or separator + 3 > len(body):
+            return False
+        compression_flag = body[separator + 1]
+        compression_method = body[separator + 2]
+        if compression_flag not in {0, 1} or compression_method != 0:
+            return False
+        language_end = body.find(b"\x00", separator + 3)
+        if language_end < 0:
+            return False
+        translated_end = body.find(b"\x00", language_end + 1)
+        if translated_end < 0:
+            return False
+        header = body[: translated_end + 1]
+        if _contains_active_markup(header):
+            return False
+        text = body[translated_end + 1 :]
+        if compression_flag == 1:
+            text = _bounded_inflate(text)
+            if text is None:
+                return False
+        return not _contains_active_markup(text)
+    if chunk_type in _PNG_BINARY_CHUNKS:
+        return True
+    # Unknown/uncompressed ancillary chunks are treated as inspectable text.
+    return not _contains_active_markup(body)
 
 
 def _valid_png(data: bytes) -> bool:
@@ -124,6 +223,8 @@ def _valid_png(data: bytes) -> bool:
             seen_idat = True
         if chunk_type == b"IEND":
             return length == 0 and seen_idat and end == len(data)
+        if not _png_text_chunk_clean(chunk_type, body):
+            return False
         pos = end
     return False
 
@@ -148,6 +249,10 @@ def _valid_webp(data: bytes) -> bool:
             if chunk_id not in {b"VP8 ", b"VP8L", b"VP8X"} or size == 0:
                 return False
             first = False
+        elif chunk_id not in _WEBP_BINARY_CHUNKS:
+            body = data[pos + 8 : pos + 8 + size]
+            if _contains_active_markup(body):
+                return False
         pos = next_pos
     return not first and pos == riff_end
 
@@ -178,6 +283,9 @@ def _valid_jpeg(data: bytes) -> bool:
         segment_length = int.from_bytes(data[pos : pos + 2], "big")
         if segment_length < 2 or pos + segment_length > len(data):
             return False
+        segment = data[pos + 2 : pos + segment_length]
+        if _contains_active_markup(segment):
+            return False
         if marker in _JPEG_SOF_MARKERS:
             if segment_length < 8:
                 return False
@@ -187,7 +295,8 @@ def _valid_jpeg(data: bytes) -> bool:
             continue
         seen_sos = True
         # Entropy-coded scan: skip stuffed 0xFF00 bytes and restart markers
-        # until the next real marker, then return to the segment parser.
+        # until the next real marker, then return to the segment parser. The
+        # compressed entropy bytes themselves are never inspected as markup.
         while pos < len(data):
             if data[pos] != 0xFF:
                 pos += 1
@@ -256,7 +365,7 @@ def icon_version(data: bytes) -> str:
 
 
 def validate_brand_icon(data: bytes) -> ValidatedBrandIcon:
-    """Validate size, real magic bytes and absence of active markup."""
+    """Validate size, raster structure and active markup in text metadata."""
     if not data:
         raise BrandIconError("brand icon file is empty")
     if len(data) > MAX_BRAND_ICON_BYTES:
@@ -266,9 +375,6 @@ def validate_brand_icon(data: bytes) -> ValidatedBrandIcon:
     content_type = _detect_content_type(data)
     if content_type is None:
         raise BrandIconError("brand icon must be a PNG, WebP, JPEG, or ICO image")
-    lowered = data.lower()
-    if any(marker in lowered for marker in _ACTIVE_MARKUP):
-        raise BrandIconError("brand icon contains disallowed markup")
     return ValidatedBrandIcon(content_type=content_type, data=data)
 
 

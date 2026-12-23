@@ -8,6 +8,7 @@ import json
 import struct
 import zlib
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -41,6 +42,40 @@ FORMATS = [
     ("icon.jpg", JPEG, "image/jpeg"),
     ("icon.ico", ICO, "image/vnd.microsoft.icon"),
 ]
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+def _png_chunk(chunk_type: bytes, body: bytes) -> bytes:
+    return (
+        struct.pack(">I", len(body))
+        + chunk_type
+        + body
+        + struct.pack(">I", zlib.crc32(chunk_type + body) & 0xFFFFFFFF)
+    )
+
+
+def _large_png_with_compressed_markers() -> bytes:
+    """A valid 256x256 RGBA PNG whose stored-deflate IDAT contains marker runs."""
+    width = height = 256
+    row_pattern = (b"<%<script>" * ((width * 4) // 10 + 1))[: width * 4]
+    raw_scanlines = b"".join(b"\x00" + row_pattern for _ in range(height))
+    compressed = zlib.compress(raw_scanlines, level=0)
+    assert b"<%" in compressed and b"<script" in compressed
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    data = (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", compressed)
+        + _png_chunk(b"IEND", b"")
+    )
+    assert len(data) <= MAX_BRAND_ICON_BYTES
+    return data
+
+
+def _png_with_chunk(chunk_type: bytes, body: bytes) -> bytes:
+    assert PNG.endswith(_png_chunk(b"IEND", b""))
+    return PNG[:-12] + _png_chunk(chunk_type, body) + PNG[-12:]
 
 
 def _upload(client, data: bytes, filename: str = "icon.png", content_type: str = "image/png"):
@@ -234,6 +269,54 @@ def test_rejects_oversized_upload_and_accepts_exact_limit(client) -> None:
     served = _public_request(client, "GET", "/system/brand-icon")
     assert served.status_code == 200
     assert len(served.content) == MAX_BRAND_ICON_BYTES
+
+
+def test_accepts_valid_large_rasters_with_marker_like_bytes_in_compressed_data(
+    client,
+) -> None:
+    cases = [
+        ("large.png", _large_png_with_compressed_markers(), "image/png"),
+        (
+            "large.jpg",
+            (FIXTURES / "brand_icon_marker.jpg").read_bytes(),
+            "image/jpeg",
+        ),
+        (
+            "large.webp",
+            (FIXTURES / "brand_icon_marker.webp").read_bytes(),
+            "image/webp",
+        ),
+    ]
+    for filename, data, content_type in cases:
+        assert len(data) <= MAX_BRAND_ICON_BYTES
+        assert b"<%" in data, filename
+        uploaded = _upload(client, data, filename, content_type)
+        assert uploaded.status_code == 200, (filename, uploaded.text)
+        assert uploaded.json()["content_type"] == content_type
+        served = _public_request(client, "GET", "/system/brand-icon")
+        assert served.status_code == 200, filename
+        assert served.content == data
+        assert served.headers["content-type"].startswith(content_type)
+
+    # A stored-deflate PNG also exercises literal script-like runs in IDAT.
+    assert b"<script" in cases[0][1]
+
+
+@pytest.mark.parametrize(
+    ("chunk_type", "body"),
+    [
+        (b"tEXt", b"Comment\x00<script>alert(1)</script>"),
+        (b"iTXt", b"Comment\x00\x00\x00\x00\x00<script>alert(1)</script>"),
+        (b"zTXt", b"Comment\x00\x00" + zlib.compress(b"<svg onload=alert(1)>")),
+        (b"sCrI", b"<script>alert(1)</script>"),
+    ],
+)
+def test_rejects_valid_png_with_script_metadata_chunks(
+    client, chunk_type: bytes, body: bytes
+) -> None:
+    response = _upload(client, _png_with_chunk(chunk_type, body))
+    assert response.status_code == 400, response.text
+    assert _public_request(client, "GET", "/system/brand-icon").status_code == 404
 
 
 def test_magic_bytes_win_over_generic_content_type_and_extension(client) -> None:
