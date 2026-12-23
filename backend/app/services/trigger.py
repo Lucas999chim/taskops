@@ -222,6 +222,8 @@ def dry_run_dag(
         _require_display_names(definition)
         _require_input_schema(definition)
         _require_trigger_rules(definition)
+        _require_limits(definition)
+        _require_retry_settings(definition)
     with immediate_transaction() as tx:
         dag = tx.session.get(Dag, dag_id)
         if dag is None:

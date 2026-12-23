@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 
+import pytest
 from sqlalchemy import select
 
 from app.database import get_session_factory
@@ -282,6 +283,47 @@ def test_dry_run_version_choice_matches_debug(client, tmp_path, monkeypatch):
     unpublished = client.post(f"/dags/{empty_dag}/dry-run", json={})
     assert unpublished.status_code == 400
     assert unpublished.json()["detail"] == "This task is unpublished. You can only edit, debug, and dry-run it."
+
+
+@pytest.mark.parametrize("mode", ["xcom", "template"])
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("max_retries", 2),
+        ("retry_delay_seconds", 5),
+        ("retry_exponential_backoff", True),
+    ],
+)
+def test_dry_run_rejects_inline_short_circuit_retry_settings(
+    client, mode, key, value
+):
+    dag_id = _dag(client, f"dry-sc-retry-{mode}-{key}")
+    config = (
+        {
+            "mode": "xcom",
+            "upstream_node_id": "produce",
+            "key": "go",
+            "comparator": "truthy",
+        }
+        if mode == "xcom"
+        else {"mode": "template", "template": "true", "comparator": "truthy"}
+    )
+    config[key] = value
+    definition = {
+        "nodes": [
+            {
+                "id": "gate",
+                "display_name": "gate",
+                "operator": "short_circuit",
+                "config": config,
+            }
+        ],
+        "edges": [],
+    }
+    response = client.post(f"/dags/{dag_id}/dry-run", json={"definition": definition})
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == f"gate: control nodes do not support {key}"
+    assert client.get(f"/dags/{dag_id}/dry-runs").json()["items"] == []
 
 
 def test_dry_run_is_separate_from_formal_debug_and_try_run(client):

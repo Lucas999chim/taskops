@@ -640,12 +640,12 @@ def test_sla_sweep_not_starved_by_older_unbreached_runs(
             sla_seconds=60,
         ).status_code == 200
         victim = _insert_run(victim_dag, victim_version, started_ago=180)
+        # Pin the sweep clock before inserting the just-under-threshold run so
+        # its start time is always relative to a clock at least as new as the
+        # sweep; a slow insert can then never cross the 60s boundary.
+        sweep_now = utcnow()
         almost = _insert_run(victim_dag, victim_version, started_ago=59)
         assert victim > max(fillers)
-
-        # Pin the sweep clock so the just-under-threshold run cannot cross the
-        # 60s boundary while the first sweep dispatches its webhook.
-        sweep_now = utcnow()
         assert sweep_sla_alerts(now=sweep_now) == [victim]
         assert len(capture.requests) == 1
         assert capture.requests[0]["path"].endswith("/victim")

@@ -67,6 +67,8 @@ def _terminal_attempt(
         values["error_summary"] = bounded_error_summary(cause or target.value)
     elif target is RunStatus.SUCCESS:
         values["error_summary"] = None
+    if target is RunStatus.CANCELLED:
+        values["sensor_state"] = None
     if isinstance(selected_edge, str) and selected_edge in {"true", "false"}:
         values["selected_edge"] = selected_edge
     if isinstance(selected_nodes, list) and all(

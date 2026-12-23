@@ -240,12 +240,13 @@ def limits_error(definition: object) -> str | None:
 
 
 def retry_settings_error(definition: object) -> str | None:
-    """Refuse invalid retry delay/backoff settings at admission.
+    """Refuse invalid retry settings at admission.
 
-    Executable nodes accept ``retry_delay_seconds`` (integer 0..86400) and
-    ``retry_exponential_backoff`` (boolean). Control nodes are evaluated inline
-    and have no retry budget, so those keys are refused there just like
-    ``timeout_seconds``.
+    Executable nodes accept ``max_retries``, ``retry_delay_seconds`` (integer
+    0..86400) and ``retry_exponential_backoff`` (boolean). Control nodes are
+    evaluated inline and have no retry budget, so an enabled retry setting is
+    refused there just like ``timeout_seconds``. The disabled defaults (0 or
+    false) stay accepted for serialized definitions that carry them.
     """
     if not isinstance(definition, dict):
         return None
@@ -258,17 +259,22 @@ def retry_settings_error(definition: object) -> str | None:
         config = node.get("config")
         if not isinstance(config, dict):
             continue
+        has_retries = "max_retries" in config
         has_delay = "retry_delay_seconds" in config
         has_backoff = "retry_exponential_backoff" in config
-        if not has_delay and not has_backoff:
+        if not has_retries and not has_delay and not has_backoff:
             continue
         node_id = node.get("id")
         label = node_id if isinstance(node_id, str) and node_id else "node"
         operator = node.get("operator")
         if is_control_operator(operator, config):
-            if has_delay:
+            if has_retries and not _disabled_retry_value(config.get("max_retries")):
+                return f"{label}: control nodes do not support max_retries"
+            if has_delay and not _disabled_retry_value(config.get("retry_delay_seconds")):
                 return f"{label}: control nodes do not support retry_delay_seconds"
-            return f"{label}: control nodes do not support retry_exponential_backoff"
+            if has_backoff and config.get("retry_exponential_backoff") not in (None, False):
+                return f"{label}: control nodes do not support retry_exponential_backoff"
+            continue
         if has_delay:
             delay = config.get("retry_delay_seconds")
             if (
@@ -285,6 +291,17 @@ def retry_settings_error(definition: object) -> str | None:
             if not isinstance(backoff, bool):
                 return f"{label}: retry_exponential_backoff must be true or false"
     return None
+
+
+def _disabled_retry_value(value: object) -> bool:
+    """True for the neutral retry defaults (0 or false), never for a string."""
+    if value is None or value is False:
+        return True
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return value == 0
+    return False
 
 
 def _labels_true_false(labels: list[object]) -> bool:
@@ -451,6 +468,36 @@ def reachable_node_ids(
                 if states.get(target) != "live":
                     stack.append((target, next_state))
     return {name for name, state in states.items() if state == "live"}
+
+
+def branch_only_reachable(
+    definition: object,
+    decisions: Mapping[str, str | list[str] | tuple[str, ...]],
+) -> set[str] | None:
+    """Reachable nodes when short_circuit selections are ignored.
+
+    A node missing from the full reachability set but present here was skipped
+    only by a short_circuit decision rather than by a branch edge.
+    """
+    operators = operator_map(definition)
+    without_short_circuits = {
+        source: decision
+        for source, decision in decisions.items()
+        if operators.get(source) != SHORT_CIRCUIT_OPERATOR
+    }
+    return reachable_node_ids(definition, without_short_circuits)
+
+
+def skip_reason(
+    definition: object,
+    decisions: Mapping[str, str | list[str] | tuple[str, ...]],
+    node_id: str,
+) -> str:
+    """Cause label for a node cancelled because a decision excluded it."""
+    reachable = branch_only_reachable(definition, decisions)
+    if reachable is not None and node_id in reachable:
+        return "short_circuit"
+    return "branch"
 
 
 def duplicate_node_id_error(definition: object) -> str | None:

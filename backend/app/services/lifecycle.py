@@ -167,6 +167,10 @@ def transition_run(
             (AttemptStatus.QUEUED, AttemptStatus.RESCHEDULED)
         )
     attempt_values = attempt_transition_values(target, now)
+    if target is RunStatus.CANCELLED:
+        # A cancelled wait never wakes: drop its parked metadata with the wake
+        # time so the API cannot keep showing a stale wait summary.
+        attempt_values["sensor_state"] = None
     if target in {RunStatus.FAILED, RunStatus.CANCELLED}:
         # A log tail was already persisted by the caller that knew the
         # failure. Do not replace that more specific message.

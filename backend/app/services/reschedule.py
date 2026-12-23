@@ -399,6 +399,7 @@ def wake_due_reschedules(now: datetime | None = None, limit: int = 200) -> int:
                     .values(
                         status=AttemptStatus(status_value(run.status)),
                         reschedule_at=None,
+                        sensor_state=None,
                         finished_at=moment,
                         error_summary=(
                             bounded_error_summary(status_value(run.status))

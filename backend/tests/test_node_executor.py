@@ -12,7 +12,7 @@ import os
 import subprocess
 import threading
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select, update
@@ -295,6 +295,91 @@ def test_cancel_racing_node_activation_cancels_the_run(client, node_mode, monkey
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "cancelled"
     assert _db_run(run_id).status == RunStatus.CANCELLED
+    for node_id in ("start", "work"):
+        attempt = _db_attempt(_attempt(client, run_id, node_id)["id"])
+        assert as_status(attempt.status) is RunStatus.CANCELLED, node_id
+        assert attempt.finished_at is not None, node_id
+
+
+def test_complete_lost_update_retries_and_reports_committed_status(
+    client, node_mode, monkeypatch
+):
+    """A ``/complete`` that loses its conditional UPDATE retries cleanly.
+
+    The run is already ``running`` when ``/complete`` reads it, but a competing
+    worker commits ``success`` before the conditional UPDATE lands. The retry
+    loop must re-read the committed status and return a clean 400 naming
+    ``success`` (not a stale ``running`` or an unhandled exception).
+    """
+    from app.api import route_helpers
+    from app.services.lifecycle import transition_run
+
+    dag_id = _version(
+        client,
+        "phase3-complete-lost-update",
+        {
+            "nodes": [
+                {
+                    "id": "work",
+                    "display_name": "work",
+                    "operator": "bash",
+                    "config": {"command": "sleep 30"},
+                },
+            ],
+            "edges": [],
+        },
+    )
+    run_id = _trigger(client, dag_id)
+    assert activate_queued_node_run("worker-a") == run_id
+
+    complete_read_running = threading.Event()
+    winner_committed = threading.Event()
+    transition_calls = 0
+    original_transition = route_helpers.transition_run
+
+    def delayed_transition(session, run, target, **kwargs):
+        nonlocal transition_calls
+        transition_calls += 1
+        if target is RunStatus.SUCCESS and not complete_read_running.is_set():
+            complete_read_running.set()
+            assert winner_committed.wait(timeout=10)
+        return original_transition(session, run, target, **kwargs)
+
+    monkeypatch.setattr(route_helpers, "transition_run", delayed_transition)
+
+    result: dict[str, object] = {}
+
+    def complete() -> None:
+        result["response"] = client.post(
+            f"/runs/{run_id}/complete", json={"status": "success"}
+        )
+
+    thread = threading.Thread(target=complete)
+    thread.start()
+    try:
+        assert complete_read_running.wait(timeout=10)
+        with get_session_factory()() as session:
+            run = session.get(Run, run_id)
+            assert run is not None
+            transition_run(session, run, RunStatus.SUCCESS)
+            session.commit()
+    finally:
+        winner_committed.set()
+    thread.join(timeout=15)
+    assert not thread.is_alive()
+
+    response = result["response"]
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == {
+        "message": "invalid transition",
+        "current": "success",
+        "target": "success",
+    }
+    assert transition_calls >= 2, transition_calls
+    assert _db_run(run_id).status == RunStatus.SUCCESS
+    work = _db_attempt(_attempt(client, run_id, "work")["id"])
+    assert as_status(work.status) is RunStatus.SUCCESS
+    assert work.finished_at is not None
 
 
 def test_control_node_cancel_marks_it_cancelled_without_a_process(client, node_mode):
@@ -797,3 +882,121 @@ def test_flag_rollback_drains_existing_node_mode_runs(client, node_mode, monkeyp
     assert _db_run(run_c).node_mode is False
     poll_once()
     assert as_status(_db_run(run_c).status) is RunStatus.SUCCESS
+
+
+# ---------------------------------------------------------------------------
+# Retry exhaustion regressions
+# ---------------------------------------------------------------------------
+
+
+def test_retry_exhaustion_settles_every_attempt_failed(client, node_mode):
+    dag_id = _version(
+        client,
+        "phase3-retry-exhaustion",
+        {
+            "nodes": [
+                {"id": "start", "display_name": "start", "operator": "start", "config": {}},
+                {
+                    "id": "boom",
+                    "display_name": "boom",
+                    "operator": "bash",
+                    "config": {"command": "exit 7", "max_retries": 1},
+                },
+            ],
+            "edges": [{"source": "start", "target": "boom"}],
+        },
+    )
+    run_id = _trigger(client, dag_id)
+    assert activate_queued_node_run("worker-a") == run_id
+    assert node_executor.evaluate_ready_control_nodes() == 1
+
+    first = claim_next_ready_executable_node("worker-a")
+    assert first is not None
+    assert node_executor.execute_claimed_node(first, "worker-a") == "retry"
+    second = claim_next_ready_executable_node("worker-a")
+    assert second is not None and second != first
+    assert node_executor.execute_claimed_node(second, "worker-a") == "failed"
+    assert claim_next_ready_executable_node("worker-a") is None
+
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "failed", body
+    rows = sorted(
+        (row for row in body["attempts"] if row["node_id"] == "boom"),
+        key=lambda row: row["retry_index"],
+    )
+    assert [row["retry_index"] for row in rows] == [0, 1]
+    assert [row["status"] for row in rows] == ["failed", "failed"]
+    assert all(row["failure_cause"] == "operator_failed" for row in rows)
+    for row in rows:
+        stored = _db_attempt(row["id"])
+        assert as_status(stored.status) is RunStatus.FAILED
+        assert stored.finished_at is not None
+        assert stored.reschedule_at is None
+
+
+def test_delayed_retry_exhaustion_fails_once_the_backoff_expires(client, node_mode):
+    dag_id = _version(
+        client,
+        "phase3-delayed-retry-exhaustion",
+        {
+            "nodes": [
+                {"id": "start", "display_name": "start", "operator": "start", "config": {}},
+                {
+                    "id": "boom",
+                    "display_name": "boom",
+                    "operator": "bash",
+                    "config": {
+                        "command": "exit 7",
+                        "max_retries": 1,
+                        "retry_delay_seconds": 60,
+                        "retry_exponential_backoff": True,
+                    },
+                },
+            ],
+            "edges": [{"source": "start", "target": "boom"}],
+        },
+    )
+    run_id = _trigger(client, dag_id)
+    assert activate_queued_node_run("worker-a") == run_id
+    assert node_executor.evaluate_ready_control_nodes() == 1
+
+    first = claim_next_ready_executable_node("worker-a")
+    assert first is not None
+    assert node_executor.execute_claimed_node(first, "worker-a") == "retry"
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "running", body
+    waiting = [
+        row for row in body["attempts"] if row["node_id"] == "boom"
+    ]
+    waiting.sort(key=lambda row: row["retry_index"])
+    assert [row["status"] for row in waiting] == ["failed", "rescheduled"]
+    waiting_id = waiting[1]["id"]
+    assert waiting[1]["sensor_state"]["kind"] == "retry_backoff"
+    assert waiting[1]["reschedule_at"] is not None
+    assert claim_next_ready_executable_node("worker-a") is None
+
+    future = datetime.now(timezone.utc) + timedelta(seconds=61)
+    assert node_executor.wake_due_reschedules(future) == 1
+    second = claim_next_ready_executable_node("worker-a")
+    assert second == waiting_id
+    assert node_executor.execute_claimed_node(second, "worker-a") == "failed"
+
+    body = client.get(f"/runs/{run_id}").json()
+    assert body["status"] == "failed", body
+    rows = sorted(
+        (row for row in body["attempts"] if row["node_id"] == "boom"),
+        key=lambda row: row["retry_index"],
+    )
+    assert [row["retry_index"] for row in rows] == [0, 1]
+    assert [row["status"] for row in rows] == ["failed", "failed"]
+    assert all(row["failure_cause"] == "operator_failed" for row in rows)
+    assert rows[1]["reschedule_at"] is None
+    assert rows[1]["sensor_state"] is None
+    assert rows[1]["reschedule_summary"] is None
+    for row in rows:
+        stored = _db_attempt(row["id"])
+        assert as_status(stored.status) is RunStatus.FAILED
+        assert stored.finished_at is not None
+        assert stored.reschedule_at is None
+    assert node_executor.wake_due_reschedules(future) == 0
+    assert claim_next_ready_executable_node("worker-a") is None

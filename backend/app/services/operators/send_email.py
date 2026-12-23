@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from email import policy
@@ -21,6 +22,7 @@ from app.services.operators.log_text import (
 )
 from app.services.operators.types import OperatorOutcome
 from app.services.run_files import RunFileError, resolve_run_file, run_directory
+from app.services.xcom import placeholder_spans
 
 _OPERATOR = "send_email"
 _BLOCKS = frozenset({"p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"})
@@ -135,8 +137,11 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
 
 
 def check(config: dict, _env: CheckEnv) -> str | None:
+    prepared, problem = _prepared_for_check(config)
+    if problem is not None:
+        return f"{_OPERATOR}: {problem}"
     try:
-        mail = parse_send_email(config)
+        mail = parse_send_email(prepared)
     except EmailRejected as exc:
         return f"{_OPERATOR}: {exc.reason}"
     try:
@@ -148,6 +153,74 @@ def check(config: dict, _env: CheckEnv) -> str | None:
             raise
         return f"{_OPERATOR}: {reason}"
     return None
+
+
+def _prepared_for_check(config: Mapping[str, object]) -> tuple[dict, str | None]:
+    """Replace templated address fields with static, checkable placeholders.
+
+    Dry-run runs before any per-run template render, so a valid recipient such
+    as ``ops-{{ ds_nodash }}@example.com`` would otherwise look like a broken
+    literal address. Dynamic placeholders that can render to a whole mailbox
+    (``var.*``, ``input.*``, ``xcom.*``) defer the strict address check only for
+    the mailbox they occupy; literal recipients around them are still checked.
+    """
+    prepared = dict(config)
+    for key in ("to", "cc", "bcc"):
+        value = config.get(key)
+        if not isinstance(value, str) or not placeholder_spans(value):
+            continue
+        text, problem = _synthetic_addresses(value)
+        if problem is not None:
+            return prepared, problem
+        prepared[key] = text
+    return prepared, None
+
+
+def _synthetic_addresses(value: str) -> tuple[str, str | None]:
+    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+        return "", "address must not contain control characters"
+    resolved: list[str] = []
+    for token in re.split(r"[,;]", value):
+        text = token.strip()
+        if text == "":
+            continue
+        mailbox = text
+        if "<" in text or ">" in text:
+            start = text.find("<")
+            end = text.find(">", start + 1)
+            if start < 0 or end < 0:
+                return "", "address is invalid"
+            mailbox = text[start + 1 : end].strip()
+        spans = placeholder_spans(mailbox)
+        if not spans:
+            resolved.append(mailbox)
+            continue
+        pieces: list[str] = []
+        cursor = 0
+        for span in spans:
+            pieces.append(mailbox[cursor : span.start])
+            cursor = span.end
+        pieces.append(mailbox[cursor:])
+        literal = "".join(pieces)
+        if "{{" in literal or "}}" in literal:
+            return "", "address is invalid"
+        if literal == "" and all(
+            _dynamic_address_placeholder(mailbox[span.start : span.end])
+            for span in spans
+        ):
+            # The whole mailbox comes from a run-time value; only its presence
+            # was validated (check_templates already checked the reference).
+            resolved.append("placeholder@example.invalid")
+            continue
+        # Keep the surrounding literal text checkable: each placeholder that
+        # stays inside an address contributes a safe token instead of spaces.
+        resolved.append("x".join(pieces))
+    return ", ".join(resolved), None
+
+
+def _dynamic_address_placeholder(placeholder: str) -> bool:
+    inner = placeholder[2:-2].strip()
+    return inner.startswith(("var.", "input.", "xcom."))
 
 
 def _connection_reason(exc: Exception) -> str | None:

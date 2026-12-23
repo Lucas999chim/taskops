@@ -153,13 +153,22 @@ def _connection(client, name: str, port: int, **fields: object) -> None:
     assert _PASSWORD not in created.text
 
 
-def _publish(client, name: str, nodes: list[dict], edges: list[dict] | None = None) -> int:
+def _publish(
+    client,
+    name: str,
+    nodes: list[dict],
+    edges: list[dict] | None = None,
+    variables: list[dict] | None = None,
+) -> int:
     created = client.post("/dags", json={"name": name, "concurrency": 1})
     assert created.status_code == 201, created.text
     dag_id = created.json()["id"]
+    definition: dict = {"nodes": nodes, "edges": [] if edges is None else edges}
+    if variables is not None:
+        definition["variables"] = variables
     version = client.post(
         f"/dags/{dag_id}/versions",
-        json={"definition": {"nodes": nodes, "edges": [] if edges is None else edges}},
+        json={"definition": definition},
     )
     assert version.status_code == 201, version.text
     return dag_id
@@ -554,6 +563,54 @@ def test_dry_run_does_not_open_smtp_or_require_the_file(client):
     assert broken_body["status"] == "failed"
     broken_log, _broken_messages = _log(client, broken_body["id"], _attempt(broken_body)["id"])
     assert "dry-run: send_email: host is invalid" in broken_log or "from address is invalid" in broken_log
+
+
+def test_dry_run_accepts_templated_recipients_and_rejects_invalid_literals(client):
+    sink = SmtpSink()
+    try:
+        _connection(client, "billing", sink.port)
+        variables = [{"name": "alert_to", "value": "oncall@example.com"}]
+        valid = {
+            "ops-{{ ds_nodash }}@example.com": "mail-dry-macro",
+            "{{ var.alert_to }}": "mail-dry-var",
+            "Ops <{{ var.alert_to }}>": "mail-dry-name",
+            "{{ var.alert_to }}, second@example.com": "mail-dry-mixed",
+        }
+        for to, name in valid.items():
+            dag_id = _publish(
+                client,
+                name,
+                [_node({"smtp_connection": "billing", "to": to})],
+                variables=variables,
+            )
+            response = client.post(f"/dags/{dag_id}/dry-run", json={})
+            assert response.status_code == 201, response.text
+            body = client.get(f"/runs/{response.json()['id']}").json()
+            assert body["status"] == "success", (to, body)
+            content, _messages = _log(client, body["id"], _attempt(body)["id"])
+            assert "dry-run: send_email checked; not executed" in content
+        invalid = {
+            "not-an-address": "mail-dry-invalid",
+            "{{ var.alert_to }}, bad": "mail-dry-mixed-invalid",
+            "ops-{{ ds_nodash }}@example.com, bad": "mail-dry-macro-invalid",
+            "{{ ds }}": "mail-dry-date-only",
+        }
+        for to, name in invalid.items():
+            dag_id = _publish(
+                client,
+                name,
+                [_node({"smtp_connection": "billing", "to": to})],
+                variables=variables,
+            )
+            response = client.post(f"/dags/{dag_id}/dry-run", json={})
+            assert response.status_code == 201, response.text
+            body = client.get(f"/runs/{response.json()['id']}").json()
+            assert body["status"] == "failed", (to, body)
+            content, _messages = _log(client, body["id"], _attempt(body)["id"])
+            assert "dry-run: send_email: address is invalid" in content
+    finally:
+        sink.close()
+    assert sink.sessions == 0
 
 
 def _files(dag_id: int, run_id: int) -> list[Path]:

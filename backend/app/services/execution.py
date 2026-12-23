@@ -64,6 +64,7 @@ from app.services.graph import (
     node_map,
     outgoing_labels,
     reachable_node_ids,
+    skip_reason,
     start_node_id,
 )
 from app.services.lifecycle import (
@@ -431,7 +432,13 @@ def _pick(
     live = reachable_node_ids(definition, decisions)
     for item in list(scan.pending):
         if live is not None and item.node_id not in live:
-            _cancel_trigger_node(scan, item, dag_id=dag_id, run_id=run_id, reason="branch")
+            _cancel_trigger_node(
+                scan,
+                item,
+                dag_id=dag_id,
+                run_id=run_id,
+                reason=skip_reason(definition, decisions, item.node_id),
+            )
             continue
         parent_ids = scan.parents[item.node_id]
         statuses = [
@@ -495,12 +502,12 @@ def _cancel_trigger_node(
     decides them by their own trigger rule. That propagates a branch skip or an
     unsatisfied rule through the graph without ever waiting for a timeout.
     """
-    _move(item.id, RunStatus.CANCELLED)
     append_log(
         attempt_log_file(dag_id, run_id, item.id),
         f"cancelled: {reason}",
         level="INFO",
     )
+    _move(item.id, RunStatus.CANCELLED)
     scan.pending.remove(item)
     scan.finished.add(item.node_id)
     scan.statuses[item.node_id] = "cancelled"
