@@ -16,6 +16,7 @@ encrypted ZIP, RAR, and 7z archives are out of scope.
 
 from __future__ import annotations
 
+import copy
 import glob
 import gzip
 import json
@@ -412,7 +413,12 @@ def _discard(path: Path | None) -> None:
         pass
 
 
-def _ensure_dir_chain(root: Path, parts: tuple[str, ...]) -> Path:
+def _ensure_dir_chain(
+    root: Path,
+    parts: tuple[str, ...],
+    *,
+    created: list[Path] | None = None,
+) -> Path:
     current = root
     for part in parts:
         candidate = current / part
@@ -427,6 +433,9 @@ def _ensure_dir_chain(root: Path, parts: tuple[str, ...]) -> Path:
                     raise FileCompressRejected("output_path escapes the run directory") from None
             except OSError:
                 raise FileCompressRejected("output_path could not be created") from None
+            else:
+                if created is not None:
+                    created.append(candidate)
             current = candidate
             continue
         if stat.S_ISLNK(info.st_mode):
@@ -437,10 +446,24 @@ def _ensure_dir_chain(root: Path, parts: tuple[str, ...]) -> Path:
     return current
 
 
-def _prepare_file_target(root: Path, parts: tuple[str, ...], *, create: bool) -> Path:
+def _remove_created_dirs(created: list[Path]) -> None:
+    for path in reversed(created):
+        try:
+            path.rmdir()
+        except OSError:
+            pass
+
+
+def _prepare_file_target(
+    root: Path,
+    parts: tuple[str, ...],
+    *,
+    create: bool,
+    created: list[Path] | None = None,
+) -> Path:
     """Validate every parent directory of ``parts`` and optionally create it."""
     if create:
-        parent = _ensure_dir_chain(root, parts[:-1])
+        parent = _ensure_dir_chain(root, parts[:-1], created=created)
         return parent / parts[-1]
     current = root
     for part in parts[:-1]:
@@ -898,14 +921,21 @@ def _extract_zip_members(
     for index, member in enumerate(files):
         _check_cancel(ctx)
         label = _safe_label(member.info.filename)
+        declared_size = member.info.file_size
+        # ZipExtFile truncates at the central-directory file_size. Probe with
+        # an enlarged declared size so actual decompressed bytes beyond a lying
+        # declaration are read and rejected instead of silently dropped.
+        probe = copy.copy(member.info)
+        probe.file_size = max_bytes + 1
         try:
-            source = archive.open(member.info, "r")
+            source = archive.open(probe, "r")
         except NotImplementedError:
             raise FileCompressRejected(
                 f"archive member uses an unsupported compression method: {label}"
             ) from None
         except RuntimeError:
             raise FileCompressRejected(f"archive member is encrypted: {label}") from None
+        member_written = 0
         with source, (stage / f"file-{index}").open("wb") as target:
             while True:
                 _check_cancel(ctx)
@@ -916,9 +946,18 @@ def _extract_zip_members(
                 if not chunk:
                     break
                 total_written += len(chunk)
+                member_written += len(chunk)
                 if total_written > max_bytes:
                     raise FileCompressRejected(_size_limit_reason(max_bytes))
+                if member_written > declared_size:
+                    raise FileCompressRejected(
+                        f"archive member exceeds its declared size: {label}"
+                    )
                 target.write(chunk)
+        if member_written != declared_size:
+            raise FileCompressRejected(
+                f"archive member size does not match its declared size: {label}"
+            )
     return total_written
 
 
@@ -991,52 +1030,61 @@ def _extract_gzip(
     final_rel = "/".join(final_parts)
     if final_rel == request.source_paths[0]:
         raise FileCompressRejected("output_path cannot overwrite the source archive")
-    final = _prepare_file_target(root, final_parts, create=True)
+    created_dirs: list[Path] = []
+    final = _prepare_file_target(
+        root, final_parts, create=True, created=created_dirs
+    )
+    partial: Path | None = None
     try:
-        target_info = os.lstat(final)
-    except FileNotFoundError:
-        target_info = None
-    if target_info is not None:
-        if stat.S_ISLNK(target_info.st_mode):
-            raise FileCompressRejected("output_path escapes the run directory")
-        if not stat.S_ISREG(target_info.st_mode):
-            raise FileCompressRejected("output_path is not a file")
-        if not request.overwrite:
-            raise FileCompressRejected(f"output already exists: {final_rel}")
-    if final.parent != root:
-        _assert_inside(root, final.parent, "output_path escapes the run directory")
-    max_bytes = _max_archive_bytes()
-    partial = _partial_path(final)
-    total_written = 0
-    try:
-        with partial.open("wb") as writer:
-            try:
-                with gzip.open(source, "rb") as reader:
-                    while True:
-                        _check_cancel(ctx)
-                        remaining = max_bytes - total_written
-                        if remaining < 0:
-                            raise FileCompressRejected(_size_limit_reason(max_bytes))
-                        chunk = reader.read(min(_COPY_CHUNK, remaining + 1))
-                        if not chunk:
-                            break
-                        total_written += len(chunk)
-                        if total_written > max_bytes:
-                            raise FileCompressRejected(_size_limit_reason(max_bytes))
-                        writer.write(chunk)
-            except (gzip.BadGzipFile, EOFError, zlib.error):
-                raise FileCompressRejected("file is not a valid GZIP archive") from None
-        size_bytes = publish_file(partial, final)
-        partial = None
-    except FileCompressRejected:
+        try:
+            target_info = os.lstat(final)
+        except FileNotFoundError:
+            target_info = None
+        if target_info is not None:
+            if stat.S_ISLNK(target_info.st_mode):
+                raise FileCompressRejected("output_path escapes the run directory")
+            if not stat.S_ISREG(target_info.st_mode):
+                raise FileCompressRejected("output_path is not a file")
+            if not request.overwrite:
+                raise FileCompressRejected(f"output already exists: {final_rel}")
+        if final.parent != root:
+            _assert_inside(root, final.parent, "output_path escapes the run directory")
+        max_bytes = _max_archive_bytes()
+        partial = _partial_path(final)
+        total_written = 0
+        try:
+            with partial.open("wb") as writer:
+                try:
+                    with gzip.open(source, "rb") as reader:
+                        while True:
+                            _check_cancel(ctx)
+                            remaining = max_bytes - total_written
+                            if remaining < 0:
+                                raise FileCompressRejected(_size_limit_reason(max_bytes))
+                            chunk = reader.read(min(_COPY_CHUNK, remaining + 1))
+                            if not chunk:
+                                break
+                            total_written += len(chunk)
+                            if total_written > max_bytes:
+                                raise FileCompressRejected(_size_limit_reason(max_bytes))
+                            writer.write(chunk)
+                except (gzip.BadGzipFile, EOFError, zlib.error):
+                    raise FileCompressRejected("file is not a valid GZIP archive") from None
+            size_bytes = publish_file(partial, final)
+            partial = None
+        except FileCompressRejected:
+            _discard(partial)
+            raise
+        except _Cancelled:
+            _discard(partial)
+            raise
+        except OSError:
+            _discard(partial)
+            raise FileCompressRejected("output_path could not be written") from None
+    except Exception:
         _discard(partial)
+        _remove_created_dirs(created_dirs)
         raise
-    except _Cancelled:
-        _discard(partial)
-        raise
-    except OSError:
-        _discard(partial)
-        raise FileCompressRejected("output_path could not be written") from None
     return CompressResult(
         output_path=final_rel,
         files=(final_rel,),

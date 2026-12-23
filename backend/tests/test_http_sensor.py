@@ -405,6 +405,7 @@ def test_parse_spec_rejects_invalid_config(patch):
         ("(?!ready)", "lookahead"),
         ("(?<=ready)", "lookbehind"),
         ("(?<!ready)", "lookbehind"),
+        ("(?P=name)", "backreferences"),
         (r"(a)\1", "backreferences"),
         (r"\1", "backreferences"),
         (r"\k<name>", "backreferences"),
@@ -423,6 +424,38 @@ def test_parse_spec_explains_unsupported_re2_syntax(pattern, fragment):
     reason = excinfo.value.reason
     assert "linear-time regex syntax" in reason
     assert fragment in reason
+
+
+def test_parse_spec_does_not_misclassify_invalid_escape_as_backreference():
+    with pytest.raises(HttpSensorRejected) as excinfo:
+        parse_spec(
+            {
+                "http_connection": "api",
+                "path": "/status",
+                "response_check_mode": "regex",
+                "pattern": r"\8",
+            }
+        )
+    reason = excinfo.value.reason
+    assert reason.startswith("invalid linear-time RE2 pattern: ")
+    assert "invalid escape sequence: \\8" in reason
+    assert "backreferences" not in reason
+
+
+def test_invalid_newline_pattern_does_not_write_forged_re2_stderr(capfd):
+    with pytest.raises(HttpSensorRejected) as excinfo:
+        parse_spec(
+            {
+                "http_connection": "api",
+                "path": "/status",
+                "response_check_mode": "regex",
+                "pattern": "(\nforged-log-line",
+            }
+        )
+    assert "missing )" in excinfo.value.reason
+    captured = capfd.readouterr()
+    assert "re2.cc" not in captured.err
+    assert "Error parsing" not in captured.err
 
 
 def test_parse_spec_reports_re2_syntax_error_detail():

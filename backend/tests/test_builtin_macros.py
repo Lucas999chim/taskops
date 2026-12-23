@@ -628,3 +628,49 @@ def test_sql_http_and_bash_macros_run_end_to_end(client, pg_target, monkeypatch)
         httpd.shutdown()
         httpd.server_close()
         get_settings.cache_clear()
+
+
+def test_sql_site_rejects_single_quote_in_dag_name_macro():
+    macros = dict(_scope().macros)
+    macros["run.dag_name"] = "Lucas's report"
+    scope = TemplateScope(variables={}, inputs={}, macros=macros)
+    for operation in ("render", "check"):
+        with pytest.raises(TemplateError) as excinfo:
+            if operation == "render":
+                render_templates(
+                    {"sql": "SELECT '{{ run.dag_name }}'"},
+                    sites=(ExpandSite(("sql",), "sql"),),
+                    parents=set(),
+                    xcom={},
+                    scope=scope,
+                )
+            else:
+                check_templates(
+                    {"sql": "SELECT '{{ run.dag_name }}'"},
+                    sites=(ExpandSite(("sql",), "sql"),),
+                    parents=set(),
+                    scope=scope,
+                )
+        assert excinfo.value.reason == "macro cannot be used in sql: run.dag_name"
+
+    rendered = render_templates(
+        {"command": "echo \"{{ run.dag_name }}\""},
+        sites=(ExpandSite(("command",), "command"),),
+        parents=set(),
+        xcom={},
+        scope=scope,
+    )
+    assert rendered["command"] == "echo \"Lucas's report\""
+
+
+def test_macro_timestamps_normalize_to_whole_seconds():
+    values = run_macro_values(
+        _run(
+            scheduled=True,
+            scheduled_for=datetime(2026, 12, 10, 1, 0, 0, 987654),
+        ),
+        _dag(),
+    )
+    assert values["ts"] == "2026-12-10T09:00:00+08:00"
+    assert values["run.logical_date"] == values["ts"]
+    assert values["ts_nodash"] == "20261210T090000"

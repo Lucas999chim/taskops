@@ -1162,3 +1162,35 @@ def test_select_into_write_has_no_postgres_side_effect():
             cursor.execute("DROP TABLE IF EXISTS qa_into_probe")
         connection.commit()
         connection.close()
+
+
+def test_readonly_guard_rejects_do_blocks_and_sequence_mutators():
+    for bad in (
+        "DO $$ BEGIN PERFORM 1; END $$",
+        "DO $body$ BEGIN PERFORM 1; END $body$",
+        "DO LANGUAGE plpgsql $$ BEGIN NULL; END $$",
+        "(DO $$ BEGIN NULL; END $$)",
+        "EXPLAIN ANALYZE DO $$ BEGIN NULL; END $$",
+        "SELECT nextval('seq')",
+        "SELECT setval('seq', 1)",
+        "SELECT pg_catalog.nextval('seq')",
+        "SELECT public.setval ('seq', 1)",
+        "WITH x AS (SELECT nextval('seq')) SELECT * FROM x",
+        "EXPLAIN (ANALYZE) (SELECT setval('seq', 1))",
+        'SELECT "nextval"(\'seq\')',
+        "SELECT nextval /* comment */ ('seq')",
+    ):
+        with pytest.raises(ExportRejected):
+            single_result_statement(bad)
+
+    for good in (
+        "SELECT 'nextval('",
+        "SELECT 'setval('",
+        "SELECT 'DO $$ BEGIN NULL; END $$'",
+        "SELECT /* nextval( */ 1",
+        "SELECT $$nextval($$",
+        "SELECT nextval FROM t",
+        "SELECT my_nextval(1)",
+        "WITH x AS (SELECT 1 AS nextval) SELECT nextval FROM x",
+    ):
+        assert single_result_statement(good) == good

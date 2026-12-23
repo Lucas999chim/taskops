@@ -303,8 +303,11 @@ WRITE_KEYWORDS = frozenset(
         "EXECUTE",
         "UPSERT",
         "COPY",
+        "DO",
     }
 )
+
+_SEQUENCE_MUTATORS = frozenset({"NEXTVAL", "SETVAL"})
 
 
 def statement_keyword(sql: str) -> str:
@@ -316,6 +319,56 @@ def statement_keyword(sql: str) -> str:
     and returns an empty keyword.
     """
     return _keyword_after_wrappers(sql, _skip_space_and_comments(sql, 0))
+
+
+def sequence_mutation_function(sql: str) -> str | None:
+    """Return the lower-case name of a mutating sequence function call, if any.
+
+    Recognizes ``nextval(`` and ``setval(`` (also schema-qualified, quoted, or
+    separated by whitespace/comments) outside strings and comments. These
+    PostgreSQL functions change sequence state even inside a SELECT.
+    """
+    index = 0
+    length = len(sql)
+    while index < length:
+        char = sql[index]
+        if char == "'":
+            index = _skip_single_quoted(
+                sql, index, escaped=_is_escape_string(sql, index)
+            )
+        elif char == '"':
+            start = index + 1
+            end = _skip_double_quoted(sql, index)
+            name = (
+                sql[start : end - 1].replace('""', '"')
+                if end > start and end <= length and sql[end - 1 : end] == '"'
+                else ""
+            )
+            if name.upper() in _SEQUENCE_MUTATORS:
+                after = _skip_space_and_comments(sql, end)
+                if after < length and sql[after] == "(":
+                    return name.lower()
+            index = max(end, index + 1)
+        elif char == "$":
+            index = _skip_dollar_quoted(sql, index)
+        elif sql.startswith("--", index):
+            newline = sql.find("\n", index)
+            index = length if newline < 0 else newline + 1
+        elif sql.startswith("/*", index):
+            index = _skip_space_and_comments(sql, index)
+        elif char.isalpha() or char == "_":
+            end = index + 1
+            while end < length and (sql[end].isalnum() or sql[end] in "_$"):
+                end += 1
+            word = sql[index:end]
+            if word.upper() in _SEQUENCE_MUTATORS:
+                after = _skip_space_and_comments(sql, end)
+                if after < length and sql[after] == "(":
+                    return word.lower()
+            index = end
+        else:
+            index += 1
+    return None
 
 
 def statement_selects_into(sql: str) -> bool:

@@ -1198,3 +1198,32 @@ def test_clone_permissions_source_selection_and_team_scope(client):
     admin_nodes = {node["id"]: node for node in admin_clone.json()["definition"]["nodes"]}
     assert admin_nodes["team-db"]["config"]["data_source"] == str(team_a_db["id"])
     assert admin_nodes["api"]["config"]["http_connection"] == str(global_http["id"])
+
+
+def test_export_redacts_all_digit_out_of_scope_connection_name(client):
+    team_a = create_team(client, "Digit Name Team A")
+    team_b = create_team(client, "Digit Name Team B")
+    team_a_db = _data_source(client, "987654321", team_id=team_a)
+
+    dag_id = _create_task(client, "Digit Connection Name Export")
+    _publish(
+        client,
+        dag_id,
+        _definition(_sql_node("987654321", "digit-name")),
+    )
+    create_local_user(client, "digit-export-viewer")
+    add_team_member(client, team_b, "digit-export-viewer")
+    grant_task_acl(client, dag_id, "digit-export-viewer", "Viewer")
+    headers = login(client, "digit-export-viewer")
+    response = client.get(f"/dags/{dag_id}/export", headers=headers)
+    assert response.status_code == 200, response.text
+    assert "987654321" not in response.text
+    exported = response.json()
+    node = next(
+        row for row in exported["definition"]["nodes"] if row["id"] == "digit-name"
+    )
+    assert node["config"]["data_source"] is None
+    assert all(
+        ref.get("name") != team_a_db["name"]
+        for ref in exported["connection_refs"].values()
+    )

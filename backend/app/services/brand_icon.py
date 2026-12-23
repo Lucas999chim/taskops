@@ -6,10 +6,12 @@ hash version and update time) so it survives restarts with no extra volumes or
 database migration.
 
 Only raster formats are accepted. Validation reads the actual magic bytes,
-checks each container structure, and inspects every PNG non-IDAT chunk and
-JPEG/WebP metadata surface for active markup. Compressed pixel streams (PNG
-IDAT, JPEG entropy scan, WebP image chunks) are never raw-scanned because they
-can contain any byte sequence, including ``<%`` or markup-like runs.
+checks each container structure, verifies the payload decodes as a real raster
+image with Pillow, and inspects PNG text/metadata chunks plus JPEG/WebP
+metadata surfaces for active markup. Compressed pixel streams and zlib
+streams (PNG IDAT, compressed text/iCCP payloads, JPEG entropy scan, WebP
+image chunks) are never raw-scanned because they can contain any byte
+sequence, including ``<%`` or markup-like runs.
 """
 
 from __future__ import annotations
@@ -17,10 +19,12 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import io
 import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from PIL import Image, UnidentifiedImageError
 from sqlalchemy.orm import Session
 
 from app.models.system_setting import SystemSetting
@@ -49,6 +53,46 @@ _JPEG_SOF_MARKERS = frozenset(
     {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
 )
 _ICO_DIB_HEADER_SIZES = frozenset({12, 40, 52, 56, 108, 124})
+
+# PNG chunks that only carry fixed binary fields, palette samples, pixel data,
+# or checksums. They must never be raw-scanned for text markup: a palette entry
+# like #3c2500 or a width like 15397 naturally contains the byte pair ``<%``.
+_PNG_STRUCTURAL_CHUNKS = frozenset(
+    {
+        b"IHDR",
+        b"PLTE",
+        b"IDAT",
+        b"IEND",
+        b"tRNS",
+        b"cHRM",
+        b"gAMA",
+        b"sBIT",
+        b"sRGB",
+        b"cICP",
+        b"mDCV",
+        b"cLLI",
+        b"bKGD",
+        b"hIST",
+        b"pHYs",
+        b"sPLT",
+        b"tIME",
+        b"sTER",
+        b"oFFs",
+        b"pCAL",
+        b"sCAL",
+    }
+)
+
+_PIL_FORMATS = {
+    PNG_CONTENT_TYPE: "PNG",
+    JPEG_CONTENT_TYPE: "JPEG",
+    WEBP_CONTENT_TYPE: "WEBP",
+    ICO_CONTENT_TYPE: "ICO",
+}
+
+# Match Pillow's default decompression-bomb threshold so a tiny highly
+# compressed file cannot force an unbounded pixel decode.
+MAX_BRAND_ICON_PIXELS = 89_478_485
 
 # Markup or script delimiters that must never appear in text/metadata regions.
 # Compressed raster payloads are deliberately never scanned: random compressed
@@ -109,7 +153,7 @@ def _contains_active_markup(data: bytes) -> bool:
 
 
 def _bounded_inflate(payload: bytes) -> bytes | None:
-    """Inflate a PNG compressed text chunk without allowing a zip bomb."""
+    """Inflate a PNG compressed text/metadata payload without allowing a bomb."""
     inflater = zlib.decompressobj()
     try:
         output = inflater.decompress(payload, MAX_BRAND_ICON_BYTES + 1)
@@ -129,22 +173,24 @@ def _bounded_inflate(payload: bytes) -> bytes | None:
 
 
 def _png_chunk_clean(chunk_type: bytes, body: bytes) -> bool:
-    # IDAT is the compressed image stream and is never scanned as markup.
-    if chunk_type == b"IDAT":
+    # Structural binary chunks are never treated as text.
+    if chunk_type in _PNG_STRUCTURAL_CHUNKS:
         return True
-    # Every other chunk (text, eXIf, iCCP, palette/fixed fields, unknown
-    # ancillary chunks) is inspected raw for active markup, including <%.
-    if _contains_active_markup(body):
-        return False
+    if chunk_type == b"tEXt":
+        return not _contains_active_markup(body)
     if chunk_type == b"zTXt":
         separator = body.find(b"\x00")
         if separator <= 0 or separator + 2 > len(body) or body[separator + 1] != 0:
+            return False
+        if _contains_active_markup(body[:separator]):
             return False
         text = _bounded_inflate(body[separator + 2 :])
         return text is not None and not _contains_active_markup(text)
     if chunk_type == b"iTXt":
         separator = body.find(b"\x00")
         if separator <= 0 or separator + 3 > len(body):
+            return False
+        if _contains_active_markup(body[:separator]):
             return False
         compression_flag = body[separator + 1]
         compression_method = body[separator + 2]
@@ -153,8 +199,12 @@ def _png_chunk_clean(chunk_type: bytes, body: bytes) -> bool:
         language_end = body.find(b"\x00", separator + 3)
         if language_end < 0:
             return False
+        if _contains_active_markup(body[separator + 3 : language_end]):
+            return False
         translated_end = body.find(b"\x00", language_end + 1)
         if translated_end < 0:
+            return False
+        if _contains_active_markup(body[language_end + 1 : translated_end]):
             return False
         text = body[translated_end + 1 :]
         if compression_flag == 1:
@@ -162,7 +212,19 @@ def _png_chunk_clean(chunk_type: bytes, body: bytes) -> bool:
             if text is None:
                 return False
         return not _contains_active_markup(text)
-    return True
+    if chunk_type == b"iCCP":
+        separator = body.find(b"\x00")
+        if separator <= 0 or separator > 79 or separator + 2 > len(body):
+            return False
+        if _contains_active_markup(body[:separator]):
+            return False
+        if body[separator + 1] != 0:
+            return False
+        profile = _bounded_inflate(body[separator + 2 :])
+        return profile is not None and not _contains_active_markup(profile)
+    # Any other non-structural ancillary chunk (e.g. Exif or unknown metadata)
+    # is still inspected as metadata.
+    return not _contains_active_markup(body)
 
 
 def _valid_png(data: bytes) -> bool:
@@ -322,15 +384,51 @@ def _valid_ico(data: bytes) -> bool:
     return max_end == len(data)
 
 
+def _decodes_as_expected_raster(data: bytes, content_type: str) -> bool:
+    """True only when Pillow fully decodes the bytes as the detected format."""
+    expected = _PIL_FORMATS.get(content_type)
+    if expected is None:
+        return False
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            if image.format != expected:
+                return False
+            width, height = image.size
+            if width <= 0 or height <= 0:
+                return False
+            if width * height > MAX_BRAND_ICON_PIXELS:
+                return False
+            image.load()
+    except (
+        UnidentifiedImageError,
+        Image.DecompressionBombError,
+        OSError,
+        SyntaxError,
+        ValueError,
+        EOFError,
+        MemoryError,
+    ):
+        return False
+    return True
+
+
 def _detect_content_type(data: bytes) -> str | None:
     if data.startswith(_PNG_SIGNATURE):
-        return PNG_CONTENT_TYPE if _valid_png(data) else None
+        if _valid_png(data) and _decodes_as_expected_raster(data, PNG_CONTENT_TYPE):
+            return PNG_CONTENT_TYPE
+        return None
     if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return WEBP_CONTENT_TYPE if _valid_webp(data) else None
+        if _valid_webp(data) and _decodes_as_expected_raster(data, WEBP_CONTENT_TYPE):
+            return WEBP_CONTENT_TYPE
+        return None
     if data.startswith(b"\xff\xd8\xff"):
-        return JPEG_CONTENT_TYPE if _valid_jpeg(data) else None
+        if _valid_jpeg(data) and _decodes_as_expected_raster(data, JPEG_CONTENT_TYPE):
+            return JPEG_CONTENT_TYPE
+        return None
     if len(data) >= 4 and data[:4] == b"\x00\x00\x01\x00":
-        return ICO_CONTENT_TYPE if _valid_ico(data) else None
+        if _valid_ico(data) and _decodes_as_expected_raster(data, ICO_CONTENT_TYPE):
+            return ICO_CONTENT_TYPE
+        return None
     return None
 
 

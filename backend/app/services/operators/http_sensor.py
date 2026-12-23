@@ -711,8 +711,10 @@ def _pattern(raw: object) -> tuple[str, re2._Regexp]:
         raise HttpSensorRejected(
             f"pattern must be at most {MAX_PATTERN_LENGTH} characters"
         )
+    options = re2.Options()
+    options.log_errors = False
     try:
-        compiled = re2.compile(raw)
+        compiled = re2.compile(raw, options=options)
     except re2.error as exc:
         raise HttpSensorRejected(_pattern_error(exc)) from None
     except UnicodeEncodeError:
@@ -743,13 +745,14 @@ def _uses_backtracking_syntax(detail: str) -> bool:
         "(?!",
         "(?<=",
         "(?<!",
+        "(?P",
         "(?P=",
     }:
         return True
     escape_prefix = "invalid escape sequence: "
     if detail.startswith(escape_prefix):
         escape = detail[len(escape_prefix) :]
-        if len(escape) >= 2 and escape[0] == "\\" and escape[1] in "123456789":
+        if len(escape) >= 2 and escape[0] == "\\" and escape[1] in "1234567":
             return True
         if escape.startswith("\\k"):
             return True

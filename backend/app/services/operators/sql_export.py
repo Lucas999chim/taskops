@@ -30,6 +30,7 @@ from app.services.sql_driver import SqlDriverError, apply_statement_timeout
 from app.services.sql_statement import (
     WRITE_KEYWORDS,
     SqlStatementError,
+    sequence_mutation_function,
     split_statements,
     statement_keyword,
     statement_selects_into,
@@ -141,6 +142,9 @@ def single_result_statement(sql: str, *, noun: str = "an export") -> str:
         raise ExportRejected(f"{verb} is not a result set")
     if statement_selects_into(statement):
         raise ExportRejected(f"SELECT INTO is not allowed in {noun}")
+    sequence_function = sequence_mutation_function(statement)
+    if sequence_function is not None:
+        raise ExportRejected(f"{sequence_function}() is not allowed in {noun}")
     return statement
 
 

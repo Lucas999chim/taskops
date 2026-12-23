@@ -17,6 +17,8 @@ nh3==0.3.8
 google-re2==1.1.20261208
 # Multipart parsing for admin brand icon uploads.
 python-multipart>=0.0.20
+# Decode custom brand icon uploads to reject forged raster headers.
+Pillow>=11.0
 
 # FastAPI 0.165's telemetry adapter calls the logging provider with
 # positional arguments. opentelemetry-api 1.46 removed that signature, so

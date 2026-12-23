@@ -484,3 +484,100 @@ def test_service_save_is_deterministic_and_hash_versioned(client) -> None:
         assert icon.updated_at == "2026-12-23T08:00:00+00:00"
         assert icon.content_type == "image/png"
         assert brand_icon(session) == icon
+
+
+def _palette_png_with_marker_palette() -> bytes:
+    ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 3, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"PLTE", b"\x3c\x25\x00")
+        + _png_chunk(b"IDAT", zlib.compress(b"\x00\x00"))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
+def _wide_png_with_marker_width() -> bytes:
+    width = 15397
+    ihdr = struct.pack(">IIBBBBB", width, 1, 8, 0, 0, 0, 0)
+    scanline = b"\x00" + b"\x00" * width
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", zlib.compress(scanline))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
+def test_accepts_valid_png_with_marker_like_binary_fields(client) -> None:
+    palette_png = _palette_png_with_marker_palette()
+    assert b"<%" in palette_png
+    uploaded = _upload(client, palette_png)
+    assert uploaded.status_code == 200, uploaded.text
+    wide_png = _wide_png_with_marker_width()
+    assert b"\x3c\x25" in wide_png[16:20]
+    uploaded = _upload(client, wide_png, "wide.png")
+    assert uploaded.status_code == 200, uploaded.text
+    assert _public_request(client, "GET", "/system/brand-icon").content == wide_png
+
+
+@pytest.mark.parametrize(
+    ("filename", "data", "content_type"),
+    [
+        (
+            "forged.jpg",
+            b"\xff\xd8\xff\xc0\x00\x08\x08\x00\x01\x00\x01\x01"
+            b"\xff\xda\x00\x02\xff\xd9",
+            "image/jpeg",
+        ),
+        (
+            "forged.webp",
+            b"RIFF"
+            + struct.pack("<I", 22)
+            + b"WEBP"
+            + b"VP8 "
+            + struct.pack("<I", 10)
+            + b"\x00" * 10,
+            "image/webp",
+        ),
+        (
+            "forged.ico",
+            b"\x00\x00\x01\x00\x01\x00"
+            + bytes([1, 1, 0, 0])
+            + struct.pack("<HHII", 1, 32, 40, 22)
+            + struct.pack("<I", 40)
+            + b"\x00" * 36,
+            "image/x-icon",
+        ),
+    ],
+)
+def test_rejects_forged_tiny_raster_headers(
+    client, filename: str, data: bytes, content_type: str
+) -> None:
+    response = _upload(client, data, filename, content_type)
+    assert response.status_code == 400, response.text
+    assert _public_request(client, "GET", "/system/brand-icon").status_code == 404
+
+
+def test_rejects_iccp_markup_only_after_bounded_decompression(client) -> None:
+    body = b"ICC profile\x00\x00" + zlib.compress(b"<script>alert(1)</script>")
+    assert b"<script" not in body
+    response = _upload(client, _png_with_chunk(b"iCCP", body))
+    assert response.status_code == 400, response.text
+    assert _public_request(client, "GET", "/system/brand-icon").status_code == 404
+
+    malformed = b"ICC profile\x00\x00not-a-zlib-stream"
+    response = _upload(client, _png_with_chunk(b"iCCP", malformed))
+    assert response.status_code == 400, response.text
+
+
+def test_accepts_valid_png_with_clean_compressed_iccp_and_text_chunks(client) -> None:
+    clean_iccp = b"ICC profile\x00\x00" + zlib.compress(b"\x00\x01\x02 clean profile")
+    clean_ztxt = _ztxt_body(b"safe comment")
+    clean_itxt = _itxt_body(b"safe translated", compressed=True)
+    data = _png_with_chunk(b"iCCP", clean_iccp)
+    data = data[:-12] + _png_chunk(b"zTXt", clean_ztxt) + data[-12:]
+    data = data[:-12] + _png_chunk(b"iTXt", clean_itxt) + data[-12:]
+    uploaded = _upload(client, data, "clean.png")
+    assert uploaded.status_code == 200, uploaded.text
+    assert _public_request(client, "GET", "/system/brand-icon").content == data
