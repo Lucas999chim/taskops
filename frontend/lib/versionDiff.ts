@@ -27,10 +27,97 @@ const SENSITIVE_KEY =
   /(?:^|[_-])(?:api[_-]?key|apikey|auth|authorization|cookie|credential|credentials|passphrase|passwd|password|private[_-]?key|secret|secrets|token|tokens)(?:$|[_-])/i;
 
 const ENV_FIELD_KEYS = new Set(["env", "environment", "env_vars", "envvars"]);
-// `KEY=value`, `export KEY=value`, `env KEY=value`, commented `# KEY=value`,
-// and header-style `Authorization: Bearer ...` lines all share this shape.
-const ENV_LINE =
-  /^(\s*(?:(?:#+\s*)|(?:(?:export|env)\s+))*)([A-Za-z_][A-Za-z0-9_.-]*)(\s*[:=]\s*)(.*)$/;
+const ENV_PREFIX_KEYWORDS = ["env", "export", "set"] as const;
+
+type EnvLineParts = {
+  prefix: string;
+  name: string;
+  separator: string;
+  value: string;
+};
+
+function isWhitespaceChar(char: string): boolean {
+  return /\s/.test(char);
+}
+
+function isEnvKeyStart(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+}
+
+function isEnvKeyChar(code: number): boolean {
+  return (
+    isEnvKeyStart(code) ||
+    (code >= 48 && code <= 57) ||
+    code === 45 ||
+    code === 46
+  );
+}
+
+function matchEnvPrefixKeyword(line: string, index: number): string | null {
+  for (const keyword of ENV_PREFIX_KEYWORDS) {
+    const next = index + keyword.length;
+    if (next >= line.length) continue;
+    if (line.slice(index, next).toLowerCase() !== keyword) continue;
+    if (!isWhitespaceChar(line[next])) continue;
+    return keyword;
+  }
+  return null;
+}
+
+/**
+ * Parse one env/header line in a single left-to-right pass. Handles
+ * `KEY=value`, `KEY: value`, `export [-n] KEY=value`, `set KEY=value`,
+ * `env KEY=value` (prefix keywords are case-insensitive), commented
+ * `# KEY=value` lines, and header-style `Authorization: Bearer ...` lines.
+ * The scanner keeps linear time on hostile input such as long `#` runs.
+ */
+function parseEnvLine(line: string): EnvLineParts | null {
+  const length = line.length;
+  let index = 0;
+
+  while (index < length && isWhitespaceChar(line[index])) index += 1;
+  let allowExportFlag = false;
+  while (index < length) {
+    if (line[index] === "#") {
+      while (index < length && line[index] === "#") index += 1;
+      while (index < length && isWhitespaceChar(line[index])) index += 1;
+      continue;
+    }
+    if (allowExportFlag && line.startsWith("-n", index)) {
+      const next = index + 2;
+      if (next < length && isWhitespaceChar(line[next])) {
+        index = next;
+        while (index < length && isWhitespaceChar(line[index])) index += 1;
+        allowExportFlag = false;
+        continue;
+      }
+    }
+    const keyword = matchEnvPrefixKeyword(line, index);
+    if (keyword === null) break;
+    index += keyword.length;
+    while (index < length && isWhitespaceChar(line[index])) index += 1;
+    allowExportFlag = keyword === "export";
+  }
+
+  if (index >= length || !isEnvKeyStart(line.charCodeAt(index))) return null;
+  const keyStart = index;
+  index += 1;
+  while (index < length && isEnvKeyChar(line.charCodeAt(index))) index += 1;
+  const name = line.slice(keyStart, index);
+
+  const separatorStart = index;
+  while (index < length && isWhitespaceChar(line[index])) index += 1;
+  if (index >= length || (line[index] !== ":" && line[index] !== "=")) return null;
+  index += 1;
+  while (index < length && isWhitespaceChar(line[index])) index += 1;
+
+  return {
+    prefix: line.slice(0, keyStart),
+    name,
+    separator: line.slice(separatorStart, index),
+    value: line.slice(index),
+  };
+}
 
 const MAX_LCS_CELLS = 4_000_000;
 
@@ -180,10 +267,10 @@ function redactEnvText(text: string): RedactionResult {
   let masked = false;
   const lines = text.split(/(\r\n|\n|\r)/);
   const out = lines.map((line) => {
-    const match = ENV_LINE.exec(line);
-    if (!match) return line;
-    const [, prefix, name, separator, rawValue] = match;
-    if (!isSensitiveKey(name) || rawValue === "") return line;
+    const parts = parseEnvLine(line);
+    if (!parts) return line;
+    const { prefix, name, separator, value } = parts;
+    if (!isSensitiveKey(name) || value === "") return line;
     masked = true;
     return `${prefix}${name}${separator}${REDACTED}`;
   });
