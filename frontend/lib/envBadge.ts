@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 
 import { apiFetch } from "@/lib/api";
+import {
+  BRAND_ICON_CHANGE_EVENT,
+  normalizeBrandIconVersion,
+  type BrandIconChangeDetail,
+} from "@/lib/brandIcon";
 
 export const ENV_BADGE_TONES = ["red", "amber", "blue", "neutral"] as const;
 export type EnvTone = (typeof ENV_BADGE_TONES)[number];
@@ -8,6 +13,7 @@ export type EnvTone = (typeof ENV_BADGE_TONES)[number];
 export type EnvBadgeInfo = {
   environment_label: string;
   environment_tone: EnvTone;
+  brand_icon_version: string | null;
 };
 
 const MAX_ENV_LABEL_LENGTH = 24;
@@ -55,7 +61,11 @@ export function readEnvBadge(body: unknown): EnvBadgeInfo | null {
   }
   const label = cleanEnvLabel(record.environment_label);
   if (!label || !isEnvTone(record.environment_tone)) return null;
-  return { environment_label: label, environment_tone: record.environment_tone };
+  return {
+    environment_label: label,
+    environment_tone: record.environment_tone,
+    brand_icon_version: normalizeBrandIconVersion(record.brand_icon_version),
+  };
 }
 
 export function envTitlePrefix(label: string): string {
@@ -107,8 +117,21 @@ export function useSystemEnv(): EnvBadgeInfo | null {
     } catch {
       // A missing fetch implementation or network failure hides the badge.
     }
+    function onBrandChange(event: Event) {
+      const detail = (event as CustomEvent<BrandIconChangeDetail | undefined>).detail;
+      setEnv((current) =>
+        current
+          ? {
+              ...current,
+              brand_icon_version: normalizeBrandIconVersion(detail?.version),
+            }
+          : current,
+      );
+    }
+    window.addEventListener(BRAND_ICON_CHANGE_EVENT, onBrandChange);
     return () => {
       active = false;
+      window.removeEventListener(BRAND_ICON_CHANGE_EVENT, onBrandChange);
     };
   }, []);
 

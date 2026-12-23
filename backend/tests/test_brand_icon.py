@@ -1,0 +1,316 @@
+"""Admin custom brand icon: validation, public serving, reset, RBAC and audit."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import struct
+import zlib
+from datetime import datetime, timezone
+
+import pytest
+
+from app.database import get_session_factory
+from app.models.system_setting import SystemSetting
+from app.services.brand_icon import (
+    BRAND_ICON_KEY,
+    MAX_BRAND_ICON_BYTES,
+    brand_icon,
+    icon_version,
+    save_brand_icon,
+)
+from tests.rbac_helpers import create_local_user, login
+
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAHUlEQVR4nGNUTX79n4ECwESJ5lEDRg0YNWAwGQAALR4CkptD1kgAAAAASUVORK5CYII="
+)
+WEBP = base64.b64decode(
+    "UklGRh4AAABXRUJQVlA4TBEAAAAvD8ADAAfQsZZ0vf+BiOh/AAA="
+)
+JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDlKKKK/WT48//Z"
+)
+ICO = base64.b64decode(
+    "AAABAAEAEBAAAAAAIABWAAAAFgAAAIlQTkcNChoKAAAADUlIRFIAAAAQAAAAEAgGAAAAH/P/YQAAAB1JREFUeJxjVE1+/Z+BAsBEieZRA0YNGDVgMBkAAC0eApKbQ9ZIAAAAAElFTkSuQmCC"
+)
+
+FORMATS = [
+    ("icon.png", PNG, "image/png"),
+    ("icon.webp", WEBP, "image/webp"),
+    ("icon.jpg", JPEG, "image/jpeg"),
+    ("icon.ico", ICO, "image/vnd.microsoft.icon"),
+]
+
+
+def _upload(client, data: bytes, filename: str = "icon.png", content_type: str = "image/png"):
+    return client.put(
+        "/admin/settings/brand-icon",
+        files={"file": (filename, data, content_type)},
+    )
+
+
+def _public_request(client, method: str, path: str):
+    saved = client.headers.pop("Authorization", None)
+    try:
+        return client.request(method, path)
+    finally:
+        if saved is not None:
+            client.headers["Authorization"] = saved
+
+
+def _png_at_exact_limit(total: int) -> bytes:
+    payload_length = total - len(PNG) - 12
+    chunk_type = b"raND"
+    chunk_body = b"\x00" * payload_length
+    chunk = (
+        struct.pack(">I", payload_length)
+        + chunk_type
+        + chunk_body
+        + struct.pack(">I", zlib.crc32(chunk_type + chunk_body) & 0xFFFFFFFF)
+    )
+    result = PNG[:-12] + chunk + PNG[-12:]
+    assert len(result) == total
+    return result
+
+
+def _audits(client) -> list[dict]:
+    response = client.get("/audits?limit=100")
+    assert response.status_code == 200, response.text
+    return response.json()["items"]
+
+
+@pytest.mark.parametrize(("filename", "data", "declared_type"), FORMATS)
+def test_upload_each_raster_format_serves_public_bytes_and_version(
+    client, filename: str, data: bytes, declared_type: str
+) -> None:
+    uploaded = _upload(client, data, filename, declared_type)
+    assert uploaded.status_code == 200, uploaded.text
+    body = uploaded.json()
+    expected_version = hashlib.sha256(data).hexdigest()[:12]
+    assert body == {
+        "has_custom_icon": True,
+        "version": expected_version,
+        "content_type": declared_type if not filename.endswith(".ico") else "image/x-icon",
+        "updated_at": body["updated_at"],
+    }
+    assert datetime.fromisoformat(body["updated_at"]).utcoffset() == timezone.utc.utcoffset(
+        None
+    )
+    assert body["updated_at"].endswith("+00:00")
+
+    env = _public_request(client, "GET", "/system/env")
+    assert env.status_code == 200, env.text
+    assert env.json()["brand_icon_version"] == expected_version
+
+    served = _public_request(client, "GET", f"/system/brand-icon?v={expected_version}")
+    assert served.status_code == 200, served.text
+    assert served.content == data
+    assert served.headers["content-type"].startswith(body["content_type"])
+    assert served.headers["x-content-type-options"] == "nosniff"
+    assert served.headers["cache-control"] == "public, max-age=300"
+
+    head = _public_request(client, "HEAD", f"/system/brand-icon?v={expected_version}")
+    assert head.status_code == 200, head.text
+    assert head.content == b""
+    assert head.headers["content-type"].startswith(body["content_type"])
+    assert head.headers["x-content-type-options"] == "nosniff"
+    assert head.headers["cache-control"] == "public, max-age=300"
+
+
+def test_upload_persists_only_safe_metadata_and_audits_without_base64(client) -> None:
+    uploaded = _upload(client, PNG)
+    assert uploaded.status_code == 200, uploaded.text
+    version = uploaded.json()["version"]
+
+    with get_session_factory()() as session:
+        row = session.get(SystemSetting, BRAND_ICON_KEY)
+        assert row is not None and isinstance(row.value, dict)
+        assert set(row.value) == {
+            "content_type",
+            "data_base64",
+            "version",
+            "updated_at",
+        }
+        assert row.value["version"] == version
+        assert base64.b64decode(row.value["data_base64"]) == PNG
+        assert brand_icon(session) is not None
+
+    entry = next(row for row in _audits(client) if row["action"] == "brand_icon_updated")
+    assert entry["resource_type"] == "system_setting"
+    assert entry["resource_id"] == BRAND_ICON_KEY
+    assert entry["detail"] == {
+        "content_type": "image/png",
+        "size_bytes": len(PNG),
+        "version": version,
+    }
+    serialized = json.dumps(entry)
+    assert "data_base64" not in serialized
+    assert base64.b64encode(PNG).decode("ascii")[:24] not in serialized
+
+
+def test_reset_restores_default_removes_row_and_audits(client) -> None:
+    first = _upload(client, PNG)
+    assert first.status_code == 200, first.text
+    first_version = first.json()["version"]
+
+    replacement = _upload(client, JPEG, "icon.jpeg", "image/jpeg")
+    assert replacement.status_code == 200, replacement.text
+    assert replacement.json()["version"] != first_version
+
+    reset = client.delete("/admin/settings/brand-icon")
+    assert reset.status_code == 200, reset.text
+    assert reset.json() == {"has_custom_icon": False, "version": None}
+
+    env = _public_request(client, "GET", "/system/env")
+    assert env.status_code == 200, env.text
+    assert env.json()["brand_icon_version"] is None
+    assert _public_request(client, "GET", "/system/brand-icon").status_code == 404
+    assert _public_request(client, "HEAD", "/system/brand-icon").status_code == 404
+
+    with get_session_factory()() as session:
+        assert session.get(SystemSetting, BRAND_ICON_KEY) is None
+
+    entry = next(row for row in _audits(client) if row["action"] == "brand_icon_reset")
+    assert entry["resource_id"] == BRAND_ICON_KEY
+    assert entry["detail"] == {
+        "previous_version": replacement.json()["version"],
+    }
+
+    # Resetting when already default stays idempotent and still removes cleanly.
+    again = client.delete("/admin/settings/brand-icon")
+    assert again.status_code == 200, again.text
+    assert again.json() == {"has_custom_icon": False, "version": None}
+    assert sum(row["action"] == "brand_icon_reset" for row in _audits(client)) == 2
+
+
+@pytest.mark.parametrize(
+    ("filename", "data", "declared_type"),
+    [
+        ("empty.png", b"", "image/png"),
+        (
+            "icon.svg",
+            b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+            "image/svg+xml",
+        ),
+        ("icon.svg.png", b"<svg><circle /></svg>", "image/png"),
+        (
+            "icon.png",
+            b"<!doctype html><html><script>alert(1)</script></html>",
+            "image/png",
+        ),
+        ("icon.jpg", b"<html><body>not an image</body></html>", "image/jpeg"),
+        ("icon.png", PNG[:8] + b"<svg onload=alert(1)>", "image/png"),
+        ("icon.png", PNG[:8] + b"plain text payload", "image/png"),
+        ("icon.jpg", JPEG[:3] + b"<html><script>alert(1)</script></html>", "image/jpeg"),
+        ("icon.webp", b"RIFF\x10\x00\x00\x00WEBP<svg onload=alert(1)>", "image/webp"),
+        ("icon.ico", b"\x00\x00\x01\x00<script>alert(1)</script>", "image/x-icon"),
+        ("icon.gif", b"GIF89a" + b"\x00" * 32, "image/gif"),
+        ("icon.bmp", b"BM" + b"\x00" * 32, "image/bmp"),
+        ("icon.zip", b"PK\x03\x04" + b"\x00" * 32, "application/zip"),
+    ],
+)
+def test_rejects_non_raster_and_markup_polyglots(
+    client, filename: str, data: bytes, declared_type: str
+) -> None:
+    response = _upload(client, data, filename, declared_type)
+    assert response.status_code in {400, 413, 422}, response.text
+    assert response.status_code == 400, response.text
+    assert _public_request(client, "GET", "/system/brand-icon").status_code == 404
+    assert _public_request(client, "GET", "/system/env").json()["brand_icon_version"] is None
+
+
+def test_rejects_oversized_upload_and_accepts_exact_limit(client) -> None:
+    oversized = PNG[:8] + b"\x00" * (MAX_BRAND_ICON_BYTES + 1 - 8)
+    rejected = _upload(client, oversized)
+    assert rejected.status_code == 413, rejected.text
+    assert "512 KB" in rejected.json()["detail"]
+    assert _public_request(client, "GET", "/system/brand-icon").status_code == 404
+
+    at_limit = _png_at_exact_limit(MAX_BRAND_ICON_BYTES)
+    accepted = _upload(client, at_limit)
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["version"] == icon_version(at_limit)
+    served = _public_request(client, "GET", "/system/brand-icon")
+    assert served.status_code == 200
+    assert len(served.content) == MAX_BRAND_ICON_BYTES
+
+
+def test_magic_bytes_win_over_generic_content_type_and_extension(client) -> None:
+    uploaded = _upload(client, PNG, "upload.bin", "application/octet-stream")
+    assert uploaded.status_code == 200, uploaded.text
+    assert uploaded.json()["content_type"] == "image/png"
+    served = _public_request(client, "GET", "/system/brand-icon")
+    assert served.status_code == 200
+    assert served.headers["content-type"].startswith("image/png")
+
+
+def test_non_admin_is_forbidden_and_anonymous_is_unauthenticated(client) -> None:
+    assert _upload(client, PNG).status_code == 200
+    baseline = _public_request(client, "GET", "/system/brand-icon").content
+    assert baseline == PNG
+
+    create_local_user(client, "brand-viewer", "secret")
+    viewer_headers = login(client, "brand-viewer", "secret")
+    denied_upload = client.put(
+        "/admin/settings/brand-icon",
+        headers=viewer_headers,
+        files={"file": ("icon.png", WEBP, "image/png")},
+    )
+    assert denied_upload.status_code == 403, denied_upload.text
+    denied_reset = client.delete(
+        "/admin/settings/brand-icon", headers=viewer_headers
+    )
+    assert denied_reset.status_code == 403, denied_reset.text
+    assert _public_request(client, "GET", "/system/brand-icon").content == PNG
+
+    saved = client.headers.pop("Authorization", None)
+    try:
+        anonymous_upload = client.put(
+            "/admin/settings/brand-icon",
+            files={"file": ("icon.png", WEBP, "image/png")},
+        )
+        anonymous_reset = client.delete("/admin/settings/brand-icon")
+    finally:
+        if saved is not None:
+            client.headers["Authorization"] = saved
+    assert anonymous_upload.status_code == 401, anonymous_upload.text
+    assert anonymous_reset.status_code == 401, anonymous_reset.text
+
+
+def test_missing_file_and_corrupt_stored_value_fail_safely(client) -> None:
+    missing = client.put("/admin/settings/brand-icon")
+    assert missing.status_code == 422, missing.text
+
+    with get_session_factory()() as session:
+        session.add(
+            SystemSetting(
+                key=BRAND_ICON_KEY,
+                value={
+                    "content_type": "image/png",
+                    "data_base64": base64.b64encode(b"<svg/>").decode("ascii"),
+                    "version": "000000000000",
+                    "updated_at": "2026-01-01T00:00:00+00:00",
+                },
+            )
+        )
+        session.commit()
+    env = _public_request(client, "GET", "/system/env")
+    assert env.status_code == 200, env.text
+    assert env.json()["brand_icon_version"] is None
+    assert _public_request(client, "GET", "/system/brand-icon").status_code == 404
+    assert _public_request(client, "HEAD", "/system/brand-icon").status_code == 404
+
+
+def test_service_save_is_deterministic_and_hash_versioned(client) -> None:
+    with get_session_factory()() as session:
+        icon = save_brand_icon(
+            session,
+            PNG,
+            now=datetime(2026, 12, 23, 8, 0, tzinfo=timezone.utc),
+        )
+        session.commit()
+        assert icon.version == icon_version(PNG)
+        assert icon.updated_at == "2026-12-23T08:00:00+00:00"
+        assert icon.content_type == "image/png"
+        assert brand_icon(session) == icon

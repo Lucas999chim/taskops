@@ -53,6 +53,8 @@ const BACKEND_ACTIONS = [
   "sla_alert_failed",
   "scheduler_paused",
   "scheduler_resumed",
+  "brand_icon_updated",
+  "brand_icon_reset",
   "task_disabled",
   "task_enabled",
 ];
@@ -100,6 +102,13 @@ describe("audit action labels", () => {
     expect(ACTION_LABEL.scheduler_resumed).toBe("Scheduler resumed");
     expect(actionLabel("scheduler_paused")).toBe("Scheduler paused");
     expect(actionLabel("scheduler_resumed")).toBe("Scheduler resumed");
+  });
+
+  it("labels brand icon audit actions", () => {
+    expect(ACTION_LABEL.brand_icon_updated).toBe("Brand icon updated");
+    expect(ACTION_LABEL.brand_icon_reset).toBe("Brand icon reset");
+    expect(actionLabel("brand_icon_updated")).toBe("Brand icon updated");
+    expect(actionLabel("brand_icon_reset")).toBe("Brand icon reset");
   });
 
   it("has a readable label for every backend audit action", () => {

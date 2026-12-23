@@ -24,14 +24,17 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
+import { BrandMark } from "@/components/BrandMark";
 import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
-import { EnvBadge } from "@/components/EnvBadge";
+import { EnvBadgeView } from "@/components/EnvBadge";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useTheme } from "@/components/theme-provider";
 import { LeaveGuard, useLeaveGuard } from "@/components/LeaveGuard";
 import { useSession } from "@/components/SessionGate";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { apiFetch } from "@/lib/api";
+import { useBrandIconVersion } from "@/lib/brandIcon";
+import { useSystemEnv } from "@/lib/envBadge";
 import {
   beginSessionEnd,
   canChangePassword,
@@ -92,16 +95,14 @@ function visible(
   return true;
 }
 
-function Brand() {
+function Brand({ iconVersion }: { iconVersion: string | null }) {
   return (
     <Link
       href="/"
       aria-label="TaskOps home"
       className="flex min-w-0 shrink-0 items-center gap-2 rounded-md p-1 text-left outline-none transition-colors duration-150 ease-[var(--ease-precision)] hover:bg-surface-2/70 focus-visible:ring-2 focus-visible:ring-ring/60"
     >
-      <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary text-[10px] font-bold tracking-tight text-primary-foreground shadow-sm">
-        TO
-      </span>
+      <BrandMark version={iconVersion} />
       <span className="hidden min-w-0 sm:block">
         <span className="block truncate text-sm font-semibold leading-5 text-foreground">
           TaskOps
@@ -298,6 +299,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 function AppShellFrame({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { me } = useSession();
+  const env = useSystemEnv();
+  const brandIconVersion = useBrandIconVersion(env?.brand_icon_version ?? null);
   const { requestNavigate } = useLeaveGuard();
   const { resolvedTheme, setTheme } = useTheme();
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -358,8 +361,8 @@ function AppShellFrame({ children }: { children: ReactNode }) {
         className="sticky top-0 z-40 flex shrink-0 items-center gap-2 border-b border-border bg-background/85 px-3 backdrop-blur md:px-5"
         style={{ height: TOP_BAR_HEIGHT }}
       >
-        <Brand />
-        <EnvBadge />
+        <Brand iconVersion={brandIconVersion} />
+        <EnvBadgeView env={env} />
 
         <nav aria-label="Primary" className="hidden min-w-0 items-center gap-0.5 lg:flex">
           {topItems.map((item) => {

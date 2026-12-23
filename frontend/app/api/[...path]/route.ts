@@ -14,6 +14,7 @@ import {
 } from "@/lib/bff";
 
 const FORWARDED_RESPONSE_HEADERS = [
+  "cache-control",
   "content-disposition",
   "content-length",
   "content-type",
@@ -63,8 +64,16 @@ async function proxy(request: Request): Promise<NextResponse> {
     if (value) responseHeaders.set(name, value);
   }
   // Authenticated payloads must not land in a shared or browser cache, even
-  // when the backend sets a cacheable header on the upstream response.
-  applyPrivateNoStore(responseHeaders);
+  // when the backend sets a cacheable header on the upstream response. The
+  // public versioned brand icon keeps its explicit browser cache policy;
+  // every other BFF response stays private and no-store.
+  const preservesPublicIconCache =
+    publicRequest &&
+    url.pathname === "/api/system/brand-icon" &&
+    responseHeaders.has("cache-control");
+  if (!preservesPublicIconCache) {
+    applyPrivateNoStore(responseHeaders);
+  }
   const response = new NextResponse(upstream.body, {
     status: upstream.status,
     headers: responseHeaders,

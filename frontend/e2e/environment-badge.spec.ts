@@ -23,10 +23,18 @@ test("environment badge and title prefix appear on login and in the header witho
   const env = (await envResponse.json()) as {
     environment_label: string;
     environment_tone: string;
+    brand_icon_version: string | null;
   };
-  expect(Object.keys(env).sort()).toEqual(["environment_label", "environment_tone"]);
+  expect(Object.keys(env).sort()).toEqual([
+    "brand_icon_version",
+    "environment_label",
+    "environment_tone",
+  ]);
   expect(env.environment_label.length).toBeGreaterThan(0);
   expect(TONES).toContain(env.environment_tone);
+  expect(
+    env.brand_icon_version === null || typeof env.brand_icon_version === "string",
+  ).toBe(true);
   const prefix = `[${env.environment_label}] `;
   const badge = page.getByTestId("environment-badge");
 

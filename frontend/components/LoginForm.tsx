@@ -4,11 +4,15 @@ import { Loader2, LockKeyhole, ShieldCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
 
+import { BrandMark } from "@/components/BrandMark";
+import { EnvBadgeView } from "@/components/EnvBadge";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiFetch } from "@/lib/api";
+import { useBrandIconVersion } from "@/lib/brandIcon";
+import { useSystemEnv } from "@/lib/envBadge";
 import { endSessionEnd } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
@@ -23,6 +27,8 @@ const EMPTY_CREDENTIALS = "Enter a username and password";
 
 export function LoginForm({ badge }: { badge?: ReactNode } = {}) {
   const router = useRouter();
+  const env = useSystemEnv();
+  const brandIconVersion = useBrandIconVersion(env?.brand_icon_version ?? null);
   const usernameRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const [username, setUsername] = useState("");
@@ -86,14 +92,18 @@ export function LoginForm({ badge }: { badge?: ReactNode } = {}) {
       <main className="relative flex flex-1 items-center justify-center px-4 py-12">
         <div className="w-full max-w-[404px]">
           <div className="mb-7 flex items-center gap-3">
-            <span className="grid size-10 place-items-center rounded-xl bg-primary text-xs font-bold tracking-tight text-primary-foreground shadow-sm">
-              TO
-            </span>
+            <BrandMark
+              version={brandIconVersion}
+              className="size-10 rounded-xl"
+              textClassName="text-xs"
+            />
             <div>
               <div className="text-sm font-semibold leading-5 text-foreground">TaskOps</div>
               <div className="text-xs leading-4 text-fg-muted">Task control plane</div>
             </div>
-            {badge ? <span className="ml-auto shrink-0">{badge}</span> : null}
+            <span className="ml-auto shrink-0">
+              {badge ?? <EnvBadgeView env={env} />}
+            </span>
           </div>
 
           <div className="rounded-xl border border-border bg-card p-6 shadow-[0_1px_2px_rgba(9,9,11,0.04),0_12px_32px_-16px_rgba(9,9,11,0.18)] sm:p-7">

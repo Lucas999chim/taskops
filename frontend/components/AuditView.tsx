@@ -559,6 +559,8 @@ export const ACTION_LABEL: Record<string, string> = {
   sla_alert_failed: "SLA alert failed",
   scheduler_paused: "Scheduler paused",
   scheduler_resumed: "Scheduler resumed",
+  brand_icon_updated: "Brand icon updated",
+  brand_icon_reset: "Brand icon reset",
   task_disabled: "Task disabled",
   task_enabled: "Task enabled",
 };

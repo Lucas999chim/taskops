@@ -131,7 +131,7 @@ def test_endpoint_returns_inferred_badge_without_authentication(
     response = client.get("/system/env")
     assert response.status_code == 200, response.text
     assert response.headers["cache-control"] == "no-store"
-    assert response.json() == expected
+    assert response.json() == {**expected, "brand_icon_version": None}
 
 
 def test_endpoint_honours_custom_badge_and_exposes_only_safe_metadata(
@@ -152,8 +152,16 @@ def test_endpoint_honours_custom_badge_and_exposes_only_safe_metadata(
     response = client.get("/system/env")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body == {"environment_label": "PROD EU", "environment_tone": "blue"}
-    assert set(body) == {"environment_label", "environment_tone"}
+    assert body == {
+        "environment_label": "PROD EU",
+        "environment_tone": "blue",
+        "brand_icon_version": None,
+    }
+    assert set(body) == {
+        "environment_label",
+        "environment_tone",
+        "brand_icon_version",
+    }
     assert body["environment_tone"] in ENV_BANNER_TONES
     serialized = response.text
     for sensitive in (
@@ -180,7 +188,11 @@ def test_endpoint_falls_back_to_inferred_tone_for_unknown_override(
     client.headers.pop("Authorization", None)
     response = client.get("/system/env")
     assert response.status_code == 200, response.text
-    assert response.json() == {"environment_label": "UAT", "environment_tone": "amber"}
+    assert response.json() == {
+        "environment_label": "UAT",
+        "environment_tone": "amber",
+        "brand_icon_version": None,
+    }
 
 
 def test_endpoint_supports_public_head_probe(client) -> None:

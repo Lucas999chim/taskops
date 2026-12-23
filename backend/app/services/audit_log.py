@@ -32,6 +32,8 @@ SLA_ALERT_SENT = "sla_alert_sent"
 SLA_ALERT_FAILED = "sla_alert_failed"
 SCHEDULER_PAUSED = "scheduler_paused"
 SCHEDULER_RESUMED = "scheduler_resumed"
+BRAND_ICON_UPDATED = "brand_icon_updated"
+BRAND_ICON_RESET = "brand_icon_reset"
 
 
 def append_audit(

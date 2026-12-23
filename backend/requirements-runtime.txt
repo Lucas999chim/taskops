@@ -15,6 +15,8 @@ tzdata>=2026.6
 nh3==0.3.8
 # Linear-time regex engine for http_sensor (no backtracking / ReDoS).
 google-re2==1.1.20261208
+# Multipart parsing for admin brand icon uploads.
+python-multipart>=0.0.20
 
 # FastAPI 0.165's telemetry adapter calls the logging provider with
 # positional arguments. opentelemetry-api 1.46 removed that signature, so

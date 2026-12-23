@@ -3,7 +3,7 @@ export const SESSION_COOKIE = "session";
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 // Read-only BFF routes that must work before a session exists (the login
 // screen renders the public environment badge before signing in).
-const PUBLIC_BFF_PATHS = new Set(["/api/system/env"]);
+const PUBLIC_BFF_PATHS = new Set(["/api/system/env", "/api/system/brand-icon"]);
 const DEFAULT_SESSION_TTL_HOURS = 12;
 
 export function backendBase(): string {
