@@ -77,6 +77,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { apiFetch } from "@/lib/api";
 import { canDropOnExplorerGroup } from "@/lib/editorAccess";
 import { clampPage, pageSlice } from "@/lib/pagination";
+import {
+  getQueryCache,
+  getQueryCacheEpoch,
+  invalidateQueryCache,
+  invalidateQueryCacheForStatus,
+  setQueryCache,
+} from "@/lib/queryCache";
 import { formatInZone } from "@/lib/runDisplay";
 import {
   hasTaskPermission,
@@ -236,9 +243,15 @@ export function TaskWorkspace() {
       : Number(rawFolderId);
   const requestedTab = parseTab(rawTab);
 
-  const [tasks, setTasks] = useState<TaskRow[]>([]);
-  const [folders, setFolders] = useState<FolderRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [tasks, setTasks] = useState<TaskRow[]>(
+    () => getQueryCache<TaskRow[]>("dags:list") ?? [],
+  );
+  const [folders, setFolders] = useState<FolderRow[]>(
+    () => getQueryCache<FolderRow[]>("folders:list") ?? [],
+  );
+  const [loading, setLoading] = useState(
+    () => getQueryCache<TaskRow[]>("dags:list") === undefined,
+  );
   const [error, setError] = useState<string | null>(null);
   const [keyword, setKeyword] = useState("");
   // The explorer state belongs to the reader: only the collapse/expand buttons
@@ -263,10 +276,23 @@ export function TaskWorkspace() {
   const explorerDrag = useRef<{ startX: number; startWidth: number } | null>(null);
   const explorerWidthRef = useRef(EXPLORER_DEFAULT_WIDTH);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-  const [detail, setDetail] = useState<TaskDetail | null>(null);
-  const [schedule, setSchedule] = useState<TaskSchedule | null>(null);
+  const validTaskId =
+    numericTaskId !== null && !Number.isNaN(numericTaskId) ? numericTaskId : null;
+  const [detail, setDetail] = useState<TaskDetail | null>(() =>
+    validTaskId !== null
+      ? (getQueryCache<TaskDetail>(`task-detail:${validTaskId}`) ?? null)
+      : null,
+  );
+  const [schedule, setSchedule] = useState<TaskSchedule | null>(() =>
+    validTaskId !== null
+      ? (getQueryCache<TaskSchedule>(`task-schedule:${validTaskId}`) ?? null)
+      : null,
+  );
   const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailErrorState, setDetailErrorState] = useState<{
+    taskId: number;
+    message: string;
+  } | null>(null);
   const [folderDialog, setFolderDialog] = useState<
     { mode: "create" } | { mode: "rename"; folder: { id: number; name: string } } | null
   >(null);
@@ -285,9 +311,33 @@ export function TaskWorkspace() {
   const [togglingEnabled, setTogglingEnabled] = useState(false);
   const [disableConfirmOpen, setDisableConfirmOpen] = useState(false);
   const [detailToken, setDetailToken] = useState(0);
-  const loadedTaskId = useRef<number | null>(null);
+  const loadedTaskId = useRef<number | null>(detail?.id ?? null);
   const detailSeq = useRef(0);
-  const showDetailProgress = useDelayedFlag(detailLoading && detail !== null, 180);
+  const listSeq = useRef(0);
+  const listAbortRef = useRef<AbortController | null>(null);
+  const detailError =
+    validTaskId !== null && detailErrorState?.taskId === validTaskId
+      ? detailErrorState.message
+      : null;
+  const cachedDetailForRoute =
+    validTaskId !== null ? getQueryCache<TaskDetail>(`task-detail:${validTaskId}`) : undefined;
+  const cachedScheduleForRoute =
+    validTaskId !== null ? getQueryCache<TaskSchedule>(`task-schedule:${validTaskId}`) : undefined;
+  const displayedDetail =
+    validTaskId === null
+      ? null
+      : detailError !== null
+        ? null
+        : cachedDetailForRoute ?? detail;
+  const displayedSchedule =
+    displayedDetail === null
+      ? null
+      : cachedDetailForRoute && displayedDetail.id === cachedDetailForRoute.id
+        ? (cachedScheduleForRoute ?? (detail?.id === cachedDetailForRoute.id ? schedule : null))
+        : schedule;
+  const showExplorerSkeleton = useDelayedFlag(loading && tasks.length === 0, 180);
+  const showDetailSkeleton = useDelayedFlag(detailLoading && displayedDetail === null, 180);
+  const showDetailProgress = useDelayedFlag(detailLoading && displayedDetail !== null, 180);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState("");
@@ -306,16 +356,25 @@ export function TaskWorkspace() {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    listAbortRef.current?.abort();
+    const controller = new AbortController();
+    listAbortRef.current = controller;
+    const seq = listSeq.current + 1;
+    listSeq.current = seq;
+    const epoch = getQueryCacheEpoch();
+    const hasCached = getQueryCache<TaskRow[]>("dags:list") !== undefined;
+    if (!hasCached) setLoading(true);
     setError(null);
     try {
       const [taskResponse, folderResponse] = await Promise.all([
-        apiFetch("/dags"),
-        apiFetch("/folders"),
+        apiFetch("/dags", { signal: controller.signal }),
+        apiFetch("/folders", { signal: controller.signal }),
       ]);
       const taskBody: unknown = await taskResponse.json().catch(() => null);
       const folderBody: unknown = await folderResponse.json().catch(() => null);
+      if (seq !== listSeq.current) return;
       if (!taskResponse.ok) {
+        invalidateQueryCacheForStatus("dags:list", taskResponse.status);
         setTasks([]);
         setError(explain(taskBody, taskResponse.status));
         return;
@@ -325,21 +384,34 @@ export function TaskWorkspace() {
         setError("Task list has an unexpected format");
         return;
       }
-      setTasks(taskBody as TaskRow[]);
-      setFolders(Array.isArray(folderBody) ? (folderBody as FolderRow[]) : []);
+      const nextTasks = taskBody as TaskRow[];
+      const nextFolders = folderResponse.ok && Array.isArray(folderBody) ? (folderBody as FolderRow[]) : null;
+      setQueryCache("dags:list", nextTasks, { epoch });
+      setTasks(nextTasks);
+      if (nextFolders !== null) {
+        setQueryCache("folders:list", nextFolders, { epoch });
+        setFolders(nextFolders);
+      } else if (!folderResponse.ok) {
+        invalidateQueryCacheForStatus("folders:list", folderResponse.status);
+      }
     } catch (cause: unknown) {
+      if (seq !== listSeq.current) return;
+      if (cause instanceof DOMException && cause.name === "AbortError") return;
       setTasks([]);
       setError(cause instanceof Error ? cause.message : "Request failed");
     } finally {
-      setLoading(false);
+      if (seq === listSeq.current) setLoading(false);
     }
-  }, []);
+  }, [setTasks, setFolders, setLoading, setError]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void load();
     }, 0);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      listAbortRef.current?.abort();
+    };
   }, [load]);
 
   useEffect(() => {
@@ -362,21 +434,43 @@ export function TaskWorkspace() {
     const controller = new AbortController();
     const seq = detailSeq.current + 1;
     detailSeq.current = seq;
+    const epoch = getQueryCacheEpoch();
     const timer = window.setTimeout(() => {
       void loadDetail();
     }, 0);
+
+    function applyTaskSwitch(next: TaskDetail) {
+      if (loadedTaskId.current !== next.id) {
+        loadedTaskId.current = next.id;
+        // A task switch starts with an empty console and fresh tab mounts.
+        // The reader either runs the task or opens a run from History.
+        setViewRunId(null);
+        setDesignDirty(false);
+        setTaskSettingsOpen(false);
+        setDisableConfirmOpen(false);
+        const nextTab = requestedTab;
+        const nextCanDesign =
+          admin || hasTaskPermission(next.permissions, "task.edit");
+        const nextEffectiveTab: WorkspaceTab =
+          nextTab === "design" && !nextCanDesign ? "run" : nextTab;
+        setTab(nextTab);
+        setRunMounted(nextEffectiveTab === "run");
+        setHistoryMounted(nextEffectiveTab === "history");
+        setDesignMounted(nextEffectiveTab === "design");
+      }
+    }
 
     async function loadDetail() {
       if (isSessionEnding()) {
         if (seq === detailSeq.current) setDetailLoading(false);
         return;
       }
-      if (numericTaskId === null || Number.isNaN(numericTaskId)) {
+      if (validTaskId === null) {
         loadedTaskId.current = null;
         setDetail(null);
         setViewRunId(null);
         setSchedule(null);
-        setDetailError(null);
+        setDetailErrorState(null);
         setDetailLoading(false);
         setDesignDirty(false);
         setDesignMounted(false);
@@ -384,58 +478,74 @@ export function TaskWorkspace() {
         setHistoryMounted(false);
         return;
       }
-      // Keep the previous task visible while the new one loads
+      const targetId = validTaskId;
+      const detailCacheKey = `task-detail:${targetId}`;
+      const scheduleCacheKey = `task-schedule:${targetId}`;
+      const cachedNext = getQueryCache<TaskDetail>(detailCacheKey);
+      const cachedNextSchedule = getQueryCache<TaskSchedule>(scheduleCacheKey);
+      if (cachedNext) {
+        setDetail(cachedNext);
+        setSchedule(cachedNextSchedule ?? null);
+        setDetailErrorState(null);
+        applyTaskSwitch(cachedNext);
+      } else {
+        setDetailErrorState((current) =>
+          current && current.taskId === targetId ? null : current,
+        );
+      }
+      // Keep the previous task visible while an uncached task loads
       // (stale-while-revalidate). The route mismatch already releases its
       // Design lease and the thin progress bar appears only when slow.
       setDetailLoading(true);
-      setDetailError(null);
       try {
         const [response, scheduleResponse] = await Promise.all([
-          apiFetch(`/dags/${numericTaskId}`, { signal: controller.signal }),
-          apiFetch(`/dags/${numericTaskId}/schedule`, { signal: controller.signal }),
+          apiFetch(`/dags/${targetId}`, { signal: controller.signal }),
+          apiFetch(`/dags/${targetId}/schedule`, { signal: controller.signal }),
         ]);
         const body: unknown = await response.json().catch(() => null);
         const scheduleBody: unknown = await scheduleResponse.json().catch(() => null);
-        if (cancelled || seq !== detailSeq.current) return;
+        if (cancelled) return;
         if (!response.ok) {
+          invalidateQueryCacheForStatus(detailCacheKey, response.status);
+          invalidateQueryCacheForStatus(scheduleCacheKey, response.status);
+          if (seq !== detailSeq.current) return;
           loadedTaskId.current = null;
           setDetail(null);
-          setDetailError(explain(body, response.status));
+          setSchedule(null);
+          setDetailErrorState({ taskId: targetId, message: explain(body, response.status) });
           return;
         }
         const next = readDetail(body);
         if (!next) {
+          if (seq !== detailSeq.current) return;
           loadedTaskId.current = null;
           setDetail(null);
-          setDetailError("Task response has an unexpected format");
+          setDetailErrorState({ taskId: targetId, message: "Task response has an unexpected format" });
           return;
         }
-        setDetail(next);
-        setSchedule(scheduleResponse.ok ? readTaskSchedule(scheduleBody) : null);
-        if (loadedTaskId.current !== next.id) {
-          loadedTaskId.current = next.id;
-          // A task switch starts with an empty console and fresh tab mounts.
-          // The reader either runs the task or opens a run from History.
-          setViewRunId(null);
-          setDesignDirty(false);
-          setTaskSettingsOpen(false);
-          setDisableConfirmOpen(false);
-          const nextTab = requestedTab;
-          const nextCanDesign =
-            admin || hasTaskPermission(next.permissions, "task.edit");
-          const nextEffectiveTab: WorkspaceTab =
-            nextTab === "design" && !nextCanDesign ? "run" : nextTab;
-          setTab(nextTab);
-          setRunMounted(nextEffectiveTab === "run");
-          setHistoryMounted(nextEffectiveTab === "history");
-          setDesignMounted(nextEffectiveTab === "design");
+        const nextSchedule = scheduleResponse.ok ? readTaskSchedule(scheduleBody) : null;
+        // Write to the actual resource key even if the user switched again,
+        // guarded by session epoch so cross-user writes can never happen.
+        setQueryCache(detailCacheKey, next, { epoch });
+        if (scheduleResponse.ok) {
+          setQueryCache(scheduleCacheKey, nextSchedule, { epoch });
+        } else {
+          invalidateQueryCacheForStatus(scheduleCacheKey, scheduleResponse.status);
         }
+        if (seq !== detailSeq.current) return;
+        setDetailErrorState(null);
+        setDetail(next);
+        setSchedule(nextSchedule);
+        applyTaskSwitch(next);
       } catch (cause: unknown) {
         if (cancelled || seq !== detailSeq.current) return;
         if (cause instanceof DOMException && cause.name === "AbortError") return;
         loadedTaskId.current = null;
         setDetail(null);
-        setDetailError(cause instanceof Error ? cause.message : "Request failed");
+        setDetailErrorState({
+          taskId: targetId,
+          message: cause instanceof Error ? cause.message : "Request failed",
+        });
       } finally {
         if (!cancelled && seq === detailSeq.current) setDetailLoading(false);
       }
@@ -446,7 +556,7 @@ export function TaskWorkspace() {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [admin, numericTaskId, requestedTab, detailToken]);
+  }, [admin, validTaskId, requestedTab, detailToken]);
 
   useEffect(() => {
     explorerWidthRef.current = explorerWidth;
@@ -540,16 +650,15 @@ export function TaskWorkspace() {
     .filter((folder) => folder.can_create_task === true)
     .map((folder) => folder.id);
   const canCreateTask = admin || canCreateFolderIds.length > 0;
-  const canDesign = admin || hasTaskPermission(detail?.permissions, "task.edit");
-  const canTrigger = admin || hasTaskPermission(detail?.permissions, "task.trigger");
-  const canCancel = admin || hasTaskPermission(detail?.permissions, "task.cancel");
-  const canAccess = admin || hasTaskPermission(detail?.permissions, "task.manage_access");
+  const canDesign = admin || hasTaskPermission(displayedDetail?.permissions, "task.edit");
+  const canTrigger = admin || hasTaskPermission(displayedDetail?.permissions, "task.trigger");
+  const canCancel = admin || hasTaskPermission(displayedDetail?.permissions, "task.cancel");
+  const canAccess = admin || hasTaskPermission(displayedDetail?.permissions, "task.manage_access");
 
   const detailIsCurrent =
-    detail !== null &&
-    numericTaskId !== null &&
-    !Number.isNaN(numericTaskId) &&
-    detail.id === numericTaskId;
+    displayedDetail !== null &&
+    validTaskId !== null &&
+    displayedDetail.id === validTaskId;
   const effectiveTab: WorkspaceTab = tab === "design" && !canDesign ? "run" : tab;
   const visibleRun = runMounted || effectiveTab === "run";
   const visibleHistory = historyMounted || effectiveTab === "history";
@@ -660,6 +769,7 @@ export function TaskWorkspace() {
           ? "Unassigned"
           : folders.find((folder) => folder.id === folderId)?.name ?? "folder";
       message.success(`"${task.name}" moved to ${folderName}`);
+      invalidateQueryCache([`task-detail:${taskId}`, "dags:list", "folders:list", "dashboard:"]);
       void load();
     } catch (cause: unknown) {
       rollback();
@@ -668,10 +778,12 @@ export function TaskWorkspace() {
   }
 
   async function setTaskEnabled(next: boolean) {
-    if (!detail || togglingEnabled) return;
+    const target = displayedDetail;
+    if (!target || togglingEnabled) return;
+    const epoch = getQueryCacheEpoch();
     setTogglingEnabled(true);
     try {
-      const response = await apiFetch(`/dags/${detail.id}`, {
+      const response = await apiFetch(`/dags/${target.id}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(taskEnabledPatch(next)),
@@ -683,15 +795,18 @@ export function TaskWorkspace() {
       }
       const saved = readDetail(body);
       if (saved) {
+        setQueryCache(`task-detail:${target.id}`, saved, { epoch });
         setDetail(saved);
       } else {
+        invalidateQueryCache(`task-detail:${target.id}`);
         setDetail((current) =>
-          current && current.id === detail.id ? { ...current, is_enabled: next } : current,
+          current && current.id === target.id ? { ...current, is_enabled: next } : current,
         );
       }
+      invalidateQueryCache(["dags:list", "dashboard:", `task-schedule:${target.id}`]);
       setTasks((rows) =>
         rows.map((row) =>
-          row.id === detail.id
+          row.id === target.id
             ? {
                 ...row,
                 is_enabled: next,
@@ -820,9 +935,9 @@ export function TaskWorkspace() {
   }
 
   async function exportCurrentTask() {
-    if (!detail) return;
+    if (!displayedDetail) return;
     try {
-      await downloadTaskExport(detail.id, detail.name);
+      await downloadTaskExport(displayedDetail.id, displayedDetail.name);
     } catch (cause: unknown) {
       message.error(cause instanceof Error ? cause.message : "Export failed");
     }
@@ -1021,13 +1136,13 @@ export function TaskWorkspace() {
                   Retry
                 </button>
               </div>
-            ) : loading && tasks.length === 0 ? (
+            ) : showExplorerSkeleton ? (
               <div className="space-y-2 px-1 py-1">
                 {Array.from({ length: 6 }).map((_value, index) => (
                   <Skeleton key={index} className="h-6 w-full" />
                 ))}
               </div>
-            ) : tree.length === 0 ? (
+            ) : loading && tasks.length === 0 ? null : tree.length === 0 ? (
               <p className="px-2 py-6 text-center text-xs text-fg-muted">No matching tasks.</p>
             ) : (
               dragTree.map((group) => {
@@ -1299,13 +1414,13 @@ export function TaskWorkspace() {
               onImport={() => openImport(selectedFolderId)}
             />
           )
-        ) : detailLoading && detail === null ? (
+        ) : showDetailSkeleton ? (
           <div className="space-y-4">
             <Skeleton className="h-9 w-64" />
             <Skeleton className="h-11 w-full" />
             <Skeleton className="h-64 w-full" />
           </div>
-        ) : detailError ? (
+        ) : detailLoading && displayedDetail === null ? null : detailError ? (
           <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-6">
             <p className="text-sm font-medium text-destructive">Task could not be loaded</p>
             <p className="mt-1 text-sm text-fg-secondary">{detailError}</p>
@@ -1313,14 +1428,14 @@ export function TaskWorkspace() {
               Retry
             </Button>
           </div>
-        ) : detail ? (
+        ) : displayedDetail ? (
           <>
             <PageHeader
-              title={detail.name}
-              description={detail.description ?? undefined}
+              title={displayedDetail.name}
+              description={displayedDetail.description ?? undefined}
               tags={
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {detail.is_enabled === false ? (
+                  {displayedDetail.is_enabled === false ? (
                     <Badge
                       variant="outline"
                       data-testid="task-disabled-badge"
@@ -1329,25 +1444,25 @@ export function TaskWorkspace() {
                       Disabled
                     </Badge>
                   ) : null}
-                  {detail.published ? null : <Badge variant="outline">Unpublished</Badge>}
-                  {detail.folder_name ? (
+                  {displayedDetail.published ? null : <Badge variant="outline">Unpublished</Badge>}
+                  {displayedDetail.folder_name ? (
                     <span
                       data-testid="task-folder-badge"
                       className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[11px] text-fg-secondary"
                     >
                       <Folder className="size-3" aria-hidden="true" />
-                      {detail.folder_name}
+                      {displayedDetail.folder_name}
                     </span>
                   ) : null}
                   <span className="font-mono text-[11px] tabular-nums text-fg-muted">
-                    task {detail.id}
+                    task {displayedDetail.id}
                   </span>
                   <span
                     data-testid="task-schedule"
                     className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[11px] text-fg-secondary"
                   >
                     <CalendarClock className="size-3" aria-hidden="true" />
-                    <span className="font-mono">{scheduleLabel(schedule)}</span>
+                    <span className="font-mono">{scheduleLabel(displayedSchedule)}</span>
                   </span>
                 </div>
               }
@@ -1361,20 +1476,20 @@ export function TaskWorkspace() {
                       <Power
                         className={cn(
                           "size-3.5",
-                          detail.is_enabled ? "text-fg-secondary" : "text-fg-muted",
+                          displayedDetail.is_enabled ? "text-fg-secondary" : "text-fg-muted",
                         )}
                         aria-hidden="true"
                       />
                       <button
                         type="button"
                         role="switch"
-                        aria-checked={detail.is_enabled}
+                        aria-checked={displayedDetail.is_enabled}
                         aria-label="Task enabled"
                         data-testid="task-enabled-switch"
                         disabled={togglingEnabled}
                         onClick={() => {
                           if (togglingEnabled) return;
-                          if (detail.is_enabled) {
+                          if (displayedDetail.is_enabled) {
                             setDisableConfirmOpen(true);
                           } else {
                             void setTaskEnabled(true);
@@ -1382,14 +1497,14 @@ export function TaskWorkspace() {
                         }}
                         className={cn(
                           "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 disabled:cursor-not-allowed disabled:opacity-60",
-                          detail.is_enabled ? "bg-primary" : "bg-zinc-300 dark:bg-zinc-600",
+                          displayedDetail.is_enabled ? "bg-primary" : "bg-zinc-300 dark:bg-zinc-600",
                         )}
                       >
                         <span
                           aria-hidden="true"
                           className={cn(
                             "inline-block size-4 rounded-full bg-white shadow-sm transition-transform",
-                            detail.is_enabled ? "translate-x-4" : "translate-x-0.5",
+                            displayedDetail.is_enabled ? "translate-x-4" : "translate-x-0.5",
                           )}
                         />
                       </button>
@@ -1397,10 +1512,10 @@ export function TaskWorkspace() {
                         data-testid="task-enabled-state"
                         className={cn(
                           "text-xs font-medium",
-                          detail.is_enabled ? "text-fg-secondary" : "text-fg-muted",
+                          displayedDetail.is_enabled ? "text-fg-secondary" : "text-fg-muted",
                         )}
                       >
-                        {detail.is_enabled ? "Enabled" : "Disabled"}
+                        {displayedDetail.is_enabled ? "Enabled" : "Disabled"}
                       </span>
                     </div>
                   ) : null}
@@ -1489,10 +1604,16 @@ export function TaskWorkspace() {
                 </WorkspaceTabButton>
               ) : null}
               <div className="ml-auto flex items-center gap-2 pb-1 text-[11px] text-fg-muted">
-                {detail.is_enabled !== false && detail.schedule_enabled && detail.schedule_next_run_at ? (
+                {displayedDetail.is_enabled !== false &&
+                displayedDetail.schedule_enabled &&
+                displayedDetail.schedule_next_run_at ? (
                   <span data-testid="task-next-run" className="inline-flex items-center gap-1">
                     <CalendarClock className="size-3.5" aria-hidden="true" />
-                    Next {formatInZone(detail.schedule_next_run_at, detail.schedule_timezone ?? "")}
+                    Next{" "}
+                    {formatInZone(
+                      displayedDetail.schedule_next_run_at,
+                      displayedDetail.schedule_timezone ?? "",
+                    )}
                     {me?.scheduler_paused?.paused === true ? (
                       <span
                         data-testid="task-header-paused"
@@ -1514,10 +1635,10 @@ export function TaskWorkspace() {
                 aria-hidden={effectiveTab === "run" ? undefined : "true"}
               >
                 <TaskRunPanel
-                  key={detail.id}
-                  taskId={detail.id}
-                  published={detail.published}
-                  taskEnabled={detail.is_enabled}
+                  key={displayedDetail.id}
+                  taskId={displayedDetail.id}
+                  published={displayedDetail.published}
+                  taskEnabled={displayedDetail.is_enabled}
                   canTrigger={canTrigger}
                   canCancel={canCancel}
                   viewRunId={viewRunId}
@@ -1533,8 +1654,8 @@ export function TaskWorkspace() {
                 aria-hidden={effectiveTab === "history" ? undefined : "true"}
               >
                 <TaskHistoryPanel
-                  key={detail.id}
-                  taskId={detail.id}
+                  key={displayedDetail.id}
+                  taskId={displayedDetail.id}
                   onViewRun={viewRun}
                   active={effectiveTab === "history"}
                 />
@@ -1548,8 +1669,8 @@ export function TaskWorkspace() {
                 )}
               >
                 <DesignView
-                  key={detail.id}
-                  dagId={String(detail.id)}
+                  key={displayedDetail.id}
+                  dagId={String(displayedDetail.id)}
                   embedded
                   active={effectiveTab === "design" && detailIsCurrent}
                   onDirtyChange={setDesignDirty}
@@ -1563,7 +1684,7 @@ export function TaskWorkspace() {
 
             {accessOpen ? (
               <TaskAccessDialog
-                dagId={detail.id}
+                dagId={displayedDetail.id}
                 open
                 onOpenChange={(open) => {
                   if (!open) setAccessOpen(false);
@@ -1623,7 +1744,7 @@ export function TaskWorkspace() {
                   <DialogDescription>Failure Alerts</DialogDescription>
                 </DialogHeader>
                 <DialogBody>
-                  <FailureAlertsSettings taskId={String(detail.id)} allowConfigure={false} />
+                  <FailureAlertsSettings taskId={String(displayedDetail.id)} allowConfigure={false} />
                 </DialogBody>
                 <DialogFooter>
                   <Button
@@ -1769,14 +1890,14 @@ export function TaskWorkspace() {
         />
       ) : null}
 
-      {cloneOpen && detail ? (
+      {cloneOpen && displayedDetail ? (
         <CloneTaskDialog
           open
           onOpenChange={(open) => {
             if (!open) setCloneOpen(false);
           }}
-          task={detail}
-          source={detail.published ? "active" : "draft"}
+          task={displayedDetail}
+          source={displayedDetail.published ? "active" : "draft"}
           folders={folders}
           admin={admin}
           onCloned={(taskId) => {

@@ -30,6 +30,13 @@ import { Select } from "@/components/ui/kit";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import {
+  getQueryCache,
+  getQueryCacheEpoch,
+  invalidateQueryCacheForStatus,
+  setQueryCache,
+} from "@/lib/queryCache";
+import { useDelayedFlag } from "@/lib/useDelayedFlag";
+import {
   healthCounts,
   orderHealthTasks,
   systemHealthFooter,
@@ -190,8 +197,12 @@ export function DashboardView() {
   const [from, setFrom] = useState(() => macauDate());
   const [to, setTo] = useState(() => macauDate());
   const [folderId, setFolderId] = useState("all");
-  const [data, setData] = useState<DashboardPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+  const queryKey = dashboardQuery(kind, from, to, folderId);
+  const cacheKey = `dashboard:${queryKey}`;
+  const [data, setData] = useState<DashboardPayload | null>(
+    () => getQueryCache<DashboardPayload>(cacheKey) ?? null,
+  );
+  const [loading, setLoading] = useState(() => !getQueryCache<DashboardPayload>(cacheKey));
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -200,6 +211,10 @@ export function DashboardView() {
   const [taskPage, setTaskPage] = useState(1);
   const visible = useDocumentVisible();
   const requestSeq = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const cachedCurrent = getQueryCache<DashboardPayload>(cacheKey);
+  const displayedData = error ? null : (cachedCurrent ?? data);
+  const showSkeleton = useDelayedFlag(loading && !displayedData, 180);
 
   const rangeError = kind === "custom" ? customRangeError(from, to) : null;
 
@@ -207,18 +222,24 @@ export function DashboardView() {
     async (silent = false) => {
       if (isSessionEnding()) return;
       if (kind === "custom" && customRangeError(from, to)) return;
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const epoch = getQueryCacheEpoch();
       const seq = requestSeq.current + 1;
       requestSeq.current = seq;
-      if (silent) setRefreshing(true);
+      const hasCached = getQueryCache<DashboardPayload>(cacheKey) !== undefined;
+      if (silent || hasCached) setRefreshing(true);
       else setLoading(true);
       setError(null);
       try {
-        const response = await apiFetch(
-          `/dashboard/summary?${dashboardQuery(kind, from, to, folderId)}`,
-        );
+        const response = await apiFetch(`/dashboard/summary?${queryKey}`, {
+          signal: controller.signal,
+        });
         const body: unknown = await response.json().catch(() => null);
         if (seq !== requestSeq.current) return;
         if (!response.ok) {
+          invalidateQueryCacheForStatus(cacheKey, response.status);
           setData(null);
           setError(explain(body, response.status));
           return;
@@ -229,10 +250,12 @@ export function DashboardView() {
           setError("Dashboard data has an unexpected format");
           return;
         }
+        setQueryCache(cacheKey, parsed, { epoch });
         setData(parsed);
         setNow(Date.now());
       } catch (cause: unknown) {
         if (seq !== requestSeq.current) return;
+        if (cause instanceof DOMException && cause.name === "AbortError") return;
         setData(null);
         setError(cause instanceof Error ? cause.message : "Request failed");
       } finally {
@@ -242,13 +265,16 @@ export function DashboardView() {
         }
       }
     },
-    [folderId, from, kind, to],
+    [cacheKey, from, kind, queryKey, to],
   );
 
   useEffect(() => {
     if (!visible) return;
     const timer = window.setTimeout(() => void load(), 0);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      abortRef.current?.abort();
+    };
   }, [load, visible]);
 
   useEffect(() => {
@@ -259,10 +285,10 @@ export function DashboardView() {
 
   const { openRun, triggeringId, modal } = useTriggerRun(() => load(true));
 
-  const folders = data?.folders ?? [];
-  const tasks = useMemo(() => data?.tasks ?? [], [data]);
-  const issues = data?.issues.recent_runs ?? [];
-  const kpis = data?.kpis;
+  const folders = displayedData?.folders ?? [];
+  const tasks = useMemo(() => displayedData?.tasks ?? [], [displayedData]);
+  const issues = displayedData?.issues.recent_runs ?? [];
+  const kpis = displayedData?.kpis;
   const health = useMemo(() => healthCounts(tasks), [tasks]);
   const visibleTasks = useMemo(() => {
     const needle = taskSearch.trim().toLowerCase();
@@ -288,8 +314,8 @@ export function DashboardView() {
   }
 
   const emptyState = useMemo(() => {
-    if (!data || data.tasks.length > 0) return null;
-    if (folders.length === 0 && data.folder_id === null) {
+    if (!displayedData || displayedData.tasks.length > 0) return null;
+    if (folders.length === 0 && displayedData.folder_id === null) {
       return {
         title: admin ? "No tasks yet" : "No tasks are shared with you",
         hint: admin
@@ -301,7 +327,7 @@ export function DashboardView() {
       title: "No tasks in this folder",
       hint: "Choose another folder, or clear the folder filter to see every task you can view.",
     };
-  }, [admin, data, folders.length]);
+  }, [admin, displayedData, folders.length]);
 
   return (
     <>
@@ -391,8 +417,8 @@ export function DashboardView() {
           </div>
         ) : null}
         <span className="text-[11px] text-fg-muted sm:ml-auto">
-          {data
-            ? `Macau time · ${formatInMacau(data.range.from)} → ${formatInMacau(data.range.to)}`
+          {displayedData
+            ? `Macau time · ${formatInMacau(displayedData.range.from)} → ${formatInMacau(displayedData.range.to)}`
             : "Macau time (UTC+8)"}
         </span>
       </div>
@@ -418,7 +444,7 @@ export function DashboardView() {
         </div>
       ) : null}
 
-      {data?.failure_alert.has_failures ? (
+      {displayedData?.failure_alert.has_failures ? (
         <div
           data-testid="failure-banner"
           className="mb-5 flex flex-col gap-3 rounded-xl border border-[var(--tone-failed-border)] bg-[var(--tone-failed-bg)] px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
@@ -430,10 +456,10 @@ export function DashboardView() {
             />
             <div>
               <div className="text-sm font-medium text-[var(--tone-failed-text)]">
-                {data.failure_alert.failed_runs} failed run
-                {data.failure_alert.failed_runs === 1 ? "" : "s"} and{" "}
-                {data.failure_alert.failed_nodes} node error
-                {data.failure_alert.failed_nodes === 1 ? "" : "s"} in this range
+                {displayedData.failure_alert.failed_runs} failed run
+                {displayedData.failure_alert.failed_runs === 1 ? "" : "s"} and{" "}
+                {displayedData.failure_alert.failed_nodes} node error
+                {displayedData.failure_alert.failed_nodes === 1 ? "" : "s"} in this range
               </div>
               <div className="text-xs text-[var(--tone-failed-text)]/80">
                 Review the failures while the logs are fresh.
@@ -441,7 +467,7 @@ export function DashboardView() {
             </div>
           </div>
           <Button asChild variant="outline" size="sm" className="shrink-0">
-            <Link prefetch={false} href={failedRunsHref(data.range.from, data.range.to)}>
+            <Link prefetch={false} href={failedRunsHref(displayedData.range.from, displayedData.range.to)}>
               View failed runs
               <ArrowRight aria-hidden="true" />
             </Link>
@@ -449,9 +475,9 @@ export function DashboardView() {
         </div>
       ) : null}
 
-      {loading && !data ? (
+      {showSkeleton ? (
         <DashboardSkeleton />
-      ) : data ? (
+      ) : displayedData ? (
         <>
           <section aria-label="Key metrics" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
             <KpiCard
@@ -618,7 +644,9 @@ export function DashboardView() {
                   )}
                 </section>
 
-                {data.system_health ? <SystemHealthCard health={data.system_health} now={now} /> : null}
+                {displayedData.system_health ? (
+                  <SystemHealthCard health={displayedData.system_health} now={now} />
+                ) : null}
               </div>
             </div>
           )}

@@ -25,6 +25,12 @@ import {
 } from "@/components/ui/table";
 import { apiFetch } from "@/lib/api";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
+import {
+  getQueryCache,
+  getQueryCacheEpoch,
+  invalidateQueryCacheForStatus,
+  setQueryCache,
+} from "@/lib/queryCache";
 import { formatDurationMs, readDisplayKind, triggerLabel, type DisplayKind } from "@/lib/runDisplay";
 import { isSessionEnding } from "@/lib/session";
 import { diffDefinitions } from "@/lib/versionDiff";
@@ -94,6 +100,11 @@ function readHistoryDraft(body: unknown): unknown | null {
     : null;
 }
 
+type CachedHistoryPage = {
+  items: RunRow[];
+  total: number;
+};
+
 export function TaskHistoryPanel({
   taskId,
   onViewRun,
@@ -104,11 +115,20 @@ export function TaskHistoryPanel({
   /** False while another workspace tab is showing; re-checks the draft on return. */
   active?: boolean;
 }) {
-  const [runs, setRuns] = useState<RunRow[]>([]);
   const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [hasLoaded, setHasLoaded] = useState(false);
+  const cacheKey = `task-runs:${taskId}:p=${page}`;
+  const [runs, setRuns] = useState<RunRow[]>(
+    () => getQueryCache<CachedHistoryPage>(cacheKey)?.items ?? [],
+  );
+  const [total, setTotal] = useState(
+    () => getQueryCache<CachedHistoryPage>(cacheKey)?.total ?? 0,
+  );
+  const [loading, setLoading] = useState(
+    () => getQueryCache<CachedHistoryPage>(cacheKey) === undefined,
+  );
+  const [hasLoaded, setHasLoaded] = useState(
+    () => getQueryCache<CachedHistoryPage>(cacheKey) !== undefined,
+  );
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [diffOpen, setDiffOpen] = useState(false);
@@ -134,9 +154,16 @@ export function TaskHistoryPanel({
     abortRef.current = controller;
     const seq = requestSeq.current + 1;
     requestSeq.current = seq;
+    const epoch = getQueryCacheEpoch();
     if (isSessionEnding()) {
       setLoading(false);
       return;
+    }
+    const cached = getQueryCache<CachedHistoryPage>(cacheKey);
+    if (cached) {
+      setRuns(cached.items);
+      setTotal(cached.total);
+      setHasLoaded(true);
     }
     setLoading(true);
     setError(null);
@@ -147,6 +174,7 @@ export function TaskHistoryPanel({
       const body: unknown = await response.json().catch(() => null);
       if (seq !== requestSeq.current) return;
       if (!response.ok) {
+        invalidateQueryCacheForStatus(cacheKey, response.status);
         setRuns([]);
         setTotal(0);
         setError(explain(body, response.status));
@@ -164,6 +192,7 @@ export function TaskHistoryPanel({
         setPage(target);
         return;
       }
+      setQueryCache(cacheKey, { items: parsed.items, total: parsed.meta.total }, { epoch });
       setRuns(parsed.items);
       setTotal(parsed.meta.total);
       setNow(Date.now());
@@ -179,7 +208,7 @@ export function TaskHistoryPanel({
         setHasLoaded(true);
       }
     }
-  }, [taskId, page]);
+  }, [cacheKey, taskId, page]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {

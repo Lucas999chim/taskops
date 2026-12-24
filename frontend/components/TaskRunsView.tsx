@@ -25,6 +25,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { apiFetch } from "@/lib/api";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import {
+  getQueryCache,
+  getQueryCacheEpoch,
+  invalidateQueryCacheForStatus,
+  setQueryCache,
+} from "@/lib/queryCache";
+import {
   RUN_STATUS_OPTIONS,
   activeRunFilterCount,
   buildRunQuery,
@@ -89,19 +95,45 @@ function durationMs(row: RunRow, now: number): number | null {
   return Math.max(0, end.getTime() - start.getTime());
 }
 
+type CachedRunsPage = { items: RunRow[]; total: number };
+
+function runsCacheKey(filters: RunFilters, page: number): string {
+  const stable = new URLSearchParams();
+  if (filters.dagId) stable.set("dag_id", filters.dagId);
+  if (filters.status) stable.set("status", filters.status);
+  if (filters.kind) stable.set("kind", filters.kind);
+  if (filters.trigger) stable.set("trigger", filters.trigger);
+  if (filters.range === "custom") {
+    stable.set("started_from", filters.from);
+    stable.set("started_to", filters.to);
+  } else {
+    stable.set("range", filters.range);
+  }
+  return `runs:p=${page}&${stable.toString()}`;
+}
+
 export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [runs, setRuns] = useState<RunRow[]>([]);
   // Dashboard links arrive pre-filtered: /runs?status=failed&started_from=…
   const [filters, setFilters] = useState<RunFilters>(() => ({
     ...filtersFromParams(searchParams),
     kind: "formal",
   }));
   const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [hasLoaded, setHasLoaded] = useState(false);
+  const initialCacheKey = runsCacheKey(filters, page);
+  const [runs, setRuns] = useState<RunRow[]>(
+    () => getQueryCache<CachedRunsPage>(initialCacheKey)?.items ?? [],
+  );
+  const [total, setTotal] = useState(
+    () => getQueryCache<CachedRunsPage>(initialCacheKey)?.total ?? 0,
+  );
+  const [loading, setLoading] = useState(
+    () => getQueryCache<CachedRunsPage>(initialCacheKey) === undefined,
+  );
+  const [hasLoaded, setHasLoaded] = useState(
+    () => getQueryCache<CachedRunsPage>(initialCacheKey) !== undefined,
+  );
   const [error, setError] = useState<string | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [now, setNow] = useState(() => Date.now());
@@ -117,8 +149,10 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
+      const epoch = getQueryCacheEpoch();
       const seq = requestSeq.current + 1;
       requestSeq.current = seq;
+      const cacheKey = runsCacheKey(filters, page);
       if (runRangeError(filters)) {
         setRuns([]);
         setTotal(0);
@@ -136,6 +170,7 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         const body: unknown = await response.json().catch(() => null);
         if (seq !== requestSeq.current) return;
         if (!response.ok) {
+          invalidateQueryCacheForStatus(cacheKey, response.status);
           setRuns([]);
           setTotal(0);
           setError(explain(body, response.status));
@@ -153,6 +188,7 @@ export function TaskRunsView({ tasks }: { tasks: { id: number; name: string }[] 
           setPage(target);
           return;
         }
+        setQueryCache(cacheKey, { items: parsed.items, total: parsed.meta.total }, { epoch });
         setRuns(parsed.items);
         setTotal(parsed.meta.total);
         setNow(Date.now());

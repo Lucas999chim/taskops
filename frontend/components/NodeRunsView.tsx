@@ -33,6 +33,12 @@ import {
 } from "@/lib/operatorCatalog";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
 import {
+  getQueryCache,
+  getQueryCacheEpoch,
+  invalidateQueryCacheForStatus,
+  setQueryCache,
+} from "@/lib/queryCache";
+import {
   NODE_STATUS_OPTIONS,
   activeNodeFilterCount,
   buildNodeRunQuery,
@@ -87,6 +93,25 @@ const EMPTY_COPY = {
   hint: "Trigger a task and its node attempts appear here, one row per node.",
 };
 
+type CachedNodeRunsPage = { items: NodeRunRow[]; total: number };
+
+function nodeRunsCacheKey(filters: NodeRunFilters, page: number): string {
+  const stable = new URLSearchParams();
+  if (filters.dagId) stable.set("dag_id", filters.dagId);
+  if (filters.status) stable.set("status", filters.status);
+  if (filters.operator) stable.set("operator", filters.operator);
+  if (filters.node.trim()) stable.set("node", filters.node.trim());
+  if (filters.kind) stable.set("kind", filters.kind);
+  if (filters.trigger) stable.set("trigger", filters.trigger);
+  if (filters.range === "custom") {
+    stable.set("started_from", filters.from);
+    stable.set("started_to", filters.to);
+  } else {
+    stable.set("range", filters.range);
+  }
+  return `node-runs:p=${page}&${stable.toString()}`;
+}
+
 export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] }) {
   const searchParams = useSearchParams();
   const { me } = useSession();
@@ -97,11 +122,20 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
     kind: "formal",
   }));
   const [nodeDraft, setNodeDraft] = useState("");
-  const [rows, setRows] = useState<NodeRunRow[]>([]);
   const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [hasLoaded, setHasLoaded] = useState(false);
+  const initialCacheKey = nodeRunsCacheKey(filters, page);
+  const [rows, setRows] = useState<NodeRunRow[]>(
+    () => getQueryCache<CachedNodeRunsPage>(initialCacheKey)?.items ?? [],
+  );
+  const [total, setTotal] = useState(
+    () => getQueryCache<CachedNodeRunsPage>(initialCacheKey)?.total ?? 0,
+  );
+  const [loading, setLoading] = useState(
+    () => getQueryCache<CachedNodeRunsPage>(initialCacheKey) === undefined,
+  );
+  const [hasLoaded, setHasLoaded] = useState(
+    () => getQueryCache<CachedNodeRunsPage>(initialCacheKey) !== undefined,
+  );
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [selected, setSelected] = useState<Map<string, Target>>(() => new Map());
@@ -131,8 +165,10 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
+      const epoch = getQueryCacheEpoch();
       const seq = requestSeq.current + 1;
       requestSeq.current = seq;
+      const cacheKey = nodeRunsCacheKey(filters, page);
       if (runRangeError(filters)) {
         setRows([]);
         setTotal(0);
@@ -152,6 +188,7 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
         const body: unknown = await response.json().catch(() => null);
         if (seq !== requestSeq.current) return;
         if (!response.ok) {
+          invalidateQueryCacheForStatus(cacheKey, response.status);
           setRows([]);
           setTotal(0);
           setError(explain(body, response.status));
@@ -169,6 +206,7 @@ export function NodeRunsView({ tasks }: { tasks: { id: number; name: string }[] 
           setPage(target);
           return;
         }
+        setQueryCache(cacheKey, { items: parsed.items, total: parsed.meta.total }, { epoch });
         setRows(parsed.items);
         setTotal(parsed.meta.total);
         setNow(Date.now());

@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { apiFetch } from "@/lib/api";
+import { clearQueryCache, setQueryCacheOwner } from "@/lib/queryCache";
 import { isSessionEnding, type SessionUser } from "@/lib/session";
 
 type SessionValue = {
@@ -34,15 +35,21 @@ export function SessionGate({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
 
   const refresh = useCallback(async () => {
-    if (isSessionEnding()) return;
+    if (isSessionEnding()) {
+      clearQueryCache();
+      return;
+    }
     try {
       const response = await apiFetch("/auth/me");
       if (response.status === 401) {
+        clearQueryCache();
         setMe(null);
         return;
       }
       if (!response.ok) return;
-      setMe((await response.json()) as SessionUser);
+      const next = (await response.json()) as SessionUser;
+      setQueryCacheOwner(next?.username ?? null);
+      setMe(next);
     } catch {
       // Keep the last known session user on a transient refresh failure.
     }
@@ -51,6 +58,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       if (isSessionEnding()) {
+        clearQueryCache();
         setReady(true);
         return;
       }

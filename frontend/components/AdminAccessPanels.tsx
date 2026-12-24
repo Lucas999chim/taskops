@@ -24,6 +24,12 @@ import type { TableColumnsType } from "@/components/ui/kit";
 import { apiFetch } from "@/lib/api";
 import { formatInMacau } from "@/lib/runDisplay";
 import { clampPage, pageSlice } from "@/lib/pagination";
+import {
+  getQueryCache,
+  getQueryCacheEpoch,
+  invalidateQueryCacheForStatus,
+  setQueryCache,
+} from "@/lib/queryCache";
 
 const LIST_PAGE_SIZE = 10;
 
@@ -128,8 +134,12 @@ function samePermissions(left: string[], right: string[]): boolean {
 
 export function UsersPanel() {
   const { message } = App.useApp();
-  const [rows, setRows] = useState<UserRow[]>([]);
-  const [teams, setTeams] = useState<TeamRow[]>([]);
+  const [rows, setRows] = useState<UserRow[]>(
+    () => getQueryCache<UserRow[]>("admin:users") ?? [],
+  );
+  const [teams, setTeams] = useState<TeamRow[]>(
+    () => getQueryCache<TeamRow[]>("admin:teams") ?? [],
+  );
   const [createOpen, setCreateOpen] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -139,12 +149,15 @@ export function UsersPanel() {
   const [resetValue, setResetValue] = useState("");
   const [resetSaving, setResetSaving] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(
+    () => getQueryCache<UserRow[]>("admin:users") === undefined,
+  );
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const epoch = getQueryCacheEpoch();
+    if (getQueryCache("admin:users") === undefined) setLoading(true);
     try {
       const [response, teamResponse] = await Promise.all([
         apiFetch("/users"),
@@ -153,13 +166,20 @@ export function UsersPanel() {
       const body = await readJson(response);
       const teamBody = await readJson(teamResponse);
       if (!response.ok) {
+        invalidateQueryCacheForStatus("admin:users", response.status);
         setRows([]);
         setError(explain(body, response.status));
         return;
       }
       setError(null);
-      setRows(Array.isArray(body) ? (body as UserRow[]) : []);
-      setTeams(Array.isArray(teamBody) ? (teamBody as TeamRow[]) : []);
+      const nextUsers = Array.isArray(body) ? (body as UserRow[]) : [];
+      const nextTeams = teamResponse.ok && Array.isArray(teamBody) ? (teamBody as TeamRow[]) : [];
+      setQueryCache("admin:users", nextUsers, { epoch });
+      setRows(nextUsers);
+      if (teamResponse.ok && Array.isArray(teamBody)) {
+        setQueryCache("admin:teams", nextTeams, { epoch });
+        setTeams(nextTeams);
+      }
     } finally {
       setLoading(false);
     }
@@ -512,7 +532,9 @@ export function UsersPanel() {
 
 export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
   const { message } = App.useApp();
-  const [teams, setTeams] = useState<TeamRow[]>([]);
+  const [teams, setTeams] = useState<TeamRow[]>(
+    () => getQueryCache<TeamRow[]>("admin:teams") ?? [],
+  );
   const [name, setName] = useState("");
   const [memberDrafts, setMemberDrafts] = useState<Record<number, string>>({});
   const [createOpen, setCreateOpen] = useState(false);
@@ -525,15 +547,19 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
   const [expandedTeams, setExpandedTeams] = useState<Record<number, boolean>>({});
 
   const load = useCallback(async () => {
+    const epoch = getQueryCacheEpoch();
     const response = await apiFetch("/teams");
     const body = await readJson(response);
     if (!response.ok) {
+      invalidateQueryCacheForStatus("admin:teams", response.status);
       setTeams([]);
       setError(explain(body, response.status));
       return;
     }
     setError(null);
-    setTeams(Array.isArray(body) ? (body as TeamRow[]) : []);
+    const next = Array.isArray(body) ? (body as TeamRow[]) : [];
+    setQueryCache("admin:teams", next, { epoch });
+    setTeams(next);
   }, []);
 
   useEffect(() => {
@@ -863,24 +889,34 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
 
 export function RolesPanel({ canManage }: { canManage: boolean }) {
   const { message } = App.useApp();
-  const [roles, setRoles] = useState<RoleRow[]>([]);
+  const [roles, setRoles] = useState<RoleRow[]>(
+    () => getQueryCache<RoleRow[]>("admin:roles") ?? [],
+  );
   const [name, setName] = useState("");
   const [picked, setPicked] = useState<string[]>(["task.view"]);
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [savedRoles, setSavedRoles] = useState<Record<number, string[]>>({});
+  const [savedRoles, setSavedRoles] = useState<Record<number, string[]>>(() => {
+    const cached = getQueryCache<RoleRow[]>("admin:roles");
+    return cached
+      ? Object.fromEntries(cached.map((row) => [row.id, [...row.permissions].sort()]))
+      : {};
+  });
 
   const load = useCallback(async () => {
+    const epoch = getQueryCacheEpoch();
     const response = await apiFetch("/roles");
     const body = await readJson(response);
     if (!response.ok) {
+      invalidateQueryCacheForStatus("admin:roles", response.status);
       setError(explain(body, response.status));
       return;
     }
     setError(null);
     const rows = Array.isArray(body) ? (body as RoleRow[]) : [];
+    setQueryCache("admin:roles", rows, { epoch });
     setRoles(rows);
     setSavedRoles(
       Object.fromEntries(rows.map((row) => [row.id, [...row.permissions].sort()])),
@@ -1113,11 +1149,21 @@ export function RolesPanel({ canManage }: { canManage: boolean }) {
 
 export function FoldersPanel({ canManage }: { canManage: boolean }) {
   const { message } = App.useApp();
-  const [folders, setFolders] = useState<FolderRow[]>([]);
-  const [roles, setRoles] = useState<RoleRow[]>([]);
-  const [teams, setTeams] = useState<TeamRow[]>([]);
-  const [users, setUsers] = useState<UserRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [folders, setFolders] = useState<FolderRow[]>(
+    () => getQueryCache<FolderRow[]>("folders:list") ?? [],
+  );
+  const [roles, setRoles] = useState<RoleRow[]>(
+    () => getQueryCache<RoleRow[]>("admin:roles") ?? [],
+  );
+  const [teams, setTeams] = useState<TeamRow[]>(
+    () => getQueryCache<TeamRow[]>("admin:teams") ?? [],
+  );
+  const [users, setUsers] = useState<UserRow[]>(() =>
+    (getQueryCache<UserRow[]>("admin:users") ?? []).filter((row) => row && row.is_active === true),
+  );
+  const [loading, setLoading] = useState(
+    () => getQueryCache<FolderRow[]>("folders:list") === undefined,
+  );
   const [name, setName] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1136,7 +1182,8 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
   const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const epoch = getQueryCacheEpoch();
+    if (getQueryCache("folders:list") === undefined) setLoading(true);
     try {
       const [folderResponse, roleResponse, teamResponse, userResponse] = await Promise.all([
         apiFetch("/folders"),
@@ -1149,19 +1196,27 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
       const teamBody = await readJson(teamResponse);
       const userBody = await readJson(userResponse);
       if (!folderResponse.ok) {
+        invalidateQueryCacheForStatus("folders:list", folderResponse.status);
         setError(explain(folderBody, folderResponse.status));
         return;
       }
       setError(null);
-      setFolders(Array.isArray(folderBody) ? (folderBody as FolderRow[]) : []);
-      const roleRows = Array.isArray(roleBody) ? (roleBody as RoleRow[]) : [];
-      setRoles(roleRows);
-      setTeams(Array.isArray(teamBody) ? (teamBody as TeamRow[]) : []);
-      setUsers(
-        Array.isArray(userBody)
-          ? (userBody as UserRow[]).filter((row) => row && row.is_active === true)
-          : [],
-      );
+      const nextFolders = Array.isArray(folderBody) ? (folderBody as FolderRow[]) : [];
+      setQueryCache("folders:list", nextFolders, { epoch });
+      setFolders(nextFolders);
+      const roleRows = roleResponse.ok && Array.isArray(roleBody) ? (roleBody as RoleRow[]) : [];
+      if (roleResponse.ok && Array.isArray(roleBody)) {
+        setQueryCache("admin:roles", roleRows, { epoch });
+        setRoles(roleRows);
+      }
+      if (teamResponse.ok && Array.isArray(teamBody)) {
+        setQueryCache("admin:teams", teamBody, { epoch });
+        setTeams(teamBody as TeamRow[]);
+      }
+      if (userResponse.ok && Array.isArray(userBody)) {
+        setQueryCache("admin:users", userBody, { epoch });
+        setUsers((userBody as UserRow[]).filter((row) => row && row.is_active === true));
+      }
       setDraft((current) => ({
         ...current,
         role_id: roleRows.some((row) => row.id === current.role_id)

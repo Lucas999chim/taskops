@@ -33,6 +33,7 @@ import { LeaveGuard, useLeaveGuard } from "@/components/LeaveGuard";
 import { useSession } from "@/components/SessionGate";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { apiFetch } from "@/lib/api";
+import { clearQueryCache } from "@/lib/queryCache";
 import { useBrandIconVersion } from "@/lib/brandIcon";
 import { useSystemEnv } from "@/lib/envBadge";
 import {
@@ -598,6 +599,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
 
 async function finishLogout() {
   beginSessionEnd();
+  clearQueryCache();
   try {
     await apiFetch("/auth/logout", { method: "POST" });
   } finally {
