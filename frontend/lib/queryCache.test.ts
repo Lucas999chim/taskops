@@ -149,4 +149,93 @@ describe("queryCache", () => {
     expect(getQueryCache("variables:list")).toBeUndefined();
     expect(getQueryCache("task-detail:11")).toEqual({ id: 11 });
   });
+
+  it("does not evict task 10 when mutating task 1", () => {
+    setQueryCacheOwner("alice");
+    setQueryCache("task-detail:1", { id: 1 });
+    setQueryCache("task-detail:10", { id: 10 });
+    setQueryCache("task-schedule:1", { enabled: true });
+    setQueryCache("task-schedule:10", { enabled: false });
+    setQueryCache("task-versions:1", { options: [{ id: 1 }] });
+    setQueryCache("task-versions:10", { options: [{ id: 10 }] });
+    setQueryCache("task-runs:1:p=1", { items: [{ id: 1 }], total: 1 });
+    setQueryCache("task-runs:10:p=1", { items: [{ id: 10 }], total: 1 });
+    setQueryCache("task-schema:1:100", [{ name: "a" }]);
+    setQueryCache("task-schema:10:200", [{ name: "b" }]);
+
+    invalidateQueryCacheForMutation("/dags/1", "PATCH");
+
+    expect(getQueryCache("task-detail:1")).toBeUndefined();
+    expect(getQueryCache("task-schedule:1")).toBeUndefined();
+    expect(getQueryCache("task-versions:1")).toBeUndefined();
+    expect(getQueryCache("task-runs:1:p=1")).toBeUndefined();
+    expect(getQueryCache("task-schema:1:100")).toBeUndefined();
+
+    expect(getQueryCache("task-detail:10")).toEqual({ id: 10 });
+    expect(getQueryCache("task-schedule:10")).toEqual({ enabled: false });
+    expect(getQueryCache("task-versions:10")).toEqual({ options: [{ id: 10 }] });
+    expect(getQueryCache("task-runs:10:p=1")).toEqual({ items: [{ id: 10 }], total: 1 });
+    expect(getQueryCache("task-schema:10:200")).toEqual([{ name: "b" }]);
+  });
+
+  it("adopts cold-start owner=null writes on first owner confirmation and blocks adoption after clear", async () => {
+    vi.resetModules();
+    const freshCache = await import("@/lib/queryCache");
+    const freshSession = await import("@/lib/session");
+    freshSession.endSessionEnd();
+
+    // Cold start before /auth/me resolves: owner is null, epoch is 0.
+    const coldEpoch = freshCache.getQueryCacheEpoch();
+    expect(freshCache.getQueryCacheOwner()).toBeNull();
+    expect(freshCache.setQueryCache("dashboard:24h", { kpis: { total: 7 } }, { epoch: coldEpoch })).toBe(true);
+    expect(freshCache.getQueryCache("dashboard:24h")).toEqual({ kpis: { total: 7 } });
+
+    // First owner confirmation binds the same-epoch entry to alice without evicting it.
+    freshCache.setQueryCacheOwner("alice");
+    expect(freshCache.getQueryCacheOwner()).toBe("alice");
+    expect(freshCache.getQueryCache("dashboard:24h")).toEqual({ kpis: { total: 7 } });
+    expect(freshCache.getQueryCacheStats().owner).toBe("alice");
+
+    // Switching from alice to bob wipes alice's data completely.
+    freshCache.setQueryCacheOwner("bob");
+    expect(freshCache.getQueryCache("dashboard:24h")).toBeUndefined();
+    expect(freshCache.getQueryCacheStats().entries).toBe(0);
+
+    // Logout/clear disables unowned bootstrap adoption and bumps epoch.
+    const bobEpoch = freshCache.getQueryCacheEpoch();
+    freshCache.setQueryCache("dags:list", [{ id: 10 }], { epoch: bobEpoch });
+    freshCache.clearQueryCache();
+    expect(freshCache.getQueryCache("dags:list")).toBeUndefined();
+    expect(freshCache.setQueryCache("dags:list", [{ id: 99 }], { epoch: bobEpoch })).toBe(false);
+    // Even an un-epoched write while owner is null after clear must be rejected.
+    expect(freshCache.setQueryCache("dashboard:24h", { kpis: { total: 999 } })).toBe(false);
+    expect(freshCache.getQueryCache("dashboard:24h")).toBeUndefined();
+
+    // Once a new owner is confirmed post-clear, reads/writes resume cleanly with zero leak.
+    freshCache.setQueryCacheOwner("charlie");
+    expect(freshCache.getQueryCache("dags:list")).toBeUndefined();
+    expect(freshCache.getQueryCache("dashboard:24h")).toBeUndefined();
+    expect(freshCache.setQueryCache("dashboard:24h", { kpis: { total: 1 } })).toBe(true);
+    expect(freshCache.getQueryCache("dashboard:24h")).toEqual({ kpis: { total: 1 } });
+  });
+
+  it("blocks pre-clear owner=null writes when a 401/clear occurs during cold start", async () => {
+    vi.resetModules();
+    const freshCache = await import("@/lib/queryCache");
+    const freshSession = await import("@/lib/session");
+    freshSession.endSessionEnd();
+
+    const coldEpoch = freshCache.getQueryCacheEpoch();
+    expect(freshCache.setQueryCache("dashboard:24h", { secret: "alice" }, { epoch: coldEpoch })).toBe(true);
+
+    // Cold-start 401 clears cache and permanently disables null-owner adoption on this tab.
+    freshCache.invalidateQueryCacheForStatus("dashboard:24h", 401);
+    expect(freshCache.getQueryCache("dashboard:24h")).toBeUndefined();
+    expect(freshCache.setQueryCache("dashboard:24h", { secret: "alice-late" }, { epoch: coldEpoch })).toBe(false);
+    expect(freshCache.setQueryCache("dashboard:24h", { secret: "unowned-post-clear" })).toBe(false);
+
+    freshCache.setQueryCacheOwner("bob");
+    expect(freshCache.getQueryCache("dashboard:24h")).toBeUndefined();
+    expect(freshCache.getQueryCacheStats().entries).toBe(0);
+  });
 });

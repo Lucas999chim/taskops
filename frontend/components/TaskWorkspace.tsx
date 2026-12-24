@@ -780,6 +780,7 @@ export function TaskWorkspace() {
   async function setTaskEnabled(next: boolean) {
     const target = displayedDetail;
     if (!target || togglingEnabled) return;
+    const epoch = getQueryCacheEpoch();
     setTogglingEnabled(true);
     try {
       const response = await apiFetch(`/dags/${target.id}`, {
@@ -794,7 +795,7 @@ export function TaskWorkspace() {
       }
       const saved = readDetail(body);
       if (saved) {
-        setQueryCache(`task-detail:${target.id}`, saved);
+        setQueryCache(`task-detail:${target.id}`, saved, { epoch });
         setDetail(saved);
       } else {
         invalidateQueryCache(`task-detail:${target.id}`);

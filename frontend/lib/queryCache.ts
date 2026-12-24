@@ -29,6 +29,10 @@ const BUCKET_LIMITS: Record<CacheBucket, number> = {
 const entries = new Map<string, CacheEntry>();
 let activeOwner: string | null = null;
 let sessionEpoch = 0;
+// Allows pre-/auth/me writes during initial page bootstrap to bind to the first
+// confirmed owner on this tab. Permanently disabled after clearQueryCache()
+// (logout, 401, or account switch) so post-logout/stale writes can never be adopted.
+let allowUnownedBootstrap = true;
 let totalApproxBytes = 0;
 
 function bucketOf(key: string): CacheBucket {
@@ -90,6 +94,7 @@ export function clearQueryCache(): void {
   entries.clear();
   totalApproxBytes = 0;
   activeOwner = null;
+  allowUnownedBootstrap = false;
   sessionEpoch += 1;
 }
 
@@ -98,14 +103,35 @@ export function setQueryCacheOwner(username: string | null): void {
     clearQueryCache();
     return;
   }
-  if (activeOwner !== null && activeOwner !== username) {
+  if (activeOwner === null) {
+    if (allowUnownedBootstrap) {
+      // Cold-start race: bind same-epoch writes captured before /auth/me resolved
+      // to the first confirmed session owner on this tab; drop everything else.
+      for (const [key, entry] of Array.from(entries.entries())) {
+        if (entry.owner === null && entry.epoch === sessionEpoch) {
+          entry.owner = username;
+        } else if (entry.owner !== username || entry.epoch !== sessionEpoch) {
+          deleteEntry(key);
+        }
+      }
+    } else {
+      // Post-logout/401/cleared session: never adopt unowned entries.
+      clearQueryCache();
+    }
+    allowUnownedBootstrap = false;
+    activeOwner = username;
+    return;
+  }
+  if (activeOwner !== username) {
     clearQueryCache();
   }
+  allowUnownedBootstrap = false;
   activeOwner = username;
 }
 
 export function getQueryCache<T>(key: string): T | undefined {
   if (isSessionEnding()) return undefined;
+  if (activeOwner === null && !allowUnownedBootstrap) return undefined;
   const entry = entries.get(key);
   if (!entry) return undefined;
   if (entry.owner !== activeOwner || entry.epoch !== sessionEpoch) {
@@ -128,6 +154,7 @@ export function setQueryCache<T>(
   options?: { ttlMs?: number; epoch?: number },
 ): boolean {
   if (isSessionEnding()) return false;
+  if (activeOwner === null && !allowUnownedBootstrap) return false;
   const expectedEpoch = options?.epoch ?? sessionEpoch;
   if (expectedEpoch !== sessionEpoch) return false;
   const approxBytes = estimateBytes(data);
@@ -195,11 +222,11 @@ export function invalidateQueryCacheForMutation(path: string, method = "POST"): 
     const id = dagMatch[1];
     const sub = dagMatch[2] ?? "";
     if (sub === "design-lock" || sub === "debug" || sub === "dry-run" || sub === "try-run") return;
+    deleteEntry(`task-detail:${id}`);
+    deleteEntry(`task-schedule:${id}`);
+    deleteEntry(`task-versions:${id}`);
     invalidateQueryCache([
-      `task-detail:${id}`,
-      `task-schedule:${id}`,
       `task-runs:${id}:`,
-      `task-versions:${id}`,
       `task-schema:${id}:`,
       "dags:list",
       "dashboard:",

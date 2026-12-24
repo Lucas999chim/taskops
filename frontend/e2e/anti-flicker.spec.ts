@@ -139,6 +139,134 @@ test("Dashboard, Tasks, Runs, and Task A <-> B switches render from cache withou
   expect(skeletons, "cached route and task switches must not flash skeletons").toEqual([]);
 });
 
+test("Dashboard cold-start cache survives delayed /api/auth/me without skeleton flash", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+
+  let releaseAuthMe!: () => void;
+  let authMeReleased = false;
+  let summaryResolvedBeforeAuthMe = false;
+  const authMeGate = new Promise<void>((resolve) => {
+    releaseAuthMe = () => {
+      if (!authMeReleased) {
+        authMeReleased = true;
+        resolve();
+      }
+    };
+  });
+  const safetyTimer = setTimeout(releaseAuthMe, 10_000);
+
+  const authMeHandler = async (route: Parameters<Parameters<Page["route"]>[1]>[0]) => {
+    if (route.request().method() === "GET") {
+      await authMeGate;
+    }
+    try {
+      await route.continue();
+    } catch {
+      // Aborted on navigation.
+    }
+  };
+  const coldSummaryHandler = async (route: Parameters<Parameters<Page["route"]>[1]>[0]) => {
+    if (route.request().method() === "GET") {
+      const response = await route.fetch();
+      if (!authMeReleased) {
+        summaryResolvedBeforeAuthMe = true;
+      }
+      await route.fulfill({ response });
+      setTimeout(releaseAuthMe, 400);
+      return;
+    }
+    try {
+      await route.continue();
+    } catch {
+      // Aborted on navigation.
+    }
+  };
+
+  await page.route("**/api/auth/me", authMeHandler);
+  await page.route("**/api/dashboard/summary**", coldSummaryHandler);
+
+  try {
+    const authMeDone = page.waitForResponse(
+      (res) => res.url().includes("/api/auth/me") && res.request().method() === "GET" && res.status() === 200,
+      { timeout: 15_000 },
+    );
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+    await expect(page.getByTestId("kpi-total-runs")).toBeVisible({ timeout: 15_000 });
+    expect(summaryResolvedBeforeAuthMe, "/api/dashboard/summary must resolve before /api/auth/me").toBe(true);
+    await authMeDone;
+    // Let SessionGate's .then handler run setQueryCacheOwner() before switching routes.
+    await page.waitForTimeout(100);
+  } finally {
+    clearTimeout(safetyTimer);
+    releaseAuthMe();
+    await page.unroute("**/api/auth/me", authMeHandler);
+    await page.unroute("**/api/dashboard/summary**", coldSummaryHandler);
+  }
+
+  await page.evaluate(() => {
+    const probe = { skeletons: [] as string[] };
+    (window as unknown as { __swrProbe?: typeof probe }).__swrProbe = probe;
+    const selector =
+      '[data-slot="skeleton"], [aria-label="Loading dashboard"], [data-testid="table-skeleton-row"], [data-testid="task-history-skeleton"]';
+    const observer = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        for (const node of mutation.addedNodes) {
+          if (!(node instanceof Element)) continue;
+          if (node.matches(selector) || node.querySelector(selector)) {
+            probe.skeletons.push(
+              `${window.location.pathname}: ${node.getAttribute("data-testid") ?? node.getAttribute("data-slot") ?? node.tagName}`,
+            );
+          }
+        }
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
+
+  const tasksLoaded = page
+    .waitForResponse(
+      (res) => res.url().includes("/api/dags") && res.request().method() === "GET" && res.status() === 200,
+      { timeout: 15_000 },
+    )
+    .catch(() => undefined);
+  await page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Tasks" }).click();
+  await expect(page).toHaveURL(/\/tasks$/);
+  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible({ timeout: 15_000 });
+  // Let the initial cold load of /tasks finish so its skeleton isn't mistaken for a Dashboard switch flash.
+  await tasksLoaded;
+  await expect(page.locator('[data-slot="skeleton"]')).toHaveCount(0, { timeout: 15_000 });
+  await page.waitForTimeout(300);
+
+  await page.evaluate(() => {
+    const probe = (window as unknown as { __swrProbe?: { skeletons: string[] } }).__swrProbe;
+    if (probe) probe.skeletons = [];
+  });
+
+  await page.route("**/api/dashboard/summary**", async (route) => {
+    if (route.request().method() === "GET") {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    try {
+      await route.continue();
+    } catch {
+      // Aborted on navigation.
+    }
+  });
+
+  await page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Dashboard" }).click();
+  await expect(page.getByTestId("kpi-total-runs")).toBeVisible({ timeout: 500 });
+  await page.waitForTimeout(350);
+
+  const skeletons = await page.evaluate(
+    () => (window as unknown as { __swrProbe?: { skeletons: string[] } }).__swrProbe?.skeletons ?? [],
+  );
+  expect(skeletons, "cold-start Dashboard cache must survive delayed /api/auth/me").toEqual([]);
+});
+
 test("logging out and signing in as a restricted user clears all cached admin data", async ({
   page,
 }) => {
