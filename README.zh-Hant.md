@@ -14,6 +14,7 @@ Worker 會處理 `bash`、`python`、`python_branch`、`python_sensor`、`sql_ex
 - `frontend/` — Next.js、Ant Design、React Flow 佔位
 - `docker-compose.yml` — Docker Desktop 一鍵啟動棧。沒有 nginx 容器
 - `docker-compose.live-sql.yml` — 僅供測試使用的 MySQL 8.4 與 PostgreSQL 16。`docker compose up` 不會啟動它
+- `examples/demo-db/` — 可選的 `--profile demo-db` 沙盒 PostgreSQL 種子 SQL 與可匯入的 SQL 算子範例任務 JSON
 - `docs/nginx.example.conf` — 可選的反向代理範例，應用程式本身不會讀取
 - `docs/attempt-log-standard.md` — attempt log 行格式與算子訊息（唯一權威來源）
 - `docs/custom-operators.zh-Hant.md` — 自訂算子外掛：manifest、SDK、掛載與管理頁重新載入
@@ -113,6 +114,21 @@ LIVE_SQL=0 pytest
 ```
 
 `pytest` 需要 `TEST_POSTGRES_URL`，並將整套測試跑在 PostgreSQL 16 上，同時執行模擬的 MySQL、PostgreSQL、Oracle driver 測試。標記為 `live_sql` 的測試會開啟真實的 PyMySQL 與 psycopg 連線。當 `LIVE_SQL` 未設定時，若設定的 port 沒有程序接受 TCP 連線，這些測試會被 skip。`LIVE_SQL=1` 會令伺服器無法連線時 fail 而非 skip。CI 在啟動測試 compose 之後設定 `LIVE_SQL=1`，因此無法啟動的資料庫會令該 job fail。`LIVE_SQL=0` 即使有伺服器正在監聽也會 skip。有 port 正在監聽時便會實際執行：這些測試不會 mock `connect`。
+
+## 可選 Demo DB 沙盒
+
+預設的 `docker compose up` 不會啟動任何沙盒資料庫。若想在不影響 TaskOps 自身 metadata 資料庫的前提下，實測全部 6 個資料庫算子（`sql_execute`、`sql_check`、`sql_branch`、`sql_export`、`file_import`、`sql_sensor`），請啟動可選的 `demo-db` profile：
+
+```bash
+docker compose --profile demo-db up -d
+```
+
+1. 於 **Connections → Data Sources** 新增名為 **`demo-postgres`** 的 PostgreSQL 連線：
+   - Compose 內部 JDBC URL：`jdbc:postgresql://demo-db:5432/taskops_demo`（主機端：`jdbc:postgresql://127.0.0.1:5433/taskops_demo`）
+   - 使用者名稱／密碼：`demo_user`／`demo_pass`
+   - SQL 連線直接連線，無需設定任何內網放行環境變數（`HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS` 僅適用於 HTTP 算子）。
+2. 於 **Tasks → Import JSON** 匯入 `examples/demo-db/sql-operators-demo.taskops.json`，發佈並觸發執行。
+3. 資料表說明、覆寫變數與清理方式請見 [`examples/demo-db/README.md`](examples/demo-db/README.md)。
 
 ## API
 

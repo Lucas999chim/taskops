@@ -13,7 +13,7 @@ import {
 } from "@/lib/brandIcon";
 import { useSystemEnv } from "@/lib/envBadge";
 
-export const MAX_BRAND_ICON_BYTES = 512 * 1024;
+export const MAX_BRAND_ICON_BYTES = 5 * 1024 * 1024;
 export const BRAND_ICON_ACCEPT = ".png,.webp,.jpg,.jpeg,.ico";
 
 function explain(body: unknown, status: number): string {
@@ -51,7 +51,7 @@ export function BrandIconCard() {
     if (file.size > MAX_BRAND_ICON_BYTES) {
       setSelectedFile(null);
       input.value = "";
-      setError("Brand icon must be 512 KB or smaller.");
+      setError("Brand icon must be 5 MB or smaller.");
       return;
     }
     setSelectedFile(file);
@@ -204,7 +204,8 @@ export function BrandIconCard() {
           className="block w-full cursor-pointer rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs text-fg-secondary outline-none file:mr-3 file:cursor-pointer file:rounded file:border-0 file:bg-surface-2 file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-foreground hover:border-fg-muted focus-visible:ring-2 focus-visible:ring-ring/60 disabled:cursor-not-allowed disabled:opacity-50"
         />
         <span className="text-[11px] leading-4 text-fg-muted">
-          PNG, WebP, JPEG, or ICO only, up to 512 KB. SVG, HTML, and other file types are rejected.
+          PNG, WebP, JPEG, or ICO only, up to 5 MB. Larger images are automatically resized and
+          optimized for sidebar and favicon use. SVG, HTML, and other file types are rejected.
         </span>
       </div>
 
