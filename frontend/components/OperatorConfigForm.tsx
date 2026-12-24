@@ -14,10 +14,8 @@ import { Trash2 } from "lucide-react";
 import { PluginConfigForm } from "@/components/PluginConfigForm";
 import type { ConnectionLists } from "@/lib/connectionCatalog";
 import {
-  formatEnv,
   isOperator,
   operatorLabel,
-  parseEnvText,
   shortCircuitModeConfig,
   type NodeOperator,
   type OperatorConfig,
@@ -62,6 +60,7 @@ import {
   editorField,
   operatorFields,
 } from "@/components/operators/OperatorFieldDispatch";
+import { EnvVarsEditor } from "@/components/operators/EnvVarsEditor";
 import { ShortCircuitFields } from "@/components/operators/ShortCircuitFields";
 import { sheetEditors } from "@/components/operators/SqlOperatorFields";
 
@@ -117,7 +116,7 @@ export function OperatorConfigForm({
   focusField?: { nodeId: string; field: string; token: number } | null;
 }) {
   const [tab, setTab] = useState<InspectorTab>("config");
-  const [envText, setEnvText] = useState(() => formatEnv(node.data.config.env));
+  const [envHasError, setEnvHasError] = useState(false);
   const formRef = useRef<HTMLDivElement>(null);
   const handledFocusRef = useRef<number | null>(null);
   const focusToken = focusField && focusField.nodeId === node.id ? focusField.token : null;
@@ -132,7 +131,10 @@ export function OperatorConfigForm({
       const switchFrame = window.requestAnimationFrame(() => setTab(targetTab));
       return () => window.cancelAnimationFrame(switchFrame);
     }
-    const frame = window.requestAnimationFrame(() => {
+    let cancelled = false;
+    let retryFrame: number | null = null;
+    const focusTarget = (allowRetry: boolean) => {
+      if (cancelled) return;
       const root = formRef.current ?? document.getElementById("design-inspector");
       if (!root) return;
       const field = root.querySelector<HTMLElement>(
@@ -143,10 +145,20 @@ export function OperatorConfigForm({
         const focusable = firstFocusTarget(field);
         if (focusable) focusable.focus({ preventScroll: true });
         else field.focus({ preventScroll: true });
+        handledFocusRef.current = focusToken;
+      } else if (allowRetry) {
+        // A collapsible Block may have expanded on this render; retry once.
+        retryFrame = window.requestAnimationFrame(() => focusTarget(false));
+      } else {
+        handledFocusRef.current = focusToken;
       }
-      handledFocusRef.current = focusToken;
-    });
-    return () => window.cancelAnimationFrame(frame);
+    };
+    const frame = window.requestAnimationFrame(() => focusTarget(true));
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+      if (retryFrame !== null) window.cancelAnimationFrame(retryFrame);
+    };
   }, [focusFieldName, focusToken, tab, validationIssues]);
 
   const config = node.data.config;
@@ -171,7 +183,16 @@ export function OperatorConfigForm({
   const xcomHint = showPass ? xcomUsageHint(operator) : null;
   const editor = builtin ? editorField(operator, config) : null;
   const hasConfigErrors = !readOnly && validationIssues.some((issue) => issue.tab === "config");
-  const hasAdvancedErrors = !readOnly && validationIssues.some((issue) => issue.tab === "advanced");
+  const hasAdvancedErrors =
+    !readOnly &&
+    (validationIssues.some((issue) => issue.tab === "advanced") || envHasError);
+  const hasEnvOrWorkdir =
+    (config.env != null && Object.keys(config.env).length > 0) ||
+    config.keep_working_directory === true;
+  const providerFocusField =
+    focusToken !== null && focusFieldName !== null
+      ? { field: focusFieldName, token: focusToken }
+      : null;
 
   function patch(partial: OperatorConfig, passOutput = node.data.passOutput) {
     onChange({ ...config, ...partial }, passOutput);
@@ -183,6 +204,7 @@ export function OperatorConfigForm({
       triggered={validationTriggered}
       readOnly={readOnly}
       config={config}
+      focusField={providerFocusField}
     >
     <div className="inspector" ref={formRef}>
       <InspectorHeader
@@ -211,8 +233,8 @@ export function OperatorConfigForm({
       </div>
 
       {tab === "config" ? (
-        <div className="inspector-tab-panel" role="tabpanel" aria-label="Config">
-          <Block title="Node">
+        <div key="config" className="inspector-tab-panel" role="tabpanel" aria-label="Config">
+          <Block key="node" title="Node">
             <Fields readOnly={readOnly}>
               <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
               <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
@@ -220,7 +242,12 @@ export function OperatorConfigForm({
           </Block>
 
           {operator !== "start" ? (
-            <Block title="Trigger rule">
+            <Block
+              key="trigger-rule"
+              title="Trigger rule"
+              defaultOpen={triggerRule !== "all_success"}
+              fieldNames={["trigger_rule"]}
+            >
               <Fields readOnly={readOnly}>
                 <Field
                   label="Trigger rule"
@@ -263,7 +290,7 @@ export function OperatorConfigForm({
               readOnly={readOnly}
             />
           ) : pluginEntry ? (
-            <Block title={`Plugin · ${pluginEntry.label}`}>
+            <Block key="plugin" title={`Plugin · ${pluginEntry.label}`}>
               <Fields readOnly={readOnly}>
                 <PluginConfigForm
                   entry={pluginEntry}
@@ -282,7 +309,7 @@ export function OperatorConfigForm({
               loading={loadingSchema}
             />
           ) : (
-            <Block title="Operator">
+            <Block key="operator" title="Operator">
               <Fields readOnly={readOnly}>
                 {operator === "short_circuit" ? (
                   <ShortCircuitFields
@@ -339,7 +366,7 @@ export function OperatorConfigForm({
           )}
         </div>
       ) : (
-        <div className="inspector-tab-panel" role="tabpanel" aria-label="Advanced">
+        <div key="advanced" className="inspector-tab-panel" role="tabpanel" aria-label="Advanced">
           {!builtin && pluginEntry === null ? (
             <Typography.Paragraph type="secondary" className="inspector-note">
               No editable advanced settings: this node&apos;s plugin is not available.
@@ -357,7 +384,17 @@ export function OperatorConfigForm({
                   or environment. Switch to SQL mode for executable run limits.
                 </Typography.Paragraph>
               ) : (
-              <Block title="Run limits">
+              <Block
+                key="run-limits"
+                title="Run limits"
+                defaultOpen
+                fieldNames={[
+                  "timeout_seconds",
+                  "max_retries",
+                  "retry_delay_seconds",
+                  "retry_exponential_backoff",
+                ]}
+              >
                 <Fields readOnly={readOnly}>
                   <TimeoutSecondsField
                     key={node.id}
@@ -427,25 +464,27 @@ export function OperatorConfigForm({
               )}
 
               {showEnv ? (
-                <Block title="Environment">
+                <Block
+                  key="environment"
+                  title="Environment"
+                  defaultOpen={hasEnvOrWorkdir}
+                  hasError={envHasError}
+                  fieldNames={["env", "keep_working_directory"]}
+                >
                   <Fields readOnly={readOnly}>
-                    <Field
-                      label="Environment variables"
-                      fieldName="env"
-                      hint="One KEY=value per line. These are added to the operator process."
-                    >
-                      <Input.TextArea
-                        value={envText}
-                        autoSize={{ minRows: 3, maxRows: 6 }}
-                        placeholder="KEY=value"
-                        onChange={(event) => {
-                          const text = event.target.value;
-                          setEnvText(text);
-                          const env = parseEnvText(text);
-                          patch({ env: Object.keys(env).length > 0 ? env : undefined });
-                        }}
+                    <div className="inspector-field" data-field="env">
+                      <span className="inspector-label">Environment variables</span>
+                      <EnvVarsEditor
+                        value={config.env}
+                        readOnly={readOnly}
+                        onValidationChange={setEnvHasError}
+                        onChange={(env) => patch({ env })}
                       />
-                    </Field>
+                      <span className="inspector-hint">
+                        Added to the operator process. Paste KEY=value lines into a key field to
+                        add multiple rows at once.
+                      </span>
+                    </div>
                     <div className="inspector-checkbox">
                       <Checkbox
                         checked={config.keep_working_directory === true}
@@ -471,7 +510,7 @@ export function OperatorConfigForm({
               ) : null}
 
               {showPass ? (
-                <Block title="Data hand-off">
+                <Block key="data-handoff" title="Data hand-off">
                   <div className="inspector-switch-row">
                     <div>
                       <span id={`pass-output-${node.id}`} className="inspector-switch-label">

@@ -196,7 +196,7 @@ describe("nodeSummary", () => {
     ).toBe("Task 42 · wait");
     expect(
       nodeSummary(node("trigger_task", { target_dag_id: "42", wait_for_completion: false })),
-    ).toBe("Task 42 · fire and forget");
+    ).toBe("Task 42 · async");
     expect(nodeSummary(node("trigger_task", { target_dag_id: "" }))).toBe("");
   });
 

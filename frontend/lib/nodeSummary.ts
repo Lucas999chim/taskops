@@ -285,7 +285,7 @@ export function nodeSummary(
       const target = text(config.target_dag_id);
       if (!target) return "";
       return config.wait_for_completion === false
-        ? `Task ${target} · fire and forget`
+        ? `Task ${target} · async`
         : `Task ${target} · wait`;
     }
     default:

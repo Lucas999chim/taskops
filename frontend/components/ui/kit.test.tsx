@@ -3,7 +3,13 @@ import { act, useEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { Select, Table, Tabs, type TableColumnsType } from "@/components/ui/kit";
+import {
+  computeSelectMenuPosition,
+  Select,
+  Table,
+  Tabs,
+  type TableColumnsType,
+} from "@/components/ui/kit";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -300,5 +306,86 @@ describe("kit.Tabs repeat click", () => {
     act(() => tabs()[1]?.click());
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenCalledWith("teams");
+  });
+});
+
+describe("kit.Select anti-truncation", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("expands to fit content width, shifts left near the right edge, and caps to viewport", () => {
+    // Near the right edge of a 1440px viewport: 320px trigger at x=1100, 420px content.
+    const shifted = computeSelectMenuPosition(
+      { left: 1100, top: 200, bottom: 236, width: 320 },
+      1440,
+      900,
+      420,
+    );
+    expect(shifted.minWidth).toBe(320);
+    expect(shifted.maxWidth).toBe(1424);
+    expect(shifted.width).toBe("max-content");
+    expect(shifted.left).toBe(1012);
+    expect(shifted.left + 420).toBeLessThanOrEqual(1440 - 8);
+
+    // Narrow viewport caps maxWidth cleanly without negative left.
+    const narrow = computeSelectMenuPosition(
+      { left: 200, top: 760, bottom: 796, width: 300 },
+      360,
+      800,
+      500,
+    );
+    expect(narrow.maxWidth).toBe(344);
+    expect(narrow.minWidth).toBe(300);
+    expect(narrow.left).toBe(8);
+    expect(narrow.transform).toBe("translateY(-100%)");
+  });
+
+  it("renders full title tooltips and wrapping option labels without truncation", () => {
+    const longLabel = "None failed, at least one succeeded (branch join)";
+    act(() =>
+      root.render(
+        <Select
+          aria-label="Trigger rule"
+          value="none_failed_min_one_success"
+          options={[
+            {
+              value: "all_success",
+              label: "All upstream succeeded",
+            },
+            {
+              value: "none_failed_min_one_success",
+              label: longLabel,
+              description: "Wait for parents and ignore unselected branches.",
+            },
+          ]}
+        />,
+      ),
+    );
+    const trigger = container.querySelector<HTMLButtonElement>('[role="combobox"]')!;
+    expect(trigger.getAttribute("title")).toBe(longLabel);
+
+    act(() => trigger.click());
+    const option = document.body.querySelector<HTMLButtonElement>(
+      '[role="option"][data-value="none_failed_min_one_success"]',
+    )!;
+    expect(option.getAttribute("title")).toBe(
+      `${longLabel} — Wait for parents and ignore unselected branches.`,
+    );
+    const labelSpan = option.querySelector("span.whitespace-normal");
+    expect(labelSpan).not.toBeNull();
+    expect(labelSpan?.textContent).toBe(longLabel);
+    expect(labelSpan?.className).toContain("break-words");
+    expect(labelSpan?.className).not.toContain("truncate");
   });
 });

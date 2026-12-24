@@ -3,7 +3,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { InspectorHeader } from "@/components/operators/OperatorFieldPrimitives";
+import {
+  Block,
+  InspectorHeader,
+} from "@/components/operators/OperatorFieldPrimitives";
+import { InspectorValidationProvider } from "@/components/operators/NodeValidationContext";
 import { UIProvider } from "@/components/ui/kit";
 import { OPERATORS, operatorLabel } from "@/lib/dagDefinition";
 import type { OperatorFlowNode } from "@/lib/dagFlow";
@@ -118,5 +122,111 @@ describe("InspectorHeader", () => {
     expect(button.className).toContain("inspector-header__try");
     expect(button.className).toContain("bg-primary");
     expect(button.className).not.toContain("bg-transparent");
+  });
+});
+
+describe("Block collapsible sections", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    document.body.innerHTML = "";
+  });
+
+  it("toggles open/closed state with aria-expanded and aria-controls", () => {
+    act(() => {
+      root.render(
+        <Block title="Environment" defaultOpen={false}>
+          <div data-testid="env-body">Body content</div>
+        </Block>,
+      );
+    });
+    const section = container.querySelector<HTMLElement>("section.inspector-block")!;
+    const button = container.querySelector<HTMLButtonElement>("button.inspector-block__header")!;
+    expect(section.getAttribute("data-expanded")).toBe("false");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector('[data-testid="env-body"]')).toBeNull();
+
+    act(() => button.click());
+    expect(section.getAttribute("data-expanded")).toBe("true");
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    const panelId = button.getAttribute("aria-controls")!;
+    expect(document.getElementById(panelId)?.textContent).toContain("Body content");
+
+    act(() => button.click());
+    expect(section.getAttribute("data-expanded")).toBe("false");
+    expect(container.querySelector('[data-testid="env-body"]')).toBeNull();
+  });
+
+  it("shows an error dot when collapsed with an error and auto-expands on focusField", () => {
+    const issues = [
+      {
+        nodeId: "n1",
+        field: "timeout_seconds",
+        message: "Bad timeout",
+        tab: "advanced" as const,
+      },
+    ];
+    act(() => {
+      root.render(
+        <InspectorValidationProvider
+          issues={issues}
+          triggered
+          readOnly={false}
+          config={{}}
+          focusField={null}
+        >
+          <Block
+            title="Run limits"
+            defaultOpen={false}
+            fieldNames={["timeout_seconds"]}
+          >
+            <div data-field="timeout_seconds">Timeout input</div>
+          </Block>
+        </InspectorValidationProvider>,
+      );
+    });
+    // Auto-expands on initial error.
+    expect(
+      container.querySelector<HTMLButtonElement>("button.inspector-block__header")?.getAttribute("aria-expanded"),
+    ).toBe("true");
+
+    // User manually collapses it; error dot appears on the collapsed header.
+    act(() => {
+      container.querySelector<HTMLButtonElement>("button.inspector-block__header")?.click();
+    });
+    expect(container.querySelector('[data-testid="inspector-block-error-dot"]')).not.toBeNull();
+
+    // focusField targeting timeout_seconds auto-expands the section again.
+    act(() => {
+      root.render(
+        <InspectorValidationProvider
+          issues={issues}
+          triggered
+          readOnly={false}
+          config={{}}
+          focusField={{ field: "timeout_seconds", token: 1 }}
+        >
+          <Block
+            title="Run limits"
+            defaultOpen={false}
+            fieldNames={["timeout_seconds"]}
+          >
+            <div data-field="timeout_seconds">Timeout input</div>
+          </Block>
+        </InspectorValidationProvider>,
+      );
+    });
+    expect(
+      container.querySelector<HTMLButtonElement>("button.inspector-block__header")?.getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(container.querySelector('[data-field="timeout_seconds"]')).not.toBeNull();
   });
 });
