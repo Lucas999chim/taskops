@@ -16,6 +16,11 @@ from app.database import get_session_factory
 from app.models.smtp_connection import SmtpConnection
 from app.services.logs import log_message
 from app.services.html_sanitize import sanitize_body_html
+from app.services.operators.send_email import (
+    EmailRejected,
+    _prepared_for_check,
+    parse_send_email,
+)
 from app.worker import poll_once
 
 pytestmark = pytest.mark.usefixtures("sequential_executor_for_legacy_tests")
@@ -563,6 +568,69 @@ def test_dry_run_does_not_open_smtp_or_require_the_file(client):
     assert broken_body["status"] == "failed"
     broken_log, _broken_messages = _log(client, broken_body["id"], _attempt(broken_body)["id"])
     assert "dry-run: send_email: host is invalid" in broken_log or "from address is invalid" in broken_log
+
+
+def _dry_run_address_problem(config: dict) -> str | None:
+    prepared, problem = _prepared_for_check({"smtp_connection": "1", **config})
+    if problem is not None:
+        return problem
+    try:
+        mail = parse_send_email(prepared)
+    except EmailRejected as exc:
+        return exc.reason
+    assert mail.to or mail.cc or mail.bcc
+    return None
+
+
+@pytest.mark.parametrize(
+    "to",
+    [
+        "prefix-{{ var.alert_to }}",
+        "{{ var.local }}@example.com",
+        "ops-{{ ds_nodash }}@example.com",
+        "prefix-{{ var.alert_to }}, second@example.com",
+        "prefix-{{ input.owner }}; Ops <{{ xcom.prep.owner }}>",
+        "{{ ds }}-{{ xcom.prep.owner }}@example.com",
+    ],
+)
+def test_dry_run_accepts_prefixed_and_mixed_dynamic_recipients(to):
+    assert _dry_run_address_problem({"to": to}) is None
+
+
+@pytest.mark.parametrize(
+    ("to", "reason"),
+    [
+        (
+            "prefix-{{ var.alert_to }}\r\nBcc: evil@example.com",
+            "address must not contain control characters",
+        ),
+        ("Ops <{{ var.alert_to }}", "address is invalid"),
+        ("Ops {{ var.alert_to }}>", "address is invalid"),
+        ("prefix-{{ var.alert_to", "address is invalid"),
+        ("prefix-{{ var.alert_to }}}}", "address is invalid"),
+        ("prefix-{{ var.to@example.com", "address is invalid"),
+        ("bad address-{{ var.alert_to }}", "address is invalid"),
+        ("a@b-{{ var.alert_to }}@example.com", "address is invalid"),
+        ("a@@{{ var.alert_to }}", "address is invalid"),
+        ("prefix-{{ ds }}", "address is invalid"),
+        ("{{ ds }}", "address is invalid"),
+        ("not-an-email", "address is invalid"),
+        ("@{{ var.alert_to }}", "address is invalid"),
+        ("<>", "address is invalid"),
+        ("a@example.com, <>", "address is invalid"),
+    ],
+)
+def test_dry_run_still_rejects_invalid_literals_around_placeholders(to, reason):
+    assert _dry_run_address_problem({"to": to}) == reason
+
+
+def test_dry_run_accepts_prefixed_dynamic_copy_recipient():
+    config = {
+        "to": "owner@example.com",
+        "cc": "prefix-{{ var.alert_to }}",
+        "bcc": "Ops <{{ input.auditor }}>",
+    }
+    assert _dry_run_address_problem(config) is None
 
 
 def test_dry_run_accepts_templated_recipients_and_rejects_invalid_literals(client):

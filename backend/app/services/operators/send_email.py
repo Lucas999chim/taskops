@@ -162,18 +162,30 @@ def _prepared_for_check(config: Mapping[str, object]) -> tuple[dict, str | None]
     as ``ops-{{ ds_nodash }}@example.com`` would otherwise look like a broken
     literal address. Dynamic placeholders that can render to a whole mailbox
     (``var.*``, ``input.*``, ``xcom.*``) defer the strict address check only for
-    the mailbox they occupy; literal recipients around them are still checked.
+    the mailbox they occupy; literal recipients and malformed syntax around
+    them are still checked.
     """
     prepared = dict(config)
     for key in ("to", "cc", "bcc"):
         value = config.get(key)
-        if not isinstance(value, str) or not placeholder_spans(value):
+        if not isinstance(value, str):
             continue
         text, problem = _synthetic_addresses(value)
         if problem is not None:
             return prepared, problem
         prepared[key] = text
     return prepared, None
+
+
+def _without_placeholders(text: str) -> str:
+    spans = placeholder_spans(text)
+    pieces: list[str] = []
+    cursor = 0
+    for span in spans:
+        pieces.append(text[cursor : span.start])
+        cursor = span.end
+    pieces.append(text[cursor:])
+    return "".join(pieces)
 
 
 def _synthetic_addresses(value: str) -> tuple[str, str | None]:
@@ -186,11 +198,18 @@ def _synthetic_addresses(value: str) -> tuple[str, str | None]:
             continue
         mailbox = text
         if "<" in text or ">" in text:
+            if text.count("<") != 1 or text.count(">") != 1:
+                return "", "address is invalid"
             start = text.find("<")
             end = text.find(">", start + 1)
-            if start < 0 or end < 0:
+            if start < 0 or end < start or text[end + 1 :].strip():
                 return "", "address is invalid"
             mailbox = text[start + 1 : end].strip()
+        if mailbox == "":
+            return "", "address is invalid"
+        leftover = _without_placeholders(text)
+        if "{{" in leftover or "}}" in leftover:
+            return "", "address is invalid"
         spans = placeholder_spans(mailbox)
         if not spans:
             resolved.append(mailbox)
@@ -202,15 +221,32 @@ def _synthetic_addresses(value: str) -> tuple[str, str | None]:
             cursor = span.end
         pieces.append(mailbox[cursor:])
         literal = "".join(pieces)
-        if "{{" in literal or "}}" in literal:
-            return "", "address is invalid"
-        if literal == "" and all(
+        dynamic = [
             _dynamic_address_placeholder(mailbox[span.start : span.end])
             for span in spans
-        ):
+        ]
+        if literal == "" and all(dynamic):
             # The whole mailbox comes from a run-time value; only its presence
             # was validated (check_templates already checked the reference).
             resolved.append("placeholder@example.invalid")
+            continue
+        if any(dynamic) and "@" not in literal:
+            # A dynamic placeholder can supply the ``@domain`` part at run
+            # time, as in ``prefix-{{ var.alert_to }}``. Keep every literal
+            # character in place so invalid spacing or extra syntax still
+            # fails the strict address check below.
+            substituted: list[str] = []
+            supplied = False
+            for index, piece in enumerate(pieces):
+                substituted.append(piece)
+                if index >= len(spans):
+                    continue
+                if dynamic[index] and not supplied:
+                    substituted.append("placeholder@example.invalid")
+                    supplied = True
+                else:
+                    substituted.append("x")
+            resolved.append("".join(substituted))
             continue
         # Keep the surrounding literal text checkable: each placeholder that
         # stays inside an address contributes a safe token instead of spaces.

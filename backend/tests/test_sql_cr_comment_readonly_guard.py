@@ -21,7 +21,6 @@ from app.services.operators.sql_export import (
 from app.services.operators.sql_readonly import ReadonlySqlRejected
 from app.services.operators.sql_sensor import parse_spec
 from app.services.sql_statement import (
-    SqlStatementError,
     sequence_mutation_function,
     split_statements,
     statement_selects_into,
@@ -117,8 +116,8 @@ def test_cr_line_comment_cannot_hide_select_into(sql):
 @pytest.mark.parametrize(
     "sql",
     [
-        "EXPLAIN (ANALYZE -- note\r) (DELETE FROM items)",
-        "EXPLAIN (ANALYZE -- note\r) (UPDATE items SET x = 1)",
+        "EXPLAIN (ANALYZE -- note\r) (WITH x AS (DELETE FROM items RETURNING *) SELECT 1)",
+        "EXPLAIN (ANALYZE -- note\r) (WITH x AS (UPDATE items SET x = 1 RETURNING *) SELECT 1)",
         "WITH x AS (SELECT 1 -- note\r) INSERT INTO items VALUES (1)",
     ],
 )
@@ -139,11 +138,10 @@ def test_cr_line_comment_inside_parentheses_keeps_readable_queries(sql):
     assert statement_selects_into(sql) is False
 
 
-def test_escaped_uescape_hex_literal_stays_fail_closed():
+def test_escaped_uescape_hex_literal_is_decoded_and_rejected_as_write():
     sql = r'''SELECT U&"nex!0074val" UESCAPE E'\x21'('seq')'''
-    with pytest.raises(SqlStatementError):
-        sequence_mutation_function(sql)
-    with pytest.raises(ExportRejected):
+    assert sequence_mutation_function(sql) == "nextval"
+    with pytest.raises(ExportRejected, match="not allowed"):
         single_result_statement(sql)
 
 

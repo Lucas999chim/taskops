@@ -370,11 +370,122 @@ def _decode_unicode_identifier_body(raw: str, escape: str) -> str | None:
     return "".join(decoded)
 
 
+_C_ESCAPE_SIMPLE = {
+    "b": "\b",
+    "f": "\f",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+}
+_OCTAL_DIGITS = frozenset("01234567")
+_UESCAPE_FORBIDDEN = frozenset("\"'+")
+
+
+def _decode_c_string_literal(sql: str, quote_index: int) -> tuple[str, int] | None:
+    """Decode a PostgreSQL ``E'...'`` literal starting at ``quote_index``.
+
+    Returns ``(decoded, token_end)`` or None when the literal is unterminated
+    or contains a malformed escape. Supports the standard C-style escapes that
+    PostgreSQL accepts: ``\\b``/``\\f``/``\\n``/``\\r``/``\\t``, one to three
+    octal digits, one or two hex digits after ``\\x``, ``\\uXXXX``,
+    ``\\UXXXXXXXX``, doubled quotes, and backslash-escaped literal characters.
+    """
+    out = bytearray()
+    index = quote_index + 1
+    length = len(sql)
+    while index < length:
+        char = sql[index]
+        if char == "'":
+            if sql.startswith("''", index):
+                out.extend(b"'")
+                index += 2
+                continue
+            try:
+                return out.decode("utf-8"), index + 1
+            except UnicodeDecodeError:
+                return None
+        if char != "\\":
+            try:
+                out.extend(char.encode("utf-8"))
+            except UnicodeEncodeError:
+                return None
+            index += 1
+            continue
+        if index + 1 >= length:
+            return None
+        escaped = sql[index + 1]
+        simple = _C_ESCAPE_SIMPLE.get(escaped)
+        if simple is not None:
+            out.extend(simple.encode("utf-8"))
+            index += 2
+            continue
+        if escaped in _OCTAL_DIGITS:
+            end = index + 2
+            while end < length and end < index + 4 and sql[end] in _OCTAL_DIGITS:
+                end += 1
+            value = int(sql[index + 1 : end], 8)
+            if value > 0xFF:
+                return None
+            out.append(value)
+            index = end
+            continue
+        if escaped == "x":
+            end = index + 2
+            while end < length and end < index + 4 and sql[end] in _HEX_DIGITS:
+                end += 1
+            if end == index + 2:
+                return None
+            out.append(int(sql[index + 2 : end], 16))
+            index = end
+            continue
+        if escaped in "uU":
+            digits_needed = 4 if escaped == "u" else 8
+            start = index + 2
+            end = start + digits_needed
+            digits = sql[start:end]
+            if len(digits) != digits_needed or any(
+                digit not in _HEX_DIGITS for digit in digits
+            ):
+                return None
+            codepoint = int(digits, 16)
+            if (
+                codepoint == 0
+                or codepoint > 0x10FFFF
+                or 0xD800 <= codepoint <= 0xDFFF
+            ):
+                return None
+            out.extend(chr(codepoint).encode("utf-8"))
+            index = end
+            continue
+        # PostgreSQL treats a backslash before any other character as quoting
+        # that character literally (\\, \', \", \+, etc.).
+        try:
+            out.extend(escaped.encode("utf-8"))
+        except UnicodeEncodeError:
+            return None
+        index += 2
+    return None
+
+
+def _valid_uescape_char(value: str) -> bool:
+    """True when ``value`` is a single legal PostgreSQL UESCAPE character."""
+    return (
+        len(value) == 1
+        and value not in _UESCAPE_FORBIDDEN
+        and value not in _HEX_DIGITS
+        and not value.isspace()
+        and ord(value) >= 32
+        and ord(value) != 127
+    )
+
+
 def _uescape_after_identifier(sql: str, quote_end: int) -> tuple[str, int] | None:
-    """Read an optional ``UESCAPE 'c'`` clause after a quoted identifier.
+    """Read an optional ``UESCAPE 'c'`` or ``UESCAPE E'...'`` clause.
 
     Returns ``(escape_char, token_end)``, defaulting to backslash when no
-    UESCAPE keyword follows. Returns None for a malformed clause.
+    UESCAPE keyword follows. Returns None for a malformed clause or an invalid
+    escape character (hex digit, plus sign, quote, whitespace, control,
+    multi-character literal, or malformed C-style literal).
     """
     probe = _skip_space_and_comments(sql, quote_end)
     if probe >= len(sql):
@@ -385,27 +496,28 @@ def _uescape_after_identifier(sql: str, quote_end: int) -> tuple[str, int] | Non
     ):
         return "\\", quote_end
     literal = _skip_space_and_comments(sql, after)
+    if literal >= len(sql):
+        return None
     if (
-        literal < len(sql)
-        and sql[literal] in "Ee"
+        sql[literal] in "Ee"
         and literal + 1 < len(sql)
         and sql[literal + 1] == "'"
         and (literal == 0 or not _is_identifier_char(sql[literal - 1]))
     ):
-        literal += 1
-    if literal >= len(sql) or sql[literal] != "'":
-        return None
-    end = _skip_single_quoted(sql, literal)
-    if end <= literal + 1 or sql[end - 1 : end] != "'":
-        return None
-    content = sql[literal + 1 : end - 1]
-    if content == "''":
-        escape = "'"
-    elif len(content) == 1:
-        escape = content
+        decoded = _decode_c_string_literal(sql, literal + 1)
+        if decoded is None:
+            return None
+        content, end = decoded
     else:
+        if sql[literal] != "'":
+            return None
+        end = _skip_single_quoted(sql, literal)
+        if end <= literal + 1 or sql[end - 1 : end] != "'":
+            return None
+        content = sql[literal + 1 : end - 1]
+    if not _valid_uescape_char(content):
         return None
-    return escape, end
+    return content, end
 
 
 def _read_unicode_quoted_identifier(
