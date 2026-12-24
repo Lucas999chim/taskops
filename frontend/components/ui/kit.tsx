@@ -38,6 +38,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -384,6 +385,40 @@ type SelectProps<T = string> = {
   size?: "small" | "middle" | "large";
 };
 
+export function computeSelectMenuPosition(
+  rect: Pick<DOMRect, "left" | "top" | "bottom" | "width">,
+  viewportWidth: number,
+  viewportHeight: number,
+  measuredWidth?: number | null,
+): {
+  left: number;
+  top: number;
+  transform?: string;
+  maxHeight: number;
+  minWidth: number;
+  maxWidth: number;
+  width: "max-content";
+} {
+  const gutter = 8;
+  const maxWidth = Math.max(180, viewportWidth - gutter * 2);
+  const minWidth = Math.min(Math.max(rect.width, 180), maxWidth);
+  const effectiveWidth = Math.min(
+    Math.max(measuredWidth ?? 0, minWidth),
+    maxWidth,
+  );
+  const spaceBelow = viewportHeight - rect.bottom - gutter;
+  const placeAbove = spaceBelow < 180 && rect.top > 180;
+  return {
+    left: Math.max(gutter, Math.min(rect.left, viewportWidth - effectiveWidth - gutter)),
+    top: placeAbove ? rect.top - 4 : rect.bottom + 4,
+    transform: placeAbove ? "translateY(-100%)" : undefined,
+    maxHeight: Math.max(140, placeAbove ? rect.top - gutter : spaceBelow),
+    minWidth,
+    maxWidth,
+    width: "max-content",
+  };
+}
+
 export function Select<T extends string | number = string>({
   value,
   defaultValue,
@@ -410,6 +445,7 @@ export function Select<T extends string | number = string>({
   const [draft, setDraft] = useState("");
   const [active, setActive] = useState(0);
   const [rect, setRect] = useState<DOMRect | null>(null);
+  const [popWidth, setPopWidth] = useState<number | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
   const listId = useId();
   const popRef = useRef<HTMLDivElement>(null);
@@ -461,6 +497,7 @@ export function Select<T extends string | number = string>({
   function closeMenu() {
     setOpen(false);
     setDraft("");
+    setPopWidth(null);
   }
 
   function emit(next: T[]) {
@@ -501,6 +538,16 @@ export function Select<T extends string | number = string>({
     onSearchChange?.(draft);
   }, [draft, onSearchChange]);
 
+  useLayoutEffect(() => {
+    if (!open) return;
+    const node = popRef.current;
+    if (!node) return;
+    const measured = Math.ceil(node.getBoundingClientRect().width);
+    if (measured > 0) {
+      setPopWidth((previous) => (previous === measured ? previous : measured));
+    }
+  }, [open, rect, visible.length, loading, multi, selected.length]);
+
   useEffect(() => {
     if (!open) return;
     function reposition() {
@@ -515,12 +562,20 @@ export function Select<T extends string | number = string>({
           ? previous
           : next,
       );
+      const node = popRef.current;
+      if (node) {
+        const measured = Math.ceil(node.getBoundingClientRect().width);
+        if (measured > 0) {
+          setPopWidth((previous) => (previous === measured ? previous : measured));
+        }
+      }
     }
     function onDown(event: MouseEvent) {
       const target = event.target as Node;
       if (triggerRef.current?.contains(target) || popRef.current?.contains(target)) return;
       setOpen(false);
       setDraft("");
+      setPopWidth(null);
     }
     window.addEventListener("resize", reposition);
     window.addEventListener("scroll", reposition, true);
@@ -583,6 +638,13 @@ export function Select<T extends string | number = string>({
     className,
   );
 
+  const triggerTitle =
+    selected.length === 0
+      ? placeholder
+      : multi
+        ? selected.map(labelOf).join(", ")
+        : labelOf(selected[0]);
+
   const trigger =
     searchable ? (
       <input
@@ -595,6 +657,7 @@ export function Select<T extends string | number = string>({
         aria-expanded={open}
         aria-controls={`${listId}-list`}
         aria-haspopup="listbox"
+        title={triggerTitle}
         className={cn(triggerClass, "cursor-text bg-transparent focus:outline-none")}
         style={style}
         placeholder={selected.length === 0 ? placeholder : labelOf(selected[0])}
@@ -623,6 +686,7 @@ export function Select<T extends string | number = string>({
         aria-expanded={open}
         aria-controls={`${listId}-list`}
         aria-haspopup="listbox"
+        title={triggerTitle}
         className={triggerClass}
         style={style}
         disabled={disabled}
@@ -663,19 +727,16 @@ export function Select<T extends string | number = string>({
               aria-busy={loading ? "true" : undefined}
               data-loading={loading ? "true" : undefined}
               className="fixed z-[70] overflow-auto rounded-lg border border-border bg-popover p-1 shadow-xl"
-              style={(() => {
-                const spaceBelow = window.innerHeight - rect.bottom - 8;
-                const placeAbove = spaceBelow < 180 && rect.top > 180;
-                return {
-                  left: Math.max(8, Math.min(rect.left, window.innerWidth - Math.max(rect.width, 180) - 8)),
-                  top: placeAbove ? rect.top - 4 : rect.bottom + 4,
-                  transform: placeAbove ? "translateY(-100%)" : undefined,
-                  maxHeight: Math.max(140, placeAbove ? rect.top - 8 : spaceBelow),
-                  width: Math.max(rect.width, 180),
-                  zIndex: 1000,
-                  pointerEvents: "auto",
-                };
-              })()}
+              style={{
+                ...computeSelectMenuPosition(
+                  rect,
+                  window.innerWidth,
+                  window.innerHeight,
+                  popWidth,
+                ),
+                zIndex: 1000,
+                pointerEvents: "auto",
+              }}
             >
               {loading ? (
                 <div
@@ -710,6 +771,11 @@ export function Select<T extends string | number = string>({
               ) : (
                 visible.map((option, index) => {
                   const activeItem = selected.some((row) => String(row) === String(option.value));
+                  const optionText =
+                    typeof option.label === "string" ? option.label : String(option.value);
+                  const optionTitle = option.description
+                    ? `${optionText} — ${option.description}`
+                    : optionText;
                   return (
                     <button
                       key={String(option.value)}
@@ -718,28 +784,28 @@ export function Select<T extends string | number = string>({
                       data-value={String(option.value)}
                       aria-selected={activeItem}
                       disabled={option.disabled}
-                      title={option.description}
+                      title={optionTitle}
                       onClick={() => choose(option.value)}
                       className={cn(
-                        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none",
+                        "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none",
                         index === active && "bg-surface-2",
                         activeItem ? "text-foreground" : "text-fg-secondary",
                         option.disabled && "opacity-50",
                       )}
                     >
                       {multi ? (
-                        <span className={cn("flex size-4 shrink-0 items-center justify-center rounded border border-border", activeItem && "border-primary bg-primary text-primary-foreground")}>
+                        <span className={cn("mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border border-border", activeItem && "border-primary bg-primary text-primary-foreground")}>
                           {activeItem ? <Check className="size-3" /> : null}
                         </span>
                       ) : activeItem ? (
-                        <Check className="size-3.5 shrink-0 text-primary" />
+                        <Check className="mt-0.5 size-3.5 shrink-0 text-primary" />
                       ) : null}
                       <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate">
-                          {typeof option.label === "string" ? option.label : String(option.value)}
+                        <span className="whitespace-normal break-words leading-5">
+                          {optionText}
                         </span>
                         {option.description ? (
-                          <span className="text-[11px] leading-4 text-fg-muted">
+                          <span className="whitespace-normal break-words text-[11px] leading-4 text-fg-muted">
                             {option.description}
                           </span>
                         ) : null}

@@ -1,8 +1,8 @@
 "use client";
 
 import { Button, Input, Select } from "@/components/ui/kit";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { CircleHelp, Zap } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { ChevronRight, CircleHelp, Zap } from "lucide-react";
 import { matchingConnection, type NamedConnection } from "@/lib/connectionCatalog";
 import { connectionEmptyHint, connectionFailedHint } from "@/lib/editorAccess";
 import {
@@ -113,11 +113,86 @@ export function InspectorTabButton({
   );
 }
 
-export function Block({ title, children }: { title: string; children: ReactNode }) {
+export function Block({
+  title,
+  children,
+  defaultOpen = true,
+  hasError = false,
+  fieldNames,
+  testId,
+}: {
+  title: string;
+  children: ReactNode;
+  /** Whether the section starts expanded when there are no errors or focus targets. */
+  defaultOpen?: boolean;
+  /** Show an error indicator on the header and auto-expand when it becomes true. */
+  hasError?: boolean;
+  /** Field names contained inside this section for validation dot and focus auto-expand. */
+  fieldNames?: readonly string[];
+  testId?: string;
+}) {
+  const validation = useInspectorValidation();
+  const baseId = useId();
+  const panelId = `${baseId}-panel`;
+  const contextHasError = Boolean(
+    fieldNames?.some((name) => Boolean(validation?.errorFor(name))),
+  );
+  const showError = Boolean(!validation?.readOnly && (hasError || contextHasError));
+  const focusField = validation?.focusField ?? null;
+  const focusMatches = Boolean(
+    focusField && fieldNames?.includes(focusField.field),
+  );
+  const focusToken = focusMatches ? focusField!.token : null;
+
+  const [open, setOpen] = useState(() => defaultOpen || showError || focusMatches);
+  const [prevFocusToken, setPrevFocusToken] = useState<number | null>(focusToken);
+  const [prevShowError, setPrevShowError] = useState(showError);
+
+  if (focusToken !== null && focusToken !== prevFocusToken) {
+    setPrevFocusToken(focusToken);
+    if (!open) setOpen(true);
+  } else if (focusToken === null && prevFocusToken !== null) {
+    setPrevFocusToken(null);
+  }
+
+  if (showError !== prevShowError) {
+    setPrevShowError(showError);
+    if (showError && !open) setOpen(true);
+  }
+
   return (
-    <section className="inspector-block">
-      <div className="inspector-block__title">{title}</div>
-      {children}
+    <section
+      className={`inspector-block${open ? " is-open" : " is-collapsed"}`}
+      data-expanded={open ? "true" : "false"}
+      data-testid={testId}
+    >
+      <button
+        type="button"
+        className="inspector-block__header"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span className="inspector-block__header-main">
+          <ChevronRight
+            className={`inspector-block__chevron${open ? " is-open" : ""}`}
+            aria-hidden="true"
+          />
+          <span className="inspector-block__title">{title}</span>
+          {showError && !open ? (
+            <span
+              className="inspector-block__error-dot"
+              data-testid="inspector-block-error-dot"
+              aria-label="Section has validation errors"
+            />
+          ) : null}
+        </span>
+      </button>
+      {open ? (
+        <div id={panelId} className="inspector-block__body">
+          {children}
+        </div>
+      ) : null}
     </section>
   );
 }

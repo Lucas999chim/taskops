@@ -1526,7 +1526,7 @@ test("node summaries and warning badges show on the canvas and Publish focuses t
   await expect(page.locator(".react-flow__node")).toHaveCount(5);
 
   // Configured nodes show a compact summary instead of "Operator" before any
-  // interaction, and the long summary stays on one ellipsized line.
+  // interaction, and long summaries wrap cleanly to at most 2 lines.
   const waitNode = page.getByTestId("operator-node-n3");
   await expect(waitNode.locator(".operator-node__type")).toHaveText("Wait · Wait 30s");
   await expect(waitNode.locator(".operator-node__type")).toHaveAttribute(
@@ -1539,14 +1539,27 @@ test("node summaries and warning badges show on the canvas and Publish focuses t
     "title",
     `Bash · ${longCommand}`,
   );
-  expect(
-    await echoNode.locator(".operator-node__type").evaluate((element) => {
-      const style = getComputedStyle(element);
-      return { overflow: style.overflow, textOverflow: style.textOverflow, whiteSpace: style.whiteSpace };
-    }),
-  ).toEqual({ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" });
+  const echoStyle = await echoNode.locator(".operator-node__type").evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {
+      display: style.display,
+      webkitLineClamp: style.webkitLineClamp,
+      overflow: style.overflow,
+      whiteSpace: style.whiteSpace,
+    };
+  });
+  expect(["-webkit-box", "flow-root"]).toContain(echoStyle.display);
+  expect({
+    webkitLineClamp: echoStyle.webkitLineClamp,
+    overflow: echoStyle.overflow,
+    whiteSpace: echoStyle.whiteSpace,
+  }).toEqual({
+    webkitLineClamp: "2",
+    overflow: "hidden",
+    whiteSpace: "normal",
+  });
   const echoBox = await echoNode.boundingBox();
-  expect(echoBox?.width ?? 0).toBeLessThanOrEqual(241);
+  expect(echoBox?.width ?? 0).toBeLessThanOrEqual(265);
 
   // The unselected invalid SQL node carries a soft warning badge with reasons.
   const sqlNode = page.getByTestId("operator-node-n2");

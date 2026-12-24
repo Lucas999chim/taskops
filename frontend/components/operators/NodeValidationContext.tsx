@@ -78,10 +78,16 @@ export function useNodeValidation(nodeId: string): {
 
 const EMPTY_ISSUES: readonly NodeValidationIssue[] = [];
 
+type InspectorFocusTarget = {
+  field: string;
+  token: number;
+};
+
 type InspectorValidationValue = {
   issues: readonly NodeValidationIssue[];
   triggered: boolean;
   readOnly: boolean;
+  focusField: InspectorFocusTarget | null;
   markTouched: (field: string) => void;
   issueFor: (field: string) => NodeValidationIssue | undefined;
   errorFor: (field: string) => string | undefined;
@@ -104,12 +110,14 @@ export function InspectorValidationProvider({
   triggered,
   readOnly,
   config,
+  focusField = null,
   children,
 }: {
   issues: readonly NodeValidationIssue[];
   triggered: boolean;
   readOnly: boolean;
   config: Record<string, unknown>;
+  focusField?: InspectorFocusTarget | null;
   children: ReactNode;
 }) {
   const [touched, setTouched] = useState<ReadonlySet<string>>(() => new Set());
@@ -132,6 +140,7 @@ export function InspectorValidationProvider({
       issues: activeIssues,
       triggered: activeTriggered,
       readOnly,
+      focusField,
       markTouched: (field: string) =>
         setTouched((current) => {
           if (current.has(field)) return current;
@@ -142,7 +151,7 @@ export function InspectorValidationProvider({
       issueFor,
       errorFor,
     };
-  }, [config, issues, readOnly, touched, triggered]);
+  }, [config, focusField, issues, readOnly, touched, triggered]);
 
   return (
     <InspectorValidationContext.Provider value={value}>
