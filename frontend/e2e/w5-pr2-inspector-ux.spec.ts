@@ -18,6 +18,12 @@ test("W5-PR2: Select anti-truncation, collapsible sections, Env KV round-trip, a
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page);
 
+  const targetCreated = await page.request.post("/api/dags", {
+    data: { name: `E2E W5-PR2 target task ${Date.now()}`, concurrency: 1 },
+  });
+  expect(targetCreated.status()).toBe(201);
+  const targetDagId = (await targetCreated.json()).id as number;
+
   const created = await page.request.post("/api/dags", {
     data: { name: `E2E W5-PR2 inspector UX ${Date.now()}`, concurrency: 1 },
   });
@@ -41,7 +47,7 @@ test("W5-PR2: Select anti-truncation, collapsible sections, Env KV round-trip, a
             display_name: "Trigger child task",
             operator: "trigger_task",
             config: {
-              target_dag_id: "42",
+              target_dag_id: String(targetDagId),
               wait_for_completion: false,
             },
             pass_output_to_downstream: true,
@@ -77,7 +83,7 @@ test("W5-PR2: Select anti-truncation, collapsible sections, Env KV round-trip, a
   const triggerNodeType = page
     .getByTestId("operator-node-trigger-child")
     .locator(".operator-node__type");
-  await expect(triggerNodeType).toHaveText("Trigger Task · Task 42 · async");
+  await expect(triggerNodeType).toHaveText(`Trigger Task · Task ${targetDagId} · async`);
   await expect(triggerNodeType).not.toContainText("fire and forget");
   const triggerBox = await page.getByTestId("operator-node-trigger-child").boundingBox();
   expect(triggerBox?.width ?? 0).toBeLessThanOrEqual(265);
