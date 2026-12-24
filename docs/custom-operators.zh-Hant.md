@@ -1,6 +1,6 @@
 # 自訂算子外掛
 
-TaskOps 可從應用程式映像之外的 Python 檔案載入自訂算子。API 與 worker 會掃描同一個目錄 `TASKOPS_PLUGINS_DIR`，並將已載入的外掛合併到 `GET /operators/catalog`，與十八個內建算子並列。新增、修改或刪除檔案後不需要重新啟動；Admin → Plugins 頁面亦提供一鍵重新載入。
+TaskOps 可從應用程式映像之外的 Python 檔案載入自訂算子。API 與 worker 會掃描同一個目錄 `TASKOPS_PLUGINS_DIR`，並將已載入的外掛合併到 `GET /operators/catalog`，與二十三個內建算子並列。新增、修改或刪除檔案後不需要重新啟動；Admin → Plugins 頁面亦提供一鍵重新載入。
 
 ## 掛載目錄
 
