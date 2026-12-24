@@ -18,14 +18,11 @@ import {
 } from "@/lib/externalTaskSensor";
 import {
   MAX_SENSOR_POKE_SECONDS,
-  MAX_TRIGGER_POKE_SECONDS,
   MAX_WAIT_SECONDS,
-  MIN_TRIGGER_POKE_SECONDS,
   type ExternalMatchMode,
   type ExternalSensorState,
   type OperatorConfig,
   type SqlSensorCondition,
-  type TriggerOnConflict,
   type WaitMode,
 } from "@/lib/dagDefinition";
 import {
@@ -33,6 +30,7 @@ import {
   FieldError,
   ResourceSelect,
 } from "@/components/operators/OperatorFieldPrimitives";
+export { TriggerTaskFields } from "@/components/operators/TriggerTaskFields";
 
 const SOFT_FAIL_HINT =
   'Mark this attempt cancelled instead of failed when the node timeout (in Advanced) is reached, so downstream nodes using "At least one succeeded (none failed)" can continue.';
@@ -722,163 +720,6 @@ export function ExternalTaskSensorFields({
           onChange={(checked) => patch({ soft_fail: checked })}
         />
       </Field>
-    </>
-  );
-}
-
-export function TriggerTaskFields({
-  config,
-  patch,
-}: {
-  config: OperatorConfig;
-  patch: (partial: OperatorConfig) => void;
-}) {
-  const [tasks, setTasks] = useState<TaskChoice[]>([]);
-  const [tasksLoaded, setTasksLoaded] = useState(false);
-  const [tasksFailed, setTasksFailed] = useState(false);
-  const [taskQuery, setTaskQuery] = useState("");
-
-  useEffect(() => {
-    let alive = true;
-    apiFetch("/dags")
-      .then(async (response) => {
-        if (!response.ok) throw new Error("tasks");
-        const rows = (await response.json()) as unknown;
-        if (!Array.isArray(rows)) throw new Error("tasks");
-        const next: TaskChoice[] = [];
-        for (const row of rows) {
-          if (!row || typeof row !== "object") continue;
-          const item = row as { id?: unknown; name?: unknown };
-          if (typeof item.id === "number" && typeof item.name === "string") {
-            next.push({ id: item.id, name: item.name });
-          }
-        }
-        if (alive) {
-          setTasks(next);
-          setTasksLoaded(true);
-        }
-      })
-      .catch(() => {
-        if (alive) setTasksFailed(true);
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  const targetId = config.target_dag_id?.trim() ?? "";
-  const taskOptions = externalTaskOptions(tasks, targetId, taskQuery);
-  const targetOutsideList =
-    targetId !== "" &&
-    tasksLoaded &&
-    !tasks.some((task) => String(task.id) === targetId);
-  const targetHint = tasksFailed
-    ? "Tasks could not be loaded. Type a numeric task ID and press Enter to use it."
-    : targetOutsideList
-      ? `Task ${targetId} is not in the loaded list. Its numeric ID is used as entered.`
-      : "Search known tasks, or type a numeric task ID and press Enter to use it.";
-  const wait = config.wait_for_completion !== false;
-  const onConflict: TriggerOnConflict =
-    config.on_conflict === "wait" ? "wait" : "fail";
-  const propagate = config.propagate_failure !== false;
-  const inputsText =
-    typeof config.inputs === "string"
-      ? config.inputs
-      : config.inputs
-        ? JSON.stringify(config.inputs, null, 2)
-        : "";
-  const interval =
-    typeof config.poke_interval_seconds === "number"
-      ? config.poke_interval_seconds
-      : 15;
-  return (
-    <>
-      <Field label="Target task" fieldName="target_dag_id" required hint={targetHint}>
-        <Select
-          showSearch
-          optionFilterProp="label"
-          allowClear
-          style={{ width: "100%" }}
-          value={targetId || undefined}
-          options={taskOptions}
-          onSearchChange={setTaskQuery}
-          onChange={(next) =>
-            patch({ target_dag_id: typeof next === "string" ? next : "" })
-          }
-        />
-      </Field>
-      <Field
-        label="Inputs (JSON)"
-        fieldName="inputs"
-        hint='Optional JSON object passed to the child run. String values support templates such as {{ ds }}, {{ xcom.upstream.key }}, {{ var.name }}, and {{ input.name }}.'
-      >
-        <Input.TextArea
-          rows={4}
-          spellCheck={false}
-          value={inputsText}
-          placeholder={'{"region": "{{ input.region }}"}'}
-          onChange={(event) => patch({ inputs: event.target.value })}
-        />
-      </Field>
-      <Field
-        label="Wait for completion"
-        fieldName="wait_for_completion"
-        hint="On parks this node as rescheduled and checks the child run without holding a worker slot. Off queues the child run and succeeds immediately."
-      >
-        <Switch
-          checked={wait}
-          onChange={(checked) => patch({ wait_for_completion: checked })}
-        />
-      </Field>
-      <Field
-        label="Check every (seconds)"
-        fieldName="poke_interval_seconds"
-        hint={`How often a waiting node checks the child run. ${MIN_TRIGGER_POKE_SECONDS} to ${MAX_TRIGGER_POKE_SECONDS}; default 15.`}
-      >
-        <InputNumber
-          min={MIN_TRIGGER_POKE_SECONDS}
-          max={MAX_TRIGGER_POKE_SECONDS}
-          style={{ width: "100%" }}
-          value={interval}
-          onChange={(value) =>
-            patch({
-              poke_interval_seconds:
-                typeof value === "number" ? value : undefined,
-            })
-          }
-        />
-      </Field>
-      <Field
-        label="On concurrency conflict"
-        fieldName="on_conflict"
-        hint="Fail fails this node when the target is at its concurrency limit. Wait keeps the node rescheduled and retries the trigger on each poke until a slot frees or timeout_seconds expires."
-      >
-        <Select<TriggerOnConflict>
-          style={{ width: "100%" }}
-          value={onConflict}
-          options={[
-            { value: "fail", label: "Fail" },
-            { value: "wait", label: "Wait for a slot" },
-          ]}
-          onChange={(value) => patch({ on_conflict: value })}
-        />
-      </Field>
-      <Field
-        label="Propagate child failure"
-        fieldName="propagate_failure"
-        hint="When waiting and the child ends failed or cancelled, fail this parent node. Off still succeeds and publishes the child status."
-      >
-        <Switch
-          checked={propagate}
-          onChange={(checked) => patch({ propagate_failure: checked })}
-        />
-      </Field>
-      <div className="inspector-note">
-        <p style={{ margin: 0 }}>
-          Child runs have independent lifecycles: cancelling this parent run marks
-          this waiting node cancelled but does not cancel a queued or running child.
-        </p>
-      </div>
     </>
   );
 }

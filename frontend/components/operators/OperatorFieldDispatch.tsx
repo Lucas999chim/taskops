@@ -21,9 +21,9 @@ import {
   PythonSensorFields,
   SensorFields,
   SqlSensorFields,
-  TriggerTaskFields,
   WaitFields,
 } from "@/components/operators/SensorOperatorFields";
+import { TriggerTaskFields } from "@/components/operators/TriggerTaskFields";
 import {
   EmailFields,
   HttpFields,

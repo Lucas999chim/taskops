@@ -476,3 +476,143 @@ def test_python_branch_cancel_kills_the_process(client, node_mode, tmp_path):
     assert as_status(row.status) is RunStatus.CANCELLED
     assert row.failure_cause == "cancelled"
     assert _wait_until(lambda: _gone(pid), timeout=5)
+
+
+# ---------------------------------------------------------------------------
+# GET /operators/scripts listing endpoint
+# ---------------------------------------------------------------------------
+
+
+def test_list_scripts_discovers_nested_py_and_excludes_unsafe_entries(
+    client, scripts, tmp_path
+):
+    (scripts / "z_top.py").write_text("print('z')\n", encoding="utf-8")
+    (scripts / "a_top.py").write_text("print('a')\n", encoding="utf-8")
+    (scripts / "README.md").write_text("ignore\n", encoding="utf-8")
+    (scripts / ".hidden.py").write_text("print('hidden')\n", encoding="utf-8")
+
+    hidden_dir = scripts / ".secret"
+    hidden_dir.mkdir()
+    (hidden_dir / "leak.py").write_text("print('leak')\n", encoding="utf-8")
+
+    pycache = scripts / "__pycache__"
+    pycache.mkdir()
+    (pycache / "cached.py").write_text("print('cache')\n", encoding="utf-8")
+    (pycache / "cached.pyc").write_bytes(b"\x00")
+
+    nested = scripts / "etl" / "daily"
+    nested.mkdir(parents=True)
+    (nested / "load.py").write_text("print('load')\n", encoding="utf-8")
+    (nested / "notes.txt").write_text("ignore\n", encoding="utf-8")
+    (nested / "__pycache__").mkdir()
+    (nested / "__pycache__" / "mod.py").write_text("print('no')\n", encoding="utf-8")
+
+    # Symlinks: escaping file, escaping directory, and in-root alias must all be ignored.
+    outside_dir = tmp_path / "outside_dir"
+    outside_dir.mkdir()
+    outside_file = outside_dir / "escape.py"
+    outside_file.write_text("print('escape')\n", encoding="utf-8")
+    (scripts / "escape_file.py").symlink_to(outside_file)
+    (scripts / "escape_dir").symlink_to(outside_dir)
+    (scripts / "in_root_link.py").symlink_to(scripts / "a_top.py")
+
+    response = client.get("/operators/scripts")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body == {
+        "root_configured": True,
+        "scripts": ["a_top.py", "etl/daily/load.py", "z_top.py"],
+        "truncated": False,
+    }
+    raw = response.text
+    assert str(scripts) not in raw
+    assert str(outside_dir) not in raw
+
+
+def test_list_scripts_missing_or_file_root_returns_empty_200(client, tmp_path, monkeypatch):
+    missing = tmp_path / "does-not-exist"
+    monkeypatch.setenv("PYTHON_SCRIPTS_DIR", str(missing))
+    get_settings.cache_clear()
+    try:
+        response = client.get("/operators/scripts")
+        assert response.status_code == 200, response.text
+        assert response.json() == {
+            "root_configured": False,
+            "scripts": [],
+            "truncated": False,
+        }
+
+        not_a_dir = tmp_path / "file.txt"
+        not_a_dir.write_text("not a dir\n", encoding="utf-8")
+        monkeypatch.setenv("PYTHON_SCRIPTS_DIR", str(not_a_dir))
+        get_settings.cache_clear()
+        response = client.get("/operators/scripts")
+        assert response.status_code == 200, response.text
+        assert response.json() == {
+            "root_configured": False,
+            "scripts": [],
+            "truncated": False,
+        }
+    finally:
+        get_settings.cache_clear()
+
+
+def test_list_scripts_enforces_script_count_and_depth_caps(client, scripts, monkeypatch):
+    for index in range(python_script.LIST_MAX_SCRIPTS + 12):
+        (scripts / f"job_{index:04d}.py").write_text("pass\n", encoding="utf-8")
+
+    response = client.get("/operators/scripts")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["root_configured"] is True
+    assert len(body["scripts"]) == python_script.LIST_MAX_SCRIPTS
+    assert body["truncated"] is True
+    assert body["scripts"] == sorted(body["scripts"])
+
+    # Depth cap check using a fresh directory.
+    deep_root = scripts.parent / "deep_scripts"
+    current = deep_root
+    for level in range(python_script.LIST_MAX_DEPTH + 2):
+        current = current / f"d{level}"
+        current.mkdir(parents=True)
+        (current / f"level_{level}.py").write_text("pass\n", encoding="utf-8")
+    monkeypatch.setenv("PYTHON_SCRIPTS_DIR", str(deep_root))
+    get_settings.cache_clear()
+    try:
+        response = client.get("/operators/scripts")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["root_configured"] is True
+        assert body["truncated"] is True
+        assert all(path.count("/") <= python_script.LIST_MAX_DEPTH for path in body["scripts"])
+        assert len(body["scripts"]) == python_script.LIST_MAX_DEPTH
+    finally:
+        get_settings.cache_clear()
+
+
+def test_list_scripts_skips_unreadable_subdir_gracefully(client, scripts):
+    if os.geteuid() == 0:
+        pytest.skip("root bypasses POSIX directory permissions")
+    (scripts / "ok.py").write_text("pass\n", encoding="utf-8")
+    locked = scripts / "locked"
+    locked.mkdir()
+    (locked / "secret.py").write_text("pass\n", encoding="utf-8")
+    os.chmod(locked, 0o000)
+    try:
+        response = client.get("/operators/scripts")
+        assert response.status_code == 200, response.text
+        assert response.json() == {
+            "root_configured": True,
+            "scripts": ["ok.py"],
+            "truncated": False,
+        }
+    finally:
+        os.chmod(locked, 0o755)
+
+
+def test_list_scripts_requires_authentication(client, scripts):
+    (scripts / "ok.py").write_text("pass\n", encoding="utf-8")
+    client.headers.pop("Authorization", None)
+    response = client.get("/operators/scripts")
+    assert response.status_code == 401, response.text
+    assert response.json()["detail"] == "not authenticated"

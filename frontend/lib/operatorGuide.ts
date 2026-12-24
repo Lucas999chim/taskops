@@ -1028,6 +1028,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         type: "string",
         summary: "Relative path to a .py file under PYTHON_SCRIPTS_DIR, shown when mode is file.",
         details: [
+          "In Script file mode the designer queries read-only GET /operators/scripts to list discovered .py files in a searchable picker while still accepting manual or templated paths (for example jobs/{{ input.script }}.py).",
           "Absolute paths, .. segments, non-.py files, missing files, and symlinks escaping the script root are refused before start.",
           "Example: etl/daily_sync.py. The script folder is importable from the script.",
         ],
@@ -1113,6 +1114,9 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         label: "Script file",
         type: "string",
         summary: "Relative .py path under PYTHON_SCRIPTS_DIR used in file mode.",
+        details: [
+          "The designer offers a searchable read-only picker populated from GET /operators/scripts while keeping manual and templated path input enabled.",
+        ],
       },
       {
         name: "args",
@@ -2804,6 +2808,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         type: "object | string",
         summary: "Optional JSON object passed to the child run and validated against the target's input schema. Accepts an object or JSON object text; templates render inside every string value.",
         details: [
+          "When Target task is a numeric task id with an active published version defining start inputs, the inspector auto-discovers those parameters as named typed fields (preserving any extra saved keys with a warning and remove action) and provides a Raw JSON toggle.",
           "Supported templates: {{ ds }} and the other date/run macros, {{ xcom.<upstream>.<key> }}, {{ var.<name> }}, and {{ input.<name> }}.",
           "Invalid JSON, non-object values, or inputs rejected by the target input schema fail this node cleanly before a child run is queued.",
         ],

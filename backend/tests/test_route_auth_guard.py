@@ -204,3 +204,11 @@ def test_task_transfer_routes_require_a_session(client) -> None:
     cloned = client.post("/dags/1/clone", json={"name": "Clone", "folder_id": None})
     assert cloned.status_code == 401, cloned.text
     assert cloned.json()["detail"] == "not authenticated"
+
+
+def test_operator_scripts_route_requires_a_session(client) -> None:
+    client.headers.pop("Authorization", None)
+    assert ("GET", "/operators/scripts") in _registered_operations()
+    response = client.get("/operators/scripts")
+    assert response.status_code == 401, response.text
+    assert response.json()["detail"] == "not authenticated"

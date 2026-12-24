@@ -106,9 +106,14 @@ test("Trigger Task shows in the designer and Run Detail links parent and child r
   const inspector = page.locator("#design-inspector");
   await expect(inspector).toContainText("Trigger Task");
   await expect(inspector.locator('[data-field="target_dag_id"]')).toBeVisible();
+  await expect(inspector.getByTestId("trigger-structured-inputs")).toBeVisible();
+  await expect(inspector.locator('input[aria-label="label"]')).toHaveValue("{{ input.label }}");
+  await inspector.getByTestId("trigger-inputs-mode-toggle").click();
   await expect(inspector.locator('[data-field="inputs"] textarea')).toHaveValue(
     '{"label": "{{ input.label }}"}',
   );
+  await inspector.getByTestId("trigger-inputs-mode-toggle").click();
+  await expect(inspector.locator('input[aria-label="label"]')).toHaveValue("{{ input.label }}");
   await expect(inspector.locator('[data-field="wait_for_completion"] [role="switch"]')).toHaveAttribute(
     "aria-checked",
     "true",

@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app.api.deps import current_actor
 from app.services.access import is_global_admin
+from app.services.operators.python_script import list_scripts
 from app.services.operators.registry import (
     PluginNotFound,
     PluginSourceError,
@@ -20,6 +21,13 @@ def operator_catalog(request: Request) -> dict:
     """Built-in and loaded custom operators, with their parameter schema."""
     current_actor(request)
     return registry.catalog()
+
+
+@router.get("/operators/scripts")
+def operator_scripts(request: Request) -> dict:
+    """Read-only listing of regular .py files under PYTHON_SCRIPTS_DIR."""
+    current_actor(request)
+    return list_scripts()
 
 
 @router.get("/admin/plugins")
