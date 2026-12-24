@@ -77,7 +77,7 @@ export function BuiltinExamplesCard() {
             Built-in examples
           </Typography.Title>
           <Typography.Paragraph type="secondary" className="mt-1 mb-0 text-sm">
-            Eight ready-to-run demo tasks in the <strong>Examples</strong> folder. Hiding them
+            Twelve ready-to-run demo tasks in the <strong>Examples</strong> folder. Hiding them
             takes effect immediately in Tasks, the Explorer, and the dashboard; the tasks and
             their run history are kept. No container restart is needed.
           </Typography.Paragraph>

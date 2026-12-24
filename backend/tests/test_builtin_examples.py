@@ -7,15 +7,26 @@ and actually execute with no external connection.
 
 from __future__ import annotations
 
+import io
 import time
+import zipfile
 from pathlib import Path
 
 import pytest
+from sqlalchemy import delete, select
 
 from app.config import get_settings
 from app.database import get_session_factory
+from app.models.dag import Dag
+from app.models.dag_version import DagVersion
+from app.models.run import Run
 from app.models.system_setting import SystemSetting
-from app.services.builtin_examples import EXAMPLES, seed_builtin_examples
+from app.services.builtin_examples import (
+    CROSS_TASK_EXAMPLE_KEY,
+    EXAMPLES,
+    HELLO_PARAMETERS_KEY,
+    seed_builtin_examples,
+)
 from app.services.operators.registry import registry
 from app.worker import poll_once
 
@@ -86,7 +97,9 @@ def _drain(client, run_id: int, timeout: float = 90.0) -> dict:
         body = client.get(f"/runs/{run_id}").json()
         if body["status"] in {"success", "failed", "cancelled"}:
             return body
-        poll_once()
+        worked = poll_once()
+        if not worked:
+            time.sleep(0.1)
     raise AssertionError(f"run {run_id} did not finish: {body}")
 
 
@@ -102,10 +115,10 @@ def _log(client, run_id: int, node_id: str) -> str:
     return response.json()["content"]
 
 
-def test_seed_creates_the_folder_and_eight_published_examples(client):
+def test_seed_creates_the_folder_and_twelve_published_examples(client):
     folders = {row["name"]: row for row in client.get("/folders").json()}
     assert "Examples" in folders
-    assert folders["Examples"]["task_count"] == 8
+    assert folders["Examples"]["task_count"] == 12
 
     with get_session_factory()() as session:
         setting = session.get(SystemSetting, "show_builtin_examples")
@@ -117,6 +130,19 @@ def test_seed_creates_the_folder_and_eight_published_examples(client):
         assert row["published"] is True, name
         versions = client.get(f"/dags/{row['id']}/versions").json()
         assert [version["version"] for version in versions] == [1]
+
+
+def test_all_examples_pass_dry_run_validation(client, plugin_dir):
+    tasks = _example_tasks(client)
+    assert len(tasks) == 12
+    for name, row in tasks.items():
+        response = client.post(
+            f"/dags/{row['id']}/dry-run",
+            json={"triggered_by": "ada"},
+        )
+        assert response.status_code in (200, 201), (name, response.text)
+        body = response.json()
+        assert body["status"] == "success", (name, body)
 
 
 def test_seed_is_idempotent_and_never_duplicates_a_renamed_example(client):
@@ -162,7 +188,7 @@ def test_switch_hides_and_restores_examples_without_restart(client):
         "/admin/settings/examples", json={"show_builtin_examples": True}
     )
     assert shown.status_code == 200
-    assert len(_example_tasks(client)) == 8
+    assert len(_example_tasks(client)) == 12
     assert "Examples" in {row["name"] for row in client.get("/folders").json()}
 
 
@@ -190,6 +216,9 @@ def test_hello_parameters_uses_the_input_form(client, node_env):
     assert body["status"] == "success", body
     log = _log(client, run_id, "render")
     assert "Welcome, Grace." in log
+    assert f"run_id={run_id}" in log
+    assert "dag=01 Hello Parameters" in log
+    assert "ds=" in log
 
 
 def test_xcom_etl_pipeline_passes_values_between_nodes(client, node_env):
@@ -206,7 +235,7 @@ def test_fan_out_fan_in_waits_for_every_shard(client, node_env):
     run_id = _run(client, tasks["03 Fan-out Fan-in"]["id"])
     body = _drain(client, run_id)
     assert body["status"] == "success", body
-    for node_id in ("shard-a", "shard-b", "shard-c", "collect"):
+    for node_id in ("plan", "shard-a", "shard-b", "shard-c", "collect"):
         assert _attempt(client, run_id, node_id)["status"] == "success"
     assert "60 rows from three shards" in _log(client, run_id, "collect")
 
@@ -281,3 +310,156 @@ def test_custom_plugin_demo_runs_the_mounted_plugin(client, node_env, plugin_dir
     assert body["status"] == "success", body
     log = _log(client, run_id, "report")
     assert "Hello from a custom operator" in log
+
+
+@pytest.mark.parametrize(
+    ("inputs", "expected_nodes"),
+    [
+        (
+            {"proceed": True, "row_count": 25},
+            {
+                "gate": "success",
+                "prepare": "success",
+                "route": "success",
+                "batch-path": "success",
+                "light-path": "cancelled",
+                "join": "success",
+                "audit-tail": "success",
+            },
+        ),
+        (
+            {"proceed": True, "row_count": 5},
+            {
+                "gate": "success",
+                "prepare": "success",
+                "route": "success",
+                "batch-path": "cancelled",
+                "light-path": "success",
+                "join": "success",
+                "audit-tail": "success",
+            },
+        ),
+        (
+            {"proceed": False, "row_count": 25},
+            {
+                "gate": "success",
+                "prepare": "cancelled",
+                "route": "cancelled",
+                "batch-path": "cancelled",
+                "light-path": "cancelled",
+                "join": "cancelled",
+                "audit-tail": "success",
+            },
+        ),
+    ],
+)
+def test_branch_and_short_circuit_routes_and_skips(
+    client, node_env, inputs, expected_nodes
+):
+    tasks = _example_tasks(client)
+    run_id = _run(client, tasks["09 Branch and Short Circuit"]["id"], inputs)
+    body = _drain(client, run_id)
+    assert body["status"] == "success", body
+    for node_id, expected_status in expected_nodes.items():
+        assert _attempt(client, run_id, node_id)["status"] == expected_status, node_id
+    assert "Audit tail executed (all_done)" in _log(client, run_id, "audit-tail")
+
+
+def test_date_macros_and_file_archive_produces_zip_artifact(client, node_env):
+    tasks = _example_tasks(client)
+    run_id = _run(
+        client,
+        tasks["10 Date Macros and File Archive"]["id"],
+        {"prefix": "sales-export"},
+    )
+    body = _drain(client, run_id)
+    assert body["status"] == "success", body
+    assert "Verified ZIP round-trip" in _log(client, run_id, "verify")
+
+    listing = client.get(f"/runs/{run_id}/artifacts")
+    assert listing.status_code == 200, listing.text
+    items = listing.json()["artifacts"]
+    zips = [item for item in items if item["path"].endswith(".zip")]
+    assert len(zips) == 1, items
+    zip_path = zips[0]["path"]
+    assert zip_path.startswith("artifacts/sales-export-"), zip_path
+
+    download = client.get(f"/runs/{run_id}/artifacts/{zip_path}")
+    assert download.status_code == 200, download.text
+    with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+        names = set(archive.namelist())
+    assert any(name.startswith("sales-export-") and name.endswith(".csv") for name in names)
+    assert any(name.startswith("manifest-") and name.endswith(".json") for name in names)
+
+
+def test_wait_and_python_sensor_reschedules_and_publishes_xcom(client, node_env):
+    tasks = _example_tasks(client)
+    run_id = _run(client, tasks["11 Wait and Python Sensor"]["id"])
+    body = _drain(client, run_id)
+    assert body["status"] == "success", body
+    for node_id in ("brief-wait", "write-marker", "wait-marker", "finish"):
+        assert _attempt(client, run_id, node_id)["status"] == "success", node_id
+    log = _log(client, run_id, "finish")
+    assert "Sensor confirmed marker=ready-" in log
+    assert "ready=True" in log
+
+
+def test_cross_task_orchestration_triggers_and_waits_for_child(client, node_env):
+    tasks = _example_tasks(client)
+    parent_run_id = _run(
+        client,
+        tasks["12 Cross-Task Orchestration"]["id"],
+        {"callee_name": "Grace"},
+    )
+    body = _drain(client, parent_run_id)
+    assert body["status"] == "success", body
+    for node_id in ("trigger-child", "wait-child", "summarize"):
+        assert _attempt(client, parent_run_id, node_id)["status"] == "success", node_id
+
+    hello_id = tasks["01 Hello Parameters"]["id"]
+    with get_session_factory()() as session:
+        child = session.scalar(
+            select(Run).where(
+                Run.parent_run_id == parent_run_id,
+                Run.dag_id == hello_id,
+            )
+        )
+        assert child is not None
+        child_id = child.id
+    summary_log = _log(client, parent_run_id, "summarize")
+    assert f"child_run_id={child_id}" in summary_log
+    assert "status=success" in summary_log
+    assert "Welcome, Grace!" in _log(client, child_id, "render")
+
+
+def test_seed_skips_cross_task_example_when_prerequisite_is_missing(client, caplog):
+    with get_session_factory()() as session:
+        dag_ids = list(
+            session.scalars(
+                select(Dag.id).where(
+                    Dag.example_key.in_((CROSS_TASK_EXAMPLE_KEY, HELLO_PARAMETERS_KEY))
+                )
+            ).all()
+        )
+        if dag_ids:
+            session.execute(delete(DagVersion).where(DagVersion.dag_id.in_(dag_ids)))
+            session.execute(delete(Dag).where(Dag.id.in_(dag_ids)))
+        # Occupy the display name with a non-example DAG so seeding skips 01-hello-parameters.
+        session.add(Dag(name="01 Hello Parameters", is_example=False, example_key=None))
+        session.commit()
+
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="task_orchestrator.builtin_examples"):
+        created = seed_builtin_examples()
+
+    assert created == 0
+    with get_session_factory()() as session:
+        cross_task = session.scalar(
+            select(Dag).where(Dag.example_key == CROSS_TASK_EXAMPLE_KEY)
+        )
+        assert cross_task is None
+    assert any(
+        CROSS_TASK_EXAMPLE_KEY in record.getMessage()
+        and HELLO_PARAMETERS_KEY in record.getMessage()
+        for record in caplog.records
+    )
