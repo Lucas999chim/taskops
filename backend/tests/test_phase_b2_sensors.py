@@ -939,3 +939,126 @@ def test_external_task_sensor_parse_rejects_bad_values():
         parse_external_spec({**base, "allowed_states": ["bogus"]})
     with pytest.raises(ExternalSensorRejected):
         parse_external_spec({**base, "allowed_states": []})
+
+
+def test_legacy_blocking_poll_single_worker_deadlock_guard(client, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.models.worker_heartbeat import WorkerHeartbeat
+    from app.services.heartbeat import current_worker_id, record_worker_heartbeat
+    from app.services.operators.external_task_sensor import (
+        _SINGLE_WORKER_DEADLOCK_MESSAGE,
+        _blocking_poll,
+    )
+
+    monkeypatch.setenv("NODE_LEVEL_CONCURRENCY", "0")
+    monkeypatch.setenv("WORKER_STALE_TIMEOUT_SECONDS", "60")
+    get_settings.cache_clear()
+
+    class _CancelSpy:
+        def __init__(self, *, cancel_on_wait: bool = False) -> None:
+            self.cancelled = False
+            self.wait_calls: list[float] = []
+            self._cancel_on_wait = cancel_on_wait
+
+        def wait(self, seconds: float) -> bool:
+            self.wait_calls.append(seconds)
+            return self._cancel_on_wait
+
+    def _ctx(dag_id: int, run_id: int, target_id: int, cancel: _CancelSpy, log_name: str):
+        return SimpleNamespace(
+            config={
+                "external_dag_id": target_id,
+                "match_mode": "aligned_schedule",
+                "tolerance_seconds": 3600,
+                "poke_interval_seconds": 30,
+            },
+            log_path=tmp_path / log_name,
+            cancel=cancel,
+            first_started_at=datetime.now(timezone.utc),
+            timeout_seconds=120,
+            run_id=run_id,
+            dag_id=dag_id,
+            run_scheduled_for=datetime.now(timezone.utc),
+            run_created_at=datetime.now(timezone.utc),
+            run_triggered_by="local-admin",
+            run_scheduled=False,
+        )
+
+    def _spec(target_id: int):
+        return parse_external_spec(
+            {
+                "external_dag_id": target_id,
+                "match_mode": "aligned_schedule",
+                "tolerance_seconds": 3600,
+                "poke_interval_seconds": 30,
+            }
+        )
+
+    # Target with an unfinished run
+    pending_target = _publish(
+        client,
+        "b2-legacy-pending-target",
+        [_node("wait", "timedelta", {"seconds": 60})],
+    )
+    _trigger(client, pending_target)
+    watcher = _publish(client, "b2-legacy-watcher", [_node("work", "empty", {})])
+    watcher_run = _trigger(client, watcher)
+
+    # (a) Single live worker + unfinished target -> immediate fail-fast without sleeping
+    record_worker_heartbeat(current_worker_id())
+    cancel_a = _CancelSpy()
+    outcome_a = _blocking_poll(
+        _ctx(watcher, watcher_run, pending_target, cancel_a, "case-a.log"),
+        _spec(pending_target),
+    )
+    assert outcome_a.status == "failed"
+    assert outcome_a.retryable is False
+    assert outcome_a.message == _SINGLE_WORKER_DEADLOCK_MESSAGE
+    assert cancel_a.wait_calls == []
+
+    # (b) Single live worker + already-completed target -> succeeds on first poke
+    done_target = _publish(
+        client,
+        "b2-legacy-done-target",
+        [_node("work", "empty", {})],
+    )
+    done_run = _trigger(client, done_target)
+    with get_session_factory()() as session:
+        session.execute(update(Run).where(Run.id == done_run).values(status="success"))
+        session.commit()
+    cancel_b = _CancelSpy()
+    outcome_b = _blocking_poll(
+        _ctx(watcher, watcher_run, done_target, cancel_b, "case-b.log"),
+        _spec(done_target),
+    )
+    assert outcome_b.status == "success"
+    assert cancel_b.wait_calls == []
+
+    # (c) >=2 live workers (one other fresh heartbeat) + unfinished target -> waits normally
+    other_id = "other-worker:9999"
+    record_worker_heartbeat(other_id)
+    cancel_c = _CancelSpy(cancel_on_wait=True)
+    outcome_c = _blocking_poll(
+        _ctx(watcher, watcher_run, pending_target, cancel_c, "case-c.log"),
+        _spec(pending_target),
+    )
+    assert outcome_c.status == "cancelled"
+    assert len(cancel_c.wait_calls) == 1
+
+    # (d) Stale other worker heartbeat -> counts as dead and triggers fail-fast
+    with get_session_factory()() as session:
+        row = session.get(WorkerHeartbeat, other_id)
+        assert row is not None
+        row.last_seen_at = datetime.now(timezone.utc) - timedelta(seconds=120)
+        session.commit()
+    cancel_d = _CancelSpy()
+    outcome_d = _blocking_poll(
+        _ctx(watcher, watcher_run, pending_target, cancel_d, "case-d.log"),
+        _spec(pending_target),
+    )
+    assert outcome_d.status == "failed"
+    assert outcome_d.retryable is False
+    assert outcome_d.message == _SINGLE_WORKER_DEADLOCK_MESSAGE
+    assert cancel_d.wait_calls == []
+    get_settings.cache_clear()

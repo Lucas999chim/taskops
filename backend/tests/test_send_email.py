@@ -624,6 +624,41 @@ def test_dry_run_still_rejects_invalid_literals_around_placeholders(to, reason):
     assert _dry_run_address_problem({"to": to}) == reason
 
 
+def test_parse_address_list_handles_quotes_and_domain_validation():
+    from app.services.mail_address import MailboxInvalid, parse_address_list, require_mailbox
+
+    assert parse_address_list('"Ops, Team" <ops@example.com>') == ["ops@example.com"]
+    assert parse_address_list(
+        '"Ops, Team" <ops@example.com>, "Dev; On-call" <oncall@sub.example.com>'
+    ) == ["ops@example.com", "oncall@sub.example.com"]
+    assert parse_address_list(r'"A \"B, C\"" <abc@example.com>') == ["abc@example.com"]
+
+    for bad in (
+        '"Ops, Team <ops@example.com>',
+        '"Ops, Team" <ops@example.com',
+        "user@evil",
+        "a@.com",
+        "a@b.",
+        "a@b..c",
+        "a@.",
+    ):
+        with pytest.raises(MailboxInvalid):
+            parse_address_list(bad)
+
+    assert require_mailbox("ops@example.com") == "ops@example.com"
+    for bad in ("user@evil", "a@.com", "a@b."):
+        with pytest.raises(MailboxInvalid):
+            require_mailbox(bad)
+
+    assert _dry_run_address_problem({"to": '"Ops, Team" <ops@example.com>'}) is None
+    assert _dry_run_address_problem({"to": '"Ops, Team" <{{ var.alert_to }}>'}) is None
+    assert _dry_run_address_problem({"to": '"Ops, Team <ops@example.com>'}) == "address is invalid"
+    assert _dry_run_address_problem({"to": "prefix-{{ var.alert_to }}@evil"}) == "address is invalid"
+    assert _dry_run_address_problem({"to": "prefix-{{ var.alert_to }}"}) is None
+    assert _dry_run_address_problem({"to": "{{ var.local }}@example.com"}) is None
+    assert _dry_run_address_problem({"to": "ops-{{ ds_nodash }}@example.com"}) is None
+
+
 def test_dry_run_accepts_prefixed_dynamic_copy_recipient():
     config = {
         "to": "owner@example.com",

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from email import policy
@@ -12,7 +11,11 @@ from html.parser import HTMLParser
 from app.database import get_session_factory
 from app.services import credentials
 from app.services.logs import append_log
-from app.services.mail_address import MailboxInvalid, parse_address_list
+from app.services.mail_address import (
+    MailboxInvalid,
+    parse_address_list,
+    split_address_list,
+)
 from app.services.operators.binding import AttemptCtx, CheckEnv
 from app.services.operators.log_text import (
     exited_message,
@@ -191,8 +194,12 @@ def _without_placeholders(text: str) -> str:
 def _synthetic_addresses(value: str) -> tuple[str, str | None]:
     if any(ord(char) < 32 or ord(char) == 127 for char in value):
         return "", "address must not contain control characters"
+    try:
+        tokens = split_address_list(value)
+    except MailboxInvalid as exc:
+        return "", exc.reason
     resolved: list[str] = []
-    for token in re.split(r"[,;]", value):
+    for token in tokens:
         text = token.strip()
         if text == "":
             continue

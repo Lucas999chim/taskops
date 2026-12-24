@@ -292,6 +292,12 @@ def run_loop() -> None:
         settings.worker_heartbeat_interval_seconds,
         settings.worker_stale_timeout_seconds,
     )
+    if not settings.node_level_concurrency_enabled:
+        logger.warning(
+            "NODE_LEVEL_CONCURRENCY=0 (legacy sequential mode): cross-task "
+            "sensors (external_task_sensor) require at least two live workers, "
+            "or blocking waits will fail fast to avoid deadlock"
+        )
     try:
         init_db()
         _record_worker_heartbeat(pool)
