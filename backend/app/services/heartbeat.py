@@ -137,6 +137,32 @@ def latest_worker_heartbeat(session: Session) -> datetime | None:
     return session.scalar(select(func.max(WorkerHeartbeat.last_seen_at)))
 
 
+def has_other_live_worker(
+    exclude_worker_id: str,
+    *,
+    stale_after_seconds: float | None = None,
+) -> bool:
+    """True when another worker row has a fresh ``last_seen_at`` heartbeat."""
+    timeout = (
+        get_settings().worker_stale_timeout_seconds
+        if stale_after_seconds is None
+        else stale_after_seconds
+    )
+    if timeout < 0:
+        timeout = 0
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=timeout)
+    with get_session_factory()() as session:
+        other = session.scalar(
+            select(WorkerHeartbeat.worker_id)
+            .where(
+                WorkerHeartbeat.worker_id != exclude_worker_id,
+                WorkerHeartbeat.last_seen_at >= cutoff,
+            )
+            .limit(1)
+        )
+    return other is not None
+
+
 def record_heartbeat(run_id: int, worker_id: str | None) -> bool:
     """Refresh ``heartbeat_at`` while this worker still owns a running run.
 

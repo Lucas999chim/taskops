@@ -741,3 +741,24 @@ def test_python_file_mode_can_use_the_sdk(client, tmp_path, monkeypatch):
         assert seen and seen[0]["path"] == "/api/x"
     finally:
         _stop(httpd)
+
+
+def test_get_context_exposes_run_dir(monkeypatch):
+    monkeypatch.delenv("TASKOPS_CONTEXT_JSON", raising=False)
+    monkeypatch.delenv("TASKOPS_RUN_DIR", raising=False)
+    assert taskops.get_context()["run_dir"] is None
+
+    monkeypatch.setenv("TASKOPS_RUN_DIR", "/tmp/from-env")
+    assert taskops.get_context()["run_dir"] == "/tmp/from-env"
+
+    monkeypatch.setenv(
+        "TASKOPS_CONTEXT_JSON",
+        json.dumps({"run_id": 7, "run_dir": "/tmp/from-json"}),
+    )
+    assert taskops.get_context()["run_dir"] == "/tmp/from-json"
+
+    monkeypatch.setenv("TASKOPS_CONTEXT_JSON", json.dumps({"run_id": 7}))
+    assert taskops.get_context()["run_dir"] == "/tmp/from-env"
+
+    monkeypatch.delenv("TASKOPS_RUN_DIR", raising=False)
+    assert taskops.get_context()["run_dir"] is None

@@ -38,6 +38,7 @@ from app.models.dag_version import DagVersion
 from app.models.run import Run
 from app.services.external_task_refs import run_target_access
 from app.services.graph import node_map
+from app.services.heartbeat import current_worker_id, has_other_live_worker
 from app.services.lifecycle import status_value
 from app.services.logs import append_log
 from app.services.operators.binding import AttemptCtx, CheckEnv
@@ -72,6 +73,11 @@ DEFAULT_WINDOW_SECONDS = 86_400
 MIN_WINDOW_SECONDS = 60
 MAX_WINDOW_SECONDS = 31_536_000
 MAX_OFFSET_SECONDS = 31_536_000
+_SINGLE_WORKER_DEADLOCK_MESSAGE = (
+    "external_task_sensor cannot wait in legacy sequential mode "
+    "(NODE_LEVEL_CONCURRENCY=0) with only one live worker; enable node mode "
+    "(NODE_LEVEL_CONCURRENCY=1) or run at least two workers"
+)
 
 
 class ExternalSensorRejected(Exception):
@@ -424,6 +430,17 @@ def _blocking_poll(ctx: AttemptCtx, spec: Spec) -> OperatorOutcome:
                 level="INFO",
             )
         last_summary = decision.detail
+        if not has_other_live_worker(current_worker_id()):
+            append_log(
+                ctx.log_path,
+                failed_message(OPERATOR, _SINGLE_WORKER_DEADLOCK_MESSAGE),
+                level="ERROR",
+            )
+            return OperatorOutcome(
+                "failed",
+                _SINGLE_WORKER_DEADLOCK_MESSAGE,
+                retryable=False,
+            )
         wait_for = min(
             spec.poke_interval_seconds or SENSOR_POLL_SECONDS,
             remaining if remaining is not None else spec.poke_interval_seconds,

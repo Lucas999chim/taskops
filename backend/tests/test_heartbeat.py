@@ -20,6 +20,7 @@ from app.models.worker_heartbeat import WorkerHeartbeat
 from app.services.heartbeat import (
     Heartbeat,
     current_worker_id,
+    has_other_live_worker,
     latest_worker_heartbeat,
     record_heartbeat,
     record_worker_heartbeat,
@@ -503,3 +504,23 @@ def test_worker_healthcheck_fails_without_a_fresh_heartbeat(client):
         session.commit()
 
     assert worker_healthcheck.main() == 1
+
+
+def test_has_other_live_worker_checks_exclude_and_staleness(client, monkeypatch):
+    _use(monkeypatch, WORKER_STALE_TIMEOUT_SECONDS="60")
+    record_worker_heartbeat("worker-self")
+    assert has_other_live_worker("worker-self") is False
+
+    record_worker_heartbeat("worker-other")
+    assert has_other_live_worker("worker-self") is True
+    assert has_other_live_worker("worker-other") is True
+
+    with get_session_factory()() as session:
+        row = session.get(WorkerHeartbeat, "worker-other")
+        assert row is not None
+        row.last_seen_at = datetime.now(timezone.utc) - timedelta(seconds=90)
+        session.commit()
+
+    assert has_other_live_worker("worker-self") is False
+    assert has_other_live_worker("worker-self", stale_after_seconds=120) is True
+    assert has_other_live_worker("worker-self", stale_after_seconds=30) is False

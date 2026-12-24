@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import re
 
-_MAILBOX = re.compile(r"^[^@\s]+@[^@\s]+$")
-_SPLIT = re.compile(r"[,;]")
+_MAILBOX = re.compile(r"^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$")
 
 
 class MailboxInvalid(Exception):
@@ -18,6 +17,38 @@ def _reject_control_characters(value: str) -> None:
         raise MailboxInvalid("address must not contain control characters")
 
 
+def split_address_list(value: str) -> list[str]:
+    """Split on ``,`` and ``;`` only outside double quotes."""
+    parts: list[str] = []
+    current: list[str] = []
+    in_quotes = False
+    escaped = False
+    for char in value:
+        if escaped:
+            current.append(char)
+            escaped = False
+            continue
+        if in_quotes:
+            current.append(char)
+            if char == "\\":
+                escaped = True
+            elif char == '"':
+                in_quotes = False
+            continue
+        if char == '"':
+            in_quotes = True
+            current.append(char)
+        elif char in ",;":
+            parts.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+    if in_quotes:
+        raise MailboxInvalid("address is invalid")
+    parts.append("".join(current))
+    return parts
+
+
 def require_mailbox(value: str) -> str:
     _reject_control_characters(value)
     mailbox = value.strip()
@@ -29,7 +60,7 @@ def require_mailbox(value: str) -> str:
 def parse_address_list(value: str) -> list[str]:
     _reject_control_characters(value)
     found: list[str] = []
-    for token in _SPLIT.split(value):
+    for token in split_address_list(value):
         text = token.strip()
         if text == "":
             continue

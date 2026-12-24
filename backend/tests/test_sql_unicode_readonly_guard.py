@@ -37,6 +37,7 @@ ADVERSARIAL_SQL = (
     r'''SELECT U&"setval"('seq', 77)''',
     # UESCAPE '!' variants, with and without whitespace/comments.
     r'''SELECT U&"nex!0074val" UESCAPE '!'('seq')''',
+    r'''SELECT U&"nex~0074val" UESCAPE '~'('seq')''',
     r'''SELECT U&"nex!0074val" UESCAPE '!' ('seq')''',
     r'''SELECT U&"nex!0074val" uescape '!'('seq')''',
     r'''SELECT U&"s!0065tval" UESCAPE '!'('seq', 77)''',
@@ -70,6 +71,7 @@ READABLE_SQL = (
     r"""SELECT 1 AS U&"nex!0074val" UESCAPE E'\U00000021'""",
     r"""SELECT 1 AS U&"nex!0074val" UESCAPE E'\041'""",
     r"""SELECT 1 AS U&"nex\0065val" UESCAPE E'\\'""",
+    r"""SELECT 1 AS U&"nex~0065val" UESCAPE '~'""",
     r'''SELECT U&"next\\val"(1)''',
     r'''SELECT U&"next!!val" UESCAPE '!'(1)''',
     r'''SELECT U&"nextval""" FROM t''',
@@ -128,6 +130,10 @@ def test_unicode_identifiers_that_do_not_mutate_sequences_stay_readable(sql):
         r"""SELECT U&"nex!0074val" UESCAPE E'\''('seq')""",
         r'''SELECT U&"nex!0074val" UESCAPE E'\x21('seq')''',
         r"""SELECT U&"\006e\0065" UESCAPE ''''('seq')""",
+        r"""SELECT U&"nex\u00e9val" UESCAPE E'\u00e9'('seq')""",
+        "SELECT U&\"nexéval\" UESCAPE 'é'('seq')",
+        r"""SELECT U&"nex!0074val" UESCAPE E'\u0080'('seq')""",
+        r"""SELECT U&"nex!0074val" UESCAPE E'\x7f'('seq')""",
     ],
 )
 def test_malformed_unicode_identifiers_fail_closed(sql):

@@ -468,14 +468,13 @@ def _decode_c_string_literal(sql: str, quote_index: int) -> tuple[str, int] | No
 
 
 def _valid_uescape_char(value: str) -> bool:
-    """True when ``value`` is a single legal PostgreSQL UESCAPE character."""
+    """True when ``value`` is a single legal ASCII PostgreSQL UESCAPE character."""
     return (
         len(value) == 1
         and value not in _UESCAPE_FORBIDDEN
         and value not in _HEX_DIGITS
         and not value.isspace()
-        and ord(value) >= 32
-        and ord(value) != 127
+        and 32 <= ord(value) < 127
     )
 
 
