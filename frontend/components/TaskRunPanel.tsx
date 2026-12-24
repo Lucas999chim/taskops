@@ -14,6 +14,12 @@ import {
 } from "@/lib/activeVersion";
 import { apiFetch } from "@/lib/api";
 import {
+  getQueryCache,
+  getQueryCacheEpoch,
+  invalidateQueryCacheForStatus,
+  setQueryCache,
+} from "@/lib/queryCache";
+import {
   defaultsOf,
   fieldErrorsFrom,
   readSchemaFields,
@@ -25,6 +31,14 @@ import {
 } from "@/lib/runInputs";
 import { isSessionEnding } from "@/lib/session";
 import { isRunActive, readRunLogs, type RunLogs } from "@/lib/taskWorkspace";
+
+type CachedVersionMeta = {
+  options: VersionOption[];
+  canSelectVersion: boolean;
+  chosenId: number | null;
+  chosenVersion: number | null;
+  unpublished: boolean;
+};
 
 export function TaskRunPanel({
   taskId,
@@ -46,15 +60,34 @@ export function TaskRunPanel({
   onViewRun: (runId: number | null) => void;
 }) {
   const { message } = App.useApp();
-  const [versionId, setVersionId] = useState<number | null>(null);
-  const [versionNumber, setVersionNumber] = useState<number | null>(null);
-  const [versionOptions, setVersionOptions] = useState<VersionOption[]>([]);
-  const [canSelectVersion, setCanSelectVersion] = useState(false);
-  const [fields, setFields] = useState<InputField[]>([]);
-  const [schemaLoading, setSchemaLoading] = useState(true);
+  const versionsCacheKey = `task-versions:${taskId}`;
+  const cachedMeta = getQueryCache<CachedVersionMeta>(versionsCacheKey);
+  const initialVersionId = published ? (cachedMeta?.chosenId ?? null) : null;
+  const cachedSchema =
+    initialVersionId !== null
+      ? getQueryCache<InputField[]>(`task-schema:${taskId}:${initialVersionId}`)
+      : undefined;
+  const [versionId, setVersionId] = useState<number | null>(initialVersionId);
+  const [versionNumber, setVersionNumber] = useState<number | null>(
+    published ? (cachedMeta?.chosenVersion ?? null) : null,
+  );
+  const [versionOptions, setVersionOptions] = useState<VersionOption[]>(
+    () => cachedMeta?.options ?? [],
+  );
+  const [canSelectVersion, setCanSelectVersion] = useState(
+    () => cachedMeta?.canSelectVersion ?? false,
+  );
+  const [fields, setFields] = useState<InputField[]>(() => cachedSchema ?? []);
+  const [schemaLoading, setSchemaLoading] = useState(
+    () => !(cachedMeta?.unpublished || !published) && cachedSchema === undefined,
+  );
   const [schemaError, setSchemaError] = useState<string | null>(null);
-  const [unpublished, setUnpublished] = useState(false);
-  const [values, setValues] = useState<InputFormValues>({});
+  const [unpublished, setUnpublished] = useState(
+    () => (cachedMeta ? cachedMeta.unpublished || !published : false),
+  );
+  const [values, setValues] = useState<InputFormValues>(() =>
+    cachedSchema ? defaultsOf(cachedSchema, {}) : {},
+  );
   const [errors, setErrors] = useState<InputFieldErrors>({});
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -65,6 +98,7 @@ export function TaskRunPanel({
 
   useEffect(() => {
     let cancelled = false;
+    const epoch = getQueryCacheEpoch();
     const timer = window.setTimeout(() => {
       void loadVersions();
     }, 0);
@@ -74,16 +108,19 @@ export function TaskRunPanel({
         setSchemaLoading(false);
         return;
       }
-      setSchemaLoading(true);
+      const existing = getQueryCache<CachedVersionMeta>(versionsCacheKey);
+      if (!existing) {
+        setSchemaLoading(true);
+        setUnpublished(false);
+        setFields([]);
+        setValues({});
+        setErrors({});
+        setVersionId(null);
+        setVersionNumber(null);
+        setVersionOptions([]);
+        setCanSelectVersion(false);
+      }
       setSchemaError(null);
-      setUnpublished(false);
-      setFields([]);
-      setValues({});
-      setErrors({});
-      setVersionId(null);
-      setVersionNumber(null);
-      setVersionOptions([]);
-      setCanSelectVersion(false);
       try {
         const [response, taskResponse] = await Promise.all([
           apiFetch(`/dags/${taskId}/versions`),
@@ -95,6 +132,7 @@ export function TaskRunPanel({
         ]);
         if (cancelled) return;
         if (!response.ok || !Array.isArray(body)) {
+          invalidateQueryCacheForStatus(versionsCacheKey, response.status);
           setSchemaLoading(false);
           setSchemaError(explain(body, response.status));
           return;
@@ -106,13 +144,29 @@ export function TaskRunPanel({
           taskBody !== null &&
           typeof taskBody === "object" &&
           (taskBody as { can_select_version?: unknown }).can_select_version === true;
+        const isUnpublished = chosen === null || !published;
+        setQueryCache<CachedVersionMeta>(
+          versionsCacheKey,
+          {
+            options,
+            canSelectVersion: canSelect,
+            chosenId: isUnpublished ? null : chosen.id,
+            chosenVersion: isUnpublished ? null : chosen.version,
+            unpublished: isUnpublished,
+          },
+          { epoch },
+        );
         setCanSelectVersion(canSelect);
         setVersionOptions(options);
-        if (chosen === null || !published) {
+        if (isUnpublished) {
+          setVersionId(null);
+          setVersionNumber(null);
+          setFields([]);
           setSchemaLoading(false);
           setUnpublished(true);
           return;
         }
+        setUnpublished(false);
         setVersionId(chosen.id);
         setVersionNumber(chosen.version);
       } catch (cause: unknown) {
@@ -126,11 +180,13 @@ export function TaskRunPanel({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [taskId, refreshToken, reloadToken, published]);
+  }, [taskId, versionsCacheKey, refreshToken, reloadToken, published]);
 
   useEffect(() => {
     if (versionId === null) return;
     let cancelled = false;
+    const epoch = getQueryCacheEpoch();
+    const schemaCacheKey = `task-schema:${taskId}:${versionId}`;
     const timer = window.setTimeout(() => {
       void loadSchema();
     }, 0);
@@ -140,7 +196,14 @@ export function TaskRunPanel({
         setSchemaLoading(false);
         return;
       }
-      setSchemaLoading(true);
+      const existing = getQueryCache<InputField[]>(schemaCacheKey);
+      if (existing) {
+        setFields(existing);
+        setValues((current) => (Object.keys(current).length > 0 ? current : defaultsOf(existing, {})));
+        setSchemaLoading(false);
+      } else {
+        setSchemaLoading(true);
+      }
       setSchemaError(null);
       try {
         const response = await apiFetch(
@@ -149,13 +212,17 @@ export function TaskRunPanel({
         const body: unknown = await response.json().catch(() => null);
         if (cancelled) return;
         if (!response.ok) {
+          invalidateQueryCacheForStatus(schemaCacheKey, response.status);
           setSchemaError(explain(body, response.status));
           setFields([]);
           return;
         }
         const loaded = readSchemaFields(body);
+        setQueryCache(schemaCacheKey, loaded, { epoch });
         setFields(loaded);
-        setValues(defaultsOf(loaded, {}));
+        setValues((current) =>
+          existing && Object.keys(current).length > 0 ? defaultsOf(loaded, current) : defaultsOf(loaded, {}),
+        );
         setErrors({});
       } catch (cause: unknown) {
         if (cancelled) return;

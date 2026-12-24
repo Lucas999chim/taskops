@@ -144,9 +144,46 @@ describe("ApiDocsView schema scope", () => {
     expect(document.body.textContent).toContain(
       "Integration API (Public · 2 endpoints)",
     );
+    const backLink = Array.from(document.querySelectorAll("a")).find(
+      (item) => item.textContent?.trim() === "Back to TaskOps",
+    );
+    expect(backLink?.getAttribute("href")).toBe("/");
   });
 
-  it("loads the public schema for anonymous readers without calling the 401 auth/me route", async () => {
+  it("shows Back to TaskOps for signed-in non-admin users", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/auth/session") {
+          return jsonResponse({
+            authenticated: true,
+            user: {
+              username: "runner",
+              role: "user",
+              auth_source: "local_user",
+              is_global_admin: false,
+            },
+          });
+        }
+        if (url === "/api/openapi.json?scope=integration") {
+          return jsonResponse(INTEGRATION_SCHEMA);
+        }
+        throw new Error(`unexpected fetch ${url}`);
+      }),
+    );
+
+    act(() => root.render(<ApiDocsView />));
+    await flush();
+
+    expect(document.body.textContent).toContain("Signed in as runner");
+    const backLink = Array.from(document.querySelectorAll("a")).find(
+      (item) => item.textContent?.trim() === "Back to TaskOps",
+    );
+    expect(backLink?.getAttribute("href")).toBe("/");
+  });
+
+  it("loads the public schema for anonymous readers without login prompt or Back button", async () => {
     const requests: string[] = [];
     vi.stubGlobal(
       "fetch",
@@ -168,7 +205,8 @@ describe("ApiDocsView schema scope", () => {
 
     expect(requests).not.toContain("/api/auth/me");
     expect(document.body.textContent).toContain("Integration API (Public · 2 endpoints)");
-    expect(document.body.textContent).toContain("Sign in as a global admin");
+    expect(document.body.textContent).not.toContain("Sign in as a global admin");
+    expect(document.body.textContent).not.toContain("Back to TaskOps");
     expect(document.querySelector('[data-testid="scalar-spec"]')?.textContent).toBe("2 paths");
   });
 });

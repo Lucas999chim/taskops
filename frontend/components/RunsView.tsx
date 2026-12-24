@@ -7,6 +7,7 @@ import { NodeRunsView } from "@/components/NodeRunsView";
 import { PageHeader } from "@/components/PageHeader";
 import { TaskRunsView } from "@/components/TaskRunsView";
 import { apiFetch } from "@/lib/api";
+import { getQueryCache, getQueryCacheEpoch, setQueryCache } from "@/lib/queryCache";
 import { useTabQuery } from "@/lib/useTabQuery";
 import { cn } from "@/lib/utils";
 
@@ -24,16 +25,21 @@ export function RunsView() {
     TAB_KEYS,
     "task-runs",
   );
-  const [tasks, setTasks] = useState<TaskOption[]>([]);
+  const [tasks, setTasks] = useState<TaskOption[]>(() => {
+    const cached = getQueryCache<{ id: number; name: string }[]>("dags:list");
+    return cached ? cached.map((row) => ({ id: row.id, name: row.name })) : [];
+  });
 
   useEffect(() => {
     let cancelled = false;
+    const epoch = getQueryCacheEpoch();
     void (async () => {
       try {
         const response = await apiFetch("/dags");
         if (!response.ok) return;
         const body: unknown = await response.json().catch(() => null);
         if (cancelled || !Array.isArray(body)) return;
+        setQueryCache("dags:list", body, { epoch });
         const parsed: TaskOption[] = [];
         for (const item of body) {
           if (!item || typeof item !== "object") continue;

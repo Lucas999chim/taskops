@@ -22,6 +22,12 @@ import type { TableColumnsType } from "@/components/ui/kit";
 import { apiFetch } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import { lastPage, pagePath, parsePage } from "@/lib/pagination";
+import {
+  getQueryCache,
+  getQueryCacheEpoch,
+  invalidateQueryCacheForStatus,
+  setQueryCache,
+} from "@/lib/queryCache";
 import { MACAU_ZONE, formatInMacau, macauWallToIso } from "@/lib/runDisplay";
 
 type AuditRow = {
@@ -34,21 +40,39 @@ type AuditRow = {
   created_at: string | null;
 };
 
+type CachedAuditPage = { items: AuditRow[]; total: number };
+
+function auditCacheKey(actor: string, action: string, q: string, page: number): string {
+  const params = new URLSearchParams();
+  if (actor) params.set("actor", actor);
+  if (action) params.set("action", action);
+  if (q.trim()) params.set("q", q.trim());
+  const query = params.toString();
+  return `audits:p=${page}&${query}`;
+}
+
 export function AuditView() {
   const { message, modal } = App.useApp();
   const { me } = useSession();
   const isAdmin = me?.role === "admin";
-  const [rows, setRows] = useState<AuditRow[]>([]);
   const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [before, setBefore] = useState("");
-  const [purging, setPurging] = useState(false);
   const [actorFilter, setActorFilter] = useState("");
   const [actionFilter, setActionFilter] = useState("");
   const [keyword, setKeyword] = useState("");
   const [appliedKeyword, setAppliedKeyword] = useState("");
+  const initialCacheKey = auditCacheKey(actorFilter, actionFilter, appliedKeyword, page);
+  const [rows, setRows] = useState<AuditRow[]>(
+    () => getQueryCache<CachedAuditPage>(initialCacheKey)?.items ?? [],
+  );
+  const [total, setTotal] = useState(
+    () => getQueryCache<CachedAuditPage>(initialCacheKey)?.total ?? 0,
+  );
+  const [loading, setLoading] = useState(
+    () => getQueryCache<CachedAuditPage>(initialCacheKey) === undefined,
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [before, setBefore] = useState("");
+  const [purging, setPurging] = useState(false);
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
   const [copied, setCopied] = useState<number | null>(null);
   const requestSeq = useRef(0);
@@ -58,8 +82,10 @@ export function AuditView() {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    const epoch = getQueryCacheEpoch();
     const seq = requestSeq.current + 1;
     requestSeq.current = seq;
+    const cacheKey = auditCacheKey(actorFilter, actionFilter, appliedKeyword, page);
     setLoading(true);
     setError(null);
     try {
@@ -74,6 +100,7 @@ export function AuditView() {
       const body: unknown = await response.json().catch(() => null);
       if (seq !== requestSeq.current) return;
       if (!response.ok) {
+        invalidateQueryCacheForStatus(cacheKey, response.status);
         setRows([]);
         setTotal(0);
         setError(explain(body, response.status));
@@ -91,6 +118,7 @@ export function AuditView() {
         setPage(target);
         return;
       }
+      setQueryCache(cacheKey, { items: parsed.items, total: parsed.meta.total }, { epoch });
       setRows(parsed.items);
       setTotal(parsed.meta.total);
     } catch (cause: unknown) {

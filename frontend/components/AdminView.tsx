@@ -33,6 +33,12 @@ import type { TableColumnsType } from "@/components/ui/kit";
 import { apiFetch } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import { clampPage, pageSlice } from "@/lib/pagination";
+import {
+  getQueryCache,
+  getQueryCacheEpoch,
+  invalidateQueryCacheForStatus,
+  setQueryCache,
+} from "@/lib/queryCache";
 import { isGlobalAdmin, managesAnyTeam, type RoleName } from "@/lib/session";
 import { useTabQuery } from "@/lib/useTabQuery";
 
@@ -252,41 +258,47 @@ export function AdminView() {
 
 function RoleMappings() {
   const { message } = App.useApp();
-  const [rows, setRows] = useState<MappingRow[]>([]);
+  const [rows, setRows] = useState<MappingRow[]>(
+    () => getQueryCache<MappingRow[]>("admin:role-mappings") ?? [],
+  );
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(
+    () => getQueryCache<MappingRow[]>("admin:role-mappings") === undefined,
+  );
   const [group, setGroup] = useState("");
   const [role, setRole] = useState<RoleName>("viewer");
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const epoch = getQueryCacheEpoch();
+    if (getQueryCache("admin:role-mappings") === undefined) setLoading(true);
     setError(null);
     try {
       const response = await apiFetch("/role-mappings");
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok || !Array.isArray(body)) {
+        invalidateQueryCacheForStatus("admin:role-mappings", response.status);
         setRows([]);
         setError(explain(body, response.status));
         return;
       }
-      setRows(
-        body.flatMap((item) => {
-          if (!item || typeof item !== "object") return [];
-          const record = item as Record<string, unknown>;
-          if (typeof record.id !== "number" || typeof record.ldap_group !== "string") return [];
-          if (
-            record.role !== "viewer" &&
-            record.role !== "operator" &&
-            record.role !== "developer" &&
-            record.role !== "admin"
-          ) {
-            return [];
-          }
-          return [{ id: record.id, ldap_group: record.ldap_group, role: record.role }];
-        }),
-      );
+      const next: MappingRow[] = body.flatMap((item) => {
+        if (!item || typeof item !== "object") return [];
+        const record = item as Record<string, unknown>;
+        if (typeof record.id !== "number" || typeof record.ldap_group !== "string") return [];
+        if (
+          record.role !== "viewer" &&
+          record.role !== "operator" &&
+          record.role !== "developer" &&
+          record.role !== "admin"
+        ) {
+          return [];
+        }
+        return [{ id: record.id, ldap_group: record.ldap_group, role: record.role }];
+      });
+      setQueryCache("admin:role-mappings", next, { epoch });
+      setRows(next);
     } catch (cause: unknown) {
       setRows([]);
       setError(cause instanceof Error ? cause.message : "Request failed");
@@ -454,33 +466,39 @@ type WhitelistRow = { id: number; username: string };
 
 function LoginWhitelist() {
   const { message } = App.useApp();
-  const [rows, setRows] = useState<WhitelistRow[]>([]);
+  const [rows, setRows] = useState<WhitelistRow[]>(
+    () => getQueryCache<WhitelistRow[]>("admin:login-whitelist") ?? [],
+  );
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(
+    () => getQueryCache<WhitelistRow[]>("admin:login-whitelist") === undefined,
+  );
   const [username, setUsername] = useState("");
   const [saving, setSaving] = useState(false);
   const [formKey, setFormKey] = useState(0);
   const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const epoch = getQueryCacheEpoch();
+    if (getQueryCache("admin:login-whitelist") === undefined) setLoading(true);
     setError(null);
     try {
       const response = await apiFetch("/login-whitelist");
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok || !Array.isArray(body)) {
+        invalidateQueryCacheForStatus("admin:login-whitelist", response.status);
         setRows([]);
         setError(explain(body, response.status));
         return;
       }
-      setRows(
-        body.flatMap((item) => {
-          if (!item || typeof item !== "object") return [];
-          const record = item as Record<string, unknown>;
-          if (typeof record.id !== "number" || typeof record.username !== "string") return [];
-          return [{ id: record.id, username: record.username }];
-        }),
-      );
+      const next = body.flatMap((item) => {
+        if (!item || typeof item !== "object") return [];
+        const record = item as Record<string, unknown>;
+        if (typeof record.id !== "number" || typeof record.username !== "string") return [];
+        return [{ id: record.id, username: record.username }];
+      });
+      setQueryCache("admin:login-whitelist", next, { epoch });
+      setRows(next);
     } catch (cause: unknown) {
       setRows([]);
       setError(cause instanceof Error ? cause.message : "Request failed");
@@ -644,10 +662,16 @@ type RevealedSecret = { clientId: string; clientSecret: string; account: string 
 
 function ServiceAccounts() {
   const { message, modal } = App.useApp();
-  const [rows, setRows] = useState<ServiceAccountRow[]>([]);
-  const [tasks, setTasks] = useState<PublishedTask[]>([]);
+  const [rows, setRows] = useState<ServiceAccountRow[]>(
+    () => getQueryCache<ServiceAccountRow[]>("admin:service-accounts") ?? [],
+  );
+  const [tasks, setTasks] = useState<PublishedTask[]>(
+    () => getQueryCache<PublishedTask[]>("dags:list") ?? [],
+  );
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(
+    () => getQueryCache<ServiceAccountRow[]>("admin:service-accounts") === undefined,
+  );
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
   const [dagIds, setDagIds] = useState<number[]>([]);
@@ -659,7 +683,8 @@ function ServiceAccounts() {
   const [savingTasks, setSavingTasks] = useState(false);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const epoch = getQueryCacheEpoch();
+    if (getQueryCache("admin:service-accounts") === undefined) setLoading(true);
     setError(null);
     try {
       const [accountResponse, dagResponse] = await Promise.all([
@@ -669,12 +694,19 @@ function ServiceAccounts() {
       const accountBody: unknown = await accountResponse.json().catch(() => null);
       const dagBody: unknown = await dagResponse.json().catch(() => null);
       if (!accountResponse.ok || !Array.isArray(accountBody)) {
+        invalidateQueryCacheForStatus("admin:service-accounts", accountResponse.status);
         setRows([]);
         setError(explain(accountBody, accountResponse.status));
         return;
       }
-      setRows(accountBody.flatMap(readAccount));
-      setTasks(Array.isArray(dagBody) ? dagBody.flatMap(readPublishedTask) : []);
+      const nextAccounts = accountBody.flatMap(readAccount);
+      const nextTasks = dagResponse.ok && Array.isArray(dagBody) ? dagBody.flatMap(readPublishedTask) : [];
+      setQueryCache("admin:service-accounts", nextAccounts, { epoch });
+      setRows(nextAccounts);
+      if (dagResponse.ok && Array.isArray(dagBody)) {
+        setQueryCache("dags:list", dagBody, { epoch });
+      }
+      setTasks(nextTasks);
     } catch (cause: unknown) {
       setRows([]);
       setError(cause instanceof Error ? cause.message : "Request failed");

@@ -4,6 +4,12 @@ import { App } from "@/components/ui/kit";
 import { useSession } from "@/components/SessionGate";
 import { apiFetch } from "@/lib/api";
 import { formatExtra, parseExtraText } from "@/lib/connectionExtra";
+import {
+  getQueryCache,
+  getQueryCacheEpoch,
+  invalidateQueryCacheForStatus,
+  setQueryCache,
+} from "@/lib/queryCache";
 import { canConfigure } from "@/lib/session";
 import { driverUrlProblem, initialDriver } from "@/lib/sqlDrivers";
 import { useCallback, useEffect, useState } from "react";
@@ -49,24 +55,42 @@ export function useConnectionsController() {
   const { message, modal } = App.useApp();
   const { me, ready } = useSession();
   const allowed = Boolean(me && canConfigure(me.role));
-  const [sources, setSources] = useState<DataSourceRow[]>([]);
-  const [hosts, setHosts] = useState<HostRow[]>([]);
-  const [httpConnections, setHttpConnections] = useState<HttpConnectionRow[]>([]);
-  const [smtpConnections, setSmtpConnections] = useState<SmtpConnectionRow[]>([]);
+  const [sources, setSources] = useState<DataSourceRow[]>(
+    () => getQueryCache<DataSourceRow[]>("connections:sources") ?? [],
+  );
+  const [hosts, setHosts] = useState<HostRow[]>(
+    () => getQueryCache<HostRow[]>("connections:hosts") ?? [],
+  );
+  const [httpConnections, setHttpConnections] = useState<HttpConnectionRow[]>(
+    () => getQueryCache<HttpConnectionRow[]>("connections:http") ?? [],
+  );
+  const [smtpConnections, setSmtpConnections] = useState<SmtpConnectionRow[]>(
+    () => getQueryCache<SmtpConnectionRow[]>("connections:smtp") ?? [],
+  );
   const [sourceError, setSourceError] = useState<string | null>(null);
   const [hostError, setHostError] = useState<string | null>(null);
   const [httpError, setHttpError] = useState<string | null>(null);
   const [smtpError, setSmtpError] = useState<string | null>(null);
-  const [sourceLoading, setSourceLoading] = useState(true);
-  const [hostLoading, setHostLoading] = useState(true);
-  const [httpLoading, setHttpLoading] = useState(true);
-  const [smtpLoading, setSmtpLoading] = useState(true);
+  const [sourceLoading, setSourceLoading] = useState(
+    () => getQueryCache<DataSourceRow[]>("connections:sources") === undefined,
+  );
+  const [hostLoading, setHostLoading] = useState(
+    () => getQueryCache<HostRow[]>("connections:hosts") === undefined,
+  );
+  const [httpLoading, setHttpLoading] = useState(
+    () => getQueryCache<HttpConnectionRow[]>("connections:http") === undefined,
+  );
+  const [smtpLoading, setSmtpLoading] = useState(
+    () => getQueryCache<SmtpConnectionRow[]>("connections:smtp") === undefined,
+  );
   const [sheetKind, setSheetKind] = useState<ConnectionKind | null>(null);
   const [sourceDraft, setSourceDraft] = useState<SourceDraft>(emptySource);
   const [hostDraft, setHostDraft] = useState<HostDraft>(emptyHost);
   const [httpDraft, setHttpDraft] = useState<HttpDraft>(emptyHttp);
   const [smtpDraft, setSmtpDraft] = useState<SmtpDraft>(emptySmtp);
-  const [teams, setTeams] = useState<TeamOption[]>([]);
+  const [teams, setTeams] = useState<TeamOption[]>(
+    () => getQueryCache<TeamOption[]>("teams:list") ?? [],
+  );
   const [teamsError, setTeamsError] = useState<string | null>(null);
   const [savingSource, setSavingSource] = useState(false);
   const [savingHost, setSavingHost] = useState(false);
@@ -96,12 +120,14 @@ export function useConnectionsController() {
     null;
 
   const loadSources = useCallback(async () => {
-    setSourceLoading(true);
+    const epoch = getQueryCacheEpoch();
+    if (getQueryCache("connections:sources") === undefined) setSourceLoading(true);
     setSourceError(null);
     try {
       const response = await apiFetch("/data-sources");
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
+        invalidateQueryCacheForStatus("connections:sources", response.status);
         setSources([]);
         setSourceError(explain(body, response.status));
         return;
@@ -112,6 +138,7 @@ export function useConnectionsController() {
         setSourceError("Data source list has an unexpected format");
         return;
       }
+      setQueryCache("connections:sources", rows, { epoch });
       setSources(rows);
     } catch (cause: unknown) {
       setSources([]);
@@ -122,12 +149,14 @@ export function useConnectionsController() {
   }, []);
 
   const loadHosts = useCallback(async () => {
-    setHostLoading(true);
+    const epoch = getQueryCacheEpoch();
+    if (getQueryCache("connections:hosts") === undefined) setHostLoading(true);
     setHostError(null);
     try {
       const response = await apiFetch("/hosts");
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
+        invalidateQueryCacheForStatus("connections:hosts", response.status);
         setHosts([]);
         setHostError(explain(body, response.status));
         return;
@@ -138,6 +167,7 @@ export function useConnectionsController() {
         setHostError("Host list has an unexpected format");
         return;
       }
+      setQueryCache("connections:hosts", rows, { epoch });
       setHosts(rows);
     } catch (cause: unknown) {
       setHosts([]);
@@ -148,12 +178,14 @@ export function useConnectionsController() {
   }, []);
 
   const loadHttp = useCallback(async () => {
-    setHttpLoading(true);
+    const epoch = getQueryCacheEpoch();
+    if (getQueryCache("connections:http") === undefined) setHttpLoading(true);
     setHttpError(null);
     try {
       const response = await apiFetch("/http-connections");
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
+        invalidateQueryCacheForStatus("connections:http", response.status);
         setHttpConnections([]);
         setHttpError(explain(body, response.status));
         return;
@@ -164,6 +196,7 @@ export function useConnectionsController() {
         setHttpError("HTTP connection list has an unexpected format");
         return;
       }
+      setQueryCache("connections:http", rows, { epoch });
       setHttpConnections(rows);
     } catch (cause: unknown) {
       setHttpConnections([]);
@@ -174,12 +207,14 @@ export function useConnectionsController() {
   }, []);
 
   const loadSmtp = useCallback(async () => {
-    setSmtpLoading(true);
+    const epoch = getQueryCacheEpoch();
+    if (getQueryCache("connections:smtp") === undefined) setSmtpLoading(true);
     setSmtpError(null);
     try {
       const response = await apiFetch("/smtp-connections");
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
+        invalidateQueryCacheForStatus("connections:smtp", response.status);
         setSmtpConnections([]);
         setSmtpError(explain(body, response.status));
         return;
@@ -190,6 +225,7 @@ export function useConnectionsController() {
         setSmtpError("SMTP connection list has an unexpected format");
         return;
       }
+      setQueryCache("connections:smtp", rows, { epoch });
       setSmtpConnections(rows);
     } catch (cause: unknown) {
       setSmtpConnections([]);
@@ -200,16 +236,20 @@ export function useConnectionsController() {
   }, []);
 
   const loadTeams = useCallback(async () => {
+    const epoch = getQueryCacheEpoch();
     setTeamsError(null);
     try {
       const response = await apiFetch("/teams");
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
+        invalidateQueryCacheForStatus("teams:list", response.status);
         setTeams([]);
         setTeamsError(explain(body, response.status));
         return;
       }
-      setTeams(readTeamOptions(body));
+      const next = readTeamOptions(body);
+      setQueryCache("teams:list", next, { epoch });
+      setTeams(next);
     } catch (cause: unknown) {
       setTeams([]);
       setTeamsError(cause instanceof Error ? cause.message : "Request failed");

@@ -32,6 +32,12 @@ import {
 import type { TableColumnsType } from "@/components/ui/kit";
 import { apiFetch } from "@/lib/api";
 import {
+  getQueryCache,
+  getQueryCacheEpoch,
+  invalidateQueryCacheForStatus,
+  setQueryCache,
+} from "@/lib/queryCache";
+import {
   canManageAllVariables,
   canReadVariables,
   canWriteVariable,
@@ -60,9 +66,15 @@ type EditorState = { mode: "create" } | { mode: "edit"; row: VariableRow } | nul
 export function VariablesView() {
   const { me, ready } = useSession();
   const { message } = App.useApp();
-  const [rows, setRows] = useState<VariableRow[]>([]);
-  const [teams, setTeams] = useState<VariableTeamOption[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [rows, setRows] = useState<VariableRow[]>(
+    () => getQueryCache<VariableRow[]>("variables:list") ?? [],
+  );
+  const [teams, setTeams] = useState<VariableTeamOption[]>(
+    () => getQueryCache<VariableTeamOption[]>("variables:teams") ?? [],
+  );
+  const [loading, setLoading] = useState(
+    () => getQueryCache<VariableRow[]>("variables:list") === undefined,
+  );
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<VariableScopeFilter>("all");
@@ -83,12 +95,14 @@ export function VariablesView() {
   );
 
   const loadVariables = useCallback(async () => {
-    setLoading(true);
+    const epoch = getQueryCacheEpoch();
+    if (getQueryCache("variables:list") === undefined) setLoading(true);
     setError(null);
     try {
       const response = await apiFetch("/variables");
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
+        invalidateQueryCacheForStatus("variables:list", response.status);
         setRows([]);
         setError(variableError(body, response.status));
         return;
@@ -99,6 +113,7 @@ export function VariablesView() {
         setError("Variable list has an unexpected format");
         return;
       }
+      setQueryCache("variables:list", parsed, { epoch });
       setRows(parsed);
     } catch (cause: unknown) {
       setRows([]);
@@ -117,12 +132,16 @@ export function VariablesView() {
 
   useEffect(() => {
     let cancelled = false;
+    const epoch = getQueryCacheEpoch();
     apiFetch("/teams")
       .then(async (response) => {
         const body: unknown = await response.json().catch(() => null);
         if (cancelled || !response.ok) return;
         const parsed = parseVariableTeams(body);
-        if (parsed) setTeams(parsed);
+        if (parsed) {
+          setQueryCache("variables:teams", parsed, { epoch });
+          setTeams(parsed);
+        }
       })
       .catch(() => undefined);
     return () => {

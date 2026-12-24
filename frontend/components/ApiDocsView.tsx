@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 
 import { ScalarApiReference } from "@/components/ScalarApiReference";
@@ -148,14 +149,17 @@ export function ApiDocsView() {
               <span className="font-medium text-foreground">{viewer.username}</span>. The
               full API requires a global admin role.
             </p>
-          ) : (
+          ) : null}
+
+          {viewer ? (
             <Link
-              href="/login"
-              className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+              href="/"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-xs font-medium text-foreground shadow-sm outline-none transition-colors hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-ring/60"
             >
-              Sign in as a global admin to see the full API.
+              <ArrowLeft className="size-3.5" aria-hidden="true" />
+              Back to TaskOps
             </Link>
-          )}
+          ) : null}
 
           {switching ? (
             <span className="text-xs text-fg-muted">Switching schema…</span>

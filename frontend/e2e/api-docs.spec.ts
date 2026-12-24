@@ -54,6 +54,8 @@ test("anonymous /api-docs renders the eight Integration operations in Scalar", a
   await page.goto("/api-docs");
   await expect(page.getByRole("heading", { name: "API Reference" })).toBeVisible();
   await expect(page.getByText("Integration API (Public · 8 endpoints)")).toBeVisible();
+  await expect(page.getByText("Sign in as a global admin")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Back to TaskOps" })).toHaveCount(0);
   await expect(page.getByTestId("scalar-api-reference")).toBeVisible();
   await expect(page.locator(".scalar-app").first()).toBeVisible();
   await expect(operationLinks(page)).toHaveCount(8);
@@ -72,6 +74,8 @@ test("a global admin sees the full API and can switch to the Integration subset"
   await signIn(page);
   await page.goto("/api-docs");
   await expect(page.getByText("Full API (Admin)")).toBeVisible();
+  const backLink = page.getByRole("link", { name: "Back to TaskOps" });
+  await expect(backLink).toBeVisible();
   await expect(page.getByTestId("scalar-api-reference")).toBeVisible();
   await expect(operationLinks(page).first()).toBeVisible();
   const fullOperations = await operationLinks(page).count();
@@ -80,6 +84,45 @@ test("a global admin sees the full API and can switch to the Integration subset"
   await page.getByRole("button", { name: "Integration API" }).click();
   await expect(page.getByText("Integration API (Public · 8 endpoints)")).toBeVisible();
   await expect(operationLinks(page)).toHaveCount(8);
+
+  await backLink.click();
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test("a signed-in non-admin user sees Back to TaskOps on /api-docs and can return home", async ({
+  page,
+  browser,
+}) => {
+  await signIn(page);
+  const stamp = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const username = `docs-user-${stamp}`;
+  const password = "password-123";
+  const created = await page.request.post("/api/local-users", {
+    data: { username, password, is_global_admin: false, team_ids: [] },
+  });
+  expect(created.status()).toBe(201);
+  const user = (await created.json()) as { id: number };
+
+  const userContext = await browser.newContext({ baseURL: BASE_URL });
+  try {
+    const userPage = await userContext.newPage();
+    await userPage.goto("/login");
+    await userPage.getByPlaceholder("Username").fill(username);
+    await userPage.locator('input[type="password"]').fill(password);
+    await userPage.getByRole("button", { name: "Sign in" }).click();
+    await expect(userPage).toHaveURL(/\/$/);
+
+    await userPage.goto("/api-docs");
+    await expect(userPage.getByText(`Signed in as ${username}`)).toBeVisible();
+    await expect(userPage.getByText("Integration API (Public · 8 endpoints)")).toBeVisible();
+    const backLink = userPage.getByRole("link", { name: "Back to TaskOps" });
+    await expect(backLink).toBeVisible();
+    await backLink.click();
+    await expect(userPage).toHaveURL(/\/$/);
+  } finally {
+    await userContext.close();
+    await page.request.delete(`/api/local-users/${user.id}`).catch(() => undefined);
+  }
 });
 
 test("Try it out exchanges a service account token through the Next.js docs bridge", async ({
