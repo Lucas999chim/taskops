@@ -245,11 +245,51 @@ export function prettyJson(value: unknown): string {
   return JSON.stringify(normalizeValue(value), null, 2);
 }
 
-/** Split camelCase boundaries so accessToken/clientSecret match the same rules as snake_case. */
-function normalizeSensitiveKey(key: string): string {
-  return key
-    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2");
+function isAsciiUpper(code: number): boolean {
+  return code >= 65 && code <= 90;
+}
+
+function isAsciiLower(code: number): boolean {
+  return code >= 97 && code <= 122;
+}
+
+function isAsciiDigit(code: number): boolean {
+  return code >= 48 && code <= 57;
+}
+
+/**
+ * Split camelCase boundaries in one linear pass so accessToken/clientSecret
+ * match the same rules as snake_case. Equivalent to inserting "_" between
+ * `[a-z0-9][A-Z]` and before the last uppercase of an `[A-Z]+` run followed by
+ * lowercase, without the regex backtracking that made long runs quadratic.
+ */
+export function normalizeSensitiveKey(key: string): string {
+  const length = key.length;
+  const out: string[] = [];
+  let index = 0;
+  while (index < length) {
+    const code = key.charCodeAt(index);
+    if (isAsciiUpper(code)) {
+      const start = index;
+      index += 1;
+      while (index < length && isAsciiUpper(key.charCodeAt(index))) index += 1;
+      if (start > 0) {
+        const previous = key.charCodeAt(start - 1);
+        if (isAsciiLower(previous) || isAsciiDigit(previous)) out.push("_");
+      }
+      const runLength = index - start;
+      const followedByLower = index < length && isAsciiLower(key.charCodeAt(index));
+      if (followedByLower && runLength >= 2) {
+        out.push(key.slice(start, index - 1), "_", key.slice(index - 1, index));
+      } else {
+        out.push(key.slice(start, index));
+      }
+      continue;
+    }
+    out.push(key[index]);
+    index += 1;
+  }
+  return out.join("");
 }
 
 export function isSensitiveKey(key: string): boolean {

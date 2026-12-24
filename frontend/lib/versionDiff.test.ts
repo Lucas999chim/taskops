@@ -7,6 +7,7 @@ import {
   diffDefinitions,
   diffLines,
   isSensitiveKey,
+  normalizeSensitiveKey,
   prettyJson,
 } from "@/lib/versionDiff";
 
@@ -966,5 +967,70 @@ describe("serialization helpers", () => {
     expect(canonicalJson(null)).toBe("null");
     expect(canonicalJson([1, undefined, 2])).toBe("[1,null,2]");
     expect(prettyJson({ b: 1, a: 2 })).toBe('{\n  "a": 2,\n  "b": 1\n}');
+  });
+});
+
+describe("sensitive key normalization", () => {
+  function referenceNormalizeSensitiveKey(key: string): string {
+    return key
+      .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+      .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2");
+  }
+
+  it("keeps the exact outputs for existing camelCase and snake_case keys", () => {
+    const expected = {
+      APIKey: "API_Key",
+      apiToken: "api_Token",
+      accessKeyId: "access_Key_Id",
+      HTTPPassword: "HTTP_Password",
+      SECRET: "SECRET",
+      X_Api_Key: "X_Api_Key",
+      api_token: "api_token",
+      maxRetries: "max_Retries",
+      clientID: "client_ID",
+      APIKeyToken: "API_Key_Token",
+    };
+    for (const [key, normalized] of Object.entries(expected)) {
+      expect(normalizeSensitiveKey(key), key).toBe(normalized);
+      expect(normalizeSensitiveKey(key), key).toBe(referenceNormalizeSensitiveKey(key));
+    }
+    for (const key of ["APIKey", "apiToken", "accessKeyId", "HTTPPassword", "SECRET"]) {
+      expect(normalizeSensitiveKey(key), key).toBe(referenceNormalizeSensitiveKey(key));
+    }
+  });
+
+  it("matches the previous two-regex normalization for every short mixed-case key", () => {
+    const alphabet = ["A", "B", "a", "b", "1", "_"];
+    const mismatches: Array<{ key: string; actual: string; expected: string }> = [];
+    let checked = 0;
+    const walk = (prefix: string, remaining: number): void => {
+      if (prefix.length > 0) {
+        const actual = normalizeSensitiveKey(prefix);
+        const expected = referenceNormalizeSensitiveKey(prefix);
+        checked += 1;
+        if (actual !== expected) mismatches.push({ key: prefix, actual, expected });
+      }
+      if (remaining === 0) return;
+      for (const char of alphabet) walk(prefix + char, remaining - 1);
+    };
+    walk("", 4);
+    expect(checked).toBe(1554);
+    expect(mismatches).toEqual([]);
+  });
+
+  it("normalizes long uppercase runs in linear time", () => {
+    const longUpper = "A".repeat(50_000);
+    const started = performance.now();
+    const sensitive = isSensitiveKey(longUpper);
+    const elapsed = performance.now() - started;
+    expect(sensitive).toBe(false);
+    expect(elapsed).toBeLessThan(50);
+
+    const longMixed = `${"A".repeat(50_000)}b`;
+    const mixedStarted = performance.now();
+    const normalized = normalizeSensitiveKey(longMixed);
+    const mixedElapsed = performance.now() - mixedStarted;
+    expect(normalized).toBe(`${"A".repeat(49_999)}_Ab`);
+    expect(mixedElapsed).toBeLessThan(50);
   });
 });
