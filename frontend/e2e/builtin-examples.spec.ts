@@ -14,6 +14,10 @@ const EXAMPLE_NAMES = [
   "06 Retry and Context",
   "07 Shell and Python Hybrid",
   "08 Custom Plugin Demo",
+  "09 Branch and Short Circuit",
+  "10 Date Macros and File Archive",
+  "11 Wait and Python Sensor",
+  "12 Cross-Task Orchestration",
 ];
 
 async function signIn(page: Page) {
@@ -32,7 +36,7 @@ async function openExamplesFolder(page: Page) {
   await expect(page.getByRole("link", { name: EXAMPLE_NAMES[0], exact: true })).toBeVisible();
 }
 
-test("the seeded Examples folder lists all eight runnable tasks", async ({ page }) => {
+test("the seeded Examples folder lists all twelve runnable tasks", async ({ page }) => {
   test.setTimeout(90_000);
   await signIn(page);
   await openExamplesFolder(page);
