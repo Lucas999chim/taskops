@@ -84,9 +84,9 @@ test("admin uploads and resets a custom brand icon across header, login and favi
     await fileInput.setInputFiles({
       name: "too-big.png",
       mimeType: "image/png",
-      buffer: Buffer.alloc(512 * 1024 + 1),
+      buffer: Buffer.alloc(5 * 1024 * 1024 + 1),
     });
-    await expect(card.getByRole("alert")).toContainText("512 KB or smaller");
+    await expect(card.getByRole("alert")).toContainText("5 MB or smaller");
     await expect(card.getByTestId("brand-icon-upload")).toBeDisabled();
     await expect(card.getByTestId("brand-icon-status")).toHaveText(
       "Default TO mark active",
@@ -130,13 +130,14 @@ test("admin uploads and resets a custom brand icon across header, login and favi
       .getAttribute("href");
     expect(customFavicon).toBe(previewSrc);
 
-    // The public API serves the uploaded bytes with safe headers, and /system/env
-    // exposes only the version so the frontend can cache-bust its request.
+    // The public API serves the optimized raster bytes with safe headers, and
+    // /system/env exposes only the version so the frontend can cache-bust it.
     const served = await ok(await api.get("/api/system/brand-icon"));
-    expect(served.headers()["content-type"]).toContain("image/png");
+    const servedType = served.headers()["content-type"] ?? "";
+    expect(servedType === "image/png" || servedType.startsWith("image/png;") || servedType.startsWith("image/webp")).toBe(true);
     expect(served.headers()["x-content-type-options"]).toBe("nosniff");
     expect(served.headers()["cache-control"]).toContain("public");
-    expect(Buffer.from(await served.body())).toEqual(PNG);
+    expect((await served.body()).byteLength).toBeGreaterThan(0);
     const envResponse = await ok(await api.get("/api/system/env"));
     const env = await envResponse.json();
     expect(env.brand_icon_version).toMatch(/^[a-f0-9]{12}$/);

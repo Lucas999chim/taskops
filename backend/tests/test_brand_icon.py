@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import struct
 import zlib
@@ -11,12 +12,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from app.database import get_session_factory
 from app.models.system_setting import SystemSetting
 from app.services.brand_icon import (
     BRAND_ICON_KEY,
     MAX_BRAND_ICON_BYTES,
+    MAX_BRAND_ICON_DIMENSION,
+    MAX_BRAND_ICON_PIXELS,
+    MAX_BRAND_ICON_STORED_BYTES,
     brand_icon,
     icon_version,
     save_brand_icon,
@@ -132,13 +137,27 @@ def test_upload_each_raster_format_serves_public_bytes_and_version(
     uploaded = _upload(client, data, filename, declared_type)
     assert uploaded.status_code == 200, uploaded.text
     body = uploaded.json()
-    expected_version = hashlib.sha256(data).hexdigest()[:12]
+    served = _public_request(client, "GET", f"/system/brand-icon?v={body['version']}")
+    assert served.status_code == 200, served.text
+    expected_version = hashlib.sha256(served.content).hexdigest()[:12]
+    expected_types = (
+        {"image/x-icon"}
+        if filename.endswith(".ico")
+        else {"image/png", "image/webp"}
+    )
+    assert body["content_type"] in expected_types
     assert body == {
         "has_custom_icon": True,
         "version": expected_version,
-        "content_type": declared_type if not filename.endswith(".ico") else "image/x-icon",
+        "content_type": body["content_type"],
         "updated_at": body["updated_at"],
     }
+    if filename.endswith(".ico"):
+        assert served.content == data
+    else:
+        with Image.open(io.BytesIO(served.content)) as img:
+            assert img.width <= MAX_BRAND_ICON_DIMENSION
+            assert img.height <= MAX_BRAND_ICON_DIMENSION
     assert datetime.fromisoformat(body["updated_at"]).utcoffset() == timezone.utc.utcoffset(
         None
     )
@@ -148,9 +167,6 @@ def test_upload_each_raster_format_serves_public_bytes_and_version(
     assert env.status_code == 200, env.text
     assert env.json()["brand_icon_version"] == expected_version
 
-    served = _public_request(client, "GET", f"/system/brand-icon?v={expected_version}")
-    assert served.status_code == 200, served.text
-    assert served.content == data
     assert served.headers["content-type"].startswith(body["content_type"])
     assert served.headers["x-content-type-options"] == "nosniff"
     assert served.headers["cache-control"] == "public, max-age=300"
@@ -167,6 +183,7 @@ def test_upload_persists_only_safe_metadata_and_audits_without_base64(client) ->
     uploaded = _upload(client, PNG)
     assert uploaded.status_code == 200, uploaded.text
     version = uploaded.json()["version"]
+    stored_bytes = _public_request(client, "GET", f"/system/brand-icon?v={version}").content
 
     with get_session_factory()() as session:
         row = session.get(SystemSetting, BRAND_ICON_KEY)
@@ -178,20 +195,20 @@ def test_upload_persists_only_safe_metadata_and_audits_without_base64(client) ->
             "updated_at",
         }
         assert row.value["version"] == version
-        assert base64.b64decode(row.value["data_base64"]) == PNG
+        assert base64.b64decode(row.value["data_base64"]) == stored_bytes
         assert brand_icon(session) is not None
 
     entry = next(row for row in _audits(client) if row["action"] == "brand_icon_updated")
     assert entry["resource_type"] == "system_setting"
     assert entry["resource_id"] == BRAND_ICON_KEY
     assert entry["detail"] == {
-        "content_type": "image/png",
-        "size_bytes": len(PNG),
+        "content_type": uploaded.json()["content_type"],
+        "size_bytes": len(stored_bytes),
         "version": version,
     }
     serialized = json.dumps(entry)
     assert "data_base64" not in serialized
-    assert base64.b64encode(PNG).decode("ascii")[:24] not in serialized
+    assert base64.b64encode(stored_bytes).decode("ascii")[:24] not in serialized
 
 
 def test_reset_restores_default_removes_row_and_audits(client) -> None:
@@ -269,16 +286,16 @@ def test_rejects_oversized_upload_and_accepts_exact_limit(client) -> None:
     oversized = PNG[:8] + b"\x00" * (MAX_BRAND_ICON_BYTES + 1 - 8)
     rejected = _upload(client, oversized)
     assert rejected.status_code == 413, rejected.text
-    assert "512 KB" in rejected.json()["detail"]
+    assert "5 MB" in rejected.json()["detail"]
     assert _public_request(client, "GET", "/system/brand-icon").status_code == 404
 
     at_limit = _png_at_exact_limit(MAX_BRAND_ICON_BYTES)
     accepted = _upload(client, at_limit)
     assert accepted.status_code == 200, accepted.text
-    assert accepted.json()["version"] == icon_version(at_limit)
     served = _public_request(client, "GET", "/system/brand-icon")
     assert served.status_code == 200
-    assert len(served.content) == MAX_BRAND_ICON_BYTES
+    assert accepted.json()["version"] == icon_version(served.content)
+    assert len(served.content) < 1024
 
 
 def test_accepts_valid_large_rasters_with_marker_like_bytes_in_compressed_data(
@@ -302,11 +319,13 @@ def test_accepts_valid_large_rasters_with_marker_like_bytes_in_compressed_data(
         assert b"<%" in data, filename
         uploaded = _upload(client, data, filename, content_type)
         assert uploaded.status_code == 200, (filename, uploaded.text)
-        assert uploaded.json()["content_type"] == content_type
+        stored_type = uploaded.json()["content_type"]
+        assert stored_type in {"image/png", "image/webp"}
         served = _public_request(client, "GET", "/system/brand-icon")
         assert served.status_code == 200, filename
-        assert served.content == data
-        assert served.headers["content-type"].startswith(content_type)
+        assert len(served.content) <= MAX_BRAND_ICON_STORED_BYTES
+        assert served.headers["content-type"].startswith(stored_type)
+        assert uploaded.json()["version"] == icon_version(served.content)
 
     # A stored-deflate PNG also exercises literal script-like runs in IDAT.
     assert b"<script" in cases[0][1]
@@ -418,7 +437,7 @@ def test_magic_bytes_win_over_generic_content_type_and_extension(client) -> None
 def test_non_admin_is_forbidden_and_anonymous_is_unauthenticated(client) -> None:
     assert _upload(client, PNG).status_code == 200
     baseline = _public_request(client, "GET", "/system/brand-icon").content
-    assert baseline == PNG
+    assert baseline
 
     create_local_user(client, "brand-viewer", "secret")
     viewer_headers = login(client, "brand-viewer", "secret")
@@ -432,7 +451,7 @@ def test_non_admin_is_forbidden_and_anonymous_is_unauthenticated(client) -> None
         "/admin/settings/brand-icon", headers=viewer_headers
     )
     assert denied_reset.status_code == 403, denied_reset.text
-    assert _public_request(client, "GET", "/system/brand-icon").content == PNG
+    assert _public_request(client, "GET", "/system/brand-icon").content == baseline
 
     saved = client.headers.pop("Authorization", None)
     try:
@@ -480,9 +499,9 @@ def test_service_save_is_deterministic_and_hash_versioned(client) -> None:
             now=datetime(2026, 12, 23, 8, 0, tzinfo=timezone.utc),
         )
         session.commit()
-        assert icon.version == icon_version(PNG)
+        assert icon.version == icon_version(icon.data)
         assert icon.updated_at == "2026-12-23T08:00:00+00:00"
-        assert icon.content_type == "image/png"
+        assert icon.content_type in {"image/png", "image/webp"}
         assert brand_icon(session) == icon
 
 
@@ -518,7 +537,10 @@ def test_accepts_valid_png_with_marker_like_binary_fields(client) -> None:
     assert b"\x3c\x25" in wide_png[16:20]
     uploaded = _upload(client, wide_png, "wide.png")
     assert uploaded.status_code == 200, uploaded.text
-    assert _public_request(client, "GET", "/system/brand-icon").content == wide_png
+    served = _public_request(client, "GET", "/system/brand-icon").content
+    with Image.open(io.BytesIO(served)) as img:
+        assert img.width == MAX_BRAND_ICON_DIMENSION
+        assert img.height == 1
 
 
 @pytest.mark.parametrize(
@@ -580,4 +602,86 @@ def test_accepts_valid_png_with_clean_compressed_iccp_and_text_chunks(client) ->
     data = data[:-12] + _png_chunk(b"iTXt", clean_itxt) + data[-12:]
     uploaded = _upload(client, data, "clean.png")
     assert uploaded.status_code == 200, uploaded.text
-    assert _public_request(client, "GET", "/system/brand-icon").content == data
+    served = _public_request(client, "GET", "/system/brand-icon").content
+    assert b"safe comment" not in served
+    assert b"safe translated" not in served
+    assert b"ICC profile" not in served
+
+
+def test_optimizes_large_high_res_png_preserving_transparency(client) -> None:
+    # Build a 2000x2000 RGBA PNG (>1 MB raw) with transparent corners and a colored center.
+    img = Image.new("RGBA", (2000, 2000), (0, 0, 0, 0))
+    import random
+
+    rng = random.Random(42)
+    # Fill central square with varied colors so the PNG stays between 1 MB and 5 MB before resizing.
+    patch_bytes = bytes(rng.randint(0, 255) for _ in range(800 * 800 * 4))
+    patch = Image.frombytes("RGBA", (800, 800), patch_bytes)
+    img.paste(patch, (600, 600))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    raw = buf.getvalue()
+    assert 1024 * 1024 < len(raw) < MAX_BRAND_ICON_BYTES
+
+    uploaded = _upload(client, raw, "big-logo.png", "image/png")
+    assert uploaded.status_code == 200, uploaded.text
+    served = _public_request(client, "GET", "/system/brand-icon")
+    assert served.status_code == 200
+    assert len(served.content) < 100 * 1024
+    assert len(served.content) <= MAX_BRAND_ICON_STORED_BYTES
+    assert uploaded.json()["version"] == icon_version(served.content)
+
+    with Image.open(io.BytesIO(served.content)) as out:
+        assert out.width <= MAX_BRAND_ICON_DIMENSION
+        assert out.height <= MAX_BRAND_ICON_DIMENSION
+        assert "A" in out.mode
+        assert out.getpixel((0, 0))[3] == 0
+
+
+def test_optimizes_large_jpeg_strips_exif_and_applies_orientation(client) -> None:
+    # Non-square 1600x1000 image with EXIF Orientation=6 (rotate 90 CW -> portrait)
+    # and benign metadata tags that must be stripped.
+    import random
+
+    rng = random.Random(7)
+    pixels = bytes(rng.randint(0, 255) for _ in range(1600 * 1000 * 3))
+    img = Image.frombytes("RGB", (1600, 1000), pixels)
+    exif = Image.Exif()
+    exif[274] = 6  # Orientation: Rotate 90 CW
+    exif[315] = "TaskOpsSecretArtist"  # Artist tag (must be stripped)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=95, exif=exif.tobytes())
+    raw = buf.getvalue()
+    assert 1024 * 1024 < len(raw) < MAX_BRAND_ICON_BYTES
+    assert b"TaskOpsSecretArtist" in raw
+
+    uploaded = _upload(client, raw, "photo.jpg", "image/jpeg")
+    assert uploaded.status_code == 200, uploaded.text
+    served = _public_request(client, "GET", "/system/brand-icon")
+    assert served.status_code == 200
+    assert len(served.content) < 100 * 1024
+    assert b"TaskOpsSecretArtist" not in served.content
+    assert uploaded.json()["version"] == icon_version(served.content)
+
+    with Image.open(io.BytesIO(served.content)) as out:
+        assert out.height == MAX_BRAND_ICON_DIMENSION
+        assert out.width < out.height
+        assert not out.getexif()
+
+
+def test_rejects_decompression_bomb_exceeding_pixel_cap(client) -> None:
+    # 5000x5000 solid PNG compresses tiny (<100 KB) but exceeds 4096x4096 pixel cap.
+    width = height = 5000
+    assert width * height > MAX_BRAND_ICON_PIXELS
+    raw_scanlines = b"".join(b"\x00" + b"\x00" * width for _ in range(height))
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    bomb = (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", zlib.compress(raw_scanlines, level=9))
+        + _png_chunk(b"IEND", b"")
+    )
+    assert len(bomb) < MAX_BRAND_ICON_BYTES
+    rejected = _upload(client, bomb, "bomb.png", "image/png")
+    assert rejected.status_code == 400, rejected.text
+    assert _public_request(client, "GET", "/system/brand-icon").status_code == 404

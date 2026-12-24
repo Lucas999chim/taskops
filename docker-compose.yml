@@ -220,7 +220,32 @@ services:
       api:
         condition: service_healthy
 
+  demo-db:
+    profiles: ["demo-db"]
+    image: postgres:16-alpine
+    init: true
+    environment:
+      POSTGRES_DB: ${DEMO_DB_NAME:-taskops_demo}
+      POSTGRES_USER: ${DEMO_DB_USER:-demo_user}
+      POSTGRES_PASSWORD: ${DEMO_DB_PASSWORD:-demo_pass}
+    ports:
+      - "127.0.0.1:${DEMO_DB_HOST_PORT:-5433}:5432"
+    volumes:
+      - demo-db-data:/var/lib/postgresql/data
+      - ./examples/demo-db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\"",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
 volumes:
   postgres-data:
+  demo-db-data:
   app-data:
   attempt-logs:

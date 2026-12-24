@@ -1,0 +1,148 @@
+{
+  "schema_version": 1,
+  "exported_at": "2026-12-25T00:00:00Z",
+  "task": {
+    "name": "Demo SQL Operators End-to-End",
+    "description": "End-to-end sandbox workflow exercising sql_execute, sql_check, sql_branch, sql_export, file_import, and sql_sensor against the optional demo-db PostgreSQL service.",
+    "concurrency": 1,
+    "pass_output_to_downstream": false,
+    "is_enabled": true,
+    "schedule_cron": null,
+    "schedule_daily_time": null,
+    "schedule_timezone": null,
+    "schedule_start": null,
+    "schedule_end": null,
+    "schedule_catch_up": false
+  },
+  "connection_refs": {
+    "data_source:demo-postgres": {
+      "kind": "data_source",
+      "name": "demo-postgres"
+    }
+  },
+  "definition": {
+    "nodes": [
+      {
+        "id": "start",
+        "display_name": "Start",
+        "operator": "start",
+        "config": {},
+        "pass_output_to_downstream": false,
+        "position": { "x": 40, "y": 180 }
+      },
+      {
+        "id": "refresh_summary",
+        "display_name": "Refresh daily summary",
+        "operator": "sql_execute",
+        "config": {
+          "data_source": "demo-postgres",
+          "sql": "INSERT INTO demo_daily_summary (summary_date, total_orders, total_amount, updated_at) SELECT order_date, COUNT(*)::int, SUM(amount), NOW() FROM demo_orders WHERE status = 'paid' GROUP BY order_date ON CONFLICT (summary_date) DO UPDATE SET total_orders = EXCLUDED.total_orders, total_amount = EXCLUDED.total_amount, updated_at = NOW()",
+          "fetch_mode": "none",
+          "allow_multi_statement": false,
+          "autocommit": false
+        },
+        "pass_output_to_downstream": false,
+        "position": { "x": 280, "y": 180 }
+      },
+      {
+        "id": "check_summary",
+        "display_name": "Check summary rows",
+        "operator": "sql_check",
+        "config": {
+          "data_source": "demo-postgres",
+          "sql": "SELECT COUNT(*) > 0 AS has_summary FROM demo_daily_summary",
+          "check_mode": "truthy"
+        },
+        "pass_output_to_downstream": false,
+        "position": { "x": 540, "y": 180 }
+      },
+      {
+        "id": "branch_has_volume",
+        "display_name": "Branch on paid volume",
+        "operator": "sql_branch",
+        "config": {
+          "data_source": "demo-postgres",
+          "sql": "SELECT COALESCE(SUM(total_amount), 0) > 0 FROM demo_daily_summary",
+          "mode": "boolean"
+        },
+        "pass_output_to_downstream": false,
+        "position": { "x": 800, "y": 180 }
+      },
+      {
+        "id": "export_orders_csv",
+        "display_name": "Export paid orders CSV",
+        "operator": "sql_export",
+        "config": {
+          "data_source": "demo-postgres",
+          "format": "csv",
+          "sql": "SELECT 'SKU-' || LPAD(id::text, 4, '0') AS sku, 1 AS qty, amount AS unit_price, order_date AS batch_date FROM demo_orders WHERE status = 'paid' ORDER BY id",
+          "encoding": "utf-8-sig",
+          "filename_prefix": "demo-orders-"
+        },
+        "pass_output_to_downstream": true,
+        "position": { "x": 1080, "y": 100 }
+      },
+      {
+        "id": "import_staging",
+        "display_name": "Import CSV to staging",
+        "operator": "file_import",
+        "config": {
+          "data_source": "demo-postgres",
+          "source_path": "{{ xcom.export_orders_csv.output_path }}",
+          "file_format": "csv",
+          "delimiter": ",",
+          "encoding": "utf-8",
+          "target_table": "demo_import_staging",
+          "write_mode": "truncate_insert",
+          "batch_size": 100,
+          "max_rows": 1000
+        },
+        "pass_output_to_downstream": false,
+        "position": { "x": 1340, "y": 100 }
+      },
+      {
+        "id": "wait_staging_rows",
+        "display_name": "Verify staging rows",
+        "operator": "sql_sensor",
+        "config": {
+          "data_source": "demo-postgres",
+          "sql": "SELECT COUNT(*) > 0 AS has_rows FROM demo_import_staging",
+          "poke_interval_seconds": 5,
+          "success_condition": "truthy",
+          "fail_on_empty": true,
+          "soft_fail": false
+        },
+        "pass_output_to_downstream": false,
+        "position": { "x": 1600, "y": 100 }
+      },
+      {
+        "id": "skip_export",
+        "display_name": "Skip when empty",
+        "operator": "empty",
+        "config": {},
+        "pass_output_to_downstream": false,
+        "position": { "x": 1220, "y": 280 }
+      },
+      {
+        "id": "join_done",
+        "display_name": "Done",
+        "operator": "empty",
+        "config": {},
+        "trigger_rule": "none_failed_min_one_success",
+        "pass_output_to_downstream": false,
+        "position": { "x": 1860, "y": 180 }
+      }
+    ],
+    "edges": [
+      { "source": "start", "target": "refresh_summary" },
+      { "source": "refresh_summary", "target": "check_summary" },
+      { "source": "check_summary", "target": "branch_has_volume" },
+      { "source": "branch_has_volume", "target": "export_orders_csv", "label": "true" },
+      { "source": "branch_has_volume", "target": "skip_export", "label": "false" },
+      { "source": "export_orders_csv", "target": "import_staging" },
+      { "source": "import_staging", "target": "wait_staging_rows" },
+      { "source": "wait_staging_rows", "target": "join_done" },
+      { "source": "skip_export", "target": "join_done" }
+    ]
+  }
+}

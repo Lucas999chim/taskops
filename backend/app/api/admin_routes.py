@@ -58,6 +58,7 @@ from app.services.brand_icon import (
     BRAND_ICON_KEY,
     MAX_BRAND_ICON_BYTES,
     BrandIconError,
+    brand_icon_limit_message,
     reset_brand_icon,
     save_brand_icon,
 )
@@ -553,7 +554,7 @@ async def update_brand_icon(
     if len(data) > MAX_BRAND_ICON_BYTES:
         raise HTTPException(
             status_code=413,
-            detail=f"brand icon must be {MAX_BRAND_ICON_BYTES // 1024} KB or smaller",
+            detail=brand_icon_limit_message(),
         )
     try:
         saved = save_brand_icon(session, data)

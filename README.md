@@ -14,6 +14,7 @@ PostgreSQL 16 is the database. There is no Celery.
 - `frontend/` — Next.js, Ant Design, React Flow placeholder
 - `docker-compose.yml` — Docker Desktop one-command stack. No nginx container
 - `docker-compose.live-sql.yml`. Test-only MySQL 8.4 and PostgreSQL 16. `docker compose up` does not start it.
+- `examples/demo-db/` — optional `--profile demo-db` sandbox PostgreSQL seed SQL and importable SQL operators demo task JSON
 - `docs/nginx.example.conf` — optional reverse-proxy example, not used by the apps
 - `docs/attempt-log-standard.md` — attempt-log line format and operator messages (source of truth)
 - `docs/custom-operators.md` — custom operator plugins: manifest, SDK, mount, and admin reload
@@ -113,6 +114,21 @@ LIVE_SQL=0 pytest
 ```
 
 `pytest` requires `TEST_POSTGRES_URL` and runs the whole suite against PostgreSQL 16, together with the mocked MySQL, PostgreSQL, and Oracle driver tests. Tests marked `live_sql` open real PyMySQL and psycopg connections. With `LIVE_SQL` unset, they skip when nothing accepts TCP on the configured ports. `LIVE_SQL=1` fails those tests instead of skipping when a server is down. CI sets `LIVE_SQL=1` after starting the test compose, so a database that does not come up fails the job. `LIVE_SQL=0` skips them even when a server is listening. A listening port is exercised for real: those tests do not mock `connect`.
+
+## Optional Demo DB Sandbox
+
+Default `docker compose up` does not start any sandbox database. To try all six Database operators (`sql_execute`, `sql_check`, `sql_branch`, `sql_export`, `file_import`, `sql_sensor`) without touching TaskOps's metadata database, start the opt-in `demo-db` profile:
+
+```bash
+docker compose --profile demo-db up -d
+```
+
+1. In **Connections → Data Sources**, create a PostgreSQL connection named **`demo-postgres`**:
+   - Compose JDBC URL: `jdbc:postgresql://demo-db:5432/taskops_demo` (host-side: `jdbc:postgresql://127.0.0.1:5433/taskops_demo`)
+   - Username / Password: `demo_user` / `demo_pass`
+   - SQL connections connect directly without any private-network override (`HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS` applies only to HTTP operators).
+2. In **Tasks → Import JSON**, import `examples/demo-db/sql-operators-demo.taskops.json`, publish, and trigger a run.
+3. See [`examples/demo-db/README.md`](examples/demo-db/README.md) for table details, overrides, and cleanup.
 
 ## API
 

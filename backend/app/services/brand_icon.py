@@ -24,14 +24,18 @@ import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy.orm import Session
 
 from app.models.system_setting import SystemSetting
 from app.services.system_settings import iso_utc_timestamp, set_setting
 
 BRAND_ICON_KEY = "brand_icon"
-MAX_BRAND_ICON_BYTES = 512 * 1024
+MAX_BRAND_ICON_BYTES = 5 * 1024 * 1024
+MAX_BRAND_ICON_STORED_BYTES = 256 * 1024
+MAX_BRAND_ICON_ICO_BYTES = 512 * 1024
+MAX_BRAND_ICON_DIMENSION = 256
+MAX_BRAND_ICON_INFLATE_BYTES = 512 * 1024
 VERSION_LENGTH = 12
 
 PNG_CONTENT_TYPE = "image/png"
@@ -90,9 +94,11 @@ _PIL_FORMATS = {
     ICO_CONTENT_TYPE: "ICO",
 }
 
-# Match Pillow's default decompression-bomb threshold so a tiny highly
-# compressed file cannot force an unbounded pixel decode.
-MAX_BRAND_ICON_PIXELS = 89_478_485
+# Strict pixel cap (4096x4096) so a small highly compressed file cannot OOM
+# Pillow during decode or resampling.
+MAX_BRAND_ICON_PIXELS = 4096 * 4096
+
+_WEBP_QUALITY_STEPS = (85, 75, 60, 45, 30)
 
 # Markup or script delimiters that must never appear in text/metadata regions.
 # Compressed raster payloads are deliberately never scanned: random compressed
@@ -152,19 +158,25 @@ def _contains_active_markup(data: bytes) -> bool:
     return any(marker in lowered for marker in _ACTIVE_MARKUP)
 
 
+def brand_icon_limit_message() -> str:
+    if MAX_BRAND_ICON_BYTES % (1024 * 1024) == 0:
+        return f"brand icon must be {MAX_BRAND_ICON_BYTES // (1024 * 1024)} MB or smaller"
+    return f"brand icon must be {MAX_BRAND_ICON_BYTES // 1024} KB or smaller"
+
+
 def _bounded_inflate(payload: bytes) -> bytes | None:
     """Inflate a PNG compressed text/metadata payload without allowing a bomb."""
     inflater = zlib.decompressobj()
     try:
-        output = inflater.decompress(payload, MAX_BRAND_ICON_BYTES + 1)
-        if len(output) > MAX_BRAND_ICON_BYTES or inflater.unconsumed_tail:
+        output = inflater.decompress(payload, MAX_BRAND_ICON_INFLATE_BYTES + 1)
+        if len(output) > MAX_BRAND_ICON_INFLATE_BYTES or inflater.unconsumed_tail:
             return None
-        remaining = MAX_BRAND_ICON_BYTES + 1 - len(output)
+        remaining = MAX_BRAND_ICON_INFLATE_BYTES + 1 - len(output)
         output += inflater.flush(remaining)
     except zlib.error:
         return None
     if (
-        len(output) > MAX_BRAND_ICON_BYTES
+        len(output) > MAX_BRAND_ICON_INFLATE_BYTES
         or not inflater.eof
         or inflater.unused_data
     ):
@@ -441,13 +453,93 @@ def validate_brand_icon(data: bytes) -> ValidatedBrandIcon:
     if not data:
         raise BrandIconError("brand icon file is empty")
     if len(data) > MAX_BRAND_ICON_BYTES:
-        raise BrandIconTooLarge(
-            f"brand icon must be {MAX_BRAND_ICON_BYTES // 1024} KB or smaller"
-        )
+        raise BrandIconTooLarge(brand_icon_limit_message())
     content_type = _detect_content_type(data)
     if content_type is None:
         raise BrandIconError("brand icon must be a PNG, WebP, JPEG, or ICO image")
     return ValidatedBrandIcon(content_type=content_type, data=data)
+
+
+def _encode_png(image: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    image.save(buf, format="PNG", optimize=True)
+    return buf.getvalue()
+
+
+def _encode_webp(image: Image.Image, quality: int) -> bytes:
+    buf = io.BytesIO()
+    image.save(buf, format="WEBP", quality=quality, method=4)
+    return buf.getvalue()
+
+
+def _strip_and_resize(data: bytes) -> Image.Image:
+    with Image.open(io.BytesIO(data)) as source:
+        width, height = source.size
+        if width <= 0 or height <= 0 or width * height > MAX_BRAND_ICON_PIXELS:
+            raise BrandIconError("brand icon image dimensions exceed safety limits")
+        source.load()
+        oriented = ImageOps.exif_transpose(source)
+        has_alpha = oriented.mode in {"RGBA", "LA", "PA"} or (
+            oriented.mode == "P" and "transparency" in oriented.info
+        )
+        target_mode = "RGBA" if has_alpha else "RGB"
+        converted = oriented.convert(target_mode)
+        # Copy pixel data into a fresh canvas so no EXIF, text, XMP, or ICC
+        # metadata from the upload survives re-encoding.
+        clean = Image.new(target_mode, converted.size)
+        clean.paste(converted)
+    if clean.width > MAX_BRAND_ICON_DIMENSION or clean.height > MAX_BRAND_ICON_DIMENSION:
+        clean.thumbnail(
+            (MAX_BRAND_ICON_DIMENSION, MAX_BRAND_ICON_DIMENSION),
+            Image.Resampling.LANCZOS,
+        )
+    return clean
+
+
+def _optimize_brand_icon(data: bytes, content_type: str) -> ValidatedBrandIcon:
+    """Resize/re-encode validated raster icons so stored payloads stay compact."""
+    if content_type == ICO_CONTENT_TYPE and len(data) <= MAX_BRAND_ICON_ICO_BYTES:
+        return ValidatedBrandIcon(content_type=content_type, data=data)
+
+    clean = _strip_and_resize(data)
+    png_bytes = _encode_png(clean)
+    best_type = PNG_CONTENT_TYPE
+    best_bytes = png_bytes
+
+    if len(best_bytes) > MAX_BRAND_ICON_STORED_BYTES or (
+        content_type in {JPEG_CONTENT_TYPE, WEBP_CONTENT_TYPE}
+        or len(png_bytes) > 64 * 1024
+    ):
+        for quality in _WEBP_QUALITY_STEPS:
+            webp_bytes = _encode_webp(clean, quality)
+            if len(webp_bytes) <= MAX_BRAND_ICON_STORED_BYTES:
+                if (
+                    len(best_bytes) > MAX_BRAND_ICON_STORED_BYTES
+                    or len(webp_bytes) < len(best_bytes)
+                ):
+                    best_type = WEBP_CONTENT_TYPE
+                    best_bytes = webp_bytes
+                break
+            if len(webp_bytes) < len(best_bytes):
+                best_type = WEBP_CONTENT_TYPE
+                best_bytes = webp_bytes
+
+    if _detect_content_type(best_bytes) != best_type:
+        # Rare fallback if an encoder output fails container validation.
+        fallback_type = WEBP_CONTENT_TYPE if best_type == PNG_CONTENT_TYPE else PNG_CONTENT_TYPE
+        fallback_bytes = (
+            _encode_webp(clean, _WEBP_QUALITY_STEPS[0])
+            if fallback_type == WEBP_CONTENT_TYPE
+            else png_bytes
+        )
+        if _detect_content_type(fallback_bytes) != fallback_type:
+            raise BrandIconError("brand icon could not be optimized safely")
+        best_type = fallback_type
+        best_bytes = fallback_bytes
+
+    if len(best_bytes) > MAX_BRAND_ICON_STORED_BYTES:
+        raise BrandIconError("brand icon could not be optimized within size limits")
+    return ValidatedBrandIcon(content_type=best_type, data=best_bytes)
 
 
 def _decode_stored(value: object) -> BrandIcon | None:
@@ -505,24 +597,25 @@ def save_brand_icon(
     now: datetime | None = None,
 ) -> BrandIcon:
     validated = validate_brand_icon(data)
+    optimized = _optimize_brand_icon(validated.data, validated.content_type)
     moment = now or datetime.now(timezone.utc)
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
-    version = icon_version(validated.data)
+    version = icon_version(optimized.data)
     updated_at = iso_utc_timestamp(moment)
     set_setting(
         session,
         BRAND_ICON_KEY,
         {
-            "content_type": validated.content_type,
-            "data_base64": base64.b64encode(validated.data).decode("ascii"),
+            "content_type": optimized.content_type,
+            "data_base64": base64.b64encode(optimized.data).decode("ascii"),
             "version": version,
             "updated_at": updated_at,
         },
     )
     return BrandIcon(
-        content_type=validated.content_type,
-        data=validated.data,
+        content_type=optimized.content_type,
+        data=optimized.data,
         version=version,
         updated_at=updated_at,
     )
