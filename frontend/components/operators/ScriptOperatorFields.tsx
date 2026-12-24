@@ -1,10 +1,12 @@
 "use client";
 
 import { Button, Input, InputNumber, Select, Typography } from "@/components/ui/kit";
+import { RefreshCw } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { Edge } from "@xyflow/react";
 import { SourceEditor } from "@/components/SourceEditor";
 import { copyText } from "@/lib/clipboard";
+import { useOperatorScripts } from "@/lib/operatorScripts";
 import {
   BRANCH_OPS,
   rightKind,
@@ -76,6 +78,28 @@ export function PythonToolFields({
   const mode: PythonMode = config.mode === "file" ? "file" : "inline";
   const [argsText, setArgsText] = useState(() => (config.args ?? []).join("\n"));
   const isBranch = operator === "python_branch";
+  const {
+    rootConfigured,
+    scripts,
+    truncated: scriptsTruncated,
+    loading: scriptsLoading,
+    failed: scriptsFailed,
+    refresh: refreshScripts,
+  } = useOperatorScripts(mode === "file");
+  const currentScript = config.script ?? "";
+  const scriptOptions = scripts.map((path) => ({ value: path, label: path }));
+  const selectedScriptOption = scripts.includes(currentScript) ? currentScript : undefined;
+  const scriptsHint = scriptsFailed
+    ? "Could not load scripts from PYTHON_SCRIPTS_DIR. You can still type a relative or templated path below."
+    : scriptsLoading && scripts.length === 0
+      ? "Scanning PYTHON_SCRIPTS_DIR for .py scripts…"
+      : !rootConfigured
+        ? "PYTHON_SCRIPTS_DIR is not mounted or unreadable. Type a relative or templated path below."
+        : scripts.length === 0
+          ? "No .py files found in PYTHON_SCRIPTS_DIR. Type a relative or templated path below."
+          : scriptsTruncated
+            ? `Showing first ${scripts.length} scripts (directory limit reached). Type a path manually if yours is not listed.`
+            : "Pick a discovered .py script, or type a relative or templated path below.";
 
   return (
     <>
@@ -103,12 +127,53 @@ export function PythonToolFields({
             required
             hint="Relative to the mounted script root. Example: etl/daily_sync.py. Absolute paths, .., and non-.py files are refused."
           >
-            <Input
-              value={config.script ?? ""}
-              disabled={readOnly}
-              placeholder="etl/daily_sync.py"
-              onChange={(event) => patch({ script: event.target.value })}
-            />
+            <div className="flex flex-col gap-2" data-testid="script-picker">
+              <div className="flex items-center gap-1.5">
+                <Select<string>
+                  showSearch
+                  allowClear
+                  optionFilterProp="label"
+                  style={{ flex: 1, minWidth: 0 }}
+                  aria-label="Discovered script files"
+                  placeholder={
+                    scriptsLoading
+                      ? "Loading scripts…"
+                      : scripts.length > 0
+                        ? "Search discovered .py scripts…"
+                        : "No discovered scripts"
+                  }
+                  disabled={readOnly || (scripts.length === 0 && !selectedScriptOption)}
+                  loading={scriptsLoading}
+                  value={selectedScriptOption}
+                  options={scriptOptions}
+                  onChange={(value) => {
+                    if (typeof value === "string") {
+                      patch({ script: value });
+                    } else if (value === undefined && selectedScriptOption !== undefined) {
+                      patch({ script: "" });
+                    }
+                  }}
+                />
+                <Button
+                  aria-label="Refresh scripts"
+                  title="Refresh scripts"
+                  disabled={readOnly || scriptsLoading}
+                  onClick={refreshScripts}
+                >
+                  <RefreshCw aria-hidden="true" className={scriptsLoading ? "animate-spin" : undefined} />
+                </Button>
+              </div>
+              <Input
+                value={currentScript}
+                disabled={readOnly}
+                aria-label="Script file path"
+                placeholder="etl/daily_sync.py or jobs/{{ input.script }}.py"
+                onChange={(event) => patch({ script: event.target.value })}
+              />
+              <span className="inspector-hint" data-testid="script-picker-hint">
+                {scriptsHint}
+              </span>
+            </div>
           </Field>
           <Field
             label="Arguments"

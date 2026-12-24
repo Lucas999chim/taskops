@@ -55,6 +55,10 @@ _ARGS_MAX = 64
 _ARG_MAX_CHARS = 4096
 _BRANCH_LINE = re.compile(r"^BRANCH\s+(.*)$")
 
+LIST_MAX_DEPTH = 6
+LIST_MAX_SCRIPTS = 500
+LIST_MAX_SCANNED_ENTRIES = 5000
+
 FILE_KEYS = ("script", "path", "file", "script_path", "filename")
 
 
@@ -91,6 +95,85 @@ def mode_of(config: dict) -> str:
 
 def scripts_root() -> Path:
     return Path(get_settings().python_scripts_dir).expanduser().resolve()
+
+
+def list_scripts() -> dict[str, object]:
+    """Safely walk ``PYTHON_SCRIPTS_DIR`` read-only and list regular ``.py`` files.
+
+    Never raises for a missing or unreadable root and never discloses absolute
+    host paths. Symlinks (file and directory), hidden names, and ``__pycache__``
+    are skipped, and traversal is bounded by depth and entry caps.
+    """
+    empty: dict[str, object] = {
+        "root_configured": False,
+        "scripts": [],
+        "truncated": False,
+    }
+    raw_root = get_settings().python_scripts_dir
+    if not raw_root or not raw_root.strip():
+        return empty
+    try:
+        root = Path(raw_root).expanduser().resolve(strict=True)
+        if not root.is_dir():
+            return empty
+        root_real = Path(os.path.realpath(root))
+        # Verify the root itself is readable before reporting root_configured=True.
+        with os.scandir(root_real) as initial:
+            next(initial, None)
+    except (OSError, ValueError, RuntimeError):
+        return empty
+
+    scripts: list[str] = []
+    truncated = False
+    scanned = 0
+    stack: list[tuple[Path, tuple[str, ...], int]] = [(root_real, (), 0)]
+
+    while stack and not truncated:
+        current_dir, rel_parts, depth = stack.pop()
+        try:
+            with os.scandir(current_dir) as it:
+                entries = sorted(it, key=lambda entry: entry.name)
+        except OSError:
+            continue
+
+        subdirs: list[tuple[Path, tuple[str, ...], int]] = []
+        for entry in entries:
+            scanned += 1
+            if scanned > LIST_MAX_SCANNED_ENTRIES:
+                truncated = True
+                break
+            name = entry.name
+            if name.startswith(".") or name == "__pycache__":
+                continue
+            try:
+                if entry.is_symlink():
+                    continue
+                resolved_entry = Path(os.path.realpath(entry.path))
+                if not resolved_entry.is_relative_to(root_real) or resolved_entry == root_real:
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    if depth >= LIST_MAX_DEPTH:
+                        truncated = True
+                        continue
+                    subdirs.append((resolved_entry, (*rel_parts, name), depth + 1))
+                elif entry.is_file(follow_symlinks=False) and name.endswith(".py"):
+                    if len(scripts) >= LIST_MAX_SCRIPTS:
+                        truncated = True
+                        break
+                    scripts.append("/".join((*rel_parts, name)))
+            except (OSError, ValueError):
+                continue
+
+        # Push in reverse sorted order so depth-first traversal stays deterministic.
+        for item in reversed(subdirs):
+            stack.append(item)
+
+    scripts.sort()
+    return {
+        "root_configured": True,
+        "scripts": scripts,
+        "truncated": truncated,
+    }
 
 
 def relative_script(config: dict) -> str:

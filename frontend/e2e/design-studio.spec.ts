@@ -1585,7 +1585,9 @@ test("node summaries and warning badges show on the canvas and Publish focuses t
     page.locator('#design-inspector [data-field="script"] .inspector-required'),
   ).toContainText("*");
   // Clearing a required field and leaving it shows the required error on blur.
-  const scriptInput = page.locator('#design-inspector [data-field="script"] input');
+  const scriptInput = page.locator(
+    '#design-inspector [data-field="script"] input[aria-label="Script file path"]',
+  );
   await scriptInput.fill("");
   await scriptInput.press("Tab");
   await expect(
