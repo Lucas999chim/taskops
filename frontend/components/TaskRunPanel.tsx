@@ -1,7 +1,7 @@
 "use client";
 
 import { Ban, Loader2, Play, Sparkles } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { TaskRunLogs } from "@/components/TaskRunLogs";
 import { RunInputsForm } from "@/components/RunInputsForm";
@@ -95,6 +95,8 @@ export function TaskRunPanel({
   const [logsLoading, setLogsLoading] = useState(false);
   const [logsError, setLogsError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const [schemaReloadToken, setSchemaReloadToken] = useState(0);
+  const versionsCompletedTriggerRef = useRef({ refreshToken, reloadToken });
 
   useEffect(() => {
     let cancelled = false;
@@ -119,6 +121,13 @@ export function TaskRunPanel({
         setVersionNumber(null);
         setVersionOptions([]);
         setCanSelectVersion(false);
+      } else if (
+        published &&
+        !existing.unpublished &&
+        existing.chosenId !== null &&
+        getQueryCache<InputField[]>(`task-schema:${taskId}:${existing.chosenId}`) === undefined
+      ) {
+        setSchemaLoading(true);
       }
       setSchemaError(null);
       try {
@@ -156,6 +165,10 @@ export function TaskRunPanel({
           },
           { epoch },
         );
+        const prevTrigger = versionsCompletedTriggerRef.current;
+        const shouldForceSchemaReload =
+          prevTrigger.refreshToken !== refreshToken || prevTrigger.reloadToken !== reloadToken;
+        versionsCompletedTriggerRef.current = { refreshToken, reloadToken };
         setCanSelectVersion(canSelect);
         setVersionOptions(options);
         if (isUnpublished) {
@@ -169,6 +182,9 @@ export function TaskRunPanel({
         setUnpublished(false);
         setVersionId(chosen.id);
         setVersionNumber(chosen.version);
+        if (shouldForceSchemaReload) {
+          setSchemaReloadToken((value) => value + 1);
+        }
       } catch (cause: unknown) {
         if (cancelled) return;
         setSchemaLoading(false);
@@ -236,7 +252,7 @@ export function TaskRunPanel({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [taskId, versionId]);
+  }, [taskId, versionId, schemaReloadToken]);
 
   useEffect(() => {
     let stopped = false;
