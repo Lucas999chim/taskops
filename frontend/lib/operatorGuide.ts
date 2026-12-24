@@ -2597,6 +2597,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
         bullets: [
           "If the target reaches a failed_state before timeout, the attempt fails immediately and is not retried.",
           "XCom values are the target run's id and the matched state, useful for downstream auditing.",
+          "Default node mode (NODE_LEVEL_CONCURRENCY=1) reschedules waiting pokes without blocking a worker slot. Legacy sequential mode (NODE_LEVEL_CONCURRENCY=0) requires at least two live workers for blocking waits and fails fast (non-retryable) after the first waiting poke if only one live worker is present to avoid deadlock.",
         ],
       },
     ],
@@ -2605,6 +2606,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       "Soft fail on timeout: when on, timeout ends the attempt cancelled (failure_cause timeout) so a none_failed_min_one_success join can continue; otherwise failed. Neither is retried.",
       "Test this node evaluates once and does not wait.",
       "Share output (XCom): supported. Publishes external_run_id, external_status, and external_node_id on success.",
+      "Legacy sequential mode (NODE_LEVEL_CONCURRENCY=0): blocking waits require at least two live workers; if only one live worker is present after the first waiting poke, the attempt fails fast (non-retryable) to avoid deadlock.",
       "No Environment block: this sensor reads TaskOps tables directly.",
     ],
     xcom: {

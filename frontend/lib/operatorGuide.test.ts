@@ -351,6 +351,10 @@ describe("operator guide accuracy notes", () => {
     expect(text).toContain("allowed_states");
     expect(text).toContain("failed_states");
     expect(text).toContain("rescheduled");
+    expect(text).toContain("NODE_LEVEL_CONCURRENCY=1");
+    expect(text).toContain("NODE_LEVEL_CONCURRENCY=0");
+    expect(text).toContain("at least two live workers");
+    expect(text).toContain("fails fast");
   });
 
   it("documents SQL options, fetch XCom keys and export hand-off", () => {

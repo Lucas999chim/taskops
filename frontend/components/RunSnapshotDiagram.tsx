@@ -58,6 +58,7 @@ type SnapshotNodeData = {
 type SnapshotNode = Node<SnapshotNodeData, "snapshot">;
 
 const nodeTypes = { snapshot: SnapshotNodeView };
+const SNAPSHOT_MIN_ZOOM = 0.35;
 
 const SnapshotAttemptsContext = createContext<(nodeId: string) => void>(() => undefined);
 
@@ -108,6 +109,7 @@ export function RunSnapshotDiagram({
             selectionKeyCode={null}
             multiSelectionKeyCode={null}
             onNodeClick={(_event, node) => onSelectNode(node.id)}
+            minZoom={SNAPSHOT_MIN_ZOOM}
             fitView
             proOptions={{ hideAttribution: false }}
           >
