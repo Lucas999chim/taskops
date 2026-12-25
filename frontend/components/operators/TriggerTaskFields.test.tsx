@@ -308,12 +308,19 @@ describe("TriggerTaskFields", () => {
     await flush();
 
     expect(document.querySelector('[data-testid="trigger-input-field-env"]')).not.toBeNull();
-    expect(document.querySelector('[data-testid="trigger-input-field-env"]')?.textContent).not.toContain(
-      "Recipient name",
-    );
-    expect(document.querySelector('[data-testid="trigger-input-field-name"]')?.textContent).toContain(
-      "Recipient name",
-    );
+    const envHelp = document.querySelector(
+      '[data-testid="trigger-input-field-env"] [data-testid="field-help-trigger"]',
+    ) as HTMLButtonElement;
+    act(() => envHelp.click());
+    expect(document.querySelector('[role="tooltip"]')?.textContent).not.toContain("Recipient name");
+    act(() => envHelp.click());
+
+    const nameHelp = document.querySelector(
+      '[data-testid="trigger-input-field-name"] [data-testid="field-help-trigger"]',
+    ) as HTMLButtonElement;
+    act(() => nameHelp.click());
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("Recipient name");
+    act(() => nameHelp.click());
     expect((document.querySelector('input[aria-label="name"]') as HTMLInputElement).value).toBe(
       "{{ input.callee_name }}",
     );

@@ -88,15 +88,18 @@ test("W5-PR2: Select anti-truncation, collapsible sections, Env KV round-trip, a
   const triggerBox = await page.getByTestId("operator-node-trigger-child").boundingBox();
   expect(triggerBox?.width ?? 0).toBeLessThanOrEqual(265);
 
-  // AC 1 + AC 3: Trigger rule collapses by default, expands, and dropdown stays inside viewport with full text.
+  // AC 1 + AC 3: Trigger rule lives inside Identity with a collapsed summary, and dropdown stays inside viewport with full text.
   await page.getByTestId("operator-node-worker").click();
   const inspector = page.locator("#design-inspector");
-  const triggerRuleBlock = inspector
+  const identityBlock = inspector
     .locator("section.inspector-block")
-    .filter({ hasText: "Trigger rule" });
-  await expect(triggerRuleBlock).toHaveAttribute("data-expanded", "false");
-  await triggerRuleBlock.getByRole("button", { name: "Trigger rule" }).click();
-  await expect(triggerRuleBlock).toHaveAttribute("data-expanded", "true");
+    .filter({ hasText: "Identity" });
+  await expect(identityBlock).toHaveAttribute("data-expanded", "true");
+  await identityBlock.getByRole("button", { name: "Identity" }).click();
+  await expect(identityBlock).toHaveAttribute("data-expanded", "false");
+  await expect(identityBlock.getByTestId("inspector-block-summary")).toContainText("Worker bash");
+  await identityBlock.getByRole("button", { name: "Identity" }).click();
+  await expect(identityBlock).toHaveAttribute("data-expanded", "true");
 
   const triggerSelect = inspector.getByRole("combobox", { name: "Trigger rule" });
   await triggerSelect.click();
@@ -151,13 +154,17 @@ test("W5-PR2: Select anti-truncation, collapsible sections, Env KV round-trip, a
     SECRET_REF: "{{ var.api_token }}",
   });
 
-  // Reload: Trigger rule and Environment both auto-expand because they hold non-default values.
+  // Reload: Identity keeps non-default trigger rule and Environment auto-expands because it holds values.
   await page.reload();
   await expect(page.locator(".react-flow__node")).toHaveCount(3);
   await page.getByTestId("operator-node-worker").click();
   await expect(
-    inspector.locator("section.inspector-block").filter({ hasText: "Trigger rule" }),
+    inspector.locator("section.inspector-block").filter({ hasText: "Identity" }),
   ).toHaveAttribute("data-expanded", "true");
+  await expect(inspector.getByRole("combobox", { name: "Trigger rule" })).toHaveAttribute(
+    "title",
+    "None failed, at least one succeeded (branch join)",
+  );
   await inspector.getByRole("tab", { name: "Advanced" }).click();
   const reloadedEnvBlock = inspector
     .locator("section.inspector-block")

@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 
-import { Button, Input, InputNumber, Select, Switch } from "@/components/ui/kit";
+import { Button, Input, InputNumber, Select } from "@/components/ui/kit";
 import { copyText } from "@/lib/clipboard";
 import type { ConnectionLists } from "@/lib/connectionCatalog";
 import { connectionEmptyHint, connectionFailedHint } from "@/lib/editorAccess";
@@ -13,7 +13,7 @@ import {
   type OperatorParam,
 } from "@/lib/operatorCatalog";
 import { MAX_SENSOR_POKE_SECONDS, type OperatorConfig } from "@/lib/dagDefinition";
-import { Field } from "@/components/operators/OperatorFieldPrimitives";
+import { Field, InlineToggleField } from "@/components/operators/OperatorFieldPrimitives";
 
 /**
  * Schema-driven inspector for a custom plugin operator. Built-ins keep their
@@ -61,24 +61,39 @@ export function PluginConfigForm({
     <>
       {branchNote}
       {sensorNote}
-      {entry.params.map((param) => (
-        <Field
-          key={param.name}
-          label={param.label}
-          fieldName={param.name}
-          required={param.required}
-          hint={param.description || undefined}
-          templateable={param.templateable}
-        >
-          {renderControl({
-            param,
-            value: configValue(config, param),
-            connections,
-            readOnly,
-            onChange: (value) => setValue(param.name, value),
-          })}
-        </Field>
-      ))}
+      {entry.params.map((param) =>
+        param.type === "boolean" ? (
+          <InlineToggleField
+            key={param.name}
+            label={param.label}
+            fieldName={param.name}
+            required={param.required}
+            hint={param.description || undefined}
+            templateable={param.templateable}
+            checked={configValue(config, param) === true}
+            disabled={readOnly}
+            ariaLabel={param.label}
+            onChange={(checked) => setValue(param.name, checked)}
+          />
+        ) : (
+          <Field
+            key={param.name}
+            label={param.label}
+            fieldName={param.name}
+            required={param.required}
+            hint={param.description || undefined}
+            templateable={param.templateable}
+          >
+            {renderControl({
+              param,
+              value: configValue(config, param),
+              connections,
+              readOnly,
+              onChange: (value) => setValue(param.name, value),
+            })}
+          </Field>
+        ),
+      )}
       {entry.kind === "sensor" ? (
         <SensorPluginFields config={config} readOnly={readOnly} onChange={onChange} />
       ) : null}
@@ -117,7 +132,7 @@ function renderControl({
           aria-required={param.required || undefined}
           value={asString(value)}
           disabled={readOnly}
-          autoSize={{ minRows: 3, maxRows: 8 }}
+          autoSize={{ minRows: 2, maxRows: 6 }}
           onChange={(event) => onChange(event.target.value)}
         />
       );
@@ -133,18 +148,7 @@ function renderControl({
         />
       );
     case "boolean":
-      return (
-        <span className="inspector-switch-row">
-          <span className="inspector-hint">Enabled</span>
-          <Switch
-            aria-label={param.label}
-            aria-required={param.required || undefined}
-            checked={value === true}
-            disabled={readOnly}
-            onChange={(checked) => onChange(checked)}
-          />
-        </span>
-      );
+      return null;
     case "select":
       return (
         <Select<string | number>
@@ -311,22 +315,14 @@ function SensorPluginFields({
           }
         />
       </Field>
-      <Field
+      <InlineToggleField
         label="Soft fail on timeout"
         fieldName="soft_fail"
-        required={false}
-        templateable={false}
+        checked={config.soft_fail === true}
+        disabled={readOnly}
+        onChange={(checked) => onChange({ ...config, soft_fail: checked })}
         hint="Mark the attempt cancelled instead of failed."
-      >
-        <span className="inspector-switch-row">
-          <span className="inspector-hint">Enabled</span>
-          <Switch
-            checked={config.soft_fail === true}
-            disabled={readOnly}
-            onChange={(checked) => onChange({ ...config, soft_fail: checked })}
-          />
-        </span>
-      </Field>
+      />
     </>
   );
 }
