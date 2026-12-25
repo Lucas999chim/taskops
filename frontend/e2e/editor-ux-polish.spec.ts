@@ -414,12 +414,16 @@ test("external task sensor uses unified pickers, keeps saved ids, and falls back
   await expect(page.getByRole("option", { name: "Use task ID 999999" })).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(taskInput).toHaveValue("Task 999999");
-  await expect(taskField).toContainText(
+  await taskField.getByTestId("field-help-trigger").click();
+  await expect(page.getByRole("tooltip")).toContainText(
     "Task 999999 is not in the loaded list. Its numeric ID is used as entered.",
   );
+  await page.keyboard.press("Escape");
   const manual = page.getByTestId("external-node-id-manual");
   await expect(manual).toBeVisible();
-  await expect(nodeField).toContainText("Target nodes could not be loaded.");
+  await nodeField.getByTestId("field-help-trigger").click();
+  await expect(page.getByRole("tooltip")).toContainText("Target nodes could not be loaded.");
+  await page.keyboard.press("Escape");
   await expect(manual).toHaveValue("extract");
 
   // When the task list itself fails to load, a numeric id can still be applied.
@@ -438,9 +442,11 @@ test("external task sensor uses unified pickers, keeps saved ids, and falls back
   await page.getByTestId("operator-node-n2").click();
   const failedTaskField = page.locator('#design-inspector [data-field="external_dag_id"]');
   const failedTaskInput = failedTaskField.locator('input[role="combobox"]');
-  await expect(failedTaskField).toContainText(
+  await failedTaskField.getByTestId("field-help-trigger").click();
+  await expect(page.getByRole("tooltip")).toContainText(
     "Tasks could not be loaded. Type a numeric task ID and press Enter to use it.",
   );
+  await page.keyboard.press("Escape");
   await failedTaskField.locator('button[aria-label="Clear selection"]').click();
   await failedTaskInput.fill(String(target.id));
   await expect(
@@ -523,12 +529,15 @@ test("wait and sensor soft fail hints avoid internal keys; dirty selectors expla
   for (const nodeId of ["n4", "n5", "n6", "n7", "n8"]) {
     await page.getByTestId(`operator-node-${nodeId}`).click();
     const field = page.locator('#design-inspector [data-field="soft_fail"]');
-    await expect(field).toContainText(
+    await field.getByTestId("field-help-trigger").click();
+    const tooltip = page.getByRole("tooltip");
+    await expect(tooltip).toContainText(
       'Mark this attempt cancelled instead of failed when the node timeout (in Advanced) is reached, so downstream nodes using "At least one succeeded (none failed)" can continue.',
     );
-    const text = await field.textContent();
+    const text = await tooltip.textContent();
     expect(text).not.toContain("timeout_seconds");
     expect(text).not.toContain("none_failed_min_one_success");
+    await page.keyboard.press("Escape");
   }
 
   // Clean draft shows no disabled reasons on published versions.
@@ -558,13 +567,17 @@ test("wait and sensor soft fail hints avoid internal keys; dirty selectors expla
   await expect(runPublished).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");
 
-  // Python tool hints use plain language while the example keeps the syntax.
+  // Python tool hints use plain language inside help tooltips while the example keeps the syntax.
   await page.getByTestId("operator-node-n3").click();
   const modeField = page.locator('#design-inspector [data-field="mode"]');
-  await expect(modeField).toContainText("mounted script folder");
+  await modeField.getByTestId("field-help-trigger").click();
+  await expect(page.getByRole("tooltip")).toContainText("mounted script folder");
+  await page.keyboard.press("Escape");
   await chooseSelect(modeField.getByRole("combobox"), "Script file");
   const argsField = page.locator('#design-inspector [data-field="args"]');
-  await expect(argsField).toContainText(/upstream shared outputs/i);
+  await argsField.getByTestId("field-help-trigger").click();
+  await expect(page.getByRole("tooltip")).toContainText(/upstream shared outputs/i);
+  await page.keyboard.press("Escape");
   const visibleHints = await page
     .locator("#design-inspector .inspector-hint, #design-inspector .inspector-note p")
     .allTextContents();

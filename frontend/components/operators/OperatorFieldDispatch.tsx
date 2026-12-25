@@ -32,6 +32,26 @@ import {
 } from "@/components/operators/ServiceOperatorFields";
 import { FileCompressFields } from "@/components/operators/FilesOperatorFields";
 
+/** Operators whose field components render their own Option A collapsible sub-group Blocks. */
+export const SELF_GROUPED_OPERATORS = new Set<string>([
+  "sql_execute",
+  "sql_check",
+  "sql_branch",
+  "sql_export",
+  "file_import",
+  "file_compress",
+  "http",
+  "http_sensor",
+  "sftp",
+  "sftp_sensor",
+  "sql_sensor",
+  "python_sensor",
+  "external_task_sensor",
+  "timedelta",
+  "trigger_task",
+  "send_email",
+]);
+
 export function editorField(operator: string, config: OperatorConfig): SourceField | null {
   if (!isOperator(operator)) return null;
   if (operator === "sql_export" && config.format === "xlsx") return null;
@@ -83,6 +103,8 @@ export type OperatorFieldOptions = {
   passOutput?: boolean;
   onEnablePassOutput?: () => void;
   readOnly?: boolean;
+  editorNode?: ReactNode;
+  sheetEditorsNode?: ReactNode;
 };
 
 export function operatorFields(
@@ -93,6 +115,7 @@ export function operatorFields(
   downstream: { id: string; label: string }[],
   options: OperatorFieldOptions = {},
 ): ReactNode {
+  const readOnly = options.readOnly === true;
   switch (operator as NodeOperator) {
     case "ssh":
       return (
@@ -116,11 +139,20 @@ export function operatorFields(
           connections={connections}
           passOutput={options.passOutput === true}
           onEnablePassOutput={options.onEnablePassOutput}
-          readOnly={options.readOnly === true}
+          readOnly={readOnly}
+          editorNode={options.editorNode}
         />
       );
     case "sql_check":
-      return <SqlCheckFields config={config} patch={patch} connections={connections} />;
+      return (
+        <SqlCheckFields
+          config={config}
+          patch={patch}
+          connections={connections}
+          readOnly={readOnly}
+          editorNode={options.editorNode}
+        />
+      );
     case "sql_branch":
       return (
         <SqlBranchFields
@@ -128,36 +160,108 @@ export function operatorFields(
           patch={patch}
           connections={connections}
           downstream={downstream}
+          readOnly={readOnly}
+          editorNode={options.editorNode}
         />
       );
     case "timedelta":
-      return <WaitFields config={config} patch={patch} />;
+      return <WaitFields config={config} patch={patch} readOnly={readOnly} />;
     case "sql_export":
-      return <ExportFields config={config} patch={patch} connections={connections} />;
+      return (
+        <ExportFields
+          config={config}
+          patch={patch}
+          connections={connections}
+          readOnly={readOnly}
+          editorNode={options.editorNode}
+          sheetEditorsNode={options.sheetEditorsNode}
+        />
+      );
     case "file_import":
-      return <FileImportFields config={config} patch={patch} connections={connections} />;
+      return (
+        <FileImportFields
+          config={config}
+          patch={patch}
+          connections={connections}
+          readOnly={readOnly}
+        />
+      );
     case "file_compress":
-      return <FileCompressFields config={config} patch={patch} />;
+      return <FileCompressFields config={config} patch={patch} readOnly={readOnly} />;
     case "http":
-      return <HttpFields config={config} patch={patch} connections={connections} />;
+      return (
+        <HttpFields
+          config={config}
+          patch={patch}
+          connections={connections}
+          readOnly={readOnly}
+        />
+      );
     case "http_sensor":
       return (
-        <HttpSensorFields config={config} patch={patch} connections={connections} />
+        <HttpSensorFields
+          config={config}
+          patch={patch}
+          connections={connections}
+          readOnly={readOnly}
+        />
       );
     case "sftp":
-      return <SftpFields config={config} patch={patch} connections={connections} />;
+      return (
+        <SftpFields
+          config={config}
+          patch={patch}
+          connections={connections}
+          readOnly={readOnly}
+        />
+      );
     case "sftp_sensor":
-      return <SensorFields config={config} patch={patch} connections={connections} />;
+      return (
+        <SensorFields
+          config={config}
+          patch={patch}
+          connections={connections}
+          readOnly={readOnly}
+        />
+      );
     case "sql_sensor":
-      return <SqlSensorFields config={config} patch={patch} connections={connections} />;
+      return (
+        <SqlSensorFields
+          config={config}
+          patch={patch}
+          connections={connections}
+          readOnly={readOnly}
+          editorNode={options.editorNode}
+        />
+      );
     case "python_sensor":
-      return <PythonSensorFields config={config} patch={patch} />;
+      return (
+        <PythonSensorFields
+          config={config}
+          patch={patch}
+          readOnly={readOnly}
+          editorNode={options.editorNode}
+        />
+      );
     case "external_task_sensor":
-      return <ExternalTaskSensorFields config={config} patch={patch} />;
+      return (
+        <ExternalTaskSensorFields
+          config={config}
+          patch={patch}
+          readOnly={readOnly}
+        />
+      );
     case "trigger_task":
-      return <TriggerTaskFields config={config} patch={patch} />;
+      return <TriggerTaskFields config={config} patch={patch} readOnly={readOnly} />;
     case "send_email":
-      return <EmailFields config={config} patch={patch} connections={connections} />;
+      return (
+        <EmailFields
+          config={config}
+          patch={patch}
+          connections={connections}
+          readOnly={readOnly}
+        />
+      );
     case "bash":
     case "python":
     case "python_branch":

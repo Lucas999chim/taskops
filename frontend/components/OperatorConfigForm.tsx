@@ -2,11 +2,9 @@
 
 import {
   Button,
-  Checkbox,
   Input,
   InputNumber,
   Select,
-  Switch,
   Typography,
 } from "@/components/ui/kit";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -39,7 +37,9 @@ import {
   Block,
   Field,
   FieldError,
+  FieldGrid,
   Fields,
+  InlineToggleField,
   InspectorHeader,
   InspectorTabButton,
   TimeoutSecondsField,
@@ -57,6 +57,7 @@ import {
   sourceEditor,
 } from "@/components/operators/ScriptOperatorFields";
 import {
+  SELF_GROUPED_OPERATORS,
   editorField,
   operatorFields,
 } from "@/components/operators/OperatorFieldDispatch";
@@ -65,6 +66,24 @@ import { ShortCircuitFields } from "@/components/operators/ShortCircuitFields";
 import { sheetEditors } from "@/components/operators/SqlOperatorFields";
 
 const CONTROL_OPERATORS = new Set<string>(["start", "branch", "empty"]);
+
+function triggerRuleSummary(rule: TriggerRule): string | null {
+  switch (rule) {
+    case "all_success":
+      return null;
+    case "none_failed_min_one_success":
+      return "branch join";
+    case "all_done":
+      return "all done";
+  }
+}
+
+function timeoutSummary(value: unknown): string {
+  if (value === null) return "No limit";
+  if (typeof value === "number" && Number.isFinite(value)) return `${value}s`;
+  if (typeof value === "string" && value.trim() !== "") return value.trim();
+  return "Default";
+}
 
 export function OperatorConfigForm({
   node,
@@ -182,17 +201,59 @@ export function OperatorConfigForm({
   const showPass = supportsPassOutput(operator);
   const xcomHint = showPass ? xcomUsageHint(operator) : null;
   const editor = builtin ? editorField(operator, config) : null;
+  const editorNode = editor ? (
+    <EditorField field={editor}>
+      {sourceEditor(editor, {
+        nodeId: node.id,
+        catalog,
+        readOnly,
+        command: config.command ?? "",
+        code: config.code ?? "",
+        sql: config.sql ?? "",
+        patch,
+      })}
+    </EditorField>
+  ) : null;
+  const sheetEditorsNode =
+    operator === "sql_export" && config.format === "xlsx"
+      ? sheetEditors({
+          nodeId: node.id,
+          catalog,
+          readOnly,
+          sheets: config.sheets ?? [],
+          patch,
+        })
+      : null;
+
   const hasConfigErrors = !readOnly && validationIssues.some((issue) => issue.tab === "config");
   const hasAdvancedErrors =
     !readOnly &&
     (validationIssues.some((issue) => issue.tab === "advanced") || envHasError);
-  const hasEnvOrWorkdir =
-    (config.env != null && Object.keys(config.env).length > 0) ||
-    config.keep_working_directory === true;
+  const envCount = config.env ? Object.keys(config.env).length : 0;
+  const hasEnvOrWorkdir = envCount > 0 || config.keep_working_directory === true;
   const providerFocusField =
     focusToken !== null && focusFieldName !== null
       ? { field: focusFieldName, token: focusToken }
       : null;
+
+  const identitySummary = [
+    node.data.displayName?.trim() || operatorLabel(operator),
+    operator !== "start" ? triggerRuleSummary(triggerRule) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const runLimitsSummary = `${timeoutSummary(config.timeout_seconds)} · ${maxRetries} ${
+    maxRetries === 1 ? "retry" : "retries"
+  }`;
+  const envSummary = [
+    envCount > 0 ? `${envCount} ${envCount === 1 ? "var" : "vars"}` : "None",
+    config.keep_working_directory === true ? "keep dir" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const outputSummary = node.data.passOutput ? "XCom on" : "XCom off";
+  const isSelfGrouped = builtin && SELF_GROUPED_OPERATORS.has(operator);
 
   function patch(partial: OperatorConfig, passOutput = node.data.passOutput) {
     onChange({ ...config, ...partial }, passOutput);
@@ -234,43 +295,42 @@ export function OperatorConfigForm({
 
       {tab === "config" ? (
         <div key="config" className="inspector-tab-panel" role="tabpanel" aria-label="Config">
-          <Block key="node" title="Node">
+          <Block
+            key="identity"
+            title="Identity"
+            summary={identitySummary}
+            fieldNames={operator !== "start" ? ["trigger_rule"] : undefined}
+          >
             <Fields readOnly={readOnly}>
-              <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
+              {operator !== "start" ? (
+                <FieldGrid>
+                  <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
+                  <Field
+                    label="Trigger rule"
+                    fieldName="trigger_rule"
+                    hint={triggerRuleDescription(triggerRule)}
+                  >
+                    <Select<TriggerRule>
+                      style={{ width: "100%" }}
+                      value={triggerRule}
+                      disabled={readOnly}
+                      aria-label="Trigger rule"
+                      options={TRIGGER_RULES.map((rule) => ({
+                        value: rule,
+                        label: triggerRuleOptionLabel(rule),
+                      }))}
+                      onChange={(value: TriggerRule) =>
+                        onTriggerRule?.(value === "all_success" ? undefined : value)
+                      }
+                    />
+                  </Field>
+                </FieldGrid>
+              ) : (
+                <DisplayNameField value={node.data.displayName ?? ""} onChange={onDisplayName} />
+              )}
               <DescriptionField value={node.data.description ?? ""} onChange={onDescription} />
             </Fields>
           </Block>
-
-          {operator !== "start" ? (
-            <Block
-              key="trigger-rule"
-              title="Trigger rule"
-              defaultOpen={triggerRule !== "all_success"}
-              fieldNames={["trigger_rule"]}
-            >
-              <Fields readOnly={readOnly}>
-                <Field
-                  label="Trigger rule"
-                  fieldName="trigger_rule"
-                  hint={triggerRuleDescription(triggerRule)}
-                >
-                  <Select<TriggerRule>
-                    style={{ width: "100%" }}
-                    value={triggerRule}
-                    disabled={readOnly}
-                    aria-label="Trigger rule"
-                    options={TRIGGER_RULES.map((rule) => ({
-                      value: rule,
-                      label: triggerRuleOptionLabel(rule),
-                    }))}
-                    onChange={(value: TriggerRule) =>
-                      onTriggerRule?.(value === "all_success" ? undefined : value)
-                    }
-                  />
-                </Field>
-              </Fields>
-            </Block>
-          ) : null}
 
           {operator === "start" ? (
             <Typography.Paragraph type="secondary" className="inspector-note">
@@ -290,7 +350,12 @@ export function OperatorConfigForm({
               readOnly={readOnly}
             />
           ) : pluginEntry ? (
-            <Block key="plugin" title={`Plugin · ${pluginEntry.label}`}>
+            <Block
+              key="plugin"
+              title={`Plugin · ${pluginEntry.label}`}
+              summary={`${pluginEntry.params.length} ${pluginEntry.params.length === 1 ? "param" : "params"}`}
+              fieldNames={pluginEntry.params.map((param) => param.name)}
+            >
               <Fields readOnly={readOnly}>
                 <PluginConfigForm
                   entry={pluginEntry}
@@ -308,8 +373,28 @@ export function OperatorConfigForm({
               missing={missing}
               loading={loadingSchema}
             />
+          ) : isSelfGrouped ? (
+            operatorFields(operator, config, patch, connections, downstream, {
+              passOutput: node.data.passOutput,
+              onEnablePassOutput: () => patch({}, true),
+              readOnly,
+              editorNode,
+              sheetEditorsNode,
+            })
           ) : (
-            <Block key="operator" title="Operator">
+            <Block
+              key="operator"
+              title={operator === "short_circuit" ? "Condition" : "Operator"}
+              summary={
+                operator === "python" || operator === "python_branch"
+                  ? config.mode === "file"
+                    ? config.script?.trim() || "Script file"
+                    : "Inline code"
+                  : operator === "short_circuit"
+                    ? config.mode ?? "xcom"
+                    : undefined
+              }
+            >
               <Fields readOnly={readOnly}>
                 {operator === "short_circuit" ? (
                   <ShortCircuitFields
@@ -340,28 +425,7 @@ export function OperatorConfigForm({
                   />
                 ) : null}
               </Fields>
-              {editor ? (
-                <EditorField field={editor}>
-                  {sourceEditor(editor, {
-                    nodeId: node.id,
-                    catalog,
-                    readOnly,
-                    command: config.command ?? "",
-                    code: config.code ?? "",
-                    sql: config.sql ?? "",
-                    patch,
-                  })}
-                </EditorField>
-              ) : null}
-              {operator === "sql_export" && config.format === "xlsx"
-                ? sheetEditors({
-                    nodeId: node.id,
-                    catalog,
-                    readOnly,
-                    sheets: config.sheets ?? [],
-                    patch,
-                  })
-                : null}
+              {editorNode}
             </Block>
           )}
         </div>
@@ -384,163 +448,154 @@ export function OperatorConfigForm({
                   or environment. Switch to SQL mode for executable run limits.
                 </Typography.Paragraph>
               ) : (
-              <Block
-                key="run-limits"
-                title="Run limits"
-                defaultOpen
-                fieldNames={[
-                  "timeout_seconds",
-                  "max_retries",
-                  "retry_delay_seconds",
-                  "retry_exponential_backoff",
-                ]}
-              >
-                <Fields readOnly={readOnly}>
-                  <TimeoutSecondsField
-                    key={node.id}
-                    value={config.timeout_seconds}
-                    readOnly={readOnly}
-                    onChange={(next) => patch({ timeout_seconds: next })}
-                  />
-                  <Field
-                    label="Retries"
-                    fieldName="max_retries"
-                    hint="Automatic retries after a transient failure. 0 to 5."
-                  >
-                    <InputNumber
-                      min={0}
-                      max={5}
-                      precision={0}
-                      style={{ width: "100%" }}
-                      value={config.max_retries ?? 0}
-                      onChange={(value) =>
-                        patch({ max_retries: typeof value === "number" ? value : 0 })
-                      }
-                    />
-                  </Field>
-                  <Field
-                    label="Retry delay (seconds)"
-                    fieldName="retry_delay_seconds"
-                    hint={
-                      maxRetries === 0
-                        ? "Set the retry count above 0 to enable a retry delay."
-                        : "Seconds to wait before each retry. 0 means no wait."
-                    }
-                  >
-                    <InputNumber
-                      min={0}
-                      max={86400}
-                      precision={0}
-                      style={{ width: "100%" }}
-                      disabled={readOnly || maxRetries === 0}
-                      value={config.retry_delay_seconds ?? 0}
-                      onChange={(value) =>
-                        patch({
-                          retry_delay_seconds:
-                            typeof value === "number" ? Math.max(0, Math.trunc(value)) : 0,
-                        })
-                      }
-                    />
-                  </Field>
-                  <div className="inspector-checkbox" data-field="retry_exponential_backoff">
-                    <Checkbox
-                      checked={config.retry_exponential_backoff === true}
-                      disabled={readOnly || maxRetries === 0 || retryDelaySeconds === 0}
-                      onChange={(event) =>
-                        patch({
-                          retry_exponential_backoff: event.target.checked ? true : undefined,
-                        })
-                      }
-                    >
-                      Exponential backoff
-                    </Checkbox>
-                    <span className="inspector-hint">
-                      Double the wait after each failed attempt, capped by
-                      NODE_RETRY_MAX_DELAY_SECONDS (default 3600s).
-                    </span>
-                  </div>
-                </Fields>
-              </Block>
+                <Block
+                  key="run-limits"
+                  title="Run limits"
+                  summary={runLimitsSummary}
+                  defaultOpen
+                  fieldNames={[
+                    "timeout_seconds",
+                    "max_retries",
+                    "retry_delay_seconds",
+                    "retry_exponential_backoff",
+                  ]}
+                >
+                  <Fields readOnly={readOnly}>
+                    <FieldGrid variant="timeout">
+                      <TimeoutSecondsField
+                        key={node.id}
+                        value={config.timeout_seconds}
+                        readOnly={readOnly}
+                        onChange={(next) => patch({ timeout_seconds: next })}
+                      />
+                      <Field
+                        label="Retries"
+                        fieldName="max_retries"
+                        hint="Automatic retries after a transient failure. 0 to 5."
+                      >
+                        <InputNumber
+                          min={0}
+                          max={5}
+                          precision={0}
+                          style={{ width: "100%" }}
+                          value={config.max_retries ?? 0}
+                          onChange={(value) =>
+                            patch({ max_retries: typeof value === "number" ? value : 0 })
+                          }
+                        />
+                      </Field>
+                    </FieldGrid>
+                    <FieldGrid>
+                      <Field
+                        label="Retry delay (s)"
+                        fieldName="retry_delay_seconds"
+                        hint={
+                          maxRetries === 0
+                            ? "Set the retry count above 0 to enable a retry delay."
+                            : "Seconds to wait before each retry. 0 means no wait."
+                        }
+                      >
+                        <InputNumber
+                          min={0}
+                          max={86400}
+                          precision={0}
+                          style={{ width: "100%" }}
+                          disabled={readOnly || maxRetries === 0}
+                          value={config.retry_delay_seconds ?? 0}
+                          onChange={(value) =>
+                            patch({
+                              retry_delay_seconds:
+                                typeof value === "number" ? Math.max(0, Math.trunc(value)) : 0,
+                            })
+                          }
+                        />
+                      </Field>
+                      <div className="flex flex-col justify-end pt-[19px]">
+                        <InlineToggleField
+                          label="Exp. backoff"
+                          fieldName="retry_exponential_backoff"
+                          checked={config.retry_exponential_backoff === true}
+                          disabled={readOnly || maxRetries === 0 || retryDelaySeconds === 0}
+                          onChange={(checked) =>
+                            patch({
+                              retry_exponential_backoff: checked ? true : undefined,
+                            })
+                          }
+                          hint="Double the wait after each failed attempt, capped by NODE_RETRY_MAX_DELAY_SECONDS (default 3600s)."
+                        />
+                      </div>
+                    </FieldGrid>
+                  </Fields>
+                </Block>
               )}
 
               {showEnv ? (
                 <Block
                   key="environment"
                   title="Environment"
+                  summary={envSummary}
                   defaultOpen={hasEnvOrWorkdir}
                   hasError={envHasError}
                   fieldNames={["env", "keep_working_directory"]}
                 >
                   <Fields readOnly={readOnly}>
-                    <div className="inspector-field" data-field="env">
-                      <span className="inspector-label">Environment variables</span>
+                    <Field
+                      label="Environment variables"
+                      fieldName="env"
+                      hint="Added to the operator process. Paste KEY=value lines into a key field to add multiple rows at once."
+                    >
                       <EnvVarsEditor
                         value={config.env}
                         readOnly={readOnly}
                         onValidationChange={setEnvHasError}
                         onChange={(env) => patch({ env })}
                       />
-                      <span className="inspector-hint">
-                        Added to the operator process. Paste KEY=value lines into a key field to
-                        add multiple rows at once.
+                    </Field>
+                    <InlineToggleField
+                      label="Keep working directory"
+                      fieldName="keep_working_directory"
+                      checked={config.keep_working_directory === true}
+                      onChange={(checked) =>
+                        patch({
+                          keep_working_directory: checked ? true : undefined,
+                        })
+                      }
+                      hint="Reuse the task run folder instead of a fresh per-node directory."
+                    />
+                    {workdirRoot ? (
+                      <span className="inspector-note--muted">
+                        Allowed root: <Typography.Text code>{workdirRoot}</Typography.Text>
                       </span>
-                    </div>
-                    <div className="inspector-checkbox">
-                      <Checkbox
-                        checked={config.keep_working_directory === true}
-                        onChange={(event) =>
-                          patch({
-                            keep_working_directory: event.target.checked ? true : undefined,
-                          })
-                        }
-                      >
-                        Keep working directory
-                      </Checkbox>
-                      <span className="inspector-hint">
-                        Reuse the task run folder instead of a fresh per-node directory.
-                      </span>
-                      {workdirRoot ? (
-                        <span className="inspector-hint">
-                          Allowed root: <Typography.Text code>{workdirRoot}</Typography.Text>
-                        </span>
-                      ) : null}
-                    </div>
+                    ) : null}
                   </Fields>
                 </Block>
               ) : null}
 
               {showPass ? (
-                <Block key="data-handoff" title="Data hand-off">
-                  <div className="inspector-switch-row">
-                    <div>
-                      <span id={`pass-output-${node.id}`} className="inspector-switch-label">
-                        Share output with downstream nodes (XCom)
-                      </span>
-                      <span className="inspector-hint">
-                        Downstream nodes can read the JSON this node writes with an XCOM line.
-                      </span>
-                    </div>
-                    <Switch
-                      aria-labelledby={`pass-output-${node.id}`}
-                      checked={node.data.passOutput}
-                      onChange={(checked) => patch({}, checked)}
-                    />
-                  </div>
+                <Block key="data-handoff" title="Output" summary={outputSummary}>
+                  <InlineToggleField
+                    label="Share output (XCom)"
+                    fieldName="pass_output"
+                    checked={node.data.passOutput}
+                    ariaLabel="Share output with downstream nodes (XCom)"
+                    onChange={(checked) => patch({}, checked)}
+                    hint="Downstream nodes can read the JSON this node writes with an XCOM line."
+                  />
                   {xcomHint ? (
                     <div
-                      className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border bg-surface-2/60 p-2.5"
+                      className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border bg-surface-2/60 p-2"
                       data-testid="inspector-xcom-hint"
                     >
                       {xcomHint.lines.map((line) => (
                         <p
                           key={line}
-                          className="m-0 break-words text-[11px] leading-5 text-fg-secondary"
+                          className="m-0 break-words text-[11px] leading-4 text-fg-secondary"
                         >
                           {line}
                         </p>
                       ))}
                       {xcomHint.example ? (
-                        <code className="block overflow-x-auto whitespace-pre rounded bg-surface px-2 py-1 font-mono text-[11px] leading-5 text-foreground">
+                        <code className="block overflow-x-auto whitespace-pre rounded bg-surface px-2 py-1 font-mono text-[11px] leading-4 text-foreground">
                           {xcomHint.example}
                         </code>
                       ) : null}
@@ -566,12 +621,11 @@ export function OperatorConfigForm({
         <div className="inspector-danger">
           <div>
             <span className="inspector-danger__title">Danger zone</span>
-            <span className="inspector-hint">
-              Deleting this node also removes its connections. This cannot be undone except with
-              Undo.
+            <span className="inspector-note--muted">
+              Removes this node and its edges (undoable).
             </span>
           </div>
-          <Button danger disabled={readOnly} onClick={onDelete}>
+          <Button size="small" danger disabled={readOnly} onClick={onDelete}>
             <Trash2 aria-hidden="true" />
             Delete node
           </Button>
@@ -643,7 +697,7 @@ export function DescriptionField({
     <Field label="Description" hint="Optional note shown on hover in a run.">
       <Input.TextArea
         value={value}
-        autoSize={{ minRows: 2, maxRows: 4 }}
+        autoSize={{ minRows: 1, maxRows: 3 }}
         onChange={(event) => onChange(event.target.value)}
       />
     </Field>

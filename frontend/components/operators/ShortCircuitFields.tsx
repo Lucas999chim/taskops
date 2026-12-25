@@ -14,6 +14,7 @@ import {
 import { branchValueOptions, type OperatorFlowNode } from "@/lib/dagFlow";
 import {
   Field,
+  FieldGrid,
   ResourceSelect,
 } from "@/components/operators/OperatorFieldPrimitives";
 
@@ -128,33 +129,35 @@ export function ShortCircuitFields({
               </span>
             ) : null}
           </Field>
-          <Field
-            label="XCom key"
-            fieldName="key"
-            required
-            hint="Field to read from the upstream node's shared XCom JSON, such as rows or ok."
-          >
-            <Input
-              value={config.key ?? ""}
-              placeholder="Output key, such as rows"
-              onChange={(event) => patch({ key: event.target.value })}
-            />
-          </Field>
-          <Field
-            label="Comparator"
-            fieldName="comparator"
-            hint="How the typed upstream value is tested. Missing keys, null values, and type mismatches fail the node."
-          >
-            <Select<ShortCircuitXcomComparator>
-              style={{ width: "100%" }}
-              value={xcomComparator}
-              options={SHORT_CIRCUIT_XCOM_COMPARATORS.map((value) => ({
-                value,
-                label: XCOM_COMPARATOR_LABELS[value],
-              }))}
-              onChange={(value) => patch({ comparator: value })}
-            />
-          </Field>
+          <FieldGrid>
+            <Field
+              label="XCom key"
+              fieldName="key"
+              required
+              hint="Field to read from the upstream node's shared XCom JSON, such as rows or ok."
+            >
+              <Input
+                value={config.key ?? ""}
+                placeholder="rows"
+                onChange={(event) => patch({ key: event.target.value })}
+              />
+            </Field>
+            <Field
+              label="Comparator"
+              fieldName="comparator"
+              hint="How the typed upstream value is tested. Missing keys, null values, and type mismatches fail the node."
+            >
+              <Select<ShortCircuitXcomComparator>
+                style={{ width: "100%" }}
+                value={xcomComparator}
+                options={SHORT_CIRCUIT_XCOM_COMPARATORS.map((value) => ({
+                  value,
+                  label: XCOM_COMPARATOR_LABELS[value],
+                }))}
+                onChange={(value) => patch({ comparator: value })}
+              />
+            </Field>
+          </FieldGrid>
           {xcomComparator !== "truthy" ? (
             <Field
               label="Compare value"
@@ -189,39 +192,41 @@ export function ShortCircuitFields({
               onChange={(event) => patch({ template: event.target.value })}
             />
           </Field>
-          <Field
-            label="Comparator"
-            fieldName="comparator"
-            hint="Template values are text. truthy treats empty, 0, false, no, off, null, and none as false."
-          >
-            <Select<ShortCircuitTemplateComparator>
-              style={{ width: "100%" }}
-              value={templateComparator}
-              options={SHORT_CIRCUIT_TEMPLATE_COMPARATORS.map((value) => ({
-                value,
-                label: TEMPLATE_COMPARATOR_LABELS[value],
-              }))}
-              onChange={(value) => patch({ comparator: value })}
-            />
-          </Field>
-          {templateComparator === "equals" || templateComparator === "not_equals" ? (
+          <FieldGrid>
             <Field
-              label="Compare value"
-              fieldName="value"
-              hint="Exact text compared with the rendered template."
+              label="Comparator"
+              fieldName="comparator"
+              hint="Template values are text. truthy treats empty, 0, false, no, off, null, and none as false."
             >
-              <Input
-                value={config.value ?? ""}
-                placeholder="true"
-                onChange={(event) => patch({ value: event.target.value })}
+              <Select<ShortCircuitTemplateComparator>
+                style={{ width: "100%" }}
+                value={templateComparator}
+                options={SHORT_CIRCUIT_TEMPLATE_COMPARATORS.map((value) => ({
+                  value,
+                  label: TEMPLATE_COMPARATOR_LABELS[value],
+                }))}
+                onChange={(value) => patch({ comparator: value })}
               />
             </Field>
-          ) : null}
+            {templateComparator === "equals" || templateComparator === "not_equals" ? (
+              <Field
+                label="Compare value"
+                fieldName="value"
+                hint="Exact text compared with the rendered template."
+              >
+                <Input
+                  value={config.value ?? ""}
+                  placeholder="true"
+                  onChange={(event) => patch({ value: event.target.value })}
+                />
+              </Field>
+            ) : null}
+          </FieldGrid>
         </>
       ) : null}
 
       {mode === "sql" ? (
-        <>
+        <FieldGrid>
           <ResourceSelect
             label="Data source"
             saved={config.data_source ?? ""}
@@ -248,13 +253,11 @@ export function ShortCircuitFields({
               onChange={(value) => patch({ check_mode: value })}
             />
           </Field>
-        </>
+        </FieldGrid>
       ) : null}
 
-      <p className="inspector-hint" data-testid="short-circuit-condition-hint">
-        When the condition is true every downstream node continues. When it is false this node
-        still succeeds, downstream nodes are skipped, and nodes with the all_done trigger rule
-        still run.
+      <p className="inspector-note--muted" data-testid="short-circuit-condition-hint">
+        True continues downstream; false succeeds and skips downstream nodes (except all_done).
       </p>
     </>
   );

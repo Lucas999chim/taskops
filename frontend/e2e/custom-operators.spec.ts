@@ -102,7 +102,9 @@ test("custom plugin appears in the catalog, renders a schema form, runs, and fil
 
   await page.locator('.react-flow__node[data-id="n2"]').click();
   await expect(page.getByText("Plugin · Example Echo")).toBeVisible();
-  await expect(page.getByText("Supports {{ var }} templates.").first()).toBeVisible();
+  await page.locator('#design-inspector [data-field="message"]').getByTestId("field-help-trigger").click();
+  await expect(page.getByRole("tooltip")).toContainText("Supports {{ var }} templates.");
+  await page.keyboard.press("Escape");
 
   await page.getByRole("textbox", { name: /^Message/ }).fill("e2e message");
   await page.getByRole("textbox", { name: /^Notes/ }).fill("first line\nsecond line");

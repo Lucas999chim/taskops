@@ -113,7 +113,7 @@ test("edge delete button, undo, and the 2-tab operator inspector", async ({ page
   await expect(page.getByText("Timeout (seconds)")).toBeVisible();
   await expect(page.getByText("Retries", { exact: true })).toBeVisible();
   await expect(
-    page.getByText("Share output with downstream nodes (XCom)"),
+    page.getByText("Share output (XCom)"),
   ).toBeVisible();
   await expect(page.getByText("Delete node")).toBeVisible();
 });

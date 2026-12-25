@@ -29,7 +29,17 @@ function renderField(value: unknown) {
 }
 
 function hint(container: HTMLElement): string {
-  return container.querySelector(".inspector-hint")?.textContent ?? "";
+  const trigger = container.querySelector('[data-testid="field-help-trigger"]');
+  if (!(trigger instanceof HTMLButtonElement)) return "";
+  act(() => {
+    trigger.click();
+  });
+  const tooltip = document.querySelector('[role="tooltip"]');
+  const text = tooltip?.textContent ?? "";
+  act(() => {
+    trigger.click();
+  });
+  return text;
 }
 
 function input(container: HTMLElement): HTMLInputElement {

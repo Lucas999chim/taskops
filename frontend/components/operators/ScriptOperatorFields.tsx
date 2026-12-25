@@ -18,7 +18,7 @@ import {
 } from "@/lib/dagDefinition";
 import { branchValueOptions, type OperatorFlowNode } from "@/lib/dagFlow";
 import type { PlaceholderCatalog, SourceField } from "@/lib/placeholderCatalog";
-import { Block, Field, FieldError } from "@/components/operators/OperatorFieldPrimitives";
+import { Block, Field, FieldError, Fields } from "@/components/operators/OperatorFieldPrimitives";
 
 export function MissingOperatorPanel({
   node,
@@ -270,88 +270,105 @@ export function BranchFields({
     onChange({ ...config, ...partial }, node.data.passOutput);
   }
 
+  const conditionSummary = config.left_field?.trim()
+    ? `${config.left_field.trim()} ${config.op ?? "=="} ${
+        config.right === undefined ? "?" : String(config.right)
+      }`
+    : "Unconfigured";
+
   return (
-    <Block title="Condition">
-      <div className="branch-condition" inert={readOnly ? true : undefined}>
-        <span className="branch-condition__word">If</span>
-        <Field
-          label="Value from"
-          fieldName="left_node"
-          required
-          hint="Pick an upstream node to read its shared XCom JSON. Upstream nodes are listed first."
-        >
-          <Select
-            showSearch
-            style={{ width: "100%" }}
-            placeholder="Upstream node"
-            value={config.left_node || undefined}
-            options={options}
-            onChange={(value: string) => patch({ left_node: value })}
-          />
-          {selectedId && !selectedUpstream ? (
-            <span className="inspector-callout" data-testid="branch-not-upstream-hint">
-              {readOnly
-                ? "This node is not connected upstream of the branch. Switch back to Draft and connect it upstream so its output is ready before the condition runs."
-                : "Connect this node upstream of the branch so its output is ready before the condition runs."}
-            </span>
-          ) : null}
-          {selectedId &&
-          selectedNode &&
-          selectedNode.data.operator !== "start" &&
-          selectedNode.data.passOutput !== true ? (
-            <span className="inspector-callout" data-testid="branch-no-xcom-hint">
-              {readOnly
-                ? "This node does not share output yet. Switch back to Draft and turn on 'Share output (XCom)' on that node so this branch can read its value."
-                : "This node does not share output yet. Turn on 'Share output (XCom)' on that node so this branch can read its value."}
-            </span>
-          ) : null}
-        </Field>
-        <Field
-          label="Output field"
-          fieldName="left_field"
-          required
-          hint="Field to read from the upstream node's shared XCom JSON, such as row_count."
-        >
-          <Input
-            value={config.left_field ?? ""}
-            placeholder="Output field, such as row_count"
-            onChange={(event) => patch({ left_field: event.target.value })}
-          />
-        </Field>
-        <Field label="Condition" fieldName="op" hint="How the value is compared with the target.">
-          <Select
-            style={{ width: "100%" }}
-            value={config.op ?? "=="}
-            options={BRANCH_OPS.map((op) => ({ value: op, label: op }))}
-            onChange={(value: (typeof BRANCH_OPS)[number]) => patch({ op: value })}
-          />
-        </Field>
-        <Field
-          label="Target"
-          fieldName="right"
-          required
-          hint="The value to compare against the upstream value."
-        >
-          <Select<RightKind>
-            style={{ width: "100%" }}
-            value={kind}
-            options={[
-              { value: "number", label: "Number" },
-              { value: "string", label: "Text" },
-              { value: "bool", label: "True / false" },
-            ]}
-            onChange={(value) => patch(withRightKind(config, value))}
-          />
-          <div style={{ marginTop: 8 }}>{rightControl(kind, config, patch)}</div>
-        </Field>
-      </div>
-      <div className="branch-edges-note" data-field="branches" tabIndex={-1}>
-        <FieldError fieldName="branches" />
-        <p className="inspector-hint">
-          When the condition is true the run follows the true branch; otherwise it follows the false
-          branch. Each branch needs one outgoing connection.
-        </p>
-      </div>
+    <Block
+      title="Condition"
+      summary={conditionSummary}
+      fieldNames={["left_node", "left_field", "op", "right", "branches"]}
+    >
+      <Fields readOnly={readOnly}>
+        <div className="branch-condition">
+          <span className="branch-condition__word">If</span>
+          <Field
+            label="Value from"
+            fieldName="left_node"
+            required
+            hint="Pick an upstream node to read its shared XCom JSON. Upstream nodes are listed first."
+          >
+            <Select
+              showSearch
+              style={{ width: "100%" }}
+              placeholder="Upstream node"
+              value={config.left_node || undefined}
+              options={options}
+              onChange={(value: string) => patch({ left_node: value })}
+            />
+            {selectedId && !selectedUpstream ? (
+              <span className="inspector-callout" data-testid="branch-not-upstream-hint">
+                {readOnly
+                  ? "This node is not connected upstream of the branch. Switch back to Draft and connect it upstream so its output is ready before the condition runs."
+                  : "Connect this node upstream of the branch so its output is ready before the condition runs."}
+              </span>
+            ) : null}
+            {selectedId &&
+            selectedNode &&
+            selectedNode.data.operator !== "start" &&
+            selectedNode.data.passOutput !== true ? (
+              <span className="inspector-callout" data-testid="branch-no-xcom-hint">
+                {readOnly
+                  ? "This node does not share output yet. Switch back to Draft and turn on 'Share output (XCom)' on that node so this branch can read its value."
+                  : "This node does not share output yet. Turn on 'Share output (XCom)' on that node so this branch can read its value."}
+              </span>
+            ) : null}
+          </Field>
+          <Field
+            label="Output field"
+            fieldName="left_field"
+            required
+            hint="Field to read from the upstream node's shared XCom JSON, such as row_count."
+          >
+            <Input
+              value={config.left_field ?? ""}
+              placeholder="Output field, such as row_count"
+              onChange={(event) => patch({ left_field: event.target.value })}
+            />
+          </Field>
+          <Field label="Condition" fieldName="op" hint="How the value is compared with the target.">
+            <Select
+              style={{ width: "100%" }}
+              value={config.op ?? "=="}
+              options={BRANCH_OPS.map((op) => ({ value: op, label: op }))}
+              onChange={(value: (typeof BRANCH_OPS)[number]) => patch({ op: value })}
+            />
+          </Field>
+          <Field
+            label="Target type"
+            fieldName="right"
+            required
+            hint="The value type to compare against the upstream value."
+          >
+            <Select<RightKind>
+              style={{ width: "100%" }}
+              value={kind}
+              options={[
+                { value: "number", label: "Number" },
+                { value: "string", label: "Text" },
+                { value: "bool", label: "True / false" },
+              ]}
+              onChange={(value) => patch(withRightKind(config, value))}
+            />
+          </Field>
+          <Field
+            label="Target"
+            hint="The value to compare against the upstream value."
+          >
+            {rightControl(kind, config, patch)}
+          </Field>
+        </div>
+        <div className="branch-edges-note" data-field="branches" tabIndex={-1}>
+          <FieldError fieldName="branches" />
+          <p className="inspector-note--muted">
+            True follows the green branch; false follows the red branch. Each needs one outgoing
+            connection.
+          </p>
+        </div>
+      </Fields>
     </Block>
   );
 }

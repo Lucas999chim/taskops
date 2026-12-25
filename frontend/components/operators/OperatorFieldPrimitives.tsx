@@ -1,8 +1,20 @@
 "use client";
 
-import { Button, Input, Select } from "@/components/ui/kit";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ChevronRight, CircleHelp, Zap } from "lucide-react";
+import { Button, Input, InputNumber, Select, Switch } from "@/components/ui/kit";
+import {
+  cloneElement,
+  isValidElement,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
+import { ChevronRight, CircleHelp, HelpCircle, Zap } from "lucide-react";
 import { matchingConnection, type NamedConnection } from "@/lib/connectionCatalog";
 import { connectionEmptyHint, connectionFailedHint } from "@/lib/editorAccess";
 import {
@@ -17,6 +29,258 @@ import { operatorAccent } from "@/lib/operatorVisuals";
 import { useInspectorValidation } from "@/components/operators/NodeValidationContext";
 
 export type InspectorTab = "config" | "advanced";
+
+const DIRECT_LABEL_CONTROLS = new Set<unknown>([
+  Input,
+  Input.TextArea,
+  InputNumber,
+  Select,
+]);
+
+export function computeHelpTipPosition(
+  anchor: Pick<DOMRect, "left" | "right" | "top" | "bottom" | "width">,
+  popoverSize: { width: number; height: number },
+  viewportWidth: number,
+  viewportHeight: number,
+): { top: number; left: number; placement: "top" | "bottom" } {
+  const margin = 8;
+  const gap = 6;
+  const width = Math.min(popoverSize.width || 240, Math.max(120, viewportWidth - margin * 2));
+  const height = popoverSize.height || 44;
+
+  const anchorCenterX = anchor.left + anchor.width / 2;
+  let left = anchorCenterX - width / 2;
+  left = Math.max(margin, Math.min(left, viewportWidth - width - margin));
+
+  const spaceAbove = anchor.top - margin - gap;
+  const spaceBelow = viewportHeight - anchor.bottom - margin - gap;
+  let placement: "top" | "bottom" = "top";
+  let top = anchor.top - gap - height;
+  if (spaceAbove < height && spaceBelow >= spaceAbove) {
+    placement = "bottom";
+    top = anchor.bottom + gap;
+  }
+  top = Math.max(margin, Math.min(top, Math.max(margin, viewportHeight - height - margin)));
+
+  return { top, left, placement };
+}
+
+export function FieldHelpTip({
+  label,
+  content,
+  extra,
+}: {
+  label: string;
+  content?: string;
+  extra?: string;
+}) {
+  const [hoverOpen, setHoverOpen] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const tooltipId = useId();
+  const open = hoverOpen || pinned;
+  const hasText = Boolean(content?.trim() || extra?.trim());
+
+  const updatePosition = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const anchor = trigger.getBoundingClientRect();
+    const popRect = popoverRef.current?.getBoundingClientRect();
+    const next = computeHelpTipPosition(
+      anchor,
+      { width: popRect?.width ?? 248, height: popRect?.height ?? 56 },
+      window.innerWidth,
+      window.innerHeight,
+    );
+    setPosition((prev) =>
+      prev && prev.top === next.top && prev.left === next.left ? prev : { top: next.top, left: next.left },
+    );
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    updatePosition();
+  }, [open, content, extra, updatePosition]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onScrollOrResize() {
+      updatePosition();
+    }
+    function onPointerDown(event: MouseEvent) {
+      const target = event.target as Node | null;
+      if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
+      setHoverOpen(false);
+      setPinned(false);
+    }
+    function onEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      // Intercept in window capture before OperatorGuideDrawer (document capture)
+      // and React Flow (bubble) so Escape dismisses only this tooltip.
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      setHoverOpen(false);
+      setPinned(false);
+    }
+    window.addEventListener("resize", onScrollOrResize);
+    window.addEventListener("scroll", onScrollOrResize, true);
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onEscape, true);
+    return () => {
+      window.removeEventListener("resize", onScrollOrResize);
+      window.removeEventListener("scroll", onScrollOrResize, true);
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onEscape, true);
+    };
+  }, [open, updatePosition]);
+
+  if (!hasText) return null;
+
+  const shownPos = position ?? { top: 0, left: 0 };
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="inspector-help-trigger"
+        aria-label="Field help"
+        title={`Help: ${label}`}
+        aria-expanded={open}
+        aria-describedby={open ? tooltipId : undefined}
+        data-testid="field-help-trigger"
+        onMouseEnter={() => setHoverOpen(true)}
+        onMouseLeave={() => setHoverOpen(false)}
+        onFocus={() => setHoverOpen(true)}
+        onBlur={(event) => {
+          const next = event.relatedTarget as Node | null;
+          if (popoverRef.current?.contains(next)) return;
+          setHoverOpen(false);
+          setPinned(false);
+        }}
+        onClick={(event) => {
+          event.stopPropagation();
+          setPinned((current) => !current);
+        }}
+      >
+        <HelpCircle aria-hidden="true" />
+      </button>
+      {open && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              ref={popoverRef}
+              id={tooltipId}
+              role="tooltip"
+              data-testid="field-help-popover"
+              className="inspector-help-popover"
+              style={{
+                top: shownPos.top,
+                left: shownPos.left,
+                visibility: position ? "visible" : "hidden",
+              }}
+              onMouseEnter={() => setHoverOpen(true)}
+              onMouseLeave={() => setHoverOpen(false)}
+            >
+              {content ? <span>{content}</span> : null}
+              {extra ? <span className="inspector-help-popover__extra">{extra}</span> : null}
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
+  );
+}
+
+export function FieldGrid({
+  children,
+  variant = "equal",
+}: {
+  children: ReactNode;
+  variant?: "equal" | "method" | "timeout";
+}) {
+  const ratioClass =
+    variant === "method"
+      ? " is-ratio-method"
+      : variant === "timeout"
+        ? " is-ratio-timeout"
+        : "";
+  return <div className={`inspector-field-grid${ratioClass}`}>{children}</div>;
+}
+
+export function InlineToggleField({
+  label,
+  checked,
+  onChange,
+  hint,
+  error,
+  required = false,
+  disabled = false,
+  fieldName,
+  templateable = false,
+  ariaLabel,
+  id,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  hint?: string;
+  error?: ReactNode;
+  required?: boolean;
+  disabled?: boolean;
+  fieldName?: string;
+  templateable?: boolean;
+  ariaLabel?: string;
+  id?: string;
+}) {
+  const validation = useInspectorValidation();
+  const generatedId = useId();
+  const controlId = id ?? generatedId;
+  const contextError = fieldName ? validation?.errorFor(fieldName) : undefined;
+  const shownError = error !== undefined ? error : contextError;
+  const extraHint = templateable ? "Supports {{ var }} templates." : undefined;
+
+  return (
+    <div
+      className={`inspector-toggle-row${disabled ? " is-disabled" : ""}`}
+      data-field={fieldName}
+      onBlurCapture={() => {
+        if (fieldName) validation?.markTouched(fieldName);
+      }}
+    >
+      <div className="inspector-toggle-row__meta">
+        <div className="inspector-label-row">
+          <label htmlFor={controlId} className="inspector-toggle-row__label" title={label}>
+            {label}
+            {required ? (
+              <span className="inspector-required" aria-label="required">
+                {" "}
+                *
+              </span>
+            ) : null}
+          </label>
+          <FieldHelpTip label={label} content={hint} extra={extraHint} />
+        </div>
+        {shownError ? (
+          <span className="inspector-error" role="alert">
+            {shownError}
+          </span>
+        ) : null}
+      </div>
+      <Switch
+        id={controlId}
+        size="small"
+        aria-label={ariaLabel}
+        aria-required={required || undefined}
+        checked={checked}
+        disabled={disabled}
+        onChange={onChange}
+      />
+    </div>
+  );
+}
 
 export function InspectorHeader({
   node,
@@ -115,6 +379,7 @@ export function InspectorTabButton({
 
 export function Block({
   title,
+  summary,
   children,
   defaultOpen = true,
   hasError = false,
@@ -122,6 +387,8 @@ export function Block({
   testId,
 }: {
   title: string;
+  /** Concise right-aligned summary shown on the header when collapsed. */
+  summary?: string;
   children: ReactNode;
   /** Whether the section starts expanded when there are no errors or focus targets. */
   defaultOpen?: boolean;
@@ -160,6 +427,8 @@ export function Block({
     if (showError && !open) setOpen(true);
   }
 
+  const trimmedSummary = summary?.trim();
+
   return (
     <section
       className={`inspector-block${open ? " is-open" : " is-collapsed"}`}
@@ -187,6 +456,15 @@ export function Block({
             />
           ) : null}
         </span>
+        {!open && trimmedSummary ? (
+          <span
+            className="inspector-block__summary"
+            data-testid="inspector-block-summary"
+            title={trimmedSummary}
+          >
+            {trimmedSummary}
+          </span>
+        ) : null}
       </button>
       {open ? (
         <div id={panelId} className="inspector-block__body">
@@ -270,6 +548,7 @@ export function TimeoutSecondsField({
 }) {
   const [text, setText] = useState(() => timeoutFieldText(value));
   const stored = useRef<unknown>(value);
+  const inputId = useId();
 
   useEffect(() => {
     if (stored.current !== value) {
@@ -301,6 +580,7 @@ export function TimeoutSecondsField({
     <Field
       label="Timeout (seconds)"
       fieldName="timeout_seconds"
+      htmlFor={inputId}
       hint={timeoutSecondsHint(value)}
       error={
         errorMessage ? (
@@ -315,6 +595,7 @@ export function TimeoutSecondsField({
     >
       <div className="inspector-inline">
         <Input
+          id={inputId}
           type="text"
           inputMode="decimal"
           className="inspector-inline__control"
@@ -328,6 +609,7 @@ export function TimeoutSecondsField({
         <Button
           size="small"
           htmlType="button"
+          className="inspector-inline__clear"
           disabled={readOnly || value === null}
           onClick={() => commit("")}
         >
@@ -356,6 +638,8 @@ export function Field({
   required = false,
   fieldName,
   templateable = false,
+  htmlFor,
+  headerActions,
   children,
 }: {
   label: string;
@@ -364,38 +648,71 @@ export function Field({
   required?: boolean;
   fieldName?: string;
   templateable?: boolean;
+  /** Optional explicit control id for linking `<label htmlFor>` inside composite layouts. */
+  htmlFor?: string;
+  /** Optional compact right-aligned actions on the label row (e.g. Raw JSON toggle). */
+  headerActions?: ReactNode;
   children: ReactNode;
 }) {
   const validation = useInspectorValidation();
+  const generatedControlId = useId();
   const contextError = fieldName ? validation?.errorFor(fieldName) : undefined;
   const shownError = error !== undefined ? error : contextError;
+  const extraHint = templateable ? "Supports {{ var }} templates." : undefined;
+
+  let resolvedHtmlFor = htmlFor;
+  let renderedChild = children;
+  if (!htmlFor && isValidElement(children) && DIRECT_LABEL_CONTROLS.has(children.type)) {
+    const childElement = children as ReactElement<{ id?: string }>;
+    if (childElement.props.id) {
+      resolvedHtmlFor = childElement.props.id;
+    } else {
+      resolvedHtmlFor = generatedControlId;
+      renderedChild = cloneElement(childElement, { id: generatedControlId });
+    }
+  }
+
   return (
-    <label
+    <div
       className="inspector-field"
       data-field={fieldName}
       onBlurCapture={() => {
         if (fieldName) validation?.markTouched(fieldName);
       }}
     >
-      <span className="inspector-label">
-        {label}
-        {required ? (
-          <span className="inspector-required" aria-label="required">
-            {" "}
-            *
-          </span>
-        ) : null}
-      </span>
-      {children}
+      <div className={headerActions ? "flex items-center justify-between gap-2" : "inspector-label-row"}>
+        <div className="inspector-label-row">
+          {resolvedHtmlFor ? (
+            <label htmlFor={resolvedHtmlFor} className="inspector-label" title={label}>
+              {label}
+              {required ? (
+                <span className="inspector-required" aria-label="required">
+                  {" "}
+                  *
+                </span>
+              ) : null}
+            </label>
+          ) : (
+            <span className="inspector-label" title={label}>
+              {label}
+              {required ? (
+                <span className="inspector-required" aria-label="required">
+                  {" "}
+                  *
+                </span>
+              ) : null}
+            </span>
+          )}
+          <FieldHelpTip label={label} content={hint} extra={extraHint} />
+        </div>
+        {headerActions ? <div className="flex shrink-0 items-center gap-1">{headerActions}</div> : null}
+      </div>
+      {renderedChild}
       {shownError ? (
         <span className="inspector-error" role="alert">
           {shownError}
         </span>
       ) : null}
-      {hint ? <span className="inspector-hint">{hint}</span> : null}
-      {templateable ? (
-        <span className="inspector-hint">Supports {"{{ var }}"} templates.</span>
-      ) : null}
-    </label>
+    </div>
   );
 }

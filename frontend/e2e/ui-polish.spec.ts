@@ -94,12 +94,9 @@ test("inspector defaults, copy/paste and the searchable timezone", async ({ page
   await page.goto(`/tasks/${dagId}?tab=design`);
   await page.locator(".react-flow__node").filter({ hasText: "Bash" }).click();
 
-  // Trigger rule starts collapsed when left at the default; expand it to inspect.
-  const triggerBlock = page.locator("section.inspector-block").filter({ hasText: "Trigger rule" });
-  await expect(triggerBlock).toHaveAttribute("data-expanded", "false");
-  await triggerBlock.getByRole("button", { name: "Trigger rule" }).click();
-  await expect(triggerBlock).toHaveAttribute("data-expanded", "true");
-
+  // Trigger rule lives in the compact Identity block and defaults to All upstream succeeded.
+  const identityBlock = page.locator("section.inspector-block").filter({ hasText: "Identity" });
+  await expect(identityBlock).toHaveAttribute("data-expanded", "true");
   const trigger = page.getByRole("combobox", { name: "Trigger rule" });
   await expect(trigger).toContainText("All upstream succeeded");
   const optionTexts = await trigger.locator("option").allTextContents();
