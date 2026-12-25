@@ -443,4 +443,98 @@ describe("TriggerTaskFields", () => {
     expect(apiFetchMock.mock.calls.length).toBe(callsBefore);
     expect(document.querySelector('[data-field="inputs"] textarea')).not.toBeNull();
   });
+
+  it("hides wait-only fields when wait_for_completion is false based on on_conflict", async () => {
+    const patch = vi.fn<(partial: OperatorConfig) => void>();
+
+    // Case 1: wait=false + on_conflict="fail" -> hides propagate_failure and poke_interval_seconds.
+    render(
+      {
+        ...defaultConfig("trigger_task"),
+        wait_for_completion: false,
+        on_conflict: "fail",
+        poke_interval_seconds: 25,
+        propagate_failure: false,
+      },
+      patch,
+    );
+    await flush();
+    expect(document.querySelector('[data-field="wait_for_completion"]')).not.toBeNull();
+    expect(document.querySelector('[data-field="on_conflict"]')).not.toBeNull();
+    expect(document.querySelector('[data-field="poke_interval_seconds"]')).toBeNull();
+    expect(document.querySelector('[data-field="propagate_failure"]')).toBeNull();
+    expect(
+      document.querySelector('[data-testid="trigger-fire-and-forget-note"]')?.textContent,
+    ).toContain("waiting options (check interval and child failure propagation) are hidden");
+
+    // Case 2: wait=false + on_conflict="wait" -> hides propagate_failure, keeps poke_interval_seconds.
+    render(
+      {
+        ...defaultConfig("trigger_task"),
+        wait_for_completion: false,
+        on_conflict: "wait",
+        poke_interval_seconds: 25,
+        propagate_failure: false,
+      },
+      patch,
+    );
+    await flush();
+    expect(document.querySelector('[data-field="poke_interval_seconds"]')).not.toBeNull();
+    expect(
+      (document.querySelector('[data-field="poke_interval_seconds"] input') as HTMLInputElement)
+        .value,
+    ).toBe("25");
+    expect(document.querySelector('[data-field="propagate_failure"]')).toBeNull();
+    expect(
+      document.querySelector('[data-testid="trigger-fire-and-forget-note"]')?.textContent,
+    ).toContain("Check interval remains visible");
+
+    // Case 3: wait=true -> shows both poke_interval_seconds and propagate_failure, hides note.
+    render(
+      {
+        ...defaultConfig("trigger_task"),
+        wait_for_completion: true,
+        on_conflict: "fail",
+        poke_interval_seconds: 25,
+        propagate_failure: false,
+      },
+      patch,
+    );
+    await flush();
+    expect(document.querySelector('[data-field="poke_interval_seconds"]')).not.toBeNull();
+    expect(document.querySelector('[data-field="propagate_failure"]')).not.toBeNull();
+    expect(
+      (
+        document.querySelector(
+          '[data-field="propagate_failure"] [role="switch"]',
+        ) as HTMLButtonElement
+      ).getAttribute("aria-checked"),
+    ).toBe("false");
+    expect(document.querySelector('[data-testid="trigger-fire-and-forget-note"]')).toBeNull();
+  });
+
+  it("uses semantic CSS tone tokens for required and extra-input badges", async () => {
+    const patch = vi.fn<(partial: OperatorConfig) => void>();
+    render(
+      {
+        ...defaultConfig("trigger_task"),
+        target_dag_id: "1",
+        inputs: {
+          name: "Ada",
+          extra_key: "value",
+        },
+      },
+      patch,
+    );
+    await flush();
+    const html = container.innerHTML;
+    expect(html).not.toContain("text-danger");
+    expect(html).not.toContain("border-warning");
+    expect(html).not.toContain("bg-warning");
+    expect(html).not.toContain("text-warning");
+    expect(html).toContain("--tone-failed-text");
+    expect(html).toContain("--tone-cancelled-border");
+    expect(html).toContain("--tone-cancelled-bg");
+    expect(html).toContain("--tone-cancelled-text");
+  });
 });

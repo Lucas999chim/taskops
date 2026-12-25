@@ -371,7 +371,7 @@ export function TriggerTaskFields({
                           {field.type}
                         </span>
                         {field.required ? (
-                          <span className="text-[10px] font-semibold text-danger">required</span>
+                          <span className="text-[10px] font-semibold text-[var(--tone-failed-text)]">required</span>
                         ) : null}
                       </div>
                       {field.type === "select" ? (
@@ -525,10 +525,10 @@ export function TriggerTaskFields({
 
               {extraKeys.length > 0 ? (
                 <div
-                  className="flex flex-col gap-1.5 rounded-md border border-warning/40 bg-warning/5 p-2"
+                  className="flex flex-col gap-1.5 rounded-md border border-[var(--tone-cancelled-border)] bg-[var(--tone-cancelled-bg)] p-2"
                   data-testid="trigger-extra-inputs"
                 >
-                  <span className="text-[11px] font-medium text-warning">
+                  <span className="text-[11px] font-medium text-[var(--tone-cancelled-text)]">
                     Extra parameters not defined in target task
                   </span>
                   {extraKeys.map((key) => {
@@ -577,24 +577,42 @@ export function TriggerTaskFields({
           onChange={(checked) => patch({ wait_for_completion: checked })}
         />
       </Field>
-      <Field
-        label="Check every (seconds)"
-        fieldName="poke_interval_seconds"
-        hint={`How often a waiting node checks the child run. ${MIN_TRIGGER_POKE_SECONDS} to ${MAX_TRIGGER_POKE_SECONDS}; default 15.`}
-      >
-        <InputNumber
-          min={MIN_TRIGGER_POKE_SECONDS}
-          max={MAX_TRIGGER_POKE_SECONDS}
-          style={{ width: "100%" }}
-          value={interval}
-          onChange={(value) =>
-            patch({
-              poke_interval_seconds:
-                typeof value === "number" ? value : undefined,
-            })
+      {!wait ? (
+        <div
+          className="inspector-note"
+          data-testid="trigger-fire-and-forget-note"
+        >
+          <p style={{ margin: 0 }}>
+            {onConflict === "wait"
+              ? "Fire-and-forget mode: child failure propagation is hidden. Check interval remains visible because On concurrency conflict is set to Wait for a slot."
+              : "Fire-and-forget mode: waiting options (check interval and child failure propagation) are hidden because this node succeeds as soon as the child run is queued."}
+          </p>
+        </div>
+      ) : null}
+      {wait || onConflict === "wait" ? (
+        <Field
+          label="Check every (seconds)"
+          fieldName="poke_interval_seconds"
+          hint={
+            wait
+              ? `How often a waiting node checks the child run. ${MIN_TRIGGER_POKE_SECONDS} to ${MAX_TRIGGER_POKE_SECONDS}; default 15.`
+              : `How often to retry triggering while waiting for a concurrency slot. ${MIN_TRIGGER_POKE_SECONDS} to ${MAX_TRIGGER_POKE_SECONDS}; default 15.`
           }
-        />
-      </Field>
+        >
+          <InputNumber
+            min={MIN_TRIGGER_POKE_SECONDS}
+            max={MAX_TRIGGER_POKE_SECONDS}
+            style={{ width: "100%" }}
+            value={interval}
+            onChange={(value) =>
+              patch({
+                poke_interval_seconds:
+                  typeof value === "number" ? value : undefined,
+              })
+            }
+          />
+        </Field>
+      ) : null}
       <Field
         label="On concurrency conflict"
         fieldName="on_conflict"
@@ -610,16 +628,18 @@ export function TriggerTaskFields({
           onChange={(value) => patch({ on_conflict: value })}
         />
       </Field>
-      <Field
-        label="Propagate child failure"
-        fieldName="propagate_failure"
-        hint="When waiting and the child ends failed or cancelled, fail this parent node. Off still succeeds and publishes the child status."
-      >
-        <Switch
-          checked={propagate}
-          onChange={(checked) => patch({ propagate_failure: checked })}
-        />
-      </Field>
+      {wait ? (
+        <Field
+          label="Propagate child failure"
+          fieldName="propagate_failure"
+          hint="When waiting and the child ends failed or cancelled, fail this parent node. Off still succeeds and publishes the child status."
+        >
+          <Switch
+            checked={propagate}
+            onChange={(checked) => patch({ propagate_failure: checked })}
+          />
+        </Field>
+      ) : null}
       <div className="inspector-note">
         <p style={{ margin: 0 }}>
           Child runs have independent lifecycles: cancelling this parent run marks

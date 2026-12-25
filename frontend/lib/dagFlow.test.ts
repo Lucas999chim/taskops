@@ -6,6 +6,7 @@ import {
   canConnect,
   freshNode,
   isLabeledBranchNode,
+  nextSelectedIdFromChanges,
   pastedNodeData,
   upstreamAncestorIds,
   type OperatorFlowNode,
@@ -199,5 +200,70 @@ describe("branch upstream ordering", () => {
       label: "legacy (not connected upstream)",
       upstream: false,
     });
+  });
+});
+
+describe("nextSelectedIdFromChanges", () => {
+  it("returns undefined when there are no select changes", () => {
+    expect(
+      nextSelectedIdFromChanges("echo", [{ id: "echo", selected: true }], [
+        { id: "echo", type: "position", dragging: true },
+      ]),
+    ).toBeUndefined();
+  });
+
+  it("tracks node selection changes emitted by React Flow", () => {
+    expect(
+      nextSelectedIdFromChanges(
+        "echo",
+        [
+          { id: "echo", selected: true },
+          { id: "report", selected: false },
+        ],
+        [
+          { id: "echo", type: "select", selected: false },
+          { id: "report", type: "select", selected: true },
+        ],
+      ),
+    ).toBe("report");
+  });
+
+  it("clears selection when the active node is deselected with no other selected node", () => {
+    expect(
+      nextSelectedIdFromChanges(
+        "echo",
+        [
+          { id: "echo", selected: true },
+          { id: "report", selected: false },
+        ],
+        [{ id: "echo", type: "select", selected: false }],
+      ),
+    ).toBeNull();
+  });
+
+  it("falls back to a remaining selected node on multi-select deselection", () => {
+    expect(
+      nextSelectedIdFromChanges(
+        "echo",
+        [
+          { id: "report", selected: true },
+          { id: "echo", selected: true },
+        ],
+        [{ id: "echo", type: "select", selected: false }],
+      ),
+    ).toBe("report");
+  });
+
+  it("ignores deselection of a node that is not the active selection", () => {
+    expect(
+      nextSelectedIdFromChanges(
+        "report",
+        [
+          { id: "echo", selected: false },
+          { id: "report", selected: true },
+        ],
+        [{ id: "echo", type: "select", selected: false }],
+      ),
+    ).toBeUndefined();
   });
 });

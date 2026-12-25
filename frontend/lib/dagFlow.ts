@@ -1,4 +1,4 @@
-import type { Edge, Node } from "@xyflow/react";
+import type { Edge, Node, NodeChange } from "@xyflow/react";
 import {
   START_OPERATOR,
   type DagDefinition,
@@ -298,6 +298,35 @@ export function pastedNodeData(source: OperatorFlowNode): OperatorNodeData {
     triggerRule: source.data.triggerRule,
     inputs: [],
   };
+}
+
+export function nextSelectedIdFromChanges(
+  currentSelectedId: string | null,
+  nodes: readonly Pick<OperatorFlowNode, "id" | "selected">[],
+  changes: readonly NodeChange<OperatorFlowNode>[],
+): string | null | undefined {
+  let selectedFromChanges: string | null = null;
+  let sawSelect = false;
+  const deselected = new Set<string>();
+  for (const change of changes) {
+    if (change.type !== "select") continue;
+    sawSelect = true;
+    if (change.selected) {
+      selectedFromChanges = change.id;
+    } else {
+      deselected.add(change.id);
+    }
+  }
+  if (!sawSelect) return undefined;
+  if (selectedFromChanges !== null) return selectedFromChanges;
+  if (currentSelectedId !== null && deselected.has(currentSelectedId)) {
+    for (let i = nodes.length - 1; i >= 0; i -= 1) {
+      const node = nodes[i];
+      if (node.selected && !deselected.has(node.id)) return node.id;
+    }
+    return null;
+  }
+  return undefined;
 }
 
 export function freshNode(
