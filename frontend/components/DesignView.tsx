@@ -64,6 +64,7 @@ import {
   freshNode,
   isLabeledBranchNode,
   nextNodeId,
+  nextSelectedIdFromChanges,
   pastedNodeData,
   publishError,
   type OperatorFlowNode,
@@ -227,6 +228,14 @@ export function DesignView({
     return grouped;
   }, [nodes, operatorCatalog.byId, validationDefinition]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
+  const nodesRef = useRef<OperatorFlowNode[]>(nodes);
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
+  useEffect(() => {
+    nodesRef.current = nodes;
+  }, [nodes]);
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -270,6 +279,12 @@ export function DesignView({
     field: string;
     token: number;
   } | null>(null);
+  const selectNode = useCallback((nodeId: string | null) => {
+    selectedIdRef.current = nodeId;
+    setSelectedId(nodeId);
+    setFocusField(null);
+    setInspectorOpen(nodeId !== null);
+  }, []);
   const focusTokenRef = useRef(0);
   const clipboardRef = useRef<OperatorFlowNode | null>(null);
   const [taskDescription, setTaskDescription] = useState("");
@@ -1697,12 +1712,19 @@ export function DesignView({
                   edges={edges}
                   operatorEntries={operatorCatalog.entries}
                   onNodesChange={(changes) => {
-                    onNodesChange(
-                      changes.filter((change) => {
-                        if (change.type !== "remove") return true;
-                        return !protectedIds.has(change.id);
-                      }),
+                    const allowedChanges = changes.filter((change) => {
+                      if (change.type !== "remove") return true;
+                      return !protectedIds.has(change.id);
+                    });
+                    onNodesChange(allowedChanges);
+                    const nextSelected = nextSelectedIdFromChanges(
+                      selectedIdRef.current,
+                      nodesRef.current,
+                      allowedChanges,
                     );
+                    if (nextSelected !== undefined && nextSelected !== selectedIdRef.current) {
+                      selectNode(nextSelected);
+                    }
                   }}
                   onEdgesChange={(changes: EdgeChange[]) => {
                     if (changes.some((change) => change.type === "remove")) pushHistory();
@@ -1719,11 +1741,7 @@ export function DesignView({
                   onRegisterInsertPoint={registerInsertPoint}
                   canUndo={past.length > 0}
                   canRedo={future.length > 0}
-                  onSelect={(nodeId) => {
-                    setSelectedId(nodeId);
-                    setFocusField(null);
-                    setInspectorOpen(nodeId !== null);
-                  }}
+                  onSelect={selectNode}
                   fitToken={fitToken}
                   hint={canvasHint}
                   readOnly={readOnly}

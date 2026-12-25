@@ -84,6 +84,8 @@ type CanvasProps = {
 
 const CANVAS_FIT_PADDING = { top: "10%", right: "10%", bottom: "10%", left: "10%" } as const;
 const CANVAS_MIN_ZOOM = 0.35;
+const CANVAS_NODE_DRAG_THRESHOLD = 5;
+const CANVAS_NODE_CLICK_DISTANCE = 5;
 
 type QuickAddState = {
   x: number;
@@ -274,6 +276,8 @@ function CanvasInner({
           canConnect(nodes, edges, connection.source, connection.target, connection.sourceHandle)
         }
         deleteKeyCode={readOnly ? null : ["Backspace", "Delete"]}
+        nodeDragThreshold={CANVAS_NODE_DRAG_THRESHOLD}
+        nodeClickDistance={CANVAS_NODE_CLICK_DISTANCE}
         minZoom={CANVAS_MIN_ZOOM}
         fitView
         proOptions={{ hideAttribution: false }}
