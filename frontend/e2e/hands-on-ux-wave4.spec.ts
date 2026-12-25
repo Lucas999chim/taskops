@@ -255,7 +255,7 @@ test("guide drawer scrolls with the mouse wheel and XCom hints link to the guide
   let hint = page.getByTestId("inspector-xcom-hint");
   await expect(hint).toBeVisible();
   await expect(hint).toContainText('stdout line starting with "XCOM "');
-  await expect(hint).toContainText("echo and printf");
+  await expect(hint).toContainText(/echo (and|or) printf/);
   await expect(hint.locator("code")).toContainText("echo 'XCOM {\"key\": \"value\"}'");
   await hint.getByRole("button", { name: "View XCom guide" }).click();
   await expect(drawer).toBeVisible();
@@ -265,7 +265,7 @@ test("guide drawer scrolls with the mouse wheel and XCom hints link to the guide
   );
   const xcomSection = drawer.getByTestId("guide-xcom-section");
   await expect(xcomSection).toBeVisible();
-  await expect(xcomSection).toContainText("XCom output for Bash");
+  await expect(xcomSection).toContainText("XCom outputs for Bash");
   await expect(xcomSection).toBeFocused();
   const sectionInBody = await xcomSection.evaluate((element) => {
     const body = element.closest('[role="tabpanel"]');
@@ -595,5 +595,6 @@ test("short_circuit palette, inspector modes, XCom hint, and guide are synced", 
   const detail = page.getByTestId("guide-operator-detail");
   await expect(detail.getByRole("heading", { name: "Short Circuit", level: 2 })).toBeVisible();
   await expect(detail).toContainText("proceed");
+  await detail.getByTestId("guide-notes-limits").locator("summary").click();
   await expect(detail).toContainText("all_done");
 });

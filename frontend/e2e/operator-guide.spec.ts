@@ -133,9 +133,11 @@ test("inspector guide drawer follows the tab, node selection, plugins, and read-
   );
   await expect(drawer.getByTestId("guide-operator-advanced-notes")).toContainText("For Bash");
   await expect(drawer.getByTestId("guide-operator-advanced-notes")).toContainText(
-    "keep_working_directory",
+    "Keep working directory",
   );
-  await expect(drawer).toContainText("OPERATOR_TIMEOUT_MAX_SECONDS");
+  await expect(drawer).toContainText("24 hours");
+  await expect(drawer).not.toContainText("OPERATOR_TIMEOUT_MAX_SECONDS");
+  await expect(drawer).not.toContainText("first_started_at");
 
   // Selecting another node while open updates the content and keeps the Advanced tab.
   await page.getByTestId("operator-node-n_sql").click();
@@ -168,6 +170,26 @@ test("inspector guide drawer follows the tab, node selection, plugins, and read-
   await expect(drawer.getByTestId("guide-operator-advanced-notes")).toContainText("For SFTP Sensor");
   await expect(drawer.getByTestId("guide-operator-advanced-notes")).toContainText("total wait");
   await expect(drawer.getByTestId("guide-operator-advanced-notes")).toContainText("matched_path");
+
+  // Streamlined layout order in the drawer: Quick example above Parameters, Notes & limits collapsed by default.
+  await drawer.getByRole("tab", { name: "This operator" }).click();
+  const drawerOrder = await drawer.evaluate((el) => {
+    const ex = el.querySelector('[data-testid="guide-quick-examples"]');
+    const params = el.querySelector('[data-testid="guide-parameters-section"]');
+    const notes = el.querySelector<HTMLDetailsElement>('[data-testid="guide-notes-limits"]');
+    return {
+      exampleBeforeParams: Boolean(
+        ex && params && ex.compareDocumentPosition(params) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+      notesCollapsed: Boolean(notes && !notes.open),
+    };
+  });
+  expect(drawerOrder.exampleBeforeParams).toBe(true);
+  expect(drawerOrder.notesCollapsed).toBe(true);
+  await drawer.getByTestId("guide-notes-limits").locator("summary").click();
+  await expect(drawer.getByTestId("guide-notes-limits")).toHaveAttribute("open", "");
+  await drawer.getByTestId("guide-notes-limits").locator("summary").click();
+  await expect(drawer.getByTestId("guide-notes-limits")).not.toHaveAttribute("open", "");
 
   // Open full guide deep-links to the same operator.
   await drawer.getByRole("link", { name: "Open full guide" }).click();
@@ -325,7 +347,8 @@ test("operator guide page supports search, category navigation, deep links, copy
     fileCompressDetail.getByRole("heading", { name: "File Compress", level: 2 }),
   ).toBeVisible();
   await expect(fileCompressDetail).toContainText("Zip Slip");
-  await expect(fileCompressDetail).toContainText("OPERATOR_MAX_ARCHIVE_BYTES");
+  await expect(fileCompressDetail).toContainText("500 MiB");
+  await expect(fileCompressDetail).not.toContainText("OPERATOR_MAX_ARCHIVE_BYTES");
   await page.goto("/operator-guide");
 
   await search.fill("autocommit");
@@ -340,23 +363,41 @@ test("operator guide page supports search, category navigation, deep links, copy
   await expect(search).toHaveValue("");
 
   await search.fill("keep_working_directory");
-  await expect(page.getByTestId("guide-search-section-advanced")).toBeVisible();
-  await expect(page.getByTestId("guide-search-operator-bash")).toBeVisible();
   await expect(page.getByTestId("guide-search-operator-python")).toBeVisible();
-  await page.getByTestId("guide-search-section-advanced").click();
+  await page.getByRole("navigation", { name: "Global guide sections" }).getByRole("button", { name: "Advanced settings" }).click();
   await expect(page).toHaveURL(/\/operator-guide#advanced$/);
   const advancedSection = page.getByTestId("guide-section-advanced");
   await expect(advancedSection).toBeVisible();
-  await expect(advancedSection).toContainText("OPERATOR_TIMEOUT_MAX_SECONDS");
-  await expect(advancedSection).toContainText("max_retries");
-  await expect(advancedSection).toContainText("XCOM");
+  await expect(advancedSection).toContainText("24 hours");
+  await expect(advancedSection).toContainText("Keep working directory");
+  await expect(advancedSection).not.toContainText("OPERATOR_TIMEOUT_MAX_SECONDS");
+  await expect(advancedSection).not.toContainText("first_started_at");
 
   // Deep links to operators and global sections.
   await page.goto("/operator-guide?operator=sql_execute");
-  await expect(page.getByTestId("guide-operator-detail")).toContainText("SQL Execute");
-  const pageCopy = page.getByTestId("guide-operator-detail").getByTestId("guide-copy-button").first();
+  const sqlDetail = page.getByTestId("guide-operator-detail");
+  await expect(sqlDetail).toContainText("SQL Execute");
+  const pageOrder = await sqlDetail.evaluate((el) => {
+    const ex = el.querySelector('[data-testid="guide-quick-examples"]');
+    const params = el.querySelector('[data-testid="guide-parameters-section"]');
+    const notes = el.querySelector<HTMLDetailsElement>('[data-testid="guide-notes-limits"]');
+    return {
+      exampleBeforeParams: Boolean(
+        ex && params && ex.compareDocumentPosition(params) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+      notesCollapsed: Boolean(notes && !notes.open),
+    };
+  });
+  expect(pageOrder.exampleBeforeParams).toBe(true);
+  expect(pageOrder.notesCollapsed).toBe(true);
+  await sqlDetail.getByTestId("guide-notes-limits").locator("summary").click();
+  await expect(sqlDetail.getByTestId("guide-notes-limits")).toHaveAttribute("open", "");
+  const pageCopy = sqlDetail.getByTestId("guide-copy-button").first();
   await pageCopy.click();
   await expect(pageCopy).toContainText("Copied");
+  const xcomCopy = sqlDetail.getByTestId("guide-xcom-copy-scalar");
+  await xcomCopy.click();
+  await expect(xcomCopy).toContainText("Copied");
 
   await page.goto("/operator-guide#trigger-rules");
   const triggerSection = page.getByTestId("guide-section-trigger-rules");
@@ -366,10 +407,10 @@ test("operator guide page supports search, category navigation, deep links, copy
     triggerSection.getByRole("heading", { name: "Trigger rules", level: 2 }),
   ).toBeVisible();
   await expect(triggerSection).toContainText("Trigger rules comparison");
-  await expect(triggerSection).toContainText("How evaluation works");
+  await expect(triggerSection).toContainText("When to use");
   await expect(triggerSection).toContainText("none_failed_min_one_success");
   await expect(triggerSection).toContainText("all_done");
-  await expect(triggerSection).toContainText("soft_fail");
+  await expect(triggerSection).toContainText("Soft fail");
   await expect(triggerSection).not.toContainText("Placeholder syntax");
   await expect(triggerSection).not.toContainText("Where placeholders expand");
   await expect(page.locator("#placeholders")).toBeAttached();
@@ -389,7 +430,7 @@ test("operator guide page supports search, category navigation, deep links, copy
   await expect(page).toHaveURL(/\/operator-guide#trigger-rules$/);
   await expect(triggerSection).toBeVisible();
   await expect(triggerSection).toContainText("Trigger rules comparison");
-  await expect(triggerSection).toContainText("How evaluation works");
+  await expect(triggerSection).toContainText("When to use");
   await expect(triggerSection).not.toContainText("Placeholder syntax");
   await expect(page.getByText("Placeholder syntax", { exact: true })).toHaveCount(1);
 
@@ -485,8 +526,16 @@ test("operator guide page supports search, category navigation, deep links, copy
   await expect(pluginDetail).toContainText("Custom plugin");
   await expect(pluginDetail).toContainText("message");
 
+  // Start node reflects W7-PR1 (Run Inputs & Task Variables, no stale "Inputs drawer").
+  await page.goto("/operator-guide?operator=start");
+  const startDetail = page.getByTestId("guide-operator-detail");
+  await expect(startDetail).toContainText("Run Inputs");
+  await expect(startDetail).toContainText("Task Variables");
+  await expect(startDetail).not.toContainText("Inputs drawer");
+
   // AC-6: the Python guide documents the non-overridable context variable.
   await page.goto("/operator-guide?operator=python");
+  await page.getByTestId("guide-operator-detail").getByTestId("guide-notes-limits").locator("summary").click();
   await expect(page.getByTestId("guide-operator-detail")).toContainText(
     "TASKOPS_CONTEXT_JSON is always injected after node env and cannot be overridden",
   );
