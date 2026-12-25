@@ -114,7 +114,13 @@ export function OperatorGuideDrawer({
   useEffect(() => {
     if (!open) return;
     function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented) return;
       if (event.key === "Escape") {
+        // Intercept in document capture so React Flow's focused-node Escape
+        // handler does not deselect the active node while dismissing the guide,
+        // while window-capture overlays (e.g. Select) still get first crack.
+        event.preventDefault();
+        event.stopPropagation();
         onCloseRef.current();
         return;
       }
@@ -140,8 +146,8 @@ export function OperatorGuideDrawer({
         focusable[0]?.focus();
       }
     }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [open]);
 
   useEffect(() => {
