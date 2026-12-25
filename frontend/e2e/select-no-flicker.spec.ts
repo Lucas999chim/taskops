@@ -386,7 +386,8 @@ test("Escape closes only the Select inside a dialog", async ({ page }) => {
   await signIn(page);
 
   await page.goto("/tasks");
-  await page.getByRole("button", { name: "New task" }).click();
+  await page.getByTestId("explorer-new-menu-trigger").click();
+  await page.getByRole("menuitem", { name: /New task/ }).click();
   const createDialog = page.getByRole("dialog");
   await expect(createDialog).toHaveCount(1);
   await page.getByLabel("Task folder").click();

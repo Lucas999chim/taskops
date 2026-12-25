@@ -106,9 +106,10 @@ test("inspector defaults, copy/paste and the searchable timezone", async ({ page
   await page.keyboard.press("Control+v");
   await expect(page.locator(".react-flow__node").filter({ hasText: "Bash" })).toHaveCount(2);
 
-  await page.getByRole("button", { name: "Task inputs and variables" }).click();
-  await expect(page.getByText("Task inputs and variables").last()).toBeVisible();
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Task inputs and variables" })).toHaveCount(0);
+  await page.locator(".react-flow__node").filter({ hasText: "Start" }).first().click();
+  await expect(page.locator("#design-inspector").getByTestId("start-inputs-block")).toBeVisible();
+  await expect(page.locator("#design-inspector").getByTestId("start-variables-block")).toBeVisible();
 
   await page.getByRole("button", { name: "Task settings" }).click();
   await page.getByRole("tab", { name: "Schedule" }).click();
@@ -157,8 +158,8 @@ test("tasks offers New folder from the overview", async ({ page }) => {
   await signIn(page);
   const name = `E2E folder polish ${Date.now()}`;
   await page.goto("/tasks");
-  await expect(page.getByRole("button", { name: "New folder" }).first()).toBeVisible();
-  await page.getByRole("button", { name: "New folder" }).first().click();
+  await page.getByTestId("explorer-new-menu-trigger").click();
+  await page.getByRole("menuitem", { name: /New folder/ }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("New folder");
   await dialog.getByLabel("Folder name").fill(name);

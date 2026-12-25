@@ -73,7 +73,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { App, Select } from "@/components/ui/kit";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { apiFetch } from "@/lib/api";
 import { canDropOnExplorerGroup } from "@/lib/editorAccess";
 import { clampPage, pageSlice } from "@/lib/pagination";
@@ -650,6 +649,11 @@ export function TaskWorkspace() {
     .filter((folder) => folder.can_create_task === true)
     .map((folder) => folder.id);
   const canCreateTask = admin || canCreateFolderIds.length > 0;
+  const selectedFolderWritable =
+    selectedFolderId !== null &&
+    (admin ||
+      folders.find((folder) => folder.id === selectedFolderId)?.can_create_task === true);
+  const defaultActionFolderId = selectedFolderWritable ? selectedFolderId : null;
   const canDesign = admin || hasTaskPermission(displayedDetail?.permissions, "task.edit");
   const canTrigger = admin || hasTaskPermission(displayedDetail?.permissions, "task.trigger");
   const canCancel = admin || hasTaskPermission(displayedDetail?.permissions, "task.cancel");
@@ -1054,8 +1058,108 @@ export function TaskWorkspace() {
               : "relative border-r border-border",
           )}
         >
-          <div className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1.5">
-            <div className="relative min-w-0 flex-1">
+          <div className="flex shrink-0 flex-col gap-2 border-b border-border px-2 py-2">
+            <div className="flex items-center justify-between gap-2">
+              {canCreateTask || admin ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      size="sm"
+                      data-testid="explorer-new-menu-trigger"
+                      className="h-7 gap-1 px-2.5 text-xs font-medium"
+                    >
+                      <Plus className="size-3.5" aria-hidden="true" />
+                      New
+                      <ChevronDown className="size-3 opacity-80" aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="start"
+                    sideOffset={6}
+                    collisionPadding={8}
+                    className="w-56"
+                    data-testid="explorer-new-menu"
+                  >
+                    {canCreateTask ? (
+                      <>
+                        <DropdownMenuItem
+                          className="items-start gap-2.5 px-2.5 py-2"
+                          onSelect={() => {
+                            if (isMobile) setMobileExplorerOpen(false);
+                            startCreate(defaultActionFolderId);
+                          }}
+                        >
+                          <Plus className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+                          <span className="flex min-w-0 flex-col">
+                            <span className="text-xs font-medium leading-4 text-foreground">
+                              New task
+                            </span>
+                            <span className="text-[11px] leading-4 text-fg-muted">
+                              Blank workflow
+                            </span>
+                          </span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          className="items-start gap-2.5 px-2.5 py-2"
+                          onSelect={() => {
+                            if (isMobile) setMobileExplorerOpen(false);
+                            openImport(defaultActionFolderId);
+                          }}
+                        >
+                          <Upload
+                            className="mt-0.5 size-4 shrink-0 text-fg-secondary"
+                            aria-hidden="true"
+                          />
+                          <span className="flex min-w-0 flex-col">
+                            <span className="text-xs font-medium leading-4 text-foreground">
+                              Import JSON
+                            </span>
+                            <span className="text-[11px] leading-4 text-fg-muted">
+                              From exported file
+                            </span>
+                          </span>
+                        </DropdownMenuItem>
+                      </>
+                    ) : null}
+                    {canCreateTask && admin ? <DropdownMenuSeparator /> : null}
+                    {admin ? (
+                      <DropdownMenuItem
+                        className="items-start gap-2.5 px-2.5 py-2"
+                        onSelect={() => {
+                          if (isMobile) setMobileExplorerOpen(false);
+                          openCreateFolder();
+                        }}
+                      >
+                        <FolderPlus
+                          className="mt-0.5 size-4 shrink-0 text-fg-secondary"
+                          aria-hidden="true"
+                        />
+                        <span className="flex min-w-0 flex-col">
+                          <span className="text-xs font-medium leading-4 text-foreground">
+                            New folder
+                          </span>
+                          <span className="text-[11px] leading-4 text-fg-muted">
+                            Group tasks
+                          </span>
+                        </span>
+                      </DropdownMenuItem>
+                    ) : null}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : (
+                <span className="pl-1 text-xs font-semibold text-fg-secondary">Tasks</span>
+              )}
+              <button
+                type="button"
+                aria-label="Collapse explorer"
+                onClick={collapseExplorer}
+                className="ml-auto grid size-7 shrink-0 place-items-center rounded-md text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+              >
+                <PanelLeftClose className="size-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="relative min-w-0 w-full">
               <Search
                 className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-fg-muted"
                 aria-hidden="true"
@@ -1065,47 +1169,9 @@ export function TaskWorkspace() {
                 onChange={(event) => setKeyword(event.target.value)}
                 placeholder="Filter tasks…"
                 aria-label="Filter tasks"
-                className="h-7 border-transparent bg-surface-2/70 pl-7 pr-2 text-xs shadow-none focus-visible:border-ring"
+                className="h-7 w-full border-transparent bg-surface-2/70 pl-7 pr-2 text-xs shadow-none focus-visible:border-ring"
               />
             </div>
-            {canCreateTask ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label="Create task"
-                    onClick={() => startCreate()}
-                    className="grid size-7 shrink-0 place-items-center rounded-md text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
-                  >
-                    <Plus className="size-3.5" aria-hidden="true" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>New task</TooltipContent>
-              </Tooltip>
-            ) : null}
-            {admin ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label="Create folder"
-                    onClick={openCreateFolder}
-                    className="grid size-7 shrink-0 place-items-center rounded-md text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
-                  >
-                    <FolderPlus className="size-3.5" aria-hidden="true" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>New folder</TooltipContent>
-              </Tooltip>
-            ) : null}
-            <button
-              type="button"
-              aria-label="Collapse explorer"
-              onClick={collapseExplorer}
-              className="grid size-7 shrink-0 place-items-center rounded-md text-fg-muted outline-none transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
-            >
-              <PanelLeftClose className="size-4" aria-hidden="true" />
-            </button>
           </div>
 
           <div className="flex shrink-0 items-center justify-between gap-1 px-3 pb-1 pt-2">
@@ -1397,7 +1463,6 @@ export function TaskWorkspace() {
               canCreateTask={canCreateTask}
               canCreateFolder={admin}
               onCreate={() => startCreate()}
-              onImport={() => openImport(null)}
               onCreateFolder={openCreateFolder}
             />
           ) : (
@@ -1410,8 +1475,6 @@ export function TaskWorkspace() {
                 admin ||
                 folders.find((folder) => folder.id === selectedFolderId)?.can_create_task === true
               }
-              onCreate={() => startCreate(selectedFolderId)}
-              onImport={() => openImport(selectedFolderId)}
             />
           )
         ) : showDetailSkeleton ? (
@@ -2045,7 +2108,6 @@ function OverviewPane({
   canCreateTask,
   canCreateFolder,
   onCreate,
-  onImport,
   onCreateFolder,
 }: {
   tasks: TaskRow[];
@@ -2054,7 +2116,6 @@ function OverviewPane({
   canCreateTask: boolean;
   canCreateFolder: boolean;
   onCreate: () => void;
-  onImport: () => void;
   onCreateFolder: () => void;
 }) {
   const scheduled = tasks.filter((task) => task.published && task.schedule_enabled).length;
@@ -2064,30 +2125,6 @@ function OverviewPane({
       <PageHeader
         title="Tasks"
         description="Pick a folder or task in the explorer. Opening a task starts on its Run tab."
-        extra={
-          canCreateTask || canCreateFolder ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {canCreateTask ? (
-                <Button variant="outline" onClick={onImport}>
-                  <Upload className="size-4" aria-hidden="true" />
-                  Import JSON
-                </Button>
-              ) : null}
-              {canCreateFolder ? (
-                <Button variant="outline" onClick={onCreateFolder}>
-                  <Folder className="size-4" aria-hidden="true" />
-                  New folder
-                </Button>
-              ) : null}
-              {canCreateTask ? (
-                <Button onClick={onCreate}>
-                  <Plus className="size-4" aria-hidden="true" />
-                  New task
-                </Button>
-              ) : null}
-            </div>
-          ) : null
-        }
       />
       <div className="grid gap-3 sm:grid-cols-3">
         <Kpi label="Tasks" value={loading ? "—" : String(tasks.length)} />
@@ -2106,12 +2143,20 @@ function OverviewPane({
               : "The explorer on the left lists folders and tasks. Open a task to run it and read its segmented terminal log."
           }
         />
-        {canCreateFolder && tasks.length === 0 ? (
-          <div className="mt-4 flex justify-center">
-            <Button onClick={onCreateFolder}>
-              <Folder className="size-4" aria-hidden="true" />
-              New folder
-            </Button>
+        {tasks.length === 0 && (canCreateFolder || canCreateTask) ? (
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            {canCreateFolder ? (
+              <Button variant="outline" onClick={onCreateFolder}>
+                <Folder className="size-4" aria-hidden="true" />
+                New folder
+              </Button>
+            ) : null}
+            {canCreateTask ? (
+              <Button onClick={onCreate}>
+                <Plus className="size-4" aria-hidden="true" />
+                New task
+              </Button>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -2124,15 +2169,11 @@ function FolderPane({
   tasks,
   canCreateTask,
   schedulerPaused,
-  onCreate,
-  onImport,
 }: {
   folder: FolderRow | null;
   tasks: TaskRow[];
   canCreateTask: boolean;
   schedulerPaused: boolean;
-  onCreate: () => void;
-  onImport: () => void;
 }) {
   const [page, setPage] = useState(1);
   const safePage = clampPage(page, tasks.length, FOLDER_PAGE_SIZE);
@@ -2142,27 +2183,17 @@ function FolderPane({
       <PageHeader
         title={folder?.name ?? "Folder"}
         description="Tasks in this folder. Open one to run it."
-        extra={
-          canCreateTask ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button variant="outline" onClick={onImport}>
-                <Upload className="size-4" aria-hidden="true" />
-                Import JSON
-              </Button>
-              <Button onClick={onCreate}>
-                <Plus className="size-4" aria-hidden="true" />
-                New task
-              </Button>
-            </div>
-          ) : null
-        }
       />
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
         {tasks.length === 0 ? (
           <div className="p-10">
             <EmptyHint
               title="No tasks in this folder"
-              hint={canCreateTask ? "Create one here, then design and publish it." : "Ask an editor to add one."}
+              hint={
+                canCreateTask
+                  ? "Use + New in the explorer to add or import a task here."
+                  : "Ask an editor to add one."
+              }
             />
           </div>
         ) : (

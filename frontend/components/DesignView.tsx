@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { addEdge, useEdgesState, useNodesState, type Connection, type Edge, type EdgeChange } from "@xyflow/react";
 import { Alert, App, Button, Checkbox, Drawer, Dropdown, Input, InputNumber, Modal, Popconfirm, Select, Space, Tabs, Tag, Typography } from "@/components/ui/kit";
 import type { MenuProps } from "@/components/ui/kit";
-import { Braces, ChevronDown, KeyRound, PanelRight, PlayCircle, Settings, X } from "lucide-react";
+import { ChevronDown, KeyRound, PanelRight, PlayCircle, Settings, X } from "lucide-react";
 import { CanvasRunProvider, useCanvasRun } from "@/components/CanvasRunWatch";
 import { DesignCanvas, type CanvasHint } from "@/components/DesignCanvas";
 import { DesignLeaseBanner, useDesignLease } from "@/components/DesignLease";
@@ -20,7 +20,6 @@ import { OperatorCatalogProvider } from "@/components/OperatorCatalogProvider";
 import { CanvasValidationProvider } from "@/components/operators/NodeValidationContext";
 import { TaskAccessDialog } from "@/components/TaskAccessDialog";
 import { OperatorPalette } from "@/components/OperatorPalette";
-import { InputFieldsTable, VariablesTable } from "@/components/RunInputsEditor";
 import { useRunInputsModal } from "@/components/RunInputsForm";
 import { FollowUp } from "@/components/FollowUp";
 import { useLeaveGuard } from "@/components/LeaveGuard";
@@ -267,7 +266,6 @@ export function DesignView({
   const [pendingSettingsAction, setPendingSettingsAction] = useState<PendingSettingsAction | null>(
     null,
   );
-  const [ioOpen, setIoOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideTab, setGuideTab] = useState<OperatorGuideTab>("operator");
@@ -1534,9 +1532,6 @@ export function DesignView({
                 </Button>
               </Popconfirm>
             ) : null}
-            <Button aria-label="Task inputs and variables" icon={<Braces />} onClick={() => setIoOpen(true)}>
-              Inputs
-            </Button>
             <Button
               aria-label="Task settings"
               icon={<Settings />}
@@ -1806,6 +1801,9 @@ export function DesignView({
                 })}
               onDescription={updateDescription}
               onDelete={deleteSelected}
+              variables={variables}
+              onInputsChange={updateInputs}
+              onVariablesChange={updateVariables}
               onOpenGuide={(tab, section) => {
                 if (section === "xcom") {
                   guideFocusTokenRef.current += 1;
@@ -1862,29 +1860,6 @@ export function DesignView({
           }
         />
       </div>
-      <Drawer
-        title="Task inputs and variables"
-        open={ioOpen}
-        onClose={() => setIoOpen(false)}
-        width={640}
-        footer={
-          <div className="settings-drawer__footer">
-            <Button type="primary" onClick={() => setIoOpen(false)}>
-              Done
-            </Button>
-          </div>
-        }
-      >
-        <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-          <InputFieldsTable
-            fields={nodes.find((node) => node.data.operator === "start")?.data.inputs ?? []}
-            onChange={updateInputs}
-            readOnly={readOnly}
-          />
-          <VariablesTable variables={variables} onChange={updateVariables} readOnly={readOnly} />
-        </div>
-      </Drawer>
-
       <Drawer
         title="Task settings"
         open={settingsOpen}

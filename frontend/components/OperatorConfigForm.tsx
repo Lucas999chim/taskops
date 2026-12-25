@@ -62,8 +62,15 @@ import {
   operatorFields,
 } from "@/components/operators/OperatorFieldDispatch";
 import { EnvVarsEditor } from "@/components/operators/EnvVarsEditor";
+import { InputFieldsTable, VariablesTable } from "@/components/RunInputsEditor";
 import { ShortCircuitFields } from "@/components/operators/ShortCircuitFields";
 import { sheetEditors } from "@/components/operators/SqlOperatorFields";
+import {
+  inputFieldError,
+  variableError,
+  type InputField,
+  type TaskVariable,
+} from "@/lib/runInputs";
 
 const CONTROL_OPERATORS = new Set<string>(["start", "branch", "empty"]);
 
@@ -100,6 +107,9 @@ export function OperatorConfigForm({
   onDelete,
   onTryRun,
   onOpenGuide,
+  variables = [],
+  onInputsChange,
+  onVariablesChange,
   trying = false,
   tryHint,
   readOnly = false,
@@ -125,6 +135,9 @@ export function OperatorConfigForm({
   onTryRun?: () => void;
   /** Open the operator guide at the current inspector tab, optionally at a section. Works in read-only mode. */
   onOpenGuide?: (tab: InspectorTab, section?: "xcom") => void;
+  variables?: TaskVariable[];
+  onInputsChange?: (inputs: InputField[]) => void;
+  onVariablesChange?: (variables: TaskVariable[]) => void;
   trying?: boolean;
   tryHint?: string;
   readOnly?: boolean;
@@ -253,6 +266,21 @@ export function OperatorConfigForm({
     .filter(Boolean)
     .join(" · ");
   const outputSummary = node.data.passOutput ? "XCom on" : "XCom off";
+  const startInputs = node.data.inputs ?? [];
+  const startInputsSummary =
+    startInputs.length === 0
+      ? "No inputs"
+      : `${startInputs.length} ${startInputs.length === 1 ? "input" : "inputs"}`;
+  const startInputsHasError = startInputs.some(
+    (_, index) => inputFieldError(startInputs, index) !== null,
+  );
+  const startVariablesSummary =
+    variables.length === 0
+      ? "No variables"
+      : `${variables.length} ${variables.length === 1 ? "variable" : "variables"}`;
+  const startVariablesHasError = variables.some(
+    (_, index) => variableError(variables, index) !== null,
+  );
   const isSelfGrouped = builtin && SELF_GROUPED_OPERATORS.has(operator);
 
   function patch(partial: OperatorConfig, passOutput = node.data.passOutput) {
@@ -333,9 +361,48 @@ export function OperatorConfigForm({
           </Block>
 
           {operator === "start" ? (
-            <Typography.Paragraph type="secondary" className="inspector-note">
-              The Start node supplies the task inputs and opens every run.
-            </Typography.Paragraph>
+            <>
+              <Block
+                key="run-inputs"
+                title="Run Inputs"
+                summary={startInputsSummary}
+                defaultOpen
+                hasError={startInputsHasError}
+                testId="start-inputs-block"
+              >
+                <Fields readOnly={readOnly}>
+                  <span className="inspector-hint">
+                    Parameters passed into each run of this task.
+                  </span>
+                  <InputFieldsTable
+                    fields={startInputs}
+                    onChange={(next) => onInputsChange?.(next)}
+                    readOnly={readOnly}
+                    showHeading={false}
+                  />
+                </Fields>
+              </Block>
+              <Block
+                key="task-variables"
+                title="Task Variables"
+                summary={startVariablesSummary}
+                defaultOpen={variables.length > 0}
+                hasError={startVariablesHasError}
+                testId="start-variables-block"
+              >
+                <Fields readOnly={readOnly}>
+                  <span className="inspector-hint">
+                    Static key-value pairs available as {"{{ var.name }}"} in this task.
+                  </span>
+                  <VariablesTable
+                    variables={variables}
+                    onChange={(next) => onVariablesChange?.(next)}
+                    readOnly={readOnly}
+                    showHeading={false}
+                  />
+                </Fields>
+              </Block>
+            </>
           ) : operator === "empty" ? (
             <Typography.Paragraph type="secondary" className="inspector-note">
               The Empty node succeeds inline. Use it as a branch join or a terminal anchor; it

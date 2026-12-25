@@ -30,7 +30,8 @@ test("sign in, create a task, and land on its design page", async ({ page }) => 
   expect(me.headers()["cache-control"]).toBe("private, no-store");
   expect(me.headers()["vary"]).toContain("Cookie");
 
-  await page.getByRole("button", { name: "New task" }).click();
+  await page.getByTestId("explorer-new-menu-trigger").click();
+  await page.getByRole("menuitem", { name: /New task/ }).click();
   await page.getByPlaceholder("Task name").fill(`E2E smoke ${Date.now()}`);
   await page.getByRole("button", { name: "Create" }).click();
 
