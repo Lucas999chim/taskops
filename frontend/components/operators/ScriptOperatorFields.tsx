@@ -18,7 +18,7 @@ import {
 } from "@/lib/dagDefinition";
 import { branchValueOptions, type OperatorFlowNode } from "@/lib/dagFlow";
 import type { PlaceholderCatalog, SourceField } from "@/lib/placeholderCatalog";
-import { Block, Field, FieldError, FieldGrid, Fields } from "@/components/operators/OperatorFieldPrimitives";
+import { Block, Field, FieldError, Fields } from "@/components/operators/OperatorFieldPrimitives";
 
 export function MissingOperatorPanel({
   node,
@@ -329,33 +329,31 @@ export function BranchFields({
               onChange={(event) => patch({ left_field: event.target.value })}
             />
           </Field>
-          <FieldGrid variant="method">
-            <Field label="Condition" fieldName="op" hint="How the value is compared with the target.">
-              <Select
-                style={{ width: "100%" }}
-                value={config.op ?? "=="}
-                options={BRANCH_OPS.map((op) => ({ value: op, label: op }))}
-                onChange={(value: (typeof BRANCH_OPS)[number]) => patch({ op: value })}
-              />
-            </Field>
-            <Field
-              label="Target type"
-              fieldName="right"
-              required
-              hint="The value type to compare against the upstream value."
-            >
-              <Select<RightKind>
-                style={{ width: "100%" }}
-                value={kind}
-                options={[
-                  { value: "number", label: "Number" },
-                  { value: "string", label: "Text" },
-                  { value: "bool", label: "True / false" },
-                ]}
-                onChange={(value) => patch(withRightKind(config, value))}
-              />
-            </Field>
-          </FieldGrid>
+          <Field label="Condition" fieldName="op" hint="How the value is compared with the target.">
+            <Select
+              style={{ width: "100%" }}
+              value={config.op ?? "=="}
+              options={BRANCH_OPS.map((op) => ({ value: op, label: op }))}
+              onChange={(value: (typeof BRANCH_OPS)[number]) => patch({ op: value })}
+            />
+          </Field>
+          <Field
+            label="Target type"
+            fieldName="right"
+            required
+            hint="The value type to compare against the upstream value."
+          >
+            <Select<RightKind>
+              style={{ width: "100%" }}
+              value={kind}
+              options={[
+                { value: "number", label: "Number" },
+                { value: "string", label: "Text" },
+                { value: "bool", label: "True / false" },
+              ]}
+              onChange={(value) => patch(withRightKind(config, value))}
+            />
+          </Field>
           <Field
             label="Target"
             hint="The value to compare against the upstream value."

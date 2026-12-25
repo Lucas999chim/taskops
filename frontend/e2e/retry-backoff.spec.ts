@@ -67,7 +67,7 @@ test("Designer persists retry delay/backoff and Run Detail shows the retry wait"
   const retries = inspector.locator('[data-field="max_retries"] input');
   const delay = inspector.locator('[data-field="retry_delay_seconds"] input');
   const backoff = inspector.locator(
-    '[data-field="retry_exponential_backoff"] input[type="checkbox"]',
+    '[data-field="retry_exponential_backoff"] [role="switch"]',
   );
   await expect(delay).toBeDisabled();
   await expect(backoff).toBeDisabled();
