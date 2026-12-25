@@ -324,8 +324,10 @@ test("File Compress palette, inspector, guide, SQL Export round-trip, and artifa
   const guide = page.getByTestId("guide-operator-detail");
   await expect(guide.getByRole("heading", { name: "File Compress", level: 2 })).toBeVisible();
   await expect(guide).toContainText("source_paths");
+  await guide.getByTestId("guide-notes-limits").locator("summary").click();
   await expect(guide).toContainText("Zip Slip");
-  await expect(guide).toContainText("OPERATOR_MAX_ARCHIVE_BYTES");
+  await expect(guide).toContainText("500 MiB");
+  await expect(guide).not.toContainText("OPERATOR_MAX_ARCHIVE_BYTES");
   await expect(guide).toContainText("output_path");
   await expect(guide).toContainText("file_count");
 });

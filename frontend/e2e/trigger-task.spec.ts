@@ -167,9 +167,11 @@ test("Trigger Task shows in the designer and Run Detail links parent and child r
     timeout: 40_000,
   });
 
-  // The guide carries the full Trigger Task documentation.
+  // The guide carries the Trigger Task documentation.
   await page.goto("/operator-guide?operator=trigger_task");
-  await expect(page.locator("body")).toContainText("Trigger Task");
-  await expect(page.locator("body")).toContainText("trigger_depth_exceeded");
-  await expect(page.locator("body")).toContainText("independent lifecycles");
+  const guide = page.getByTestId("guide-operator-detail");
+  await expect(guide).toContainText("Trigger Task");
+  await guide.getByTestId("guide-notes-limits").locator("summary").click();
+  await expect(guide).toContainText("5 hops");
+  await expect(guide).toContainText("independent");
 });

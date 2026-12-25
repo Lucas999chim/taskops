@@ -123,8 +123,8 @@ export function OperatorGuideView() {
             <div className="min-w-0">
               <h1 className="text-xl font-semibold tracking-tight text-foreground">Operator Guide</h1>
               <p className="mt-0.5 max-w-3xl text-xs leading-5 text-fg-muted">
-                In-app reference for every built-in operator, custom plugin manifests, shared Advanced
-                settings, placeholders, and trigger rules. Copy any example or deep-link to an operator.
+                Quick reference for every built-in operator, custom plugin, placeholder macro,
+                trigger rule, and shared Advanced setting. Copy examples or XCom keys in one click.
               </p>
             </div>
           </div>

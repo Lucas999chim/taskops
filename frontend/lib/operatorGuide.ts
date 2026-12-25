@@ -5,18 +5,11 @@ import { supportsPassOutput } from "@/lib/operatorHelp";
 import { TRIGGER_RULES, triggerRuleDescription, type TriggerRule } from "@/lib/triggerRule";
 
 /**
- * Single source of truth for the in-app operator guide.
+ * Single source of truth for the in-app Operator Guide.
  *
  * Every built-in operator (23 operators plus `start`) must have an entry in
- * `OPERATOR_GUIDE`. The Record<NodeOperator, ...> type makes a missing entry
- * a compile-time error when a built-in operator is added.
- *
- * Copy in this file follows the backend implementation in
- * backend/app/services/operators/, backend/app/services/xcom.py,
- * backend/app/services/timeouts.py, backend/app/services/retry_policy.py,
- * backend/app/services/reschedule.py, backend/app/services/run_files.py and
- * backend/app/services/trigger_rules.py. Do not change a limit here without
- * checking those modules.
+ * `OPERATOR_GUIDE`. The `Record<NodeOperator, ...>` type makes a missing entry
+ * a compile-time error. Keep all numeric limits aligned with the backend.
  */
 
 export type GuideCategoryId =
@@ -35,41 +28,13 @@ export type GuideCategory = {
 };
 
 export const GUIDE_CATEGORIES: readonly GuideCategory[] = [
-  {
-    id: "control",
-    label: "Control",
-    description: "Start, joins, branch routing, and cross-task triggers.",
-  },
-  {
-    id: "script",
-    label: "Script",
-    description: "Bash and Python nodes, including branch and sensor variants.",
-  },
-  {
-    id: "sql",
-    label: "SQL",
-    description: "Execute, check, branch, export, import, and poll a SQL data source.",
-  },
-  {
-    id: "files",
-    label: "Files",
-    description: "Compress and extract ZIP and GZIP archives in the shared run file folder.",
-  },
-  {
-    id: "network",
-    label: "Network & Transfer",
-    description: "HTTP requests, SSH commands, and SFTP transfers.",
-  },
-  {
-    id: "sensors",
-    label: "Sensors & Wait",
-    description: "Reschedule-based waits that release their worker slot between pokes.",
-  },
-  {
-    id: "notification",
-    label: "Notification",
-    description: "Send an HTML email or a file through SMTP.",
-  },
+  { id: "control", label: "Control", description: "Start, joins, branch routing, and cross-task triggers." },
+  { id: "script", label: "Script", description: "Bash and Python steps, including Python branching." },
+  { id: "sql", label: "SQL", description: "Query, validate, branch, export, and import database tables." },
+  { id: "files", label: "Files", description: "Compress and extract ZIP and GZIP archives in the run folder." },
+  { id: "network", label: "Network & Transfer", description: "HTTP requests, SSH commands, and SFTP file transfers." },
+  { id: "sensors", label: "Sensors & Wait", description: "Pause or poll for a condition without tying up a worker." },
+  { id: "notification", label: "Notification", description: "Send HTML emails and attachments over SMTP." },
 ];
 
 export type GuideCodeExample = {
@@ -95,6 +60,11 @@ export type GuideTopic = {
   readonly example?: GuideCodeExample;
 };
 
+export type GuideXComOutput = {
+  readonly key: string;
+  readonly meaning: string;
+};
+
 export type OperatorGuideEntry = {
   readonly id: string;
   readonly label: string;
@@ -103,16 +73,17 @@ export type OperatorGuideEntry = {
   readonly kind: "standard" | "branch" | "sensor" | "control";
   readonly summary: string;
   readonly params: readonly GuideParam[];
-  /** Config fields rendered through the {{ ... }} template pass. */
+  /** Config fields that expand {{ ... }} placeholders. */
   readonly templateFields: readonly string[];
   readonly examples: readonly GuideCodeExample[];
   readonly rules: readonly GuideTopic[];
-  /** Operator-specific notes shown at the top of the Advanced tab. */
+  /** Operator-specific notes shown at the top of the drawer's Advanced tab. */
   readonly advancedNotes: readonly string[];
   readonly xcom: {
     readonly supported: boolean;
     readonly note: string;
     readonly keys: readonly string[];
+    readonly outputs?: readonly GuideXComOutput[];
   };
 };
 
@@ -122,6 +93,7 @@ export type TriggerRuleGuideRow = {
   readonly rule: TriggerRule;
   readonly label: string;
   readonly behavior: string;
+  readonly whenToUse: string;
   readonly whenItRuns: string;
   readonly whenItSkips: string;
 };
@@ -157,7 +129,18 @@ export type TriggerRulesGuideSection = GlobalGuideSection<{
   readonly rules: readonly TriggerRuleGuideRow[];
 }>;
 
+const param = (
+  name: string,
+  label: string,
+  type: string,
+  summary: string,
+  required?: boolean,
+): GuideParam => (required ? { name, label, type, required, summary } : { name, label, type, summary });
+
+const out = (key: string, meaning: string): GuideXComOutput => ({ key, meaning });
+
 const PASS_OUTPUT_OPERATORS = OPERATORS.filter((operator) => supportsPassOutput(operator));
+const XCOM_BASH_EXAMPLE = `echo 'XCOM {"key": "value"}'  # printf works too`;
 
 /* ------------------------------------------------------------------ */
 /* Global sections                                                     */
@@ -168,114 +151,74 @@ export const ADVANCED_SETTINGS_GUIDE: AdvanceGuideSection = {
   anchor: "advanced",
   title: "Advanced settings",
   summary:
-    "Run limits, environment and working directories, and the XCom hand-off shared by executable nodes.",
+    "Quick reference for Timeout, Retries, Environment variables, working folders, and Share output (XCom).",
   operatorMatrix: [
     {
-      setting: "Control nodes (Start, Branch, Short Circuit inline modes, Empty)",
+      setting: "Timeout & Retries",
       behavior:
-        "Evaluated inline with no timeout, retries, or Environment block. Start, Branch, and Empty publish no XCom; Short Circuit publishes proceed when Share output is on.",
+        "All runnable nodes. Not shown on Start, Branch, Empty, or Short Circuit (xcom/template modes).",
     },
     {
-      setting: "Environment & working directory",
-      behavior:
-        "Shown for Bash, Python, Python Branch, and Python Sensor. Other executable nodes do not expose env or keep_working_directory.",
+      setting: "Environment & Keep working directory",
+      behavior: "Bash, Python, Python Branch, and Python Sensor only.",
     },
     {
       setting: "Share output (XCom)",
-      behavior: `Switch appears for: ${PASS_OUTPUT_OPERATORS.join(", ")}, plus custom plugins. It is hidden for Start, Branch, SQL Branch, Empty, and Send Email.`,
+      behavior: `Shown for: ${PASS_OUTPUT_OPERATORS.join(", ")}, plus custom plugins. Hidden for Start, Branch, SQL Branch, Empty, and Send Email.`,
     },
-    {
-      setting: "Reschedule sensors & Wait",
-      behavior:
-        "timeout_seconds bounds the entire wait from first_started_at, not one poke. soft_fail turns that timeout into cancelled instead of failed.",
-    },
+    { setting: "Wait & Sensors", behavior: "Timeout covers the entire wait across all checks. Soft fail on timeout skips downstream instead of failing the run." },
   ],
   topics: [
     {
-      title: "timeout_seconds — deadline for the node",
-      body:
-        "Leave the field untouched (key omitted) to use the workspace default: NODE_DEFAULT_TIMEOUT_SECONDS, then OPERATOR_TIMEOUT_SECONDS. Both default to 0, which means no deadline. Click Clear (stored as null) or enter 0 to set an explicit no-deadline override that does not fall back to the workspace default. A positive value is a wall-clock deadline in seconds, validated up to the deployment ceiling OPERATOR_TIMEOUT_MAX_SECONDS (default and hard maximum 86400 seconds = 24 hours). An old snapshot above the ceiling runs clamped to the ceiling; Publish refuses a value above the current ceiling.",
+      title: "Timeout",
+      body: "Maximum wall-clock time (in seconds) before a step is stopped. Defaults to 0 (no deadline), up to 86,400 s (24 hours).",
       bullets: [
-        "The clock starts at first_started_at. In node mode, waiting for a connection seat counts against it, and a reschedule wake never restarts it.",
-        "When a regular executable node expires, TaskOps stops its process group (SIGTERM, then SIGKILL after a short grace) and marks the attempt failed with failure_cause timeout.",
-        "Timeouts are deterministic: they are never retried, even when max_retries is above 0.",
-        "For Wait and reschedule sensors, timeout_seconds bounds the total wait across all pokes. With soft_fail on, the attempt becomes cancelled with failure_cause timeout (semantically skipped; the stored status is cancelled, there is no separate skipped status); otherwise it becomes failed.",
-        "Start, Branch, Empty, and Short Circuit in xcom or template mode are inline control nodes and have no timeout. Short Circuit sql mode is executable and accepts timeout_seconds.",
+        "Leave untouched to use the workspace default; enter 0 or click Clear to force no deadline.",
+        "The timer starts when the step first begins and keeps running across sensor waits and retries.",
+        "Timeouts are never retried. On Wait and sensors, Soft fail on timeout marks the step cancelled instead of failed.",
       ],
       example: {
-        title: "Bound a sensor wait to 30 minutes",
-        description:
-          "The sensor can poke every 30 seconds, but the whole wait stops after 1800 seconds.",
+        title: "Cap a sensor wait at 30 minutes",
         language: "json",
         code: '{\n  "poke_interval_seconds": 30,\n  "timeout_seconds": 1800,\n  "soft_fail": true\n}',
       },
     },
     {
-      title: "max_retries, retry_delay_seconds and retry_exponential_backoff — retries",
-      body:
-        "max_retries is an integer from 0 to 5 (default 0). It is the number of extra attempts after the first failure: max_retries = 2 allows 3 tries in total. When the config key is absent, NODE_DEFAULT_MAX_RETRIES is used; an explicit value is clamped to 0..5 by the backend. retry_delay_seconds is an integer from 0 to 86400 (default 0, or NODE_DEFAULT_RETRY_DELAY_SECONDS when the key is absent) and is clamped to 0..86400. retry_exponential_backoff is a boolean (default false). NODE_RETRY_MAX_DELAY_SECONDS (default 3600, range 1..86400) caps one retry wait.",
+      title: "Retries, Retry delay & Exp. backoff",
+      body: "Automatically retry temporary errors (non-zero exit, network drop, transient database error) up to 5 extra times.",
       bullets: [
-        "Only failures marked retryable are retried: transient runtime failures such as a command exiting non-zero, a network error, or a SQL driver error.",
-        "Deterministic failures are not retried: validation or template errors, missing input/variable/XCom keys, refused operators, missing files, branch parse or unknown node-id errors, SQL check/branch mismatches, resource-limit errors, and timeouts.",
-        "A manual cancellation ends the attempt as cancelled and is never retried. A reschedule sensor that times out with soft_fail is also cancelled and is not retried.",
-        "Each retry creates a new attempt row with the same attempt_number and retry_index + 1, with its own attempt log. The previous failed row stays in history.",
-        "retry_delay_seconds = 0 keeps the historical immediate retry: the next attempt is queued at once for the next worker claim.",
-        "With retry_delay_seconds > 0 in node mode, the next attempt is created directly as rescheduled with reschedule_at = now + delay and sensor_state kind retry_backoff; it holds no worker slot or lease. A later wake_due_reschedules sweep moves it back to queued so a worker slot runs it normally.",
-        "The fixed wait is min(base_delay, NODE_RETRY_MAX_DELAY_SECONDS). With retry_exponential_backoff on, the wait after failed attempt n is min(base_delay * 2^(n - 1), NODE_RETRY_MAX_DELAY_SECONDS): for base 5, failure 1 waits 5s, failure 2 waits 10s, failure 3 waits 20s.",
-        "The node-mode /runs/:id page shows a Retry backoff notice with the 'Waiting Xs before retry …' summary and scheduled wake time. Cancelling the run immediately cancels a retry-waiting rescheduled attempt and it never wakes. Legacy NODE_LEVEL_CONCURRENCY=0 sequential mode does not render this node-mode retry-wait reschedule banner.",
-        "In the legacy sequential executor the retry wait is a cancel-aware sleep in the same worker thread; debug and try-run previews skip the retry delay so the API request does not block.",
-        "Start, Branch, Empty, and Short Circuit in xcom or template mode are inline control nodes and reject retry_delay_seconds and retry_exponential_backoff. Short Circuit sql mode is executable and accepts them.",
-        "If the retry budget is exhausted, the attempt fails and the run fails fast.",
+        "Retries: 0–5 extra attempts (2 means 3 total tries). Config, template, missing-key, limit, and timeout errors never retry.",
+        "Retry delay (s): 0–86,400 s wait before retrying (0 retries right away). Waiting releases the worker slot.",
+        "Exp. backoff: doubles the wait after each failed try (e.g. 5s → 10s → 20s), capped at the workspace limit (default 3,600 s, max 86,400 s).",
+        "Test this node skips retry delays so previews return immediately.",
       ],
       example: {
-        title: "Back off before retrying a flaky command",
-        description:
-          "Use the Advanced tab: set Retries to 2, Retry delay (seconds) to 5, and turn on Exponential backoff. The first retry waits 5s and the second waits 10s in rescheduled state without holding a worker slot.",
+        title: "Retry twice with exponential backoff",
         language: "json",
         code: '{ "command": "./sync.sh", "max_retries": 2, "retry_delay_seconds": 5, "retry_exponential_backoff": true }',
       },
     },
     {
-      title: "env and keep_working_directory — environment & files",
-      body:
-        "The Environment block appears on Bash, Python, Python Branch, and Python Sensor. Environment variables are entered one KEY=value per line; blank lines and lines starting with # are ignored, the first = separates key and value, and keys are trimmed. The process receives only a small baseline environment plus your node env and TaskOps variables — host secrets and credentials are not passed. keep_working_directory keeps that operator's working folder on disk.",
+      title: "Environment & shared run folder",
+      body: "Bash and Python steps run with a clean minimal environment plus your custom KEY=value lines (one per line; # starts a comment).",
       bullets: [
-        "Without keep_working_directory, the node runs in a temporary folder under OPERATOR_WORKDIR_ROOT (named to-work-<attempt_id>-*) that is deleted when the attempt ends, whether it succeeds or fails.",
-        "With keep_working_directory on, Bash, Python, Python Branch, and Python Sensor use the persistent folder {OPERATOR_WORKDIR_ROOT}/{task_id}/{node_id}. It survives retries and later runs and is not deleted automatically, so clean it yourself when done.",
-        "Each node has its own kept folder; keep_working_directory does not point two different nodes at the same directory.",
-        "Cross-node file hand-off uses the run's shared file folder {OPERATOR_WORKDIR_ROOT}/files/{task_id}/{run_id}. SQL Export and HTTP write files there; SFTP local_path, HTTP Body file (body_file), Send Email attachments, and File Import source_path read from there. Relative paths must stay inside that folder (no absolute paths, '..', or backslashes). File Import also accepts an absolute Run Input file path rendered by {{ input.<field> }} inside the run's pinned input folder.",
-        "Bash, Python, Python Branch, Python Sensor, and plugins receive TASKOPS_RUN_DIR pointing at this run's shared file folder. Write files there to make them available as run artifacts; taskops.get_context() also exposes run_dir.",
-        "Run artifacts stay on disk while the run and its logs are kept. Open the run page's Artifacts tab at /runs/:id to view each file's path, size, and modified time and download it. RUN_HISTORY_RETENTION_DAYS removes the folder when the finished run is purged (pruning old debug attempts removes theirs too).",
-        "Turn on Share output (XCom) on the producer so its output_path can be read with {{ xcom.<node_id>.output_path }} by downstream nodes.",
+        "Host secrets are never inherited. Scripts keep isolated temp folders unless Keep working directory is on (reuses one persistent folder per node).",
+        "Cross-node files live in the run's shared folder. Relative paths cannot use '..', backslashes, or absolute paths.",
+        "Bash, Python, and plugins receive TASKOPS_RUN_DIR pointing to that folder; files written there appear under the run's Artifacts tab (/runs/:id).",
       ],
-      example: {
-        title: "SQL Export → SFTP / HTTP body_file / Send Email attachments",
-        description:
-          "The producer writes report-<attempt_id>.csv to the shared run folder and publishes output_path. Downstream files reference it via XCom instead of hardcoding the attempt id.",
-        language: "json",
-        code: '{\n  "export": { "operator": "sql_export", "config": { "format": "csv", "filename_prefix": "report-", "sql": "SELECT * FROM orders" }, "pass_output_to_downstream": true },\n  "upload": { "operator": "sftp", "config": { "direction": "put", "local_path": "{{ xcom.export.output_path }}", "remote_path": "/incoming/report.csv" } },\n  "post": { "operator": "http", "config": { "method": "POST", "path": "/import", "body_source": "file", "body_file": "{{ xcom.export.output_path }}" } },\n  "mail": { "operator": "send_email", "config": { "to": "ops@example.com", "subject": "Daily report", "attachments": "{{ xcom.export.output_path }}" } }\n}',
-      },
     },
     {
-      title: "Share output with downstream nodes (XCom)",
-      body:
-        'When Share output is on and the node succeeds, TaskOps reads every stdout log line that starts with "XCOM " followed by one JSON object, and stores the keys for this run. The prefix is XCOM followed by a space — not a colon: XCOM {"rows": 42} is parsed; XCOM: {"rows": 42} is ignored. Values must be strings, booleans, or numbers (no objects or arrays). Use strict JSON: NaN and Infinity are not finite values and must not be emitted (generated XCom payloads reject non-finite numbers, and NaN is rejected by the parser). At most 32 keys per attempt and at most 4096 characters per value after conversion to text; later lines override the same key.',
+      title: "Share output (XCom)",
+      body: "Pass small JSON values to direct downstream nodes. Turn on Share output (XCom) on the producer node first.",
       bullets: [
-        "If Share output is off, XCOM lines remain in the log but nothing is published or stored; downstream references then fail with xcom missing.",
-        "Bash and SSH accept any stdout line starting with XCOM followed by a space and one JSON object; print it with echo or printf — printf is not required.",
-        "Turning Share output on makes an invalid XCOM payload a publishing error: invalid JSON, a non-object, a bad key (keys must match [A-Za-z_][A-Za-z0-9_]*), an object/array value, or an oversized value fails the node.",
-        "A direct downstream node reads one key with {{ xcom.<node_id>.<key> }} in a templated field. The upstream must be a direct parent (an edge from that node); otherwise the attempt fails with xcom upstream is not a direct parent.",
-        "Template substitution uses the string form of the value. The Branch operator reads the original JSON type (bool, number, string), so JSON true is not the string \"true\".",
-        "Python, Python Branch, Python Sensor, and plugins also receive direct-parent values in TASKOPS_XCOM_JSON; taskops.push_xcom(...) / ctx.push_xcom(...) writes the same XCOM protocol.",
-        "Built-in XCom keys: SQL Execute fetch_mode scalar → scalar; first_row → first_row (JSON text). SQL Check → passed, check_mode, first_row. SQL Export → row_count, format, output_path, byte_size, and sheets (XLSX). File Import → rows_imported, target_table, source_path. HTTP → output_path, status_code, headers. SFTP → local_path, remote_path, byte_size, direction. SFTP Sensor → matched_path (JSON array text), host. SQL Sensor → first_row, success_condition. Python Sensor → ready, result_type, result (scalar only). External Task Sensor → external_run_id, external_status, external_node_id. Trigger Task → child_run_id, target_dag_id, child_status. Wait, Branch, SQL Branch, Empty, Start, and Send Email publish no XCom keys.",
-        "Clear keeps stored XCom values of upstream nodes it does not re-run; a re-run node replaces its published keys.",
+        'Scripts print any stdout line starting with "XCOM " (space, not colon) followed by a JSON object — echo and printf both work.',
+        "Limits: up to 32 keys per node, 4,096 characters per value. NaN and Infinity are rejected.",
+        "Downstream nodes read {{ xcom.<node_id>.<key> }}. Only direct children can read a node's XCom.",
       ],
       example: {
-        title: "Publish and read XCom",
-        description:
-          "The upstream Bash node prints one XCOM line per JSON object; the downstream node reads a key in a command, code, SQL, path, or other templated field.",
+        title: "Emit XCom values from a script",
         language: "bash",
-        code: "printf '%s\\n' 'XCOM {\"rows\": 42, \"file\": \"report.csv\"}'\n# downstream command:\necho \"{{ xcom.load.rows }} rows in {{ xcom.load.file }}\"",
+        code: 'echo \'XCOM {"rows": 42, "file": "report.csv"}\'',
       },
     },
   ],
@@ -286,245 +229,76 @@ export const PLACEHOLDERS_GUIDE: PlaceholderGuideSection = {
   anchor: "placeholders",
   title: "Placeholders",
   summary:
-    "Template syntax for task inputs, task and centralized variables, upstream XCom values, and built-in date and run context macros — and which fields expand them.",
+    "Copy-ready {{ ... }} syntax for Run Inputs, Variables, upstream XCom, and built-in date/run macros.",
   syntaxRows: [
-    {
-      syntax: "{{ input.<name> }}",
-      scope: "Task inputs defined on the Start node (via the Inputs drawer).",
-      valueType:
-        "Typed input: string, select, number, boolean, file, string[], number[]. Quoted for command/code/SQL fields; raw text in plain fields.",
-    },
-    {
-      syntax: "{{ var.<name> }}",
-      scope:
-        "Task-local variables in the Inputs drawer, then a team-scoped centralized Variable for the run's team, then a Global centralized Variable (Variables page).",
-      valueType:
-        "Always text; substituted literally (no automatic shell/SQL quoting). Secret centralized Variables render as *** in log previews and are redacted from stdout/stderr; secrets shorter than 4 characters are masked only when they are the whole trimmed line.",
-    },
-    {
-      syntax: "{{ xcom.<node_id>.<key> }}",
-      scope:
-        "One key published by a direct upstream node with Share output (XCom) enabled. Node id may contain letters, digits, underscores, and hyphens.",
-      valueType:
-        "String form of the published value in templates; the Branch operator reads the original JSON type.",
-    },
-    {
-      syntax: "{{ ds }}",
-      scope:
-        "Built-in logical date of the run: run.scheduled_for when present, otherwise run.created_at, converted to the task's schedule timezone (defaults to Asia/Macau). Clear re-runs keep the original date.",
-      valueType: "YYYY-MM-DD",
-    },
-    {
-      syntax: "{{ ds_nodash }}",
-      scope: "The same logical date as {{ ds }} without separators.",
-      valueType: "YYYYMMDD",
-    },
-    {
-      syntax: "{{ yesterday_ds }}",
-      scope: "The logical date minus one calendar day in the resolved timezone.",
-      valueType: "YYYY-MM-DD",
-    },
-    {
-      syntax: "{{ yesterday_ds_nodash }}",
-      scope: "Yesterday's logical date without separators.",
-      valueType: "YYYYMMDD",
-    },
-    {
-      syntax: "{{ tomorrow_ds }}",
-      scope: "The logical date plus one calendar day in the resolved timezone.",
-      valueType: "YYYY-MM-DD",
-    },
-    {
-      syntax: "{{ tomorrow_ds_nodash }}",
-      scope: "Tomorrow's logical date without separators.",
-      valueType: "YYYYMMDD",
-    },
-    {
-      syntax: "{{ ts }}",
-      scope: "The anchored logical timestamp of the run in the resolved timezone.",
-      valueType: "Timezone-aware ISO-8601, e.g. 2026-12-22T09:00:00+08:00",
-    },
-    {
-      syntax: "{{ ts_nodash }}",
-      scope: "Compact form of {{ ts }} in the resolved timezone.",
-      valueType: "YYYYMMDDTHHMMSS",
-    },
-    {
-      syntax: "{{ run.id }}",
-      scope: "This run's id. The same run id is kept across Clear re-runs.",
-      valueType: "Stringified run id",
-    },
-    {
-      syntax: "{{ run.dag_id }}",
-      scope: "The task's id.",
-      valueType: "Stringified task id",
-    },
-    {
-      syntax: "{{ run.dag_name }}",
-      scope:
-        "The task's name. In SQL fields, values containing a backslash, semicolon, or NUL are refused.",
-      valueType: "Task name text",
-    },
+    { syntax: "{{ input.<name> }}", scope: "Run Input defined on the Start node.", valueType: "Typed; auto-quoted in shell, Python, and SQL fields. Raw text elsewhere." },
+    { syntax: "{{ var.<name> }}", scope: "Task Variable → team Variable → Global Variable (Variables page).", valueType: "Raw text (not auto-quoted). Secret values show as *** in logs." },
+    { syntax: "{{ xcom.<node_id>.<key> }}", scope: "Key published by a direct upstream node with Share output (XCom) on.", valueType: "Text in templates; original JSON type in Branch." },
+    { syntax: "{{ ds }}", scope: "Run logical date (default Asia/Macau).", valueType: "YYYY-MM-DD" },
+    { syntax: "{{ ds_nodash }}", scope: "Logical date, compact.", valueType: "YYYYMMDD" },
+    { syntax: "{{ yesterday_ds }}", scope: "Logical date minus 1 day.", valueType: "YYYY-MM-DD" },
+    { syntax: "{{ yesterday_ds_nodash }}", scope: "Yesterday, compact.", valueType: "YYYYMMDD" },
+    { syntax: "{{ tomorrow_ds }}", scope: "Logical date plus 1 day.", valueType: "YYYY-MM-DD" },
+    { syntax: "{{ tomorrow_ds_nodash }}", scope: "Tomorrow, compact.", valueType: "YYYYMMDD" },
+    { syntax: "{{ ts }}", scope: "Logical timestamp in task timezone.", valueType: "ISO-8601 (e.g. 2026-12-22T09:00:00+08:00)" },
+    { syntax: "{{ ts_nodash }}", scope: "Logical timestamp, compact.", valueType: "YYYYMMDDTHHMMSS" },
+    { syntax: "{{ run.id }}", scope: "Current run ID (same across re-runs).", valueType: "ID string" },
+    { syntax: "{{ run.dag_id }}", scope: "Current task ID.", valueType: "ID string" },
+    { syntax: "{{ run.dag_name }}", scope: "Task name (no \\, ;, or NUL in SQL).", valueType: "Text" },
     {
       syntax: "{{ run.trigger_type }}",
-      scope: "How the run was started.",
+      scope: "How the run started.",
       valueType: '"scheduled", "manual", "debug", or "dry_run"',
     },
-    {
-      syntax: "{{ run.logical_date }}",
-      scope: "Alias of {{ ts }}.",
-      valueType: "Same as {{ ts }}",
-    },
-    {
-      syntax: "{{ run.timezone }}",
-      scope: "The resolved IANA timezone used by every date macro.",
-      valueType: 'IANA zone name, e.g. "Asia/Macau"',
-    },
+    { syntax: "{{ run.logical_date }}", scope: "Alias of {{ ts }}.", valueType: "ISO-8601" },
+    { syntax: "{{ run.timezone }}", scope: "IANA timezone for date macros.", valueType: 'e.g. "Asia/Macau"' },
   ],
   availability: [
-    {
-      scope: "Bash / SSH",
-      fields: "command",
-    },
-    {
-      scope: "Python / Python Branch",
-      fields: "code, script, args (each item)",
-    },
-    {
-      scope: "Python Sensor",
-      fields: "code",
-    },
-    {
-      scope: "SQL Execute / Check / Branch / Sensor",
-      fields: "sql",
-    },
-    {
-      scope: "SQL Export",
-      fields: "sql, filename_prefix, sheets[].name, sheets[].sql",
-    },
-    {
-      scope: "File Import",
-      fields: "source_path",
-    },
-    {
-      scope: "HTTP",
-      fields: "path, headers[].name, headers[].value, body, body_file",
-    },
-    {
-      scope: "SFTP",
-      fields: "local_path, remote_path",
-    },
-    {
-      scope: "SFTP Sensor",
-      fields: "remote_path, match_pattern",
-    },
-    {
-      scope: "External Task Sensor",
-      fields: "external_run_id",
-    },
-    {
-      scope: "Trigger Task",
-      fields: "inputs (JSON string values, including nested object values and list items)",
-    },
-    {
-      scope: "Wait",
-      fields: "target_time, timezone",
-    },
-    {
-      scope: "Send Email",
-      fields: "to, cc, bcc, subject, body_html, attachments",
-    },
-    {
-      scope: "Custom plugins",
-      fields: "Parameters marked templateable in the plugin manifest (string and text default to true).",
-    },
-    {
-      scope: "No template pass",
-      fields: "Start, Branch, Empty. Branch reads XCom through its dropdown fields instead.",
-    },
+    { scope: "Bash / SSH", fields: "command" },
+    { scope: "Python / Python Branch", fields: "code, script, args[]" },
+    { scope: "Python Sensor", fields: "code" },
+    { scope: "SQL Execute / Check / Branch / Sensor", fields: "sql" },
+    { scope: "SQL Export", fields: "sql, filename_prefix, sheets[].name, sheets[].sql" },
+    { scope: "File Import", fields: "source_path" },
+    { scope: "File Compress", fields: "source_paths, output_path" },
+    { scope: "HTTP / HTTP Sensor", fields: "path, headers[], body, body_file (HTTP), expected_value (Sensor)" },
+    { scope: "SFTP / SFTP Sensor", fields: "local_path, remote_path, match_pattern (Sensor)" },
+    { scope: "External Task Sensor", fields: "external_run_id" },
+    { scope: "Short Circuit", fields: "template, value, sql" },
+    { scope: "Trigger Task", fields: "inputs (all string values, including nested)" },
+    { scope: "Wait", fields: "target_time, timezone" },
+    { scope: "Send Email", fields: "to, cc, bcc, subject, body_html, attachments" },
+    { scope: "Custom plugins", fields: "Fields marked templateable in plugin manifest" },
+    { scope: "Not templated", fields: "Start, Branch, Empty" },
   ],
   topics: [
     {
-      title: "Use input (singular), var, and xcom exactly",
-      body:
-        "The template pattern is {{ input.<name> }}, {{ var.<name> }}, or {{ xcom.<node_id>.<key> }}; whitespace inside the braces is allowed. Input and variable names match [A-Za-z_][A-Za-z0-9_]*. Writing {{ inputs.name }} (plural) does not match the template pattern and is left as literal text — it does not raise an error, which makes it easy to miss.",
+      title: "Key rules for inputs, variables & XCom",
+      body: "Always use singular {{ input.<name> }} — {{ inputs.name }} stays literal text without an error. Names match [A-Za-z_][A-Za-z0-9_]*.",
       bullets: [
-        "A missing variable fails the attempt with variable missing: <name>. A missing input fails with input missing: <name>.",
-        "A missing XCom key fails with xcom missing: <node_id>.<key>. A non-parent node fails with xcom upstream is not a direct parent: <node_id>.",
-        "Enable Share output on the upstream node first; without it, the key is never stored and the downstream fails with xcom missing.",
-        "The value is substituted before the operator starts. Ordinary stdout is never copied into env or stdin.",
+        "Precedence for {{ var.<name> }}: Start node Task Variables → team Variable → Global Variable.",
+        "Missing input, variable, or XCom key fails the step immediately. Reading a non-parent XCom fails too.",
+        "In Python, read taskops.variable(\"KEY\", default=\"...\"), taskops.get_xcom(), or os.environ[\"TASKOPS_XCOM_JSON\"].",
+        "Secrets under 4 characters are only masked when they occupy an entire trimmed log line.",
       ],
       example: {
-        title: "Typical downstream command",
+        title: "Use all three in one command",
         language: "bash",
-        code: 'echo "region={{ input.region }} batch={{ var.batch }} rows={{ xcom.load.rows }}"',
+        code: 'echo "region={{ input.region }} env={{ var.env }} rows={{ xcom.load.rows }}"',
       },
     },
     {
-      title: "Quoting differs by field and source",
-      body:
-        "input.* is typed and context-aware: in command fields it is shell-quoted, in code fields it becomes a Python literal (repr), and in SQL fields it becomes a properly quoted SQL literal for strings/numbers/booleans/lists. For SQL inputs, text containing a backslash, semicolon, or NUL is refused with input cannot be used in sql. In plain fields (paths, args, subjects, bodies, etc.) input.* is inserted as raw text. var.* and xcom.* are always inserted literally in every field, so use care when composing shell or SQL text from them.",
+      title: "Date & run macros stay fixed on re-runs",
+      body: "Macros anchor to the scheduled time (or creation time for manual/debug runs) in the task's schedule timezone (default Asia/Macau). Re-running a past run keeps its original date.",
       bullets: [
-        "Sensitive inputs are masked as *** in the attempt log and rendered as quoted values for the operator. Secrets shorter than 4 characters are masked only when they are the whole trimmed line.",
-        "File inputs render as their saved file path.",
-        "string[] renders as space-separated shell-quoted words in commands, a Python list in code, and comma-separated SQL literals in SQL. number[] renders space-separated in commands and comma-separated in SQL.",
+        "Read-only values only — Jinja2 expressions and filters (like | add_days(1)) are not supported.",
+        "Unknown macro names fail cleanly. Values containing \\, ;, or NUL are blocked inside SQL fields.",
+        "Python and plugins also receive all macros in TASKOPS_CONTEXT_JSON and taskops.get_context().",
       ],
       example: {
-        title: "SQL input is quoted for you",
-        description:
-          "With input.region = \"O'Brien\", the SQL field SELECT * FROM orders WHERE region = {{ input.region }} becomes a safe SQL string literal.",
+        title: "Read date macros in SQL and Python",
         language: "sql",
-        code: "SELECT count(*) AS rows FROM orders WHERE region = {{ input.region }}",
-      },
-    },
-    {
-      title: "Centralized Variables resolve after task-local variables",
-      body:
-        "{{ var.<key> }} resolves in this order: a task-local variable in the Inputs drawer, a team-scoped centralized Variable for a team the run's triggering identity belongs to, then a Global centralized Variable. Keys match [A-Za-z_][A-Za-z0-9_]* and are managed on the Variables page. A missing key fails with variable missing: <name>. Existing tasks with task-local variables keep their value because task-local always wins.",
-      bullets: [
-        "Python and Python Branch nodes can call taskops.variable(\"KEY\") to read the same value at runtime with the same precedence: task-local first, then team-scoped, then Global.",
-        "taskops.variable(\"KEY\", default=\"/tmp\") returns the default when the key is missing; without a default it raises KeyError and fails the script.",
-        "Secret centralized Variables are decrypted only in the parent process, registered with the log masker, and rendered as *** in log previews while the operator still receives the real value. Secrets shorter than 4 characters (`_REDACT_MIN = 4`) are masked only when they are the whole trimmed line, not when embedded in a longer line.",
-        "Team-scoped values win over Global values, so UAT and Prod teams can keep different endpoints under the same key.",
-      ],
-      example: {
-        title: "Read a centralized Variable in Python",
-        language: "python",
-        code: 'import taskops\nroot = taskops.variable("REPORT_ROOT")\nbucket = taskops.variable("MISSING_BUCKET", default="sandbox")\nprint("root", root, bucket)',
-      },
-    },
-    {
-      title: "Built-in date and run macros are read-only and deterministic",
-      body:
-        "Every templateable field can use built-in date macros ({{ ds }}, {{ ds_nodash }}, {{ yesterday_ds }}, {{ yesterday_ds_nodash }}, {{ tomorrow_ds }}, {{ tomorrow_ds_nodash }}, {{ ts }}, {{ ts_nodash }}) and run metadata ({{ run.id }}, {{ run.dag_id }}, {{ run.dag_name }}, {{ run.trigger_type }}, {{ run.logical_date }}, {{ run.timezone }}) without defining a variable. The anchor is run.scheduled_for when present (scheduled runs), otherwise run.created_at (manual, debug, and dry-run runs), converted to the task's schedule timezone when it is a valid IANA zone and Asia/Macau otherwise. Clear re-runs on a later day still expand to the original scheduled date.",
-      bullets: [
-        "Macros are read-only: there is no arbitrary Jinja2 syntax, expressions, or arithmetic filters such as {{ ds | add_days(1) }}.",
-        "An unknown field such as {{ run.unknown }} fails the node cleanly with unknown run macro: run.unknown.",
-        "Macro values are inserted literally in every field. In SQL fields a value containing a backslash, semicolon, or NUL is refused, for example macro cannot be used in sql: run.dag_name.",
-        "Python, Python Branch, Python Sensor, and plugins also receive ds, ds_nodash, yesterday_ds, yesterday_ds_nodash, tomorrow_ds, tomorrow_ds_nodash, ts, ts_nodash, logical_date, timezone, trigger_type, and dag_name in TASKOPS_CONTEXT_JSON and taskops.get_context().",
-      ],
-      example: {
-        title: "Use the logical date and run id in Bash, SQL, and Python",
-        language: "bash",
-        code:
-          "echo \"run={{ run.id }} date={{ ds }} tz={{ run.timezone }}\"\n" +
-          "psql -c \"SELECT * FROM events WHERE day = '{{ ds }}'\"\n" +
-          "python -c \"import taskops; print(taskops.get_context()['ds'])\"",
-      },
-    },
-    {
-      title: "XCom is visible only to direct children",
-      body:
-        "Only a node with a direct edge from the producer can read its XCom keys. A grandchild or sibling cannot read it with {{ xcom.* }}; pass the value along by having the middle node publish its own XCOM line or use TASKOPS_XCOM_JSON in Python. Python operators can read the typed object directly: os.environ['TASKOPS_XCOM_JSON'] is a JSON object keyed by direct parent node id; TASKOPS_DOWNSTREAM_IDS is a JSON array of direct child node ids.",
-      bullets: [
-        "In Python: import os, json; upstream = json.loads(os.environ[\"TASKOPS_XCOM_JSON\"]); rows = upstream[\"load\"][\"rows\"].",
-        "In plugins: taskops.get_xcom() returns all direct-parent values; taskops.get_xcom('load', 'rows') returns one value.",
-        "The task input syntax is input.<name> on every node; Start holds the input definitions.",
-      ],
-      example: {
-        title: "Read upstream XCom in Python",
-        language: "python",
-        code: 'import json, os\nupstream = json.loads(os.environ["TASKOPS_XCOM_JSON"])\nprint("rows:", upstream["load"]["rows"])\nprint(\'XCOM {"copied_rows": \' + str(upstream["load"]["rows"]) + "}")',
+        code: "SELECT * FROM events WHERE event_date = '{{ ds }}'",
       },
     },
   ],
@@ -535,26 +309,25 @@ const TRIGGER_RULE_ROWS: readonly TriggerRuleGuideRow[] = [
     rule: "all_success",
     label: "All upstream succeeded (default)",
     behavior: triggerRuleDescription("all_success"),
-    whenItRuns: "Every direct upstream node ended in success.",
-    whenItSkips:
-      "Any direct upstream failed or was cancelled (including an unselected branch path or a soft_fail timeout) — this node is cancelled and cancellation propagates.",
+    whenToUse: "Normal sequential steps where every parent must succeed.",
+    whenItRuns: "Every direct upstream succeeded.",
+    whenItSkips: "Any direct upstream failed or was cancelled (including skipped branches).",
   },
   {
     rule: "none_failed_min_one_success",
     label: "None failed, at least one succeeded (branch join)",
     behavior: triggerRuleDescription("none_failed_min_one_success"),
-    whenItRuns:
-      "No direct upstream failed and at least one succeeded. Cancelled parents are treated as unselected branch paths or soft_fail-skipped waits.",
-    whenItSkips:
-      "Any direct upstream failed, or all direct upstream nodes were cancelled.",
+    whenToUse: "Join nodes after a Branch, Short Circuit, or Soft fail sensor.",
+    whenItRuns: "Zero direct upstreams failed and at least one succeeded.",
+    whenItSkips: "Any direct upstream failed, or every direct upstream was cancelled.",
   },
   {
     rule: "all_done",
     label: "All upstream finished",
     behavior: triggerRuleDescription("all_done"),
-    whenItRuns:
-      "Runs once every direct upstream reaches a terminal state (success, failed, or cancelled), whatever the outcome.",
-    whenItSkips: "Never skipped for upstream failure or cancellation; waits until all direct parents are terminal.",
+    whenToUse: "Cleanup steps or failure-alert emails that must always run.",
+    whenItRuns: "Every direct upstream has finished (success, failed, or cancelled).",
+    whenItSkips: "Never skipped for upstream failures; waits for all direct parents.",
   },
 ];
 
@@ -563,7 +336,7 @@ export const TRIGGER_RULES_GUIDE: TriggerRulesGuideSection = {
   anchor: "trigger-rules",
   title: "Trigger rules",
   summary:
-    "How a node decides whether to run, wait, or cancel based on its direct upstream nodes — including branch joins and soft_fail waits.",
+    "Choose when a node runs, joins skipped branches, or fires cleanup after its direct parents finish.",
   rules: TRIGGER_RULES.map((rule) => {
     const row = TRIGGER_RULE_ROWS.find((item) => item.rule === rule);
     if (!row) throw new Error(`missing trigger rule guide row: ${rule}`);
@@ -571,63 +344,25 @@ export const TRIGGER_RULES_GUIDE: TriggerRulesGuideSection = {
   }),
   topics: [
     {
-      title: "How evaluation works",
-      body:
-        "A node waits until every direct upstream node is terminal (success, failed, or cancelled), then reads only those direct parents' persisted states. A node with no upstream always runs. Trigger rules never race because the decision is deterministic from the parent states.",
+      title: "Branch joins & Soft fail on timeout",
+      body: "Use none_failed_min_one_success on the join node after Branch, SQL Branch, Python Branch, or a sensor with Soft fail on timeout (soft_fail). A timed-out soft-fail sensor becomes cancelled so the run still succeeds if another path finished.",
       bullets: [
-        "A run is failed if any node failed, even when an all_done tail later succeeds. A run whose only cancellations are unselected branch paths or soft_fail-skipped waits still succeeds.",
-        "An already-doomed node can be cancelled before all parents finish: all_success is doomed by any terminal non-success parent, and none_failed_min_one_success by any failed parent. all_done always waits.",
-      ],
-    },
-    {
-      title: "Branch join with a soft_fail wait or sensor",
-      body:
-        "Put none_failed_min_one_success on the join node. A Wait or Sensor with Soft fail on timeout marks its attempt cancelled (failure_cause timeout) when its Advanced timeout_seconds expires: the attempt is semantically skipped rather than failed, and its stored status is cancelled. As long as another direct upstream succeeded, the join runs. Use all_done for cleanup or notification nodes that must run after failures too.",
-      bullets: [
-        "soft_fail on a sensor or Wait only changes the timeout outcome (cancelled instead of failed); it does not change the timeout deadline itself.",
-        "Branch, SQL Branch, and Python Branch mark unselected children cancelled; join them with none_failed_min_one_success.",
-        "A single branch path with all_success stays cancelled when its parent is cancelled — that is the default and usually what you want outside joins.",
+        "If any node fails, the overall run is marked failed — even when an all_done cleanup node succeeds.",
+        "Nodes with no upstream always run.",
       ],
       example: {
-        title: "Join a fast path and a soft-fail sensor",
-        description:
-          "Use the Trigger rule dropdown on the join node and keep soft_fail on the sensor. If the sensor times out, its attempt is cancelled and the join still runs because the fast path succeeded.",
+        title: "Join a fast path with a soft-fail sensor",
         language: "json",
-        code: '{\n  "nodes": [\n    { "id": "fast", "operator": "bash", "config": { "command": "echo ready" } },\n    { "id": "sensor", "operator": "sql_sensor", "config": { "sql": "SELECT 1", "timeout_seconds": 600, "soft_fail": true } },\n    { "id": "join", "operator": "empty", "trigger_rule": "none_failed_min_one_success" }\n  ],\n  "edges": [\n    { "source": "fast", "target": "join" },\n    { "source": "sensor", "target": "join" }\n  ]\n}',
-      },
-    },
-    {
-      title: "Cleanup after a failure",
-      body:
-        "Use all_done on a notification or cleanup node so it runs after its direct upstreams finish even if one failed. The run still records failure, but the tail gets to send the alert or release resources.",
-      example: {
-        title: "Always send the failure notice",
-        language: "json",
-        code: '{\n  "id": "alert",\n  "operator": "send_email",\n  "trigger_rule": "all_done",\n  "config": { "smtp_connection": "ops", "to": "ops@example.com", "subject": "Task finished" }\n}',
+        code: '{\n  "id": "join",\n  "operator": "empty",\n  "trigger_rule": "none_failed_min_one_success"\n}',
       },
     },
   ],
 };
 
 export const GLOBAL_GUIDE_SECTIONS = [
-  {
-    id: "advanced",
-    anchor: ADVANCED_SETTINGS_GUIDE.anchor,
-    title: ADVANCED_SETTINGS_GUIDE.title,
-    summary: ADVANCED_SETTINGS_GUIDE.summary,
-  },
-  {
-    id: "placeholders",
-    anchor: PLACEHOLDERS_GUIDE.anchor,
-    title: PLACEHOLDERS_GUIDE.title,
-    summary: PLACEHOLDERS_GUIDE.summary,
-  },
-  {
-    id: "trigger-rules",
-    anchor: TRIGGER_RULES_GUIDE.anchor,
-    title: TRIGGER_RULES_GUIDE.title,
-    summary: TRIGGER_RULES_GUIDE.summary,
-  },
+  { id: "advanced", anchor: ADVANCED_SETTINGS_GUIDE.anchor, title: ADVANCED_SETTINGS_GUIDE.title, summary: ADVANCED_SETTINGS_GUIDE.summary },
+  { id: "placeholders", anchor: PLACEHOLDERS_GUIDE.anchor, title: PLACEHOLDERS_GUIDE.title, summary: PLACEHOLDERS_GUIDE.summary },
+  { id: "trigger-rules", anchor: TRIGGER_RULES_GUIDE.anchor, title: TRIGGER_RULES_GUIDE.title, summary: TRIGGER_RULES_GUIDE.summary },
 ] as const;
 
 export function globalGuideSection(id: GuideSectionId) {
@@ -642,7 +377,7 @@ export function globalGuideSection(id: GuideSectionId) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Built-in operators                                                  */
+/* Built-in operators (23 operators + start)                           */
 /* ------------------------------------------------------------------ */
 
 export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
@@ -652,35 +387,28 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "control",
     builtin: true,
     kind: "control",
-    summary:
-      "The Start node opens every run and holds the task's input definitions. It runs inline and succeeds immediately; it has no config, timeout, retries, environment, trigger rule, or XCom output.",
+    summary: "Defines your task's Run Inputs and Task Variables and kicks off every run from the canvas.",
     params: [],
     templateFields: [],
     examples: [
-      {
-        title: "Use an input defined on Start",
-        description:
-          "Open the Inputs drawer from the Design toolbar and add an input named region on Start. Downstream nodes then read it with {{ input.region }}.",
-        language: "bash",
-        code: 'echo "Loading region {{ input.region }}"',
-      },
+      { title: "Read a Start node input and variable downstream", language: "bash", code: 'echo "region={{ input.region }} env={{ var.env }}"' },
     ],
     rules: [
       {
-        title: "Inputs and variables live in the Inputs drawer",
-        body:
-          "Start holds the task input fields (string, select, number, boolean, file, string[], number[]) and the task stays together with its variables. Usually a task has exactly one Start node; every formal run evaluates it first when it has no upstream. Input values are supplied when the task is triggered and can be required, defaulted, sensitive, or limited to options.",
+        title: "Configured directly on the Start node",
+        body: "Select the Start node on the canvas to edit Run Inputs (string, select, number, boolean, file, string[], number[]) and Task Variables.",
         bullets: [
-          "Inputs are referenced as {{ input.<name> }} (singular). Variables are {{ var.<name> }}.",
-          "Start is protected on the canvas: it cannot be deleted like other nodes.",
+          "Reference inputs with {{ input.<name> }} (singular) and task variables with {{ var.<name> }}.",
+          "Task Variables override team and Global Variables with the same name.",
+          "Start cannot be deleted and has no Timeout, Retries, or XCom settings.",
         ],
       },
     ],
     advancedNotes: [
-      "Start is an inline control node: the Advanced tab has no timeout, retries, environment, or XCom switch.",
-      "Edit inputs and task variables from the Inputs drawer, not from the Advanced tab.",
+      "Start runs inline with no Timeout, Retries, Environment, or Share output (XCom) switch.",
+      "Edit Run Inputs and Task Variables in the Start node's Config tab.",
     ],
-    xcom: { supported: false, note: "Start publishes no XCom output.", keys: [] },
+    xcom: { supported: false, note: "Start does not publish XCom output.", keys: [] },
   },
 
   empty: {
@@ -689,36 +417,19 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "control",
     builtin: true,
     kind: "control",
-    summary:
-      "Empty succeeds immediately as a join point, terminal anchor, or no-op placeholder. It has no configuration and is evaluated inline.",
+    summary: "No-op placeholder that succeeds immediately — ideal for joining branches or anchoring a graph.",
     params: [],
     templateFields: [],
     examples: [
       {
-        title: "Branch join with an Empty node",
-        description:
-          "Connect both branch paths to Empty and set its trigger rule to None failed, at least one succeeded so the join runs when one path is skipped.",
+        title: "Join two branches",
         language: "json",
         code: '{\n  "id": "join",\n  "operator": "empty",\n  "trigger_rule": "none_failed_min_one_success"\n}',
       },
     ],
-    rules: [
-      {
-        title: "Use it to give a trigger rule a home",
-        body:
-          "Empty carries a Trigger rule like any non-start node and accepts multiple incoming edges, so it is the natural join or cleanup anchor when you want the graph to converge without running real work. It succeeds regardless of its own work (there is none).",
-        bullets: [
-          "A node with no parents always runs; root Empty nodes simply succeed.",
-          "More than one Empty node may appear on the canvas.",
-          "Unlike executable nodes, Empty takes no connection seat and no slot time.",
-        ],
-      },
-    ],
-    advancedNotes: [
-      "Empty is an inline control node: no timeout, retries, environment, or XCom output.",
-      "Configure its Trigger rule on the Config tab.",
-    ],
-    xcom: { supported: false, note: "Empty publishes no XCom output.", keys: [] },
+    rules: [{ title: "Joining branches", body: "Set Trigger rule to none_failed_min_one_success when connecting multiple branch paths to an Empty node.", bullets: ["Runs inline with no Timeout, Retries, Environment, or XCom output."] }],
+    advancedNotes: ["Empty runs inline with no Timeout, Retries, Environment, or Share output (XCom) switch."],
+    xcom: { supported: false, note: "Empty does not publish XCom output.", keys: [] },
   },
 
   branch: {
@@ -727,73 +438,35 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "control",
     builtin: true,
     kind: "branch",
-    summary:
-      "Compare one field from a direct upstream node's shared XCom output with a typed target and follow the outgoing edge labeled true or false.",
+    summary: "Compares one upstream XCom value against a target and routes to the true or false branch.",
     params: [
-      {
-        name: "left_node",
-        label: "Value from",
-        required: true,
-        summary: "Direct upstream node id whose shared XCom value is read.",
-        details: [
-          "The upstream node must have Share output (XCom) enabled and must be connected upstream of this Branch node.",
-          "Reading a non-parent or a node without XCom is flagged in the inspector and fails validation/execution.",
-        ],
-      },
-      {
-        name: "left_field",
-        label: "Output field",
-        required: true,
-        summary: "XCom key to read from the upstream node, for example row_count or ok.",
-        details: ["Must match [A-Za-z_][A-Za-z0-9_]*. A missing key or null value fails the attempt; it does not take the false edge."],
-      },
-      {
-        name: "op",
-        label: "Condition",
-        summary: "Comparison operator applied as Left op Right.",
-        details: ["One of ==, !=, >, >=, <, <=."],
-      },
-      {
-        name: "right_kind",
-        label: "Target type",
-        summary: "Type of the target value: number, string, or bool.",
-        details: ["The left XCom value keeps its JSON type; both sides must have the same kind or the attempt fails with a type mismatch."],
-      },
-      {
-        name: "right",
-        label: "Target",
-        required: true,
-        summary: "Literal value to compare against, typed by right_kind.",
-        details: ["Booleans support only == and !=; numeric and string comparisons support all six operators."],
-      },
+      param("left_node", "Left node", "string", "Direct upstream node ID that published the XCom value.", true),
+      param("left_field", "Left field", "string", "XCom key name to read from that upstream node.", true),
+      param("op", "Operator", "select", "Comparison operator: ==, !=, >, >=, <, or <=.", true),
+      param("right_kind", "Right kind", "select", "Type to compare as: number, string, or bool.", true),
+      param("right", "Right", "string", "Target value to compare against (parsed using Right kind).", true),
     ],
     templateFields: [],
     examples: [
       {
-        title: "Follow a numeric comparison",
-        description:
-          "Upstream load publishes XCOM {\"rows\": 42}. This Branch takes the true edge when rows >= 10, otherwise the false edge.",
+        title: "Route when row count is above zero",
         language: "json",
-        code: '{\n  "left_node": "load",\n  "left_field": "rows",\n  "op": ">=",\n  "right_kind": "number",\n  "right": 10\n}',
+        code: '{\n  "left_node": "load",\n  "left_field": "rows",\n  "op": ">",\n  "right_kind": "number",\n  "right": "0"\n}',
       },
     ],
     rules: [
       {
-        title: "Exactly two outgoing edges: true and false",
-        body:
-          "Branch is a control node evaluated inline. It requires exactly two outgoing connections labeled true and false; validation refuses anything else. The matching edge runs and the other child is cancelled. Its decision is stored on the attempt as selected_edge.",
+        title: "Edge labels & type safety",
+        body: "Connect one outgoing edge labeled true and one labeled false. The unselected path is cancelled.",
         bullets: [
-          "JSON true/false, numbers, and strings keep their type. 1 is a number, not a bool, and \"true\" is a string, not a bool.",
-          "Type mismatch, missing field, null, or an unknown upstream fails the node instead of silently choosing false.",
-          "The upstream must have Share output (XCom) on; ordinary stdout is not enough.",
+          "Enable Share output (XCom) on the left node, or Branch fails with missing XCom.",
+          "Type mismatches fail cleanly (e.g. comparing text with > or a non-numeric string as number).",
+          "Join reconverging branches downstream with Trigger rule: none_failed_min_one_success.",
         ],
       },
     ],
-    advancedNotes: [
-      "Branch is an inline control node: no timeout, retries, environment, or XCom output.",
-      "Make sure the upstream node you read from has Share output (XCom) enabled in its Advanced tab.",
-    ],
-    xcom: { supported: false, note: "Branch reads upstream XCom but publishes no output of its own.", keys: [] },
+    advancedNotes: ["Branch runs inline with no Timeout, Retries, Environment, or Share output (XCom) switch."],
+    xcom: { supported: false, note: "Branch reads upstream XCom but publishes none.", keys: [] },
   },
 
   short_circuit: {
@@ -802,137 +475,99 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "control",
     builtin: true,
     kind: "branch",
-    summary:
-      "Evaluate a condition (upstream XCom value, rendered template, or read-only SQL). When it is false, succeed and skip every downstream node so the run finishes success without a failure alert.",
+    summary: "Checks a condition and cleanly skips every downstream node when the check evaluates to false.",
     params: [
-      {
-        name: "mode",
-        label: "Condition mode",
-        type: "select",
-        summary: "xcom (default), template, or sql.",
-        details: [
-          "xcom and template are evaluated inline on the control lane with no child process, slot, timeout, or retries.",
-          "sql runs as an executable node with a child process, connection seat, timeout_seconds, and retries.",
-        ],
-      },
-      {
-        name: "upstream_node_id",
-        label: "Upstream node",
-        summary: "xcom mode: direct upstream node id whose shared XCom value is read.",
-        details: ["Must be a direct parent with Share output (XCom) enabled; an ancestor or unrelated node is rejected."],
-      },
-      {
-        name: "key",
-        label: "XCom key",
-        summary: "xcom mode: XCom key to read; must match [A-Za-z_][A-Za-z0-9_]*.",
-        details: ["A missing key, null value, or type mismatch fails the attempt; it does not silently short-circuit."],
-      },
-      {
-        name: "comparator",
-        label: "Comparator",
-        summary: "xcom: truthy, equals, not_equals, gt, gte, lt, lte, contains. template: truthy, equals, not_equals, non_empty.",
-        details: [
-          "xcom comparisons reuse Branch's typed rules: booleans support only equals and not_equals, numbers compare numerically, strings compare lexicographically or by substring for contains.",
-          "Template values are text. truthy treats empty, 0, false, no, off, null, and none as false; every other non-empty value is true.",
-        ],
-      },
-      {
-        name: "template",
-        label: "Value template",
-        summary: "template mode: rendered before comparison.",
-        details: ["Supports {{ var.* }}, {{ input.* }}, {{ xcom.* }}, and built-in date macros such as {{ ds }}."],
-      },
-      {
-        name: "value",
-        label: "Compare value",
-        summary: "Expected value for equals, not_equals, gt, gte, lt, lte, or contains.",
-        details: ["Templateable. In xcom mode it is converted to the upstream value's type (true/false for booleans, a number for numbers, exact text for strings)."],
-      },
-      {
-        name: "data_source",
-        label: "Data source",
-        type: "connection",
-        required: true,
-        summary: "sql mode: saved Data Source connection (Team Scope applies).",
-        details: ["Only sql mode registers a data source reference for Team Scope, delete protection, export, import, and clone."],
-      },
-      {
-        name: "sql",
-        label: "SQL",
-        type: "text",
-        required: true,
-        summary: "sql mode: one read-only result statement (SELECT or similar).",
-        details: [
-          "Write keywords (INSERT, UPDATE, DELETE, DDL) and SELECT INTO are refused; multi-statement SQL is refused.",
-          "Supports templates; input.* is rendered as a SQL literal.",
-        ],
-      },
-      {
-        name: "check_mode",
-        label: "Check mode",
-        type: "select",
-        summary: "sql mode: truthy (default) or row_exists.",
-        details: [
-          "truthy continues when the first row exists and every value is truthy; row_exists continues on any returned row.",
-          "A falsy result or zero rows short-circuits instead of failing.",
-        ],
-      },
+      param("mode", "Mode", "select", "Condition source: xcom (upstream key), template (expression), or sql (read-only query).", true),
+      param("upstream_node_id", "Upstream node", "string", "xcom mode: direct upstream node ID that published the key."),
+      param("key", "XCom key", "string", "xcom mode: key name to inspect (enable Share output on that upstream node)."),
+      param("comparator", "Comparator", "select", "Check rule: truthy, equals, not_equals, gt, gte, lt, lte, contains, or non_empty."),
+      param("template", "Value template", "string", "template mode: placeholder expression to evaluate (e.g. {{ input.env }})."),
+      param("value", "Compare value", "string", "Target value used by equals, not_equals, gt, gte, lt, lte, and contains."),
+      param("data_source", "Data source", "connection", "sql mode: saved Data Source connection (respects Team Scope)."),
+      param("sql", "SQL", "text", "sql mode: single read-only query; writes and SELECT INTO are blocked."),
+      param("check_mode", "Check mode", "select", "sql mode: truthy (row 1, col 1 is truthy) or row_exists (at least one row)."),
     ],
     templateFields: ["template", "value", "sql"],
     examples: [
       {
-        title: "Continue only when loading is enabled",
-        description:
-          "Template mode renders the task-local or centralized variable before comparing it.",
-        language: "json",
-        code: '{\n  "mode": "template",\n  "template": "{{ var.run_enabled }}",\n  "comparator": "truthy"\n}',
-      },
-      {
-        title: "Continue when an upstream batch is non-empty",
-        description:
-          "xcom mode reads rows from the direct upstream load node; 0 skips every downstream node without failing the run.",
+        title: "Skip downstream when rows == 0 (xcom mode)",
         language: "json",
         code: '{\n  "mode": "xcom",\n  "upstream_node_id": "load",\n  "key": "rows",\n  "comparator": "gt",\n  "value": "0"\n}',
       },
-      {
-        title: "Continue only when a read-only SQL check finds work",
-        description:
-          "sql mode uses the SQL Check guard; zero rows or a falsy first row short-circuits gracefully.",
-        language: "json",
-        code: '{\n  "mode": "sql",\n  "data_source": "warehouse",\n  "sql": "SELECT count(*) > 0 FROM orders WHERE status = \'pending\'",\n  "check_mode": "truthy"\n}',
-      },
+      { title: "Run only when pending orders exist (sql mode)", language: "sql", code: "SELECT COUNT(*) > 0 FROM orders WHERE status = 'pending'" },
     ],
     rules: [
       {
-        title: "Graceful downstream skip",
-        body:
-          "When the condition is true every direct downstream node stays selected. When it is false the Short Circuit node itself succeeds with selected_nodes = [], existing branch-skip propagation cancels downstream nodes as a normal skip (never a failure), and the Run finishes success so no failure alert fires.",
+        title: "Graceful skip vs failure",
+        body: "When false, Short Circuit succeeds and cancels all downstream nodes without raising a failure alert.",
         bullets: [
-          "Downstream nodes with all_done still execute after a short-circuit, matching Airflow trigger-rule semantics, including through a skipped path.",
-          "A join reachable from another successful branch with none_failed_min_one_success still runs; a default all_success join cancels.",
-          "With Share output (XCom) on, success publishes proceed = true when the run continues and false when downstream is skipped.",
-        ],
-      },
-      {
-        title: "Modes and execution lanes",
-        body:
-          "xcom and template run on the inline control lane (no child process, lease, slot, timeout, retries, or environment). sql runs as an executable node in a child process with a connection seat, timeout_seconds, max_retries, and retry_delay_seconds.",
-        bullets: [
-          "xcom reads a direct parent's shared XCom value and reuses Branch's safe typed comparison rules; missing keys, null values, and type mismatches fail without retry.",
-          "sql reuses the SQL Check / SQL Export read-only guard and truthy/row_exists parser; write statements and SELECT INTO are rejected deterministically.",
-          "No arbitrary Python eval() expressions are supported; use Python Branch for arbitrary Python code.",
+          "xcom and template modes run inline with no Timeout or Retries; sql mode supports both.",
+          "No arbitrary Python code is allowed — use Python Branch for custom logic.",
+          "With Trigger rule all_done on a tail node, that tail still runs even when skipped.",
+          "Team Scope conflicts return 409 when using a disallowed Data Source.",
         ],
       },
     ],
     advancedNotes: [
-      "xcom and template modes run inline: there is no timeout, retry, or Environment block. SQL mode is executable and adds timeout_seconds, max_retries, retry_delay_seconds, and retry_exponential_backoff.",
-      "Share output (XCom): supported in every mode. On success publishes proceed (boolean): true continues downstream, false skips every downstream node.",
-      "SQL mode enforces Team Scope and blocks Data Source deletion with HTTP 409 while any live version references it.",
+      "xcom and template modes run inline; only sql mode exposes Timeout and Retries.",
+      "Publishes proceed (true/false) when Share output (XCom) is on.",
     ],
     xcom: {
       supported: true,
-      note: "On success publishes proceed (true continues, false skips downstream); stored when Share output is on.",
+      note: "Publishes proceed when Share output (XCom) is on.",
       keys: ["proceed"],
+      outputs: [out("proceed", "true continues, false skips downstream")],
+    },
+  },
+
+  trigger_task: {
+    id: "trigger_task",
+    label: operatorLabel("trigger_task"),
+    category: "control",
+    builtin: true,
+    kind: "standard",
+    summary: "Triggers another task's active published version and optionally waits until that child run finishes.",
+    params: [
+      param("target_dag_id", "Target task", "string", "Task to trigger (must have an active published version; cannot be this task itself).", true),
+      param("inputs", "Inputs JSON", "text", "JSON object of Run Inputs passed to the child task; string values expand templates."),
+      param("wait_for_completion", "Wait for completion", "boolean", "On (default): wait for the child run to finish. Off: queue and succeed immediately."),
+      param("poke_interval_seconds", "Poke interval (s)", "number", "Seconds between status checks while waiting (5–3,600, default 15)."),
+      param("on_conflict", "On conflict", "select", "If the target is already running: fail (default) or wait until it clears."),
+      param("propagate_failure", "Propagate failure", "boolean", "When waiting, fail this step if the child run ends failed or cancelled (default on)."),
+    ],
+    templateFields: ["inputs (every string value, nested included)"],
+    examples: [
+      {
+        title: "Trigger a downstream ETL and wait",
+        language: "json",
+        code: '{\n  "target_dag_id": "42",\n  "inputs": { "date": "{{ ds }}", "region": "{{ input.region }}" },\n  "wait_for_completion": true,\n  "poke_interval_seconds": 15,\n  "on_conflict": "wait",\n  "propagate_failure": true\n}',
+      },
+    ],
+    rules: [
+      {
+        title: "Permissions, depth limit & lifecycle",
+        body: "Requires trigger permission on the target task. Child runs stay independent from the parent.",
+        bullets: [
+          "Max nested trigger depth is 5 hops; deeper chains fail with trigger depth exceeded.",
+          "Cancelling the parent run does not cancel an already-queued child run.",
+          "Test this node previews the target task name and inputs without starting a real child run.",
+          "Waiting releases the worker slot between checks; Timeout bounds the entire wait.",
+        ],
+      },
+    ],
+    advancedNotes: [
+      "Timeout bounds the entire wait across status checks (and retry checks keep the same child run without duplicating it).",
+      "Publishes child_run_id, target_dag_id, and child_status when Share output (XCom) is on.",
+    ],
+    xcom: {
+      supported: true,
+      note: "Published on success when Share output (XCom) is on.",
+      keys: ["child_run_id", "target_dag_id", "child_status"],
+      outputs: [
+        out("child_run_id", "ID of the triggered child run"),
+        out("target_dag_id", "ID of the triggered task"),
+        out("child_status", "Final or queued child status"),
+      ],
     },
   },
 
@@ -942,55 +577,35 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "script",
     builtin: true,
     kind: "standard",
-    summary:
-      "Run a shell command on the worker with bash -lc. Stdout and stderr share the attempt log, and XCOM lines printed to stdout can be shared downstream.",
+    summary: "Runs a shell command on the worker with access to the shared run folder and XCom output.",
     params: [
-      {
-        name: "command",
-        label: "Command",
-        type: "text",
-        required: true,
-        summary: "Shell command passed to bash -lc.",
-        details: ["Supports {{ input.* }}, {{ var.* }}, and {{ xcom.* }} templates. input.* values are shell-quoted."],
-      },
+      param("command", "Command", "text", "Shell command or script to execute; supports {{ ... }} placeholders.", true),
     ],
     templateFields: ["command"],
     examples: [
-      {
-        title: "Publish rows and a file name via XCom",
-        description:
-          "Print a valid XCOM line with echo or printf, then turn on Share output (XCom) in the Advanced tab so children can read {{ xcom.count.rows }}.",
-        language: "bash",
-        code: "echo 'XCOM {\"rows\": 42, \"file\": \"report.csv\"}'\n# or: printf '%s\\n' 'XCOM {\"rows\": 42, \"file\": \"report.csv\"}'\necho \"Wrote report.csv\"",
-      },
-      {
-        title: "Use node environment variables",
-        language: "bash",
-        code: 'echo "Loading {{ input.region }} into $STAGE"\nexport STAGE=staging',
-      },
+      { title: "Process a file and publish XCom", language: "bash", code: 'rows=$(wc -l < "$TASKOPS_RUN_DIR/export.csv")\necho "XCOM {\\"rows\\": $rows}"' },
     ],
     rules: [
       {
-        title: "Process, output, and safety",
-        body:
-          "Bash runs as its own process group with standard output and error merged into the attempt log. Cancel or timeout kills the whole process group. The process receives a small baseline environment plus the node's Environment variables (Advanced) and does not receive connection credentials or the credential key. Resource limits apply to memory, open files, file size, and CPU.",
+        title: "Output, files & environment",
+        body: "Write shared artifacts to $TASKOPS_RUN_DIR so downstream nodes and the /runs/:id Artifacts tab can access them.",
         bullets: [
-          "Without keep_working_directory, the command runs in a temporary folder deleted when the attempt ends. With it on, the command runs in the persistent {OPERATOR_WORKDIR_ROOT}/{task_id}/{node_id} folder.",
-          "Bash receives TASKOPS_RUN_DIR pointing at the run's shared file folder. Files written there appear in the run page's Artifacts tab at /runs/:id and stay until RUN_HISTORY_RETENTION_DAYS purges the run.",
-          "A non-zero exit code fails the attempt; a timeout fails it with failure_cause timeout and is never retried.",
-          "XCOM lines must start with XCOM and a space, followed by one JSON object per line. Any stdout line counts, whether printed with echo or printf; printf is not required. See the Advanced tab for the exact size and type limits.",
+          'Any stdout line starting with "XCOM " followed by a JSON object is saved (echo or printf both work).',
+          "Non-zero exit codes fail the step and are eligible for Retries.",
+          "Host secrets are excluded; add custom KEY=value pairs under Environment in Advanced.",
+          "Keep working directory reuses one persistent folder per node across runs.",
         ],
       },
     ],
     advancedNotes: [
-      "Environment & working directory: supported. env accepts KEY=value per line, and keep_working_directory persists {OPERATOR_WORKDIR_ROOT}/{task_id}/{node_id}.",
-      "timeout_seconds and max_retries apply. A timeout is not retried; transient non-zero failures can be retried.",
-      "Share output (XCom): supported. Any stdout line starting with XCOM {json} is published when Share output is on; use echo or printf.",
+      "Supports Timeout, Retries, Environment, Keep working directory, and Share output (XCom).",
+      "Print XCOM {json} lines to stdout (echo or printf) to pass values downstream.",
     ],
     xcom: {
       supported: true,
-      note: "Any stdout line starting with XCOM followed by a JSON object is parsed when the node succeeds with Share output on; print it with echo or printf.",
-      keys: ["any key your command prints as XCOM {...} (max 32 keys, 4096 characters each)"],
+      note: 'Parses any stdout line starting with "XCOM " + JSON object when Share output (XCom) is on.',
+      keys: ['any key printed as XCOM {...}'],
+      outputs: [out("<your_key>", 'Any JSON key from XCOM {"key": ...}')],
     },
   },
 
@@ -1000,90 +615,43 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "script",
     builtin: true,
     kind: "standard",
-    summary:
-      "Run Python inline in an isolated interpreter, or run a .py script mounted under PYTHON_SCRIPTS_DIR. Publishes XCOM lines and receives direct-parent XCom through environment variables.",
+    summary: "Runs inline Python code or a mounted script file with the taskops SDK for XCom, variables, and context.",
     params: [
-      {
-        name: "mode",
-        label: "Execution mode",
-        type: "select",
-        summary: "Inline code or Script file.",
-        details: ["Default inline. A legacy config that only carries a path key is refused; choose Script file explicitly."],
-      },
-      {
-        name: "code",
-        label: "Code",
-        type: "text",
-        summary: "Inline Python source, shown when mode is inline.",
-        details: [
-          "Runs in a separate python -I interpreter with source fed through stdin; syntax is pre-checked before the process starts.",
-          "Supports templates; input.* is rendered as a Python literal.",
-          "Call taskops.variable(\"KEY\") to read a task-local or centralized Variable at runtime (task-local first, then Team, then Global); taskops.variable(\"KEY\", default=...) returns a fallback when missing.",
-          "Print XCOM {json} lines (or use taskops.push_xcom) to publish outputs.",
-        ],
-      },
-      {
-        name: "script",
-        label: "Script file",
-        type: "string",
-        summary: "Relative path to a .py file under PYTHON_SCRIPTS_DIR, shown when mode is file.",
-        details: [
-          "In Script file mode the designer queries read-only GET /operators/scripts to list discovered .py files in a searchable picker while still accepting manual or templated paths (for example jobs/{{ input.script }}.py).",
-          "Absolute paths, .. segments, non-.py files, missing files, and symlinks escaping the script root are refused before start.",
-          "Example: etl/daily_sync.py. The script folder is importable from the script.",
-        ],
-      },
-      {
-        name: "args",
-        label: "Arguments",
-        type: "string[]",
-        summary: "Script CLI arguments, one per line, shown when mode is file.",
-        details: ["Each line is one argv item and supports {{ var }}, {{ input }}, and {{ xcom }} templates."],
-      },
-      {
-        name: "keep_working_directory",
-        label: "Keep working directory",
-        type: "boolean",
-        summary: "Keep this node's working folder on disk under {OPERATOR_WORKDIR_ROOT}/{task_id}/{node_id}.",
-        details: ["Off uses a temporary folder deleted when the attempt ends. The Environment block in Advanced also exposes this checkbox and env variables."],
-      },
+      param("mode", "Mode", "select", "inline (paste code below, default) or file (pick a mounted script)."),
+      param("code", "Code", "text", "inline mode: Python script source code."),
+      param("script", "Script", "string", "file mode: script path selected from the configured scripts folder."),
+      param("args", "Arguments", "string[]", "file mode: command-line arguments passed to the script (each supports templates)."),
+      param("keep_working_directory", "Keep working directory", "boolean", "Reuse this node's folder across runs instead of deleting a temp folder each time."),
     ],
     templateFields: ["code", "script", "args[]"],
     examples: [
       {
-        title: "Read upstream XCom and publish a result",
+        title: "Read context, variable, and push XCom",
         language: "python",
-        code: 'import json, os\nupstream = json.loads(os.environ["TASKOPS_XCOM_JSON"])\nrows = upstream["load"]["rows"]\nprint("got", rows, "rows")\nprint(\'XCOM {"total": \' + str(int(rows) * 2) + "}")',
-      },
-      {
-        title: "Mounted script with arguments",
-        description:
-          "Set Execution mode to Script file, script etl/daily.py, and one argument per line.",
-        language: "text",
-        code: "etl/daily.py\n--date\n{{ var.run_date }}\n--region\n{{ input.region }}",
+        code: 'import taskops\nctx = taskops.get_context()\nroot = taskops.variable("REPORT_ROOT", default=ctx["run_dir"])\ntaskops.push_xcom(date=ctx["ds"], root=root)',
       },
     ],
     rules: [
       {
-        title: "Environment injected for Python nodes",
-        body:
-          "Python, Python Branch, Python Sensor, and plugins receive TASKOPS_XCOM_JSON (direct parents' typed XCom values as JSON), TASKOPS_DOWNSTREAM_IDS (direct child node ids as JSON), TASKOPS_RUN_DIR (the run's shared file folder), and TASKOPS_CONTEXT_JSON (run_id, dag_id, attempt_id, node_id, mode, workdir, run_dir, attempt, retry_index, ds, ds_nodash, yesterday_ds, yesterday_ds_nodash, tomorrow_ds, tomorrow_ds_nodash, ts, ts_nodash, logical_date, timezone, trigger_type, dag_name). Node env can override TASKOPS_XCOM_JSON and TASKOPS_DOWNSTREAM_IDS. TASKOPS_RUN_DIR is injected after node env and cannot be overridden. TASKOPS_CONTEXT_JSON is always injected after node env and cannot be overridden. The taskops SDK is importable for get_connection, get_context, get_xcom, push_xcom, and variable.",
+        title: "Built-in taskops SDK & environment",
+        body: "Use taskops.get_context(), taskops.get_xcom(), taskops.push_xcom(), and taskops.variable() inside inline or file scripts.",
         bullets: [
-          "A Python exception or non-zero exit fails the attempt; syntax errors are refused before the interpreter starts with only a line number (no source text) in the log.",
-          "Cancel and timeout kill the process group. Memory, file size, open-file, and CPU limits apply; a limit failure reports resource limit exceeded.",
-          "Use keep_working_directory to persist files across retries and runs; without it the folder is removed when the attempt finishes.",
+          "TASKOPS_CONTEXT_JSON is always injected after node env and cannot be overridden.",
+          "Node env can override TASKOPS_XCOM_JSON and TASKOPS_DOWNSTREAM_IDS.",
+          "TASKOPS_RUN_DIR (also ctx['run_dir']) points to the shared run folder shown in Artifacts.",
+          "Context includes ds, ds_nodash, yesterday_ds, tomorrow_ds, ts, logical_date, and timezone.",
         ],
       },
     ],
     advancedNotes: [
-      "Environment & working directory: supported. Set env as KEY=value lines and/or turn on keep_working_directory; the folder is {OPERATOR_WORKDIR_ROOT}/{task_id}/{node_id} when kept.",
-      "timeout_seconds and max_retries apply. Syntax/template errors and timeouts are not retried; runtime exceptions follow the retry policy.",
-      "Share output (XCom): supported. Print XCOM {json} lines or call taskops.push_xcom(...) when Share output is on.",
+      "Supports Timeout, Retries, Environment, Keep working directory, and Share output (XCom).",
+      "TASKOPS_CONTEXT_JSON cannot be overridden by node env; TASKOPS_XCOM_JSON and TASKOPS_DOWNSTREAM_IDS can.",
     ],
     xcom: {
       supported: true,
-      note: "Prints XCOM lines to stdout (or taskops.push_xcom). Direct-parent values are also available in TASKOPS_XCOM_JSON.",
-      keys: ["any key printed as XCOM {...} or passed to taskops.push_xcom(...)"],
+      note: 'Use taskops.push_xcom(...) or print "XCOM {json}" with Share output (XCom) on.',
+      keys: ['any key printed as XCOM {...}'],
+      outputs: [out("<your_key>", "Any key from push_xcom or XCOM line")],
     },
   },
 
@@ -1093,80 +661,42 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "script",
     builtin: true,
     kind: "branch",
-    summary:
-      "Run Python inline or from a mounted script and select direct downstream nodes by printing one BRANCH marker with a JSON node id or list of node ids.",
+    summary: "Runs Python logic to pick one or more direct downstream nodes to run while skipping the rest.",
     params: [
-      {
-        name: "mode",
-        label: "Execution mode",
-        type: "select",
-        summary: "Inline code or Script file.",
-      },
-      {
-        name: "code",
-        label: "Code",
-        type: "text",
-        summary: "Inline Python source used in inline mode.",
-        details: ["Supports templates. Print a BRANCH line to choose children and optional XCOM lines to share values."],
-      },
-      {
-        name: "script",
-        label: "Script file",
-        type: "string",
-        summary: "Relative .py path under PYTHON_SCRIPTS_DIR used in file mode.",
-        details: [
-          "The designer offers a searchable read-only picker populated from GET /operators/scripts while keeping manual and templated path input enabled.",
-        ],
-      },
-      {
-        name: "args",
-        label: "Arguments",
-        type: "string[]",
-        summary: "One CLI argument per line in file mode; supports templates.",
-      },
-      {
-        name: "keep_working_directory",
-        label: "Keep working directory",
-        type: "boolean",
-        summary: "Persist this node's working folder under {OPERATOR_WORKDIR_ROOT}/{task_id}/{node_id}.",
-      },
+      param("mode", "Mode", "select", "inline (default) or file (mounted Python script)."),
+      param("code", "Code", "text", "inline mode: Python code that prints a BRANCH line."),
+      param("script", "Script", "string", "file mode: script path selected from the configured scripts folder."),
+      param("args", "Arguments", "string[]", "file mode: command-line arguments passed to the script."),
+      param("keep_working_directory", "Keep working directory", "boolean", "Reuse this node's folder across runs instead of deleting a temp folder each time."),
     ],
     templateFields: ["code", "script", "args[]"],
     examples: [
       {
-        title: "Select one or several downstream nodes",
-        description:
-          "Print exactly one BRANCH line. A JSON string selects one direct child, a JSON list selects several in parallel, and [] skips every child.",
+        title: "Choose a branch from upstream XCom",
         language: "python",
-        code: 'import json\nchosen = ["load_a", "load_b"]\nprint("BRANCH " + json.dumps(chosen))\nprint(\'XCOM {"selected": \' + str(len(chosen)) + "}")',
-      },
-      {
-        title: "Choose one child from a value",
-        language: "python",
-        code: 'ready = True\nprint(\'BRANCH "load_users"\' if ready else \'BRANCH "load_archive"\')',
+        code: 'import json, os\nrows = json.loads(os.environ["TASKOPS_XCOM_JSON"])["load"]["rows"]\nprint("BRANCH load_big" if rows > 1000 else "BRANCH load_small")',
       },
     ],
     rules: [
       {
-        title: "BRANCH contract and selection semantics",
-        body:
-          "python_branch is an executable Python node (not an inline control node): it has a process, timeout, retries, environment, and XCom like any Python node. It prints one BRANCH marker; the last marker wins. Every selected id must be a direct downstream node id. Unselected children become cancelled. A non-direct id, unknown id, invalid JSON, or missing BRANCH marker fails the attempt without retry.",
+        title: "BRANCH line & downstream rules",
+        body: 'Print "BRANCH <node_id>" (or a comma-separated list / JSON array) matching direct downstream node IDs.',
         bullets: [
-          "A code error, non-zero exit, timeout, or cancel follows normal Python node behavior.",
-          "A normal XCOM line can still publish values to the selected children.",
-          "It connects like a single-output node with any number of downstream edges, not with true/false edge labels.",
+          "TASKOPS_DOWNSTREAM_IDS lists valid direct children; unknown or non-direct IDs fail the step.",
+          "TASKOPS_CONTEXT_JSON is always injected after node env and cannot be overridden.",
+          "Unselected direct children are cancelled; join them with Trigger rule none_failed_min_one_success.",
         ],
       },
     ],
     advancedNotes: [
-      "Environment & working directory: supported (env and keep_working_directory, same behavior as Python).",
-      "timeout_seconds and max_retries apply; branch-selection errors and timeouts are not retried.",
-      "Share output (XCom): supported. Print XCOM lines in addition to the BRANCH line.",
+      "Supports Timeout, Retries, Environment, Keep working directory, and Share output (XCom).",
+      "Can publish XCOM lines alongside the BRANCH line.",
     ],
     xcom: {
       supported: true,
-      note: "Publishes XCOM lines like a Python node while selecting direct children with the BRANCH line.",
-      keys: ["any key printed as XCOM {...}"],
+      note: 'Publishes XCOM lines or taskops.push_xcom(...) alongside the BRANCH selection.',
+      keys: ['any key printed as XCOM {...}'],
+      outputs: [out("<your_key>", "Any key from push_xcom or XCOM line")],
     },
   },
 
@@ -1176,112 +706,41 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "sql",
     builtin: true,
     kind: "standard",
-    summary:
-      "Run SQL against a Data Source. By default one statement runs per attempt, in a transaction; multi-statement mode and autocommit are mutually exclusive, and fetch_mode can publish a scalar or first row as XCom.",
+    summary: "Runs SQL statements against a saved Data Source and optionally publishes the first row or scalar value.",
     params: [
-      {
-        name: "data_source",
-        label: "Data source",
-        type: "connection",
-        required: true,
-        summary: "Saved Data Source connection.",
-        details: ["Takes one connection seat while executing; if the connection's concurrency limit is full the node waits and the wait counts against timeout_seconds."],
-      },
-      {
-        name: "sql",
-        label: "SQL",
-        type: "text",
-        required: true,
-        summary: "SQL text to execute.",
-        details: ["Supports templates. By default the SQL scanner allows exactly one statement; comments and quoted strings are handled."],
-      },
-      {
-        name: "fetch_mode",
-        label: "Publish result",
-        type: "select",
-        summary: "Whether to publish a result value: none (default), scalar, or first_row.",
-        details: [
-          "none publishes nothing. scalar publishes the first column of the first row of the last result set under XCom key scalar. first_row publishes that row as a JSON object string under key first_row.",
-          "An empty result or a result with no rows logs a warning and still succeeds; it publishes nothing.",
-          "Only useful when Share output (XCom) is enabled on the node.",
-        ],
-      },
-      {
-        name: "allow_multi_statement",
-        label: "Allow multiple statements",
-        type: "boolean",
-        summary: "Run every scanned statement in order inside one transaction; any error rolls the whole batch back.",
-        details: ["Mutually exclusive with autocommit. Turning one on in the inspector clears the other; the backend refuses both together."],
-      },
-      {
-        name: "autocommit",
-        label: "Autocommit",
-        type: "boolean",
-        summary: "Switch the connection to autocommit before the first statement, for DDL that cannot run in a transaction (VACUUM, CREATE INDEX CONCURRENTLY).",
-        details: [
-          "Restores the prior setting before the connection closes. Each statement commits immediately.",
-          "Mutually exclusive with allow_multi_statement.",
-        ],
-      },
+      param("data_source", "Data source", "connection", "Saved database connection to execute against.", true),
+      param("sql", "SQL", "text", "SQL query or DML statement; supports {{ ... }} placeholders.", true),
+      param("fetch_mode", "Fetch mode", "select", "none (default), scalar (row 1 col 1), or first_row (row 1 as JSON object)."),
+      param("allow_multi_statement", "Allow multiple statements", "boolean", "Run semicolon-separated statements in one transaction (mutually exclusive with Autocommit)."),
+      param("autocommit", "Autocommit", "boolean", "Run statements outside a transaction (e.g. VACUUM / CREATE DATABASE)."),
     ],
     templateFields: ["sql"],
     examples: [
-      {
-        title: "Publish a scalar count",
-        description:
-          "Set Publish result to Scalar and turn on Share output (XCom). Downstream nodes read {{ xcom.count.scalar }}.",
-        language: "sql",
-        code: "SELECT count(*) AS total_rows FROM orders WHERE status = 'loaded'",
-      },
-      {
-        title: "Multi-statement batch in one transaction",
-        description: "Enable Allow multiple statements and leave Autocommit off. Any error rolls back all statements.",
-        language: "sql",
-        code: "DELETE FROM staging_orders;\nINSERT INTO staging_orders SELECT * FROM orders WHERE created_at >= CURRENT_DATE;",
-      },
-      {
-        title: "Autocommit DDL",
-        description: "Enable Autocommit for statements that require their own transaction; keep Allow multiple statements off.",
-        language: "sql",
-        code: "CREATE INDEX CONCURRENTLY idx_orders_status ON orders (status)",
-      },
+      { title: "Fetch a single count to pass downstream", language: "sql", code: "SELECT COUNT(*) FROM orders WHERE order_date = '{{ ds }}'" },
     ],
     rules: [
       {
-        title: "allow_multi_statement and autocommit are mutually exclusive",
-        body:
-          "With allow_multi_statement off, SQL Execute accepts a single statement and refuses a second one. With it on, all scanned statements run in order in one transaction and any error rolls the entire batch back. With autocommit on, each statement commits immediately, so the one-transaction guarantee cannot hold — enabling both is refused by validation and by the runtime.",
+        title: "Statement mode & empty results",
+        body: "By default, one statement runs inside a transaction and commits on success.",
         bullets: [
-          "The default (both off) runs one statement and commits once at the end; on error it rolls back.",
-          "fetch_mode publishes the last result set produced by the batch when multi-statement is on.",
+          "Allow multiple statements and Autocommit are mutually exclusive — pick at most one.",
+          "With scalar or first_row fetch mode, an empty result logs a warning and publishes no XCom keys.",
+          "Use {{ input.<name> }} for safe SQL quoting; {{ var.* }} and {{ xcom.* }} insert literal text.",
         ],
-      },
-      {
-        title: "fetch_mode XCom key structure",
-        body:
-          "scalar wraps the first column of the first fetched row under key scalar. first_row stores a JSON object string under key first_row — downstream {{ xcom.<node_id>.first_row }} is a text value containing JSON, not a nested path lookup. Columns are serialized with strings for dates/decimals; non-finite floats become text. Publishing obeys the standard XCom limits (32 keys, 4096 characters per value) and requires Share output on; a value too large is logged and skipped without failing the statement.",
-        bullets: [
-          "scalar value: number, boolean, or string. A NULL first column publishes nothing.",
-          "Publish XCom is off by default: fetch_mode none does not publish even if Share output is on.",
-          "The statement timeout is derived from timeout_seconds where the driver supports it.",
-        ],
-      },
-      {
-        title: "Single-statement guard",
-        body:
-          "The SQL scanner splits statements while respecting quotes, comments, and PostgreSQL dollar quoting. With Allow multiple statements off, more than one statement fails before connecting. Data-modifying statements are allowed in SQL Execute (unlike the read-only SQL Check, Branch, Export, and Sensor nodes).",
       },
     ],
     advancedNotes: [
-      "timeout_seconds and max_retries apply. A timeout kills the statement/attempt with failure_cause timeout and is not retried; driver or SQL errors may be retried. Statement timeouts are applied where the driver supports them.",
-      "allow_multi_statement and autocommit are mutually exclusive and are configured on the Config tab; fetch_mode controls the XCom keys.",
-      "Share output (XCom): supported. Set Publish result to Scalar or First row and turn Share output on; scalar publishes key scalar, First row publishes key first_row.",
-      "No Environment block: only the SQL-specific options are shown in Config.",
+      "Supports Timeout, Retries, and Share output (XCom).",
+      "Fetch mode scalar publishes key scalar; first_row publishes key first_row (JSON object text).",
     ],
     xcom: {
       supported: true,
-      note: "Publishes only when fetch_mode is scalar or first_row and Share output is on. An empty result logs a warning and publishes nothing.",
-      keys: ["scalar", "first_row (JSON object text)"],
+      note: "Published only when Fetch mode is scalar or first_row and Share output (XCom) is on.",
+      keys: ["scalar", "first_row"],
+      outputs: [
+        out("scalar", "Single value from row 1, col 1"),
+        out("first_row", "First row as JSON object text"),
+      ],
     },
   },
 
@@ -1291,71 +750,39 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "sql",
     builtin: true,
     kind: "standard",
-    summary:
-      "Run one read-only SQL statement and fail unless the result passes the selected check mode. Failed checks are deterministic and never retried.",
+    summary: "Runs a read-only SQL quality check and fails the step unless the result passes.",
     params: [
-      {
-        name: "data_source",
-        label: "Data source",
-        type: "connection",
-        required: true,
-        summary: "Saved Data Source connection.",
-      },
-      {
-        name: "sql",
-        label: "SQL",
-        type: "text",
-        required: true,
-        summary: "One read-only result statement (SELECT or similar).",
-        details: [
-          "Write keywords (INSERT, UPDATE, DELETE, DDL, etc.) and SELECT INTO are refused. Multi-statement SQL is refused.",
-          "Supports templates; input.* is rendered as a SQL literal.",
-        ],
-      },
-      {
-        name: "check_mode",
-        label: "Check mode",
-        type: "select",
-        summary: "truthy (default) or row_exists.",
-        details: [
-          "truthy requires a first row and every value in that row to be truthy; false values fail the check and report the column names.",
-          "row_exists requires at least one row; the first column value does not matter.",
-        ],
-      },
+      param("data_source", "Data source", "connection", "Saved database connection to query.", true),
+      param("sql", "SQL", "text", "Single read-only SELECT query to validate data.", true),
+      param("check_mode", "Check mode", "select", "truthy (default: row 1 col 1 must be truthy) or row_exists (at least one row)."),
     ],
     templateFields: ["sql"],
     examples: [
-      {
-        title: "Check a count is greater than zero",
-        language: "sql",
-        code: "SELECT count(*) > 0 AS ok FROM orders WHERE loaded_at >= CURRENT_DATE",
-      },
-      {
-        title: "Check that today's file record exists",
-        description: "Use Row exists; any returned row passes.",
-        language: "sql",
-        code: "SELECT 1 FROM daily_files WHERE business_date = CURRENT_DATE",
-      },
+      { title: "Ensure today's batch has rows", language: "sql", code: "SELECT COUNT(*) > 0 FROM orders WHERE order_date = '{{ ds }}'" },
     ],
     rules: [
       {
-        title: "Pass/fail and read-only guard",
-        body:
-          "The query must be exactly one read-only result statement. A query that returns no rows, returns no result set, or fails truthy evaluation ends the attempt with a deterministic failure (retryable = false), so max_retries does not retry it. The first row is always logged before the pass/fail decision. A SQL driver error still follows the normal retry policy.",
+        title: "Read-only & failure behavior",
+        body: "Write statements (INSERT, UPDATE, DELETE, DDL, SELECT INTO) and multiple statements are blocked.",
         bullets: [
-          "On success the operator logs passed, check_mode, and first_row (JSON text) as XCom; they are stored only when Share output (XCom) is on.",
-          "SELECT INTO and mutation keywords are rejected by the shared read-only guard.",
+          "Empty results fail both truthy and row_exists checks.",
+          "Failed checks are not retried (only connection errors retry).",
         ],
       },
     ],
     advancedNotes: [
-      "timeout_seconds and max_retries apply. A failed check is deterministic and never retried; a timeout is not retried.",
-      "Share output (XCom): supported. On success the built-in keys are passed, check_mode, and first_row (JSON object text).",
+      "Supports Timeout, Retries (for connection errors only), and Share output (XCom).",
+      "Publishes passed, check_mode, and first_row on success.",
     ],
     xcom: {
       supported: true,
-      note: "On success publishes passed, check_mode, and first_row when Share output is on.",
-      keys: ["passed", "check_mode", "first_row (JSON object text)"],
+      note: "Published on success when Share output (XCom) is on.",
+      keys: ["passed", "check_mode", "first_row"],
+      outputs: [
+        out("passed", "Always true on success"),
+        out("check_mode", "truthy or row_exists"),
+        out("first_row", "First row as JSON object text"),
+      ],
     },
   },
 
@@ -1365,68 +792,29 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "sql",
     builtin: true,
     kind: "branch",
-    summary:
-      "Run one read-only SQL query and route the run either by a boolean first column (true/false labeled edges) or by node ids returned in the first column.",
+    summary: "Runs a read-only SQL query and chooses the next downstream node(s) from the result.",
     params: [
-      {
-        name: "data_source",
-        label: "Data source",
-        type: "connection",
-        required: true,
-        summary: "Saved Data Source connection.",
-      },
-      {
-        name: "sql",
-        label: "SQL",
-        type: "text",
-        required: true,
-        summary: "One read-only result statement; templates are supported.",
-        details: ["Mutation keywords, SELECT INTO, and multiple statements are refused."],
-      },
-      {
-        name: "mode",
-        label: "Branch mode",
-        type: "select",
-        summary: "boolean (default) or node_id.",
-        details: [
-          "boolean reads the first column of the first row, parses an Airflow-style boolean, and follows the matching true or false labeled outgoing edge.",
-          "node_id reads every row's first column as a direct downstream node id; it needs a text value for every row. Duplicates keep their first position; no rows selects no child.",
-        ],
-      },
+      param("data_source", "Data source", "connection", "Saved database connection to query.", true),
+      param("sql", "SQL", "text", "Single read-only query returning a boolean or downstream node ID(s).", true),
+      param("mode", "Mode", "select", "boolean (routes true and false edges) or node_id (routes matching direct child IDs)."),
     ],
     templateFields: ["sql"],
     examples: [
-      {
-        title: "Boolean branch",
-        description:
-          "Create exactly two outgoing edges labeled true and false. Accepted values: 1/true/t/yes/y/on and 0/false/f/no/n/off (case-insensitive strings).",
-        language: "sql",
-        code: "SELECT count(*) > 0 AS has_new_data FROM orders WHERE loaded_at >= CURRENT_DATE",
-      },
-      {
-        title: "Node-id branch",
-        description:
-          "Every returned value must name a direct child node id. This example selects children load_a and load_b in parallel.",
-        language: "sql",
-        code: "SELECT 'load_a' AS next_node\nUNION ALL\nSELECT 'load_b'",
-      },
+      { title: "Route true/false based on row count", language: "sql", code: "SELECT COUNT(*) > 0 FROM staging_events WHERE day = '{{ ds }}'" },
     ],
     rules: [
       {
-        title: "Mode pairing and failures",
-        body:
-          "boolean mode requires the first column to parse as boolean; an empty result, a value outside the accepted sets (including integers other than 0/1), or an unparseable value fails the attempt without retry. It also requires exactly two outgoing edges labeled true and false; the matching edge runs and the other child is cancelled. node_id mode requires every first-column value to be text and a direct downstream node id; an unknown or non-direct id fails without retry, no rows skips every child, and duplicates keep their first position. SQL driver errors follow the normal retry policy.",
+        title: "Routing rules",
+        body: "Read-only single statement only; writes and multi-statement SQL are rejected.",
         bullets: [
-          "Unselected direct children become cancelled, and a none_failed_min_one_success join can wait for the selected path.",
-          "SQL Branch is an executable node: it has timeout_seconds and max_retries in Advanced, but no Environment block and no XCom output switch.",
+          "boolean mode requires outgoing edges labeled true and false.",
+          "node_id mode matches direct child IDs; unknown IDs fail the step.",
+          "Join reconverging paths downstream with Trigger rule none_failed_min_one_success.",
         ],
       },
     ],
-    advancedNotes: [
-      "timeout_seconds and max_retries apply. Malformed results and timeouts are not retried; driver errors may be.",
-      "Share output (XCom): not available for SQL Branch. It only routes the graph; publish values from a downstream or upstream SQL Execute instead.",
-    ],
-    xcom: { supported: false, note: "SQL Branch routes edges and publishes no XCom output.", keys: [] },
+    advancedNotes: ["Supports Timeout and Retries (transient DB errors only). No Share output (XCom) switch."],
+    xcom: { supported: false, note: "SQL Branch routes edges and publishes no XCom.", keys: [] },
   },
 
   sql_export: {
@@ -1435,98 +823,49 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "sql",
     builtin: true,
     kind: "standard",
-    summary:
-      "Export one read-only query to CSV, or several worksheets to XLSX, into the run's shared file folder for downstream transfers and emails.",
+    summary: "Exports SQL query results to a CSV or multi-sheet XLSX file in the shared run folder.",
     params: [
-      {
-        name: "data_source",
-        label: "Data source",
-        type: "connection",
-        required: true,
-        summary: "Saved Data Source connection.",
-      },
-      {
-        name: "format",
-        label: "Format",
-        type: "select",
-        summary: "csv (one query, one file) or xlsx (one worksheet per sheet query).",
-      },
-      {
-        name: "sql",
-        label: "SQL",
-        type: "text",
-        required: true,
-        summary: "CSV only: one read-only result statement.",
-        details: ["Mutation keywords, SELECT INTO, and multiple statements are refused. Templates are supported."],
-      },
-      {
-        name: "encoding",
-        label: "Encoding",
-        type: "select",
-        summary: "CSV only: utf-8-sig (UTF-8 with BOM, default) or utf-8.",
-      },
-      {
-        name: "filename_prefix",
-        label: "File name prefix",
-        type: "string",
-        summary: "Optional prefix for the output file name; TaskOps appends the attempt id and extension with no extra separator.",
-        details: [
-          "Absent (the inspector omits a blank field) produces export-<attempt_id>.csv or .xlsx. Prefix \"report-\" produces report-<attempt_id>.csv; an explicit empty string is refused.",
-          "Maximum 120 characters; '.', '..', slashes, backslashes, and NUL are refused.",
-          "Supports templates.",
-        ],
-      },
-      {
-        name: "sheets",
-        label: "Sheets",
-        type: "array",
-        summary: "XLSX only: list of { name, sql } worksheets, each with one read-only statement.",
-        details: [
-          "Sheet name: 1 to 31 characters, cannot start or end with an apostrophe, and cannot contain : \\ / ? * [ ] or control characters. Names are unique case-insensitively.",
-          "A single sheet with a blank name becomes Sheet1; any other blank sheet name is refused.",
-          "Each sheet query supports templates.",
-        ],
-      },
+      param("data_source", "Data source", "connection", "Saved database connection to export from.", true),
+      param("format", "Format", "select", "csv (default) or xlsx (supports multiple sheets)."),
+      param("sql", "SQL", "text", "Read-only query to export (used for CSV or single-sheet XLSX)."),
+      param("encoding", "Encoding", "select", "CSV character encoding: utf-8-sig (Excel-friendly default) or utf-8."),
+      param("filename_prefix", "Filename prefix", "string", "Optional prefix (max 120 chars; no slashes or '..'). Default writes export-<attempt>.csv/xlsx."),
+      param("sheets", "Sheets", "array", "XLSX only: list of { name, sql } tabs (name 1–31 chars, unique)."),
     ],
     templateFields: ["sql", "filename_prefix", "sheets[].name", "sheets[].sql"],
     examples: [
       {
-        title: "Export CSV and hand off via XCom",
-        description:
-          "Turn on Share output (XCom). Downstream SFTP local_path, HTTP Body file, or Send Email attachments can use {{ xcom.export.output_path }}.",
-        language: "sql",
-        code: "SELECT order_id, customer, total\nFROM orders\nWHERE created_at >= CURRENT_DATE",
-      },
-      {
-        title: "XLSX with two worksheets",
-        description:
-          "Set Format to Excel (XLSX), add sheets Orders and Totals, and give each a read-only query.",
+        title: "Daily CSV report ready for email or SFTP",
         language: "json",
-        code: '{\n  "format": "xlsx",\n  "filename_prefix": "daily-",\n  "sheets": [\n    { "name": "Orders", "sql": "SELECT * FROM orders" },\n    { "name": "Totals", "sql": "SELECT sum(total) AS total FROM orders" }\n  ]\n}',
+        code: '{\n  "data_source": "warehouse",\n  "format": "csv",\n  "filename_prefix": "orders-{{ ds }}-",\n  "sql": "SELECT * FROM orders WHERE order_date = \'{{ ds }}\'"\n}',
       },
     ],
     rules: [
       {
-        title: "Output path and downstream file transfer",
-        body:
-          "The file is written atomically to the run's shared file folder {OPERATOR_WORKDIR_ROOT}/files/{task_id}/{run_id}. When at least one row is exported, the operator publishes XCom keys row_count, format, output_path, and byte_size (plus sheets for XLSX, a JSON string of [{name,row_count}]). If the query returns zero rows, no file is created; it logs row_count 0, the format, and for XLSX sheets \"[]\", with no output_path. Downstream SFTP (local_path), HTTP (body_source=file, body_file), and Send Email (attachments) resolve paths relative to this same shared run folder — use {{ xcom.<node_id>.output_path }} instead of hardcoding the attempt-id filename. The upstream must have Share output (XCom) on. Values are streamed in batches; numeric and string cells are formatted as text for CSV and as inline strings/numbers for XLSX.",
+        title: "Using the exported file downstream",
+        body: "Turn on Share output (XCom) and pass {{ xcom.<node>.output_path }} to SFTP, HTTP body_file, File Import, or Send Email attachments.",
         bullets: [
-          "Read-only guard: one statement per query, no mutation keywords, and no SELECT INTO. Export rejects non-finite numeric values and control characters.",
-          "The shared run folder is kept after the run finishes. Open the run page's Artifacts tab at /runs/:id to view and download exported CSV/XLSX files; they stay until the run is purged by RUN_HISTORY_RETENTION_DAYS.",
-          "With Share output off, the file is still written and the XCOM line stays in the log, but downstream {{ xcom.* }} references fail with xcom missing.",
-          "This operator does not use keep_working_directory; its output location is the run file folder, not the operator cwd.",
+          "Files are saved inside the run folder and downloadable from the /runs/:id Artifacts tab.",
+          "If zero rows match, row_count is 0 and no file or output_path is created.",
+          "XLSX sheet names: 1–31 chars, cannot start/end with apostrophe or contain : \\ / ? * [ ].",
         ],
       },
     ],
     advancedNotes: [
-      "timeout_seconds and max_retries apply. Timeouts and export validation errors are not retried; transient SQL/network errors may be.",
-      "Share output (XCom): supported. Publishes row_count, format, output_path, byte_size, and sheets (XLSX) when a file is produced.",
-      "No Environment block: file hand-off uses the shared run file folder, not a per-node working directory.",
+      "Supports Timeout, Retries, and Share output (XCom).",
+      "Exports write to the run's shared folder; zero rows publishes row_count 0 without output_path.",
     ],
     xcom: {
       supported: true,
-      note: "Publishes the output file metadata when at least one row is exported; zero rows publishes row_count 0 and no output_path.",
-      keys: ["row_count", "format", "output_path", "byte_size", "sheets (XLSX, JSON text)"],
+      note: "File metadata published when rows > 0; zero rows emits row_count 0 without output_path.",
+      keys: ["row_count", "format", "output_path", "byte_size", "sheets"],
+      outputs: [
+        out("output_path", "Relative path in run folder"),
+        out("row_count", "Total exported rows"),
+        out("format", "csv or xlsx"),
+        out("byte_size", "Exported file size in bytes"),
+        out("sheets", "XLSX sheet stats (JSON text)"),
+      ],
     },
   },
 
@@ -1536,139 +875,53 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "sql",
     builtin: true,
     kind: "standard",
-    summary:
-      "Import a CSV or XLSX file from the run file folder, or a pinned Run Input file, into an existing database table with parameterized batch inserts in one transaction.",
+    summary: "Loads a CSV or XLSX file from the run folder or a Run Input into an existing database table.",
     params: [
-      {
-        name: "data_source",
-        label: "Data source",
-        type: "connection",
-        required: true,
-        summary: "Saved Data Source connection for the target database (PostgreSQL, MySQL, or Oracle).",
-        details: ["Inherits Team Scope, credential encryption, connection seat limits, and the delete 409 guard."],
-      },
-      {
-        name: "source_path",
-        label: "Source path",
-        type: "string",
-        required: true,
-        summary: "Relative path inside the run's shared file folder, such as orders.csv.",
-        details: [
-          "Supports templates such as {{ xcom.export.output_path }} and {{ input.<file_field> }}. Run Input file paths resolve inside this run's pinned input folder.",
-          "Absolute paths outside the run folder or this run's pinned input folder, backslashes, drive paths, '..', and symlink escapes are rejected.",
-        ],
-      },
-      {
-        name: "file_format",
-        label: "File format",
-        type: "select",
-        summary: "auto (default, inferred from .csv or .xlsx), csv, or xlsx.",
-      },
-      {
-        name: "sheet_name",
-        label: "Sheet name",
-        type: "string",
-        summary: "XLSX only: worksheet name to read. Blank uses the first sheet; an unknown sheet fails without writing.",
-      },
-      {
-        name: "delimiter",
-        label: "Delimiter",
-        type: "string",
-        summary: "CSV only: one-character field separator; default comma.",
-        details: ["A literal tab is accepted. Empty, multi-character, CR, LF, and NUL delimiters are refused."],
-      },
-      {
-        name: "encoding",
-        label: "Encoding",
-        type: "string",
-        summary: "CSV text encoding; default utf-8. A UTF-8 BOM from SQL Export is accepted automatically.",
-      },
-      {
-        name: "target_table",
-        label: "Target table",
-        type: "string",
-        required: true,
-        summary: "Existing target table as table or schema.table; must match ^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)?$.",
-        details: ["Never templated. SQL injection attempts in the table name are refused before connecting; CREATE TABLE and UPSERT/MERGE are out of scope."],
-      },
-      {
-        name: "write_mode",
-        label: "Write mode",
-        type: "select",
-        summary: "append (default) or truncate_insert.",
-        details: ["truncate_insert clears the target and inserts in the same transaction; any error rolls the clear and all earlier batches back."],
-      },
-      {
-        name: "column_mapping",
-        label: "Column mapping",
-        type: "object | string",
-        summary: 'Optional JSON object mapping file headers to database columns, for example {"Order ID": "order_id"}.',
-        details: [
-          "When omitted or empty, the header row is used directly and every header must be a valid SQL column identifier (letters, digits, underscore).",
-          "When present, only mapped headers are imported in mapping order; every mapped header must exist, mapped columns must be valid identifiers, and duplicate targets are refused.",
-        ],
-      },
-      {
-        name: "batch_size",
-        label: "Batch size",
-        type: "number",
-        summary: "Rows per parameterized batch INSERT; default 1000, clamped to 1..10000.",
-      },
-      {
-        name: "max_rows",
-        label: "Max rows",
-        type: "number",
-        summary: "Safety ceiling for data rows; default 100000. Exceeding it fails the attempt and rolls the whole load back.",
-      },
+      param("data_source", "Data source", "connection", "Saved database connection containing the target table (respects Team Scope).", true),
+      param("source_path", "Source path", "string", "Run-folder path (e.g. {{ xcom.export.output_path }}) or a file Run Input ({{ input.file }}).", true),
+      param("file_format", "File format", "select", "auto (detect from extension, default), csv, or xlsx."),
+      param("sheet_name", "Sheet name", "string", "XLSX only: sheet tab to import (defaults to first sheet)."),
+      param("delimiter", "Delimiter", "string", "CSV column separator (default comma ',')."),
+      param("encoding", "Encoding", "string", "CSV text encoding (default utf-8)."),
+      param("target_table", "Target table", "string", "Existing table name to insert rows into (not templated).", true),
+      param("write_mode", "Write mode", "select", "append (add rows, default) or truncate_insert (clear table first in the same transaction)."),
+      param("column_mapping", "Column mapping", "text", "Optional JSON object mapping file headers to database column names."),
+      param("batch_size", "Batch size", "number", "Rows per batch INSERT (default 1,000, range 1–10,000)."),
+      param("max_rows", "Max rows", "number", "Safety cap on imported rows (default 100,000). Exceeding it rolls back the load."),
     ],
     templateFields: ["source_path"],
     examples: [
       {
-        title: "Round-trip SQL Export CSV into an existing table",
-        description:
-          "Connect SQL Export → File Import and enable Share output (XCom) on the export. Auto detects .csv from the rendered output_path.",
+        title: "Import an exported CSV into staging",
         language: "json",
-        code: '{\n  "data_source": "warehouse",\n  "source_path": "{{ xcom.export.output_path }}",\n  "target_table": "public.orders_import",\n  "write_mode": "append",\n  "batch_size": 1000\n}',
-      },
-      {
-        title: "Import an uploaded XLSX sheet with column mapping",
-        description:
-          "Define a file input named feed on Start, choose the Orders worksheet, and map its formatted headers to database column names.",
-        language: "json",
-        code: '{\n  "data_source": "warehouse",\n  "source_path": "{{ input.feed }}",\n  "sheet_name": "Orders",\n  "target_table": "public.orders",\n  "write_mode": "truncate_insert",\n  "column_mapping": "{\\"Order ID\\": \\"order_id\\", \\"Customer\\": \\"customer_name\\"}"\n}',
+        code: '{\n  "data_source": "warehouse",\n  "source_path": "{{ xcom.export.output_path }}",\n  "target_table": "staging_orders",\n  "write_mode": "truncate_insert"\n}',
       },
     ],
     rules: [
       {
-        title: "Single-transaction parameterized load",
-        body:
-          "Every data row is inserted through DB-API parameter placeholders (executemany) in one transaction. Cell values are never interpolated into SQL, so quotes, semicolons, and SQL injection payloads are stored as data or rejected by the database. Any mid-batch database error rolls back every earlier batch and the truncate_insert clear, leaving zero partial rows. The target table must already exist; CREATE TABLE and UPSERT/MERGE conflict clauses are out of scope.",
+        title: "Limits, safety & preview mode",
+        body: "All rows load inside one transaction using parameterized inserts — any error rolls back the entire import.",
         bullets: [
-          "truncate_insert uses a transactional DELETE FROM before inserting so rollback works on PostgreSQL, MySQL, and Oracle alike.",
-          "Headers must be non-empty and unique (case-insensitively); without column_mapping every header must be a valid SQL column identifier. Invalid target_table, mapped columns, headers, or SQL injection attempts are refused before any clear or insert executes.",
-          "The file must be a regular file no larger than 64 MiB, and at most max_rows data rows are accepted. CSV rows must match the header column count; XLSX trailing empty cells are padded. Empty CSV cells import as NULL.",
-        ],
-      },
-      {
-        title: "Run-folder paths and pinned Run Input files",
-        body:
-          "Relative source_path resolves inside {OPERATOR_WORKDIR_ROOT}/files/{task_id}/{run_id}, matching SFTP and HTTP run-file rules; a missing file or a symlink pointing outside is refused. After template rendering, an absolute path is accepted only when it resolves inside this run's shared folder or this run's pinned to-input-<run_id>-<token> folder created for {{ input.<file_field> }}. Any other absolute path, '..', backslash, drive prefix, or pinned-folder symlink is rejected. Dry-run validates a static path and file existence, identifiers, mapping, and data source resolution/credentials, but never opens the database or writes rows; a dynamic path is checked at run time. Debug and try-run previews (ctx.preview) read the file, validate mapping and database types/constraints by executing the load inside a transaction that is always rolled back before returning — no DELETE, INSERT, or commit is persisted. The log clearly marks 'preview only' and validates the row count, and target table rows remain untouched (in a preview, XCom rows_imported is the validated row count, not persisted rows). Single-node Try-run uses a fresh empty run_dir, so test files produced earlier in the graph with full-task Debug or a formal run instead.",
-        bullets: [
-          "CSV supports delimiter (one character, default comma) and encoding (default utf-8); SQL Export's UTF-8 BOM round-trips cleanly. XLSX reads the first worksheet or the named sheet, handles shared and inline strings, numbers, booleans, and sparse cells.",
-          "Uploaded Run Input files are temporary for the node attempt and removed when the attempt ends; the XCom source_path records the rendered path.",
+          "Max file size is 64 MiB; symlinks and paths outside the run/input folder are blocked.",
+          "Target table must already exist (CREATE TABLE and UPSERT are not supported).",
+          "Test this node validates and counts rows in a rolled-back preview without committing changes.",
+          "Disallowed Team Scope connections return 409.",
         ],
       },
     ],
     advancedNotes: [
-      "timeout_seconds and max_retries apply. Debug and try-run previews validate the file, mapping, and database types/constraints in a transaction that is always rolled back and never committed, logging 'preview only' / validated rows without changing target data; dry-run validates static existence, identifiers, and connection resolution without opening the database. Cancel, timeout, file/identifier validation errors, sheet errors, and max_rows overflow are deterministic and not retried; transient database errors may be retried.",
-      "Share output (XCom): supported. On success auto-publishes rows_imported, target_table, and source_path when Share output is on.",
-      "Single-node Try-run starts with a fresh empty run_dir (it can use only its own pinned Run Input files), so test a file_import that consumes files produced earlier in the graph with full-task Debug or a formal run instead.",
-      "No Environment block: File Import reads only the run file folder or pinned Run Input files and uses the saved Data Source Team Scope and delete 409 guard.",
+      "Supports Timeout, Retries, and Share output (XCom). No Environment block.",
+      "Publishes rows_imported, target_table, and source_path on success.",
     ],
     xcom: {
       supported: true,
-      note: "On success publishes rows_imported (integer), target_table, and source_path when Share output is on. In debug/try-run previews the log marks preview only and rows_imported is the validated row count; no rows are persisted.",
+      note: "Published on success when Share output (XCom) is on (preview reports validated row count).",
       keys: ["rows_imported", "target_table", "source_path"],
+      outputs: [
+        out("rows_imported", "Number of imported rows"),
+        out("target_table", "Destination table name"),
+        out("source_path", "Resolved input file path"),
+      ],
     },
   },
 
@@ -1678,108 +931,47 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "files",
     builtin: true,
     kind: "standard",
-    summary:
-      "Compress files into a ZIP or GZIP archive, or extract a ZIP or GZIP archive inside the shared run file folder, with Zip Slip and archive-size guards.",
+    summary: "Creates or extracts ZIP and GZIP archives strictly inside the run's shared file folder.",
     params: [
-      {
-        name: "action",
-        label: "Action",
-        type: "select",
-        summary: "compress (default) packs source files into one archive; extract unpacks one archive.",
-        details: [
-          "Extract requires exactly one archive path and refuses glob wildcards.",
-        ],
-      },
-      {
-        name: "format",
-        label: "Format",
-        type: "select",
-        summary: "zip (default) or gzip.",
-        details: [
-          "Python standard library zipfile and gzip only; password-protected ZIP, RAR, and 7z archives are out of scope.",
-        ],
-      },
-      {
-        name: "source_paths",
-        label: "Source paths",
-        type: "string | string[]",
-        required: true,
-        summary:
-          "Compress: one or more relative paths or glob patterns inside the run folder, such as exports/*.xlsx, as a list or comma/newline-separated text. Extract: one archive path.",
-        details: [
-          "Supports templates such as {{ xcom.export.output_path }}. GZIP compression requires exactly one matched regular file; ZIP accepts one or more and stores clean run-folder-relative member names.",
-          "Absolute paths, '..', backslashes, drive prefixes, and symlink components are rejected. Glob patterns match regular files under the run folder only; a glob match that hits a symlink is rejected and fails the attempt rather than being skipped, while hidden paths are skipped.",
-        ],
-      },
-      {
-        name: "output_path",
-        label: "Output path",
-        type: "string",
-        required: true,
-        summary:
-          "Compress: target .zip/.gz archive file. Extract: destination folder (ZIP, or GZIP when it ends with / or already exists as a folder) or destination file.",
-        details: [
-          "Strictly relative inside the run folder; parent folders are created inside run_dir. Supports templates.",
-          "For GZIP folder output the file name is derived from the archive name (report.csv.gz -> report.csv, bundle.tgz -> bundle.tar).",
-        ],
-      },
-      {
-        name: "overwrite",
-        label: "Overwrite",
-        type: "boolean",
-        summary:
-          "true (default) replaces existing output files; false fails before writing when the output archive or any extracted file already exists.",
-      },
+      param("action", "Action", "select", "compress (pack files, default) or extract (unpack archive)."),
+      param("format", "Format", "select", "zip (multi-file archive, default) or gzip (single file)."),
+      param("source_paths", "Source paths", "string", "Relative run-folder path(s); ZIP compress accepts comma-separated or glob patterns.", true),
+      param("output_path", "Output path", "string", "Relative output archive file (compress) or destination folder/file (extract).", true),
+      param("overwrite", "Overwrite", "boolean", "Allow replacing existing output files (default on)."),
     ],
     templateFields: ["source_paths", "output_path"],
     examples: [
       {
-        title: "Zip SQL Export files and hand off via XCom",
-        description:
-          "Connect SQL Export → File Compress with Share output (XCom) on the export; downstream SFTP, Send Email, or File Import can read {{ xcom.pack.output_path }} or an extracted path.",
+        title: "Zip an exported CSV for SFTP upload",
         language: "json",
-        code: '{\n  "action": "compress",\n  "format": "zip",\n  "source_paths": "{{ xcom.export.output_path }}",\n  "output_path": "archives/orders.zip",\n  "overwrite": true\n}',
-      },
-      {
-        title: "Extract an archive inside the run folder",
-        description:
-          "The source_paths field accepts one archive path; output_path is the destination folder. {{ xcom.unpack.files }} is JSON text listing the extracted run-relative paths.",
-        language: "json",
-        code: '{\n  "action": "extract",\n  "format": "zip",\n  "source_paths": "archives/orders.zip",\n  "output_path": "unpacked/orders",\n  "overwrite": true\n}',
+        code: '{\n  "action": "compress",\n  "format": "zip",\n  "source_paths": "{{ xcom.export.output_path }}",\n  "output_path": "archives/orders-{{ ds }}.zip"\n}',
       },
     ],
     rules: [
       {
-        title: "Strict path safety, Zip Slip and archive limits",
-        body:
-          "Every source and output path must stay strictly inside {OPERATOR_WORKDIR_ROOT}/files/{task_id}/{run_id}: absolute paths, '..', '.', empty segments, backslashes, drive prefixes, and symlinks at any component are rejected with clear errors. ZIP extraction validates every archive member before any bytes are written: absolute member names, '..' components, symlink or special entries, encrypted or duplicate members, and conflicting file/directory names are refused (Zip Slip protection). Uncompressed size is capped at 500 MiB by default (OPERATOR_MAX_ARCHIVE_BYTES, bytes) and total entries at 1000 (OPERATOR_MAX_ARCHIVE_FILES); the declared sizes are checked up front and the real decompressed stream is bounded while copying, so a lying header aborts cleanly before writing excessive data (Zip Bomb protection). Nothing is left behind on failure: extraction stages files in a hidden .partial folder inside run_dir and moves them into place only after the whole archive succeeds.",
+        title: "Archive safety & limits",
+        body: "All paths must stay inside the run's shared folder — absolute paths, '..', and symlinks are blocked.",
         bullets: [
-          "ZIP compression keeps clean run-folder-relative member names (for example exports/day1.csv); glob expansion skips hidden paths (including .partial) and the output archive itself, but a glob match that hits a symlink is rejected and fails the attempt rather than being skipped.",
-          "GZIP compression requires exactly one matched regular source file (0 or more than 1 is refused) and writes a deterministic archive (mtime 0, no embedded filename). GZIP extraction derives the output file name from the archive when output_path is a folder (trailing / or an existing directory).",
-          "Only Python standard library zipfile and gzip are used; password-encrypted ZIP, RAR, and 7z archives are out of scope and rejected.",
-        ],
-      },
-      {
-        title: "Outputs, XCom, and downstream hand-off",
-        body:
-          "Compressed archives and extracted files live in the shared run file folder, so they appear in the run page Artifacts tab at /runs/:id and can be downloaded until RUN_HISTORY_RETENTION_DAYS purges the run. On success the operator publishes XCom keys output_path (string), file_count (integer), size_bytes (integer; archive size for compress, total extracted bytes for extract), and files (bounded JSON array text of run-relative paths, at most 50 entries). Use {{ xcom.<node>.output_path }} in downstream file_import, sftp, HTTP body_file, Send Email attachments, or another file_compress node; {{ xcom.<node>.files }} is JSON text, not a plain path list.",
-        bullets: [
-          "overwrite=false refuses to replace an existing output archive or any existing extracted target file before writing; overwrite=true replaces files atomically through a .partial file.",
-          "dry-run validates config shape and static paths (and static source existence) without writing files; dynamic template paths are validated at run time. Full-task Debug and try-run previews run the operation in that run's own shared run folder so downstream previews can use the output; single-node Try-run starts with a fresh empty run_dir (only its own pinned Run Input files are available), so use full-task Debug or a formal run to test files produced earlier in the graph.",
-          "Share output (XCom) off still writes the files and leaves the XCOM line in the log, but downstream {{ xcom.* }} references fail with xcom missing.",
+          "Protected against Zip Slip (path escape) and Zip Bomb (oversized expansion).",
+          "Default caps: 500 MiB total archive bytes and 1,000 files per archive.",
+          "Outputs appear in the /runs/:id Artifacts tab and pair easily with File Import or SFTP.",
         ],
       },
     ],
     advancedNotes: [
-      "timeout_seconds and max_retries apply. Path, Zip Slip, symlink, archive-size, and overwrite validation errors are deterministic and not retried.",
-      "Share output (XCom): supported. On success auto-publishes output_path, file_count, size_bytes, and files (bounded JSON array text).",
-      "Single-node Try-run starts with a fresh empty run_dir (it can use only its own pinned Run Input files), so test a file_compress that consumes files produced earlier in the graph with full-task Debug or a formal run instead.",
-      "No Environment block: file inputs and outputs live in the shared run file folder, not a per-node working directory.",
+      "Supports Timeout, Retries, and Share output (XCom). No Environment block.",
+      "Publishes output_path, file_count, size_bytes, and files (JSON array text).",
     ],
     xcom: {
       supported: true,
-      note: "On success publishes output_path, file_count, size_bytes, and files (bounded JSON array text) when Share output is on.",
-      keys: ["output_path", "file_count", "size_bytes", "files (JSON text)"],
+      note: "Published on success when Share output (XCom) is on.",
+      keys: ["output_path", "file_count", "size_bytes", "files"],
+      outputs: [
+        out("output_path", "Archive or output path"),
+        out("file_count", "Files packed or extracted"),
+        out("size_bytes", "Total size in bytes"),
+        out("files", "File list as JSON array text"),
+      ],
     },
   },
 
@@ -1789,103 +981,48 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "network",
     builtin: true,
     kind: "standard",
-    summary:
-      "Call an HTTP connection with a chosen method, path, headers, and text or run-file body. The response body is saved as a run file and its metadata is published via XCom.",
+    summary: "Sends an HTTP request using a saved connection and saves the response body to the run folder.",
     params: [
-      {
-        name: "http_connection",
-        label: "HTTP connection",
-        type: "connection",
-        required: true,
-        summary: "Saved HTTP connection with Base URL and optional auth.",
-        details: [
-          "With credentials configured, the final URL must stay on the connection's base origin (scheme, host, port); without auth, an absolute URL may target another host.",
-          "Private, loopback, link-local, and reserved addresses are refused by default; the deployment can allow them with HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS or HTTP_OPERATOR_ALLOWED_HOSTS.",
-        ],
-      },
-      {
-        name: "method",
-        label: "Method",
-        type: "select",
-        summary: "GET (default), POST, PUT, PATCH, or DELETE.",
-      },
-      {
-        name: "path",
-        label: "Path",
-        type: "string",
-        summary: "Path appended to the connection's Base URL (or an absolute http(s) URL under the rules above).",
-        details: ["Supports templates."],
-      },
-      {
-        name: "headers",
-        label: "Headers",
-        type: "array",
-        summary: "Extra request headers as { name, value } pairs.",
-        details: ["Names and values support templates and cannot contain CR, LF, or NUL; header name is required."],
-      },
-      {
-        name: "body_source",
-        label: "Body source",
-        type: "select",
-        summary: "text (inline body, default) or file (send a file from the run folder).",
-      },
-      {
-        name: "body",
-        label: "Body",
-        type: "text",
-        summary: "Inline request body text; supports templates.",
-      },
-      {
-        name: "body_file",
-        label: "Body file",
-        type: "string",
-        summary: "Relative path to an existing file in the run's shared file folder (for example {{ xcom.export.output_path }}).",
-        details: ["Must exist, cannot be absolute, contain '..', or escape the run folder; supports templates."],
-      },
-      {
-        name: "expected_status",
-        label: "Expected status codes",
-        type: "string",
-        summary: "Comma-separated expected status matcher; default 2xx (200–299).",
-        details: ["Each token is a single status such as 200 or 204, or a family such as 2xx, 3xx, 4xx. Invalid tokens are refused."],
-      },
+      param("http_connection", "HTTP connection", "connection", "Saved HTTP base URL and auth settings.", true),
+      param("method", "Method", "select", "HTTP method: GET (default), POST, PUT, PATCH, or DELETE."),
+      param("path", "Path", "string", "Relative endpoint path appended to the connection's base URL."),
+      param("headers", "Headers", "array", "Optional list of { name, value } request headers (both support templates)."),
+      param("body_source", "Body source", "select", "text (inline Body field, default) or file (read from run folder via Body file)."),
+      param("body", "Body", "text", "text mode: inline request payload (e.g. JSON)."),
+      param("body_file", "Body file", "string", "file mode: relative path inside the shared run folder to send as the body."),
+      param("expected_status", "Expected status", "string", "Accepted HTTP status code(s) or range (default 2xx, i.e. 200–299)."),
     ],
-    templateFields: ["path", "headers[].name", "headers[].value", "body", "body_file"],
+    templateFields: ["path", "headers[]", "body", "body_file"],
     examples: [
       {
-        title: "POST a JSON body with a template",
+        title: "POST a JSON payload with template values",
         language: "json",
-        code: '{\n  "method": "POST",\n  "path": "/v1/imports",\n  "headers": [{ "name": "Content-Type", "value": "application/json" }],\n  "body_source": "text",\n  "body": "{\\"region\\": \\"{{ input.region }}\\", \\"rows\\": {{ xcom.load.rows }}}",\n  "expected_status": "200,201,202"\n}',
-      },
-      {
-        title: "Send a file produced by SQL Export",
-        description:
-          "Set Body source to Run file and Body file to {{ xcom.export.output_path }}; the upstream export needs Share output (XCom) enabled.",
-        language: "json",
-        code: '{\n  "method": "PUT",\n  "path": "/v1/reports/upload",\n  "body_source": "file",\n  "body_file": "{{ xcom.export.output_path }}"\n}',
+        code: '{\n  "http_connection": "api_service",\n  "method": "POST",\n  "path": "/v1/reports",\n  "body": "{\\"date\\": \\"{{ ds }}\\", \\"rows\\": {{ xcom.load.rows }}}",\n  "expected_status": "200,201"\n}',
       },
     ],
     rules: [
       {
-        title: "Status handling, response files, and redirects",
-        body:
-          "A response outside expected_status fails the attempt and discards the partial response file. A matching response is published as http-<attempt_id>.body in the run's shared file folder, with XCom keys output_path, status_code, and headers (a JSON object string). The call never follows redirects — a 3xx is treated as its status unless expected_status accepts it. Cancel and timeout abort the call and discard the partial file.",
+        title: "Response handling & retries",
+        body: "Unexpected status codes fail the step. Response bodies are written to the run folder as an artifact.",
         bullets: [
-          "The operator connects to a validated public address (or an explicitly allowed host/CIDR); DNS rebinding is closed by pinning the resolved address.",
-          "Query strings are omitted from the log line after ?… so secrets in query parameters are not logged.",
-          "Open the response from a downstream SFTP (local_path: {{ xcom.call.output_path }}), Send Email attachment, or another node that reads the run folder.",
+          "Set Share output (XCom) on to pass output_path, status_code, and headers downstream.",
+          "File bodies must stay inside the shared run folder (no '..', backslashes, or absolute paths).",
         ],
       },
     ],
     advancedNotes: [
-      "timeout_seconds and max_retries apply to the HTTP call. A timeout discards the partial response file; transient network or unexpected-status failures may be retried.",
-      "Share output (XCom): supported. Publishes output_path, status_code, and headers when the status matches.",
-      "No Environment block: HTTP file inputs and outputs live in the shared run file folder.",
+      "Supports Timeout, Retries, and Share output (XCom).",
+      "Response body is saved to the run folder and referenced via output_path.",
     ],
     xcom: {
       supported: true,
-      note: "Publishes response metadata when the status matches expected_status; the response body is saved in the shared run folder.",
-      keys: ["output_path", "status_code", "headers (JSON text)"],
+      note: "Published when the status matches Expected status and Share output (XCom) is on.",
+      keys: ["output_path", "status_code", "headers"],
+      outputs: [
+        out("output_path", "Saved response body file path"),
+        out("status_code", "HTTP response status code"),
+        out("headers", "Response headers (JSON text)"),
+      ],
     },
   },
 
@@ -1895,77 +1032,45 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "network",
     builtin: true,
     kind: "standard",
-    summary:
-      "Upload a file from the run folder to a remote host, or download a remote file into the run folder, over SFTP.",
+    summary: "Uploads or downloads a file between the shared run folder and a remote SSH host over SFTP.",
     params: [
-      {
-        name: "host",
-        label: "Host",
-        type: "connection",
-        required: true,
-        summary: "Saved Host connection with SFTP credentials.",
-      },
-      {
-        name: "direction",
-        label: "Direction",
-        type: "select",
-        required: true,
-        summary: "put (upload, default) or get (download).",
-      },
-      {
-        name: "local_path",
-        label: "Local path",
-        type: "string",
-        required: true,
-        summary: "Path relative to the run's shared file folder.",
-        details: [
-          "put requires the file to exist already (for example {{ xcom.export.output_path }} from SQL Export). get creates missing parent folders inside the run folder.",
-          "Absolute paths, '..', backslashes, and symlink escapes are refused. Supports templates.",
-        ],
-      },
-      {
-        name: "remote_path",
-        label: "Remote path",
-        type: "string",
-        required: true,
-        summary: "Full path on the remote server; supports templates.",
-      },
+      param("host", "Host", "connection", "Saved SSH host connection.", true),
+      param("direction", "Direction", "select", "put (upload from run folder, default) or get (download into run folder)."),
+      param("local_path", "Local path", "string", "Relative file path inside the shared run folder (supports {{ xcom.* }}).", true),
+      param("remote_path", "Remote path", "string", "Destination (put) or source (get) path on the remote host.", true),
     ],
     templateFields: ["local_path", "remote_path"],
     examples: [
       {
-        title: "Upload an exported report",
-        description:
-          "Connect SQL Export → SFTP; enable Share output on the export node.",
+        title: "Upload an exported CSV to a partner host",
         language: "json",
-        code: '{\n  "direction": "put",\n  "local_path": "{{ xcom.export.output_path }}",\n  "remote_path": "/incoming/daily/report.csv"\n}',
-      },
-      {
-        title: "Download a remote file for a later node",
-        language: "json",
-        code: '{\n  "direction": "get",\n  "local_path": "vendor/feed.csv",\n  "remote_path": "/exports/feed.csv"\n}',
+        code: '{\n  "host": "partner_sftp",\n  "direction": "put",\n  "local_path": "{{ xcom.export.output_path }}",\n  "remote_path": "/incoming/orders-{{ ds }}.csv"\n}',
       },
     ],
     rules: [
       {
-        title: "Run-folder paths and XCom metadata",
-        body:
-          "SFTP always resolves local_path inside {OPERATOR_WORKDIR_ROOT}/files/{task_id}/{run_id} (the shared run file folder), not the bash/python working directory. On success it logs XCom keys local_path, remote_path, byte_size, and direction; with Share output on, a later node (Send Email, HTTP body_file, another SFTP) can read them. A missing upload source or an out-of-folder path is refused before connecting. Transfer timeout is deterministic and not retried; other SFTP errors may be retried.",
+        title: "Run-folder boundary",
+        body: "Local path must stay inside the shared run folder (no absolute paths, '..', or backslashes).",
         bullets: [
-          "Downloaded files can be attached with Send Email using {{ xcom.download.local_path }}.",
-          "The shared run folder is kept after the run finishes; downloaded files appear in the Artifacts tab at /runs/:id until the run is purged by RUN_HISTORY_RETENTION_DAYS.",
+          "Downloaded files appear in the /runs/:id Artifacts tab automatically.",
+          "Pair put directly with SQL Export or File Compress via {{ xcom.<node>.output_path }}.",
         ],
       },
     ],
     advancedNotes: [
-      "timeout_seconds and max_retries apply. A transfer timeout is not retried; other transient SFTP failures may be.",
-      "Share output (XCom): supported. Publishes local_path, remote_path, byte_size, and direction.",
-      "No Environment block: local paths always resolve in the shared run file folder.",
+      "Supports Timeout, Retries, and Share output (XCom).",
+      "Publishes local_path, remote_path, byte_size, and direction on success.",
     ],
     xcom: {
       supported: true,
-      note: "Publishes transfer metadata after a successful put or get.",
+      note: "Published after a successful upload or download when Share output (XCom) is on.",
       keys: ["local_path", "remote_path", "byte_size", "direction"],
+      outputs: [
+        out("local_path", "Local run-folder path"),
+        out("remote_path", "Remote server file path"),
+        out("byte_size", "Transferred bytes"),
+        out("direction", "put or get"),
+      ],
     },
   },
 
@@ -1975,54 +1080,34 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "network",
     builtin: true,
     kind: "standard",
-    summary:
-      "Run a shell command on a remote Host over SSH. Output is captured in the attempt log and XCOM lines printed to stdout can be shared downstream.",
+    summary: "Runs a shell command on a remote server over SSH using a saved host connection.",
     params: [
-      {
-        name: "host",
-        label: "Host",
-        type: "connection",
-        required: true,
-        summary: "Saved Host connection with SSH password or private key.",
-        details: ["Takes one connection seat while running when command is non-blank."],
-      },
-      {
-        name: "command",
-        label: "Command",
-        type: "text",
-        required: true,
-        summary: "Command sent to the remote host.",
-        details: ["Supports templates; input.* is shell-quoted."],
-      },
+      param("host", "Host", "connection", "Saved SSH host connection.", true),
+      param("command", "Command", "text", "Remote shell command to execute; supports {{ ... }} placeholders.", true),
     ],
     templateFields: ["command"],
     examples: [
-      {
-        title: "Run a remote check and publish a value",
-        language: "bash",
-        code: 'df -h /var | tail -1\necho \'XCOM {"host": "\'$(hostname)\'", "checked": true}\'',
-      },
+      { title: "Count incoming files on a remote host", language: "bash", code: 'count=$(ls -1 /data/in/*.csv | wc -l)\necho "XCOM {\\"files\\": $count}"' },
     ],
     rules: [
       {
-        title: "SSH execution",
-        body:
-          "TaskOps starts ssh for the saved Host (private key when present, otherwise password) and runs your command; credentials never appear on the command line or in the log. Stdout and stderr go to the attempt log. A non-zero remote exit fails the attempt. Cancel and timeout kill the ssh process group; timeout is not retried.",
+        title: "XCom & exit codes",
+        body: 'Any remote stdout line starting with "XCOM " followed by a JSON object is saved when Share output (XCom) is on.',
         bullets: [
-          "Host connection extras such as ConnectTimeout, proxy_jump, and host-key checking are configured on the Connections page.",
-          "Any remote stdout line starting with XCOM followed by a JSON object is published; print it with echo or printf (printf is not required). See the XCom section in Advanced.",
+          "Both echo and printf work; non-zero exit codes fail and may retry.",
+          "Host credentials are injected securely from the saved Host connection.",
         ],
       },
     ],
     advancedNotes: [
-      "timeout_seconds and max_retries apply. A timeout is not retried; other transient SSH failures may be.",
-      "Share output (XCom): supported. Any remote stdout line starting with XCOM {json} is published when Share output is on; use echo or printf.",
-      "No Environment block: SSH runs on the remote host with its own environment.",
+      "Supports Timeout, Retries, and Share output (XCom). No local Environment block.",
+      "Print XCOM {json} lines to remote stdout (echo or printf) to share values downstream.",
     ],
     xcom: {
       supported: true,
-      note: "Any remote stdout line starting with XCOM followed by a JSON object is stored on success when Share output is on; print it with echo or printf.",
-      keys: ["any key printed as XCOM {...}"],
+      note: 'Parses any remote stdout line starting with "XCOM " + JSON object when Share output (XCom) is on.',
+      keys: ['any key printed as XCOM {...}'],
+      outputs: [out("<your_key>", 'Any JSON key from XCOM {"key": ...}')],
     },
   },
 
@@ -2031,102 +1116,40 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     label: operatorLabel("timedelta"),
     category: "sensors",
     builtin: true,
-    kind: "control",
-    summary:
-      "Wait until a duration elapses, until a schedule-relative offset, or until a specific target time. The attempt parks as rescheduled between checks and releases its worker slot.",
+    kind: "sensor",
+    summary: "Pauses execution for a fixed duration, relative to the run's schedule time, or until a clock time.",
     params: [
-      {
-        name: "mode",
-        label: "Mode",
-        type: "select",
-        summary: "duration (default), relative_schedule, or target_time.",
-        details: [
-          "duration counts seconds from this node's first start.",
-          "relative_schedule waits until the run's scheduled time plus offset_seconds; for a manual run the run's creation time is used.",
-          "target_time waits for one absolute instant parsed from target_time.",
-        ],
-      },
-      {
-        name: "seconds",
-        label: "Wait (seconds)",
-        type: "number",
-        required: true,
-        summary: "Duration mode: seconds to wait from the node's first start; 0 to 31536000 (one year).",
-        details: ["The first start begins the countdown; a reschedule wake never restarts it."],
-      },
-      {
-        name: "offset_seconds",
-        label: "Offset (seconds)",
-        type: "number",
-        required: true,
-        summary: "Schedule-relative mode: seconds after the run's scheduled time (or creation time for a manual run); 0 to 31536000.",
-      },
-      {
-        name: "target_time",
-        label: "Target time",
-        type: "string",
-        required: true,
-        summary: "Specific-time mode: ISO-8601 datetime or a template such as {{ var.release_at }}.",
-        details: ["If the parsed datetime has no UTC offset, the timezone field is applied. Supports templates."],
-      },
-      {
-        name: "timezone",
-        label: "Time zone",
-        type: "string",
-        summary: "IANA timezone used when target_time has no offset. Defaults to UTC (for example Asia/Macau or America/New_York).",
-        details: ["Blank falls back to UTC; an unknown IANA name is refused. Ignored when target_time carries +hh:mm or Z. Supports templates."],
-      },
-      {
-        name: "soft_fail",
-        label: "Soft fail on timeout",
-        type: "boolean",
-        summary: "Mark the attempt cancelled instead of failed when timeout_seconds expires before the wait target.",
-      },
+      param("mode", "Mode", "select", "duration (default), relative_schedule (offset from schedule), or target_time (clock time)."),
+      param("seconds", "Seconds", "number", "duration mode: seconds to wait from start (0–31,536,000, i.e. up to 1 year)."),
+      param("offset_seconds", "Offset seconds", "number", "relative_schedule mode: seconds before (negative) or after (positive) the scheduled time."),
+      param("target_time", "Target time", "string", "target_time mode: ISO timestamp or HH:MM time to wait until."),
+      param("timezone", "Timezone", "string", "IANA timezone for target_time (defaults to UTC, e.g. Asia/Macau)."),
+      param("soft_fail", "Soft fail on timeout", "boolean", "On timeout, mark cancelled (skipped) instead of failing the run."),
     ],
     templateFields: ["target_time", "timezone"],
     examples: [
       {
-        title: "Wait 30 seconds from first start",
+        title: "Wait until 09:00 Macao time",
         language: "json",
-        code: '{ "mode": "duration", "seconds": 30 }',
-      },
-      {
-        title: "Wait 10 minutes after the scheduled time",
-        description:
-          "For a scheduled run, the base is run.scheduled_for; for a manual run, run.created_at.",
-        language: "json",
-        code: '{ "mode": "relative_schedule", "offset_seconds": 600 }',
-      },
-      {
-        title: "Wait until a local time in a specific timezone",
-        language: "json",
-        code: '{ "mode": "target_time", "target_time": "2026-12-18T09:30:00", "timezone": "Asia/Macau" }',
+        code: '{\n  "mode": "target_time",\n  "target_time": "09:00",\n  "timezone": "Asia/Macau",\n  "timeout_seconds": 3600,\n  "soft_fail": true\n}',
       },
     ],
     rules: [
       {
-        title: "Three wait modes and timezone handling",
-        body:
-          "duration: seconds >= 0 and <= 31536000, counted from first_started_at. relative_schedule: offset_seconds >= 0 and <= 31536000 added to run.scheduled_for (or run.created_at when the run has no scheduled time). target_time: target_time must be ISO-8601; if it carries an offset or Z, timezone is ignored; without an offset, timezone (default UTC, valid IANA name) is applied before converting to UTC. Past target times succeed immediately. Invalid values fail without retry.",
+        title: "Rescheduling & Test this node",
+        body: "Releases its worker slot while waiting so other steps keep running.",
         bullets: [
-          "The Wait node is evaluated in the lightweight control lane in node mode: it parks the attempt as rescheduled until the target time and holds no worker slot, lease, or process.",
-          "timeout_seconds in Advanced bounds the total wait. If it expires before the target, the attempt fails with failure_cause timeout — or becomes cancelled when soft_fail is on.",
-          "In Test this node (debug/try-run preview), Wait does not actually sleep; it logs the would-be wake time and finishes as a preview.",
-          "A manual cancel ends the wait immediately as cancelled.",
+          "Timezone defaults to UTC when left blank.",
+          "Timeout bounds the total wait; Soft fail on timeout turns timeout into cancelled.",
+          "Test this node previews the resolved wake time without actually waiting.",
         ],
       },
     ],
     advancedNotes: [
-      "Sensor & Wait timeout rule: timeout_seconds is the total wait budget measured from first_started_at, not a per-wake timeout. The deadline does not restart when the attempt wakes.",
-      "Soft fail on timeout: when on, reaching timeout_seconds ends the attempt cancelled (failure_cause timeout), which satisfies a none_failed_min_one_success join. Otherwise it ends failed.",
-      "Share output (XCom): the switch is available on Wait, but Wait itself does not print XCOM lines or publish keys; it cannot generate XCom data. Put XCom producers upstream.",
-      "No Environment block: Wait runs in the control lane and has no subprocess or working directory.",
+      "Timeout bounds the total wait time; Soft fail on timeout marks the step cancelled instead of failed.",
+      "Wait shows the Share output (XCom) switch but publishes no keys of its own.",
     ],
-    xcom: {
-      supported: true,
-      note: "The Share output switch is shown, but the Wait node publishes no keys of its own.",
-      keys: [],
-    },
+    xcom: { supported: true, note: "Wait publishes no XCom keys of its own.", keys: [] },
   },
 
   http_sensor: {
@@ -2135,156 +1158,53 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "sensors",
     builtin: true,
     kind: "sensor",
-    summary:
-      "Poll an HTTP endpoint over a saved HTTP connection on a wake interval until the response status, a JSON field, or a regex matches. Each poke releases the worker slot between checks.",
+    summary: "Polls an HTTP endpoint without blocking a worker until the status, JSON field, or regex matches.",
     params: [
-      {
-        name: "http_connection",
-        label: "HTTP connection",
-        type: "connection",
-        required: true,
-        summary: "Saved HTTP connection with Base URL and optional credentials.",
-        details: [
-          "Uses the same HTTP call path as HTTP Request: with credentials, the final URL must stay on the connection's base origin (scheme, host, port); without auth, an absolute URL may target another host.",
-          "Private, loopback, link-local, and reserved addresses are refused by default; HTTP_OPERATOR_ALLOW_PRIVATE_NETWORKS and HTTP_OPERATOR_ALLOWED_HOSTS work as for HTTP Request. Redirects are never followed.",
-        ],
-      },
-      {
-        name: "method",
-        label: "Method",
-        type: "select",
-        summary: "GET (default), HEAD, or POST.",
-      },
-      {
-        name: "path",
-        label: "Path",
-        type: "string",
-        required: true,
-        summary: "Path appended to the connection's Base URL, for example /jobs/42, or an absolute http(s) URL under the same origin rules as HTTP Request.",
-        details: ["Supports templates. Query strings are omitted from log lines after ?…"],
-      },
-      {
-        name: "headers",
-        label: "Headers (JSON)",
-        type: "object | string",
-        summary: "Optional JSON object of header names to string values, for example {\"Accept\": \"application/json\"}.",
-        details: [
-          "Values support templates. Names and values cannot contain CR, LF, or NUL; header name is required.",
-          "An array of { name, value } pairs is also accepted for parity with HTTP Request.",
-        ],
-      },
-      {
-        name: "body",
-        label: "Body",
-        type: "text",
-        summary: "Optional request body for POST: plain text or JSON. Supports templates.",
-      },
-      {
-        name: "expected_status",
-        label: "Expected status codes",
-        type: "string",
-        summary: "Status code or comma-separated list that counts as matched; default 200.",
-        details: ["Examples: 200 or 200,202. Status families such as 2xx are also accepted; any other token is refused."],
-      },
-      {
-        name: "response_check_mode",
-        label: "Response check",
-        type: "select",
-        summary: "status_only (default), json_path_equals, or regex.",
-        details: [
-          "status_only succeeds when the response status is in expected_status.",
-          "json_path_equals and regex require the status to match and the body check to pass; a miss parks the attempt for the next poke.",
-        ],
-      },
-      {
-        name: "json_path",
-        label: "JSON path",
-        type: "string",
-        summary: "json_path_equals mode: dotted path to the field, for example data.status.",
-        details: ["Numeric segments index arrays (data.items.0.status). Missing paths or invalid JSON keep the sensor waiting."],
-      },
-      {
-        name: "expected_value",
-        label: "Expected value",
-        type: "text",
-        summary: "json_path_equals mode: value compared with the JSON value at json_path. Supports templates.",
-        details: [
-          "JSON literals compare as JSON: true, false, null, numbers, arrays, and objects; plain text compares as a JSON string.",
-          "Comparison is type-strict: JSON true does not equal 1.",
-        ],
-      },
-      {
-        name: "pattern",
-        label: "Pattern",
-        type: "string",
-        summary: "regex mode: linear-time RE2 regular expression searched in the first 64 KiB of the response body; up to 512 characters.",
-        details: [
-          "Patterns use the RE2 engine, which matches in linear time, so catastrophic backtracking (ReDoS) cannot stall a worker and no subprocess is started.",
-          "Lookahead, lookbehind, and backreferences are rejected with a syntax hint; rewrite them with linear-time regex syntax. Invalid or unsupported patterns are refused before any request is sent.",
-          "RE2 semantics apply: \\w and \\d are ASCII shorthands, and $ matches only at the end of the text (it does not match before a trailing \\n).",
-        ],
-      },
-      {
-        name: "poke_interval_seconds",
-        label: "Check every (seconds)",
-        type: "number",
-        summary: "Seconds between wakes: integer 5 to 3600, default 30.",
-        details: ["Each wake sends one HTTP request and then releases the worker slot until the next wake."],
-      },
-      {
-        name: "request_timeout_seconds",
-        label: "Request timeout (seconds)",
-        type: "number",
-        summary: "Per-poke HTTP request timeout greater than 0 and at most 60; default 15.",
-        details: ["A request that times out counts as not matched yet, so the sensor wakes again until timeout_seconds expires."],
-      },
+      param("http_connection", "HTTP connection", "connection", "Saved HTTP base URL and auth settings.", true),
+      param("method", "Method", "select", "GET (default), HEAD, or POST."),
+      param("path", "Path", "string", "Endpoint path appended to the connection's base URL."),
+      param("headers", "Headers", "array", "Optional list of { name, value } request headers."),
+      param("body", "Body", "text", "Optional request body (typically for POST checks)."),
+      param("expected_status", "Expected status", "string", "HTTP status code(s) required before checking the body (default 200)."),
+      param("response_check_mode", "Response check mode", "select", "status_only (default), json_path_equals (match a JSON key), or regex (match body text)."),
+      param("json_path", "JSON path", "string", "json_path_equals mode: dotted path to check (e.g. data.status)."),
+      param("expected_value", "Expected value", "text", "json_path_equals mode: value the JSON field must equal."),
+      param("pattern", "Pattern", "text", "regex mode: linear-time RE2 pattern (max 512 chars) matched against first 64 KiB."),
+      param("poke_interval_seconds", "Poke interval (s)", "number", "Seconds between polls (integer 5–3,600, default 30)."),
+      param("request_timeout_seconds", "Request timeout (s)", "number", "Per-request HTTP timeout in seconds (default 15)."),
     ],
     templateFields: ["path", "headers", "body", "expected_value"],
     examples: [
       {
-        title: "Wait until a job endpoint returns 200",
-        description:
-          "Each poke sends one GET; a different status (for example 202) parks the attempt as rescheduled until the next wake.",
+        title: "Wait for an API job status to equal ready",
         language: "json",
-        code: '{\n  "http_connection": "orders-api",\n  "method": "GET",\n  "path": "/jobs/{{ input.job_id }}",\n  "expected_status": "200,204",\n  "poke_interval_seconds": 30,\n  "request_timeout_seconds": 15,\n  "timeout_seconds": 3600\n}',
-      },
-      {
-        title: "Wait until a JSON field reaches a value",
-        description:
-          "The status must be 200 and data.status must equal the JSON string completed.",
-        language: "json",
-        code: '{\n  "http_connection": "orders-api",\n  "path": "/jobs/42",\n  "expected_status": "200",\n  "response_check_mode": "json_path_equals",\n  "json_path": "data.status",\n  "expected_value": "completed",\n  "poke_interval_seconds": 30,\n  "timeout_seconds": 3600\n}',
-      },
-      {
-        title: "POST a JSON body and wait for a regex match",
-        language: "json",
-        code: '{\n  "http_connection": "search-api",\n  "method": "POST",\n  "path": "/search",\n  "headers": { "Content-Type": "application/json" },\n  "body": "{\\"query\\": \\"{{ input.query }}\\"}",\n  "response_check_mode": "regex",\n  "pattern": "READY-\\\\d+"\n}',
+        code: '{\n  "http_connection": "job_api",\n  "path": "/jobs/{{ xcom.start_job.id }}",\n  "response_check_mode": "json_path_equals",\n  "json_path": "status",\n  "expected_value": "ready",\n  "poke_interval_seconds": 30,\n  "timeout_seconds": 1800\n}',
       },
     ],
     rules: [
       {
-        title: "Poke matching, reschedule parking, and XCom",
-        body:
-          "Each poke sends one HTTP request through the saved HTTP connection. A status outside expected_status, a JSON path that is missing or does not equal expected_value, invalid or truncated JSON, a regex that does not match, and a per-request timeout or connection failure park the attempt as rescheduled for poke_interval_seconds and release the lease and worker slot. Regex mode compiles and matches with the linear-time RE2 engine (no backtracking and no subprocess), so a pattern like (a+)+$ completes in linear time; invalid or unsupported patterns such as lookahead, lookbehind, and backreferences are refused before any request is sent. RE2 semantics apply: \\w and \\d are ASCII shorthands, and $ matches only at the end of the text (it does not match before a trailing \\n). On a match the sensor succeeds and logs XCom keys status_code (integer), body (bounded to 4096 characters), and matched (true).",
+        title: "Security, regex & timeout limits",
+        body: "Redirects are never followed, and private, loopback, link-local, and reserved IPs are blocked.",
         bullets: [
-          "The base-origin credential guard, SSRF private-network guard, pinned target resolution, and no-redirect rule are inherited from the HTTP call path. A guard refusal fails the attempt without retry and sends no request.",
-          "Responses are read up to 64 KiB; the regex and JSON checks only see that prefix, and the published XCom body is truncated to 4096 characters.",
-          "Timeout: timeout_seconds bounds the total wait from first_started_at across reschedules, not one request; each poke also gets at most request_timeout_seconds (and never more than the remaining deadline).",
-          "Test this node pokes once; if not matched it logs the would-be wake and finishes as a preview instead of waiting.",
+          "Responses are capped at 64 KiB; body XCom is capped at 4,096 chars.",
+          "Regex uses linear-time RE2 (max 512 chars) — no lookahead, lookbehind, or backreferences.",
+          "No Soft fail on timeout (soft_fail) option — exceeding Timeout fails the step. Test this node runs one check.",
         ],
       },
     ],
     advancedNotes: [
-      "Sensor timeout rule: timeout_seconds is the total wait deadline from first_started_at across all reschedules, not a per-request timeout; each poke gets only the remaining time.",
-      "No soft_fail switch: when timeout_seconds expires the attempt ends failed (failure_cause timeout) and is not retried. A per-poke request timeout is treated as not matched yet and parks again.",
-      "Test this node performs one poke; if not matched it logs the would-be wake and finishes as a preview instead of waiting.",
-      "Share output (XCom): supported. On match publishes status_code, body (bounded text), and matched (true).",
-      "No Environment block: only the HTTP sensor fields plus Advanced timeout/retries/XCom are available.",
+      "Timeout bounds the total wait across all polls; Soft fail on timeout is not supported on HTTP Sensor.",
+      "Publishes status_code, body (up to 4,096 chars), and matched when Share output (XCom) is on.",
     ],
     xcom: {
       supported: true,
-      note: "On match publishes status_code, body (bounded to 4096 characters), and matched when Share output is on.",
-      keys: ["status_code", "body (bounded text)", "matched"],
+      note: "Published when the check matches and Share output (XCom) is on.",
+      keys: ["status_code", "body", "matched"],
+      outputs: [
+        out("status_code", "Matched HTTP status code"),
+        out("body", "Response text (max 4,096 chars)"),
+        out("matched", "Always true on success"),
+      ],
     },
   },
 
@@ -2294,86 +1214,45 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "sensors",
     builtin: true,
     kind: "sensor",
-    summary:
-      "Poll an SFTP directory on a wake interval until a file matching the glob pattern appears and its size is stable across two consecutive listings.",
+    summary: "Polls a remote SFTP directory without blocking a worker until matching file(s) arrive.",
     params: [
-      {
-        name: "host",
-        label: "Host",
-        type: "connection",
-        required: true,
-        summary: "Saved Host connection with SFTP credentials.",
-      },
-      {
-        name: "remote_path",
-        label: "Remote path",
-        type: "string",
-        required: true,
-        summary: "Directory on the remote server to list.",
-        details: ["Supports templates. A trailing slash is optional; matched paths join with /."],
-      },
-      {
-        name: "match_pattern",
-        label: "Match pattern",
-        type: "string",
-        required: true,
-        summary: "Filename glob matched case-sensitively with Python fnmatch, for example orders-*.csv.",
-        details: ["Must not contain '/', '\\\\', or NUL. Supports templates."],
-      },
-      {
-        name: "poke_interval_seconds",
-        label: "Check every (seconds)",
-        type: "number",
-        summary: "Seconds between checks: 5 to 86400, default 30.",
-        details: ["Each wake opens one short SFTP connection, lists the directory once, and closes it."],
-      },
-      {
-        name: "require_stable",
-        label: "Require stable size",
-        type: "boolean",
-        summary: "Default on. Succeed only when two consecutive listings have matching filenames and identical sizes.",
-        details: ["Turn off to accept the first matching listing. This engine key is stored in sensor_state between wakes so stability survives reschedules."],
-      },
-      {
-        name: "soft_fail",
-        label: "Soft fail on timeout",
-        type: "boolean",
-        summary: "On timeout mark the attempt cancelled instead of failed.",
-      },
+      param("host", "Host", "connection", "Saved SSH host connection to inspect.", true),
+      param("remote_path", "Remote path", "string", "Remote directory path to scan.", true),
+      param("match_pattern", "Match pattern", "string", "Glob pattern to match filenames (e.g. orders-{{ ds }}-*.csv).", true),
+      param("poke_interval_seconds", "Poke interval (s)", "number", "Seconds between directory checks (5–86,400, default 30)."),
+      param("require_stable", "Require stable", "boolean", "Wait until matched file size stays unchanged between two checks (avoids partial uploads)."),
+      param("soft_fail", "Soft fail on timeout", "boolean", "On timeout, mark cancelled (skipped) instead of failing the run."),
     ],
     templateFields: ["remote_path", "match_pattern"],
     examples: [
       {
-        title: "Wait for a complete CSV from a vendor",
-        description:
-          "Require stable size is on by default, so a file still being uploaded must keep the same size across two pokes (about 2 × poke_interval_seconds) before it counts as ready.",
+        title: "Wait for today's CSV to finish uploading",
         language: "json",
-        code: '{\n  "remote_path": "/incoming/orders",\n  "match_pattern": "orders-*.csv",\n  "poke_interval_seconds": 30,\n  "timeout_seconds": 3600,\n  "soft_fail": true\n}',
+        code: '{\n  "host": "partner_sftp",\n  "remote_path": "/incoming",\n  "match_pattern": "orders-{{ ds }}-*.csv",\n  "poke_interval_seconds": 30,\n  "require_stable": true,\n  "soft_fail": true\n}',
       },
     ],
     rules: [
       {
-        title: "Glob matching and two-listing stability",
-        body:
-          "Each poke lists remote_path and keeps entries whose filename matches match_pattern (case-sensitive fnmatch). With Require stable size on, the first matching listing only stores the filename → size snapshot in sensor_state; the sensor succeeds only on a later poke when the same matched set still has identical sizes. A partially written file whose size changes between pokes keeps waiting, which avoids triggering on half-written uploads. If the file set keeps changing, the snapshot updates and the wait continues until timeout.",
+        title: "Timeout & preview behavior",
+        body: "Releases its worker slot between polls; Timeout bounds the entire wait.",
         bullets: [
-          "When ready, it publishes XCom keys matched_path (JSON array string of full remote paths, sorted) and host.",
-          "The sensor is rescheduled, not blocking: it releases its worker slot between wakes. sensor_state is bounded to 4096 bytes.",
-          "If the matched set becomes empty after being non-empty, the previous snapshot is replaced by the new empty set and waiting continues.",
+          "Soft fail on timeout marks the attempt cancelled so branch joins can continue.",
+          "Test this node performs a single check and reports what matched.",
         ],
       },
     ],
     advancedNotes: [
-      "Sensor timeout rule: timeout_seconds bounds the total wait from first_started_at across all reschedules, not a single SFTP list. Leave it empty for no deadline.",
-      "Soft fail on timeout: when on, timeout ends the attempt cancelled (failure_cause timeout) so a none_failed_min_one_success join can continue; otherwise failed. Neither outcome is retried.",
-      "Test this node pokes once; if no stable file is ready it reports the would-be wake instead of waiting. Because stability needs two listings, Test this node normally previews a wait.",
-      "Share output (XCom): supported. Publishes matched_path (JSON array string) and host on success.",
-      "No Environment block: sensor_config poke_interval_seconds, require_stable, soft_fail, timeout_seconds and retries are set in Config/Advanced.",
+      "Timeout bounds the total wait across all polls; Soft fail on timeout turns timeout into cancelled.",
+      "Publishes matched_path (JSON array text) and host when Share output (XCom) is on.",
     ],
     xcom: {
       supported: true,
-      note: "Publishes matched_path and host on success when Share output is on.",
-      keys: ["matched_path (JSON array text)", "host"],
+      note: "Published when a matching file is found and Share output (XCom) is on.",
+      keys: ["matched_path", "host"],
+      outputs: [
+        out("matched_path", "Matched paths (JSON array text)"),
+        out("host", "SSH host connection name"),
+      ],
     },
   },
 
@@ -2383,91 +1262,41 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "sensors",
     builtin: true,
     kind: "sensor",
-    summary:
-      "Poll one read-only SQL query on a wake interval until it passes the success condition. Each poke opens a short connection and releases the worker slot between checks.",
+    summary: "Polls a read-only SQL query until it returns a truthy value or at least one row.",
     params: [
-      {
-        name: "data_source",
-        label: "Data source",
-        type: "connection",
-        required: true,
-        summary: "Saved Data Source connection.",
-      },
-      {
-        name: "sql",
-        label: "SQL",
-        type: "text",
-        required: true,
-        summary: "One read-only result statement; templates are supported.",
-        details: ["Mutation keywords, SELECT INTO, and multiple statements are refused."],
-      },
-      {
-        name: "success_condition",
-        label: "Success condition",
-        type: "select",
-        summary: "truthy (default) or row_exists.",
-        details: [
-          "truthy: the query must return at least one row and the first column of the first row must be truthy.",
-          "row_exists: any result with at least one row succeeds, regardless of column values.",
-        ],
-      },
-      {
-        name: "poke_interval_seconds",
-        label: "Check every (seconds)",
-        type: "number",
-        summary: "Seconds between checks: 5 to 86400, default 30.",
-      },
-      {
-        name: "fail_on_empty",
-        label: "Fail on empty result",
-        type: "boolean",
-        summary: "When on, a zero-row result fails immediately (retryable = false) instead of waking again.",
-        details: ["Use it when an empty result is a permanent error for the same data. Off keeps waiting until rows appear or the timeout expires."],
-      },
-      {
-        name: "soft_fail",
-        label: "Soft fail on timeout",
-        type: "boolean",
-        summary: "On timeout mark the attempt cancelled instead of failed.",
-      },
+      param("data_source", "Data source", "connection", "Saved database connection to poll.", true),
+      param("sql", "SQL", "text", "Single read-only SELECT query to re-run on each check.", true),
+      param("success_condition", "Success condition", "select", "truthy (row 1 col 1 is truthy, default) or row_exists (at least one row)."),
+      param("poke_interval_seconds", "Poke interval (s)", "number", "Seconds between checks (5–86,400, default 30)."),
+      param("fail_on_empty", "Fail on empty", "boolean", "Fail immediately if the query returns zero rows instead of waiting."),
+      param("soft_fail", "Soft fail on timeout", "boolean", "On timeout, mark cancelled (skipped) instead of failing the run."),
     ],
     templateFields: ["sql"],
     examples: [
-      {
-        title: "Wait until a daily load marker appears",
-        language: "sql",
-        code: "SELECT 1 FROM etl_markers WHERE job = 'orders' AND business_date = CURRENT_DATE",
-      },
-      {
-        title: "Wait until a count becomes positive",
-        description: "Use First column is truthy; a row with a zero or false first column keeps waiting.",
-        language: "sql",
-        code: "SELECT count(*) FROM staging_orders WHERE status = 'ready'",
-      },
+      { title: "Wait until today's partition is loaded", language: "sql", code: "SELECT COUNT(*) > 0 FROM warehouse.load_status WHERE day = '{{ ds }}' AND state = 'ready'" },
     ],
     rules: [
       {
-        title: "What one poke does",
-        body:
-          "Every wake runs one read-only query. If the first row is missing or the truthy condition is not met (and fail_on_empty is off), the attempt is rescheduled for poke_interval_seconds later and the worker slot is released. If the query passes, the sensor succeeds and logs XCom keys first_row (JSON object string of the first row) and success_condition. A SQL driver error fails the attempt and follows the normal retry policy; malformed configuration is refused without retry.",
+        title: "Read-only & wait behavior",
+        body: "Write statements and multi-statement SQL are blocked. Worker slot is released between checks.",
         bullets: [
-          "fail_on_empty only distinguishes zero rows from rows that failed truthy: a zero-row result with fail_on_empty on fails immediately without retry.",
-          "Test this node performs one poke; if not ready it logs the would-be wake and finishes as a preview instead of waiting.",
-          "Log lines for reschedules are throttled (first round, summary changes, and every 10th round).",
+          "Timeout covers the entire wait across all checks; Soft fail on timeout skips instead of failing.",
+          "Test this node runs the query once and reports whether it matched.",
         ],
       },
     ],
     advancedNotes: [
-      "Sensor timeout rule: timeout_seconds is the total wait deadline from first_started_at across all reschedules — not a per-query timeout. Each poke gets the remaining deadline.",
-      "Soft fail on timeout: when on, timeout ends the attempt cancelled (failure_cause timeout), letting a none_failed_min_one_success join continue; otherwise failed. Timeout is never retried.",
-      "Test this node pokes once and does not hold a worker slot while waiting.",
-      "Share output (XCom): supported. On success publishes first_row (JSON object string) and success_condition.",
-      "No Environment block: only the SQL sensor fields plus Advanced timeout/retries/XCom are available.",
+      "Timeout bounds the total wait across all polls; Soft fail on timeout turns timeout into cancelled.",
+      "Publishes first_row and success_condition when Share output (XCom) is on.",
     ],
     xcom: {
       supported: true,
-      note: "On success publishes first_row and success_condition when Share output is on.",
-      keys: ["first_row (JSON object text)", "success_condition"],
+      note: "Published on match when Share output (XCom) is on.",
+      keys: ["first_row", "success_condition"],
+      outputs: [
+        out("first_row", "First matching row (JSON text)"),
+        out("success_condition", "truthy or row_exists"),
+      ],
     },
   },
 
@@ -2477,146 +1306,52 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "sensors",
     builtin: true,
     kind: "sensor",
-    summary:
-      "Wait for another task's run — or one node's current attempt in that task — to reach an allowed state. Supports aligned schedule, latest within window, and exact run id matching.",
+    summary: "Waits for another task's run or specific node to reach an allowed state before continuing.",
     params: [
-      {
-        name: "external_dag_id",
-        label: "Target task",
-        type: "string",
-        required: true,
-        summary: "Numeric task id of the target task.",
-      },
-      {
-        name: "match_mode",
-        label: "Match mode",
-        type: "select",
-        summary: "aligned_schedule (default), latest_within_window, or exact_run_id.",
-        details: [
-          "aligned_schedule: picks the target task's latest formal run whose scheduled_for (or created_at for manual runs) is inside base + offset_seconds ± tolerance_seconds, where base is this run's scheduled_for or created_at.",
-          "latest_within_window: picks the target task's newest formal run created in the last window_seconds.",
-          "exact_run_id: targets one explicit formal run id, which may come from a template such as {{ xcom.upstream.run_id }}.",
-        ],
-      },
-      {
-        name: "offset_seconds",
-        label: "Offset (seconds)",
-        type: "number",
-        summary: "Aligned mode only: added to this run's scheduled time (or creation time for a manual run). Range -31536000 to 31536000; default 0.",
-        details: [
-          "Negative values look into the past (an earlier target schedule), positive values look into the future (a later target schedule). Example: offset_seconds -3600 on a 02:00 run looks for a target run near 01:00.",
-          "Effective window is [base + offset - tolerance, base + offset + tolerance].",
-        ],
-      },
-      {
-        name: "tolerance_seconds",
-        label: "Tolerance (seconds)",
-        type: "number",
-        summary: "Aligned mode only: how far the target run's time may differ from base + offset. 0 to 86400; default 300.",
-      },
-      {
-        name: "window_seconds",
-        label: "Window (seconds)",
-        type: "number",
-        summary: "latest_within_window mode only: only target runs created within this many seconds before now are considered. 60 to 31536000; default 86400.",
-      },
-      {
-        name: "external_run_id",
-        label: "Run id",
-        type: "string",
-        required: true,
-        summary: "exact_run_id mode only: numeric run id of the target task, or a template such as {{ xcom.upstream.run_id }}.",
-        details: ["Supports templates. The resolved run must belong to the target task and be a formal (non-debug, non-dry-run) run."],
-      },
-      {
-        name: "external_node_id",
-        label: "Node id (optional)",
-        type: "string",
-        summary: "Blank checks the whole target run status. A node id checks that node's latest current attempt in the target run instead.",
-        details: ["State may then include rescheduled in addition to queued, running, success, failed, cancelled."],
-      },
-      {
-        name: "allowed_states",
-        label: "Success states",
-        type: "string[]",
-        summary: "States that make the sensor succeed. Default [\"success\"].",
-        details: ["Allowed values: queued, running, rescheduled, success, failed, cancelled. At least one value is required."],
-      },
-      {
-        name: "failed_states",
-        label: "Fail-fast states",
-        type: "string[]",
-        summary: "States that fail this attempt immediately. Default [\"failed\", \"cancelled\"].",
-        details: ["Checked before allowed_states. A fail-fast state ends the attempt without retry even if it is also listed in allowed_states."],
-      },
-      {
-        name: "poke_interval_seconds",
-        label: "Check every (seconds)",
-        type: "number",
-        summary: "Seconds between checks: 5 to 86400, default 30.",
-      },
-      {
-        name: "soft_fail",
-        label: "Soft fail on timeout",
-        type: "boolean",
-        summary: "On timeout mark the attempt cancelled instead of failed.",
-      },
+      param("external_dag_id", "External task", "string", "Task to monitor.", true),
+      param("match_mode", "Match mode", "select", "aligned_schedule (default), latest_within_window, or exact_run_id."),
+      param("offset_seconds", "Offset seconds", "number", "Shift target time: negative looks in the past, positive looks in the future."),
+      param("tolerance_seconds", "Tolerance seconds", "number", "aligned_schedule: allowed difference in seconds around target time (default 300)."),
+      param("window_seconds", "Window seconds", "number", "latest_within_window: lookback window in seconds (default 86,400 = 24h)."),
+      param("external_run_id", "External run ID", "string", "exact_run_id mode: specific run ID to wait for (supports templates)."),
+      param("external_node_id", "External node", "string", "Optional node ID inside the target task (leave blank to watch the whole run)."),
+      param("allowed_states", "Allowed states", "string[]", 'States that succeed the sensor (default ["success"]).'),
+      param("failed_states", "Failed states", "string[]", 'States that fail the sensor immediately (default ["failed", "cancelled"]).'),
+      param("poke_interval_seconds", "Poke interval (s)", "number", "Seconds between checks (5–86,400, default 30)."),
+      param("soft_fail", "Soft fail on timeout", "boolean", "On timeout, mark cancelled (skipped) instead of failing the run."),
     ],
     templateFields: ["external_run_id"],
     examples: [
       {
-        title: "Wait for yesterday's aligned run (negative offset)",
-        description:
-          "On a daily 02:00 run, look for the target task's run near 01:00 the same day (one hour earlier): offset_seconds = -3600, tolerance_seconds = 300.",
+        title: "Wait for an upstream daily task",
         language: "json",
-        code: '{\n  "external_dag_id": "42",\n  "match_mode": "aligned_schedule",\n  "offset_seconds": -3600,\n  "tolerance_seconds": 300,\n  "timeout_seconds": 7200,\n  "soft_fail": true\n}',
-      },
-      {
-        title: "Exact run id from an upstream XCom value",
-        language: "json",
-        code: '{\n  "external_dag_id": "42",\n  "match_mode": "exact_run_id",\n  "external_run_id": "{{ xcom.upstream.run_id }}",\n  "timeout_seconds": 3600\n}',
-      },
-      {
-        title: "Wait for a single node's attempt to succeed",
-        language: "json",
-        code: '{\n  "external_dag_id": "42",\n  "match_mode": "latest_within_window",\n  "window_seconds": 3600,\n  "external_node_id": "load_orders",\n  "allowed_states": ["success"],\n  "failed_states": ["failed", "cancelled"]\n}',
+        code: '{\n  "external_dag_id": "12",\n  "match_mode": "aligned_schedule",\n  "offset_seconds": 0,\n  "tolerance_seconds": 300,\n  "poke_interval_seconds": 30,\n  "soft_fail": true\n}',
       },
     ],
     rules: [
       {
-        title: "Match modes, offset direction, and target states",
-        body:
-          "Only formal runs (not debug or dry-run) are considered. aligned_schedule compares COALESCE(scheduled_for, created_at) against [base + offset_seconds - tolerance_seconds, base + offset_seconds + tolerance_seconds] and takes the newest matching target run; negative offset_seconds looks back in time, positive looks forward. latest_within_window takes the newest target run created from now - window_seconds to now. exact_run_id looks up that one run id (missing/wrong task/debug/dry-run fails). Blank external_node_id checks Run.status (queued, running, success, failed, cancelled); a node id checks that node's latest non-read-only attempt (which may also be rescheduled).",
+        title: "Offset direction, timeouts & preview",
+        body: "Negative offset_seconds looks in the past; positive values look in the future.",
         bullets: [
-          "A target in failed_states fails immediately with retryable = false; otherwise a target in allowed_states succeeds; any other state waits for the next poke.",
-          "A target task that this run's actor cannot read fails (no hidden task details are disclosed).",
-          "Self-wait guard: the same task with aligned_schedule, no external_node_id, and offset_seconds <= 0 fails; the same current run with exact_run_id and no external_node_id fails. A node-scoped wait in the same task can target another node in the current run.",
-          "If no target run matches yet, aligned and window modes keep waiting until a run appears or timeout_seconds expires; exact mode fails immediately when the run is missing or invalid.",
-        ],
-      },
-      {
-        title: "Reschedule, XCom, and preview",
-        body:
-          "The sensor is evaluated in the lightweight control lane in node mode: a waiting poke parks the attempt as rescheduled until poke_interval_seconds and releases the slot. On success it logs XCom keys external_run_id, external_status, and external_node_id (stored when Share output is on). Test this node performs one evaluation and reports the would-be wake instead of waiting.",
-        bullets: [
-          "If the target reaches a failed_state before timeout, the attempt fails immediately and is not retried.",
-          "XCom values are the target run's id and the matched state, useful for downstream auditing.",
-          "Default node mode (NODE_LEVEL_CONCURRENCY=1) reschedules waiting pokes without blocking a worker slot. Legacy sequential mode (NODE_LEVEL_CONCURRENCY=0) requires at least two live workers for blocking waits and fails fast (non-retryable) after the first waiting poke if only one live worker is present to avoid deadlock.",
+          "Releases its worker slot between checks. In single-worker mode, run at least two workers so waiting does not block the target task.",
+          "Timeout bounds the total wait; Soft fail on timeout turns timeout into cancelled.",
+          "Test this node performs one lookup without waiting.",
         ],
       },
     ],
     advancedNotes: [
-      "Sensor timeout rule: timeout_seconds bounds the total wait from first_started_at across all reschedules, not a single database read. If unset and no workspace default is configured, the sensor waits indefinitely.",
-      "Soft fail on timeout: when on, timeout ends the attempt cancelled (failure_cause timeout) so a none_failed_min_one_success join can continue; otherwise failed. Neither is retried.",
-      "Test this node evaluates once and does not wait.",
-      "Share output (XCom): supported. Publishes external_run_id, external_status, and external_node_id on success.",
-      "Legacy sequential mode (NODE_LEVEL_CONCURRENCY=0): blocking waits require at least two live workers; if only one live worker is present after the first waiting poke, the attempt fails fast (non-retryable) to avoid deadlock.",
-      "No Environment block: this sensor reads TaskOps tables directly.",
+      "Timeout bounds the total wait across all polls; Soft fail on timeout turns timeout into cancelled.",
+      "Publishes external_run_id, external_status, and external_node_id when Share output (XCom) is on.",
     ],
     xcom: {
       supported: true,
-      note: "Publishes target metadata on success when Share output is on.",
+      note: "Published when the target reaches an allowed state and Share output (XCom) is on.",
       keys: ["external_run_id", "external_status", "external_node_id"],
+      outputs: [
+        out("external_run_id", "Matched upstream run ID"),
+        out("external_status", "Terminal status observed"),
+        out("external_node_id", "Watched node ID (if set)"),
+      ],
     },
   },
 
@@ -2626,73 +1361,44 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "sensors",
     builtin: true,
     kind: "sensor",
-    summary:
-      "Run a Python snippet once per wake until it returns a truthy value. Define poke(context) or end the snippet with a final expression; a falsy result reschedules the attempt.",
+    summary: "Runs a Python check once per wake and releases its worker until the script returns truthy.",
     params: [
-      {
-        name: "code",
-        label: "Code",
-        type: "text",
-        required: true,
-        summary: "Python snippet run once per wake in an isolated interpreter.",
-        details: [
-          "Define poke(context) for a check function, or let the final expression be the value to test (REPL style). A truthy value succeeds; a falsy value or None reschedules.",
-          "The snippet never appears in the attempt log; syntax errors are refused before execution with only the line number.",
-          "Supports templates; direct-parent XCom is available through TASKOPS_XCOM_JSON and taskops.get_xcom().",
-        ],
-      },
-      {
-        name: "poke_interval_seconds",
-        label: "Check every (seconds)",
-        type: "number",
-        summary: "Seconds between wakes: 5 to 86400, default 30.",
-        details: ["Each wake runs one isolated Python process and releases the worker slot when it reschedules."],
-      },
-      {
-        name: "soft_fail",
-        label: "Soft fail on timeout",
-        type: "boolean",
-        summary: "On timeout mark the attempt cancelled instead of failed.",
-      },
+      param("code", "Code", "text", "Python code returning truthy when ready or falsy to wait and check again.", true),
+      param("poke_interval_seconds", "Poke interval (s)", "number", "Seconds between checks (5–86,400, default 30)."),
+      param("soft_fail", "Soft fail on timeout", "boolean", "On timeout, mark cancelled (skipped) instead of failing the run."),
     ],
     templateFields: ["code"],
     examples: [
       {
-        title: "Define poke(context)",
+        title: "Wait for a marker file in the run folder",
         language: "python",
-        code: 'import json, os\n\ndef poke(context):\n    upstream = json.loads(os.environ["TASKOPS_XCOM_JSON"])\n    return int(upstream["export"]["row_count"]) > 0',
-      },
-      {
-        title: "REPL-style final expression",
-        description:
-          "The value of the final expression is tested for truthiness. Return a scalar to publish it as the XCom result (string up to 512 chars, bool, 64-bit int, or finite float).",
-        language: "python",
-        code: 'import os\nos.path.exists("/tmp/ready.flag")',
+        code: 'import os, taskops\npath = os.path.join(taskops.get_context()["run_dir"], "ready.flag")\nresult = os.path.exists(path)',
       },
     ],
     rules: [
       {
-        title: "Poke semantics, XCom, and failures",
-        body:
-          "Each wake runs the snippet once. A truthy result succeeds and publishes XCom keys ready (true), result_type (the Python type name), and result when the value is a scalar in the supported set; a non-scalar value is reported by type only. A falsy value or None reschedules the attempt after poke_interval_seconds. An exception follows the normal retry policy (it may be retried); timeout and malformed snippets are not retried.",
+        title: "Environment & scalar output",
+        body: "Runs in a fresh process each check with TASKOPS_CONTEXT_JSON, TASKOPS_XCOM_JSON, and TASKOPS_RUN_DIR.",
         bullets: [
-          "The Environment block in Advanced supports KEY=value variables and Keep working directory for this sensor too.",
-          "Sensor state is bounded to 4096 bytes by the engine; snippet state is not persisted between wakes.",
-          "Test this node runs one poke; if not ready it reports the would-be wake and does not wait.",
+          "Only scalar results are stored in XCom (strings, numbers, booleans).",
+          "Timeout bounds the total wait; Soft fail on timeout turns timeout into cancelled.",
+          "Test this node runs one check immediately.",
         ],
       },
     ],
     advancedNotes: [
-      "Sensor timeout rule: timeout_seconds is the total wait deadline from first_started_at across all reschedules; each poke gets only the remaining time. It is not a per-poke timeout.",
-      "Soft fail on timeout: when on, timeout ends the attempt cancelled (failure_cause timeout) so a none_failed_min_one_success join can continue; otherwise failed. Timeouts are not retried.",
-      "Test this node runs one poke and finishes as a preview instead of waiting.",
-      "Environment & working directory: supported (same as Python). env sets process variables, and keep_working_directory persists {OPERATOR_WORKDIR_ROOT}/{task_id}/{node_id}.",
-      "Share output (XCom): supported. On success publishes ready, result_type, and optionally result.",
+      "Supports Timeout, Retries (runtime errors), Environment, Keep working directory, and Share output (XCom).",
+      "Soft fail on timeout turns timeout into cancelled instead of failed.",
     ],
     xcom: {
       supported: true,
-      note: "On success publishes ready, result_type, and result (scalar only) when Share output is on.",
-      keys: ["ready", "result_type", "result (scalar only)"],
+      note: "Published when the check returns truthy and Share output (XCom) is on.",
+      keys: ["ready", "result_type", "result"],
+      outputs: [
+        out("ready", "Always true on success"),
+        out("result_type", "Python type of returned value"),
+        out("result", "Returned scalar value"),
+      ],
     },
   },
 
@@ -2702,225 +1408,67 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
     category: "notification",
     builtin: true,
     kind: "standard",
-    summary:
-      "Send an HTML email with a plain-text alternative and optional attachments through a saved SMTP connection. Attachments come from the run's shared file folder.",
+    summary: "Sends an HTML email with optional run-folder attachments through a saved SMTP connection.",
     params: [
-      {
-        name: "smtp_connection",
-        label: "SMTP connection",
-        type: "connection",
-        required: true,
-        summary: "Saved SMTP connection (host, port, sender, credentials).",
-      },
-      {
-        name: "to",
-        label: "To",
-        type: "text",
-        required: true,
-        summary: "Recipient addresses separated by commas or new lines; templates are supported.",
-      },
-      {
-        name: "cc",
-        label: "Cc",
-        type: "text",
-        summary: "Optional Cc addresses separated by commas or new lines.",
-      },
-      {
-        name: "bcc",
-        label: "Bcc",
-        type: "text",
-        summary: "Optional Bcc addresses separated by commas or new lines.",
-      },
-      {
-        name: "subject",
-        label: "Subject",
-        type: "string",
-        summary: "Email subject line; supports templates. CR/LF are refused.",
-      },
-      {
-        name: "body_html",
-        label: "Body",
-        type: "text",
-        summary: "HTML email body; a plain-text alternative is generated automatically (scripts/styles ignored, links keep their href).",
-        details: ["Supports templates."],
-      },
-      {
-        name: "attachments",
-        label: "Attachments",
-        type: "string",
-        summary: "One file path per line relative to the run's shared file folder.",
-        details: [
-          "Templates are supported. Example: {{ xcom.export.output_path }} or a file downloaded earlier by SFTP.",
-          "Each file must exist inside the run folder; absolute paths, '..', directories, and escapes are refused. This node does not upload arbitrary local files.",
-        ],
-      },
+      param("smtp_connection", "SMTP connection", "connection", "Saved SMTP server and sender credentials.", true),
+      param("to", "To", "string", "Recipient email address(es), comma-separated.", true),
+      param("cc", "Cc", "string", "Optional CC recipient email address(es)."),
+      param("bcc", "Bcc", "string", "Optional BCC recipient email address(es)."),
+      param("subject", "Subject", "string", "Email subject line; supports {{ ... }} placeholders.", true),
+      param("body_html", "Body HTML", "text", "HTML message body; supports {{ ... }} placeholders."),
+      param("attachments", "Attachments", "string", "Optional comma-separated relative paths inside the shared run folder."),
     ],
     templateFields: ["to", "cc", "bcc", "subject", "body_html", "attachments"],
     examples: [
       {
-        title: "Email the exported report as an attachment",
-        description:
-          "Connect SQL Export → Send Email, enable Share output on the export, and use its output_path in Attachments. The attachment name is the file's basename.",
+        title: "Email an exported report after all steps finish",
         language: "json",
-        code: '{\n  "to": "ops@example.com",\n  "subject": "Daily report ready",\n  "body_html": "<p>Rows: {{ xcom.export.row_count }}</p>",\n  "attachments": "{{ xcom.export.output_path }}"\n}',
+        code: '{\n  "smtp_connection": "ops_smtp",\n  "to": "ops@example.com",\n  "subject": "Daily report {{ ds }} ({{ xcom.export.row_count }} rows)",\n  "body_html": "<p>Report attached for run {{ run.id }}.</p>",\n  "attachments": "{{ xcom.export.output_path }}"\n}',
       },
     ],
     rules: [
       {
-        title: "Delivery, preview, and failures",
-        body:
-          "Send Email validates addresses, the SMTP connection, and attachments before building the message. The message includes both text and HTML alternatives and, when attachments exist, the files are read from the shared run folder. In a preview (Test this node / debug/try-run), no email is sent; the attempt succeeds and logs 'preview: email not sent'. During a real run, delivery is attempted once; a delivery timeout is deterministic and not retried, while other delivery failures may be retried according to max_retries. The recipient envelope deduplicates To/Cc/Bcc while headers keep the original lists.",
+        title: "Attachments & failure alerts",
+        body: "Attachment paths must stay inside the shared run folder (no absolute paths or '..').",
         bullets: [
-          "Attachments must already exist when this node runs — use XCom from an upstream SQL Export, HTTP, or SFTP node.",
-          "Send Email has no XCom output switch and publishes no keys; use its success/failure in a downstream trigger rule (for example all_done for alerts).",
-          "No Environment block or working directory; use the run's shared file folder.",
+          "Set Trigger rule to all_done to send alerts even when an upstream step fails.",
+          "Supports Timeout and Retries, but publishes no XCom output.",
         ],
       },
     ],
-    advancedNotes: [
-      "timeout_seconds and max_retries apply to the SMTP delivery. A delivery timeout is not retried; other transient failures may be.",
-      "Share output (XCom): not available for Send Email — the switch is hidden and the node publishes no keys.",
-      "No Environment block: attachments are read only from the shared run file folder.",
-    ],
-    xcom: { supported: false, note: "Send Email publishes no XCom output.", keys: [] },
-  },
-
-  trigger_task: {
-    id: "trigger_task",
-    label: operatorLabel("trigger_task"),
-    category: "control",
-    builtin: true,
-    kind: "standard",
-    summary:
-      "Trigger another task's active published version as a formal child run, optionally passing templated JSON inputs and optionally waiting for the child to finish without holding a worker slot.",
-    params: [
-      {
-        name: "target_dag_id",
-        label: "Target task",
-        type: "string",
-        required: true,
-        summary: "Numeric id of the target task. The child always runs the target's active published version at trigger time.",
-        details: ["The target must exist, be visible to the editor, and have an active published (non-archived, non-empty) version; otherwise the node fails without queuing a run."],
-      },
-      {
-        name: "inputs",
-        label: "Inputs (JSON)",
-        type: "object | string",
-        summary: "Optional JSON object passed to the child run and validated against the target's input schema. Accepts an object or JSON object text; templates render inside every string value.",
-        details: [
-          "When Target task is a numeric task id with an active published version defining start inputs, the inspector auto-discovers those parameters as named typed fields (preserving any extra saved keys with a warning and remove action) and provides a Raw JSON toggle.",
-          "Supported templates: {{ ds }} and the other date/run macros, {{ xcom.<upstream>.<key> }}, {{ var.<name> }}, and {{ input.<name> }}.",
-          "Invalid JSON, non-object values, or inputs rejected by the target input schema fail this node cleanly before a child run is queued.",
-        ],
-      },
-      {
-        name: "wait_for_completion",
-        label: "Wait for completion",
-        type: "boolean",
-        summary: "Default true. On checks the child run on the control lane until it reaches a terminal state; Off queues the child run and succeeds immediately.",
-        details: ["A waiting node parks as rescheduled between pokes, holding no worker slot and no lease."],
-      },
-      {
-        name: "poke_interval_seconds",
-        label: "Check every (seconds)",
-        type: "number",
-        summary: "Seconds between checks while waiting: 5 to 3600, default 15.",
-      },
-      {
-        name: "on_conflict",
-        label: "On concurrency conflict",
-        type: "select",
-        summary: "fail (default) fails this node when the target task is at its concurrency cap; wait parks the node as rescheduled and retries the trigger on each poke until a slot frees or timeout_seconds expires.",
-        details: ["A concurrency rejection records one trigger_rejected audit row for the wait; later retries of the same park do not repeat it."],
-      },
-      {
-        name: "propagate_failure",
-        label: "Propagate child failure",
-        type: "boolean",
-        summary: "Default true. When waiting, a child run ending failed or cancelled fails this parent node. When off, this node still succeeds and publishes the child status.",
-        details: ["Only relevant while waiting; wait_for_completion=false never inspects the child outcome."],
-      },
-    ],
-    templateFields: ["inputs (every string value, nested included)"],
-    examples: [
-      {
-        title: "Wait for a downstream task with templated inputs",
-        language: "json",
-        code: '{\n  "target_dag_id": "42",\n  "inputs": {\n    "region": "{{ input.region }}",\n    "triggered_for": "{{ ds }}",\n    "upstream_file": "{{ xcom.export.output_path }}"\n  },\n  "wait_for_completion": true,\n  "poke_interval_seconds": 15,\n  "propagate_failure": true,\n  "timeout_seconds": 3600\n}',
-      },
-      {
-        title: "Fire and forget, retrying while the target is busy",
-        language: "json",
-        code: '{\n  "target_dag_id": "42",\n  "wait_for_completion": false,\n  "on_conflict": "wait",\n  "poke_interval_seconds": 15\n}',
-      },
-    ],
-    rules: [
-      {
-        title: "Control lane, idempotent child, and failure propagation",
-        body:
-          "In node mode trigger_task runs on the inline control lane with no child process, lease, or worker slot. The first evaluation queues the child run through the same trigger lock as a manual trigger, with triggered_by task:<parent dag id>:run:<parent run id>, parent_run_id set to the parent run, and trigger_depth one higher than the parent's. The child run id is stored in the attempt's sensor_state in the same transaction as the child insert: every later poke polls that same child run and never queues a duplicate. With wait_for_completion=true the attempt parks as rescheduled every poke_interval_seconds and wakes until the child is success, failed, or cancelled; success succeeds, failed/cancelled fails when propagate_failure is on, otherwise the node succeeds with the child status in XCom. With wait_for_completion=false the node succeeds as soon as the child is queued (or, with on_conflict=wait, as soon as a slot is free and the child is queued).",
-        bullets: [
-          "The child runs the target task's active published version at trigger time; the target's own concurrency cap applies.",
-          "XCom output (when Share output is on): child_run_id, target_dag_id, child_status. Values are stored as text.",
-          "Cancelling the parent run cancels this waiting node but does NOT cancel a queued or running child run: child runs have independent lifecycles in v1.",
-          "A target that fails or is cancelled propagates only as described above; the child's run history is linked back through parent_run_id and the Triggered Run link on the parent run page.",
-        ],
-      },
-      {
-        title: "Guards, permissions, and previews",
-        body:
-          "Saving a draft, publishing, importing, or cloning validates every trigger_task node: target_dag_id must be a positive task id, the target must exist, a task cannot trigger itself, and the editor needs task.trigger or task.view on the target (private tasks cannot be probed and their names are never disclosed in the refusal). At run time the root run's actor must still hold task.trigger on the target; scheduled runs keep the authorization recorded at publish time, and depth follows the parent_run_id chain. parent_run.trigger_depth + 1 must be <= 5 or the node fails with trigger_depth_exceeded (root runs start at depth 0). The target must have an active published version. Dry-run, debug, and try-run previews validate the target, active version, depth limit, runtime permission, and rendered inputs without queuing any formal child run, log 'debug/dry-run preview: would trigger task <name> (<id>)', and succeed.",
-        bullets: [
-          "Quick-start 1: the target task must already be published; drafts and archived-only tasks are refused at run time.",
-          "Quick-start 2: grant the runner task.trigger on the target (Viewer is enough to edit the parent, not to run it).",
-          "timeout_seconds bounds the whole wait from first_started_at across reschedules, including time spent waiting for a concurrency slot; when it expires the attempt fails (not retried).",
-          "Test this node runs one debug/try-run preview; it never creates a formal child run.",
-        ],
-      },
-    ],
-    advancedNotes: [
-      "Wait timeout rule: timeout_seconds is the total wait budget from first_started_at across reschedules and concurrency retries; it is not a per-poke timeout. On expiry the attempt fails and is not retried.",
-      "Debug, dry-run, and try-run previews validate the target task, active version, depth limit, permissions, and rendered inputs, log 'debug/dry-run preview: would trigger task <name> (<id>)', and never queue a formal child run.",
-      "Child runs have independent lifecycles: cancelling this parent run does not cancel a queued or running child run in v1.",
-      "Share output (XCom): supported. Publishes child_run_id, target_dag_id, and child_status on success.",
-      "No Environment block: this operator triggers TaskOps runs directly and needs no connection or workdir.",
-    ],
-    xcom: {
-      supported: true,
-      note: "Publishes child_run_id, target_dag_id, and child_status on success when Share output is on.",
-      keys: ["child_run_id", "target_dag_id", "child_status"],
-    },
+    advancedNotes: ["Supports Timeout and Retries. Share output (XCom) is hidden because Send Email publishes no XCom."],
+    xcom: { supported: false, note: "Send Email does not publish XCom output.", keys: [] },
   },
 };
 
+/* ------------------------------------------------------------------ */
+/* Compact XCom hints for the Inspector                                */
+/* ------------------------------------------------------------------ */
+
 export type OperatorXComHint = {
-  /** Compact operator-specific explanation lines shown under the XCom switch. */
   readonly lines: readonly string[];
-  /** Optional concrete example snippet for operators that publish from code or stdout. */
   readonly example?: string;
 };
 
-const XCOM_BASH_EXAMPLE = `echo 'XCOM {"key": "value"}'  # or: printf '%s\\n' 'XCOM {"key": "value"}'`;
-
 /**
- * Short, operator-specific instructions for the Advanced > Data hand-off block.
- * Returns null for operators that do not expose the Share output (XCom) switch.
+ * Short operator-specific XCom instructions shown inside the Inspector's
+ * Advanced tab when Share output (XCom) is available.
  */
 export function xcomUsageHint(operator: string): OperatorXComHint | null {
   switch (operator) {
     case "bash":
       return {
-        lines: ['Print any stdout line starting with "XCOM " and one JSON object — echo and printf both work.'],
+        lines: ['Print any stdout line starting with "XCOM " and a JSON object (echo or printf).'],
         example: XCOM_BASH_EXAMPLE,
       };
     case "ssh":
       return {
-        lines: ['Print any remote stdout line starting with "XCOM " and one JSON object — echo and printf both work.'],
+        lines: ['Print any remote stdout line starting with "XCOM " and a JSON object (echo or printf).'],
         example: XCOM_BASH_EXAMPLE,
       };
     case "python":
       return {
-        lines: ["Print an XCOM line or call the Python SDK helper taskops.push_xcom(...)."],
+        lines: ["Print an XCOM line or call taskops.push_xcom(...)."],
         example: `print('XCOM {"key": 1}')  # or: taskops.push_xcom(key=1)`,
       };
     case "python_branch":
@@ -2929,84 +1477,60 @@ export function xcomUsageHint(operator: string): OperatorXComHint | null {
         example: `print('XCOM {"key": 1}')`,
       };
     case "python_sensor":
-      return {
-        lines: ["On success auto-publishes ready, result_type, and result (scalar only)."],
-      };
+      return { lines: ["Auto-publishes ready, result_type, and result (scalar only)."] };
     case "sql_execute":
       return {
         lines: [
-          "Auto-publishes via fetch_mode: scalar → key scalar; first_row → key first_row (JSON text).",
+          "Auto-publishes scalar (fetch_mode scalar) or first_row (fetch_mode first_row).",
           "fetch_mode none publishes no keys.",
         ],
       };
     case "sql_check":
-      return { lines: ["On success auto-publishes passed, check_mode, and first_row."] };
+      return { lines: ["Auto-publishes passed, check_mode, and first_row on success."] };
     case "sql_export":
       return {
         lines: [
-          "When rows are exported, auto-publishes row_count, format, output_path, byte_size, and sheets (XLSX).",
+          "Auto-publishes row_count, format, output_path, byte_size, and sheets (XLSX).",
           "Zero rows publishes row_count 0 and format without output_path.",
         ],
       };
     case "file_import":
-      return {
-        lines: [
-          "On success auto-publishes rows_imported, target_table, and source_path.",
-        ],
-      };
+      return { lines: ["Auto-publishes rows_imported, target_table, and source_path."] };
     case "file_compress":
-      return {
-        lines: [
-          "On success auto-publishes output_path, file_count, size_bytes, and files (bounded JSON array text).",
-        ],
-      };
+      return { lines: ["Auto-publishes output_path, file_count, size_bytes, and files."] };
     case "http":
-      return {
-        lines: ["When the response matches expected_status, auto-publishes output_path, status_code, and headers (JSON text)."],
-      };
+      return { lines: ["Auto-publishes output_path, status_code, and headers (JSON text)."] };
     case "http_sensor":
-      return {
-        lines: ["On match auto-publishes status_code, body (bounded text), and matched (true)."],
-      };
+      return { lines: ["Auto-publishes status_code, body (max 4,096 chars), and matched."] };
     case "sftp":
-      return {
-        lines: ["After a successful put or get, auto-publishes local_path, remote_path, byte_size, and direction."],
-      };
+      return { lines: ["Auto-publishes local_path, remote_path, byte_size, and direction."] };
     case "sftp_sensor":
-      return { lines: ["On success auto-publishes matched_path (JSON array text) and host."] };
+      return { lines: ["Auto-publishes matched_path (JSON array text) and host."] };
     case "sql_sensor":
-      return { lines: ["On success auto-publishes first_row and success_condition."] };
+      return { lines: ["Auto-publishes first_row and success_condition on match."] };
     case "external_task_sensor":
-      return {
-        lines: ["On success auto-publishes external_run_id, external_status, and external_node_id."],
-      };
+      return { lines: ["Auto-publishes external_run_id, external_status, and external_node_id."] };
     case "trigger_task":
-      return { lines: ["On success auto-publishes child_run_id, target_dag_id, and child_status."] };
+      return { lines: ["Auto-publishes child_run_id, target_dag_id, and child_status."] };
     case "short_circuit":
-      return {
-        lines: [
-          "On success auto-publishes proceed (true when downstream continues, false when skipped).",
-        ],
-      };
+      return { lines: ["Auto-publishes proceed (true continues, false skips downstream)."] };
     case "timedelta":
-      return { lines: ["Wait shows this switch but publishes no XCom keys of its own."] };
+      return { lines: ["Wait publishes no XCom keys of its own."] };
     default:
       if (!supportsPassOutput(operator)) return null;
-      return {
-        lines: ["Custom plugins publish with taskops.push_xcom(...) / ctx.push_xcom(...) or XCOM stdout lines."],
-      };
+      return { lines: ["Publish with taskops.push_xcom(...) / ctx.push_xcom(...) or XCOM stdout lines."] };
   }
 }
 
 /* ------------------------------------------------------------------ */
-/* Lookup & plugin fallback                                            */
+/* Lookup & custom plugin fallback                                     */
 /* ------------------------------------------------------------------ */
 
 function isBuiltinGuideId(operator: string): operator is NodeOperator {
   return Object.prototype.hasOwnProperty.call(OPERATOR_GUIDE, operator);
 }
 
-/** Guide entry for any node operator, including custom plugins and removed plugins. */
+/** Guide entry for any operator, including loaded custom plugins and missing plugins. */
 export function guideForOperator(
   operator: string | null | undefined,
   pluginEntry: OperatorCatalogEntry | null = null,
@@ -3016,19 +1540,9 @@ export function guideForOperator(
   return buildPluginGuide(pluginEntry);
 }
 
-const PLUGIN_KIND_LABEL: Record<string, string> = {
-  standard: "standard",
-  branch: "branch",
-  sensor: "sensor",
-};
+const PLUGIN_KIND_LABEL: Record<string, string> = { standard: "standard", branch: "branch", sensor: "sensor" };
 
-/**
- * Build a guide for a custom plugin from its manifest catalog entry.
- *
- * `entry` is null when the plugin is not loaded (removed, renamed, or still
- * loading). That returns a friendly fallback instead of throwing so generic
- * Advanced and placeholder sections remain readable.
- */
+/** Build a guide entry from a custom plugin manifest (or a friendly fallback when null). */
 export function buildPluginGuide(entry: OperatorCatalogEntry | null): OperatorGuideEntry {
   if (entry === null) {
     return {
@@ -3038,63 +1552,52 @@ export function buildPluginGuide(entry: OperatorCatalogEntry | null): OperatorGu
       builtin: false,
       kind: "standard",
       summary:
-        "This operator is not a built-in operator and its plugin is not loaded. It may have been removed, renamed, or the plugin catalog is still loading. The saved node and its configuration are kept read-only so no data is lost; use the Advanced and Placeholders & Rules tabs for the settings that still apply.",
+        "This custom plugin is not loaded — it may have been removed, renamed, or is still loading.",
       params: [],
       templateFields: [],
       examples: [
-        {
-          title: "Read an upstream value in a downstream node",
-          description:
-            "Generic XCom syntax available in any templated downstream field, regardless of which plugin was removed.",
-          language: "bash",
-          code: 'echo "{{ xcom.upstream.rows }}"',
-        },
+        { title: "Read an upstream XCom value downstream", language: "bash", code: 'echo "{{ xcom.upstream.rows }}"' },
       ],
       rules: [
         {
-          title: "What still works when a plugin is missing",
-          body:
-            "You can still read this guide for the shared Advanced settings and placeholder rules. The canvas shows the missing plugin notice and keeps the saved config for inspection; delete the node when it is no longer needed. Restore or reinstall the plugin file under TASKOPS_PLUGINS_DIR and reload Admin → Plugins to bring its own parameter list back.",
+          title: "Missing plugin behavior",
+          body: "Saved node settings remain read-only so no data is lost.",
+          bullets: [
+            "Shared Advanced settings and Placeholders rules still apply.",
+            "Reinstall the plugin and reload Admin → Plugins to restore its parameters.",
+          ],
         },
       ],
       advancedNotes: [
-        "The plugin is not loaded, so its parameter list and XCom keys are unavailable. Generic timeout, retry, and placeholder rules below still apply to executable plugins once restored.",
-        "Custom plugins show the Share output (XCom) switch when loaded; sensor plugins also use poke_interval_seconds and soft_fail.",
+        "Generic Timeout, Retries, and placeholder rules apply once the plugin is restored.",
+        "Share output (XCom) is available for custom plugins when loaded.",
       ],
-      xcom: {
-        supported: true,
-        note: "Custom plugins can publish XCom when the Share output switch is on; the keys depend on the plugin.",
-        keys: [],
-      },
+      xcom: { supported: true, note: "Custom plugins can publish XCom keys when Share output (XCom) is on.", keys: [] },
     };
   }
 
   const kind = PLUGIN_KIND_LABEL[entry.kind] ?? "standard";
   const kindSummary =
     kind === "sensor"
-      ? " This is a sensor plugin: poke(context) runs once per wake, a truthy result succeeds, and a falsy result reschedules the attempt after poke_interval_seconds."
+      ? " Runs poke(context) each wake until truthy."
       : kind === "branch"
-        ? " This is a branch plugin: it returns one direct downstream node id, a list of ids, or an empty list to skip every child."
+        ? " Returns direct child node ID(s) to follow."
         : "";
 
   const params: GuideParam[] = entry.params.map((param) => {
     const details: string[] = [];
     if (param.type === "connection") {
-      details.push(
-        `Connection kind: ${param.connectionKind ?? "any saved connection"}. The inspector shows saved connections of that kind.`,
-      );
+      details.push(`Connection kind: ${param.connectionKind ?? "any saved connection"}.`);
     }
     if (param.type === "select" && param.options.length > 0) {
-      details.push(`Allowed options: ${param.options.map((option) => String(option)).join(", ")}.`);
+      details.push(`Options: ${param.options.map((option) => String(option)).join(", ")}.`);
     }
     if (param.default !== null && param.default !== undefined && param.default !== "") {
       details.push(`Default: ${String(param.default)}.`);
     }
-    details.push(
-      param.templateable
-        ? "Supports {{ var }}, {{ input }}, and {{ xcom }} placeholders."
-        : "Plain value; not passed through the template engine.",
-    );
+    if (param.templateable) {
+      details.push("Supports {{ ... }} placeholders.");
+    }
     return {
       name: param.name,
       label: param.label,
@@ -3103,7 +1606,7 @@ export function buildPluginGuide(entry: OperatorCatalogEntry | null): OperatorGu
       summary:
         param.description.trim() ||
         `Value for ${param.label || param.name} (${param.type}${param.required ? ", required" : ", optional"}).`,
-      details,
+      details: details.length > 0 ? details : undefined,
     };
   });
 
@@ -3118,29 +1621,22 @@ export function buildPluginGuide(entry: OperatorCatalogEntry | null): OperatorGu
         entry.description.trim() ||
         `Custom ${kind} operator "${entry.label}" loaded from the plugins directory.`,
       bullets: [
-        `Operator id: ${entry.id}. Kind: ${kind}. Category: ${entry.category || "Custom"}.`,
-        "The inspector fields are generated from the plugin's MANIFEST params list, including required flags, defaults, select options, and connection kinds.",
+        `ID: ${entry.id} · Kind: ${kind} · Category: ${entry.category || "Custom"}.`,
         kind === "sensor"
-          ? "Sensor plugins read the engine keys poke_interval_seconds (5–86400, default 30) and soft_fail from the node config; those controls appear in the inspector."
+          ? "Supports poke_interval_seconds (5–86,400, default 30) and Soft fail on timeout."
           : kind === "branch"
-            ? "Branch plugins select direct downstream nodes from their return value; an unknown or non-direct id fails the node."
-            : "Standard plugins publish outputs with taskops.push_xcom(...) / ctx.push_xcom(...) or by printing XCOM {json} lines.",
+            ? "Return value must match direct child node IDs; unknown IDs fail the step."
+            : "Publish outputs with taskops.push_xcom(...), ctx.push_xcom(...), or XCOM lines.",
       ],
-    },
-    {
-      title: "Hand-off to downstream nodes",
-      body:
-        "With Share output (XCom) on, custom plugins (like built-in executable nodes) publish XCOM lines on success. A direct child reads {{ xcom.<node_id>.<key> }}; plugin code can read direct-parent values with taskops.get_xcom() or TASKOPS_XCOM_JSON. Only direct parents are visible.",
     },
   ];
 
   const advancedNotes: string[] = [
-    "timeout_seconds and max_retries follow the shared rules below. Custom plugins are executable nodes; Start, Branch, and Empty are inline controls.",
-    "Share output (XCom): available for custom plugins. The plugin must publish keys with taskops.push_xcom(...) or XCOM lines; valid XCom limits are the same as built-in nodes.",
+    "Follows shared Timeout, Retries, and Share output (XCom) rules (max 32 keys, 4,096 chars each).",
   ];
   if (entry.kind === "sensor") {
     advancedNotes.push(
-      "Sensor plugin timeout rule: timeout_seconds bounds the total wait from first_started_at across reschedules; soft_fail turns that timeout into cancelled instead of failed.",
+      "Timeout covers the entire wait; Soft fail on timeout cancels instead of failing.",
     );
   }
 
@@ -3156,8 +1652,6 @@ export function buildPluginGuide(entry: OperatorCatalogEntry | null): OperatorGu
     examples: [
       {
         title: "Publish an XCom value from a plugin",
-        description:
-          "Use the taskops SDK inside the plugin (or print an XCOM line) and turn on Share output (XCom) so downstream nodes can read it.",
         language: "python",
         code: 'def run(params, ctx):\n    ctx.push_xcom(rows="42", file="report.csv")\n    return {"status": "ok"}',
       },
@@ -3165,8 +1659,6 @@ export function buildPluginGuide(entry: OperatorCatalogEntry | null): OperatorGu
         ? [
             {
               title: "Sensor plugin entry point",
-              description:
-                "Return a truthy value when ready; a falsy value reschedules after poke_interval_seconds.",
               language: "python" as const,
               code: 'def poke(context):\n    return context.params.get("ready") is True',
             },
@@ -3177,14 +1669,14 @@ export function buildPluginGuide(entry: OperatorCatalogEntry | null): OperatorGu
     advancedNotes,
     xcom: {
       supported: true,
-      note: "Custom plugins can publish XCom using taskops.push_xcom(...) / ctx.push_xcom(...) or XCOM lines when Share output is on.",
-      keys: ["keys chosen by the plugin (max 32 keys, 4096 characters each)"],
+      note: "Publish with taskops.push_xcom(...), ctx.push_xcom(...), or XCOM lines when Share output (XCom) is on.",
+      keys: ["keys chosen by the plugin (max 32 keys, 4,096 chars each)"],
     },
   };
 }
 
 /* ------------------------------------------------------------------ */
-/* Search                                                              */
+/* Search & helpers                                                    */
 /* ------------------------------------------------------------------ */
 
 export type OperatorSearchCategory = GuideCategoryId | "Custom plugin";
@@ -3208,8 +1700,7 @@ export type GuideSearchResults = {
   readonly sections: readonly SectionSearchHit[];
 };
 
-const OPERATOR_ORDER = Array.from(OPERATORS) as string[];
-OPERATOR_ORDER.unshift("start");
+const OPERATOR_ORDER: string[] = ["start", ...OPERATORS];
 
 function flattenEntryTexts(entry: OperatorGuideEntry): string[] {
   const texts: string[] = [entry.id, entry.label, entry.summary, entry.category, entry.kind];
@@ -3227,10 +1718,13 @@ function flattenEntryTexts(entry: OperatorGuideEntry): string[] {
   }
   for (const note of entry.advancedNotes) texts.push(note);
   texts.push(entry.xcom.note, ...entry.xcom.keys);
+  for (const output of entry.xcom.outputs ?? []) texts.push(output.key, output.meaning);
   return texts.filter((text) => text.trim() !== "");
 }
 
-function flattenSectionTexts(section: AdvanceGuideSection | PlaceholderGuideSection | TriggerRulesGuideSection): string[] {
+function flattenSectionTexts(
+  section: AdvanceGuideSection | PlaceholderGuideSection | TriggerRulesGuideSection,
+): string[] {
   const texts: string[] = [section.title, section.summary];
   for (const topic of section.topics) {
     texts.push(topic.title, topic.body, ...(topic.bullets ?? []));
@@ -3245,7 +1739,7 @@ function flattenSectionTexts(section: AdvanceGuideSection | PlaceholderGuideSect
   }
   if ("rules" in section) {
     for (const row of section.rules) {
-      texts.push(row.rule, row.label, row.behavior, row.whenItRuns, row.whenItSkips);
+      texts.push(row.rule, row.label, row.behavior, row.whenToUse, row.whenItRuns, row.whenItSkips);
     }
   }
   return texts.filter((text) => text.trim() !== "");
@@ -3291,15 +1785,10 @@ function snippetFor(texts: string[], tokens: string[]): string {
   const index = Math.max(0, chosen.toLowerCase().indexOf(tokens[0]));
   const start = Math.max(0, index - 60);
   const end = Math.min(chosen.length, start + 180);
-  const prefix = start > 0 ? "…" : "";
-  const suffix = end < chosen.length ? "…" : "";
-  return prefix + chosen.slice(start, end) + suffix;
+  return (start > 0 ? "…" : "") + chosen.slice(start, end) + (end < chosen.length ? "…" : "");
 }
 
-/**
- * Case-insensitive keyword search across all built-in operators, loaded custom
- * plugin metadata, and global guide sections.
- */
+/** Case-insensitive search across built-in operators, loaded custom plugins, and global sections. */
 export function searchOperatorGuide(
   rawQuery: string,
   plugins: readonly OperatorCatalogEntry[] = [],
@@ -3363,7 +1852,7 @@ function categorySortKey(category: GuideCategoryId): number {
   return GUIDE_CATEGORIES.findIndex((item) => item.id === category);
 }
 
-/** Operators grouped in guide display order, filtered by an optional category. */
+/** Built-in operators grouped in guide display order, filtered by an optional category. */
 export function operatorsByCategory(category?: GuideCategoryId): readonly OperatorGuideEntry[] {
   const entries = OPERATOR_ORDER.filter(isBuiltinGuideId).map((id) => OPERATOR_GUIDE[id]);
   const filtered = category ? entries.filter((entry) => entry.category === category) : entries;

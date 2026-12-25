@@ -60,7 +60,7 @@ test("operator guide documents built-in macros and a run expands ds and run.id",
     await expect(placeholders).toContainText(macro);
   }
   await expect(placeholders).toContainText("Asia/Macau");
-  await expect(placeholders).toContainText("run.scheduled_for");
+  await expect(placeholders).toContainText("scheduled");
 
   const suffix = `${Date.now()}`;
   const created = await json(
