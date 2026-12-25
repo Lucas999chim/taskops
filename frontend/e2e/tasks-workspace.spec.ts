@@ -239,7 +239,9 @@ test("explorer groups tasks by folder and opens the folder view", async ({ page 
   await page.getByRole("button", { name: `Open folder ${folder.name}` }).click();
   await expect(page).toHaveURL(new RegExp(`/tasks\\?folder=${folder.id}$`));
   await expect(page.getByRole("heading", { name: folder.name })).toBeVisible();
-  await expect(page.getByRole("button", { name: "New task", exact: true })).toBeVisible();
+  await expect(page.getByTestId("explorer-new-menu-trigger")).toBeVisible();
+  await expect(page.getByRole("button", { name: "New task", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Import JSON", exact: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: task.name, exact: true }).last()).toBeVisible();
 
   await page.getByRole("link", { name: task.name, exact: true }).last().click();
@@ -637,7 +639,8 @@ test("new tasks open in embedded Design and standalone Design still works", asyn
   await signIn(page);
   await page.goto("/tasks");
   await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
-  await page.getByRole("button", { name: "New task" }).first().click();
+  await page.getByTestId("explorer-new-menu-trigger").click();
+  await page.getByRole("menuitem", { name: /New task/ }).click();
   const name = `E2E embedded create ${Date.now()}`;
   await page.getByPlaceholder("Task name").fill(name);
   await page.getByRole("button", { name: "Create" }).click();

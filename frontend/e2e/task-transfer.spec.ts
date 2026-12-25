@@ -168,11 +168,12 @@ test("export JSON, import with re-bound connection, missing-connection preview, 
   const newConnectionId = recreated.id as number;
   expect(newConnectionId).not.toBe(dataSource.id as number);
 
-  // Import JSON from the Tasks list header: upload file, choose folder,
+  // Import JSON from the Explorer "+ New" menu: upload file, choose folder,
   // preview (nodes count + matched connections), then confirm and open Design.
   await page.goto("/tasks");
   await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
-  await page.getByRole("button", { name: "Import JSON" }).click();
+  await page.getByTestId("explorer-new-menu-trigger").click();
+  await page.getByRole("menuitem", { name: /Import JSON/ }).click();
   const importDialog = page.getByRole("dialog");
   await expect(importDialog.getByRole("heading", { name: "Import task JSON" })).toBeVisible();
   await page.locator("#import-task-file").setInputFiles(exportedPath);
@@ -234,7 +235,8 @@ test("export JSON, import with re-bound connection, missing-connection preview, 
     if (entry.kind === "data_source") entry.name = missingName;
   }
   await page.goto("/tasks");
-  await page.getByRole("button", { name: "Import JSON" }).click();
+  await page.getByTestId("explorer-new-menu-trigger").click();
+  await page.getByRole("menuitem", { name: /Import JSON/ }).click();
   const missingDialog = page.getByRole("dialog");
   await page.locator("#import-task-json").fill(JSON.stringify(missingDocument));
   await expect(page.locator("#import-task-name")).toHaveValue(sourceName);

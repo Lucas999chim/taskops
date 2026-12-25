@@ -226,6 +226,7 @@ test("restricted viewer sees only the granted task and no action buttons", async
   await expect(page.getByText(`E2E loose task ${seedData.suffix}`)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Run", exact: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Design" })).toHaveCount(0);
+  await expect(page.getByTestId("explorer-new-menu-trigger")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "New task" })).toHaveCount(0);
 
   await page.goto("/admin");
@@ -254,6 +255,7 @@ test("team admin manages own members but not access settings", async ({ page }) 
   await expect(page.getByText(seedData.teamName)).toBeVisible();
   await expect(page.getByRole("tab", { name: "Roles" })).toHaveCount(0);
   await page.goto("/tasks");
+  await expect(page.getByTestId("explorer-new-menu-trigger")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "New task" })).toHaveCount(0);
   await page.goto("/admin");
   await page.getByLabel(`Add member to ${seedData.teamName}`).fill(`e2e-new-${seedData.suffix}`);
@@ -273,9 +275,13 @@ test("folder editor can create a task only in its own folder", async ({ page }) 
   await signIn(page, seedData.folderEditor, seedData.folderEditorPassword);
   await expect(page).toHaveURL(/\/$/);
   await page.goto("/tasks");
-  await expect(page.getByRole("button", { name: "New task" })).toBeVisible();
+  await expect(page.getByTestId("explorer-new-menu-trigger")).toBeVisible();
 
-  await page.getByRole("button", { name: "New task" }).click();
+  await page.getByTestId("explorer-new-menu-trigger").click();
+  await expect(page.getByRole("menuitem", { name: /New task/ })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: /Import JSON/ })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: /New folder/ })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: /New task/ }).click();
   const folderSelect = page.getByLabel("Task folder");
   await expect(folderSelect).toBeVisible();
   await folderSelect.click();
