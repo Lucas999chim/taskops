@@ -191,6 +191,8 @@ export type RunLogNode = {
   failure_cause: string | null;
 };
 
+export type LogViewMode = "all" | "output";
+
 export type RunLogs = {
   run_id: number;
   dag_id: number;
@@ -201,6 +203,8 @@ export type RunLogs = {
   started_at: string | null;
   finished_at: string | null;
   updated_at: string;
+  can_view_technical_logs?: boolean;
+  view?: LogViewMode;
   nodes: RunLogNode[];
 };
 
@@ -243,6 +247,8 @@ export function readRunLogs(body: unknown): RunLogs | null {
     started_at: typeof record.started_at === "string" ? record.started_at : null,
     finished_at: typeof record.finished_at === "string" ? record.finished_at : null,
     updated_at: typeof record.updated_at === "string" ? record.updated_at : "",
+    can_view_technical_logs: record.can_view_technical_logs === true,
+    view: record.view === "output" ? "output" : "all",
     nodes,
   };
 }

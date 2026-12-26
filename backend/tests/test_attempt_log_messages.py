@@ -31,11 +31,17 @@ class _Launch:
         self.username = "ops"
         self.extra_note = extra_note
 
-    def start(self, command: str, stdout: object, budget: Budget) -> subprocess.Popen[bytes]:
+    def start(
+        self,
+        command: str,
+        stdout: object,
+        budget: Budget,
+        stderr: object | None = None,
+    ) -> subprocess.Popen[bytes]:
         return subprocess.Popen(
             ["bash", "-lc", command],
             stdout=stdout,  # type: ignore[arg-type]
-            stderr=subprocess.STDOUT,
+            stderr=subprocess.STDOUT if stderr is None else stderr,  # type: ignore[arg-type]
             start_new_session=True,
         )
 

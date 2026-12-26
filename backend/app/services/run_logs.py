@@ -33,6 +33,7 @@ from app.services.logs import (
     log_timestamp,
     read_log_tail,
 )
+from app.services.serialization import safe_error_summary
 
 # Per-node payload cap. A worker can write far more; the console only needs
 # the tail, and an explicit truncation marker keeps that honest.
@@ -41,8 +42,18 @@ NODE_LOG_MAX_BYTES = 256 * 1024
 TOTAL_LOG_MAX_BYTES = 8 * 1024 * 1024
 
 
-def run_logs_payload(session: Session, run: Run) -> dict:
+def run_logs_payload(
+    session: Session,
+    run: Run,
+    *,
+    include_technical_logs: bool = True,
+    view: str = "all",
+) -> dict:
     """One run's node segments with metadata and capped log text."""
+    effective_view = view if include_technical_logs and view in {"all", "output"} else (
+        "all" if include_technical_logs else "output"
+    )
+    user_only = effective_view == "output"
     dag = session.get(Dag, run.dag_id)
     version = session.get(DagVersion, run.dag_version_id)
     definition = version.definition if version is not None else None
@@ -66,6 +77,8 @@ def run_logs_payload(session: Session, run: Run) -> dict:
                 node,
                 attempt,
                 remaining,
+                include_technical_logs=include_technical_logs,
+                user_only=user_only,
             )
         )
         if attempt is not None:
@@ -86,6 +99,8 @@ def run_logs_payload(session: Session, run: Run) -> dict:
         "started_at": _iso(run.started_at),
         "finished_at": _iso(run.finished_at),
         "updated_at": _iso(datetime.now(timezone.utc)),
+        "can_view_technical_logs": bool(include_technical_logs),
+        "view": effective_view,
         "nodes": payload_nodes,
     }
 
@@ -125,6 +140,9 @@ def _segment(
     node: dict,
     attempt: Attempt | None,
     remaining: int,
+    *,
+    include_technical_logs: bool = True,
+    user_only: bool = False,
 ) -> dict:
     label = node.get("display_name") or node.get("label") or node_id
     operator = node.get("operator")
@@ -160,11 +178,13 @@ def _segment(
     )
     # Persisted timing wins. The log is opened only for a legacy row or a
     # failure whose summary has not been stored yet.
-    if started_at is None or finished_at is None or (status == "failed" and failure is None):
+    if started_at is None or finished_at is None or (
+        include_technical_logs and status == "failed" and failure is None
+    ):
         log_started, log_finished = log_time_bounds(path)
         started_at = started_at or log_started
         finished_at = finished_at or log_finished
-    if failure is None and status == "failed":
+    if include_technical_logs and failure is None and status == "failed":
         failure = log_error_summary(path)
     limit = min(NODE_LOG_MAX_BYTES, remaining)
     omitted = limit <= 0
@@ -172,7 +192,7 @@ def _segment(
         content, truncated = "", False
     else:
         content, truncated, _size = read_log_tail(
-            run.dag_id, run.id, attempt.id, limit
+            run.dag_id, run.id, attempt.id, limit, user_only=user_only
         )
         # The tail reader drops a leading partial line. When that leaves no
         # complete line and the total budget, not the per-node cap, is the
@@ -189,12 +209,16 @@ def _segment(
             "started_at": started_at,
             "finished_at": finished_at,
             "duration_ms": _duration_ms(started_at, finished_at),
-            "error": failure or attempt.failure_cause,
+            "error": (
+                (failure or attempt.failure_cause)
+                if include_technical_logs
+                else safe_error_summary(status)
+            ),
             "log": content,
             "log_truncated": truncated,
             "log_omitted": omitted,
             "log_bytes": len(content.encode("utf-8")),
-            "failure_cause": attempt.failure_cause,
+            "failure_cause": attempt.failure_cause if include_technical_logs else None,
         }
     )
     return base

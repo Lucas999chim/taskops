@@ -22,11 +22,30 @@ from app.services.connection_gate import ConnectionWait
 from app.services.design_lock import HEARTBEAT_SECONDS, LEASE_TTL_SECONDS, ClaimResult, Holding, Watching
 from app.services.graph import CONTROL_OPERATORS, is_control_operator, node_map
 from app.services.lifecycle import status_value
-from app.services.logs import attempt_log_file, log_row_details, log_timestamp
+from app.services.logs import (
+    attempt_log_file,
+    log_row_details,
+    log_time_bounds,
+    log_timestamp,
+)
 from app.services.html_sanitize import sanitize_definition_html
 from app.services.node_runs import ready_attempt_ids, run_node_counts
 from app.services.reschedule import wake_hidden
 from app.services.run_inputs import inputs_payload
+
+SAFE_NODE_FAILURE_MESSAGE = (
+    "Node failed. Contact the task editor or an administrator for technical details."
+)
+SAFE_NODE_CANCELLED_MESSAGE = "Node cancelled."
+
+
+def safe_error_summary(status: str) -> str | None:
+    """Generic status-safe failure text for callers without technical log access."""
+    if status == "failed":
+        return SAFE_NODE_FAILURE_MESSAGE
+    if status == "cancelled":
+        return SAFE_NODE_CANCELLED_MESSAGE
+    return None
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -43,6 +62,7 @@ def attempt_payload(
     wait: ConnectionWait | None = None,
     ready: bool = False,
     node_class: str | None = None,
+    include_technical_details: bool = True,
 ) -> dict:
     started_at = log_timestamp(attempt.started_at) if attempt.started_at else None
     finished_at = log_timestamp(attempt.finished_at) if attempt.finished_at else None
@@ -52,17 +72,30 @@ def attempt_payload(
     )
     # Persisted columns are the source of truth. Only a row that predates them
     # (or has not been written yet) is allowed to touch the log file.
-    needs_summary = status in {"failed", "cancelled"} and error_summary is None
+    needs_summary = (
+        include_technical_details
+        and status in {"failed", "cancelled"}
+        and error_summary is None
+    )
     if dag_id is not None and (
         started_at is None or finished_at is None or needs_summary
     ):
-        log_started, log_finished, log_error = log_row_details(
-            attempt_log_file(dag_id, attempt.run_id, attempt.id)
-        )
-        started_at = started_at or log_started
-        finished_at = finished_at or log_finished
-        if status in {"failed", "cancelled"}:
-            error_summary = error_summary or log_error
+        if include_technical_details:
+            log_started, log_finished, log_error = log_row_details(
+                attempt_log_file(dag_id, attempt.run_id, attempt.id)
+            )
+            started_at = started_at or log_started
+            finished_at = finished_at or log_finished
+            if status in {"failed", "cancelled"}:
+                error_summary = error_summary or log_error
+        else:
+            log_started, log_finished = log_time_bounds(
+                attempt_log_file(dag_id, attempt.run_id, attempt.id)
+            )
+            started_at = started_at or log_started
+            finished_at = finished_at or log_finished
+    if not include_technical_details:
+        error_summary = safe_error_summary(status)
     return {
         "id": attempt.id,
         "run_id": attempt.run_id,
@@ -71,7 +104,7 @@ def attempt_payload(
         "attempt_number": attempt.attempt_number,
         "status": status,
         "read_only": bool(attempt.read_only),
-        "log_path": attempt.log_path,
+        "log_path": attempt.log_path if include_technical_details else None,
         "started_at": started_at,
         "finished_at": finished_at,
         "error_summary": error_summary,
@@ -83,7 +116,7 @@ def attempt_payload(
         "ready": bool(ready),
         "selected_edge": attempt.selected_edge,
         "selected_nodes": attempt.selected_nodes,
-        "failure_cause": attempt.failure_cause,
+        "failure_cause": attempt.failure_cause if include_technical_details else None,
         "lease_expires_at": _iso(attempt.lease_expires_at),
         # Reschedule foundation. Additive for existing API clients. A wake time
         # derived from a secret Variable or sensitive input stays internal for
@@ -92,8 +125,12 @@ def attempt_payload(
         "reschedule_at": (
             None if wake_hidden(attempt.sensor_state) else _iso(attempt.reschedule_at)
         ),
-        "reschedule_summary": _reschedule_summary(attempt.sensor_state),
-        "sensor_state": attempt.sensor_state,
+        "reschedule_summary": (
+            _reschedule_summary(attempt.sensor_state)
+            if include_technical_details
+            else None
+        ),
+        "sensor_state": attempt.sensor_state if include_technical_details else None,
     }
 
 
@@ -115,6 +152,7 @@ def run_payload(
     waits: Mapping[int, ConnectionWait],
     *,
     session: Session | None = None,
+    include_technical_details: bool = True,
 ) -> dict:
     """Run detail, including the immutable graph snapshot for this run.
 
@@ -162,6 +200,7 @@ def run_payload(
                 if attempt.node_id is not None and attempt.node_id in control_nodes
                 else None
             ),
+            include_technical_details=include_technical_details,
         )
         for attempt in attempts
     ]
@@ -176,6 +215,23 @@ def strip_run_definition(payload: dict) -> dict:
     version endpoints, which strip it the same way.
     """
     payload.pop("definition", None)
+    return payload
+
+
+def sanitize_run_payload(payload: dict) -> dict:
+    """Strip technical log paths and internal error details from a run payload."""
+    payload["can_view_technical_logs"] = False
+    attempts = payload.get("attempts")
+    if isinstance(attempts, list):
+        for attempt in attempts:
+            if not isinstance(attempt, dict):
+                continue
+            status = str(attempt.get("status", ""))
+            attempt["log_path"] = None
+            attempt["error_summary"] = safe_error_summary(status)
+            attempt["failure_cause"] = None
+            attempt["reschedule_summary"] = None
+            attempt["sensor_state"] = None
     return payload
 
 

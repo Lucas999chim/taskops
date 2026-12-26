@@ -164,8 +164,14 @@ class SshLaunch:
         self._cleanup = cleanup
         self._closed = False
 
-    def start(self, command: str, stdout: BinaryIO, budget: Budget) -> subprocess.Popen[bytes]:
-        return self._starter(command, stdout, budget)
+    def start(
+        self,
+        command: str,
+        stdout: BinaryIO,
+        budget: Budget,
+        stderr: BinaryIO | None = None,
+    ) -> subprocess.Popen[bytes]:
+        return self._starter(command, stdout, budget, stderr)
 
     def close(self) -> None:
         if self._closed:
@@ -307,11 +313,16 @@ def open_ssh_launch_values(
             env["DISPLAY"] = "none"
         return env
 
-    def starter(command: str, stdout: BinaryIO, budget: Budget) -> subprocess.Popen[bytes]:
+    def starter(
+        command: str,
+        stdout: BinaryIO,
+        budget: Budget,
+        stderr: BinaryIO | None = None,
+    ) -> subprocess.Popen[bytes]:
         return subprocess.Popen(
             argv_for(command),
             stdout=stdout,
-            stderr=subprocess.STDOUT,
+            stderr=subprocess.STDOUT if stderr is None else stderr,
             stdin=subprocess.DEVNULL,
             env=child_env(),
             cwd=directory,

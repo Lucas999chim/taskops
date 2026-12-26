@@ -1,4 +1,4 @@
-import { parseLogLines, type LogLevel } from "@/lib/logLines";
+import { parseLogLines, type LogChannel, type LogLevel } from "@/lib/logLines";
 import type { RunLogNode } from "@/lib/taskWorkspace";
 
 /**
@@ -15,6 +15,7 @@ export type DisplayLine = {
   raw: string;
   timestamp: string | null;
   level: LogLevel;
+  channel: LogChannel;
   message: string;
   isError: boolean;
 };
@@ -57,6 +58,7 @@ export function displayLines(text: string): DisplayLine[] {
       raw,
       timestamp: row.timestamp,
       level: row.level,
+      channel: row.channel,
       message: row.message,
       isError: ERROR_LINE_PATTERN.test(raw),
     };

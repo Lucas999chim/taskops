@@ -39,6 +39,8 @@ function sampleLogs(): RunLogs {
     started_at: "2026-12-20T10:00:01Z",
     finished_at: "2026-12-20T10:00:05Z",
     updated_at: "2026-12-20T10:00:05Z",
+    can_view_technical_logs: true,
+    view: "all",
     nodes: [
       node({
         node_id: "say",
@@ -366,5 +368,92 @@ describe("TaskRunLogs search", () => {
     )!;
     expect(errorsOnly.disabled).toBe(true);
     expect(countText()).toBe("0 / 0");
+  });
+
+  it("hides technical logs and toggle for Runners while showing statuses and safe failure notices", async () => {
+    const runnerLogs: RunLogs = {
+      ...sampleLogs(),
+      can_view_technical_logs: false,
+      view: "output",
+      nodes: [
+        node({
+          node_id: "py",
+          label: "Python step",
+          operator_type: "python",
+          status: "success",
+          duration_ms: 1200,
+          log: [
+            "[2026-12-20T10:00:01.000Z] INFO - started python",
+            "[2026-12-20T10:00:01.100Z] INFO [USER] - Exported 42 rows",
+            "[2026-12-20T10:00:01.200Z] INFO - internal secret host",
+          ].join("\n") + "\n",
+        }),
+        node({
+          node_id: "sql_ok",
+          label: "SQL step",
+          operator_type: "sql_execute",
+          status: "success",
+          duration_ms: 500,
+          log: "[2026-12-20T10:00:02.000Z] INFO - SELECT * FROM secret_table\n",
+        }),
+        node({
+          node_id: "sql_fail",
+          label: "SQL fail",
+          operator_type: "sql_execute",
+          status: "failed",
+          duration_ms: 800,
+          error: "Node failed. Contact the task editor or an administrator for technical details.",
+          log: "[2026-12-20T10:00:03.000Z] ERROR - Traceback: leaked SQL\n",
+        }),
+      ],
+    };
+    await render(runnerLogs, 7);
+    expect(container.querySelector('[data-testid="log-view-all"]')).toBeNull();
+    expect(container.querySelector('[data-testid="log-view-output"]')).toBeNull();
+    expect(container.textContent).toContain("Exported 42 rows");
+    expect(container.textContent).not.toContain("[USER]");
+    expect(container.textContent).not.toContain("started python");
+    expect(container.textContent).not.toContain("internal secret host");
+    expect(container.textContent).not.toContain("SELECT * FROM secret_table");
+    expect(container.textContent).not.toContain("Traceback: leaked SQL");
+    expect(container.textContent).toContain("SQL step");
+    expect(container.textContent).toContain("SQL fail");
+    expect(container.textContent).toContain("No printed output");
+    expect(
+      container.querySelector('[data-testid="log-node-failed-notice-sql_fail"]')?.textContent,
+    ).toContain("Node failed. Contact the task editor or an administrator for technical logs.");
+  });
+
+  it("allows editors to toggle between All logs and Output only", async () => {
+    const editorLogs: RunLogs = {
+      ...sampleLogs(),
+      can_view_technical_logs: true,
+      view: "all",
+      nodes: [
+        node({
+          node_id: "py",
+          label: "Python step",
+          operator_type: "python",
+          status: "success",
+          duration_ms: 1200,
+          log: [
+            "[2026-12-20T10:00:01.000Z] INFO - started python",
+            "[2026-12-20T10:00:01.100Z] INFO [USER] - Report ready",
+          ].join("\n") + "\n",
+        }),
+      ],
+    };
+    await render(editorLogs, 7);
+    const allBtn = container.querySelector<HTMLButtonElement>('[data-testid="log-view-all"]');
+    const outBtn = container.querySelector<HTMLButtonElement>('[data-testid="log-view-output"]');
+    expect(allBtn?.getAttribute("aria-pressed")).toBe("true");
+    expect(container.textContent).toContain("started python");
+    expect(container.textContent).toContain("Report ready");
+
+    act(() => outBtn!.click());
+    await flush();
+    expect(outBtn?.getAttribute("aria-pressed")).toBe("true");
+    expect(container.textContent).not.toContain("started python");
+    expect(container.textContent).toContain("Report ready");
   });
 });

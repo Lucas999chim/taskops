@@ -30,6 +30,7 @@ import {
 import { StatusTag } from "@/components/StatusTag";
 import { App, Select } from "@/components/ui/kit";
 import { copyText } from "@/lib/clipboard";
+import { filterUserLogLines } from "@/lib/logLines";
 import {
   collectLogLines,
   scrollLogTarget,
@@ -41,6 +42,7 @@ import {
   mergeCollapsedState,
   segmentsAsText,
   summarizeSegments,
+  type LogViewMode,
   type RunLogNode,
   type RunLogs,
 } from "@/lib/taskWorkspace";
@@ -67,6 +69,8 @@ export function TaskRunLogs({
   onRetry,
   artifacts = [],
   artifactsTruncated = false,
+  logView,
+  onLogViewChange,
 }: {
   runId: number | null;
   logs: RunLogs | null;
@@ -75,13 +79,35 @@ export function TaskRunLogs({
   onRetry: () => void;
   artifacts?: RunArtifact[];
   artifactsTruncated?: boolean;
+  logView?: LogViewMode;
+  onLogViewChange?: (view: LogViewMode) => void;
 }) {
   const { message } = App.useApp();
   const [nodeFilter, setNodeFilter] = useState("all");
+  const [internalView, setInternalView] = useState<LogViewMode>("all");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [scrollTarget, setScrollTarget] = useState<LogScrollTarget | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const nodes = useMemo(() => logs?.nodes ?? [], [logs]);
+  const canViewTechnicalLogs = logs?.can_view_technical_logs === true;
+  const activeView: LogViewMode = canViewTechnicalLogs
+    ? (logView ?? internalView)
+    : "output";
+  const outputOnly = activeView === "output";
+  const nodes = useMemo(() => {
+    const raw = logs?.nodes ?? [];
+    if (!outputOnly) return raw;
+    return raw.map((node) => {
+      const filtered = filterUserLogLines(node.log);
+      return filtered === node.log
+        ? node
+        : { ...node, log: filtered, log_bytes: filtered.length };
+    });
+  }, [logs, outputOnly]);
+  function handleViewChange(next: LogViewMode) {
+    if (!canViewTechnicalLogs) return;
+    if (onLogViewChange) onLogViewChange(next);
+    else setInternalView(next);
+  }
   const activeFilter =
     nodeFilter !== "all" && nodes.some((node) => node.node_id === nodeFilter)
       ? nodeFilter
@@ -236,6 +262,42 @@ export function TaskRunLogs({
           </span>
         ) : null}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          {canViewTechnicalLogs ? (
+            <div
+              role="group"
+              aria-label="Log view"
+              className="inline-flex h-7 items-center rounded-md border border-border bg-surface-2 p-0.5 text-xs"
+            >
+              <button
+                type="button"
+                data-testid="log-view-all"
+                aria-pressed={activeView === "all"}
+                onClick={() => handleViewChange("all")}
+                className={cn(
+                  "h-full rounded px-2 font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+                  activeView === "all"
+                    ? "bg-surface text-foreground shadow-xs"
+                    : "text-fg-muted hover:text-foreground",
+                )}
+              >
+                All logs
+              </button>
+              <button
+                type="button"
+                data-testid="log-view-output"
+                aria-pressed={activeView === "output"}
+                onClick={() => handleViewChange("output")}
+                className={cn(
+                  "h-full rounded px-2 font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+                  activeView === "output"
+                    ? "bg-surface text-foreground shadow-xs"
+                    : "text-fg-muted hover:text-foreground",
+                )}
+              >
+                Output only
+              </button>
+            </div>
+          ) : null}
           <Select<string>
             aria-label="Node filter"
             value={activeFilter}
@@ -340,6 +402,8 @@ export function TaskRunLogs({
                 key={node.node_id}
                 node={node}
                 open={collapsed[node.node_id] !== true}
+                outputOnly={outputOnly}
+                canViewTechnicalLogs={canViewTechnicalLogs}
                 onToggle={() =>
                   setCollapsed((current) => ({
                     ...current,
@@ -432,17 +496,25 @@ function ConsoleButton({
 function NodeSegment({
   node,
   open,
+  outputOnly,
+  canViewTechnicalLogs,
   onToggle,
   highlight,
 }: {
   node: RunLogNode;
   open: boolean;
+  outputOnly: boolean;
+  canViewTechnicalLogs: boolean;
   onToggle: () => void;
   highlight: NodeLogHighlight;
 }) {
   const failed = node.status === "failed";
+  const compactEmptySuccess =
+    outputOnly && !failed && node.status === "success" && !node.log && !node.log_omitted;
+  const showBody = open && !compactEmptySuccess;
   return (
     <div
+      data-testid={`log-node-${node.node_id}`}
       className={cn(
         "overflow-hidden rounded-lg border",
         failed ? "border-destructive/40 bg-destructive/5" : "border-border bg-surface-2/50",
@@ -457,16 +529,16 @@ function NodeSegment({
           failed ? "text-destructive" : "text-fg-secondary",
         )}
       >
-        {open ? (
+        {compactEmptySuccess ? (
+          <span className="size-3.5 shrink-0" aria-hidden="true" />
+        ) : open ? (
           <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
         ) : (
           <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" />
         )}
         <span className="font-mono text-[11px] text-fg-muted">[{node.operator_type ?? "node"}]</span>
         <span className="truncate font-medium">{node.label}</span>
-        <span className="text-fg-muted">·</span>
-        <span className={failed ? "text-destructive" : "text-fg-secondary"}>{node.status}</span>
-        <span className="text-fg-muted">·</span>
+        <StatusTag status={node.status} />
         <span className="tabular-nums text-fg-secondary">
           {node.status === "running"
             ? "running"
@@ -477,11 +549,13 @@ function NodeSegment({
             retry {(node.retry_index ?? 0) + 1}
           </span>
         ) : null}
-        {node.error ? (
+        {compactEmptySuccess ? (
+          <span className="ml-auto text-[11px] text-fg-muted">No printed output</span>
+        ) : node.error ? (
           <span className="ml-auto max-w-[45%] truncate text-[11px] text-destructive">{node.error}</span>
         ) : null}
       </button>
-      {open ? (
+      {showBody ? (
         <div className="border-t border-border px-2.5 py-2">
           {node.log_omitted ? (
             <p className="mb-1 text-[11px] text-[var(--tone-cancelled-text)]">
@@ -504,9 +578,19 @@ function NodeSegment({
                 lineKeyPrefix={node.node_id}
               />
             </div>
-          ) : node.log_omitted ? null : (
+          ) : node.log_omitted ? null : failed && outputOnly ? (
+            <p className="py-2 text-[11px] text-destructive" data-testid={`log-node-failed-notice-${node.node_id}`}>
+              {canViewTechnicalLogs
+                ? "Node failed. Switch to All logs to view technical details."
+                : "Node failed. Contact the task editor or an administrator for technical logs."}
+            </p>
+          ) : (
             <p className="py-2 text-[11px] text-fg-muted">
-              {node.status === "pending" ? "Waiting for this node to start." : "No output yet."}
+              {node.status === "pending"
+                ? "Waiting for this node to start."
+                : outputOnly
+                  ? "No printed output."
+                  : "No output yet."}
             </p>
           )}
           <p className="mt-1 text-[10px] text-fg-muted">

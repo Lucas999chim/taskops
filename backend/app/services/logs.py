@@ -36,7 +36,10 @@ from app.config import BACKEND_ROOT, get_settings
 LOG_READ_LIMIT = 65536
 
 LogLevel = Literal["DEBUG", "INFO", "WARN", "ERROR"]
+LogChannel = Literal["user", "technical"]
 _LEVELS: tuple[LogLevel, ...] = ("DEBUG", "INFO", "WARN", "ERROR")
+_CHANNELS: tuple[LogChannel, ...] = ("user", "technical")
+_PROTOCOL_LINE_PREFIXES: tuple[str, ...] = ("XCOM ", "BRANCH ")
 _WRITE_LOCK = threading.Lock()
 # Redaction is scoped to the thread that opened ``redacting``. Parallel node
 # runners are separate processes, but a worker may still evaluate control
@@ -53,7 +56,7 @@ _LOG_TRUNCATED = "Log truncated; further output dropped."
 # Keep this in sync with frontend/lib/logLines.ts.
 LOG_PREFIX = re.compile(
     r"^\[(?P<timestamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\] "
-    r"(?P<level>DEBUG|INFO|WARN|ERROR) - (?P<message>.*)\Z"
+    r"(?P<level>DEBUG|INFO|WARN|ERROR)(?: \[(?P<channel>USER|TECH)\])? - (?P<message>.*)\Z"
 )
 
 
@@ -237,6 +240,33 @@ def log_message(line: str) -> str:
     return match.group("message")
 
 
+def log_channel(line: str) -> LogChannel:
+    """Return the channel for one physical log line.
+
+    Fail-closed default: only lines carrying the explicit ``[USER]`` tag are
+    classified as ``"user"``. Any ``[TECH]``, untagged, or legacy plain-text
+    line is classified as ``"technical"`` so legacy logs never leak to Runners.
+    """
+    match = LOG_PREFIX.fullmatch(line)
+    if match is not None and match.group("channel") == "USER":
+        return "user"
+    return "technical"
+
+
+def filter_user_log_lines(text: str) -> str:
+    """Keep only lines explicitly tagged as ``[USER]``. Fail-closed."""
+    if not text:
+        return ""
+    kept = [
+        line
+        for line in text.splitlines()
+        if log_channel(line) == "user"
+    ]
+    if not kept:
+        return ""
+    return "\n".join(kept) + "\n"
+
+
 class LogMasker:
     """Secrets registered while a process is already logging.
 
@@ -345,26 +375,52 @@ def redact(text: str) -> str:
     return "".join(lines)
 
 
-def append_log(path: Path, text: str, *, level: LogLevel = "INFO") -> None:
+def append_log(
+    path: Path,
+    text: str,
+    *,
+    level: LogLevel = "INFO",
+    channel: LogChannel = "technical",
+) -> None:
     """Append ``text`` as prefixed lines.
 
     An empty string still creates the file and writes nothing. Every other
     value becomes one prefixed line per physical line, including a blank
-    line when ``text`` is a newline. The level defaults to ``INFO``.
+    line when ``text`` is a newline. The level defaults to ``INFO`` and the
+    channel defaults to ``technical`` (fail-closed).
     """
     if level not in _LEVELS:
         raise ValueError(f"log level must be one of {', '.join(_LEVELS)}")
+    if channel not in _CHANNELS:
+        raise ValueError(f"log channel must be one of {', '.join(_CHANNELS)}")
     if text == "":
         path.parent.mkdir(parents=True, exist_ok=True)
         with _WRITE_LOCK:
             path.open("a", encoding="utf-8").close()
         return
-    _write_payload(path, _prefixed(text, level))
+    _write_payload(path, _prefixed(text, level, channel=channel))
 
 
-def _prefixed(text: str, level: LogLevel) -> str:
+def _prefixed(
+    text: str,
+    level: LogLevel,
+    *,
+    channel: LogChannel = "technical",
+    demote_protocol_lines: bool = False,
+) -> str:
     stamp = log_timestamp()
-    return "".join(f"[{stamp}] {level} - {line}\n" for line in redact(text).splitlines())
+    out: list[str] = []
+    for line in redact(text).splitlines():
+        effective = channel
+        if (
+            effective == "user"
+            and demote_protocol_lines
+            and line.startswith(_PROTOCOL_LINE_PREFIXES)
+        ):
+            effective = "technical"
+        tag = " [USER]" if effective == "user" else ""
+        out.append(f"[{stamp}] {level}{tag} - {line}\n")
+    return "".join(out)
 
 
 def _write_payload(path: Path, payload: str) -> None:
@@ -374,45 +430,38 @@ def _write_payload(path: Path, payload: str) -> None:
             handle.write(payload)
 
 
-@dataclass
 class _Quota:
-    left: int
-    truncated: bool = False
+    def __init__(self, left: int) -> None:
+        self._lock = threading.Lock()
+        self.left = left
+        self.truncated = False
 
     def write(self, path: Path, payload: str) -> None:
-        if self.truncated:
-            return
-        size = len(payload.encode("utf-8"))
-        if size > self.left:
-            self.truncated = True
-            append_log(path, _LOG_TRUNCATED, level="WARN")
-            return
-        self.left -= size
-        _write_payload(path, payload)
+        with self._lock:
+            if self.truncated:
+                return
+            size = len(payload.encode("utf-8"))
+            if size > self.left:
+                self.truncated = True
+                append_log(path, _LOG_TRUNCATED, level="WARN", channel="technical")
+                return
+            self.left -= size
+            _write_payload(path, payload)
 
 
-@contextmanager
-def logged_stdout(
+def _start_drain(
     path: Path,
     *,
-    level: LogLevel = "INFO",
-    masker: LogMasker | None = None,
-) -> Iterator[BinaryIO]:
-    """Yield a binary pipe for a child process.
-
-    Each line the child writes is appended to ``path`` with ``level``. The caller
-    must let this context exit after the child has exited so the pipe closes and
-    the remaining bytes are written.
-    """
-    if level not in _LEVELS:
-        raise ValueError(f"log level must be one of {', '.join(_LEVELS)}")
+    level: LogLevel,
+    channel: LogChannel,
+    quota: _Quota,
+    masker: LogMasker | None,
+    demote_protocol_lines: bool,
+) -> tuple[BinaryIO, threading.Thread, list[BaseException]]:
     read_fd, write_fd = os.pipe()
     os.set_inheritable(read_fd, False)
     writer = os.fdopen(write_fd, "wb", buffering=0)
     errors: list[BaseException] = []
-    written = path.stat().st_size if path.is_file() else 0
-    quota = _Quota(left=get_settings().operator_log_max_bytes - written)
-
     inherited = _thread_redactions()
 
     def drain() -> None:
@@ -429,14 +478,62 @@ def logged_stdout(
                         if not chunk:
                             break
                         pending.extend(chunk)
-                        pending = _emit_pending(path, pending, level, quota, flush=False)
+                        pending = _emit_pending(
+                            path,
+                            pending,
+                            level,
+                            quota,
+                            flush=False,
+                            channel=channel,
+                            demote_protocol_lines=demote_protocol_lines,
+                        )
                     if pending:
-                        _emit_pending(path, pending, level, quota, flush=True)
+                        _emit_pending(
+                            path,
+                            pending,
+                            level,
+                            quota,
+                            flush=True,
+                            channel=channel,
+                            demote_protocol_lines=demote_protocol_lines,
+                        )
             except BaseException as exc:
                 errors.append(exc)
 
     thread = threading.Thread(target=drain, name="attempt-log", daemon=True)
     thread.start()
+    return writer, thread, errors
+
+
+@contextmanager
+def logged_stdout(
+    path: Path,
+    *,
+    level: LogLevel = "INFO",
+    channel: LogChannel = "technical",
+    masker: LogMasker | None = None,
+    demote_protocol_lines: bool = False,
+) -> Iterator[BinaryIO]:
+    """Yield a binary pipe for a child process.
+
+    Each line the child writes is appended to ``path`` with ``level`` and
+    ``channel``. The caller must let this context exit after the child has
+    exited so the pipe closes and the remaining bytes are written.
+    """
+    if level not in _LEVELS:
+        raise ValueError(f"log level must be one of {', '.join(_LEVELS)}")
+    if channel not in _CHANNELS:
+        raise ValueError(f"log channel must be one of {', '.join(_CHANNELS)}")
+    written = path.stat().st_size if path.is_file() else 0
+    quota = _Quota(left=get_settings().operator_log_max_bytes - written)
+    writer, thread, errors = _start_drain(
+        path,
+        level=level,
+        channel=channel,
+        quota=quota,
+        masker=masker,
+        demote_protocol_lines=demote_protocol_lines,
+    )
     try:
         yield writer
     finally:
@@ -448,6 +545,61 @@ def logged_stdout(
                 raise errors[0]
 
 
+@contextmanager
+def logged_streams(
+    path: Path,
+    *,
+    stdout_level: LogLevel = "INFO",
+    stderr_level: LogLevel = "INFO",
+    masker: LogMasker | None = None,
+    demote_protocol_lines: bool = True,
+) -> Iterator[tuple[BinaryIO, BinaryIO]]:
+    """Yield ``(stdout_pipe, stderr_pipe)`` sharing one byte quota.
+
+    User script stdout is tagged ``channel="user"`` (with optional demotion of
+    internal ``XCOM `` / ``BRANCH `` protocol lines back to ``technical``).
+    Stderr is always tagged ``channel="technical"`` so tracebacks and shell
+    internals never leak to Runners.
+    """
+    if stdout_level not in _LEVELS or stderr_level not in _LEVELS:
+        raise ValueError(f"log level must be one of {', '.join(_LEVELS)}")
+    written = path.stat().st_size if path.is_file() else 0
+    quota = _Quota(left=get_settings().operator_log_max_bytes - written)
+    stdout_writer, stdout_thread, stdout_errors = _start_drain(
+        path,
+        level=stdout_level,
+        channel="user",
+        quota=quota,
+        masker=masker,
+        demote_protocol_lines=demote_protocol_lines,
+    )
+    stderr_writer, stderr_thread, stderr_errors = _start_drain(
+        path,
+        level=stderr_level,
+        channel="technical",
+        quota=quota,
+        masker=masker,
+        demote_protocol_lines=False,
+    )
+    try:
+        yield stdout_writer, stderr_writer
+    finally:
+        try:
+            try:
+                stdout_writer.close()
+            finally:
+                stderr_writer.close()
+        finally:
+            try:
+                stdout_thread.join()
+            finally:
+                stderr_thread.join()
+            if stdout_errors:
+                raise stdout_errors[0]
+            if stderr_errors:
+                raise stderr_errors[0]
+
+
 def _emit_pending(
     path: Path,
     pending: bytearray,
@@ -455,6 +607,8 @@ def _emit_pending(
     quota: _Quota,
     *,
     flush: bool,
+    channel: LogChannel = "technical",
+    demote_protocol_lines: bool = False,
 ) -> bytearray:
     while True:
         newline = pending.find(b"\n")
@@ -462,10 +616,24 @@ def _emit_pending(
             break
         raw = bytes(pending[:newline])
         del pending[: newline + 1]
-        _write_raw_line(path, raw, level, quota)
+        _write_raw_line(
+            path,
+            raw,
+            level,
+            quota,
+            channel=channel,
+            demote_protocol_lines=demote_protocol_lines,
+        )
     if flush:
         if pending:
-            _write_raw_line(path, bytes(pending), level, quota)
+            _write_raw_line(
+                path,
+                bytes(pending),
+                level,
+                quota,
+                channel=channel,
+                demote_protocol_lines=demote_protocol_lines,
+            )
         return bytearray()
     if len(pending) < _MAX_PENDING:
         return pending
@@ -473,17 +641,45 @@ def _emit_pending(
     if not chunk:
         chunk = bytes(pending)
     del pending[: len(chunk)]
-    _write_raw_line(path, chunk, level, quota)
+    _write_raw_line(
+        path,
+        chunk,
+        level,
+        quota,
+        channel=channel,
+        demote_protocol_lines=demote_protocol_lines,
+    )
     return pending
 
 
-def _write_raw_line(path: Path, raw: bytes, level: LogLevel, quota: _Quota) -> None:
+def _write_raw_line(
+    path: Path,
+    raw: bytes,
+    level: LogLevel,
+    quota: _Quota,
+    *,
+    channel: LogChannel = "technical",
+    demote_protocol_lines: bool = False,
+) -> None:
     text = raw.decode("utf-8", errors="replace").rstrip("\r")
-    quota.write(path, _prefixed(text if text else "\n", level))
+    quota.write(
+        path,
+        _prefixed(
+            text if text else "\n",
+            level,
+            channel=channel,
+            demote_protocol_lines=demote_protocol_lines,
+        ),
+    )
 
 
 def read_log_tail(
-    dag_id: int, run_id: int, attempt_id: int, limit: int
+    dag_id: int,
+    run_id: int,
+    attempt_id: int,
+    limit: int,
+    *,
+    user_only: bool = False,
 ) -> tuple[str, bool, int]:
     """Return ``(content, truncated, size_bytes)`` from the end of a log.
 
@@ -491,6 +687,11 @@ def read_log_tail(
     node and a large attempt must not exhaust memory. ``truncated`` is true
     when older bytes were dropped; the content then starts at the next full
     line so the first visible line is never a fragment.
+
+    When ``user_only`` is true, only lines carrying ``[USER]`` are returned
+    (fail-closed). The entire file is scanned in streaming fashion keeping only
+    the trailing ``limit`` bytes of user lines, so trailing technical lines
+    cannot crowd out earlier user output.
     """
     if limit <= 0:
         raise ValueError("limit must be positive")
@@ -500,6 +701,8 @@ def read_log_tail(
     size = path.stat().st_size
     if size == 0:
         return "", False, 0
+    if user_only:
+        return _read_user_log_tail(path, limit)
     start = max(0, size - limit)
     with path.open("rb") as handle:
         handle.seek(start)
@@ -512,18 +715,68 @@ def read_log_tail(
     return data.decode("utf-8", errors="replace"), truncated, size
 
 
+def _read_user_log_tail(path: Path, limit: int) -> tuple[str, bool, int]:
+    """Stream ``path`` and keep the last ``limit`` bytes of ``[USER]`` lines."""
+    from collections import deque
+
+    window: deque[bytes] = deque()
+    kept_bytes = 0
+    total_user_bytes = 0
+    truncated = False
+    with path.open("rb") as handle:
+        for raw in handle:
+            line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+            if log_channel(line) != "user":
+                continue
+            encoded = (line + "\n").encode("utf-8")
+            total_user_bytes += len(encoded)
+            if len(encoded) > limit:
+                window.clear()
+                kept_bytes = 0
+                truncated = True
+                continue
+            window.append(encoded)
+            kept_bytes += len(encoded)
+            while kept_bytes > limit and window:
+                dropped = window.popleft()
+                kept_bytes -= len(dropped)
+                truncated = True
+    content = b"".join(window).decode("utf-8", errors="replace")
+    return content, truncated, total_user_bytes
+
+
+def read_user_log_full(dag_id: int, run_id: int, attempt_id: int) -> bytes:
+    """Return all ``[USER]`` lines of an attempt log as UTF-8 bytes."""
+    path = attempt_log_file(dag_id, run_id, attempt_id)
+    if not path.is_file():
+        return b""
+    out: list[bytes] = []
+    with path.open("rb") as handle:
+        for raw in handle:
+            line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+            if log_channel(line) == "user":
+                out.append((line + "\n").encode("utf-8"))
+    return b"".join(out)
+
+
 def read_log_slice(
     dag_id: int,
     run_id: int,
     attempt_id: int,
     offset: int,
     limit: int | None = None,
+    *,
+    user_only: bool = False,
 ) -> tuple[str, int, bool]:
     """Return ``(content, next_offset, eof)`` from a byte ``offset``.
 
     ``offset`` is a byte index, not a line index. ``next_offset`` is the byte
     index to pass on the next read. ``eof`` reflects the file size at read
     time; a later append makes the following read return the new bytes.
+
+    When ``user_only`` is true, the returned content contains only complete
+    ``[USER]`` lines (fail-closed) while ``next_offset`` still tracks the
+    underlying file byte position so incremental polling stays consistent.
     """
     if offset < 0:
         raise ValueError("offset must be a byte offset >= 0")
@@ -538,14 +791,41 @@ def read_log_slice(
     with path.open("rb") as handle:
         handle.seek(offset)
         data = handle.read(limit)
-    end = offset + len(data)
-    eof = end >= path.stat().st_size
-    if not eof:
-        trimmed = _utf8_boundary(data)
-        if trimmed:
-            data = trimmed
-            end = offset + len(data)
-    return data.decode("utf-8", errors="replace"), end, eof
+        end = offset + len(data)
+        total_size = path.stat().st_size
+        eof = end >= total_size
+        if not eof:
+            trimmed = _utf8_boundary(data)
+            if trimmed:
+                data = trimmed
+                end = offset + len(data)
+            if user_only:
+                last_nl = data.rfind(b"\n")
+                if last_nl >= 0:
+                    data = data[: last_nl + 1]
+                    end = offset + len(data)
+                else:
+                    # Single line exceeds ``limit``; scan forward to its newline
+                    # (bounded by ``_MAX_PENDING``) so a valid ``[USER]`` line is
+                    # never split and discarded by the fail-closed parser.
+                    buf = bytearray(data)
+                    while len(buf) < _MAX_PENDING:
+                        extra = handle.read(min(8192, _MAX_PENDING - len(buf)))
+                        if not extra:
+                            eof = True
+                            break
+                        nl = extra.find(b"\n")
+                        if nl >= 0:
+                            buf.extend(extra[: nl + 1])
+                            break
+                        buf.extend(extra)
+                    data = bytes(buf)
+                    end = offset + len(data)
+                    eof = end >= total_size
+    text = data.decode("utf-8", errors="replace")
+    if user_only:
+        text = filter_user_log_lines(text)
+    return text, end, eof
 
 
 def _utf8_boundary(data: bytes) -> bytes:

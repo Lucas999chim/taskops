@@ -32,6 +32,7 @@ from app.schemas import (
     TryRunCreate,
 )
 from app.services.access import (
+    can_view_technical_logs,
     require_task_perm,
     require_visible_task_perm,
 )
@@ -39,6 +40,7 @@ from app.services.service_accounts import has_service_task_grant
 from app.services.system_settings import scheduler_maintenance
 from app.services.run_inputs import schema_payload
 from app.services.serialization import (
+    sanitize_run_payload,
     strip_run_definition,
 )
 from app.services.trigger import (
@@ -214,6 +216,10 @@ def trigger_dag_route(
             inputs=payload.inputs,
             actor=actor,
         )
+        if not can_view_technical_logs(session, actor, dag_id):
+            sanitize_run_payload(queued)
+        else:
+            queued["can_view_technical_logs"] = True
         if actor.service_account_id is not None:
             strip_run_definition(queued)
         return queued

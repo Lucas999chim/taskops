@@ -13,7 +13,7 @@ from typing import BinaryIO, Protocol
 from app.database import get_session_factory
 from app.services import credentials
 from app.services.cancel_watch import CancelWatch
-from app.services.logs import append_log, logged_stdout
+from app.services.logs import append_log, logged_streams
 from app.services.operators.binding import AttemptCtx, CheckEnv, text_field
 from app.services.operators.identity import OperatorIdentityError
 from app.services.operators.log_text import (
@@ -36,7 +36,13 @@ class SshLaunch(Protocol):
     username: str | None
     extra_note: str | None
 
-    def start(self, command: str, stdout: BinaryIO, budget: Budget) -> subprocess.Popen[bytes]:
+    def start(
+        self,
+        command: str,
+        stdout: BinaryIO,
+        budget: Budget,
+        stderr: BinaryIO | None = None,
+    ) -> subprocess.Popen[bytes]:
         """Start ssh in its own session. No secret on the process."""
 
 
@@ -60,10 +66,10 @@ def run_ssh(
         append_log(log_path, launch.extra_note, level="INFO")
     visible = command if shown is None else shown
     append_log(log_path, running_message("ssh", visible), level="INFO")
-    with logged_stdout(log_path) as handle:
+    with logged_streams(log_path, demote_protocol_lines=True) as (stdout_handle, stderr_handle):
         budget = Budget.start(timeout_seconds)
         try:
-            process = launch.start(command, handle, budget)
+            process = launch.start(command, stdout_handle, budget, stderr=stderr_handle)
         except OperatorIdentityError as exc:
             append_log(log_path, failed_message("ssh", str(exc)), level="ERROR")
             return OperatorOutcome("failed", str(exc), retryable=False)
