@@ -600,6 +600,49 @@ def can_select_run_version(
     return bool(permissions & {"task.edit", "task.publish"})
 
 
+def can_view_technical_logs(
+    session: Session, actor: Actor | None, dag_id: int
+) -> bool:
+    """True only for global admins or holders of effective ``task.edit``.
+
+    Runners, Viewers, Operators without ``task.edit``, and service accounts
+    cannot view or download technical logs or internal error details.
+    """
+    if actor is None:
+        return False
+    if is_global_admin(actor):
+        return True
+    if is_service_account(actor) or not actor.username:
+        return False
+    dag = session.get(Dag, dag_id)
+    if dag is None:
+        return False
+    return "task.edit" in task_permissions(session, actor, dag)
+
+
+def can_view_technical_logs_many(
+    session: Session, actor: Actor | None, dag_ids: Iterable[int]
+) -> dict[int, bool]:
+    """Batch version of :func:`can_view_technical_logs` without N+1 queries."""
+    ids = list(dict.fromkeys(int(dag_id) for dag_id in dag_ids))
+    if not ids:
+        return {}
+    if actor is None:
+        return {dag_id: False for dag_id in ids}
+    if is_global_admin(actor):
+        return {dag_id: True for dag_id in ids}
+    if is_service_account(actor) or not actor.username:
+        return {dag_id: False for dag_id in ids}
+    dags = []
+    for batch in chunks(ids):
+        dags.extend(session.scalars(select(Dag).where(Dag.id.in_(batch))).all())
+    permissions = task_permissions_many(session, actor, dags)
+    return {
+        dag_id: "task.edit" in permissions.get(dag_id, frozenset())
+        for dag_id in ids
+    }
+
+
 def require_task_perm(
     session: Session, actor: Actor, dag_id: int, permission: Permission
 ) -> tuple[Dag, frozenset[str]]:

@@ -160,11 +160,11 @@ class _SlowLaunch:
     username = None
     extra_note = None
 
-    def start(self, _command: str, stdout, _budget) -> subprocess.Popen[bytes]:
+    def start(self, _command: str, stdout, _budget, stderr=None) -> subprocess.Popen[bytes]:
         return subprocess.Popen(
             ["sleep", "5"],
             stdout=stdout,
-            stderr=subprocess.STDOUT,
+            stderr=subprocess.STDOUT if stderr is None else stderr,
             start_new_session=True,
         )
 

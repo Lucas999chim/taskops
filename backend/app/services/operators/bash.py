@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 from app.services.cancel_watch import CancelWatch
-from app.services.logs import append_log, logged_stdout
+from app.services.logs import append_log, logged_streams
 from app.services.operators.binding import AttemptCtx, CheckEnv, text_field
 from app.services.operators.identity import OperatorIdentityError, operator_popen_kwargs
 from app.services.operators.log_text import (
@@ -53,11 +53,11 @@ def run_bash(
     except OperatorIdentityError as exc:
         append_log(log_path, failed_message("bash", str(exc)), level="ERROR")
         return OperatorOutcome("failed", str(exc), retryable=False)
-    with logged_stdout(log_path) as handle:
+    with logged_streams(log_path, demote_protocol_lines=True) as (stdout_handle, stderr_handle):
         process = subprocess.Popen(
             ["bash", "-lc", command],
-            stdout=handle,
-            stderr=subprocess.STDOUT,
+            stdout=stdout_handle,
+            stderr=stderr_handle,
             cwd=cwd,
             env=kept_env(extra_env),
             start_new_session=operator_new_session(),

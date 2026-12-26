@@ -30,7 +30,9 @@ import { parseDefinition } from "@/lib/dagDefinition";
 import { canMarkNodeSuccess, canMarkRunSuccess } from "@/lib/markSuccess";
 import { useOperatorCatalog } from "@/lib/operatorCatalog";
 import { downstreamInOrder } from "@/lib/retryPlan";
+import { filterUserLogLines } from "@/lib/logLines";
 import { linesForNode, scrollLogTarget } from "@/lib/logSearch";
+import type { LogViewMode } from "@/lib/taskWorkspace";
 import { useLogSearch, type LogSearchTarget } from "@/lib/useLogSearch";
 import { usePinnedLogScroll } from "@/lib/usePinnedLogScroll";
 import {
@@ -141,6 +143,7 @@ type RunBody = {
   ready_nodes?: number;
   control_nodes?: number;
   permissions?: string[];
+  can_view_technical_logs?: boolean;
 };
 
 type ConsoleTab = "logs" | "xcom" | "artifacts";
@@ -184,6 +187,8 @@ export function RunDetailView({
   const [logError, setLogError] = useState<string | null>(null);
   const [logNodeId, setLogNodeId] = useState<string | null>(initialNode);
   const [logRequestToken, setLogRequestToken] = useState(0);
+  const [logView, setLogView] = useState<LogViewMode>("all");
+  const [logCanViewTechnical, setLogCanViewTechnical] = useState<boolean | null>(null);
   const [copiedLog, setCopiedLog] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
@@ -204,9 +209,16 @@ export function RunDetailView({
   const logBodyRef = useRef<HTMLDivElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const onLogScroll = usePinnedLogScroll(logBodyRef, logText, logAttemptId);
+  const canViewTechnicalLogs =
+    run?.can_view_technical_logs === true || logCanViewTechnical === true;
+  const activeLogView: LogViewMode = canViewTechnicalLogs ? logView : "output";
+  const displayedLogText = useMemo(
+    () => (activeLogView === "output" ? filterUserLogLines(logText) : logText),
+    [activeLogView, logText],
+  );
   const logLines = useMemo(
-    () => linesForNode(logNodeId ?? "log", logText),
-    [logNodeId, logText],
+    () => linesForNode(logNodeId ?? "log", displayedLogText),
+    [logNodeId, displayedLogText],
   );
   const [logScrollTarget, setLogScrollTarget] = useState<
     | { kind: "match"; nodeId: string; lineIndex: number; matchIndex: number }
@@ -389,7 +401,9 @@ export function RunDetailView({
       if (stopped || pulling || !documentIsVisible()) return;
       pulling = true;
       try {
-        const response = await apiFetch(`/runs/${runId}/attempts/${attemptId}/log?offset=${offset}`,
+        const viewParam = activeLogView === "output" ? "&view=output" : "&view=all";
+        const response = await apiFetch(
+          `/runs/${runId}/attempts/${attemptId}/log?offset=${offset}${viewParam}`,
           { signal: controller.signal },
         );
         const body: unknown = await response.json().catch(() => null);
@@ -404,6 +418,9 @@ export function RunDetailView({
           setLogError("Log response has an unexpected format");
           setLogLoading(false);
           return;
+        }
+        if (typeof chunk.canViewTechnicalLogs === "boolean") {
+          setLogCanViewTechnical(chunk.canViewTechnicalLogs);
         }
         const advanced = chunk.nextOffset > offset;
         text += chunk.content;
@@ -446,7 +463,7 @@ export function RunDetailView({
       stopVisibilityWatch();
       controller.abort();
     };
-  }, [logAttemptId, runId, logRequestToken]);
+  }, [logAttemptId, runId, logRequestToken, activeLogView]);
 
   useEffect(() => {
     if (logScrollTarget === null) return;
@@ -519,9 +536,9 @@ export function RunDetailView({
   }
 
   async function copyLog() {
-    if (logText === "") return;
+    if (displayedLogText === "") return;
     try {
-      await navigator.clipboard.writeText(logText);
+      await navigator.clipboard.writeText(displayedLogText);
       setCopiedLog(true);
       window.setTimeout(() => setCopiedLog(false), 1600);
     } catch {
@@ -533,8 +550,9 @@ export function RunDetailView({
     if (logAttemptId === null) return;
     setDownloading(true);
     try {
+      const viewParam = activeLogView === "output" ? "&view=output" : "&view=all";
       const response = await apiFetch(
-        `/runs/${runId}/attempts/${logAttemptId}/log?download=true`,
+        `/runs/${runId}/attempts/${logAttemptId}/log?download=true${viewParam}`,
       );
       if (!response.ok) {
         const body: unknown = await response.json().catch(() => null);
@@ -625,7 +643,7 @@ export function RunDetailView({
   const triggerChildren = attempts
     .map((row) => ({ row, childId: triggerChildRunId(row) }))
     .filter((item): item is { row: AttemptRow; childId: number } => item.childId !== null);
-  const logEmpty = !logLoading && !logError && logText === "";
+  const logEmpty = !logLoading && !logError && displayedLogText === "";
   const retrySelection = retryPlan.filter((id) => retryChecked.includes(id));
   const runningNodes = run?.running_nodes ?? 0;
   const stopping = Boolean(run) && (cancelling || run?.status === "cancelled") && runningNodes > 0;
@@ -1112,6 +1130,52 @@ export function RunDetailView({
               <div className="run-console__actions">
                 {consoleTab !== "artifacts" ? (
                   <>
+                    {consoleTab === "logs" && canViewTechnicalLogs ? (
+                      <div
+                        role="group"
+                        aria-label="Log view"
+                        className="inline-flex h-6 items-center rounded-md border border-border bg-surface-2 p-0.5 text-xs"
+                      >
+                        <button
+                          type="button"
+                          data-testid="log-view-all"
+                          aria-pressed={activeLogView === "all"}
+                          onClick={() => {
+                            setLogText("");
+                            setLogOffset(0);
+                            setLogEof(false);
+                            setLogLoading(logAttemptId !== null);
+                            setLogView("all");
+                          }}
+                          className={
+                            activeLogView === "all"
+                              ? "h-full rounded bg-surface px-2 font-medium text-foreground shadow-xs"
+                              : "h-full rounded px-2 font-medium text-fg-muted hover:text-foreground"
+                          }
+                        >
+                          All logs
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="log-view-output"
+                          aria-pressed={activeLogView === "output"}
+                          onClick={() => {
+                            setLogText("");
+                            setLogOffset(0);
+                            setLogEof(false);
+                            setLogLoading(logAttemptId !== null);
+                            setLogView("output");
+                          }}
+                          className={
+                            activeLogView === "output"
+                              ? "h-full rounded bg-surface px-2 font-medium text-foreground shadow-xs"
+                              : "h-full rounded px-2 font-medium text-fg-muted hover:text-foreground"
+                          }
+                        >
+                          Output only
+                        </button>
+                      </div>
+                    ) : null}
                     <Select
                       size="small"
                       style={{ width: 180 }}
@@ -1135,7 +1199,7 @@ export function RunDetailView({
                       size="small"
                       icon={copiedLog ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
                       aria-label="Copy logs"
-                      disabled={logText === ""}
+                      disabled={displayedLogText === ""}
                       onClick={() => void copyLog()}
                     >
                       {copiedLog ? "Copied" : "Copy"}
@@ -1206,10 +1270,26 @@ export function RunDetailView({
                       <Empty
                         image={Empty.PRESENTED_IMAGE_SIMPLE}
                         description={
-                          <EmptyHint
-                            title="No log yet"
-                            hint="Log lines show up here after the attempt starts writing output."
-                          />
+                          activeLogView === "output" && openAttempt?.status === "failed" ? (
+                            <EmptyHint
+                              title="Node failed"
+                              hint={
+                                canViewTechnicalLogs
+                                  ? "Switch to All logs to view technical details."
+                                  : "Contact the task editor or an administrator for technical logs."
+                              }
+                            />
+                          ) : activeLogView === "output" && openAttempt?.status === "success" ? (
+                            <EmptyHint
+                              title="No printed output"
+                              hint="This node succeeded without printing any user-facing output."
+                            />
+                          ) : (
+                            <EmptyHint
+                              title="No log yet"
+                              hint="Log lines show up here after the attempt starts writing output."
+                            />
+                          )
                         }
                       />
                     ) : (
@@ -1218,11 +1298,11 @@ export function RunDetailView({
                         onScroll={onLogScroll}
                         className="run-console__log"
                       >
-                        {logLoading && logText === "" ? (
+                        {logLoading && displayedLogText === "" ? (
                           "Reading log"
                         ) : (
                           <AttemptLog
-                            text={logText}
+                            text={displayedLogText}
                             terminal
                             matches={logSearch.matches}
                             activeMatchIndex={logSearch.activeIndex}
@@ -1235,7 +1315,7 @@ export function RunDetailView({
                         )}
                       </div>
                     )}
-                    {logEof && logText !== "" ? (
+                    {logEof && displayedLogText !== "" ? (
                       <Typography.Paragraph type="secondary" className="run-console__eof">
                         {`Read through the current end (${logOffset} bytes).`}
                       </Typography.Paragraph>
@@ -1426,7 +1506,12 @@ function formatDuration(start: string | null, end: string | null): string {
 
 function parseLogChunk(
   body: unknown,
-): { content: string; nextOffset: number; eof: boolean } | null {
+): {
+  content: string;
+  nextOffset: number;
+  eof: boolean;
+  canViewTechnicalLogs?: boolean;
+} | null {
   if (!body || typeof body !== "object") return null;
   const record = body as Record<string, unknown>;
   if (typeof record.content !== "string") return null;
@@ -1434,7 +1519,15 @@ function parseLogChunk(
     return null;
   }
   if (typeof record.eof !== "boolean") return null;
-  return { content: record.content, nextOffset: record.next_offset, eof: record.eof };
+  return {
+    content: record.content,
+    nextOffset: record.next_offset,
+    eof: record.eof,
+    canViewTechnicalLogs:
+      typeof record.can_view_technical_logs === "boolean"
+        ? record.can_view_technical_logs
+        : undefined,
+  };
 }
 
 function explainFailure(body: unknown, status: number): string {

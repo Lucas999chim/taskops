@@ -38,6 +38,7 @@ from app.schemas import (
     NodeBatchClearCreate,
 )
 from app.services.access import (
+    can_view_technical_logs,
     is_global_admin,
     require_task_perm,
     visible_dag_ids,
@@ -45,7 +46,11 @@ from app.services.access import (
 from app.services.clear import clear_run
 from app.services.connection_gate import connection_waits
 from app.services.lifecycle import load_attempts
-from app.services.logs import attempt_log_file, read_log_slice
+from app.services.logs import (
+    attempt_log_file,
+    read_log_slice,
+    read_user_log_full,
+)
 from app.services.mark_success import (
     MarkSuccessRejected,
     mark_node_success,
@@ -77,6 +82,7 @@ from app.services.run_range import RangeError, validate_started_range
 from app.services.serialization import (
     run_list_payload,
     run_payload,
+    sanitize_run_payload,
     strip_run_definition,
 )
 from app.services.xcom_store import read_attempt_xcom
@@ -367,13 +373,16 @@ def get_run(run_id: int, request: Request, session: Session = Depends(get_db)) -
             session, actor, run.dag_id, "task.view"
         )
     version = session.get(DagVersion, run.dag_version_id)
+    can_tech = can_view_technical_logs(session, actor, run.dag_id)
     payload = run_payload(
         run,
         load_attempts(session, run.id),
         version,
         connection_waits(session, run.id),
         session=session,
+        include_technical_details=can_tech,
     )
+    payload["can_view_technical_logs"] = can_tech
     payload["dag_name"] = ""
     payload["permissions"] = sorted(permissions)
     dag = session.get(Dag, run.dag_id)
@@ -457,7 +466,10 @@ def download_run_artifact(
     summary="Read every node segment and log for one run",
 )
 def get_run_logs(
-    run_id: int, request: Request, session: Session = Depends(get_db)
+    run_id: int,
+    request: Request,
+    view: str | None = None,
+    session: Session = Depends(get_db),
 ) -> dict:
     """Aggregated node console for one run.
 
@@ -466,6 +478,10 @@ def get_run_logs(
     run is queued or running and stops once the run is terminal. Task
     ``task.view`` applies, so an unreadable run is 403 and a missing one 404.
     A service account sees only a run it started.
+
+    Callers without ``task.edit`` (and not global admins) are strictly forced
+    to ``view="output"`` server-side, returning only ``[USER]`` lines and safe
+    generic error notices.
     """
     actor = _run_reader(request)
     run = session.get(Run, run_id)
@@ -476,7 +492,14 @@ def get_run_logs(
         permissions: frozenset[str] = frozenset()
     else:
         _dag, permissions = require_task_perm(session, actor, run.dag_id, "task.view")
-    payload = run_logs_payload(session, run)
+    can_tech = can_view_technical_logs(session, actor, run.dag_id)
+    effective_view = _resolve_log_view(view, can_tech)
+    payload = run_logs_payload(
+        session,
+        run,
+        include_technical_logs=can_tech,
+        view=effective_view,
+    )
     payload["permissions"] = sorted(permissions)
     return payload
 
@@ -528,6 +551,10 @@ def cancel_run(run_id: int, request: Request, session: Session = Depends(get_db)
     else:
         require_task_perm(session, actor, run.dag_id, "task.cancel")
     payload = _transition(session, run_id, RunStatus.CANCELLED, actor=actor.username)
+    if not can_view_technical_logs(session, actor, run.dag_id):
+        sanitize_run_payload(payload)
+    else:
+        payload["can_view_technical_logs"] = True
     if actor.service_account_id is not None:
         strip_run_definition(payload)
     return payload
@@ -665,6 +692,15 @@ def mark_success(
         ) from None
 
 
+def _resolve_log_view(requested: str | None, can_tech: bool) -> str:
+    """Force ``output`` for callers without technical log permission."""
+    if not can_tech:
+        return "output"
+    if requested == "output":
+        return "output"
+    return "all"
+
+
 @router.get(
     "/runs/{run_id}/attempts/{attempt_id}/log",
     response_model=None,
@@ -676,6 +712,7 @@ def read_attempt_log(
     request: Request,
     offset: int = 0,
     download: bool = False,
+    view: str | None = None,
     session: Session = Depends(get_db),
 ) -> dict | FileResponse | Response:
     """Continue-read an attempt log, or download the whole file.
@@ -683,8 +720,10 @@ def read_attempt_log(
     ``offset`` is a byte index into ``logs/{dag_id}/{run_id}/{attempt_id}.log``,
     not a line index. The JSON body has ``content``, ``next_offset``, and
     ``eof``. Pass ``next_offset`` as the next ``offset`` to append only the
-    new bytes. ``download=true`` returns the file as written, including
-    timestamp and level prefixes, and ignores ``offset``.
+    new bytes. ``download=true`` returns the file as written for editors and
+    global admins; callers without ``task.edit`` are strictly forced to
+    ``view="output"`` server-side and receive only ``[USER]`` lines on both
+    JSON and ``download=true`` responses.
     """
     actor = _run_reader(request)
     run = session.get(Run, run_id)
@@ -697,9 +736,22 @@ def read_attempt_log(
         require_task_perm(session, actor, run.dag_id, "task.view")
     if offset < 0:
         raise HTTPException(status_code=400, detail="offset must be a byte offset >= 0")
+    can_tech = can_view_technical_logs(session, actor, run.dag_id)
+    effective_view = _resolve_log_view(view, can_tech)
+    user_only = effective_view == "output"
     path = attempt_log_file(run.dag_id, run.id, attempt.id)
     if download:
         filename = f"{attempt.id}.log"
+        if user_only:
+            filtered = read_user_log_full(run.dag_id, run.id, attempt.id)
+            return Response(
+                content=filtered,
+                media_type="text/plain; charset=utf-8",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{filename}"',
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
         if not path.is_file():
             return Response(
                 content=b"",
@@ -711,12 +763,20 @@ def read_attempt_log(
             media_type="text/plain; charset=utf-8",
             filename=filename,
         )
-    content, next_offset, eof = read_log_slice(run.dag_id, run.id, attempt.id, offset)
+    content, next_offset, eof = read_log_slice(
+        run.dag_id,
+        run.id,
+        attempt.id,
+        offset,
+        user_only=user_only,
+    )
     return {
         "attempt_id": attempt.id,
-        "log_path": attempt.log_path,
+        "log_path": attempt.log_path if can_tech else None,
         "content": content,
         "offset": offset,
         "next_offset": next_offset,
         "eof": eof,
+        "view": effective_view,
+        "can_view_technical_logs": can_tech,
     }

@@ -36,9 +36,16 @@ from sqlalchemy.orm import Session
 from app.api.pagination import PageParams
 from app.models.dag_version import DagVersion
 from app.models.run import ListKind
-from app.services.logs import attempt_log_file, log_row_details, log_timestamp
+from app.services.access import can_view_technical_logs_many
+from app.services.logs import (
+    attempt_log_file,
+    log_row_details,
+    log_time_bounds,
+    log_timestamp,
+)
 from app.services.rbac import Actor, sees_all_runs
 from app.services.reschedule import wake_hidden
+from app.services.serialization import safe_error_summary
 
 MAX_PAGE_LIMIT = 200
 
@@ -177,7 +184,13 @@ def list_node_runs(
     ]
     if not with_meta:
         _attach_page_node_meta(session, rows)
-    items = [_payload(row) for row in rows]
+    tech_access = can_view_technical_logs_many(
+        session, actor, [int(row["dag_id"]) for row in rows]
+    )
+    items = [
+        _payload(row, include_technical_details=tech_access.get(int(row["dag_id"]), False))
+        for row in rows
+    ]
     total = _count(session, filters, actor, visible_dags)
     return {"items": items, "total": total}
 
@@ -410,7 +423,7 @@ def _where_parts(
     )
 
 
-def _payload(row) -> dict:
+def _payload(row, *, include_technical_details: bool = True) -> dict:
     path = attempt_log_file(
         int(row["dag_id"]), int(row["run_id"]), int(row["attempt_id"])
     )
@@ -424,20 +437,32 @@ def _payload(row) -> dict:
     needs_log = (
         started_at is None
         or (terminal and finished_at is None)
-        or (status in {"failed", "cancelled"} and error_summary is None)
+        or (
+            include_technical_details
+            and status in {"failed", "cancelled"}
+            and error_summary is None
+        )
     )
     if needs_log:
-        log_started, log_finished, log_error = log_row_details(path)
-        started_at = started_at or log_started
-        finished_at = finished_at or log_finished
-        if error_summary is None:
-            error_summary = log_error
+        if include_technical_details:
+            log_started, log_finished, log_error = log_row_details(path)
+            started_at = started_at or log_started
+            finished_at = finished_at or log_finished
+            if error_summary is None:
+                error_summary = log_error
+        else:
+            log_started, log_finished = log_time_bounds(path)
+            started_at = started_at or log_started
+            finished_at = finished_at or log_finished
     if started_at is None and status != "queued":
         started_at = _iso(row["created_at"])
     if status not in {"success", "failed", "cancelled"}:
         finished_at = None
-    if status not in {"failed", "cancelled"}:
-        error_summary = None
+    if include_technical_details:
+        if status not in {"failed", "cancelled"}:
+            error_summary = None
+    else:
+        error_summary = safe_error_summary(status)
     return {
         "run_id": int(row["run_id"]),
         "dag_id": int(row["dag_id"]),
@@ -459,7 +484,11 @@ def _payload(row) -> dict:
             if status == "rescheduled" and not wake_hidden(row["sensor_state"])
             else None
         ),
-        "reschedule_summary": _reschedule_summary(row["sensor_state"]),
+        "reschedule_summary": (
+            _reschedule_summary(row["sensor_state"])
+            if include_technical_details
+            else None
+        ),
         "started_at": started_at,
         "finished_at": finished_at,
         "duration_ms": _duration_ms(started_at, finished_at),

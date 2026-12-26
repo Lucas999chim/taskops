@@ -32,7 +32,12 @@ import {
   type InputFormValues,
 } from "@/lib/runInputs";
 import { isSessionEnding } from "@/lib/session";
-import { isRunActive, readRunLogs, type RunLogs } from "@/lib/taskWorkspace";
+import {
+  isRunActive,
+  readRunLogs,
+  type LogViewMode,
+  type RunLogs,
+} from "@/lib/taskWorkspace";
 
 type CachedVersionMeta = {
   options: VersionOption[];
@@ -100,6 +105,7 @@ export function TaskRunPanel({
   const [logs, setLogs] = useState<RunLogs | null>(null);
   const [logsLoading, setLogsLoading] = useState(false);
   const [logsError, setLogsError] = useState<string | null>(null);
+  const [logView, setLogView] = useState<LogViewMode>("all");
   const [artifactsState, setArtifactsState] = useState<{
     runId: number;
     artifacts: RunArtifact[];
@@ -286,7 +292,8 @@ export function TaskRunPanel({
     async function poll() {
       if (isSessionEnding()) return;
       try {
-        const response = await apiFetch(`/runs/${viewRunId}/logs`, {
+        const viewQuery = logView === "output" ? "?view=output" : "";
+        const response = await apiFetch(`/runs/${viewRunId}/logs${viewQuery}`, {
           signal: controller.signal,
         });
         const body: unknown = await response.json().catch(() => null);
@@ -325,7 +332,7 @@ export function TaskRunPanel({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [viewRunId, reloadToken, refreshToken]);
+  }, [viewRunId, reloadToken, refreshToken, logView]);
 
   async function triggerRun() {
     if (submitting || versionId === null || !taskEnabled || manualTriggersBlocked) return;
@@ -612,6 +619,8 @@ export function TaskRunPanel({
         onRetry={() => setReloadToken((value) => value + 1)}
         artifacts={currentArtifacts}
         artifactsTruncated={currentArtifactsTruncated}
+        logView={logView}
+        onLogViewChange={setLogView}
       />
     </div>
   );

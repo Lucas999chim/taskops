@@ -21,7 +21,7 @@ from pathlib import Path
 
 from app.config import get_settings
 from app.services.cancel_watch import CancelWatch
-from app.services.logs import append_log, log_message, logged_stdout
+from app.services.logs import append_log, log_message, logged_streams
 from app.services.operators.identity import (
     OperatorIdentityError,
     operator_identity,
@@ -353,13 +353,17 @@ def run_file(
     )
     broker.start()
     try:
-        with logged_stdout(log_path, masker=broker.masker) as handle:
+        with logged_streams(
+            log_path,
+            masker=broker.masker,
+            demote_protocol_lines=True,
+        ) as (stdout_handle, stderr_handle):
             try:
                 process = subprocess.Popen(
                     [sys.executable, str(launch), *args],
                     stdin=subprocess.DEVNULL,
-                    stdout=handle,
-                    stderr=subprocess.STDOUT,
+                    stdout=stdout_handle,
+                    stderr=stderr_handle,
                     cwd=cwd,
                     env=_file_env(extra_env, broker),
                     start_new_session=operator_new_session(),

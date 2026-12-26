@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.services.cancel_watch import CancelWatch
-from app.services.logs import append_log, logged_stdout
+from app.services.logs import append_log, logged_streams
 from app.services.operators.binding import AttemptCtx, CheckEnv
 from app.services.operators.identity import OperatorIdentityError, operator_popen_kwargs
 from app.services.operators.log_text import (
@@ -140,7 +140,11 @@ def run_python(
     )
     broker.start()
     try:
-        with logged_stdout(log_path, masker=broker.masker) as handle:
+        with logged_streams(
+            log_path,
+            masker=broker.masker,
+            demote_protocol_lines=True,
+        ) as (stdout_handle, stderr_handle):
             budget = Budget.start(timeout_seconds)
             try:
                 process = subprocess.Popen(
@@ -154,8 +158,8 @@ def run_python(
                         taskops_sdk_root(),
                     ],
                     stdin=subprocess.PIPE,
-                    stdout=handle,
-                    stderr=subprocess.STDOUT,
+                    stdout=stdout_handle,
+                    stderr=stderr_handle,
                     cwd=cwd,
                     env=kept_env(extra_env),
                     start_new_session=operator_new_session(),
