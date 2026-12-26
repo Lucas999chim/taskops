@@ -8,8 +8,10 @@ import {
   type ConnectionExtraKind,
 } from "@/lib/connectionExtra";
 import { clampPage, pageSlice } from "@/lib/pagination";
+import { canonicalSqlDriver, driverLabel, initialDriver } from "@/lib/sqlDrivers";
 import {
   LIST_PAGE_SIZE,
+  type ConnectionFilter,
   type ConnectionKind,
   type ConnectionTab,
   type DataSourceRow,
@@ -18,6 +20,7 @@ import {
   type SmtpConnectionRow,
   type SmtpSecurity,
   type TeamOption,
+  type UnifiedConnectionRow,
 } from "@/components/connections/connectionTypes";
 
 export function useListPage<T>(
@@ -55,6 +58,168 @@ export const matchHttp = (row: HttpConnectionRow, needle: string) =>
 
 export const matchSmtp = (row: SmtpConnectionRow, needle: string) =>
   includes(row.name, needle) || includes(row.host, needle);
+
+function sourceBadge(row: DataSourceRow): {
+  label: string;
+  color: UnifiedConnectionRow["badgeColor"];
+} {
+  const inferred = canonicalSqlDriver(row.driver) ?? canonicalSqlDriver(initialDriver(row.driver, row.jdbc_url));
+  if (inferred === "postgresql") return { label: "PostgreSQL", color: "blue" };
+  if (inferred === "oracle") return { label: "Oracle", color: "orange" };
+  if (inferred === "mysql") return { label: "MySQL", color: "gold" };
+  const label = driverLabel(row.driver);
+  return { label: label === "—" ? "Data source" : label, color: "default" };
+}
+
+function accessLine(username: string | null, hasPassword: boolean, extra?: string): string {
+  const user = username ? `User ${username}` : "No username";
+  const auth = hasPassword ? "password stored" : "no password";
+  return extra ? `${user} · ${auth} · ${extra}` : `${user} · ${auth}`;
+}
+
+export function smtpSecurityText(value: SmtpSecurity): string {
+  switch (value) {
+    case "starttls":
+      return "STARTTLS";
+    case "ssl":
+      return "SSL/TLS";
+    case "none":
+      return "No TLS";
+    default: {
+      const unexpected: never = value;
+      return unexpected;
+    }
+  }
+}
+
+export function buildUnifiedConnections(
+  sources: DataSourceRow[],
+  hosts: HostRow[],
+  httpConnections: HttpConnectionRow[],
+  smtpConnections: SmtpConnectionRow[],
+): UnifiedConnectionRow[] {
+  const rows: UnifiedConnectionRow[] = [
+    ...sources.map((row): UnifiedConnectionRow => {
+      const badge = sourceBadge(row);
+      const target = row.jdbc_url ?? "No JDBC URL";
+      const scope = scopeLabel(row);
+      return {
+        key: `source:${row.id}`,
+        kind: "source",
+        id: row.id,
+        name: row.name,
+        badgeLabel: badge.label,
+        badgeColor: badge.color,
+        target,
+        secondary: accessLine(row.username, row.has_password),
+        team_id: row.team_id,
+        team_name: row.team_name,
+        searchText: [row.name, target, badge.label, "data source", scope, row.username ?? ""]
+          .join(" ")
+          .toLowerCase(),
+        raw: row,
+      };
+    }),
+    ...hosts.map((row): UnifiedConnectionRow => {
+      const target = `${row.hostname}:${row.port}`;
+      const scope = scopeLabel(row);
+      const auth = [
+        row.username ? `User ${row.username}` : "No username",
+        row.has_password ? "password stored" : null,
+        row.has_private_key ? "key stored" : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      return {
+        key: `host:${row.id}`,
+        kind: "host",
+        id: row.id,
+        name: row.name,
+        badgeLabel: "SSH",
+        badgeColor: "default",
+        target,
+        secondary: auth,
+        team_id: row.team_id,
+        team_name: row.team_name,
+        searchText: [row.name, target, "ssh", "host", scope, row.username ?? ""]
+          .join(" ")
+          .toLowerCase(),
+        raw: row,
+      };
+    }),
+    ...httpConnections.map((row): UnifiedConnectionRow => {
+      const scope = scopeLabel(row);
+      return {
+        key: `http:${row.id}`,
+        kind: "http",
+        id: row.id,
+        name: row.name,
+        badgeLabel: "HTTP",
+        badgeColor: "green",
+        target: row.base_url,
+        secondary: accessLine(row.username, row.has_password),
+        team_id: row.team_id,
+        team_name: row.team_name,
+        searchText: [row.name, row.base_url, "http", scope, row.username ?? ""]
+          .join(" ")
+          .toLowerCase(),
+        raw: row,
+      };
+    }),
+    ...smtpConnections.map((row): UnifiedConnectionRow => {
+      const target = `${row.host}:${row.port}`;
+      const scope = scopeLabel(row);
+      return {
+        key: `smtp:${row.id}`,
+        kind: "smtp",
+        id: row.id,
+        name: row.name,
+        badgeLabel: "SMTP",
+        badgeColor: "volcano",
+        target,
+        secondary: `From ${row.from_address} · ${smtpSecurityText(row.security)}`,
+        team_id: row.team_id,
+        team_name: row.team_name,
+        searchText: [row.name, target, "smtp", scope, row.from_address, row.username ?? ""]
+          .join(" ")
+          .toLowerCase(),
+        raw: row,
+      };
+    }),
+  ];
+  return rows.sort((left, right) => {
+    const nameOrder = left.name.localeCompare(right.name, undefined, { sensitivity: "base" });
+    if (nameOrder !== 0) return nameOrder;
+    if (left.kind !== right.kind) return left.kind.localeCompare(right.kind);
+    return left.id - right.id;
+  });
+}
+
+export function matchesConnectionFilter(
+  row: Pick<UnifiedConnectionRow, "kind">,
+  filter: ConnectionFilter,
+): boolean {
+  switch (filter) {
+    case "all":
+      return true;
+    case "sources":
+      return row.kind === "source";
+    case "hosts":
+      return row.kind === "host";
+    case "http":
+      return row.kind === "http";
+    case "smtp":
+      return row.kind === "smtp";
+    default: {
+      const unexpected: never = filter;
+      return unexpected;
+    }
+  }
+}
+
+export function matchesUnifiedConnection(row: UnifiedConnectionRow, needle: string): boolean {
+  return row.searchText.includes(needle);
+}
 
 export function sheetTitle(kind: ConnectionKind | null, editing: boolean): string {
   if (kind === null) return "";

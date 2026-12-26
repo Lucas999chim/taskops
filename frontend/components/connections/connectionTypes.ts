@@ -122,6 +122,23 @@ export type ConnectionKind = "source" | "host" | "http" | "smtp";
 
 export type ConnectionTab = "sources" | "hosts" | "http" | "smtp";
 
+export type ConnectionFilter = "all" | ConnectionTab;
+
+export type UnifiedConnectionRow = {
+  key: string;
+  kind: ConnectionKind;
+  id: number;
+  name: string;
+  badgeLabel: string;
+  badgeColor: "blue" | "gold" | "green" | "orange" | "volcano" | "default";
+  target: string;
+  secondary: string;
+  team_id: number | null;
+  team_name: string | null;
+  searchText: string;
+  raw: DataSourceRow | HostRow | HttpConnectionRow | SmtpConnectionRow;
+};
+
 export type ProbeState = {
   status: "idle" | "testing" | "ok" | "error";
   latency: number | null;
@@ -164,3 +181,9 @@ export const emptyHost = (): HostDraft => ({
 });
 
 export const CONNECTION_TABS = ["sources", "hosts", "http", "smtp"] as const;
+
+export const CONNECTION_FILTERS = ["all", "sources", "hosts", "http", "smtp"] as const;
+
+export const CONNECTION_FILTER_ALIASES = {
+  "data-sources": "sources",
+} as const satisfies Record<string, ConnectionFilter>;

@@ -219,49 +219,36 @@ test("admin and connections tabs stay mounted with URL history and no RSC refres
   // Connections uses the same keep-mounted contract.
   await page.goto("/connections?tab=sources");
   await expect(page.getByRole("heading", { name: "Connections" })).toBeVisible();
-  const sourcesPanel = page.locator('[data-tab-key="sources"]');
-  await expect(sourcesPanel).toBeVisible();
-  await expect(sourcesPanel.locator("table").first()).toBeVisible({ timeout: 20_000 });
-  await expect(sourcesPanel.locator('[data-loading="true"]')).toHaveCount(0, {
+  const table = page.locator("table").first();
+  await expect(table).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('[data-loading="true"]')).toHaveCount(0, {
     timeout: 15_000,
   });
-  await sourcesPanel.evaluate((element) => {
-    (element as HTMLElement).dataset.e2eProbe = "sources-original";
+  await expect(page.getByTestId("connection-filter-sources")).toHaveAttribute("aria-pressed", "true");
+  await table.evaluate((element) => {
+    (element as HTMLElement).dataset.e2eProbe = "unified-table";
   });
   await page.waitForTimeout(400);
   rscRequests.length = 0;
 
-  await page.getByRole("tab", { name: "Hosts" }).click();
+  await page.getByTestId("connection-filter-hosts").click();
   await expect(page).toHaveURL(/\/connections\?tab=hosts$/);
-  const hostsPanel = page.locator('[data-tab-key="hosts"]');
-  await expect(hostsPanel).toBeVisible();
-  await expect(hostsPanel.locator("table").first()).toBeVisible({ timeout: 20_000 });
-  await expect(hostsPanel.locator('[data-loading="true"]')).toHaveCount(0, {
-    timeout: 15_000,
-  });
-  await expect(sourcesPanel).toBeHidden();
-  await expect(sourcesPanel).toHaveAttribute("data-e2e-probe", "sources-original");
+  await expect(page.getByTestId("connection-filter-hosts")).toHaveAttribute("aria-pressed", "true");
+  await expect(table).toHaveAttribute("data-e2e-probe", "unified-table");
 
-  await page.getByRole("tab", { name: "HTTP connections" }).click();
+  await page.getByTestId("connection-filter-http").click();
   await expect(page).toHaveURL(/\/connections\?tab=http$/);
-  await expect(page.locator('[data-tab-key="http"]')).toBeVisible();
-  await expect(page.locator('[data-tab-key="http"] table').first()).toBeVisible({
-    timeout: 20_000,
-  });
+  await expect(page.getByTestId("connection-filter-http")).toHaveAttribute("aria-pressed", "true");
   await page.goBack();
   await expect(page).toHaveURL(/\/connections\?tab=hosts$/);
-  await expect(page.getByRole("tab", { name: "Hosts" })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
-  await expect(hostsPanel).toBeVisible();
-  await expect(hostsPanel.locator('[data-testid="table-skeleton-row"]')).toHaveCount(0);
+  await expect(page.getByTestId("connection-filter-hosts")).toHaveAttribute("aria-pressed", "true");
+  await expect(table).toHaveAttribute("data-e2e-probe", "unified-table");
+  await expect(page.locator('[data-testid="table-skeleton-row"]')).toHaveCount(0);
 
-  await page.getByRole("tab", { name: "Data sources" }).click();
+  await page.getByTestId("connection-filter-sources").click();
   await expect(page).toHaveURL(/\/connections\?tab=sources$/);
-  await expect(sourcesPanel).toBeVisible();
-  await expect(sourcesPanel).toHaveAttribute("data-e2e-probe", "sources-original");
-  await expect(sourcesPanel.locator('[class*="backdrop-blur"]')).toHaveCount(0);
+  await expect(page.getByTestId("connection-filter-sources")).toHaveAttribute("aria-pressed", "true");
+  await expect(table).toHaveAttribute("data-e2e-probe", "unified-table");
   await expect(page.locator('[data-testid="table-skeleton-row"]:visible')).toHaveCount(0);
   expect(rscRequests).toEqual([]);
 });
@@ -433,63 +420,36 @@ test("leaving embedded Design for another task or a folder immediately releases 
   });
 });
 
-test("connections SMTP deep link avoids the sources fallback and repeat tab clicks keep history clean", async ({
+test("connections deep links map legacy tabs to type filter pills and repeat clicks keep history clean", async ({
   page,
 }) => {
   test.setTimeout(150_000);
   await signIn(page);
 
-  // AC-2: opening /connections?tab=smtp directly must never mount SourcesPanel.
-  await page.addInitScript(() => {
-    const state = { sawSources: false };
-    (window as unknown as { __e2eSourcesProbe?: typeof state }).__e2eSourcesProbe = state;
-    const check = () => {
-      if (document.querySelector('[data-tab-key="sources"]')) state.sawSources = true;
-    };
-    document.addEventListener("DOMContentLoaded", () => {
-      check();
-      new MutationObserver(check).observe(document.documentElement, {
-        subtree: true,
-        childList: true,
-        attributes: true,
-      });
-    });
-  });
   await page.goto("/connections?tab=smtp");
   await expect(page.getByRole("heading", { name: "Connections" })).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByRole("tab", { name: "SMTP" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("connection-filter-smtp")).toHaveAttribute("aria-pressed", "true");
   await expect(page).toHaveURL(/\/connections\?tab=smtp$/);
-  const smtpPanel = page.locator('[data-tab-key="smtp"]');
-  await expect(smtpPanel).toBeVisible();
-  await expect(smtpPanel.locator('[data-loading="true"]')).toHaveCount(0, { timeout: 15_000 });
-  await expect(page.locator('[data-tab-key="sources"]')).toHaveCount(0);
-  await page.waitForTimeout(300);
-  expect(
-    await page.evaluate(
-      () =>
-        (window as unknown as { __e2eSourcesProbe?: { sawSources: boolean } }).__e2eSourcesProbe
-          ?.sawSources ?? false,
-    ),
-  ).toBe(false);
+  await expect(page.locator('[data-loading="true"]')).toHaveCount(0, { timeout: 15_000 });
 
-  // AC-3 (Connections): repeated clicks on the active tab add no history entry.
-  const sourcesPanel = page.locator('[data-tab-key="sources"]');
-  await expect(sourcesPanel).toHaveCount(0);
-  await page.getByRole("tab", { name: "Hosts" }).click();
+  // Legacy ?tab=data-sources alias normalizes to ?tab=sources.
+  await page.goto("/connections?tab=data-sources");
+  await expect(page).toHaveURL(/\/connections\?tab=sources$/);
+  await expect(page.getByTestId("connection-filter-sources")).toHaveAttribute("aria-pressed", "true");
+
+  // Repeat clicks on the active filter add no history entry.
+  await page.goto("/connections?tab=smtp");
+  await page.getByTestId("connection-filter-hosts").click();
   await expect(page).toHaveURL(/\/connections\?tab=hosts$/);
-  const hostsPanel = page.locator('[data-tab-key="hosts"]');
-  await expect(hostsPanel).toBeVisible();
-  await expect(hostsPanel.locator("table").first()).toBeVisible({ timeout: 20_000 });
-  await expect(sourcesPanel).toHaveCount(0);
+  await expect(page.getByTestId("connection-filter-hosts")).toHaveAttribute("aria-pressed", "true");
   const connectionsHistoryBefore = await page.evaluate(() => window.history.length);
-  await page.getByRole("tab", { name: "Hosts" }).click();
-  await page.getByRole("tab", { name: "Hosts" }).click();
+  await page.getByTestId("connection-filter-hosts").click();
+  await page.getByTestId("connection-filter-hosts").click();
   expect(await page.evaluate(() => window.history.length)).toBe(connectionsHistoryBefore);
   await expect(page).toHaveURL(/\/connections\?tab=hosts$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/connections\?tab=smtp$/);
-  await expect(page.getByRole("tab", { name: "SMTP" })).toHaveAttribute("aria-selected", "true");
-  await expect(smtpPanel).toBeVisible();
+  await expect(page.getByTestId("connection-filter-smtp")).toHaveAttribute("aria-pressed", "true");
 
   // AC-3 (Admin): the same guard applies to Admin tabs.
   await page.goto("/admin?tab=users");

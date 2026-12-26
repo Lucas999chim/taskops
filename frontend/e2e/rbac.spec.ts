@@ -184,12 +184,17 @@ test("admin manages teams, roles, folders and task access", async ({ page }) => 
   const seedData = await seed(page);
 
   await page.goto("/admin");
-  await expect(page.getByText("Strict allow-list", { exact: false })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Admin", exact: true })).toBeVisible();
 
   await page.getByRole("tab", { name: "Teams" }).click();
   await page.getByLabel("Search teams").fill(seedData.teamName);
-  await expect(page.getByText(seedData.teamName)).toBeVisible();
-  await expect(page.getByText(`e2e-ldap-pre-${seedData.suffix}`)).toBeVisible();
+  const teamRow = page.getByRole("row").filter({ hasText: seedData.teamName });
+  await expect(teamRow).toBeVisible();
+  await teamRow.getByRole("button", { name: "Manage members" }).click();
+  const membersDialog = page.getByRole("dialog");
+  await expect(membersDialog.getByText(`e2e-ldap-pre-${seedData.suffix}`)).toBeVisible();
+  await membersDialog.getByRole("button", { name: "Done" }).click();
+  await expect(membersDialog).toBeHidden();
 
   await page.getByRole("tab", { name: "Roles" }).click();
   await page.getByLabel("Search roles").fill("Operator");
@@ -258,9 +263,12 @@ test("team admin manages own members but not access settings", async ({ page }) 
   await expect(page.getByTestId("explorer-new-menu-trigger")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "New task" })).toHaveCount(0);
   await page.goto("/admin");
-  await page.getByLabel(`Add member to ${seedData.teamName}`).fill(`e2e-new-${seedData.suffix}`);
-  await page.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(page.getByText(`e2e-new-${seedData.suffix}`)).toBeVisible();
+  await page.getByRole("row").filter({ hasText: seedData.teamName }).getByRole("button", { name: "Manage members" }).click();
+  const membersDialog = page.getByRole("dialog");
+  await membersDialog.getByLabel(`Add member to ${seedData.teamName}`).fill(`e2e-new-${seedData.suffix}`);
+  await membersDialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(membersDialog.getByText(`e2e-new-${seedData.suffix}`)).toBeVisible();
+  await membersDialog.getByRole("button", { name: "Done" }).click();
 
   expect(errors).toEqual([]);
 });

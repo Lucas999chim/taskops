@@ -60,10 +60,7 @@ export function RunsView() {
 
   return (
     <>
-      <PageHeader
-        title="Runs"
-        description="Formal runs newest first across tasks. Debug and test runs stay in each task's Run history."
-      />
+      <PageHeader title="Runs" />
 
       <div
         role="tablist"

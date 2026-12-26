@@ -324,10 +324,7 @@ export function AuditView({
   return (
     <>
       {embedded ? (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <Typography.Paragraph type="secondary" className="m-0 text-xs">
-            Newest first. Business writes stay append-only. Admins can delete one entry or purge earlier ones.
-          </Typography.Paragraph>
+        <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
           <Button icon={<RefreshCw />} onClick={() => void load()}>
             Refresh
           </Button>
@@ -335,11 +332,6 @@ export function AuditView({
       ) : (
         <PageHeader
           title="Audit"
-          description={
-            isAdmin
-              ? "Newest first. Business writes stay append-only. Admins can delete one entry or purge earlier ones."
-              : "Newest first. Business writes stay append-only. This role cannot delete entries."
-          }
           extra={
             <Button icon={<RefreshCw />} onClick={() => void load()}>
               Refresh

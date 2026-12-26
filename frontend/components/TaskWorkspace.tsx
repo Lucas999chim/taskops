@@ -2122,10 +2122,7 @@ function OverviewPane({
   const failing = tasks.filter((task) => task.latest_run?.status === "failed").length;
   return (
     <>
-      <PageHeader
-        title="Tasks"
-        description="Pick a folder or task in the explorer. Opening a task starts on its Run tab."
-      />
+      <PageHeader title="Tasks" />
       <div className="grid gap-3 sm:grid-cols-3">
         <Kpi label="Tasks" value={loading ? "—" : String(tasks.length)} />
         <Kpi label="Folders" value={loading ? "—" : String(folders.length)} />
@@ -2180,10 +2177,7 @@ function FolderPane({
   const visibleTasks = pageSlice(tasks, safePage, FOLDER_PAGE_SIZE);
   return (
     <>
-      <PageHeader
-        title={folder?.name ?? "Folder"}
-        description="Tasks in this folder. Open one to run it."
-      />
+      <PageHeader title={folder?.name ?? "Folder"} />
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
         {tasks.length === 0 ? (
           <div className="p-10">

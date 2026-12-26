@@ -13,13 +13,15 @@ export function UserPicker({
   value,
   onChange,
   placeholder = "Username",
-  width = 200,
+  width,
+  className,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   width?: number;
+  className?: string;
 }) {
   const listId = useId();
   const [usernames, setUsernames] = useState<string[]>([]);
@@ -52,7 +54,8 @@ export function UserPicker({
         placeholder={placeholder}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        style={{ width }}
+        className={className}
+        style={width === undefined ? undefined : { width }}
       />
       <datalist id={listId}>
         {usernames.map((username) => (

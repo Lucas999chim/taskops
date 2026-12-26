@@ -214,8 +214,14 @@ test("team members stay bounded and expand on demand", async ({ page }) => {
   await page.goto("/admin?tab=teams");
   await page.getByLabel("Search teams").fill(team.name);
   const row = page.getByRole("row").filter({ hasText: team.name });
-  await expect(row.getByText("+1 more")).toBeVisible();
-  await row.getByRole("button", { name: "+1 more" }).click();
-  await expect(row.getByText("Show fewer")).toBeVisible();
-  await expect(row.getByText(`e2e-member-${suffix}-6`)).toBeVisible();
+  await expect(row.getByText(`e2e-member-${suffix}-0`)).toBeVisible();
+  await expect(row.getByText(`e2e-member-${suffix}-2`)).toBeVisible();
+  await expect(row.getByText(`e2e-member-${suffix}-6`)).toHaveCount(0);
+  await expect(row.getByText("+4 more")).toBeVisible();
+  await row.getByRole("button", { name: "Manage members" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: `Manage members · ${team.name}` })).toBeVisible();
+  await expect(dialog.getByText(`e2e-member-${suffix}-6`)).toBeVisible();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(dialog).toBeHidden();
 });

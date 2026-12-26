@@ -417,7 +417,6 @@ export function VariablesView() {
     <>
       <PageHeader
         title="Variables"
-        description="Centralized Variables shared by every operator. Reference {{ var.<key> }} in any templated field, or call taskops.variable() in Python. Task variables win first, then a team-scoped Variable, then Global. Secret values are encrypted at rest, never returned by the API, and masked in logs."
         extra={
           <Button icon={<RefreshCw />} onClick={() => void loadVariables()}>
             Refresh

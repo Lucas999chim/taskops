@@ -148,7 +148,8 @@ async function seedScopeFixtures(page: Page): Promise<ScopeFixtures> {
   await expect(page.getByRole("heading", { name: "Connections", level: 1 })).toBeVisible();
   const drawer = page.getByRole("dialog");
 
-  await page.getByRole("button", { name: "+ New data source" }).click();
+  await page.getByTestId("new-connection-trigger").click();
+  await page.getByRole("menuitem", { name: "Data source" }).click();
   await expect(drawer.getByText("New data source")).toBeVisible();
   await drawer.getByLabel("Name", { exact: true }).fill(globalSource.name);
   await drawer.getByLabel(/^JDBC URL/).fill(globalSource.jdbc_url);
@@ -156,12 +157,13 @@ async function seedScopeFixtures(page: Page): Promise<ScopeFixtures> {
     "Global (all editors)",
   );
   await drawer.getByRole("button", { name: "Create" }).click();
-  await page.getByLabel("Search data sources").fill(globalSource.name);
+  await page.getByLabel("Search connections").fill(globalSource.name);
   await expect(
     page.getByRole("row").filter({ hasText: globalSource.name }),
   ).toContainText("Global");
 
-  await page.getByRole("button", { name: "+ New data source" }).click();
+  await page.getByTestId("new-connection-trigger").click();
+  await page.getByRole("menuitem", { name: "Data source" }).click();
   await expect(drawer.getByText("New data source")).toBeVisible();
   await drawer.getByLabel("Name", { exact: true }).fill(teamASource.name);
   await drawer.getByLabel(/^JDBC URL/).fill(teamASource.jdbc_url);
@@ -171,7 +173,7 @@ async function seedScopeFixtures(page: Page): Promise<ScopeFixtures> {
     { by: "label" },
   );
   await drawer.getByRole("button", { name: "Create" }).click();
-  await page.getByLabel("Search data sources").fill(teamASource.name);
+  await page.getByLabel("Search connections").fill(teamASource.name);
   const teamARow = page.getByRole("row").filter({ hasText: teamASource.name });
   await expect(teamARow).toContainText(teamAName);
 
@@ -247,10 +249,10 @@ async function seedScopeFixtures(page: Page): Promise<ScopeFixtures> {
     await page.request.post("/api/smtp-connections", { data: smtpData[1] }),
   );
 
-  // The Hosts tab shows the Scope column for API-created connections too.
-  await page.getByRole("tab", { name: "Hosts" }).click();
+  // The Hosts filter shows the Scope column for API-created connections too.
+  await page.getByTestId("connection-filter-hosts").click();
   await page.getByRole("button", { name: "Refresh" }).click();
-  await page.getByLabel("Search hosts").fill(hostData[1].name);
+  await page.getByLabel("Search connections").fill(hostData[1].name);
   const scopedHostRow = page.getByRole("row").filter({ hasText: hostData[1].name });
   await expect(scopedHostRow).toBeVisible();
   await expect(scopedHostRow).toContainText(teamAName);
@@ -424,7 +426,8 @@ test("connection team scope keeps an existing team and explains the fallback whe
   const drawer = page.getByRole("dialog");
 
   // New connection: no existing team binding, so only Global is selectable.
-  await page.getByRole("button", { name: "+ New data source" }).click();
+  await page.getByTestId("new-connection-trigger").click();
+  await page.getByRole("menuitem", { name: "Data source" }).click();
   await expect(drawer.getByText("New data source")).toBeVisible();
   await expect(
     drawer.getByText(
@@ -436,7 +439,7 @@ test("connection team scope keeps an existing team and explains the fallback whe
   await expect(drawer).toBeHidden();
 
   // Existing Global connection: same fallback message.
-  await page.getByLabel("Search data sources").fill(globalName);
+  await page.getByLabel("Search connections").fill(globalName);
   const globalRow = page.getByRole("row").filter({ hasText: globalName });
   await expect(globalRow).toBeVisible();
   await globalRow.getByRole("button", { name: "Edit" }).click();
@@ -451,7 +454,7 @@ test("connection team scope keeps an existing team and explains the fallback whe
   await expect(drawer).toBeHidden();
 
   // Existing Team #N connection: keeps the binding and explains both options.
-  await page.getByLabel("Search data sources").fill(scopedName);
+  await page.getByLabel("Search connections").fill(scopedName);
   const scopedRow = page.getByRole("row").filter({ hasText: scopedName });
   await expect(scopedRow).toBeVisible();
   await scopedRow.getByRole("button", { name: "Edit" }).click();
