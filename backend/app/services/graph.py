@@ -20,6 +20,7 @@ from collections.abc import Mapping
 from app.errors import StartNodeTryRun, TryNodeMissing, TryNodeNotOperator
 from app.models.dag_version import OPERATORS
 from app.services.operators.limits import timeout_error as config_timeout_error
+from app.services.operators.process_group import env_keys_config_error
 from app.services.trigger_rules import trigger_rule_of
 
 START_OPERATOR = "start"
@@ -236,6 +237,50 @@ def limits_error(definition: object) -> str | None:
         operator = node.get("operator")
         label = operator if isinstance(operator, str) and operator else "node"
         return f"{label}: {problem}"
+    return None
+
+
+def env_keys_error(definition: object) -> str | None:
+    """Refuse a node whose ``config.env`` contains an invalid env var key."""
+    if not isinstance(definition, dict):
+        return None
+    raw_nodes = definition.get("nodes")
+    if not isinstance(raw_nodes, list):
+        return None
+    for node in raw_nodes:
+        if not isinstance(node, dict):
+            continue
+        config = node.get("config")
+        if not isinstance(config, dict):
+            continue
+        problem = env_keys_config_error(config)
+        if problem is None:
+            continue
+        node_id = node.get("id")
+        label = node_id if isinstance(node_id, str) and node_id else "node"
+        return f"{label}: {problem}"
+    return None
+
+
+def sql_execute_options_error(definition: object) -> str | None:
+    """Refuse ``sql_execute`` nodes that enable both multi-statement and autocommit."""
+    if not isinstance(definition, dict):
+        return None
+    raw_nodes = definition.get("nodes")
+    if not isinstance(raw_nodes, list):
+        return None
+    for node in raw_nodes:
+        if not isinstance(node, dict):
+            continue
+        if node.get("operator") != "sql_execute":
+            continue
+        config = node.get("config")
+        if not isinstance(config, dict):
+            continue
+        if config.get("allow_multi_statement") is True and config.get("autocommit") is True:
+            node_id = node.get("id")
+            label = node_id if isinstance(node_id, str) and node_id else "sql_execute"
+            return f"{label}: allow_multi_statement and autocommit cannot both be enabled"
     return None
 
 
@@ -756,6 +801,8 @@ def validate_definition(definition: object) -> str | None:
         branch_edge_error,
         control_timeout_error,
         limits_error,
+        env_keys_error,
+        sql_execute_options_error,
         retry_settings_error,
         trigger_rule_error,
         duplicate_node_id_error,

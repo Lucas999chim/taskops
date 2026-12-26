@@ -574,11 +574,12 @@ def test_sql_execute_multi_statement_and_rollback(client, pg_target):
 
 
 def test_sql_execute_rejects_multi_statement_with_autocommit(client, pg_target):
+    from app.database import get_session_factory
+    from app.models.dag_version import DagVersion
+
     _source(client, pg_target)
-    dag_id = _publish(
-        client,
-        "phase-a-options-conflict",
-        [
+    definition = {
+        "nodes": [
             _node(
                 "load",
                 "sql_execute",
@@ -591,7 +592,27 @@ def test_sql_execute_rejects_multi_statement_with_autocommit(client, pg_target):
                 },
             )
         ],
-    )
+        "edges": [],
+    }
+    created = client.post("/dags", json={"name": "phase-a-options-conflict", "concurrency": 4})
+    assert created.status_code == 201, created.text
+    dag_id = created.json()["id"]
+    rejected = client.post(f"/dags/{dag_id}/versions", json={"definition": definition})
+    assert rejected.status_code == 400, rejected.text
+    assert "allow_multi_statement and autocommit cannot both be enabled" in rejected.json()["detail"]
+
+    # Legacy snapshots stored before publish-time validation still fail safely at runtime.
+    with get_session_factory()() as session:
+        session.add(
+            DagVersion(
+                dag_id=dag_id,
+                version=1,
+                definition=definition,
+                published=True,
+                archived=False,
+            )
+        )
+        session.commit()
     body = _run(client, dag_id)
     assert body["status"] == "failed", body
     attempt = _attempt(body, "load")

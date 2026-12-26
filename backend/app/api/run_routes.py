@@ -550,8 +550,9 @@ def cancel_run(run_id: int, request: Request, session: Session = Depends(get_db)
         forbid_run_mutate(actor, run)
     else:
         require_task_perm(session, actor, run.dag_id, "task.cancel")
+    can_tech = can_view_technical_logs(session, actor, run.dag_id)
     payload = _transition(session, run_id, RunStatus.CANCELLED, actor=actor.username)
-    _apply_technical_log_visibility(payload, can_view_technical_logs(session, actor, run.dag_id))
+    _apply_technical_log_visibility(payload, can_tech)
     if actor.service_account_id is not None:
         strip_run_definition(payload)
     return payload

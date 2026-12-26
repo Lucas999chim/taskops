@@ -118,8 +118,7 @@ def create_secret(
     session: Session = Depends(get_db),
 ) -> dict:
     actor = require(request, "manage_roles")
-    payload = _call(lambda: mint_secret(session, account_id))
-    secret_id = payload["secrets"][-1]["id"]
+    payload, secret_id = _call(lambda: mint_secret(session, account_id))
     append_audit(
         session,
         actor=actor.username,

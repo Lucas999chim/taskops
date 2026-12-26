@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from PIL import Image
+from PIL import Image, PngImagePlugin
 
 from app.database import get_session_factory
 from app.models.system_setting import SystemSetting
@@ -20,8 +20,10 @@ from app.services.brand_icon import (
     BRAND_ICON_KEY,
     MAX_BRAND_ICON_BYTES,
     MAX_BRAND_ICON_DIMENSION,
+    MAX_BRAND_ICON_ICCP_INFLATE_BYTES,
     MAX_BRAND_ICON_PIXELS,
     MAX_BRAND_ICON_STORED_BYTES,
+    _strip_png_iccp_chunks,
     brand_icon,
     icon_version,
     save_brand_icon,
@@ -685,3 +687,152 @@ def test_rejects_decompression_bomb_exceeding_pixel_cap(client) -> None:
     rejected = _upload(client, bomb, "bomb.png", "image/png")
     assert rejected.status_code == 400, rejected.text
     assert _public_request(client, "GET", "/system/brand-icon").status_code == 404
+
+
+def _jpeg_with_app1(payload: bytes) -> bytes:
+    """Insert an APP1 marker segment immediately after the JPEG SOI header."""
+    assert JPEG.startswith(b"\xff\xd8")
+    segment = b"\xff\xe1" + struct.pack(">H", len(payload) + 2) + payload
+    return JPEG[:2] + segment + JPEG[2:]
+
+
+def _ico_from_png(png_data: bytes, *, width: int = 256, height: int = 256) -> bytes:
+    header = struct.pack("<HHH", 0, 1, 1)
+    # In ICO directory entries, 256 px is encoded as 0.
+    entry = struct.pack(
+        "<BBBBHHII",
+        0 if width >= 256 else width,
+        0 if height >= 256 else height,
+        0,
+        0,
+        1,
+        32,
+        len(png_data),
+        22,
+    )
+    return header + entry + png_data
+
+
+def test_accepts_jpeg_with_harmless_xmp_and_strips_it(client) -> None:
+    xmp = (
+        b"http://ns.adobe.com/xap/1.0/\x00"
+        b'<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>'
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<x:xmpmeta xmlns:x="adobe:ns:meta/">TaskOpsXmpMarker</x:xmpmeta>'
+    )
+    jpeg_with_xmp = _jpeg_with_app1(xmp)
+    assert b"<?xml" in jpeg_with_xmp
+
+    uploaded = _upload(client, jpeg_with_xmp, "camera.jpg", "image/jpeg")
+    assert uploaded.status_code == 200, uploaded.text
+    served = _public_request(client, "GET", "/system/brand-icon").content
+    assert b"TaskOpsXmpMarker" not in served
+    assert b"<?xml" not in served
+
+
+def test_rejects_jpeg_with_script_or_svg_even_inside_xmp(client) -> None:
+    for payload in (
+        b'http://ns.adobe.com/xap/1.0/\x00<?xml version="1.0"?><script>alert(1)</script>',
+        b'http://ns.adobe.com/xap/1.0/\x00<?xml version="1.0"?><svg onload=alert(1)/>',
+    ):
+        response = _upload(client, _jpeg_with_app1(payload), "bad.jpg", "image/jpeg")
+        assert response.status_code == 400, response.text
+
+
+@pytest.mark.parametrize("size_bytes", [600 * 1024, 2 * 1024 * 1024, int(3.5 * 1024 * 1024)])
+def test_accepts_png_with_oversized_benign_iccp_and_strips_it(client, size_bytes: int) -> None:
+    default_max_text_chunk = 1024 * 1024
+    assert PngImagePlugin.MAX_TEXT_CHUNK == default_max_text_chunk
+    pattern = b"\x00\x01\x02\x03"
+    benign_profile = pattern * (size_bytes // len(pattern))
+    assert 512 * 1024 < len(benign_profile) <= MAX_BRAND_ICON_ICCP_INFLATE_BYTES
+    iccp_body = b"LargeBenignICC\x00\x00" + zlib.compress(benign_profile)
+    data = _png_with_chunk(b"iCCP", iccp_body)
+    assert len(data) <= MAX_BRAND_ICON_BYTES
+
+    uploaded = _upload(client, data, "large-iccp.png", "image/png")
+    assert uploaded.status_code == 200, uploaded.text
+    assert PngImagePlugin.MAX_TEXT_CHUNK == default_max_text_chunk
+    served = _public_request(client, "GET", "/system/brand-icon").content
+    assert b"LargeBenignICC" not in served
+    assert b"iCCP" not in served
+
+
+def test_rejects_large_iccp_over_limit_bomb_and_boundary_markup(client) -> None:
+    # A profile hiding active markup across the 64 KB streaming boundary (both
+    # under and over Pillow's 1 MB MAX_TEXT_CHUNK) must still be rejected.
+    for prefix_len in (64 * 1024 - 3, 1536 * 1024 - 3):
+        bad_profile = (b"A" * prefix_len) + b"<script>alert(1)</script>" + (b"B" * 1024)
+        bad_iccp = b"EvilICC\x00\x00" + zlib.compress(bad_profile)
+        rejected = _upload(
+            client, _png_with_chunk(b"iCCP", bad_iccp), "bad-iccp.png", "image/png"
+        )
+        assert rejected.status_code == 400, rejected.text
+
+    # 4.1 MB exceeds MAX_BRAND_ICON_ICCP_INFLATE_BYTES (4 MB).
+    over_limit_profile = b"\x00" * int(4.1 * 1024 * 1024)
+    over_limit_iccp = b"TooBigICC\x00\x00" + zlib.compress(over_limit_profile)
+    rejected = _upload(
+        client, _png_with_chunk(b"iCCP", over_limit_iccp), "too-big-iccp.png", "image/png"
+    )
+    assert rejected.status_code == 400, rejected.text
+
+    # Zip-bomb (16 MB zeros compresses well under upload limit) must be rejected.
+    bomb_iccp = b"BombICC\x00\x00" + zlib.compress(b"\x00" * (16 * 1024 * 1024), level=9)
+    assert len(bomb_iccp) < 64 * 1024
+    rejected = _upload(
+        client, _png_with_chunk(b"iCCP", bomb_iccp), "bomb-iccp.png", "image/png"
+    )
+    assert rejected.status_code == 400, rejected.text
+
+    # Truncated zlib and trailing garbage after a >1 MB valid zlib stream must fail.
+    compressed_2mb = zlib.compress(b"\x00\x01\x02\x03" * ((2 * 1024 * 1024) // 4))
+    for suffix_label, payload in (
+        ("truncated", compressed_2mb[:-10]),
+        ("trailing", compressed_2mb + b"garbage"),
+    ):
+        bad = _png_with_chunk(b"iCCP", f"{suffix_label}\x00\x00".encode("ascii") + payload)
+        rejected = _upload(client, bad, f"{suffix_label}-iccp.png", "image/png")
+        assert rejected.status_code == 400, (suffix_label, rejected.text)
+
+
+def test_strip_png_iccp_chunks_preserves_other_chunks_and_checks_crc() -> None:
+    text_chunk = _png_chunk(b"tEXt", b"Comment\x00keep-me")
+    iccp_chunk = _png_chunk(b"iCCP", b"StripMe\x00\x00" + zlib.compress(b"x" * (1024 * 1024 + 16)))
+    with_both = PNG[:-12] + text_chunk + iccp_chunk + PNG[-12:]
+
+    stripped = _strip_png_iccp_chunks(with_both)
+    assert b"iCCP" not in stripped
+    assert stripped == PNG[:-12] + text_chunk + PNG[-12:]
+
+    # Corrupt CRC causes helper to bail out and return the input untouched.
+    bad_crc = with_both[:-1] + bytes([with_both[-1] ^ 0xFF])
+    assert _strip_png_iccp_chunks(bad_crc) == bad_crc
+
+    # Missing/truncated framing also returns input untouched.
+    assert _strip_png_iccp_chunks(with_both[:-12]) == with_both[:-12]
+
+
+def test_optimizes_oversized_ico_above_512kb(client) -> None:
+    import random
+
+    rng = random.Random(99)
+    # Build a 512x512 noisy RGBA PNG embedded in an ICO container (>512 KB, <5 MB).
+    pixels = bytes(rng.randint(0, 255) for _ in range(512 * 512 * 4))
+    img = Image.frombytes("RGBA", (512, 512), pixels)
+    png_buf = io.BytesIO()
+    img.save(png_buf, format="PNG")
+    ico_bytes = _ico_from_png(png_buf.getvalue(), width=512, height=512)
+    assert 512 * 1024 < len(ico_bytes) < MAX_BRAND_ICON_BYTES
+
+    uploaded = _upload(client, ico_bytes, "huge.ico", "image/x-icon")
+    assert uploaded.status_code == 200, uploaded.text
+    body = uploaded.json()
+    assert body["content_type"] in {"image/png", "image/webp"}
+    served = _public_request(client, "GET", f"/system/brand-icon?v={body['version']}")
+    assert served.status_code == 200
+    assert len(served.content) <= MAX_BRAND_ICON_STORED_BYTES
+    assert body["version"] == icon_version(served.content)
+    with Image.open(io.BytesIO(served.content)) as out:
+        assert out.width <= MAX_BRAND_ICON_DIMENSION
+        assert out.height <= MAX_BRAND_ICON_DIMENSION

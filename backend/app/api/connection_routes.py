@@ -421,14 +421,15 @@ def test_data_source_draft(
 ) -> dict:
     actor = require(request, "write_connections")
     password = body.password if body.password else None
-    if password is None and body.connection_id is not None:
+    if body.connection_id is not None:
         row = _load_scoped_connection(
             session, DataSource, body.connection_id, actor, "data source not found"
         )
-        try:
-            password = _decrypt_optional(row.password_ciphertext)
-        except CredentialError:
-            return {"ok": False, "error": "credential decrypt failed"}
+        if password is None:
+            try:
+                password = _decrypt_optional(row.password_ciphertext)
+            except CredentialError:
+                return {"ok": False, "error": "credential decrypt failed"}
     return probe_data_source_draft(
         driver=_empty_as_none(body.driver),
         jdbc_url=body.jdbc_url,
@@ -460,20 +461,21 @@ def test_host_draft(
     actor = require(request, "write_connections")
     private_key = body.private_key if body.private_key and body.private_key.strip() else None
     password = body.password if body.password else None
-    if private_key is None and password is None and body.connection_id is not None:
+    if body.connection_id is not None:
         row = _load_scoped_connection(
             session, Host, body.connection_id, actor, "host not found"
         )
-        try:
-            private_key = _decrypt_optional(row.private_key_ciphertext)
-            if private_key is not None and private_key.strip() == "":
-                private_key = None
-            if private_key is None:
-                password = _decrypt_optional(row.password_ciphertext)
-                if password == "":
-                    password = None
-        except CredentialError:
-            return {"ok": False, "error": "credential decrypt failed"}
+        if private_key is None and password is None:
+            try:
+                private_key = _decrypt_optional(row.private_key_ciphertext)
+                if private_key is not None and private_key.strip() == "":
+                    private_key = None
+                if private_key is None:
+                    password = _decrypt_optional(row.password_ciphertext)
+                    if password == "":
+                        password = None
+            except CredentialError:
+                return {"ok": False, "error": "credential decrypt failed"}
     return probe_host_draft(
         hostname=body.hostname,
         port=body.port,
@@ -604,14 +606,15 @@ def test_http_connection_draft(
 ) -> dict:
     actor = require(request, "write_connections")
     password = body.password if body.password else None
-    if password is None and body.connection_id is not None:
+    if body.connection_id is not None:
         row = _load_scoped_connection(
             session, HttpConnection, body.connection_id, actor, "http connection not found"
         )
-        try:
-            password = _decrypt_optional(row.password_ciphertext)
-        except CredentialError:
-            return {"ok": False, "error": "credential decrypt failed"}
+        if password is None:
+            try:
+                password = _decrypt_optional(row.password_ciphertext)
+            except CredentialError:
+                return {"ok": False, "error": "credential decrypt failed"}
     return probe_http_draft(
         base_url=body.base_url,
         username=_empty_as_none(body.username),
@@ -778,14 +781,15 @@ def test_smtp_connection_draft(
 ) -> dict:
     actor = require(request, "write_connections")
     password = body.password if body.password else None
-    if password is None and body.connection_id is not None:
+    if body.connection_id is not None:
         row = _load_scoped_connection(
             session, SmtpConnection, body.connection_id, actor, "smtp connection not found"
         )
-        try:
-            password = _decrypt_optional(row.password_ciphertext)
-        except CredentialError:
-            return {"ok": False, "error": "credential decrypt failed"}
+        if password is None:
+            try:
+                password = _decrypt_optional(row.password_ciphertext)
+            except CredentialError:
+                return {"ok": False, "error": "credential decrypt failed"}
     return probe_smtp_draft(
         host=body.host,
         port=body.port,

@@ -36,6 +36,7 @@ MAX_BRAND_ICON_STORED_BYTES = 256 * 1024
 MAX_BRAND_ICON_ICO_BYTES = 512 * 1024
 MAX_BRAND_ICON_DIMENSION = 256
 MAX_BRAND_ICON_INFLATE_BYTES = 512 * 1024
+MAX_BRAND_ICON_ICCP_INFLATE_BYTES = 4 * 1024 * 1024
 VERSION_LENGTH = 12
 
 PNG_CONTENT_TYPE = "image/png"
@@ -121,6 +122,10 @@ _ACTIVE_MARKUP = (
     b"<?php",
     b"<%",
 )
+# Legitimate camera/design JPEGs carry Adobe XMP APP1 segments starting with
+# ``<?xml``. Pillow re-encoding strips all metadata, so only reject active
+# script/markup payloads inside JPEG segments.
+_JPEG_ACTIVE_MARKUP = tuple(marker for marker in _ACTIVE_MARKUP if marker != b"<?xml")
 
 # WebP chunks carrying compressed pixel bitstreams or image metadata encoded
 # outside the text/XMP surfaces we inspect.
@@ -151,11 +156,13 @@ class BrandIcon:
     updated_at: str
 
 
-def _contains_active_markup(data: bytes) -> bool:
+def _contains_active_markup(
+    data: bytes, *, markers: tuple[bytes, ...] = _ACTIVE_MARKUP
+) -> bool:
     if not data:
         return False
     lowered = data.lower()
-    return any(marker in lowered for marker in _ACTIVE_MARKUP)
+    return any(marker in lowered for marker in markers)
 
 
 def brand_icon_limit_message() -> str:
@@ -182,6 +189,48 @@ def _bounded_inflate(payload: bytes) -> bytes | None:
     ):
         return None
     return output
+
+
+def _iccp_profile_clean(payload: bytes) -> bool:
+    """Stream-inflate a PNG ``iCCP`` profile and scan for active markup.
+
+    Real-world CMYK/wide-gamut ICC profiles can exceed 512 KB when inflated;
+    scanning in chunks with overlap accepts benign profiles up to
+    ``MAX_BRAND_ICON_ICCP_INFLATE_BYTES`` without holding the full stream in
+    memory, and re-encoding strips the profile completely.
+    """
+    inflater = zlib.decompressobj()
+    total = 0
+    overlap_len = max(len(marker) for marker in _ACTIVE_MARKUP) - 1
+    tail = b""
+    chunk_size = 64 * 1024
+    try:
+        pending = payload
+        while pending:
+            remaining = MAX_BRAND_ICON_ICCP_INFLATE_BYTES + 1 - total
+            piece = inflater.decompress(pending, min(chunk_size, remaining))
+            total += len(piece)
+            if total > MAX_BRAND_ICON_ICCP_INFLATE_BYTES:
+                return False
+            window = tail + piece
+            if _contains_active_markup(window):
+                return False
+            tail = window[-overlap_len:] if overlap_len > 0 else b""
+            pending = inflater.unconsumed_tail
+        remaining = MAX_BRAND_ICON_ICCP_INFLATE_BYTES + 1 - total
+        final_piece = inflater.flush(remaining)
+        total += len(final_piece)
+        if (
+            total > MAX_BRAND_ICON_ICCP_INFLATE_BYTES
+            or not inflater.eof
+            or inflater.unused_data
+        ):
+            return False
+        if _contains_active_markup(tail + final_piece):
+            return False
+    except zlib.error:
+        return False
+    return True
 
 
 def _png_chunk_clean(chunk_type: bytes, body: bytes) -> bool:
@@ -232,8 +281,7 @@ def _png_chunk_clean(chunk_type: bytes, body: bytes) -> bool:
             return False
         if body[separator + 1] != 0:
             return False
-        profile = _bounded_inflate(body[separator + 2 :])
-        return profile is not None and not _contains_active_markup(profile)
+        return _iccp_profile_clean(body[separator + 2 :])
     # Any other non-structural ancillary chunk (e.g. Exif or unknown metadata)
     # is still inspected as metadata.
     return not _contains_active_markup(body)
@@ -332,7 +380,7 @@ def _valid_jpeg(data: bytes) -> bool:
         if segment_length < 2 or pos + segment_length > len(data):
             return False
         segment = data[pos + 2 : pos + segment_length]
-        if _contains_active_markup(segment):
+        if _contains_active_markup(segment, markers=_JPEG_ACTIVE_MARKUP):
             return False
         if marker in _JPEG_SOF_MARKERS:
             if segment_length < 8:
@@ -396,13 +444,56 @@ def _valid_ico(data: bytes) -> bool:
     return max_end == len(data)
 
 
+def _strip_png_iccp_chunks(data: bytes) -> bytes:
+    """Remove ``iCCP`` chunks from an already-validated PNG byte stream.
+
+    Pillow enforces ``PngImagePlugin.MAX_TEXT_CHUNK`` (1 MB) on ``iCCP``
+    decompression inside ``image.load()``. Stripping validated ``iCCP`` chunks
+    before handing the stream to Pillow preserves that global guard for every
+    other PNG chunk while allowing benign ICC profiles up to
+    ``MAX_BRAND_ICON_ICCP_INFLATE_BYTES``.
+    """
+    if not data.startswith(_PNG_SIGNATURE) or b"iCCP" not in data:
+        return data
+    out = bytearray(_PNG_SIGNATURE)
+    pos = len(_PNG_SIGNATURE)
+    removed = False
+    seen_iend = False
+    while pos < len(data):
+        if pos + 12 > len(data):
+            return data
+        length = int.from_bytes(data[pos : pos + 4], "big")
+        chunk_type = data[pos + 4 : pos + 8]
+        end = pos + 12 + length
+        if end > len(data) or not chunk_type.isalpha():
+            return data
+        body = data[pos + 8 : pos + 8 + length]
+        expected_crc = int.from_bytes(data[pos + 8 + length : end], "big")
+        if zlib.crc32(chunk_type + body) & 0xFFFFFFFF != expected_crc:
+            return data
+        if chunk_type == b"iCCP":
+            removed = True
+        else:
+            out.extend(data[pos:end])
+        pos = end
+        if chunk_type == b"IEND":
+            if length != 0 or pos != len(data):
+                return data
+            seen_iend = True
+            break
+    return bytes(out) if removed and seen_iend else data
+
+
 def _decodes_as_expected_raster(data: bytes, content_type: str) -> bool:
     """True only when Pillow fully decodes the bytes as the detected format."""
     expected = _PIL_FORMATS.get(content_type)
     if expected is None:
         return False
+    decode_data = (
+        _strip_png_iccp_chunks(data) if content_type == PNG_CONTENT_TYPE else data
+    )
     try:
-        with Image.open(io.BytesIO(data)) as image:
+        with Image.open(io.BytesIO(decode_data)) as image:
             if image.format != expected:
                 return False
             width, height = image.size
@@ -473,7 +564,8 @@ def _encode_webp(image: Image.Image, quality: int) -> bytes:
 
 
 def _strip_and_resize(data: bytes) -> Image.Image:
-    with Image.open(io.BytesIO(data)) as source:
+    decode_data = _strip_png_iccp_chunks(data)
+    with Image.open(io.BytesIO(decode_data)) as source:
         width, height = source.size
         if width <= 0 or height <= 0 or width * height > MAX_BRAND_ICON_PIXELS:
             raise BrandIconError("brand icon image dimensions exceed safety limits")
