@@ -11,6 +11,7 @@ import os
 import signal
 import subprocess
 import tempfile
+from collections.abc import Iterable
 
 from sqlalchemy.orm import Session
 
@@ -122,13 +123,14 @@ def probe_host(session: Session, host_id: int) -> dict:
     if row is None:
         raise ProbeTargetMissing("host not found")
     connect_timeout = ssh_connect_timeout(row.extra, probe=True)
+    redacted_secrets = _host_row_secrets(row)
     try:
         launch = open_ssh_launch(session, host_id, probe=True)
     except HostCredentialMissing:
         return {"ok": False, "error": "host has no password or private key"}
     except Exception as exc:
-        return {"ok": False, "error": public_error(exc)}
-    return _run_ssh_probe(launch, connect_timeout)
+        return {"ok": False, "error": public_error(exc, redacted_secrets)}
+    return _run_ssh_probe(launch, connect_timeout, redacted_secrets)
 
 
 def probe_host_draft(
@@ -141,6 +143,7 @@ def probe_host_draft(
     extra: object,
 ) -> dict:
     connect_timeout = ssh_connect_timeout(extra, probe=True)
+    redacted_secrets = _host_secrets(password, private_key)
     try:
         launch = open_ssh_launch_values(
             hostname=hostname,
@@ -154,11 +157,15 @@ def probe_host_draft(
     except HostCredentialMissing:
         return {"ok": False, "error": "host has no password or private key"}
     except Exception as exc:
-        return {"ok": False, "error": public_error(exc, password)}
-    return _run_ssh_probe(launch, connect_timeout, password)
+        return {"ok": False, "error": public_error(exc, redacted_secrets)}
+    return _run_ssh_probe(launch, connect_timeout, redacted_secrets)
 
 
-def _run_ssh_probe(launch, connect_timeout: int, secret: str | None = None) -> dict:
+def _run_ssh_probe(
+    launch,
+    connect_timeout: int,
+    secret: str | Iterable[str | None] | None = None,
+) -> dict:
     stdout = tempfile.TemporaryFile()
     command_timeout = probe_command_timeout(connect_timeout)
     try:
@@ -299,20 +306,69 @@ def _quit_smtp_probe(client, secret: str | None = None) -> dict:
     return {"ok": True}
 
 
-def _redact(value: str, secret: str | None = None) -> str:
-    if secret:
-        value = value.replace(secret, "***")
+def _host_row_secrets(row: Host) -> tuple[str, ...]:
+    from app.services.secrets import decrypt_secret
+
+    private_key: str | None = None
+    password: str | None = None
+    if row.private_key_ciphertext:
+        try:
+            private_key = decrypt_secret(row.private_key_ciphertext)
+        except CredentialError:
+            private_key = None
+    if row.password_ciphertext:
+        try:
+            password = decrypt_secret(row.password_ciphertext)
+        except CredentialError:
+            password = None
+    return _host_secrets(password, private_key)
+
+
+def _host_secrets(password: str | None, private_key: str | None) -> tuple[str, ...]:
+    values: set[str] = set()
+    if password:
+        values.add(password)
+    if private_key:
+        values.add(private_key)
+        stripped_key = private_key.strip()
+        if stripped_key:
+            values.add(stripped_key)
+        for line in private_key.splitlines():
+            stripped = line.strip()
+            if stripped and len(stripped) >= 4:
+                values.add(stripped)
+    return tuple(sorted(values, key=len, reverse=True))
+
+
+def _redact(
+    value: str, secret: str | Iterable[str | None] | None = None
+) -> str:
+    if not secret:
+        return value
+    if isinstance(secret, str):
+        return value.replace(secret, "***")
+    items = sorted(
+        {item for item in secret if item},
+        key=len,
+        reverse=True,
+    )
+    for item in items:
+        value = value.replace(item, "***")
     return value
 
 
-def public_error(exc: BaseException, secret: str | None = None) -> str:
+def public_error(
+    exc: BaseException, secret: str | Iterable[str | None] | None = None
+) -> str:
     text = str(exc).strip()
     if not text:
         return exc.__class__.__name__
     return public_text(text, secret)
 
 
-def public_text(value: str, secret: str | None = None) -> str:
+def public_text(
+    value: str, secret: str | Iterable[str | None] | None = None
+) -> str:
     text = _redact(value, secret)
     line = text.strip().splitlines()[0].strip() if text.strip() else ""
     if not line or "PRIVATE KEY" in line or "BEGIN " in line or len(line) > 240:

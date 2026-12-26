@@ -10,11 +10,12 @@ import ctypes
 import enum
 import math
 import os
+import re
 import resource
 import signal
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Never
@@ -31,6 +32,7 @@ from app.services.operators.log_text import (
 from app.services.operators.types import OperatorOutcome
 
 KEPT_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TZ", "USER")
+ENV_KEY_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\Z")
 _LIMIT_SIGNALS = frozenset({signal.SIGXCPU, signal.SIGXFSZ, signal.SIGKILL})
 
 # Loaded once before any fork. Calling ctypes.CDLL inside ``preexec_fn`` would
@@ -100,12 +102,39 @@ def kept_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
+def validate_env_key(key: str) -> str:
+    if ENV_KEY_PATTERN.fullmatch(key) is None:
+        raise ValueError(
+            f"env key {key!r} must match [A-Za-z_][A-Za-z0-9_]*"
+        )
+    return key
+
+
+def env_keys_config_error(config: Mapping[str, object] | None) -> str | None:
+    if not isinstance(config, Mapping):
+        return None
+    raw = config.get("env")
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        return None
+    for key in raw:
+        if not isinstance(key, str):
+            return "env keys must be strings matching [A-Za-z_][A-Za-z0-9_]*"
+        try:
+            validate_env_key(key)
+        except ValueError as exc:
+            return str(exc)
+    return None
+
+
 def string_env(raw: object) -> dict[str, str] | None:
     if not isinstance(raw, dict):
         return None
     env: dict[str, str] = {}
     for key, value in raw.items():
         if isinstance(key, str) and isinstance(value, str):
+            validate_env_key(key)
             env[key] = value
     return env
 

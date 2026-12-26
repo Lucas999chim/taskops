@@ -404,7 +404,7 @@ def init_oracle_thick_mode_if_configured(
         except Exception as exc:
             if _is_already_initialized_error(exc) or not oracledb.is_thin_mode():
                 return "thick"
-            safe_detail = _safe_connect_message(exc, None)
+            safe_detail = _safe_init_message(exc)
             message = (
                 f"Failed to initialize Oracle Thick mode from {lib_dir}: {safe_detail}. "
                 "Verify Instant Client matches container architecture and libaio1 is installed."
@@ -545,9 +545,7 @@ def apply_statement_timeout(
     return True
 
 
-def _safe_connect_message(exc: BaseException, secret: str | None) -> str:
-    if _is_thin_unsupported_server_error(exc) and get_oracle_driver_mode() == "thin":
-        return f"DPY-3010: {_ORACLE_THICK_MODE_HINT}"
+def _sanitize_error_text(exc: BaseException, secret: str | None) -> str:
     text = str(exc).strip() or exc.__class__.__name__
     if secret:
         text = text.replace(secret, "***")
@@ -555,3 +553,14 @@ def _safe_connect_message(exc: BaseException, secret: str | None) -> str:
     if line == "" or "PRIVATE KEY" in line or "BEGIN " in line or len(line) > 240:
         return "connection failed"
     return line
+
+
+def _safe_init_message(exc: BaseException) -> str:
+    """Sanitize Thick-mode init errors without applying the Thin-mode DPY-3010 hint."""
+    return _sanitize_error_text(exc, None)
+
+
+def _safe_connect_message(exc: BaseException, secret: str | None) -> str:
+    if _is_thin_unsupported_server_error(exc) and get_oracle_driver_mode() == "thin":
+        return f"DPY-3010: {_ORACLE_THICK_MODE_HINT}"
+    return _sanitize_error_text(exc, secret)

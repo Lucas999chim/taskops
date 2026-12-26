@@ -297,13 +297,8 @@ def set_run_artifacts_downloadable(
         and not os.path.lexists(lock_path)
     ):
         return
-    lock_fd = os.open(
-        lock_path,
-        os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC,
-        0o644,
-    )
+    lock_fd = _acquire_policy_lock(lock_path)
     try:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX)
         manifest_exists = False
         try:
             info = os.lstat(manifest_path)
@@ -321,12 +316,15 @@ def set_run_artifacts_downloadable(
         else:
             updated.update(normalized)
         if updated == current and (manifest_exists or not updated):
+            if not updated and not manifest_exists:
+                _unlink_policy_lock_if_empty(lock_fd, lock_path)
             return
         if not updated:
             try:
                 manifest_path.unlink(missing_ok=True)
             except OSError:
                 pass
+            _unlink_policy_lock_if_empty(lock_fd, lock_path)
             return
         temp_path = root / f"{RESERVED_METADATA_PREFIX}artifact-policy.{uuid.uuid4().hex}.tmp"
         payload = json.dumps({"hidden": sorted(updated)}, separators=(",", ":"))
@@ -348,6 +346,47 @@ def set_run_artifacts_downloadable(
             fcntl.flock(lock_fd, fcntl.LOCK_UN)
         finally:
             os.close(lock_fd)
+
+
+def _acquire_policy_lock(lock_path: Path) -> int:
+    """Open and exclusively lock ``lock_path``, retrying if unlinked mid-wait."""
+    while True:
+        lock_fd = os.open(
+            lock_path,
+            os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC,
+            0o644,
+        )
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            held = os.fstat(lock_fd)
+            try:
+                current = os.lstat(lock_path)
+            except FileNotFoundError:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                os.close(lock_fd)
+                continue
+            if (held.st_dev, held.st_ino) != (current.st_dev, current.st_ino):
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                os.close(lock_fd)
+                continue
+            return lock_fd
+        except BaseException:
+            os.close(lock_fd)
+            raise
+
+
+def _unlink_policy_lock_if_empty(lock_fd: int, lock_path: Path) -> None:
+    """Best-effort unlink of an empty lockfile while holding its exclusive flock."""
+    try:
+        held = os.fstat(lock_fd)
+        if held.st_size != 0:
+            return
+        current = os.lstat(lock_path)
+        if (held.st_dev, held.st_ino) != (current.st_dev, current.st_ino):
+            return
+        lock_path.unlink(missing_ok=True)
+    except OSError:
+        return
 
 
 def artifact_content_type(name: str) -> str:

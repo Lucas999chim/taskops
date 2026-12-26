@@ -125,10 +125,11 @@ def list_scripts() -> dict[str, object]:
 
     scripts: list[str] = []
     truncated = False
+    limit_hit = False
     scanned = 0
     stack: list[tuple[Path, tuple[str, ...], int]] = [(root_real, (), 0)]
 
-    while stack and not truncated:
+    while stack and not limit_hit:
         current_dir, rel_parts, depth = stack.pop()
         try:
             with os.scandir(current_dir) as it:
@@ -141,6 +142,7 @@ def list_scripts() -> dict[str, object]:
             scanned += 1
             if scanned > LIST_MAX_SCANNED_ENTRIES:
                 truncated = True
+                limit_hit = True
                 break
             name = entry.name
             if name.startswith(".") or name == "__pycache__":
@@ -159,6 +161,7 @@ def list_scripts() -> dict[str, object]:
                 elif entry.is_file(follow_symlinks=False) and name.endswith(".py"):
                     if len(scripts) >= LIST_MAX_SCRIPTS:
                         truncated = True
+                        limit_hit = True
                         break
                     scripts.append("/".join((*rel_parts, name)))
             except (OSError, ValueError):

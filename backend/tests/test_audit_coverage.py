@@ -62,8 +62,8 @@ def _mutation_routes() -> Iterator[tuple[str, str, object]]:
 
 
 @cache
-def _function_calls(func: FunctionType) -> tuple[str, ...]:
-    """Return simple and attribute call names made directly inside ``func``."""
+def _function_calls(func: FunctionType) -> tuple[tuple[str, ...], ...]:
+    """Return dotted call target chains made directly inside ``func``."""
     try:
         source = inspect.getsource(func)
     except (OSError, TypeError):
@@ -72,14 +72,38 @@ def _function_calls(func: FunctionType) -> tuple[str, ...]:
     import textwrap
 
     tree = ast.parse(textwrap.dedent(source))
-    names: list[str] = []
+    chains: list[tuple[str, ...]] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            if isinstance(node.func, ast.Name):
-                names.append(node.func.id)
-            elif isinstance(node.func, ast.Attribute):
-                names.append(node.func.attr)
-    return tuple(names)
+        if not isinstance(node, ast.Call):
+            continue
+        chain = _call_chain(node.func)
+        if chain is not None:
+            chains.append(chain)
+    return tuple(chains)
+
+
+def _call_chain(node: ast.AST) -> tuple[str, ...] | None:
+    parts: list[str] = []
+    current: ast.AST | None = node
+    while isinstance(current, ast.Attribute):
+        parts.append(current.attr)
+        current = current.value
+    if isinstance(current, ast.Name):
+        parts.append(current.id)
+        parts.reverse()
+        return tuple(parts)
+    return None
+
+
+def _resolve_call_target(
+    globs: dict[str, object], chain: tuple[str, ...]
+) -> object | None:
+    target: object | None = globs.get(chain[0])
+    for attr in chain[1:]:
+        if target is None:
+            return None
+        target = getattr(target, attr, None)
+    return target
 
 
 def _reaches_append_audit(
@@ -100,28 +124,68 @@ def _reaches_append_audit(
             continue
         seen.add(id(func))
 
-        calls = _function_calls(func)
+        chains = _function_calls(func)
         globs = func.__globals__
 
-        for name in calls:
-            if name == "append_audit":
-                target = globs.get(name)
-                if target is audit_log.append_audit or target is None:
-                    return True
-            if depth >= max_depth:
+        for chain in chains:
+            target = _resolve_call_target(globs, chain)
+            if target is audit_log.append_audit:
+                return True
+            if depth >= max_depth or target is None:
                 continue
-            target = globs.get(name)
             if isinstance(target, FunctionType):
                 module_name = getattr(target, "__module__", "")
                 if module_name.startswith("app."):
-                    if target is audit_log.append_audit:
-                        return True
                     stack.append((target, depth + 1))
             elif isinstance(target, ModuleType) and target.__name__.startswith("app."):
-                # Ignore module attribute lookups handled as Name above.
                 continue
 
     return False
+
+
+def test_audit_guard_rejects_spoofed_or_unresolved_append_audit() -> None:
+    class _Decoy:
+        @staticmethod
+        def append_audit(*_args: object, **_kwargs: object) -> None:
+            return None
+
+    def spoofed_attr_endpoint() -> None:
+        _Decoy().append_audit()
+
+    def unresolved_name_endpoint() -> None:
+        missing = globals().get("nonexistent_audit_fn")
+        if missing:
+            missing()
+
+    def real_attr_endpoint() -> None:
+        audit_log.append_audit(None, actor="a", action="b", resource_type="c")  # type: ignore[arg-type]
+
+    def _template_name_endpoint() -> None:
+        append_audit(None, actor="a", action="b", resource_type="c")  # type: ignore[name-defined]
+
+    real_name_endpoint = FunctionType(
+        _template_name_endpoint.__code__,
+        {**globals(), "append_audit": audit_log.append_audit},
+        name="real_name_endpoint",
+    )
+
+    def decoy_object_endpoint() -> None:
+        decoy.append_audit()  # noqa: F821
+
+    decoy = _Decoy()
+    assert _reaches_append_audit(spoofed_attr_endpoint) is False
+    assert _reaches_append_audit(decoy_object_endpoint) is False
+    assert _reaches_append_audit(unresolved_name_endpoint) is False
+    assert _reaches_append_audit(real_attr_endpoint) is True
+    assert _reaches_append_audit(real_name_endpoint) is True
+
+    # Create a function whose globals lack append_audit entirely.
+    isolated_fn = FunctionType(
+        _template_name_endpoint.__code__,
+        {"__builtins__": __builtins__},
+        name="isolated_append_audit",
+    )
+    assert _reaches_append_audit(isolated_fn) is False
 
 
 def test_every_mutation_route_is_audited_or_allowlisted() -> None:

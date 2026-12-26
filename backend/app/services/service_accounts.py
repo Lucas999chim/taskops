@@ -95,13 +95,13 @@ def update_service_account(
     return _account_payload(session, account)
 
 
-def mint_secret(session: Session, account_id: int) -> dict:
+def mint_secret(session: Session, account_id: int) -> tuple[dict, int]:
     account = _require_account(session, account_id)
-    _secret, plaintext = _add_secret(session, account.id)
+    secret, plaintext = _add_secret(session, account.id)
     session.flush()
     payload = _account_payload(session, account)
     payload["client_secret"] = plaintext
-    return payload
+    return payload, secret.id
 
 
 def revoke_secret(session: Session, account_id: int, secret_id: int) -> dict:

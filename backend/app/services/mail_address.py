@@ -57,6 +57,33 @@ def require_mailbox(value: str) -> str:
     return mailbox
 
 
+def _unquoted_angle_positions(text: str) -> tuple[list[int], list[int]]:
+    """Return indexes of ``<`` and ``>`` appearing outside double quotes."""
+    opens: list[int] = []
+    closes: list[int] = []
+    in_quotes = False
+    escaped = False
+    for index, char in enumerate(text):
+        if escaped:
+            escaped = False
+            continue
+        if in_quotes:
+            if char == "\\":
+                escaped = True
+            elif char == '"':
+                in_quotes = False
+            continue
+        if char == '"':
+            in_quotes = True
+        elif char == "<":
+            opens.append(index)
+        elif char == ">":
+            closes.append(index)
+    if in_quotes:
+        raise MailboxInvalid("address is invalid")
+    return opens, closes
+
+
 def parse_address_list(value: str) -> list[str]:
     _reject_control_characters(value)
     found: list[str] = []
@@ -64,12 +91,13 @@ def parse_address_list(value: str) -> list[str]:
         text = token.strip()
         if text == "":
             continue
-        if "<" in text or ">" in text:
-            start = text.find("<")
-            end = text.find(">", start + 1)
-            if start < 0 or end < 0:
+        opens, closes = _unquoted_angle_positions(text)
+        if opens or closes:
+            if len(opens) != 1 or len(closes) != 1 or opens[0] > closes[0]:
                 raise MailboxInvalid("address is invalid")
-            mailbox = text[start + 1 : end].strip()
+            if text[closes[0] + 1 :].strip() != "":
+                raise MailboxInvalid("address is invalid")
+            mailbox = text[opens[0] + 1 : closes[0]].strip()
         else:
             mailbox = text
         if _MAILBOX.fullmatch(mailbox) is None:
