@@ -444,13 +444,56 @@ def _valid_ico(data: bytes) -> bool:
     return max_end == len(data)
 
 
+def _strip_png_iccp_chunks(data: bytes) -> bytes:
+    """Remove ``iCCP`` chunks from an already-validated PNG byte stream.
+
+    Pillow enforces ``PngImagePlugin.MAX_TEXT_CHUNK`` (1 MB) on ``iCCP``
+    decompression inside ``image.load()``. Stripping validated ``iCCP`` chunks
+    before handing the stream to Pillow preserves that global guard for every
+    other PNG chunk while allowing benign ICC profiles up to
+    ``MAX_BRAND_ICON_ICCP_INFLATE_BYTES``.
+    """
+    if not data.startswith(_PNG_SIGNATURE) or b"iCCP" not in data:
+        return data
+    out = bytearray(_PNG_SIGNATURE)
+    pos = len(_PNG_SIGNATURE)
+    removed = False
+    seen_iend = False
+    while pos < len(data):
+        if pos + 12 > len(data):
+            return data
+        length = int.from_bytes(data[pos : pos + 4], "big")
+        chunk_type = data[pos + 4 : pos + 8]
+        end = pos + 12 + length
+        if end > len(data) or not chunk_type.isalpha():
+            return data
+        body = data[pos + 8 : pos + 8 + length]
+        expected_crc = int.from_bytes(data[pos + 8 + length : end], "big")
+        if zlib.crc32(chunk_type + body) & 0xFFFFFFFF != expected_crc:
+            return data
+        if chunk_type == b"iCCP":
+            removed = True
+        else:
+            out.extend(data[pos:end])
+        pos = end
+        if chunk_type == b"IEND":
+            if length != 0 or pos != len(data):
+                return data
+            seen_iend = True
+            break
+    return bytes(out) if removed and seen_iend else data
+
+
 def _decodes_as_expected_raster(data: bytes, content_type: str) -> bool:
     """True only when Pillow fully decodes the bytes as the detected format."""
     expected = _PIL_FORMATS.get(content_type)
     if expected is None:
         return False
+    decode_data = (
+        _strip_png_iccp_chunks(data) if content_type == PNG_CONTENT_TYPE else data
+    )
     try:
-        with Image.open(io.BytesIO(data)) as image:
+        with Image.open(io.BytesIO(decode_data)) as image:
             if image.format != expected:
                 return False
             width, height = image.size
@@ -521,7 +564,8 @@ def _encode_webp(image: Image.Image, quality: int) -> bytes:
 
 
 def _strip_and_resize(data: bytes) -> Image.Image:
-    with Image.open(io.BytesIO(data)) as source:
+    decode_data = _strip_png_iccp_chunks(data)
+    with Image.open(io.BytesIO(decode_data)) as source:
         width, height = source.size
         if width <= 0 or height <= 0 or width * height > MAX_BRAND_ICON_PIXELS:
             raise BrandIconError("brand icon image dimensions exceed safety limits")

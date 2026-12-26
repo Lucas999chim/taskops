@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from PIL import Image
+from PIL import Image, PngImagePlugin
 
 from app.database import get_session_factory
 from app.models.system_setting import SystemSetting
@@ -20,8 +20,10 @@ from app.services.brand_icon import (
     BRAND_ICON_KEY,
     MAX_BRAND_ICON_BYTES,
     MAX_BRAND_ICON_DIMENSION,
+    MAX_BRAND_ICON_ICCP_INFLATE_BYTES,
     MAX_BRAND_ICON_PIXELS,
     MAX_BRAND_ICON_STORED_BYTES,
+    _strip_png_iccp_chunks,
     brand_icon,
     icon_version,
     save_brand_icon,
@@ -737,22 +739,78 @@ def test_rejects_jpeg_with_script_or_svg_even_inside_xmp(client) -> None:
         assert response.status_code == 400, response.text
 
 
-def test_accepts_png_with_oversized_benign_iccp_and_strips_it(client) -> None:
-    benign_profile = b"\x00\x01\x02\x03" * ((600 * 1024) // 4)
-    assert len(benign_profile) > 512 * 1024
+@pytest.mark.parametrize("size_bytes", [600 * 1024, 2 * 1024 * 1024, int(3.5 * 1024 * 1024)])
+def test_accepts_png_with_oversized_benign_iccp_and_strips_it(client, size_bytes: int) -> None:
+    default_max_text_chunk = 1024 * 1024
+    assert PngImagePlugin.MAX_TEXT_CHUNK == default_max_text_chunk
+    pattern = b"\x00\x01\x02\x03"
+    benign_profile = pattern * (size_bytes // len(pattern))
+    assert 512 * 1024 < len(benign_profile) <= MAX_BRAND_ICON_ICCP_INFLATE_BYTES
     iccp_body = b"LargeBenignICC\x00\x00" + zlib.compress(benign_profile)
     data = _png_with_chunk(b"iCCP", iccp_body)
+    assert len(data) <= MAX_BRAND_ICON_BYTES
 
     uploaded = _upload(client, data, "large-iccp.png", "image/png")
     assert uploaded.status_code == 200, uploaded.text
+    assert PngImagePlugin.MAX_TEXT_CHUNK == default_max_text_chunk
     served = _public_request(client, "GET", "/system/brand-icon").content
     assert b"LargeBenignICC" not in served
+    assert b"iCCP" not in served
 
-    # A profile hiding active markup across the stream boundary must still fail.
-    bad_profile = (b"A" * (64 * 1024 - 3)) + b"<script>alert(1)</script>" + (b"B" * 1024)
-    bad_iccp = b"EvilICC\x00\x00" + zlib.compress(bad_profile)
-    rejected = _upload(client, _png_with_chunk(b"iCCP", bad_iccp), "bad-iccp.png", "image/png")
+
+def test_rejects_large_iccp_over_limit_bomb_and_boundary_markup(client) -> None:
+    # A profile hiding active markup across the 64 KB streaming boundary (both
+    # under and over Pillow's 1 MB MAX_TEXT_CHUNK) must still be rejected.
+    for prefix_len in (64 * 1024 - 3, 1536 * 1024 - 3):
+        bad_profile = (b"A" * prefix_len) + b"<script>alert(1)</script>" + (b"B" * 1024)
+        bad_iccp = b"EvilICC\x00\x00" + zlib.compress(bad_profile)
+        rejected = _upload(
+            client, _png_with_chunk(b"iCCP", bad_iccp), "bad-iccp.png", "image/png"
+        )
+        assert rejected.status_code == 400, rejected.text
+
+    # 4.1 MB exceeds MAX_BRAND_ICON_ICCP_INFLATE_BYTES (4 MB).
+    over_limit_profile = b"\x00" * int(4.1 * 1024 * 1024)
+    over_limit_iccp = b"TooBigICC\x00\x00" + zlib.compress(over_limit_profile)
+    rejected = _upload(
+        client, _png_with_chunk(b"iCCP", over_limit_iccp), "too-big-iccp.png", "image/png"
+    )
     assert rejected.status_code == 400, rejected.text
+
+    # Zip-bomb (16 MB zeros compresses well under upload limit) must be rejected.
+    bomb_iccp = b"BombICC\x00\x00" + zlib.compress(b"\x00" * (16 * 1024 * 1024), level=9)
+    assert len(bomb_iccp) < 64 * 1024
+    rejected = _upload(
+        client, _png_with_chunk(b"iCCP", bomb_iccp), "bomb-iccp.png", "image/png"
+    )
+    assert rejected.status_code == 400, rejected.text
+
+    # Truncated zlib and trailing garbage after a >1 MB valid zlib stream must fail.
+    compressed_2mb = zlib.compress(b"\x00\x01\x02\x03" * ((2 * 1024 * 1024) // 4))
+    for suffix_label, payload in (
+        ("truncated", compressed_2mb[:-10]),
+        ("trailing", compressed_2mb + b"garbage"),
+    ):
+        bad = _png_with_chunk(b"iCCP", f"{suffix_label}\x00\x00".encode("ascii") + payload)
+        rejected = _upload(client, bad, f"{suffix_label}-iccp.png", "image/png")
+        assert rejected.status_code == 400, (suffix_label, rejected.text)
+
+
+def test_strip_png_iccp_chunks_preserves_other_chunks_and_checks_crc() -> None:
+    text_chunk = _png_chunk(b"tEXt", b"Comment\x00keep-me")
+    iccp_chunk = _png_chunk(b"iCCP", b"StripMe\x00\x00" + zlib.compress(b"x" * (1024 * 1024 + 16)))
+    with_both = PNG[:-12] + text_chunk + iccp_chunk + PNG[-12:]
+
+    stripped = _strip_png_iccp_chunks(with_both)
+    assert b"iCCP" not in stripped
+    assert stripped == PNG[:-12] + text_chunk + PNG[-12:]
+
+    # Corrupt CRC causes helper to bail out and return the input untouched.
+    bad_crc = with_both[:-1] + bytes([with_both[-1] ^ 0xFF])
+    assert _strip_png_iccp_chunks(bad_crc) == bad_crc
+
+    # Missing/truncated framing also returns input untouched.
+    assert _strip_png_iccp_chunks(with_both[:-12]) == with_both[:-12]
 
 
 def test_optimizes_oversized_ico_above_512kb(client) -> None:
