@@ -42,7 +42,7 @@ from app.services.access import (
     is_global_admin,
     visible_connection_team_ids,
 )
-from app.services.audit_log import append_audit
+from app.services.audit_log import CONNECTION_DELETED, append_audit
 from app.services.connection_probe import (
     ProbeTargetMissing,
     probe_data_source,
@@ -121,15 +121,12 @@ def _validated_team(session: Session, team_id: int | None) -> Team | None:
     return team
 
 
-def _audit_connection(
-    session: Session,
-    actor: Actor,
-    action: str,
+def _connection_audit_detail(
     kind: str,
     row: DataSource | Host | HttpConnection | SmtpConnection,
     *,
     changed_fields: list[str] | None = None,
-) -> None:
+) -> dict:
     team = row.team if row.team_id is not None else None
     detail: dict = {
         "kind": kind,
@@ -139,13 +136,25 @@ def _audit_connection(
     }
     if changed_fields is not None:
         detail["changed_fields"] = changed_fields
+    return detail
+
+
+def _audit_connection(
+    session: Session,
+    actor: Actor,
+    action: str,
+    kind: str,
+    row: DataSource | Host | HttpConnection | SmtpConnection,
+    *,
+    changed_fields: list[str] | None = None,
+) -> None:
     append_audit(
         session,
         actor=actor.username,
         action=action,
         resource_type="connection",
         resource_id=str(row.id),
-        detail=detail,
+        detail=_connection_audit_detail(kind, row, changed_fields=changed_fields),
     )
 
 
@@ -494,11 +503,21 @@ def delete_data_source(
     request: Request,
     session: Session = Depends(get_db),
 ) -> None:
-    require(request, "write_connections")
+    actor = require(request, "write_connections")
     row = session.get(DataSource, source_id)
     if row is None:
         raise HTTPException(status_code=404, detail="data source not found")
+    resource_id = str(row.id)
+    detail = _connection_audit_detail("data_source", row)
     _delete_connection(session, row, kind="data_source")
+    append_audit(
+        session,
+        actor=actor.username,
+        action=CONNECTION_DELETED,
+        resource_type="connection",
+        resource_id=resource_id,
+        detail=detail,
+    )
     session.commit()
 
 
@@ -619,11 +638,21 @@ def delete_http_connection(
     request: Request,
     session: Session = Depends(get_db),
 ) -> None:
-    require(request, "write_connections")
+    actor = require(request, "write_connections")
     row = session.get(HttpConnection, connection_id)
     if row is None:
         raise HTTPException(status_code=404, detail="http connection not found")
+    resource_id = str(row.id)
+    detail = _connection_audit_detail("http_connection", row)
     _delete_connection(session, row, kind="http_connection")
+    append_audit(
+        session,
+        actor=actor.username,
+        action=CONNECTION_DELETED,
+        resource_type="connection",
+        resource_id=resource_id,
+        detail=detail,
+    )
     session.commit()
 
 
@@ -633,11 +662,21 @@ def delete_host(
     request: Request,
     session: Session = Depends(get_db),
 ) -> None:
-    require(request, "write_connections")
+    actor = require(request, "write_connections")
     row = session.get(Host, host_id)
     if row is None:
         raise HTTPException(status_code=404, detail="host not found")
+    resource_id = str(row.id)
+    detail = _connection_audit_detail("host", row)
     _delete_connection(session, row, kind="host")
+    append_audit(
+        session,
+        actor=actor.username,
+        action=CONNECTION_DELETED,
+        resource_type="connection",
+        resource_id=resource_id,
+        detail=detail,
+    )
     session.commit()
 
 
@@ -776,9 +815,19 @@ def delete_smtp_connection(
     request: Request,
     session: Session = Depends(get_db),
 ) -> None:
-    require(request, "write_connections")
+    actor = require(request, "write_connections")
     row = session.get(SmtpConnection, connection_id)
     if row is None:
         raise HTTPException(status_code=404, detail="smtp connection not found")
+    resource_id = str(row.id)
+    detail = _connection_audit_detail("smtp_connection", row)
     _delete_connection(session, row, kind="smtp_connection")
+    append_audit(
+        session,
+        actor=actor.username,
+        action=CONNECTION_DELETED,
+        resource_type="connection",
+        resource_id=resource_id,
+        detail=detail,
+    )
     session.commit()

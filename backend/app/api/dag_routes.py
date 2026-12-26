@@ -73,8 +73,11 @@ from app.services.access import (
     visible_task_ids,
 )
 from app.services.audit_log import (
+    TASK_CREATED,
     TASK_DISABLED,
     TASK_ENABLED,
+    VERSION_ARCHIVED,
+    VERSION_PUBLISHED,
     append_audit,
 )
 from app.services.connection_scope import connection_scope_error
@@ -221,6 +224,18 @@ def create_dag(body: DagCreate, request: Request, session: Session = Depends(get
         # POST /dags/{id}/versions) while the row is still uncommitted and
         # invisible to the next connection. Commit while the request is still
         # inside the handler so creation is read-after-write safe.
+        append_audit(
+            session,
+            actor=actor.username,
+            action=TASK_CREATED,
+            resource_type="dag",
+            resource_id=str(dag.id),
+            detail={
+                "dag_id": dag.id,
+                "name": dag.name,
+                "folder_id": dag.folder_id,
+            },
+        )
         session.commit()
     except IntegrityError:
         session.rollback()
@@ -830,11 +845,25 @@ def create_dag_version(dag_id: int, body: DagVersionCreate, request: Request) ->
         # an older saved draft right after a direct publish.
         dag.draft_definition = version.definition
         session.flush()
+        is_active = dag.active_version_id == version.id
+        append_audit(
+            session,
+            actor=actor.username,
+            action=VERSION_PUBLISHED,
+            resource_type="dag",
+            resource_id=str(dag.id),
+            detail={
+                "dag_id": dag.id,
+                "version_id": version.id,
+                "version_number": version.version,
+                "is_active": is_active,
+            },
+        )
         return {
             "id": version.id,
             "dag_id": dag_id,
             "version": version.version,
-            "is_active": dag.active_version_id == version.id,
+            "is_active": is_active,
         }
 
 
@@ -883,7 +912,26 @@ def archive_dag_version(dag_id: int, version_id: int, request: Request) -> dict:
         with _design_guard(
             dag_id, request, actor.username, "archive", permission="task.publish"
         ) as session:
+            existing = session.get(DagVersion, version_id)
+            was_archived = (
+                existing is not None
+                and existing.dag_id == dag_id
+                and bool(existing.archived)
+            )
             version = archive_version(session, dag_id, version_id)
+            if not was_archived:
+                append_audit(
+                    session,
+                    actor=actor.username,
+                    action=VERSION_ARCHIVED,
+                    resource_type="dag",
+                    resource_id=str(dag_id),
+                    detail={
+                        "dag_id": dag_id,
+                        "version_id": version.id,
+                        "version_number": version.version,
+                    },
+                )
             dag = session.get(Dag, dag_id)
             active = resolve_active_version(session, dag) if dag is not None else None
             return version_payload(

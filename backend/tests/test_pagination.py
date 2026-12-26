@@ -48,8 +48,16 @@ def test_pages_share_limit_offset_and_reject_out_of_range(client):
         body = allowed.json()
         assert body["limit"] == 200
         assert body["offset"] == 0
-        assert body["items"] == []
-        assert body["total"] == 0
+        if path == "/audits":
+            # Creating and publishing the DAG appends two lifecycle audit entries.
+            assert [row["action"] for row in body["items"]] == [
+                "version_published",
+                "task_created",
+            ]
+            assert body["total"] == 2
+        else:
+            assert body["items"] == []
+            assert body["total"] == 0
         assert body["has_more"] is False
 
         for params in ({"limit": 201}, {"limit": 0}, {"offset": -1}):

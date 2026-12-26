@@ -19,6 +19,11 @@ from app.api.deps import (
 from app.database import get_db
 from app.models.login_whitelist import LoginWhitelistEntry
 from app.schemas import LoginWhitelistCreate
+from app.services.audit_log import (
+    LOGIN_WHITELIST_ADDED,
+    LOGIN_WHITELIST_REMOVED,
+    append_audit,
+)
 
 router = APIRouter()
 
@@ -40,13 +45,21 @@ def create_login_whitelist_entry(
     request: Request,
     session: Session = Depends(get_db),
 ) -> dict:
-    require(request, "manage_roles")
+    actor = require(request, "manage_roles")
     row = LoginWhitelistEntry(username=body.username)
     session.add(row)
     try:
         session.flush()
     except IntegrityError:
         raise HTTPException(status_code=409, detail="username already whitelisted") from None
+    append_audit(
+        session,
+        actor=actor.username,
+        action=LOGIN_WHITELIST_ADDED,
+        resource_type="login_whitelist",
+        resource_id=str(row.id),
+        detail={"entry_id": row.id, "username": row.username},
+    )
     payload = _whitelist_payload(row)
     session.commit()
     return payload
@@ -58,10 +71,19 @@ def delete_login_whitelist_entry(
     request: Request,
     session: Session = Depends(get_db),
 ) -> None:
-    require(request, "manage_roles")
+    actor = require(request, "manage_roles")
     row = session.get(LoginWhitelistEntry, entry_id)
     if row is None:
         raise HTTPException(status_code=404, detail="whitelist entry not found")
+    username = row.username
     session.delete(row)
     session.flush()
+    append_audit(
+        session,
+        actor=actor.username,
+        action=LOGIN_WHITELIST_REMOVED,
+        resource_type="login_whitelist",
+        resource_id=str(entry_id),
+        detail={"entry_id": entry_id, "username": username},
+    )
     session.commit()

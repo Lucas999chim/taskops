@@ -29,6 +29,7 @@ import {
   setQueryCache,
 } from "@/lib/queryCache";
 import { MACAU_ZONE, formatInMacau, macauWallToIso } from "@/lib/runDisplay";
+import { isGlobalAdmin } from "@/lib/session";
 
 type AuditRow = {
   id: number;
@@ -51,10 +52,16 @@ function auditCacheKey(actor: string, action: string, q: string, page: number): 
   return `audits:p=${page}&${query}`;
 }
 
-export function AuditView() {
+export function AuditView({
+  embedded = false,
+  active = true,
+}: {
+  embedded?: boolean;
+  active?: boolean;
+} = {}) {
   const { message, modal } = App.useApp();
   const { me } = useSession();
-  const isAdmin = me?.role === "admin";
+  const isAdmin = isGlobalAdmin(me);
   const [page, setPage] = useState(1);
   const [actorFilter, setActorFilter] = useState("");
   const [actionFilter, setActionFilter] = useState("");
@@ -138,6 +145,14 @@ export function AuditView() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [load]);
+
+  const wasActiveRef = useRef(active);
+  useEffect(() => {
+    if (active && !wasActiveRef.current) {
+      void load();
+    }
+    wasActiveRef.current = active;
+  }, [active, load]);
 
   useEffect(() => {
     return () => abortRef.current?.abort();
@@ -308,19 +323,30 @@ export function AuditView() {
 
   return (
     <>
-      <PageHeader
-        title="Audit"
-        description={
-          isAdmin
-            ? "Newest first. Business writes stay append-only. Admins can delete one entry or purge earlier ones."
-            : "Newest first. Business writes stay append-only. This role cannot delete entries."
-        }
-        extra={
+      {embedded ? (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <Typography.Paragraph type="secondary" className="m-0 text-xs">
+            Newest first. Business writes stay append-only. Admins can delete one entry or purge earlier ones.
+          </Typography.Paragraph>
           <Button icon={<RefreshCw />} onClick={() => void load()}>
             Refresh
           </Button>
-        }
-      />
+        </div>
+      ) : (
+        <PageHeader
+          title="Audit"
+          description={
+            isAdmin
+              ? "Newest first. Business writes stay append-only. Admins can delete one entry or purge earlier ones."
+              : "Newest first. Business writes stay append-only. This role cannot delete entries."
+          }
+          extra={
+            <Button icon={<RefreshCw />} onClick={() => void load()}>
+              Refresh
+            </Button>
+          }
+        />
+      )}
 
       <div className="mb-3 flex flex-wrap items-end gap-3 rounded-lg border border-border bg-surface p-3">
         <label className="flex min-w-40 flex-1 flex-col gap-1">
@@ -575,11 +601,25 @@ export const ACTION_LABEL: Record<string, string> = {
   api_docs_visibility_reset: "API docs visibility reset",
   connection_created: "Connection created",
   connection_updated: "Connection updated",
+  connection_deleted: "Connection deleted",
+  service_account_created: "API client created",
+  service_account_updated: "API client updated",
+  service_account_secret_created: "API client secret created",
+  service_account_secret_revoked: "API client secret revoked",
+  service_account_deleted: "API client deleted",
+  login_whitelist_added: "LDAP allowlist added",
+  login_whitelist_removed: "LDAP allowlist removed",
   variable_created: "Variable created",
   variable_updated: "Variable updated",
   variable_deleted: "Variable deleted",
+  task_created: "Task created",
   task_imported: "Task imported",
   task_cloned: "Task cloned",
+  version_published: "Version published",
+  version_archived: "Version archived",
+  plugins_reloaded: "Plugins reloaded",
+  run_cancelled: "Run cancelled",
+  run_completed: "Run completed",
   failure_alerts_updated: "Failure alerts updated",
   alert_sent: "Alert sent",
   alert_failed: "Alert failed",

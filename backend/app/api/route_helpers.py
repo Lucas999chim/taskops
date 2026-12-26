@@ -46,6 +46,7 @@ from app.services.access import (
     require_task_perm,
     visible_dag_ids,
 )
+from app.services.audit_log import RUN_CANCELLED, RUN_COMPLETED, append_audit
 from app.services.connection_gate import connection_waits
 from app.services.failure_alerts import failure_alerts_payload
 from app.services.graph import (
@@ -362,7 +363,13 @@ def _with_latest_runs(
     return [(dag, by_dag.get(dag.id)) for dag in dags]
 
 
-def _transition(session: Session, run_id: int, target: RunStatus) -> dict:
+def _transition(
+    session: Session,
+    run_id: int,
+    target: RunStatus,
+    *,
+    actor: str = "system",
+) -> dict:
     """Run one transition under a short write-lock transaction.
 
     Cancel and complete used to upgrade the request's deferred transaction on
@@ -374,10 +381,12 @@ def _transition(session: Session, run_id: int, target: RunStatus) -> dict:
     session.rollback()
     try:
         with immediate_transaction(timeout_ms=_TRANSITION_LOCK_TIMEOUT_MS) as tx:
+            previous_status = ""
             for attempt in range(3):
                 run = tx.session.get(Run, run_id)
                 if run is None:
                     raise HTTPException(status_code=404, detail="run not found")
+                previous_status = as_status(run.status).value
                 try:
                     if (
                         target is RunStatus.CANCELLED
@@ -417,6 +426,18 @@ def _transition(session: Session, run_id: int, target: RunStatus) -> dict:
                 version,
                 connection_waits(tx.session, updated.id),
                 session=tx.session,
+            )
+            append_audit(
+                tx.session,
+                actor=actor,
+                action=RUN_CANCELLED if target is RunStatus.CANCELLED else RUN_COMPLETED,
+                resource_type="run",
+                resource_id=str(updated.id),
+                detail={
+                    "dag_id": updated.dag_id,
+                    "from_status": previous_status,
+                    "status": target.value,
+                },
             )
             tx.commit()
             return payload

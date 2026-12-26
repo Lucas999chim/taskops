@@ -97,10 +97,12 @@ test("admin splits into four sections and shows the one-time API secret card", a
     "API Clients",
     "API Docs",
     "Plugins",
+    "Audit Log",
     "System Health",
   ]) {
     await expect(page.getByRole("tab", { name: label })).toBeVisible();
   }
+  await expect(page.getByRole("link", { name: "Audit log" })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "LDAP Mapping" })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Identities" })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Branding" })).toHaveCount(0);
@@ -124,6 +126,14 @@ test("admin splits into four sections and shows the one-time API secret card", a
 
   await page.getByRole("tab", { name: "System Health" }).click();
   await expect(page.getByText("API is reachable")).toBeVisible({ timeout: 20_000 });
+
+  // Newly created API client appears immediately in the Audit Log tab with no leaked secret.
+  await page.getByRole("tab", { name: "Audit Log" }).click();
+  await expect(page).toHaveURL(/\/admin\?tab=audit$/);
+  await expect(page.getByRole("heading", { name: "Audit", exact: true })).toHaveCount(0);
+  await page.getByLabel("Search audit entries").fill(clientName);
+  const clientAuditRow = page.getByRole("row").filter({ hasText: clientName });
+  await expect(clientAuditRow).toContainText("API client created", { timeout: 15_000 });
 });
 
 test("audit filters the page, expands detail JSON, and separates purge as a danger action", async ({
@@ -151,7 +161,14 @@ test("audit filters the page, expands detail JSON, and separates purge as a dang
   expect(trigger.status()).toBe(201);
   const runId = (await trigger.json()).id as number;
 
+  // Global admins visiting /audit directly are redirected to Admin -> Audit Log.
   await page.goto("/audit");
+  await expect(page).toHaveURL(/\/admin\?tab=audit$/);
+  await expect(page.getByRole("tab", { name: "Audit Log" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.getByRole("heading", { name: "Audit", exact: true })).toHaveCount(0);
   await expect(page.getByLabel("Filter by actor")).toBeVisible();
   await expect(page.getByLabel("Filter by action")).toBeVisible();
 
@@ -174,4 +191,37 @@ test("audit filters the page, expands detail JSON, and separates purge as a dang
   await expect(page.getByText("Permanently purge audit entries?")).toBeVisible();
   await expect(page.getByText(/cannot be undone/)).toBeVisible();
   await page.getByRole("button", { name: "Cancel" }).click();
+});
+
+test("non-admin users with read_audit still view their own records at /audit", async ({
+  page,
+  browser,
+}) => {
+  await signIn(page);
+  const username = `audit-user-${Date.now()}`;
+  const password = "secret-password-123";
+  const created = await page.request.post("/api/local-users", {
+    data: { username, password, is_global_admin: false },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+
+  const userContext = await browser.newContext({
+    baseURL: process.env.E2E_BASE_URL ?? "http://127.0.0.1:43123",
+  });
+  const userPage = await userContext.newPage();
+  try {
+    await userPage.goto("/login");
+    await userPage.getByPlaceholder("Username").fill(username);
+    await userPage.locator('input[type="password"]').fill(password);
+    await userPage.getByRole("button", { name: "Sign in" }).click();
+    await expect(userPage).toHaveURL(/\/$/);
+
+    await userPage.goto("/audit");
+    await expect(userPage).toHaveURL(/\/audit$/);
+    await expect(userPage.getByRole("heading", { name: "Audit", exact: true })).toBeVisible();
+    await expect(userPage.getByText("This role cannot delete entries.")).toBeVisible();
+    await expect(userPage.getByText("Danger zone: purge history")).toHaveCount(0);
+  } finally {
+    await userContext.close();
+  }
 });
