@@ -25,7 +25,7 @@ async function maybeShot(page: Page, name: string) {
   await page.screenshot({ path: `${SHOTS_DIR}/${name}.png`, fullPage: false });
 }
 
-test("clean login card, 9 admin tabs with legacy aliases, lean Appearance live updates, and safe /api-docs return path", async ({
+test("clean login card, 10 admin tabs with legacy aliases, lean Appearance live updates, and safe /api-docs return path", async ({
   page,
   browser,
 }) => {
@@ -49,11 +49,11 @@ test("clean login card, 9 admin tabs with legacy aliases, lean Appearance live u
   await maybeShot(page, "login-dark");
   await setTheme(page, "light");
 
-  // 2. Sign in and verify 9 Admin tabs + legacy aliases.
+  // 2. Sign in and verify 10 Admin tabs + legacy aliases.
   await signIn(page);
   await page.goto("/admin?tab=ldap");
   await expect(page).toHaveURL(/\/admin\?tab=users$/);
-  await expect(page.getByRole("tab")).toHaveCount(9);
+  await expect(page.getByRole("tab")).toHaveCount(10);
   for (const label of [
     "Users",
     "Teams",
@@ -63,6 +63,7 @@ test("clean login card, 9 admin tabs with legacy aliases, lean Appearance live u
     "API Clients",
     "API Docs",
     "Plugins",
+    "Audit Log",
     "System Health",
   ]) {
     await expect(page.getByRole("tab", { name: label })).toBeVisible();
