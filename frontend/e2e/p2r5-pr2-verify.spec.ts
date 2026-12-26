@@ -226,3 +226,166 @@ test("P2R5-PR2 full AC verification in Light & Dark modes", async ({ page }) => 
     await deleteTask(page, dagId);
   }
 });
+
+test("EnvVarsEditor duplicate keys and orphan rows block Save draft and Publish across nodes", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await login(page);
+
+  const dagId = await createTask(page, `E2E P2R5-PR2 env guard ${Date.now()}`, {
+    nodes: [
+      {
+        id: "start",
+        operator: "start",
+        display_name: "Start",
+        pass_output_to_downstream: false,
+        config: {},
+        inputs: [],
+        position: { x: 80, y: 120 },
+      },
+      {
+        id: "py_1",
+        operator: "python",
+        display_name: "Python Step",
+        pass_output_to_downstream: false,
+        config: { mode: "inline", code: "print('hi')" },
+        inputs: [],
+        position: { x: 320, y: 120 },
+      },
+      {
+        id: "bash_2",
+        operator: "bash",
+        display_name: "Other Step",
+        pass_output_to_downstream: false,
+        config: { command: "echo ok" },
+        inputs: [],
+        position: { x: 560, y: 120 },
+      },
+    ],
+    edges: [
+      { source: "start", target: "py_1" },
+      { source: "py_1", target: "bash_2" },
+    ],
+    variables: [],
+  });
+
+  const draftPuts: unknown[] = [];
+  const versionPosts: unknown[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "PUT" && req.url().endsWith(`/api/dags/${dagId}/draft`)) {
+      draftPuts.push(req.postDataJSON());
+    }
+    if (req.method() === "POST" && req.url().endsWith(`/api/dags/${dagId}/versions`)) {
+      versionPosts.push(req.postDataJSON());
+    }
+  });
+
+  try {
+    await page.goto(`${BASE}/tasks/${dagId}/design`);
+    await expect(page.getByTestId("design-canvas")).toBeVisible({ timeout: 20_000 });
+
+    const inspector = page.locator("#design-inspector");
+    await page.getByTestId("operator-node-py_1").click();
+    await inspector.getByRole("tab", { name: "Advanced" }).click();
+    const envBlock = inspector.locator("section.inspector-block").filter({ hasText: "Environment" });
+    await envBlock.getByRole("button", { name: "Environment" }).click();
+
+    // 1. Duplicate keys block Save draft & Publish version, even after switching nodes.
+    await envBlock.getByTestId("env-kv-add").click();
+    await envBlock.getByLabel("Environment key 1").fill("DUP_KEY");
+    await envBlock.getByLabel("Environment value 1").fill("v1");
+    await envBlock.getByTestId("env-kv-add").click();
+    await envBlock.getByLabel("Environment key 2").fill("DUP_KEY");
+    await envBlock.getByLabel("Environment value 2").fill("v2");
+    await expect(envBlock.getByTestId("env-kv-row-0").getByRole("alert")).toContainText(
+      'Duplicate key "DUP_KEY".',
+    );
+    await expect(inspector.getByRole("tab", { name: "Advanced" })).toHaveAttribute(
+      "data-tab-error",
+      "true",
+    );
+
+    await page.getByRole("button", { name: "Save draft" }).click();
+    await expect(
+      page.getByRole("status").filter({ hasText: 'Python Step: Duplicate key "DUP_KEY".' }).first(),
+    ).toBeVisible();
+    await expect(envBlock.getByLabel("Environment key 1")).toBeFocused();
+    expect(draftPuts).toHaveLength(0);
+
+    await page.getByRole("button", { name: "Publish version" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(versionPosts).toHaveLength(0);
+
+    // Switch to another node and confirm Save draft & Publish version are STILL blocked and refocus py_1.
+    await page.getByTestId("operator-node-bash_2").click();
+    await page.getByRole("button", { name: "Save draft" }).click();
+    expect(draftPuts).toHaveLength(0);
+    await expect(inspector).toContainText("ID py_1");
+    await expect(inspector.getByRole("tab", { name: "Advanced" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(envBlock).toHaveAttribute("data-expanded", "true");
+    await expect(envBlock.getByLabel("Environment value 2")).toHaveValue("v2");
+
+    await page.getByTestId("operator-node-bash_2").click();
+    await page.getByRole("button", { name: "Publish version" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(versionPosts).toHaveLength(0);
+    await expect(inspector).toContainText("ID py_1");
+    await expect(inspector.getByRole("tab", { name: "Advanced" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(envBlock.getByLabel("Environment value 2")).toHaveValue("v2");
+
+    // Removing the duplicate row unblocks Save draft and preserves the surviving row.
+    await envBlock.getByTestId("env-kv-row-1").getByRole("button").click();
+    await expect(envBlock.getByRole("alert")).toHaveCount(0);
+    await page.getByRole("button", { name: "Save draft" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Draft saved" })).toBeVisible();
+    expect(draftPuts).toHaveLength(1);
+    const savedNodes = (
+      draftPuts[0] as { definition: { nodes: Array<{ id: string; config: { env?: Record<string, string> } }> } }
+    ).definition.nodes;
+    expect(savedNodes.find((n) => n.id === "py_1")?.config.env).toEqual({ DUP_KEY: "v1" });
+
+    // 2. Orphan empty-key row (""="keep-me") blocks Save draft & Publish version across nodes.
+    await envBlock.getByTestId("env-kv-add").click();
+    await envBlock.getByLabel("Environment value 2").fill("keep-me");
+    await expect(envBlock.getByTestId("env-kv-row-1").getByRole("alert")).toContainText(
+      "Key is required.",
+    );
+
+    await page.getByRole("button", { name: "Save draft" }).click();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Python Step: Key is required." }).first(),
+    ).toBeVisible();
+    await expect(envBlock.getByLabel("Environment key 2")).toBeFocused();
+    expect(draftPuts).toHaveLength(1);
+
+    await page.getByRole("button", { name: "Publish version" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(versionPosts).toHaveLength(0);
+
+    await page.getByTestId("operator-node-bash_2").click();
+    await page.getByRole("button", { name: "Save draft" }).click();
+    expect(draftPuts).toHaveLength(1);
+    await expect(inspector).toContainText("ID py_1");
+    await expect(envBlock.getByLabel("Environment value 2")).toHaveValue("keep-me");
+
+    // Removing the orphan row unblocks Save draft & Publish version (and a blank row ""="" stays harmless).
+    await envBlock.getByTestId("env-kv-row-1").getByRole("button").click();
+    await envBlock.getByTestId("env-kv-add").click();
+    await page.getByRole("button", { name: "Save draft" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Draft saved" })).toBeVisible();
+    expect(draftPuts).toHaveLength(2);
+
+    await page.getByRole("button", { name: "Publish version" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+  } finally {
+    await deleteTask(page, dagId);
+  }
+});

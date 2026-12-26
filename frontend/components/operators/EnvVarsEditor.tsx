@@ -71,6 +71,15 @@ export function validateEnvRows(rows: readonly EnvRow[]): Record<string, string>
   return errors;
 }
 
+export function firstEnvRowError(rows: readonly EnvRow[]): string | null {
+  const errors = validateEnvRows(rows);
+  for (const row of rows) {
+    const error = errors[row.id];
+    if (error) return error;
+  }
+  return null;
+}
+
 function stableEnvKey(env: Record<string, string> | undefined): string {
   if (!env) return "";
   return JSON.stringify(
@@ -127,7 +136,8 @@ export function EnvVarsEditor({
   };
 
   const errors = validateEnvRows(rows);
-  const hasError = Object.keys(errors).length > 0;
+  const firstErrorRowId = rows.find((row) => errors[row.id] !== undefined)?.id ?? null;
+  const hasError = firstErrorRowId !== null;
 
   useEffect(() => {
     onValidationChange?.(hasError);
@@ -135,6 +145,13 @@ export function EnvVarsEditor({
 
   function commit(nextRows: EnvRow[]) {
     setRows(nextRows);
+    const nextErrors = validateEnvRows(nextRows);
+    const hasDuplicate = Object.values(nextErrors).some((msg) =>
+      msg.startsWith("Duplicate key "),
+    );
+    // Avoid silently dropping a duplicate value into config.env while live row
+    // validation errors block Save draft and Publish version.
+    if (hasDuplicate) return;
     const nextEnv = envFromRows(nextRows);
     const nextKey = stableEnvKey(nextEnv);
     lastEmittedRef.current = nextKey;
@@ -202,6 +219,7 @@ export function EnvVarsEditor({
                     placeholder="KEY"
                     aria-label={`Environment key ${index + 1}`}
                     aria-invalid={error ? "true" : undefined}
+                    data-focus-target={row.id === firstErrorRowId ? "true" : undefined}
                     status={error ? "error" : undefined}
                     spellCheck={false}
                     className="env-kv-editor__key font-mono text-xs"

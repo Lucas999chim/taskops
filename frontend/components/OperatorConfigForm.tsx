@@ -7,7 +7,7 @@ import {
   Select,
   Typography,
 } from "@/components/ui/kit";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Trash2 } from "lucide-react";
 import { PluginConfigForm } from "@/components/PluginConfigForm";
 import type { ConnectionLists } from "@/lib/connectionCatalog";
@@ -126,6 +126,8 @@ export function OperatorConfigForm({
   validationIssues = [],
   validationTriggered = false,
   focusField = null,
+  envDraftRows: controlledEnvDraftRows,
+  onEnvDraftRowsChange,
 }: {
   node: OperatorFlowNode;
   nodes: OperatorFlowNode[];
@@ -157,9 +159,30 @@ export function OperatorConfigForm({
   validationIssues?: readonly NodeValidationIssue[];
   validationTriggered?: boolean;
   focusField?: { nodeId: string; field: string; token: number } | null;
+  envDraftRows?: EnvRow[];
+  onEnvDraftRowsChange?: (nodeId: string, rows: EnvRow[]) => void;
 }) {
   const [tab, setTab] = useState<InspectorTab>("config");
-  const [envDraftRows, setEnvDraftRows] = useState<EnvRow[]>(() => rowsFromEnv(node.data.config.env));
+  const [localEnvDraftRows, setLocalEnvDraftRows] = useState<EnvRow[]>(() =>
+    rowsFromEnv(node.data.config.env),
+  );
+  const fallbackEnvRows = useMemo(
+    () => rowsFromEnv(node.data.config.env),
+    [node.data.config.env],
+  );
+  const envDraftRows = onEnvDraftRowsChange
+    ? (controlledEnvDraftRows ?? fallbackEnvRows)
+    : localEnvDraftRows;
+  const handleEnvRowsChange = useCallback(
+    (nextRows: EnvRow[]) => {
+      if (onEnvDraftRowsChange) {
+        onEnvDraftRowsChange(node.id, nextRows);
+      } else {
+        setLocalEnvDraftRows(nextRows);
+      }
+    },
+    [node.id, onEnvDraftRowsChange],
+  );
   const formRef = useRef<HTMLDivElement>(null);
   const handledFocusRef = useRef<number | null>(null);
   const focusToken = focusField && focusField.nodeId === node.id ? focusField.token : null;
@@ -669,7 +692,7 @@ export function OperatorConfigForm({
                         value={config.env}
                         readOnly={readOnly}
                         rows={envDraftRows}
-                        onRowsChange={setEnvDraftRows}
+                        onRowsChange={handleEnvRowsChange}
                         onChange={(env) => patch({ env })}
                       />
                     </Field>

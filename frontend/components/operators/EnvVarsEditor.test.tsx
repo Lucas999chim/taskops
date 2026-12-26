@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   envFromRows,
   EnvVarsEditor,
+  firstEnvRowError,
   validateEnvRows,
   type EnvRow,
 } from "@/components/operators/EnvVarsEditor";
@@ -48,6 +49,25 @@ describe("EnvVarsEditor helpers", () => {
     expect(errors.c).toMatch(/Duplicate key "DUP_KEY"/);
     expect(errors.d).toMatch(/Duplicate key "DUP_KEY"/);
     expect(errors.e).toBeUndefined();
+  });
+
+  it("returns the first row validation error in order and ignores blank rows", () => {
+    expect(firstEnvRowError([])).toBeNull();
+    expect(firstEnvRowError([{ id: "blank", key: "", value: "" }])).toBeNull();
+    expect(firstEnvRowError([{ id: "ok", key: "GOOD", value: "1" }])).toBeNull();
+    expect(
+      firstEnvRowError([
+        { id: "ok", key: "GOOD", value: "1" },
+        { id: "orphan", key: "", value: "keep-me" },
+        { id: "bad", key: "1BAD", value: "x" },
+      ]),
+    ).toBe("Key is required.");
+    expect(
+      firstEnvRowError([
+        { id: "d1", key: "DUP_KEY", value: "v1" },
+        { id: "d2", key: "DUP_KEY", value: "v2" },
+      ]),
+    ).toBe('Duplicate key "DUP_KEY".');
   });
 });
 
@@ -115,9 +135,45 @@ describe("EnvVarsEditor component", () => {
     act(() => setInputValue(keyInput, "API_KEY"));
 
     expect(onValidationChange).toHaveBeenLastCalledWith(true);
+    expect(onChange).not.toHaveBeenCalled();
     const alerts = container.querySelectorAll('[role="alert"]');
     expect(alerts).toHaveLength(2);
     expect(alerts[0]?.textContent).toContain('Duplicate key "API_KEY"');
+    expect(
+      container
+        .querySelector<HTMLInputElement>('input[aria-label="Environment key 1"]')
+        ?.getAttribute("data-focus-target"),
+    ).toBe("true");
+
+    // Resolving the duplicate key emits the preserved values without dropping either entry.
+    act(() => setInputValue(keyInput, "API_KEY_2"));
+    expect(onValidationChange).toHaveBeenLastCalledWith(false);
+    expect(onChange).toHaveBeenLastCalledWith({ API_KEY: "one", API_KEY_2: "" });
+  });
+
+  it("marks the offending orphan row as the focus target and ignores fully blank rows", () => {
+    const onValidationChange = vi.fn();
+    act(() => {
+      root.render(
+        <EnvVarsEditor
+          value={{ OK: "1" }}
+          onChange={vi.fn()}
+          onValidationChange={onValidationChange}
+        />,
+      );
+    });
+
+    act(() => container.querySelector<HTMLButtonElement>('[data-testid="env-kv-add"]')!.click());
+    expect(onValidationChange).toHaveBeenLastCalledWith(false);
+
+    const valueInput = container.querySelector<HTMLInputElement>('input[aria-label="Environment value 2"]')!;
+    act(() => setInputValue(valueInput, "keep-me"));
+    expect(onValidationChange).toHaveBeenLastCalledWith(true);
+    expect(
+      container
+        .querySelector<HTMLInputElement>('input[aria-label="Environment key 2"]')
+        ?.getAttribute("data-focus-target"),
+    ).toBe("true");
   });
 
   it("disables editing controls in readOnly mode", () => {

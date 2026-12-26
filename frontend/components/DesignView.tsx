@@ -18,6 +18,7 @@ import {
 } from "@/components/OperatorGuideDrawer";
 import { OperatorCatalogProvider } from "@/components/OperatorCatalogProvider";
 import { CanvasValidationProvider } from "@/components/operators/NodeValidationContext";
+import { firstEnvRowError, type EnvRow } from "@/components/operators/EnvVarsEditor";
 import { TaskAccessDialog } from "@/components/TaskAccessDialog";
 import { OperatorPalette } from "@/components/OperatorPalette";
 import { useRunInputsModal } from "@/components/RunInputsForm";
@@ -256,6 +257,34 @@ export function DesignView({
     () => definitionFromFlow(nodes, edges, variables),
     [nodes, edges, variables],
   );
+  const [envDraftRowsByNode, setEnvDraftRowsByNode] = useState<Record<string, EnvRow[]>>({});
+  const updateEnvDraftRows = useCallback((nodeId: string, nextRows: EnvRow[]) => {
+    setEnvDraftRowsByNode((current) => {
+      if (nextRows.length === 0) {
+        if (!(nodeId in current)) return current;
+        const next = { ...current };
+        delete next[nodeId];
+        return next;
+      }
+      return { ...current, [nodeId]: nextRows };
+    });
+  }, []);
+  const envDraftIssuesByNode = useMemo(() => {
+    const map = new Map<string, NodeValidationIssue>();
+    const liveIds = new Set(nodes.map((node) => node.id));
+    for (const [nodeId, rows] of Object.entries(envDraftRowsByNode)) {
+      if (!liveIds.has(nodeId)) continue;
+      const problem = firstEnvRowError(rows);
+      if (!problem) continue;
+      map.set(nodeId, {
+        nodeId,
+        field: "env",
+        tab: "advanced",
+        message: problem,
+      });
+    }
+    return map;
+  }, [envDraftRowsByNode, nodes]);
   const issuesByNode = useMemo(() => {
     const grouped = new Map<string, NodeValidationIssue[]>();
     const add = (issue: NodeValidationIssue) => {
@@ -263,7 +292,11 @@ export function DesignView({
       if (bucket) bucket.push(issue);
       else grouped.set(issue.nodeId, [issue]);
     };
-    for (const issue of definitionValidationIssues(validationDefinition)) add(issue);
+    for (const issue of definitionValidationIssues(validationDefinition)) {
+      if (issue.field === "env" && envDraftIssuesByNode.has(issue.nodeId)) continue;
+      add(issue);
+    }
+    for (const issue of envDraftIssuesByNode.values()) add(issue);
     for (const node of nodes) {
       const operator = node.data.operator;
       if (operator === "start" || isOperator(operator)) continue;
@@ -272,7 +305,7 @@ export function DesignView({
       for (const issue of pluginRequiredIssues(node, entry)) add(issue);
     }
     return grouped;
-  }, [nodes, operatorCatalog.byId, validationDefinition]);
+  }, [envDraftIssuesByNode, nodes, operatorCatalog.byId, validationDefinition]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   const nodesRef = useRef<OperatorFlowNode[]>(nodes);
@@ -380,6 +413,7 @@ export function DesignView({
     setEdges(flow.edges);
     setVariables(flow.variables);
     setSelectedId(null);
+    setEnvDraftRowsByNode({});
     setValidationTriggered(false);
     setFocusField(null);
     setFitToken((value) => value + 1);
@@ -572,6 +606,7 @@ export function DesignView({
     setNodes(next.nodes);
     setEdges(next.edges);
     setVariables(next.variables);
+    setEnvDraftRowsByNode({});
     const nextSelected = restoredSelection(next.selectedId, next.nodes);
     setSelectedId(nextSelected);
     setFocusField(null);
@@ -822,6 +857,12 @@ export function DesignView({
     const id = selectedId;
     setNodes((current) => current.filter((node) => node.id !== id));
     setEdges((current) => current.filter((edge) => edge.source !== id && edge.target !== id));
+    setEnvDraftRowsByNode((current) => {
+      if (!(id in current)) return current;
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
     setSelectedId(null);
   }
 
@@ -860,6 +901,15 @@ export function DesignView({
 
   function nodeDisplayName(node: OperatorFlowNode): string {
     return node.data.displayName?.trim() || operatorLabel(node.data.operator) || node.id;
+  }
+
+  function orderedEnvDraftIssues(): NodeValidationIssue[] {
+    const ordered: NodeValidationIssue[] = [];
+    for (const node of nodes) {
+      const issue = envDraftIssuesByNode.get(node.id);
+      if (issue) ordered.push(issue);
+    }
+    return ordered;
   }
 
   function orderedCanvasIssues(): NodeValidationIssue[] {
@@ -1210,6 +1260,11 @@ export function DesignView({
     if (editingBlocked()) return false;
     setSavingDraft(true);
     try {
+      const envDraftIssues = orderedEnvDraftIssues();
+      if (envDraftIssues.length > 0) {
+        locateFirstIssue(envDraftIssues);
+        return false;
+      }
       const definition = serializeDefinition(definitionFromFlow(nodes, edges, variables));
       const timeoutProblem = timeoutDefinitionError(definition);
       if (timeoutProblem) {
@@ -1766,6 +1821,17 @@ export function DesignView({
                     const prevNodes = nodesRef.current;
                     nodesRef.current = applyNodeChanges(allowedChanges, prevNodes);
                     onNodesChange(allowedChanges);
+                    const removedIds = allowedChanges
+                      .filter((change) => change.type === "remove")
+                      .map((change) => change.id);
+                    if (removedIds.length > 0) {
+                      setEnvDraftRowsByNode((current) => {
+                        if (!removedIds.some((id) => id in current)) return current;
+                        const next = { ...current };
+                        for (const id of removedIds) delete next[id];
+                        return next;
+                      });
+                    }
                     const nextSelected = nextSelectedIdFromChanges(
                       selectedIdRef.current,
                       prevNodes,
@@ -1883,6 +1949,8 @@ export function DesignView({
               validationIssues={selected ? issuesByNode.get(selected.id) ?? [] : []}
               validationTriggered={validationTriggered}
               focusField={focusField}
+              envDraftRows={envDraftRowsByNode[selected.id]}
+              onEnvDraftRowsChange={updateEnvDraftRows}
             />
           ) : (
             <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
