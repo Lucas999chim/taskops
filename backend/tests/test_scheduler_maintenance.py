@@ -97,11 +97,13 @@ def test_pause_and_resume_round_trip_with_audit_and_me_banner(client, monkeypatc
         "reason": "",
         "paused_by": None,
         "paused_at": None,
+        "block_manual_triggers": False,
     }
     assert client.get("/auth/me").json()["scheduler_paused"] == {
         "paused": False,
         "reason": "",
         "paused_at": None,
+        "block_manual_triggers": False,
     }
 
     pause = client.put(
@@ -113,6 +115,7 @@ def test_pause_and_resume_round_trip_with_audit_and_me_banner(client, monkeypatc
         "reason": "DB upgrade",
         "paused_by": "local-admin",
         "paused_at": "2026-10-15T08:00:00+00:00",
+        "block_manual_triggers": False,
     }
     assert pause.json() == expected_paused
     assert client.get("/admin/settings/scheduler").json() == expected_paused
@@ -120,13 +123,14 @@ def test_pause_and_resume_round_trip_with_audit_and_me_banner(client, monkeypatc
         "paused": True,
         "reason": "DB upgrade",
         "paused_at": "2026-10-15T08:00:00+00:00",
+        "block_manual_triggers": False,
     }
 
     paused_row = next(row for row in _audits(client) if row["action"] == "scheduler_paused")
     assert paused_row["actor"] == "local-admin"
     assert paused_row["resource_type"] == "system_setting"
     assert paused_row["resource_id"] == SCHEDULER_MAINTENANCE
-    assert paused_row["detail"] == {"reason": "DB upgrade"}
+    assert paused_row["detail"] == {"reason": "DB upgrade", "block_manual_triggers": False}
 
     clock["now"] = datetime(2026, 10, 15, 9, 30, 0)
     resumed = client.put("/admin/settings/scheduler", json={"paused": False})
@@ -136,12 +140,14 @@ def test_pause_and_resume_round_trip_with_audit_and_me_banner(client, monkeypatc
         "reason": "",
         "paused_by": None,
         "paused_at": None,
+        "block_manual_triggers": False,
     }
     assert client.get("/admin/settings/scheduler").json() == resumed.json()
     assert client.get("/auth/me").json()["scheduler_paused"] == {
         "paused": False,
         "reason": "",
         "paused_at": None,
+        "block_manual_triggers": False,
     }
     resumed_row = next(row for row in _audits(client) if row["action"] == "scheduler_resumed")
     assert resumed_row["actor"] == "local-admin"
@@ -480,8 +486,14 @@ def test_non_admin_cannot_read_or_write_and_sees_the_banner_on_me(client, monkey
         "paused": True,
         "reason": "DR cutover",
         "paused_at": "2026-10-15T08:00:00+00:00",
+        "block_manual_triggers": False,
     }
-    assert set(body["scheduler_paused"]) == {"paused", "reason", "paused_at"}
+    assert set(body["scheduler_paused"]) == {
+        "paused",
+        "reason",
+        "paused_at",
+        "block_manual_triggers",
+    }
 
     # A non-admin cannot resume the platform either.
     assert (
@@ -623,9 +635,63 @@ def test_malformed_stored_setting_never_pauses_schedules(client, monkeypatch):
         "reason": "",
         "paused_by": None,
         "paused_at": None,
+        "block_manual_triggers": False,
     }
 
     clock["now"] = datetime(2026, 10, 15, 9, 0, 5)
     fired = client.post("/scheduler/tick")
     assert fired.status_code == 200, fired.text
     assert len(fired.json()["created_run_ids"]) == 1
+
+
+def test_block_manual_triggers_returns_503_while_debug_and_dry_run_remain_open(
+    client, monkeypatch
+):
+    _clock(monkeypatch, datetime(2026, 10, 15, 8, 0, 0))
+    dag_id = _publish(client, "manual-freeze-target", concurrency=2)
+
+    paused = client.put(
+        "/admin/settings/scheduler",
+        json={"paused": True, "reason": "Full freeze", "block_manual_triggers": True},
+    )
+    assert paused.status_code == 200, paused.text
+    assert paused.json()["block_manual_triggers"] is True
+    assert client.get("/auth/me").json()["scheduler_paused"]["block_manual_triggers"] is True
+
+    paused_row = next(row for row in _audits(client) if row["action"] == "scheduler_paused")
+    assert paused_row["detail"] == {
+        "reason": "Full freeze",
+        "block_manual_triggers": True,
+    }
+
+    blocked = client.post(f"/dags/{dag_id}/trigger", json={})
+    assert blocked.status_code == 503, blocked.text
+    assert (
+        blocked.json()["detail"]
+        == "Maintenance mode is active: manual triggers are temporarily disabled."
+    )
+
+    # Dry-run, debug, and try-run stay available during maintenance.
+    assert client.post(f"/dags/{dag_id}/dry-run", json={}).status_code == 201
+    assert client.post(f"/dags/{dag_id}/debug", json={}).status_code == 201
+    assert client.post(f"/dags/{dag_id}/try-run", json={"node_id": "n"}).status_code == 201
+
+    # Explicitly unblocking while staying paused allows manual triggers again.
+    unblocked = client.put(
+        "/admin/settings/scheduler",
+        json={"paused": True, "block_manual_triggers": False},
+    )
+    assert unblocked.status_code == 200, unblocked.text
+    assert unblocked.json()["block_manual_triggers"] is False
+    assert unblocked.json()["reason"] == "Full freeze"
+    assert client.post(f"/dags/{dag_id}/trigger", json={}).status_code == 201
+
+    # Re-enable block, then verify resuming resets block_manual_triggers to False.
+    client.put(
+        "/admin/settings/scheduler",
+        json={"paused": True, "block_manual_triggers": True},
+    )
+    resumed = client.put("/admin/settings/scheduler", json={"paused": False})
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["block_manual_triggers"] is False
+    assert client.post(f"/dags/{dag_id}/trigger", json={}).status_code == 201

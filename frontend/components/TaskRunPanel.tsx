@@ -3,6 +3,7 @@
 import { Ban, Loader2, Play, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { useSession } from "@/components/SessionGate";
 import { parseRunArtifacts, type RunArtifact } from "@/components/RunArtifactsPanel";
 import { TaskRunLogs } from "@/components/TaskRunLogs";
 import { RunInputsForm } from "@/components/RunInputsForm";
@@ -61,6 +62,10 @@ export function TaskRunPanel({
   onViewRun: (runId: number | null) => void;
 }) {
   const { message } = App.useApp();
+  const { me } = useSession();
+  const manualTriggersBlocked =
+    me?.scheduler_paused?.paused === true &&
+    me?.scheduler_paused?.block_manual_triggers === true;
   const versionsCacheKey = `task-versions:${taskId}`;
   const cachedMeta = getQueryCache<CachedVersionMeta>(versionsCacheKey);
   const initialVersionId = published ? (cachedMeta?.chosenId ?? null) : null;
@@ -323,7 +328,7 @@ export function TaskRunPanel({
   }, [viewRunId, reloadToken, refreshToken]);
 
   async function triggerRun() {
-    if (submitting || versionId === null || !taskEnabled) return;
+    if (submitting || versionId === null || !taskEnabled || manualTriggersBlocked) return;
     const missing = requiredFieldErrors(fields, values);
     if (Object.keys(missing).length > 0) {
       setErrors(missing);
@@ -503,10 +508,16 @@ export function TaskRunPanel({
             <Button
               type="primary"
               onClick={() => void triggerRun()}
+              title={
+                manualTriggersBlocked
+                  ? "Maintenance mode is active: manual triggers are temporarily disabled."
+                  : undefined
+              }
               disabled={
                 !canTrigger ||
                 !published ||
                 !taskEnabled ||
+                manualTriggersBlocked ||
                 versionId === null ||
                 submitting ||
                 schemaLoading
@@ -573,6 +584,16 @@ export function TaskRunPanel({
             style={{ marginTop: 12 }}
             title="Task is disabled"
             description="Re-enable this task to run it formally. You can still edit, debug, and dry-run it while it is disabled."
+          />
+        ) : null}
+
+        {manualTriggersBlocked && taskEnabled ? (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginTop: 12 }}
+            title="Manual triggers temporarily disabled"
+            description="Maintenance mode is active: manual triggers are temporarily disabled. Editors and admins can still use debug, dry-run, and try-run in Design."
           />
         ) : null}
 

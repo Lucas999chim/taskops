@@ -251,7 +251,9 @@ export type OperatorConfig = {
   value?: string;
   format?: ExportFormat | FileCompressFormat;
   encoding?: CsvEncoding | string;
+  filename?: string;
   filename_prefix?: string;
+  allow_download?: boolean;
   sheets?: SheetDraft[];
   /** File Import: CSV/XLSX source, target table, and batch controls. */
   source_path?: string;
@@ -469,7 +471,7 @@ export function defaultConfig(operator: string): OperatorConfig {
     case "empty":
       return {};
     case "sql_export":
-      return { data_source: "", format: "csv", sql: "", encoding: "utf-8-sig" };
+      return { data_source: "", format: "csv", sql: "", encoding: "utf-8-sig", allow_download: true };
     case "file_import":
       return {
         data_source: "",
@@ -489,6 +491,7 @@ export function defaultConfig(operator: string): OperatorConfig {
         source_paths: "",
         output_path: "",
         overwrite: true,
+        allow_download: true,
       };
     case "http":
       return {
@@ -499,6 +502,7 @@ export function defaultConfig(operator: string): OperatorConfig {
         body_source: "text",
         body: "",
         expected_status: "2xx",
+        allow_download: true,
       };
     case "http_sensor":
       return {
@@ -515,7 +519,7 @@ export function defaultConfig(operator: string): OperatorConfig {
         request_timeout_seconds: DEFAULT_HTTP_SENSOR_REQUEST_TIMEOUT_SECONDS,
       };
     case "sftp":
-      return { host: "", direction: "put", local_path: "", remote_path: "" };
+      return { host: "", direction: "put", local_path: "", remote_path: "", allow_download: true };
     case "sftp_sensor":
       return { host: "", remote_path: "", match_pattern: "" };
     case "sql_sensor":
@@ -1087,7 +1091,17 @@ function readConfig(operator: string, raw: unknown): OperatorConfig {
   } else if (source.encoding === "utf-8-sig" || source.encoding === "utf-8") {
     config.encoding = source.encoding;
   }
+  if (typeof source.filename === "string") config.filename = source.filename;
   if (typeof source.filename_prefix === "string") config.filename_prefix = source.filename_prefix;
+  if (
+    (operator === "sql_export" ||
+      operator === "file_compress" ||
+      operator === "http" ||
+      operator === "sftp") &&
+    typeof source.allow_download === "boolean"
+  ) {
+    config.allow_download = source.allow_download;
+  }
   const sheets = readSheets(source.sheets);
   if (sheets) config.sheets = sheets;
   if (operator === "file_import") {
@@ -1410,7 +1424,9 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
       next.sql = config.sql ?? "";
       next.encoding = config.encoding === "utf-8" ? "utf-8" : "utf-8-sig";
     }
-    if (config.filename_prefix) next.filename_prefix = config.filename_prefix;
+    if (config.filename) next.filename = config.filename;
+    else if (config.filename_prefix) next.filename_prefix = config.filename_prefix;
+    if (config.allow_download === false) next.allow_download = false;
   }
   if (operator === "file_import") {
     next.data_source = config.data_source ?? "";
@@ -1443,6 +1459,7 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
     next.source_paths = typeof config.source_paths === "string" ? config.source_paths : "";
     next.output_path = typeof config.output_path === "string" ? config.output_path : "";
     next.overwrite = config.overwrite !== false;
+    if (config.allow_download === false) next.allow_download = false;
   }
   if (operator === "http") {
     next.http_connection = config.http_connection ?? "";
@@ -1456,6 +1473,7 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
     if (headers.length > 0) next.headers = headers;
     if (next.body_source === "file") next.body_file = config.body_file ?? "";
     else if (config.body) next.body = config.body;
+    if (config.allow_download === false) next.allow_download = false;
   }
   if (operator === "http_sensor") {
     next.http_connection = config.http_connection ?? "";
@@ -1494,6 +1512,9 @@ function compactConfig(operator: string, config: OperatorConfig): OperatorConfig
     next.direction = config.direction === "get" ? "get" : "put";
     next.local_path = config.local_path ?? "";
     next.remote_path = config.remote_path ?? "";
+    if (next.direction === "get" && config.allow_download === false) {
+      next.allow_download = false;
+    }
   }
   if (operator === "sftp_sensor") {
     next.host = config.host ?? "";

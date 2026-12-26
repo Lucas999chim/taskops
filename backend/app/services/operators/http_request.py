@@ -21,7 +21,13 @@ from app.services.operators.log_text import (
     started_message,
 )
 from app.services.operators.types import OperatorOutcome
-from app.services.run_files import RunFileError, publish_file, resolve_run_file, run_directory
+from app.services.run_files import (
+    RunFileError,
+    publish_file,
+    resolve_run_file,
+    run_directory,
+    set_run_artifact_downloadable,
+)
 from app.services.xcom import XcomError, xcom_line
 
 _OPERATOR = "http"
@@ -51,6 +57,7 @@ class HttpRequest:
     headers: tuple[tuple[str, str], ...]
     body: TextBody | FileBody
     expected: StatusMatch
+    allow_download: bool = True
 
 
 def parse_http(config: Mapping[str, object]) -> HttpRequest:
@@ -87,6 +94,7 @@ def parse_http(config: Mapping[str, object]) -> HttpRequest:
         headers=_headers(config.get("headers")),
         body=body,
         expected=expected,
+        allow_download=_allow_download(config.get("allow_download")),
     )
 
 
@@ -160,7 +168,12 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
             _discard(partial)
             append_log(ctx.log_path, exited_message(_OPERATOR, 1, exc.reason), level="ERROR")
             return OperatorOutcome("failed", exc.reason)
+        run_dir = partial.parent
+        if not request.allow_download:
+            set_run_artifact_downloadable(run_dir, name, False)
         publish_file(partial, partial.with_name(name))
+        if request.allow_download:
+            set_run_artifact_downloadable(run_dir, name, True)
         partial = None
         append_log(ctx.log_path, line, level="INFO")
     except credentials.HttpCallError as exc:
@@ -263,6 +276,14 @@ def _log_target(method: str, url: str) -> str:
     path = parts.path or "/"
     query = "?…" if parts.query else ""
     return f"{method} {parts.scheme}://{host}{path}{query}"
+
+
+def _allow_download(value: object) -> bool:
+    if value is None:
+        return True
+    if not isinstance(value, bool):
+        raise HttpRejected("allow_download must be true or false")
+    return value
 
 
 def _discard(path: Path | None) -> None:

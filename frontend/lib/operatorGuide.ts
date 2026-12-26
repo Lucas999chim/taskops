@@ -258,7 +258,7 @@ export const PLACEHOLDERS_GUIDE: PlaceholderGuideSection = {
     { scope: "Python / Python Branch", fields: "code, script, args[]" },
     { scope: "Python Sensor", fields: "code" },
     { scope: "SQL Execute / Check / Branch / Sensor", fields: "sql" },
-    { scope: "SQL Export", fields: "sql, filename_prefix, sheets[].name, sheets[].sql" },
+    { scope: "SQL Export", fields: "sql, filename, filename_prefix, sheets[].name, sheets[].sql" },
     { scope: "File Import", fields: "source_path" },
     { scope: "File Compress", fields: "source_paths, output_path" },
     { scope: "HTTP / HTTP Sensor", fields: "path, headers[], body, body_file (HTTP), expected_value (Sensor)" },
@@ -832,15 +832,16 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       param("format", "Format", "select", "csv (default) or xlsx (supports multiple sheets)."),
       param("sql", "SQL", "text", "Read-only query to export (used for CSV or single-sheet XLSX)."),
       param("encoding", "Encoding", "select", "CSV character encoding: utf-8-sig (Excel-friendly default) or utf-8."),
-      param("filename_prefix", "Filename prefix", "string", "Optional prefix (max 120 chars; no slashes or '..'). Default writes export-<attempt>.csv/xlsx."),
+      param("filename", "Filename", "string", "Optional exact filename (max 120 chars; no slashes or '..'). Extension .csv/.xlsx is appended if omitted. Empty defaults to export.csv/xlsx. Legacy filename_prefix is still accepted without appending an attempt ID."),
+      param("allow_download", "Allow download", "boolean", "When off, downstream nodes can still read this file, but it is hidden from Run Artifacts and downloads."),
       param("sheets", "Sheets", "array", "XLSX only: list of { name, sql } tabs (name 1–31 chars, unique)."),
     ],
-    templateFields: ["sql", "filename_prefix", "sheets[].name", "sheets[].sql"],
+    templateFields: ["sql", "filename", "filename_prefix", "sheets[].name", "sheets[].sql"],
     examples: [
       {
         title: "Daily CSV report ready for email or SFTP",
         language: "json",
-        code: '{\n  "data_source": "warehouse",\n  "format": "csv",\n  "filename_prefix": "orders-{{ ds }}-",\n  "sql": "SELECT * FROM orders WHERE order_date = \'{{ ds }}\'"\n}',
+        code: '{\n  "data_source": "warehouse",\n  "format": "csv",\n  "filename": "orders_{{ ds_nodash }}",\n  "sql": "SELECT * FROM orders WHERE order_date = \'{{ ds }}\'"\n}',
       },
     ],
     rules: [
@@ -941,6 +942,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       param("source_paths", "Source paths", "string", "Relative run-folder path(s); ZIP compress accepts comma-separated or glob patterns.", true),
       param("output_path", "Output path", "string", "Relative output archive file (compress) or destination folder/file (extract).", true),
       param("overwrite", "Overwrite", "boolean", "Allow replacing existing output files (default on)."),
+      param("allow_download", "Allow download", "boolean", "When off, downstream nodes can still read this file, but it is hidden from Run Artifacts and downloads."),
     ],
     templateFields: ["source_paths", "output_path"],
     examples: [
@@ -994,6 +996,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       param("body", "Body", "text", "text mode: inline request payload (e.g. JSON)."),
       param("body_file", "Body file", "string", "file mode: relative path inside the shared run folder to send as the body."),
       param("expected_status", "Expected status", "string", "Accepted HTTP status code(s) or range (default 2xx, i.e. 200–299)."),
+      param("allow_download", "Allow download", "boolean", "When off, downstream nodes can still read this file, but it is hidden from Run Artifacts and downloads."),
     ],
     templateFields: ["path", "headers[]", "body", "body_file"],
     examples: [
@@ -1041,6 +1044,7 @@ export const OPERATOR_GUIDE: Record<NodeOperator, OperatorGuideEntry> = {
       param("direction", "Direction", "select", "put (upload from run folder, default) or get (download into run folder)."),
       param("local_path", "Local path", "string", "Relative file path inside the shared run folder (supports {{ xcom.* }}).", true),
       param("remote_path", "Remote path", "string", "Destination (put) or source (get) path on the remote host.", true),
+      param("allow_download", "Allow download", "boolean", "Download (get) only: when off, downstream nodes can still read this file, but it is hidden from Run Artifacts and downloads."),
     ],
     templateFields: ["local_path", "remote_path"],
     examples: [

@@ -791,6 +791,7 @@ class SchedulerMaintenanceWrite(BaseModel):
     paused: bool
     reason: str = Field(default="", max_length=240)
     skip_missed_on_resume: bool = True
+    block_manual_triggers: bool = False
 
     @field_validator("reason", mode="before")
     @classmethod

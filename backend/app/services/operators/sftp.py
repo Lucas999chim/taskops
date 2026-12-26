@@ -18,7 +18,12 @@ from app.services.operators.log_text import (
     started_message,
 )
 from app.services.operators.types import OperatorOutcome
-from app.services.run_files import RunFileError, resolve_run_file, run_directory
+from app.services.run_files import (
+    RunFileError,
+    resolve_run_file,
+    run_directory,
+    set_run_artifact_downloadable,
+)
 from app.services.xcom import XcomError, xcom_line
 
 _OPERATOR = "sftp"
@@ -44,6 +49,7 @@ class Transfer:
     direction: Literal["put", "get"]
     local_path: str
     remote_path: str
+    allow_download: bool = True
 
 
 def parse_transfer(config: Mapping[str, object]) -> Transfer:
@@ -52,6 +58,7 @@ def parse_transfer(config: Mapping[str, object]) -> Transfer:
         direction=_direction(config.get("direction")),
         local_path=_required(config.get("local_path"), "local path is required"),
         remote_path=_required(config.get("remote_path"), "remote path is required"),
+        allow_download=_allow_download(config.get("allow_download")),
     )
 
 
@@ -60,9 +67,10 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
         transfer = parse_transfer(ctx.config)
     except TransferRejected as exc:
         return refused(ctx.log_path, _OPERATOR, exc.reason)
+    run_dir = run_directory(ctx.dag_id, ctx.run_id)
     try:
         local = resolve_run_file(
-            run_directory(ctx.dag_id, ctx.run_id),
+            run_dir,
             transfer.local_path,
             must_exist=transfer.direction == "put",
         )
@@ -105,7 +113,12 @@ def execute(ctx: AttemptCtx) -> OperatorOutcome:
     append_log(ctx.log_path, running_message(_OPERATOR, detail), level="INFO")
     try:
         try:
+            relative = local.relative_to(run_dir).as_posix()
+            if transfer.direction == "get" and not transfer.allow_download:
+                set_run_artifact_downloadable(run_dir, relative, False)
             size = _move(sftp, transfer, local)
+            if transfer.direction == "get" and transfer.allow_download:
+                set_run_artifact_downloadable(run_dir, relative, True)
             line = xcom_line(_payload(transfer, size))
         except XcomError as exc:
             append_log(ctx.log_path, exited_message(_OPERATOR, 1, exc.reason), level="ERROR")
@@ -191,6 +204,14 @@ def _direction(value: object) -> Literal["put", "get"]:
     if value == "get":
         return "get"
     raise TransferRejected("direction must be put or get")
+
+
+def _allow_download(value: object) -> bool:
+    if value is None:
+        return True
+    if not isinstance(value, bool):
+        raise TransferRejected("allow_download must be true or false")
+    return value
 
 
 def _required(value: object, reason: str) -> str:

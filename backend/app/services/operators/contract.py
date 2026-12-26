@@ -268,7 +268,8 @@ BUILTIN_PARAMS: dict[str, tuple[ParamSpec, ...]] = {
         _select("format", "Format", "export_formats", "csv"),
         _text("sql", "SQL"),
         _select("encoding", "Encoding", "csv_encodings", "utf-8-sig"),
-        _string("filename_prefix", "Filename prefix", default=None),
+        _string("filename", "Filename", default=None),
+        _boolean("allow_download", "Allow download", True),
     ),
     "file_import": (
         _connection("data_source", "Data source", "data_source"),
@@ -296,6 +297,7 @@ BUILTIN_PARAMS: dict[str, tuple[ParamSpec, ...]] = {
         _string("source_paths", "Source paths", required=True),
         _string("output_path", "Output path", required=True),
         _boolean("overwrite", "Overwrite", True),
+        _boolean("allow_download", "Allow download", True),
     ),
     "sql_sensor": (
         _connection("data_source", "Data source", "data_source"),
@@ -313,6 +315,7 @@ BUILTIN_PARAMS: dict[str, tuple[ParamSpec, ...]] = {
         _text("body", "Body"),
         _string("body_file", "Body file", default=None),
         _string("expected_status", "Expected status", default="2xx"),
+        _boolean("allow_download", "Allow download", True),
     ),
     "http_sensor": (
         _connection("http_connection", "HTTP connection", "http_connection"),
@@ -337,6 +340,7 @@ BUILTIN_PARAMS: dict[str, tuple[ParamSpec, ...]] = {
         _select("direction", "Direction", "sftp_directions", "put"),
         _string("local_path", "Local path"),
         _string("remote_path", "Remote path"),
+        _boolean("allow_download", "Allow download", True),
     ),
     "sftp_sensor": (
         _connection("host", "Host", "host"),

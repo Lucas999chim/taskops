@@ -25,7 +25,12 @@ from app.services.operators.log_text import (
     started_message,
 )
 from app.services.operators.types import OperatorOutcome
-from app.services.run_files import publish_file, run_directory
+from app.services.run_files import (
+    RESERVED_METADATA_PREFIX,
+    publish_file,
+    run_directory,
+    set_run_artifact_downloadable,
+)
 from app.services.sql_driver import SqlDriverError, apply_statement_timeout
 from app.services.sql_statement import (
     WRITE_KEYWORDS,
@@ -62,8 +67,9 @@ class CsvExport:
     data_source: str
     sql: str
     encoding: Literal["utf-8-sig", "utf-8"]
-    filename_prefix: str | None
+    filename: str | None
     shown_sql: str
+    allow_download: bool = True
 
 
 @dataclass(frozen=True)
@@ -77,7 +83,8 @@ class XlsxSheet:
 class XlsxExport:
     data_source: str
     sheets: tuple[XlsxSheet, ...]
-    filename_prefix: str | None
+    filename: str | None
+    allow_download: bool = True
 
 
 ExportRequest = CsvExport | XlsxExport
@@ -107,7 +114,8 @@ class Written:
 
 def parse_export(config: Mapping[str, object], shown: Mapping[str, object] | None = None) -> ExportRequest:
     source = _source_ref(config.get("data_source"))
-    prefix = _prefix(config.get("filename_prefix"), "filename_prefix" in config)
+    filename = _resolve_filename(config)
+    allow_download = _allow_download(config.get("allow_download"))
     kind = config.get("format")
     visible = shown if shown is not None else config
     if kind == "csv":
@@ -117,12 +125,18 @@ def parse_export(config: Mapping[str, object], shown: Mapping[str, object] | Non
             data_source=source,
             sql=sql,
             encoding=encoding,
-            filename_prefix=prefix,
+            filename=filename,
             shown_sql=_one_sql(visible.get("sql"), "sql is required"),
+            allow_download=allow_download,
         )
     if kind == "xlsx":
         sheets = _sheets(config.get("sheets"), visible.get("sheets"))
-        return XlsxExport(data_source=source, sheets=sheets, filename_prefix=prefix)
+        return XlsxExport(
+            data_source=source,
+            sheets=sheets,
+            filename=filename,
+            allow_download=allow_download,
+        )
     if kind is None:
         raise ExportRejected("format is required")
     raise ExportRejected("format must be csv or xlsx")
@@ -260,7 +274,7 @@ def _write_csv(connection: object, request: CsvExport, ctx: AttemptCtx) -> Writt
                 break
             _check_cancel(ctx)
             if writer is None:
-                partial = _partial(ctx, request.filename_prefix, "csv")
+                partial = _partial(ctx, request.filename, "csv")
                 handle = partial.open("w", encoding=request.encoding, newline="")
                 writer = csv.writer(handle, dialect=csv.excel)
                 writer.writerow(names)
@@ -273,8 +287,16 @@ def _write_csv(connection: object, request: CsvExport, ctx: AttemptCtx) -> Writt
         handle.flush()
         handle.close()
         handle = None
-        final_name = _final_name(request.filename_prefix, ctx.attempt_id, "csv")
-        return _finish_file(ctx, partial, final_name, row_count, None, request.shown_sql)
+        final_name = _final_name(request.filename, "csv")
+        return _finish_file(
+            ctx,
+            partial,
+            final_name,
+            row_count,
+            None,
+            request.shown_sql,
+            allow_download=request.allow_download,
+        )
     except Exception as exc:
         if handle is not None:
             handle.close()
@@ -304,7 +326,7 @@ def _write_xlsx(connection: object, request: XlsxExport, ctx: AttemptCtx) -> Wri
             if not first:
                 continue
             if archive is None:
-                partial = _partial(ctx, request.filename_prefix, "xlsx")
+                partial = _partial(ctx, request.filename, "xlsx")
                 archive = zipfile.ZipFile(partial, "w", compression=zipfile.ZIP_DEFLATED)
             assert archive is not None and partial is not None
             sheet_index += 1
@@ -316,7 +338,7 @@ def _write_xlsx(connection: object, request: XlsxExport, ctx: AttemptCtx) -> Wri
         _write_workbook(archive, written)
         archive.close()
         archive = None
-        final_name = _final_name(request.filename_prefix, ctx.attempt_id, "xlsx")
+        final_name = _final_name(request.filename, "xlsx")
         detail = ", ".join(name for name, _count in written)
         return _finish_file(
             ctx,
@@ -325,6 +347,7 @@ def _write_xlsx(connection: object, request: XlsxExport, ctx: AttemptCtx) -> Wri
             sum(count for _name, count in written),
             tuple(written),
             detail,
+            allow_download=request.allow_download,
         )
     except Exception as exc:
         if archive is not None:
@@ -432,6 +455,8 @@ def _finish_file(
     row_count: int,
     sheets: tuple[tuple[str, int], ...] | None,
     detail: str,
+    *,
+    allow_download: bool = True,
 ) -> Written:
     byte_size = partial.stat().st_size
     payload = _payload(row_count, final_name, byte_size, sheets)
@@ -439,7 +464,12 @@ def _finish_file(
         line = xcom_line(payload)
     except XcomError as exc:
         raise ExportRejected(exc.reason) from None
+    run_dir = partial.parent
+    if not allow_download:
+        set_run_artifact_downloadable(run_dir, final_name, False)
     publish_file(partial, partial.with_name(final_name))
+    if allow_download:
+        set_run_artifact_downloadable(run_dir, final_name, True)
     append_log(ctx.log_path, line, level="INFO")
     return Written(row_count, final_name, byte_size, sheets, detail)
 
@@ -460,7 +490,7 @@ def _payload(
     byte_size: int,
     sheets: tuple[tuple[str, int], ...] | None,
 ) -> dict[str, object]:
-    kind = "xlsx" if final_name.endswith(".xlsx") else "csv"
+    kind = "xlsx" if final_name.lower().endswith(".xlsx") else "csv"
     payload: dict[str, object] = {
         "row_count": row_count,
         "format": kind,
@@ -503,15 +533,18 @@ def _cursor(connection: object) -> object:
     return connection.cursor()
 
 
-def _partial(ctx: AttemptCtx, prefix: str | None, extension: str) -> Path:
+def _partial(ctx: AttemptCtx, filename: str | None, extension: str) -> Path:
     directory = run_directory(ctx.dag_id, ctx.run_id)
-    return directory / f"{_final_name(prefix, ctx.attempt_id, extension)}.partial"
+    return directory / f"{_final_name(filename, extension)}.partial"
 
 
-def _final_name(prefix: str | None, attempt_id: int, extension: str) -> str:
-    if prefix is None:
-        return f"export-{attempt_id}.{extension}"
-    return f"{prefix}{attempt_id}.{extension}"
+def _final_name(filename: str | None, extension: str) -> str:
+    suffix = f".{extension}"
+    if filename is None:
+        return f"export{suffix}"
+    if filename.lower().endswith(suffix):
+        return filename
+    return f"{filename}{suffix}"
 
 
 def _csv_field(cell: Cell) -> str:
@@ -557,11 +590,24 @@ def _source_ref(value: object) -> str:
     return str(value)
 
 
-def _prefix(value: object, present: bool) -> str | None:
-    if not present or value is None:
-        return None
-    if not isinstance(value, str):
-        raise ExportRejected("filename prefix is invalid")
+def _resolve_filename(config: Mapping[str, object]) -> str | None:
+    if "filename" in config and config.get("filename") is not None:
+        raw = config.get("filename")
+        if not isinstance(raw, str):
+            raise ExportRejected("filename is invalid")
+        if raw.strip() != "":
+            return _validate_filename(raw.strip())
+    if "filename_prefix" in config and config.get("filename_prefix") is not None:
+        raw = config.get("filename_prefix")
+        if not isinstance(raw, str):
+            raise ExportRejected("filename prefix is invalid")
+        if raw.strip() == "":
+            return None
+        return _validate_filename(raw.strip(), error="filename prefix is invalid")
+    return None
+
+
+def _validate_filename(value: str, *, error: str = "filename is invalid") -> str:
     if (
         value == ""
         or value in {".", ".."}
@@ -569,8 +615,17 @@ def _prefix(value: object, present: bool) -> str | None:
         or "/" in value
         or "\\" in value
         or "\x00" in value
+        or value.startswith(RESERVED_METADATA_PREFIX)
     ):
-        raise ExportRejected("filename prefix is invalid")
+        raise ExportRejected(error)
+    return value
+
+
+def _allow_download(value: object) -> bool:
+    if value is None:
+        return True
+    if not isinstance(value, bool):
+        raise ExportRejected("allow_download must be true or false")
     return value
 
 
