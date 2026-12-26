@@ -18,7 +18,6 @@ import {
   Switch,
   Table,
   Tag,
-  Typography,
 } from "@/components/ui/kit";
 import type { TableColumnsType } from "@/components/ui/kit";
 import { apiFetch } from "@/lib/api";
@@ -559,7 +558,11 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [expandedTeams, setExpandedTeams] = useState<Record<number, boolean>>({});
+  const [managingTeamId, setManagingTeamId] = useState<number | null>(null);
+  const managingTeam = useMemo(
+    () => (managingTeamId === null ? null : (teams.find((team) => team.id === managingTeamId) ?? null)),
+    [managingTeamId, teams],
+  );
 
   const load = useCallback(async () => {
     const epoch = getQueryCacheEpoch();
@@ -693,78 +696,60 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
     {
       title: "Team",
       key: "team",
-      render: (_value, row) => (
-        <div>
-          <div className="font-medium">{row.name}</div>
-          <div className="text-xs text-fg-muted">
-            {row.members.length} member{row.members.length === 1 ? "" : "s"}
-            {row.is_team_admin ? " · you are a team admin" : ""}
+      render: (_value, row) => {
+        const adminCount = row.members.filter((member) => member.is_team_admin).length;
+        return (
+          <div>
+            <div className="font-medium">{row.name}</div>
+            <div className="text-xs text-fg-muted">
+              {row.members.length} member{row.members.length === 1 ? "" : "s"}
+              {adminCount > 0 ? ` · ${adminCount} admin${adminCount === 1 ? "" : "s"}` : ""}
+              {row.is_team_admin ? " · you are a team admin" : ""}
+            </div>
           </div>
-        </div>
-      ),
+        );
+      },
     },
     {
       title: "Members",
       key: "members",
-      render: (_value, row) => (
-        <div className="flex flex-col gap-2">
-          {row.members.length === 0 ? <span className="text-xs text-fg-muted">No members</span> : null}
-          {(expandedTeams[row.id] ? row.members : row.members.slice(0, 6)).map((member) => (
-            <div key={member.id} className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-mono">{member.username}</span>
-              {member.is_team_admin ? <Tag color="blue">Team admin</Tag> : null}
-              {canCreate ? (
-                <Switch
-                  aria-label={`Team admin for ${member.username}`}
-                  checked={member.is_team_admin}
-                  onChange={(checked) => void setTeamAdmin(row, member, checked)}
-                />
-              ) : null}
-              {row.can_manage_members && (canCreate || !member.is_team_admin) ? (
-                <Popconfirm
-                  title={`Remove ${member.username}?`}
-                  okText="Remove"
-                  cancelText="Cancel"
-                  okButtonProps={{ danger: true }}
-                  onConfirm={() => removeMember(row, member)}
-                >
-                  <Button type="link" danger size="small" className="px-0">
-                    Remove
-                  </Button>
-                </Popconfirm>
-              ) : null}
-            </div>
-          ))}
-          {row.members.length > 6 ? (
-            <Button
-              type="link"
-              size="small"
-              className="w-fit px-0 text-xs"
-              onClick={() =>
-                setExpandedTeams((current) => ({ ...current, [row.id]: current[row.id] !== true }))
-              }
-            >
-              {expandedTeams[row.id] ? "Show fewer" : `+${row.members.length - 6} more`}
-            </Button>
-          ) : null}
-          {row.can_manage_members ? (
-            <Space size={4}>
-              <UserPicker
-                label={`Add member to ${row.name}`}
-                placeholder="Username (LDAP allowed)"
-                value={memberDrafts[row.id] ?? ""}
-                onChange={(value) =>
-                  setMemberDrafts((current) => ({ ...current, [row.id]: value }))
-                }
-                width={220}
-              />
-              <Button size="small" onClick={() => void addMember(row)}>
-                Add
+      render: (_value, row) => {
+        const preview = row.members.slice(0, 3);
+        const remaining = row.members.length - preview.length;
+        return (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {row.members.length === 0 ? (
+              <span className="text-xs text-fg-muted">No members</span>
+            ) : (
+              <>
+                {preview.map((member) => (
+                  <Tag
+                    key={member.id}
+                    color={member.is_team_admin ? "blue" : "default"}
+                    className="font-mono text-xs"
+                    title={member.is_team_admin ? `${member.username} (Team admin)` : member.username}
+                  >
+                    {member.username}
+                  </Tag>
+                ))}
+                {remaining > 0 ? (
+                  <Tag className="tabular-nums text-xs">+{remaining} more</Tag>
+                ) : null}
+              </>
+            )}
+            {row.can_manage_members || row.members.length > 0 ? (
+              <Button
+                type="link"
+                size="small"
+                className="px-1"
+                onClick={() => setManagingTeamId(row.id)}
+              >
+                Manage members
               </Button>
-            </Space>
-          ) : null}
-        </div>
-      ),
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       title: "Actions",
@@ -870,6 +855,104 @@ export function TeamsPanel({ canCreate }: { canCreate: boolean }) {
             />
           </label>
         </form>
+      </Modal>
+      <Modal
+        title={managingTeam ? `Manage members · ${managingTeam.name}` : "Manage members"}
+        open={managingTeam !== null}
+        width={620}
+        onCancel={() => setManagingTeamId(null)}
+        footer={
+          <Button onClick={() => setManagingTeamId(null)}>
+            Done
+          </Button>
+        }
+        destroyOnHidden
+      >
+        {managingTeam ? (
+          <div className="flex flex-col gap-3">
+            {managingTeam.can_manage_members ? (
+              <form
+                className="flex flex-wrap items-center gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void addMember(managingTeam);
+                }}
+              >
+                <div className="min-w-[200px] flex-1">
+                  <UserPicker
+                    label={`Add member to ${managingTeam.name}`}
+                    placeholder="Username (LDAP allowed)"
+                    value={memberDrafts[managingTeam.id] ?? ""}
+                    onChange={(value) =>
+                      setMemberDrafts((current) => ({ ...current, [managingTeam.id]: value }))
+                    }
+                    className="w-full"
+                  />
+                </div>
+                <Button type="primary" htmlType="submit">
+                  Add
+                </Button>
+              </form>
+            ) : null}
+            {managingTeam.members.length === 0 ? (
+              <div className="rounded-lg border border-border px-3 py-6 text-center text-xs text-fg-muted">
+                No members yet
+              </div>
+            ) : (
+              <div className="max-h-[50vh] divide-y divide-border overflow-y-auto rounded-lg border border-border">
+                {managingTeam.members.map((member) => (
+                  <div
+                    key={member.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 text-xs"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="truncate font-mono text-sm text-foreground">
+                        {member.username}
+                      </span>
+                      {!canCreate && member.is_team_admin ? (
+                        <Tag color="blue">Team admin</Tag>
+                      ) : null}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-3">
+                      {canCreate ? (
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-xs">
+                          <span
+                            className={
+                              member.is_team_admin
+                                ? "font-medium text-blue-700 dark:text-blue-300"
+                                : "text-fg-muted"
+                            }
+                          >
+                            Team admin
+                          </span>
+                          <Switch
+                            size="small"
+                            aria-label={`Team admin for ${member.username}`}
+                            checked={member.is_team_admin}
+                            onChange={(checked) => void setTeamAdmin(managingTeam, member, checked)}
+                          />
+                        </label>
+                      ) : null}
+                      {managingTeam.can_manage_members && (canCreate || !member.is_team_admin) ? (
+                        <Popconfirm
+                          title={`Remove ${member.username}?`}
+                          okText="Remove"
+                          cancelText="Cancel"
+                          okButtonProps={{ danger: true }}
+                          onConfirm={() => removeMember(managingTeam, member)}
+                        >
+                          <Button type="link" danger size="small" className="px-0">
+                            Remove
+                          </Button>
+                        </Popconfirm>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : null}
       </Modal>
       <Modal
         title="Rename team"
@@ -1438,25 +1521,21 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
         />
       </div>
 
-      {aclFolder ? (
-        <div className="mt-4 rounded-lg border border-border p-4">
-          <div className="mb-2 flex items-center justify-between">
-            <Typography.Title level={5} className="m-0 text-base">
-              Access · {aclFolder.name}
-            </Typography.Title>
-            <Space>
-              <Button size="small" onClick={() => setAclFolder(null)}>
-                Cancel
-              </Button>
-              <Button type="primary" size="small" onClick={() => void saveAcls()}>
-                Save access
-              </Button>
-            </Space>
-          </div>
-          <div className="mb-3 flex flex-col gap-2">
+      <Modal
+        title={aclFolder ? `Access · ${aclFolder.name}` : "Folder access"}
+        open={aclFolder !== null}
+        width={680}
+        okText="Save access"
+        cancelText="Cancel"
+        onCancel={() => setAclFolder(null)}
+        onOk={() => void saveAcls()}
+        destroyOnHidden
+      >
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-2">
             {acls.length === 0 ? <span className="text-xs text-fg-muted">No entries. Default deny.</span> : null}
             {acls.map((entry, index) => (
-              <div key={`${entry.subject_type}-${entry.subject_id}-${entry.role_id}-${index}`} className="flex items-center gap-2 text-xs">
+              <div key={`${entry.subject_type}-${entry.subject_id}-${entry.role_id}-${index}`} className="flex flex-wrap items-center gap-2 text-xs">
                 <Tag>{entry.subject_type}</Tag>
                 <span className="font-mono">{entry.subject_id}</span>
                 <Select<number>
@@ -1499,64 +1578,66 @@ export function FoldersPanel({ canManage }: { canManage: boolean }) {
               </div>
             ))}
           </div>
-          <Space wrap>
-            <Select<"user" | "team">
-              value={draft.subject_type}
-              options={[
-                { value: "user", label: "User" },
-                { value: "team", label: "Team" },
-              ]}
-              onChange={(value) => setDraft((current) => ({ ...current, subject_type: value }))}
-              style={{ width: 100 }}
-            />
-            {draft.subject_type === "team" ? (
+          <div className="border-t border-border pt-3">
+            <Space wrap>
+              <Select<"user" | "team">
+                value={draft.subject_type}
+                options={[
+                  { value: "user", label: "User" },
+                  { value: "team", label: "Team" },
+                ]}
+                onChange={(value) => setDraft((current) => ({ ...current, subject_type: value }))}
+                style={{ width: 100 }}
+              />
+              {draft.subject_type === "team" ? (
+                <Select<number>
+                  aria-label="ACL team"
+                  loading={loading}
+                  value={Number(draft.subject_id) || undefined}
+                  placeholder="Team"
+                  showSearch
+                  options={teams.map((team) => ({ value: team.id, label: team.name }))}
+                  onChange={(value) => setDraft((current) => ({ ...current, subject_id: String(value) }))}
+                  style={{ width: 180 }}
+                />
+              ) : (
+                <Select<string>
+                  aria-label="ACL username"
+                  loading={loading}
+                  value={draft.subject_id || undefined}
+                  placeholder="Enabled user"
+                  showSearch
+                  options={users.map((user) => ({
+                    value: user.username,
+                    label: user.username,
+                  }))}
+                  onChange={(value) => setDraft((current) => ({ ...current, subject_id: value ?? "" }))}
+                  style={{ width: 180 }}
+                />
+              )}
               <Select<number>
-                aria-label="ACL team"
                 loading={loading}
-                value={Number(draft.subject_id) || undefined}
-                placeholder="Team"
-                showSearch
-                options={teams.map((team) => ({ value: team.id, label: team.name }))}
-                onChange={(value) => setDraft((current) => ({ ...current, subject_id: String(value) }))}
-                style={{ width: 180 }}
+                value={draft.role_id}
+                options={roles.map((role) => ({ value: role.id, label: role.name }))}
+                onChange={(value) => setDraft((current) => ({ ...current, role_id: value }))}
+                style={{ width: 150 }}
               />
-            ) : (
-              <Select<string>
-                aria-label="ACL username"
-                loading={loading}
-                value={draft.subject_id || undefined}
-                placeholder="Enabled user"
-                showSearch
-                options={users.map((user) => ({
-                  value: user.username,
-                  label: user.username,
-                }))}
-                onChange={(value) => setDraft((current) => ({ ...current, subject_id: value ?? "" }))}
-                style={{ width: 180 }}
+              <Select<"allow" | "deny">
+                value={draft.effect}
+                options={[
+                  { value: "allow", label: "Allow" },
+                  { value: "deny", label: "Deny" },
+                ]}
+                onChange={(value) => setDraft((current) => ({ ...current, effect: value }))}
+                style={{ width: 110 }}
               />
-            )}
-            <Select<number>
-              loading={loading}
-              value={draft.role_id}
-              options={roles.map((role) => ({ value: role.id, label: role.name }))}
-              onChange={(value) => setDraft((current) => ({ ...current, role_id: value }))}
-              style={{ width: 150 }}
-            />
-            <Select<"allow" | "deny">
-              value={draft.effect}
-              options={[
-                { value: "allow", label: "Allow" },
-                { value: "deny", label: "Deny" },
-              ]}
-              onChange={(value) => setDraft((current) => ({ ...current, effect: value }))}
-              style={{ width: 110 }}
-            />
-            <Button size="small" onClick={addDraft}>
-              Add entry
-            </Button>
-          </Space>
+              <Button size="small" onClick={addDraft}>
+                Add entry
+              </Button>
+            </Space>
+          </div>
         </div>
-      ) : null}
+      </Modal>
 
       <Modal
         title="Create folder"

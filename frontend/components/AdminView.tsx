@@ -17,7 +17,6 @@ import { ListSearch } from "@/components/ListSearch";
 import { SchedulerMaintenanceCard } from "@/components/SchedulerMaintenanceCard";
 import { useSession } from "@/components/SessionGate";
 import {
-  Alert,
   App,
   Button,
   Input,
@@ -28,6 +27,7 @@ import {
   Switch,
   Table,
   Tabs,
+  Tag,
   Typography,
 } from "@/components/ui/kit";
 import type { TableColumnsType } from "@/components/ui/kit";
@@ -99,12 +99,8 @@ export function AdminView() {
           <Typography.Title level={4} className="m-0 text-xl">
             Team administration
           </Typography.Title>
-          <Typography.Paragraph type="secondary" className="mt-1.5 mb-0">
-            You manage membership of the teams where you are a team admin. Folder access, task
-            access, roles, and global settings stay with a global admin.
-          </Typography.Paragraph>
         </header>
-        <Section title="My teams" description="Add or remove teammates, including an LDAP username before first sign-in.">
+        <Section title="My teams">
           <TeamsPanel canCreate={false} />
         </Section>
       </div>
@@ -117,10 +113,6 @@ export function AdminView() {
         <Typography.Title level={4} className="m-0 text-xl">
           Admin
         </Typography.Title>
-        <Typography.Paragraph type="secondary" className="mt-1.5 mb-0">
-          Strict allow-list: a global admin sees every task; everyone else needs a task or folder
-          ACL grant. Teams, folders, roles, and ACLs are managed here.
-        </Typography.Paragraph>
       </header>
       <Tabs
         keepMounted
@@ -134,14 +126,11 @@ export function AdminView() {
               <div className="flex flex-col gap-4">
                 <Section
                   title="Users directory"
-                  description="Local accounts and LDAP identities in one directory. Manage Enabled status and Global Admin / Standard user access for both sources; login timestamps are shown in Macau time."
+                  description="Login timestamps are shown in Macau time."
                 >
                   <UsersPanel />
                 </Section>
-                <Section
-                  title="LDAP Allowlist"
-                  description="Allowlisted LDAP users sign in directly without group mappings and receive task access via Teams, Folders, or ACLs. Pre-provisioned team/ACL users and existing active LDAP accounts can also sign in."
-                >
+                <Section title="LDAP Allowlist">
                   <LoginWhitelist />
                 </Section>
               </div>
@@ -151,10 +140,7 @@ export function AdminView() {
             key: "teams",
             label: "Teams",
             children: (
-              <Section
-                title="Teams"
-                description="Team admins manage their own membership only. A team ACL is written by a global admin."
-              >
+              <Section title="Teams">
                 <TeamsPanel canCreate />
               </Section>
             ),
@@ -163,10 +149,7 @@ export function AdminView() {
             key: "roles",
             label: "Roles",
             children: (
-              <Section
-                title="Custom roles"
-                description="Eight atomic permissions. The four system roles are protected."
-              >
+              <Section title="Custom roles">
                 <RolesPanel canManage />
               </Section>
             ),
@@ -177,10 +160,7 @@ export function AdminView() {
             children: (
               <div className="flex flex-col gap-4">
                 <BuiltinExamplesCard />
-                <Section
-                  title="Task folders"
-                  description="A task belongs to at most one folder. Folder ACLs grant roles to users and teams."
-                >
+                <Section title="Task folders">
                   <FoldersPanel canManage />
                 </Section>
               </div>
@@ -200,10 +180,7 @@ export function AdminView() {
             key: "api",
             label: "API Clients",
             children: (
-              <Section
-                title="API clients"
-                description="Service accounts for external systems. They have no password login and only reach the tasks bound to them."
-              >
+              <Section title="API clients">
                 <ServiceAccounts />
               </Section>
             ),
@@ -217,10 +194,7 @@ export function AdminView() {
             key: "plugins",
             label: "Plugins",
             children: (
-              <Section
-                title="Custom operator plugins"
-                description="Read-only Python files mounted from TASKOPS_PLUGINS_DIR. A failed file is isolated and shown as an error card; a reload picks up new, changed, and removed operators immediately."
-              >
+              <Section title="Custom operator plugins">
                 <AdminPluginsPanel />
               </Section>
             ),
@@ -236,7 +210,7 @@ export function AdminView() {
             children: (
               <div className="flex flex-col gap-4">
                 <SchedulerMaintenanceCard />
-                <Section title="API health" description="A live request from this browser through the BFF.">
+                <Section title="API health">
                   <div className="flex flex-col gap-3 p-4">
                     <HealthProbe />
                     <OracleDriverStatus />
@@ -262,9 +236,9 @@ function LoginWhitelist() {
   const [loading, setLoading] = useState(
     () => getQueryCache<WhitelistRow[]>("admin:login-whitelist") === undefined,
   );
+  const [addOpen, setAddOpen] = useState(false);
   const [username, setUsername] = useState("");
   const [saving, setSaving] = useState(false);
-  const [formKey, setFormKey] = useState(0);
   const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
@@ -324,7 +298,7 @@ function LoginWhitelist() {
         return;
       }
       setUsername("");
-      setFormKey((current) => current + 1);
+      setAddOpen(false);
       message.success("User added to the whitelist");
       await load();
     } catch (cause: unknown) {
@@ -386,19 +360,6 @@ function LoginWhitelist() {
 
   return (
     <div className="p-4">
-      <Space key={formKey} className="mb-3" wrap>
-        <Input
-          aria-label="LDAP username"
-          placeholder="LDAP username"
-          maxLength={255}
-          value={username}
-          onChange={(event) => setUsername(event.target.value)}
-          style={{ width: 280 }}
-        />
-        <Button type="primary" loading={saving} onClick={() => void addUser()}>
-          Add user
-        </Button>
-      </Space>
       {error ? (
         <Typography.Paragraph type="danger" className="mb-3">
           {error}
@@ -409,6 +370,16 @@ function LoginWhitelist() {
         <span className="text-xs tabular-nums text-fg-muted">
           {filtered.length} of {rows.length}
         </span>
+        <Button
+          type="primary"
+          className="ml-auto"
+          onClick={() => {
+            setUsername("");
+            setAddOpen(true);
+          }}
+        >
+          + Add user
+        </Button>
       </div>
       <div className="overflow-hidden rounded-lg border border-border">
         <Table<WhitelistRow>
@@ -432,6 +403,40 @@ function LoginWhitelist() {
           onChange={setPage}
         />
       </div>
+      <Modal
+        title="Add LDAP user"
+        open={addOpen}
+        okText="Add user"
+        cancelText="Cancel"
+        confirmLoading={saving}
+        onCancel={() => {
+          if (saving) return;
+          setAddOpen(false);
+          setUsername("");
+        }}
+        onOk={() => void addUser()}
+        destroyOnHidden
+      >
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void addUser();
+          }}
+        >
+          <label className="flex flex-col gap-1 text-xs text-fg-secondary">
+            LDAP username
+            <Input
+              aria-label="LDAP username"
+              placeholder="LDAP username"
+              maxLength={255}
+              autoFocus
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+            />
+          </label>
+        </form>
+      </Modal>
     </div>
   );
 }
@@ -470,6 +475,15 @@ function ServiceAccounts() {
   const [taskAccount, setTaskAccount] = useState<ServiceAccountRow | null>(null);
   const [taskDraft, setTaskDraft] = useState<number[]>([]);
   const [savingTasks, setSavingTasks] = useState(false);
+  const [managingSecretsAccountId, setManagingSecretsAccountId] = useState<number | null>(null);
+  const [showRevokedSecrets, setShowRevokedSecrets] = useState(false);
+  const managingAccount = useMemo(
+    () =>
+      managingSecretsAccountId === null
+        ? null
+        : (rows.find((row) => row.id === managingSecretsAccountId) ?? null),
+    [managingSecretsAccountId, rows],
+  );
 
   const load = useCallback(async () => {
     const epoch = getQueryCacheEpoch();
@@ -712,31 +726,33 @@ function ServiceAccounts() {
     {
       title: "Secrets",
       key: "secrets",
-      render: (_value: unknown, row) => (
-        <div className="flex flex-col gap-1">
-          {row.secrets.map((secret) => (
-            <div key={secret.id} className="flex items-center gap-2 text-xs">
-              <span>{formatTime(secret.created_at)}</span>
-              {secret.revoked_at ? (
-                <span className="text-fg-muted">Revoked</span>
-              ) : (
-                <Popconfirm
-                  title="Revoke this secret?"
-                  description="It can no longer be exchanged for a token. Other secrets on this client keep working."
-                  okText="Revoke"
-                  cancelText="Cancel"
-                  okButtonProps={{ danger: true }}
-                  onConfirm={() => revokeSecret(row.id, secret.id)}
-                >
-                  <Button type="link" size="small" className="px-0">
-                    Revoke
-                  </Button>
-                </Popconfirm>
-              )}
-            </div>
-          ))}
-        </div>
-      ),
+      width: 240,
+      render: (_value: unknown, row) => {
+        const activeCount = row.secrets.filter((secret) => !secret.revoked_at).length;
+        const revokedCount = row.secrets.length - activeCount;
+        return (
+          <div className="flex flex-wrap items-center gap-2">
+            {row.secrets.length === 0 ? (
+              <span className="text-xs text-fg-muted">No secrets</span>
+            ) : (
+              <Tag color={activeCount > 0 ? "green" : "default"}>
+                {activeCount} active{revokedCount > 0 ? ` · ${revokedCount} revoked` : ""}
+              </Tag>
+            )}
+            <Button
+              type="link"
+              size="small"
+              className="px-0"
+              onClick={() => {
+                setShowRevokedSecrets(false);
+                setManagingSecretsAccountId(row.id);
+              }}
+            >
+              Manage secrets
+            </Button>
+          </div>
+        );
+      },
     },
     {
       title: "Actions",
@@ -767,9 +783,15 @@ function ServiceAccounts() {
       row.tasks.some((task) => task.name.toLowerCase().includes(needle)),
   );
 
+  const activeSecrets = managingAccount
+    ? managingAccount.secrets.filter((secret) => !secret.revoked_at)
+    : [];
+  const revokedSecrets = managingAccount
+    ? managingAccount.secrets.filter((secret) => Boolean(secret.revoked_at))
+    : [];
+
   return (
     <div className="p-4">
-      {revealed ? <SecretCard secret={revealed} onClose={() => setRevealed(null)} /> : null}
       {error ? (
         <Typography.Paragraph type="danger" className="mb-3">
           {error}
@@ -876,11 +898,104 @@ function ServiceAccounts() {
           onChange={setTaskDraft}
         />
       </Modal>
+      <Modal
+        title={managingAccount ? `Manage secrets · ${managingAccount.name}` : "Manage secrets"}
+        open={managingAccount !== null && revealed === null}
+        width={560}
+        onCancel={() => setManagingSecretsAccountId(null)}
+        footer={
+          <Button onClick={() => setManagingSecretsAccountId(null)}>
+            Done
+          </Button>
+        }
+        destroyOnHidden
+      >
+        {managingAccount ? (
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-fg-muted tabular-nums">
+                {activeSecrets.length} active
+                {revokedSecrets.length > 0 ? ` · ${revokedSecrets.length} revoked` : ""}
+              </span>
+              <Button type="primary" size="small" onClick={() => void addSecret(managingAccount)}>
+                + Add secret
+              </Button>
+            </div>
+            <div className="flex flex-col gap-2">
+              <div className="text-xs font-medium text-fg-secondary">Active secrets</div>
+              {activeSecrets.length === 0 ? (
+                <div className="rounded-lg border border-border px-3 py-4 text-center text-xs text-fg-muted">
+                  No active secrets
+                </div>
+              ) : (
+                <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
+                  {activeSecrets.map((secret) => (
+                    <div
+                      key={secret.id}
+                      className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                    >
+                      <div className="flex items-center gap-2">
+                        <Tag color="green">Active</Tag>
+                        <span className="tabular-nums text-foreground">
+                          Created {formatTime(secret.created_at)}
+                        </span>
+                      </div>
+                      <Popconfirm
+                        title="Revoke this secret?"
+                        description="It can no longer be exchanged for a token. Other secrets on this client keep working."
+                        okText="Revoke"
+                        cancelText="Cancel"
+                        okButtonProps={{ danger: true }}
+                        onConfirm={() => revokeSecret(managingAccount.id, secret.id)}
+                      >
+                        <Button type="link" danger size="small" className="px-0">
+                          Revoke
+                        </Button>
+                      </Popconfirm>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            {revokedSecrets.length > 0 ? (
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  aria-expanded={showRevokedSecrets}
+                  className="flex w-fit items-center gap-1.5 text-xs font-medium text-fg-muted hover:text-foreground"
+                  onClick={() => setShowRevokedSecrets((current) => !current)}
+                >
+                  {showRevokedSecrets ? "Hide" : "Show"} revoked ({revokedSecrets.length})
+                </button>
+                {showRevokedSecrets ? (
+                  <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface-2/40">
+                    {revokedSecrets.map((secret) => (
+                      <div
+                        key={secret.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs text-fg-muted"
+                      >
+                        <div className="flex items-center gap-2">
+                          <Tag>Revoked</Tag>
+                          <span className="tabular-nums">Created {formatTime(secret.created_at)}</span>
+                        </div>
+                        {secret.revoked_at ? (
+                          <span className="tabular-nums">Revoked {formatTime(secret.revoked_at)}</span>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </Modal>
+      {revealed ? <SecretModal secret={revealed} onClose={() => setRevealed(null)} /> : null}
     </div>
   );
 }
 
-function SecretCard({ secret, onClose }: { secret: RevealedSecret; onClose: () => void }) {
+function SecretModal({ secret, onClose }: { secret: RevealedSecret; onClose: () => void }) {
   const [copied, setCopied] = useState<"client" | "secret" | null>(null);
 
   async function copy(kind: "client" | "secret", value: string) {
@@ -891,29 +1006,40 @@ function SecretCard({ secret, onClose }: { secret: RevealedSecret; onClose: () =
   }
 
   return (
-    <Alert
-      type="warning"
-      showIcon
-      className="mb-3"
+    <Modal
+      open
       title={`Secret created for ${secret.account}`}
-      description={
-        <div className="flex flex-col gap-3">
-          <span>
-            Copy this secret now. It is shown once: after this card is closed, it cannot be viewed again.
-            Rotating the secret does not restore the previous one.
-          </span>
-          <div className="flex flex-col gap-2">
-            <SecretRow label="Client ID" value={secret.clientId} copied={copied === "client"} onCopy={() => void copy("client", secret.clientId)} />
-            <SecretRow label="Client secret" value={secret.clientSecret} copied={copied === "secret"} onCopy={() => void copy("secret", secret.clientSecret)} />
-          </div>
-          <div className="flex justify-end">
-            <Button type="primary" size="small" onClick={onClose}>
-              I saved it
-            </Button>
-          </div>
-        </div>
+      closable={false}
+      keyboard={false}
+      mask={{ closable: false }}
+      width={660}
+      footer={
+        <Button type="primary" onClick={onClose}>
+          I saved it
+        </Button>
       }
-    />
+    >
+      <div className="flex flex-col gap-3">
+        <Typography.Paragraph type="warning" className="m-0 text-sm">
+          Copy this secret now. It is shown once: after this dialog is closed, it cannot be viewed
+          again. Rotating the secret does not restore the previous one.
+        </Typography.Paragraph>
+        <div className="flex flex-col gap-2">
+          <SecretRow
+            label="Client ID"
+            value={secret.clientId}
+            copied={copied === "client"}
+            onCopy={() => void copy("client", secret.clientId)}
+          />
+          <SecretRow
+            label="Client secret"
+            value={secret.clientSecret}
+            copied={copied === "secret"}
+            onCopy={() => void copy("secret", secret.clientSecret)}
+          />
+        </div>
+      </div>
+    </Modal>
   );
 }
 

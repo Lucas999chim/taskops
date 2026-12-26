@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildUnifiedConnections,
   draftTestPath,
   explain,
+  matchesConnectionFilter,
+  matchesUnifiedConnection,
   parseHosts,
   parseHttpConnections,
   parseSources,
@@ -146,5 +149,67 @@ describe("connection team scope", () => {
     ).toBe(
       "Still used by active failure alerts on 1 task: Nightly ETL (9). Disable or change those alerts before deleting it.",
     );
+  });
+
+  it("unifies, filters, and searches all four connection types", () => {
+    const sources = parseSources([
+      {
+        id: 1,
+        name: "Analytics PG",
+        jdbc_url: "jdbc:postgresql://db:5432/analytics",
+        driver: "postgresql",
+        username: "reader",
+        has_password: true,
+      },
+      {
+        id: 2,
+        name: "Billing Oracle",
+        jdbc_url: "jdbc:oracle:thin:@//ora:1521/PROD",
+        driver: null,
+        has_password: false,
+      },
+    ])!;
+    const hosts = parseHosts([
+      { id: 3, name: "Jump Host", hostname: "10.0.0.5", port: 22, team_id: 7, team_name: "Ops" },
+    ])!;
+    const http = parseHttpConnections([
+      { id: 4, name: "Webhook API", base_url: "https://hooks.example.test", has_password: false },
+    ])!;
+    const smtp = parseSmtpConnections([
+      {
+        id: 5,
+        name: "Alerts Mail",
+        host: "smtp.example.test",
+        port: 587,
+        security: "starttls",
+        has_password: false,
+        from_address: "alerts@example.test",
+      },
+    ])!;
+
+    const unified = buildUnifiedConnections(sources, hosts, http, smtp);
+    expect(unified.map((row) => [row.name, row.badgeLabel, row.target])).toEqual([
+      ["Alerts Mail", "SMTP", "smtp.example.test:587"],
+      ["Analytics PG", "PostgreSQL", "jdbc:postgresql://db:5432/analytics"],
+      ["Billing Oracle", "Oracle", "jdbc:oracle:thin:@//ora:1521/PROD"],
+      ["Jump Host", "SSH", "10.0.0.5:22"],
+      ["Webhook API", "HTTP", "https://hooks.example.test"],
+    ]);
+
+    expect(unified.filter((row) => matchesConnectionFilter(row, "all"))).toHaveLength(5);
+    expect(unified.filter((row) => matchesConnectionFilter(row, "sources"))).toHaveLength(2);
+    expect(unified.filter((row) => matchesConnectionFilter(row, "hosts"))).toHaveLength(1);
+    expect(unified.filter((row) => matchesConnectionFilter(row, "http"))).toHaveLength(1);
+    expect(unified.filter((row) => matchesConnectionFilter(row, "smtp"))).toHaveLength(1);
+
+    expect(unified.filter((row) => matchesUnifiedConnection(row, "oracle")).map((r) => r.name)).toEqual([
+      "Billing Oracle",
+    ]);
+    expect(unified.filter((row) => matchesUnifiedConnection(row, "ops")).map((r) => r.name)).toEqual([
+      "Jump Host",
+    ]);
+    expect(
+      unified.filter((row) => matchesUnifiedConnection(row, "alerts@example.test")).map((r) => r.name),
+    ).toEqual(["Alerts Mail"]);
   });
 });

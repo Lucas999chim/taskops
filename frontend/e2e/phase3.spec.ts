@@ -42,7 +42,8 @@ test("connections use one slide-over sheet and report probe health and latency",
   await signIn(page);
   await page.goto("/connections");
 
-  await page.getByRole("button", { name: "New data source" }).click();
+  await page.getByTestId("new-connection-trigger").click();
+  await page.getByRole("menuitem", { name: "Data source" }).click();
   const sheet = page.getByRole("dialog");
   await expect(sheet).toHaveCount(1);
   await expect(sheet).toContainText("New data source");
@@ -50,8 +51,8 @@ test("connections use one slide-over sheet and report probe health and latency",
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(sheet).toBeHidden();
 
-  await page.getByRole("tab", { name: "Hosts" }).click();
-  await page.getByRole("button", { name: "New host" }).click();
+  await page.getByTestId("new-connection-trigger").click();
+  await page.getByRole("menuitem", { name: "SSH host" }).click();
   await expect(page.getByRole("dialog")).toContainText("New host");
   await page.getByRole("button", { name: "Cancel" }).click();
 
@@ -68,8 +69,8 @@ test("connections use one slide-over sheet and report probe health and latency",
   expect([200, 201]).toContain(created.status());
 
   await page.reload();
-  await page.getByRole("tab", { name: "Data sources" }).click();
-  await page.getByLabel("Search data sources").fill(name);
+  await page.getByTestId("connection-filter-sources").click();
+  await page.getByLabel("Search connections").fill(name);
   const row = page.getByRole("row", { name: new RegExp(name) });
   await expect(row).toContainText("Not tested");
   await row.getByRole("button", { name: "Test" }).click();
@@ -116,12 +117,18 @@ test("admin splits into four sections and shows the one-time API secret card", a
   await page.getByRole("button", { name: "+ Create service account" }).click();
   await page.getByLabel("Service account name").fill(clientName);
   await page.getByRole("button", { name: "Create service account", exact: true }).click();
-  await expect(page.getByText(`Secret created for ${clientName}`)).toBeVisible();
-  await expect(page.getByText(/cannot be viewed again/i)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Copy Client secret" })).toBeVisible();
-  await page.getByRole("button", { name: "Copy Client secret" }).click();
-  await expect(page.getByRole("button", { name: "Copy Client secret" })).toContainText("Copied");
-  await page.getByRole("button", { name: "I saved it" }).click();
+  const secretDialog = page.getByRole("dialog");
+  await expect(secretDialog.getByText(`Secret created for ${clientName}`)).toBeVisible();
+  await expect(secretDialog.getByText(/cannot be viewed again/i)).toBeVisible();
+  await expect(secretDialog.getByRole("button", { name: "Close" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(secretDialog).toBeVisible();
+  await page.mouse.click(10, 10);
+  await expect(secretDialog).toBeVisible();
+  await expect(secretDialog.getByRole("button", { name: "Copy Client secret" })).toBeVisible();
+  await secretDialog.getByRole("button", { name: "Copy Client secret" }).click();
+  await expect(secretDialog.getByRole("button", { name: "Copy Client secret" })).toContainText("Copied");
+  await secretDialog.getByRole("button", { name: "I saved it" }).click();
   await expect(page.getByText(`Secret created for ${clientName}`)).toBeHidden();
 
   await page.getByRole("tab", { name: "System Health" }).click();
@@ -219,7 +226,7 @@ test("non-admin users with read_audit still view their own records at /audit", a
     await userPage.goto("/audit");
     await expect(userPage).toHaveURL(/\/audit$/);
     await expect(userPage.getByRole("heading", { name: "Audit", exact: true })).toBeVisible();
-    await expect(userPage.getByText("This role cannot delete entries.")).toBeVisible();
+    await expect(userPage.getByRole("button", { name: "Delete" })).toHaveCount(0);
     await expect(userPage.getByText("Danger zone: purge history")).toHaveCount(0);
   } finally {
     await userContext.close();

@@ -50,6 +50,7 @@ import {
   type SmtpDraft,
   type SourceDraft,
   type TeamOption,
+  type UnifiedConnectionRow,
 } from "@/components/connections/connectionTypes";
 
 export function useConnectionsController() {
@@ -741,6 +742,34 @@ export function useConnectionsController() {
     }
   }
 
+  function refreshAll() {
+    void loadSources();
+    void loadHosts();
+    void loadHttp();
+    void loadSmtp();
+  }
+
+  function openEdit(row: UnifiedConnectionRow) {
+    switch (row.kind) {
+      case "source":
+        openSourceEdit(row.raw as DataSourceRow);
+        return;
+      case "host":
+        openHostEdit(row.raw as HostRow);
+        return;
+      case "http":
+        openHttpEdit(row.raw as HttpConnectionRow);
+        return;
+      case "smtp":
+        openSmtpEdit(row.raw as SmtpConnectionRow);
+        return;
+      default: {
+        const unexpected: never = row.kind;
+        return unexpected;
+      }
+    }
+  }
+
   function refreshActive(active: ConnectionTab) {
     switch (active) {
       case "sources":
@@ -1043,8 +1072,10 @@ export function useConnectionsController() {
     openHostEdit,
     openHttpEdit,
     openSmtpEdit,
+    openEdit,
     confirmDelete,
     testConnection,
+    refreshAll,
     refreshActive,
     openCreate,
     activeEditingId,

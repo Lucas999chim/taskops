@@ -218,8 +218,8 @@ test("admin and connections lists search and paginate", async ({ page }) => {
   await expectPager(page, "1-10 of 11");
 
   await page.goto("/connections");
-  await page.getByRole("tab", { name: "Data sources" }).click();
-  await page.getByLabel("Search data sources").fill(`e2e page ${suffix} source`);
+  await page.getByTestId("connection-filter-sources").click();
+  await page.getByLabel("Search connections").fill(`e2e page ${suffix} source`);
   await expectPager(page, "1-15 of 16");
   await page.getByRole("button", { name: "Page 2" }).click();
   await expectPager(page, "16-16 of 16");

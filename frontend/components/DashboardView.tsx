@@ -334,7 +334,6 @@ export function DashboardView() {
     <>
       <PageHeader
         title="Dashboard"
-        description="Operational health across every task you can view, in Macau time."
         extra={
           <div className="flex flex-wrap items-center gap-2">
             <Select<string>

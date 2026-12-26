@@ -18,7 +18,8 @@ test("drawer tests unsaved drafts without closing and updates JDBC URL hints by 
   await signIn(page);
   await page.goto("/connections");
 
-  await page.getByRole("button", { name: "New data source" }).click();
+  await page.getByTestId("new-connection-trigger").click();
+  await page.getByRole("menuitem", { name: "Data source" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText("New data source");
@@ -68,7 +69,7 @@ test("drawer tests unsaved drafts without closing and updates JDBC URL hints by 
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(dialog).toBeHidden();
 
-  await page.getByLabel("Search data sources").fill(name);
+  await page.getByLabel("Search connections").fill(name);
   const row = page.getByRole("row", { name: new RegExp(name) });
   await expect(row).toBeVisible();
 

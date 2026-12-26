@@ -18,7 +18,84 @@ import {
   type ProbeState,
   type SmtpConnectionRow,
   type SmtpSecurity,
+  type UnifiedConnectionRow,
 } from "@/components/connections/connectionTypes";
+
+export function unifiedConnectionColumns(
+  onTest: (row: UnifiedConnectionRow) => void,
+  onEdit: (row: UnifiedConnectionRow) => void,
+  onDelete: (row: UnifiedConnectionRow) => void,
+  testingKey: string | null,
+  probes: Record<string, ProbeState>,
+): TableColumnsType<UnifiedConnectionRow> {
+  return [
+    {
+      title: "Name",
+      dataIndex: "name",
+      render: (_value: string, row) => nameCell(row.name, [row.secondary]),
+    },
+    {
+      title: "Type",
+      key: "type",
+      width: 120,
+      render: (_value: unknown, row) => <Tag color={row.badgeColor}>{row.badgeLabel}</Tag>,
+    },
+    {
+      title: "Target",
+      dataIndex: "target",
+      render: (value: string) => (
+        <span
+          className="block max-w-[26rem] truncate font-mono text-xs text-fg-secondary"
+          title={value}
+        >
+          {value}
+        </span>
+      ),
+    },
+    {
+      title: "Scope",
+      key: "scope",
+      width: 130,
+      render: (_value: unknown, row) => scopeCell(row),
+    },
+    {
+      title: "Status",
+      key: "status",
+      width: 160,
+      render: (_value: unknown, row) => <ProbeBadge probe={probes[row.key] ?? IDLE_PROBE} />,
+    },
+    {
+      title: "Actions",
+      key: "actions",
+      width: 168,
+      render: (_value: unknown, row) => (
+        <span style={{ display: "inline-flex", gap: 12 }}>
+          <Button
+            type="link"
+            size="small"
+            style={{ paddingInline: 0 }}
+            loading={testingKey === row.key}
+            onClick={() => onTest(row)}
+          >
+            Test
+          </Button>
+          <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => onEdit(row)}>
+            Edit
+          </Button>
+          <Button
+            type="link"
+            danger
+            size="small"
+            style={{ paddingInline: 0 }}
+            onClick={() => onDelete(row)}
+          >
+            Delete
+          </Button>
+        </span>
+      ),
+    },
+  ];
+}
 
 export const sourceColumns: TableColumnsType<DataSourceRow> = [
   {

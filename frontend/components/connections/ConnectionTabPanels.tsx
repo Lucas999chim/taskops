@@ -1,272 +1,228 @@
 "use client";
 
-import { Alert, Button, Empty, Table } from "@/components/ui/kit";
+import { ChevronDown, Plus } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+
 import { EmptyHint } from "@/components/EmptyHint";
 import { ListPager } from "@/components/ListPager";
 import { ListSearch } from "@/components/ListSearch";
-import type { ReactNode } from "react";
+import { Button as ShadButton } from "@/components/ui/button";
 import {
-  hostColumns,
-  httpColumns,
-  smtpColumns,
-  sourceColumns,
-  withActions,
-} from "@/components/connections/ConnectionColumns";
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Alert, Button, Empty, Table } from "@/components/ui/kit";
+import { unifiedConnectionColumns } from "@/components/connections/ConnectionColumns";
 import {
-  createLabel,
+  buildUnifiedConnections,
+  matchesConnectionFilter,
+  matchesUnifiedConnection,
 } from "@/components/connections/connectionHelpers";
 import {
   LIST_PAGE_SIZE,
-  type DataSourceRow,
-  type HostRow,
-  type HttpConnectionRow,
-  type SmtpConnectionRow,
+  type ConnectionFilter,
+  type UnifiedConnectionRow,
 } from "@/components/connections/connectionTypes";
 import type { ConnectionsController } from "@/components/connections/useConnectionsController";
+import { clampPage, pageSlice } from "@/lib/pagination";
+import { cn } from "@/lib/utils";
 
-export function SourcesPanel({
+const FILTER_LABELS: Record<ConnectionFilter, string> = {
+  all: "All",
+  sources: "Data sources",
+  hosts: "Hosts",
+  http: "HTTP",
+  smtp: "SMTP",
+};
+
+export function UnifiedConnectionsPanel({
   controller,
+  filter,
+  onFilterChange,
 }: {
   controller: ConnectionsController;
+  filter: ConnectionFilter;
+  onFilterChange: (next: ConnectionFilter) => void;
 }) {
   const {
-    sourceError,
-    loadSources,
-    sourceQuery,
-    setSourceQuery,
-    sourceList,
     sources,
-    sourceLoading,
-    openCreate,
-    openSourceEdit,
-    testConnection,
-    confirmDelete,
-    testingKey,
-    probes,
-  } = controller;
-  return (
-    <Panel
-      errorTitle="Could not load data sources"
-      error={sourceError}
-      onRetry={() => void loadSources()}
-    >
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
-        <ListSearch
-          label="Search data sources"
-          value={sourceQuery}
-          onChange={(value) => { setSourceQuery(value); sourceList.setPage(1); }}
-        />
-        <span className="text-xs tabular-nums text-fg-muted">
-          {sourceList.filtered.length} of {sources.length}
-        </span>
-        <Button
-          type="primary"
-          className="ml-auto"
-          onClick={() => openCreate("sources")}
-        >
-          {`+ ${createLabel("sources")}`}
-        </Button>
-      </div>
-      <Table<DataSourceRow>
-        size="middle"
-        rowKey="id"
-        columns={withActions(
-          sourceColumns,
-          (row) => openSourceEdit(row),
-          (row) => testConnection("source", row.id),
-          (row) => confirmDelete("source", row.id, row.name),
-          testingKey,
-          "source",
-          probes,
-        )}
-        dataSource={sourceList.visible}
-        loading={sourceLoading}
-        pagination={false}
-        locale={{
-          emptyText: (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={
-                <EmptyHint
-                  title={
-                    sourceError
-                      ? "Data sources could not be loaded"
-                      : sourceQuery.trim()
-                        ? "No data sources match this search"
-                        : "No data sources yet"
-                  }
-                  hint={
-                    sourceError
-                      ? "Use Retry above to load them again."
-                      : sourceQuery.trim()
-                        ? "Clear the search to see every data source."
-                        : "After you create one, reference it by name or id in sql_execute."
-                  }
-                />
-              }
-            />
-          ),
-        }}
-      />
-      <ListPager
-        page={sourceList.page}
-        total={sourceList.filtered.length}
-        pageSize={LIST_PAGE_SIZE}
-        disabled={false}
-        onChange={sourceList.setPage}
-      />
-    </Panel>
-  );
-}
-
-export function HostsPanel({
-  controller,
-}: {
-  controller: ConnectionsController;
-}) {
-  const {
-    hostError,
-    loadHosts,
-    hostQuery,
-    setHostQuery,
-    hostList,
     hosts,
-    hostLoading,
-    openCreate,
-    openHostEdit,
-    testConnection,
-    confirmDelete,
-    testingKey,
-    probes,
-  } = controller;
-  return (
-    <Panel
-      errorTitle="Could not load hosts"
-      error={hostError}
-      onRetry={() => void loadHosts()}
-    >
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
-        <ListSearch label="Search hosts" value={hostQuery} onChange={(value) => { setHostQuery(value); hostList.setPage(1); }} />
-        <span className="text-xs tabular-nums text-fg-muted">
-          {hostList.filtered.length} of {hosts.length}
-        </span>
-        <Button
-          type="primary"
-          className="ml-auto"
-          onClick={() => openCreate("hosts")}
-        >
-          {`+ ${createLabel("hosts")}`}
-        </Button>
-      </div>
-      <Table<HostRow>
-        size="middle"
-        rowKey="id"
-        columns={withActions(
-          hostColumns,
-          (row) => openHostEdit(row),
-          (row) => testConnection("host", row.id),
-          (row) => confirmDelete("host", row.id, row.name),
-          testingKey,
-          "host",
-          probes,
-        )}
-        dataSource={hostList.visible}
-        loading={hostLoading}
-        pagination={false}
-        locale={{
-          emptyText: (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={
-                <EmptyHint
-                  title={
-                    hostError
-                      ? "Hosts could not be loaded"
-                      : hostQuery.trim()
-                        ? "No hosts match this search"
-                        : "No hosts yet"
-                  }
-                  hint={
-                    hostError
-                      ? "Use Retry above to load them again."
-                      : hostQuery.trim()
-                        ? "Clear the search to see every host."
-                        : "After you create one, reference it by name or id in ssh."
-                  }
-                />
-              }
-            />
-          ),
-        }}
-      />
-      <ListPager
-        page={hostList.page}
-        total={hostList.filtered.length}
-        pageSize={LIST_PAGE_SIZE}
-        disabled={false}
-        onChange={hostList.setPage}
-      />
-    </Panel>
-  );
-}
-
-export function HttpPanel({
-  controller,
-}: {
-  controller: ConnectionsController;
-}) {
-  const {
-    httpError,
-    loadHttp,
-    httpQuery,
-    setHttpQuery,
-    httpList,
     httpConnections,
+    smtpConnections,
+    sourceError,
+    hostError,
+    httpError,
+    smtpError,
+    sourceLoading,
+    hostLoading,
     httpLoading,
+    smtpLoading,
+    loadSources,
+    loadHosts,
+    loadHttp,
+    loadSmtp,
     openCreate,
-    openHttpEdit,
+    openEdit,
     testConnection,
     confirmDelete,
     testingKey,
     probes,
   } = controller;
+
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+
+  const allRows = useMemo(
+    () => buildUnifiedConnections(sources, hosts, httpConnections, smtpConnections),
+    [hosts, httpConnections, smtpConnections, sources],
+  );
+
+  const counts = useMemo(
+    () => ({
+      all: allRows.length,
+      sources: sources.length,
+      hosts: hosts.length,
+      http: httpConnections.length,
+      smtp: smtpConnections.length,
+    }),
+    [allRows.length, hosts.length, httpConnections.length, smtpConnections.length, sources.length],
+  );
+
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return allRows.filter((row) => {
+      if (!matchesConnectionFilter(row, filter)) return false;
+      if (needle === "") return true;
+      return matchesUnifiedConnection(row, needle);
+    });
+  }, [allRows, filter, query]);
+
+  const safePage = clampPage(page, filtered.length, LIST_PAGE_SIZE);
+  const visible = pageSlice(filtered, safePage, LIST_PAGE_SIZE);
+
+  const loading =
+    filter === "sources"
+      ? sourceLoading
+      : filter === "hosts"
+        ? hostLoading
+        : filter === "http"
+          ? httpLoading
+          : filter === "smtp"
+            ? smtpLoading
+            : sourceLoading || hostLoading || httpLoading || smtpLoading;
+
+  const errors: Array<{ label: string; message: string; retry: () => void }> = [];
+  if (sourceError) errors.push({ label: "Data sources", message: sourceError, retry: () => void loadSources() });
+  if (hostError) errors.push({ label: "Hosts", message: hostError, retry: () => void loadHosts() });
+  if (httpError) errors.push({ label: "HTTP connections", message: httpError, retry: () => void loadHttp() });
+  if (smtpError) errors.push({ label: "SMTP connections", message: smtpError, retry: () => void loadSmtp() });
+
+  const activeErrorMessage =
+    errors.length > 0
+      ? errors.map((item) => `${item.label}: ${item.message}`).join(" · ")
+      : null;
+
+  const columns = useMemo(
+    () =>
+      unifiedConnectionColumns(
+        (row) => void testConnection(row.kind, row.id),
+        (row) => openEdit(row),
+        (row) => confirmDelete(row.kind, row.id, row.name),
+        testingKey,
+        probes,
+      ),
+    [confirmDelete, openEdit, probes, testConnection, testingKey],
+  );
+
+  const filterTotal = counts[filter];
+
   return (
     <Panel
-      errorTitle="Could not load HTTP connections"
-      error={httpError}
-      onRetry={() => void loadHttp()}
+      errorTitle="Could not load some connections"
+      error={activeErrorMessage}
+      onRetry={() => {
+        for (const item of errors) item.retry();
+      }}
     >
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
         <ListSearch
-          label="Search HTTP connections"
-          value={httpQuery}
-          onChange={(value) => { setHttpQuery(value); httpList.setPage(1); }}
+          label="Search connections"
+          value={query}
+          onChange={(value) => {
+            setQuery(value);
+            setPage(1);
+          }}
         />
-        <span className="text-xs tabular-nums text-fg-muted">
-          {httpList.filtered.length} of {httpConnections.length}
-        </span>
-        <Button
-          type="primary"
-          className="ml-auto"
-          onClick={() => openCreate("http")}
+        <div
+          role="group"
+          aria-label="Connection type filter"
+          className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface-2/60 p-0.5"
         >
-          {`+ ${createLabel("http")}`}
-        </Button>
+          {(["all", "sources", "hosts", "http", "smtp"] as const).map((key) => {
+            const active = filter === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                data-testid={`connection-filter-${key}`}
+                aria-pressed={active}
+                onClick={() => {
+                  onFilterChange(key);
+                  setPage(1);
+                }}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60",
+                  active
+                    ? "bg-surface text-foreground shadow-sm"
+                    : "text-fg-muted hover:text-foreground",
+                )}
+              >
+                {FILTER_LABELS[key]}
+                <span className="tabular-nums text-fg-muted">{counts[key]}</span>
+              </button>
+            );
+          })}
+        </div>
+        <span className="text-xs tabular-nums text-fg-muted">
+          {filtered.length} of {filterTotal}
+        </span>
+        <div className="ml-auto">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <ShadButton
+                size="sm"
+                data-testid="new-connection-trigger"
+              >
+                <Plus className="size-4" aria-hidden="true" />
+                New connection
+                <ChevronDown className="size-3.5 opacity-80" aria-hidden="true" />
+              </ShadButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => openCreate("sources")}>
+                Data source
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => openCreate("hosts")}>
+                SSH host
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => openCreate("http")}>
+                HTTP connection
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => openCreate("smtp")}>
+                SMTP connection
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
-      <Table<HttpConnectionRow>
+      <Table<UnifiedConnectionRow>
         size="middle"
-        rowKey="id"
-        columns={withActions(
-          httpColumns,
-          (row) => openHttpEdit(row),
-          (row) => testConnection("http", row.id),
-          (row) => confirmDelete("http", row.id, row.name),
-          testingKey,
-          "http",
-          probes,
-        )}
-        dataSource={httpList.visible}
-        loading={httpLoading}
+        rowKey="key"
+        columns={columns}
+        dataSource={visible}
+        loading={loading && allRows.length === 0}
         pagination={false}
         locale={{
           emptyText: (
@@ -275,18 +231,20 @@ export function HttpPanel({
               description={
                 <EmptyHint
                   title={
-                    httpError
-                      ? "HTTP connections could not be loaded"
-                      : httpQuery.trim()
-                        ? "No HTTP connections match this search"
-                        : "No HTTP connections yet"
+                    activeErrorMessage && allRows.length === 0
+                      ? "Connections could not be loaded"
+                      : query.trim()
+                        ? "No connections match this search"
+                        : filter === "all"
+                          ? "No connections yet"
+                          : `No ${FILTER_LABELS[filter].toLowerCase()} yet`
                   }
                   hint={
-                    httpError
+                    activeErrorMessage && allRows.length === 0
                       ? "Use Retry above to load them again."
-                      : httpQuery.trim()
-                        ? "Clear the search to see every HTTP connection."
-                        : "After you create one, reference it by name or id in http."
+                      : query.trim()
+                        ? "Clear the search or switch type filters to see every connection."
+                        : "Use + New connection to add a data source, SSH host, HTTP, or SMTP connection."
                   }
                 />
               }
@@ -295,102 +253,11 @@ export function HttpPanel({
         }}
       />
       <ListPager
-        page={httpList.page}
-        total={httpList.filtered.length}
+        page={safePage}
+        total={filtered.length}
         pageSize={LIST_PAGE_SIZE}
         disabled={false}
-        onChange={httpList.setPage}
-      />
-    </Panel>
-  );
-}
-
-export function SmtpPanel({
-  controller,
-}: {
-  controller: ConnectionsController;
-}) {
-  const {
-    smtpError,
-    loadSmtp,
-    smtpQuery,
-    setSmtpQuery,
-    smtpList,
-    smtpConnections,
-    smtpLoading,
-    openCreate,
-    openSmtpEdit,
-    testConnection,
-    confirmDelete,
-    testingKey,
-    probes,
-  } = controller;
-  return (
-    <Panel
-      errorTitle="Could not load SMTP connections"
-      error={smtpError}
-      onRetry={() => void loadSmtp()}
-    >
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
-        <ListSearch label="Search SMTP connections" value={smtpQuery} onChange={(value) => { setSmtpQuery(value); smtpList.setPage(1); }} />
-        <span className="text-xs tabular-nums text-fg-muted">
-          {smtpList.filtered.length} of {smtpConnections.length}
-        </span>
-        <Button
-          type="primary"
-          className="ml-auto"
-          onClick={() => openCreate("smtp")}
-        >
-          {`+ ${createLabel("smtp")}`}
-        </Button>
-      </div>
-      <Table<SmtpConnectionRow>
-        size="middle"
-        rowKey="id"
-        columns={withActions(
-          smtpColumns,
-          (row) => openSmtpEdit(row),
-          (row) => testConnection("smtp", row.id),
-          (row) => confirmDelete("smtp", row.id, row.name),
-          testingKey,
-          "smtp",
-          probes,
-        )}
-        dataSource={smtpList.visible}
-        loading={smtpLoading}
-        pagination={false}
-        locale={{
-          emptyText: (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={
-                <EmptyHint
-                  title={
-                    smtpError
-                      ? "SMTP connections could not be loaded"
-                      : smtpQuery.trim()
-                        ? "No SMTP connections match this search"
-                        : "No SMTP connections yet"
-                  }
-                  hint={
-                    smtpError
-                      ? "Use Retry above to load them again."
-                      : smtpQuery.trim()
-                        ? "Clear the search to see every SMTP connection."
-                        : "After you create one, reference it by name or id in send email."
-                  }
-                />
-              }
-            />
-          ),
-        }}
-      />
-      <ListPager
-        page={smtpList.page}
-        total={smtpList.filtered.length}
-        pageSize={LIST_PAGE_SIZE}
-        disabled={false}
-        onChange={smtpList.setPage}
+        onChange={setPage}
       />
     </Panel>
   );
